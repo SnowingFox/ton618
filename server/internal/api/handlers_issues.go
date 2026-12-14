@@ -242,6 +242,10 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 	projectID := strings.TrimSpace(in.ProjectID)
+	if !s.projectAccessibleBy(r, projectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
 	captainID := strings.TrimSpace(in.CaptainID)
 	parentIssueID := strings.TrimSpace(in.ParentIssueID)
 	assignedThreadID := strings.TrimSpace(in.AssignedThreadID)
@@ -876,10 +880,8 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Pro
 }
 
 func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	proj, err := s.db.GetProject(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "project not found")
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	state, ok := normalizeGitHubIssueState(r.URL.Query().Get("state"), "open")
@@ -929,9 +931,8 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
-	proj, err := s.db.GetProject(ctx, projectID)
-	if err != nil {
-		handleDBError(w, err, "project not found")
+	proj, ok := s.loadAccessibleProject(w, r, projectID)
+	if !ok {
 		return
 	}
 

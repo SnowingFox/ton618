@@ -172,6 +172,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
 	// A cloud project (no device, TON-74) runs on a cloud machine unless the request names a
 	// target or machine.
 	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && s.machines != nil {

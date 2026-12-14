@@ -262,6 +262,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			}
 			next = ""
 		}
+		if next != "" && next != existing.TargetID && !s.callerMayAccessTarget(r, next) {
+			writeError(w, http.StatusNotFound, "not_found", "target not found")
+			return
+		}
 		existing.TargetID = next
 	}
 	if in.Cwd != nil {
