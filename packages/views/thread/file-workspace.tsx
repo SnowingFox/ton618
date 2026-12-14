@@ -7,18 +7,13 @@ import {
   ChevronsDownUp,
   Copy,
   File,
-  FileCode2,
-  FileJson,
   FileText,
-  Folder,
-  FolderOpen,
   Image as ImageIcon,
   MessageSquarePlus,
   PanelRight,
   Play,
   RefreshCw,
   Search,
-  Terminal,
   WrapText,
   X,
 } from "lucide-react";
@@ -40,6 +35,8 @@ import {
   CodeViewer,
   DotGridLoader,
   EmptyState,
+  FileTypeIcon,
+  FolderTypeIcon,
   Markdown,
   Skeleton,
   TextShimmer,
@@ -70,68 +67,9 @@ import {
   type WorkspaceFilesUnavailable,
 } from "./workspace-files-state";
 
+/** File-type logo for a file name (file tree, Files tab, editor tabs, @ menu). */
 export function fileIconForName(name: string, sizeClass = "size-3.5"): React.JSX.Element {
-  const lower = name.toLowerCase();
-  const ext = lower.includes(".") ? lower.split(".").pop() ?? "" : "";
-
-  if (["ts", "tsx", "mts", "cts"].includes(ext)) {
-    return (
-      <FileCode2
-        className={cn(sizeClass, "shrink-0 text-sky-600/80 dark:text-sky-400/80")}
-      />
-    );
-  }
-  if (["js", "jsx", "mjs", "cjs"].includes(ext)) {
-    return (
-      <FileCode2
-        className={cn(sizeClass, "shrink-0 text-amber-600/80 dark:text-amber-400/80")}
-      />
-    );
-  }
-  if (ext === "go") {
-    return (
-      <FileCode2
-        className={cn(sizeClass, "shrink-0 text-cyan-600/80 dark:text-cyan-400/80")}
-      />
-    );
-  }
-  if (["rs", "c", "cpp", "h", "hpp"].includes(ext)) {
-    return (
-      <FileCode2
-        className={cn(
-          sizeClass,
-          "shrink-0 text-orange-600/80 dark:text-orange-400/80",
-        )}
-      />
-    );
-  }
-  if (ext === "py") {
-    return (
-      <FileCode2
-        className={cn(
-          sizeClass,
-          "shrink-0 text-emerald-600/80 dark:text-emerald-400/80",
-        )}
-      />
-    );
-  }
-  if (["json", "jsonc", "yaml", "yml", "toml"].includes(ext)) {
-    return <FileJson className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
-  }
-  if (["md", "mdx", "markdown", "txt"].includes(ext)) {
-    return <FileText className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
-  }
-  if (
-    ["sh", "bash", "zsh"].includes(ext) ||
-    lower === "makefile" ||
-    lower.startsWith("dockerfile")
-  ) {
-    return <Terminal className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
-  }
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"].includes(ext)) {
-    return <ImageIcon className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
-  }
-  return <File className={cn(sizeClass, "shrink-0 text-muted-foreground-3")} />;
+  return <FileTypeIcon name={name} className={sizeClass} />;
 }
 
 function gitStatusMeta(status: GitFileStatus | string | undefined): {
@@ -893,11 +831,7 @@ export function WorkspaceTreeList({
                           <ChevronRight className="size-3" />
                         )}
                       </span>
-                      {isExpanded ? (
-                        <FolderOpen className="size-3.5 shrink-0 text-muted-foreground-2" />
-                      ) : (
-                        <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
-                      )}
+                      <FolderTypeIcon open={isExpanded} className="size-3.5" />
                       <span className="min-w-0 flex-1 truncate">
                         {node.name}
                       </span>

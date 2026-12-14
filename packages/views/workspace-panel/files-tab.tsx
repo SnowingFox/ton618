@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  FileText,
   RefreshCw,
   RotateCw,
   Save,
@@ -469,7 +468,7 @@ function BotHomeFilesList({
                     onClick={() => onSelectFile(file.path)}
                     className="group/bf flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/75"
                   >
-                    <FileText className="size-3.5 shrink-0 text-muted-foreground-2" />
+                    {fileIconForName(file.path)}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate font-mono text-micro font-medium text-foreground/90 group-hover/bf:text-foreground">
                         {file.path}

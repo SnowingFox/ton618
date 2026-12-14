@@ -4,7 +4,6 @@ import {
   Cloud,
   Crown,
   FileText,
-  Folder,
   GitPullRequest,
   ListTree,
   Laptop,
@@ -12,7 +11,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { Skeleton, cn } from "@ton618/ui";
+import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
@@ -69,7 +68,7 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
       );
     case "files":
       return meta.isDir ? (
-        <Folder strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground-1" />
+        <FolderTypeIcon className="size-4" />
       ) : (
         <span className="inline-flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">
           {fileIconForName(String(meta.name ?? entity.label))}
