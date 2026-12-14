@@ -55,6 +55,10 @@ import {
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
   stripLeadingPlanToken,
+  mentionTokenOf,
+  mentionTokensFromAttachments,
+  pruneMentionAttachments,
+  splitMentionSegments,
   tokenizeComposerText,
   type ComposerSubmitMeta,
   type SlashCommandItem,
@@ -70,6 +74,9 @@ import {
   type MentionEntity,
   type MentionRow,
 } from "./mention-model";
+import { MentionHoverCard } from "./mention-hover-card";
+import { loadRecentMentions, rememberMention } from "./recent-mentions";
+import { isMentionAttachmentKind } from "./mention-model";
 import { useMentionEntities } from "./use-mention-entities";
 
 export interface ComposerCardProps {
@@ -201,6 +208,9 @@ export function ComposerCard({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
   const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
+  const [mentionHover, setMentionHover] = React.useState<{ att: TurnAttachment; rect: DOMRect } | null>(null);
+  const mentionHoverTimer = React.useRef<number | undefined>(undefined);
+  const cardHovered = React.useRef(false);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
 
   const slashToken = React.useMemo(
@@ -221,6 +231,7 @@ export function ComposerCard({
   React.useEffect(() => {
     if (!mentionToken) setMentionCategory(null);
   }, [mentionToken]);
+  const [recentMentions, setRecentMentions] = React.useState<MentionEntity[]>(() => loadRecentMentions());
   const mentionData = useMentionEntities({
     open: Boolean(mentionToken),
     category: mentionCategory,
@@ -239,9 +250,13 @@ export function ComposerCard({
     [availableSkills],
   );
 
+  const mentionTokens = React.useMemo(
+    () => mentionTokensFromAttachments(attachments),
+    [attachments],
+  );
   const segments = React.useMemo(
-    () => tokenizeComposerText(value, knownSkillNames),
-    [value, knownSkillNames],
+    () => splitMentionSegments(tokenizeComposerText(value, knownSkillNames), mentionTokens),
+    [value, knownSkillNames, mentionTokens],
   );
   const hasHighlightedTokens = React.useMemo(
     () => segments.some((seg) => seg.kind !== "text"),
@@ -284,9 +299,10 @@ export function ComposerCard({
             query: mentionToken.query,
             category: mentionCategory,
             entities: mentionData.entities,
+            recent: mentionCategory ? undefined : recentMentions,
           })
         : [],
-    [mentionToken, mentionCategory, mentionData.entities],
+    [mentionToken, mentionCategory, mentionData.entities, recentMentions],
   );
   const mentionLoading = Boolean(
     mentionToken &&
@@ -456,6 +472,22 @@ export function ComposerCard({
     if (hit !== hoveredTokenIndex) {
       setHoveredTokenIndex(hit);
     }
+    // Hovering a blue @mention opens its card (after a short intent delay).
+    const seg = hit !== null ? segments[hit] : undefined;
+    window.clearTimeout(mentionHoverTimer.current);
+    if (seg && seg.kind === "mention") {
+      const token = seg.text.slice(1);
+      const att = attachments.find((a) => mentionTokenOf(a) === token);
+      const node = backdropRef.current.querySelector<HTMLElement>(`[data-token-index="${hit}"]`);
+      if (att && node) {
+        const rect = node.getBoundingClientRect();
+        mentionHoverTimer.current = window.setTimeout(() => setMentionHover({ att, rect }), 220);
+        return;
+      }
+    }
+    mentionHoverTimer.current = window.setTimeout(() => {
+      if (!cardHovered.current) setMentionHover(null);
+    }, 160);
   };
 
   // ---- File / Image Attachments -------------------------------------------
@@ -551,6 +583,8 @@ export function ComposerCard({
     const text = mentionInsertText(entity);
     onChange(`${before}${text}${after}`);
     if (onAddAttachment) onAddAttachment(entity.attachment);
+    rememberMention(entity);
+    setRecentMentions(loadRecentMentions());
     setMentionCategory(null);
     focusInputAt(before.length + text.length);
   };
@@ -573,8 +607,17 @@ export function ComposerCard({
     insertMention(row.entity);
   };
 
+  const pruneMentions = useStableCallback((text: string) => {
+    if (!onRemoveAttachment) return;
+    const kept = new Set(pruneMentionAttachments(text, attachments).map((a) => a.id));
+    for (const att of attachments) {
+      if (!kept.has(att.id)) onRemoveAttachment(att.id);
+    }
+  });
+
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
+    pruneMentions(next);
     const caret = event.target.selectionStart ?? next.length;
     onChange(next);
     syncPlanModeFromText(next);
@@ -884,6 +927,21 @@ export function ComposerCard({
         </div>
       )}
 
+      {mentionHover && !mentionOpen && (
+        <MentionHoverCard
+          attachment={mentionHover.att}
+          anchor={mentionHover.rect}
+          onMouseEnter={() => {
+            cardHovered.current = true;
+            window.clearTimeout(mentionHoverTimer.current);
+          }}
+          onMouseLeave={() => {
+            cardHovered.current = false;
+            setMentionHover(null);
+          }}
+        />
+      )}
+
       {/* Floating categorized @ mention menu */}
       {mentionOpen && (
         <MentionMenu
@@ -934,6 +992,8 @@ export function ComposerCard({
                     seg.kind === "plan" && "text-token-plan",
                     seg.kind === "btw" && "text-token-btw",
                     seg.kind === "skill" && "text-token-skill",
+                    seg.kind === "mention" &&
+                      "rounded-[3px] bg-[var(--text-link)]/10 text-[var(--text-link)] [box-decoration-break:clone]",
                     hoveredTokenIndex === idx &&
                       "underline decoration-[1.5px] underline-offset-[3px]",
                   )}
@@ -956,6 +1016,10 @@ export function ComposerCard({
           onMouseMove={handleTextareaMouseMove}
           onMouseLeave={() => {
             if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
+            window.clearTimeout(mentionHoverTimer.current);
+            mentionHoverTimer.current = window.setTimeout(() => {
+              if (!cardHovered.current) setMentionHover(null);
+            }, 160);
           }}
           onSelect={(e) => {
             setCaretPos(e.currentTarget.selectionStart ?? 0);

@@ -15,6 +15,7 @@ import {
 import type { TurnAttachment } from "@ton618/core";
 import { Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
 import { formatFileSize } from "./attachments";
+import { isMentionAttachmentKind } from "./mention-model";
 
 /** Hidden `<input type=file>` behind a composer's "+" attach button. */
 export function AttachmentFileInput({
@@ -86,7 +87,11 @@ export function ComposerAttachmentStrip({
     (att) => att.kind === "image" && Boolean(att.dataUrl),
   );
   const nonImageAttachments = attachments.filter(
-    (att) => !(att.kind === "image" && Boolean(att.dataUrl)) && att.kind !== "skill",
+    (att) =>
+      !(att.kind === "image" && Boolean(att.dataUrl)) &&
+      att.kind !== "skill" &&
+      // @mentions live inline in the text (blue tokens), not as chips.
+      !isMentionAttachmentKind(att.kind),
   );
   if (imageAttachments.length === 0 && nonImageAttachments.length === 0) return null;
 
