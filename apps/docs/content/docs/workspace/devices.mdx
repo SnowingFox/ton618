@@ -29,14 +29,15 @@ curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install
 
 Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
 
-### Without a setup key: approve a code
+### Without a setup key: type the code
 
-`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and a link (`/devices?pair=K7QX-2M9P`) and waits. Open the link or **Devices**, click **Approve**, choose a name and the scope, and confirm you see the code on the computer you're setting up. Codes expire after 10 minutes. From a terminal:
+`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open **Devices** > **Add a device** > **Approve its code** (or the link the daemon prints), type the code, then choose a name and the scope. From a terminal:
 
 ```bash
-ton devices pairings                                    # pending requests
-ton devices approve K7QX-2M9P --name gpu-box --shared
+ton devices approve K7QX-2M9P --name gpu-box
 ```
+
+The code is the proof that you're at that computer: whoever types it adds the computer to their own workspace, so only type a code you see on a screen in front of you and never share it. Pending codes aren't listed for anyone to pick, a code works once and expires after 5 minutes, and repeated wrong codes are paused for a minute. When the device connects, the daemon prints who approved it; if that isn't you, stop the command and revoke the device.
 
 `pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
 
@@ -64,8 +65,11 @@ Folders you chose for a project stay where they are, and a project already check
 
 ## Personal and shared
 
-- **Personal** devices are usable only by the person who added them: nobody else, admins included, sees them in the device list or the machine picker, starts threads on them, or can rename, share or revoke them.
+- **Personal** devices are usable only by the person who added them: nobody else, admins included, sees them in the device list or the machine picker, starts threads on them, or can rename, share or revoke them. That includes threads already on the device: a teammate can read a workspace thread that runs on your personal device, but can't send it messages, steer it, answer its questions or look at its git state. They see "This thread runs on a teammate's personal device" and can pick their own device instead. Chat messages to a bot on your personal device run only when you sent them.
 - **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
+- Removing someone from the workspace revokes the devices they added there.
+
+Paired devices don't receive GitHub tokens from ton618: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
 
 The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it.
 

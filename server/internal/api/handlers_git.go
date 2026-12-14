@@ -458,7 +458,7 @@ func (s *Server) threadGitContext(ctx context.Context, threadID string) (protoco
 
 func (s *Server) handleGetThreadGit(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	if _, ok := s.loadRunnableThread(w, r, id); !ok {
 		return
 	}
 	thread, _, gt, cwd, err := s.threadGitContext(r.Context(), id)
@@ -503,7 +503,7 @@ func (s *Server) handleGetThreadGit(w http.ResponseWriter, r *http.Request) {
 // by switching its current checkout in place, and persists cwd/branch/worktreePath.
 func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	if _, ok := s.loadRunnableThread(w, r, id); !ok {
 		return
 	}
 	var in struct {

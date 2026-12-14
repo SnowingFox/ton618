@@ -213,8 +213,27 @@ func (d *DB) RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) 
 	return tag.RowsAffected(), nil
 }
 
-// TouchNodeToken records a use of a node token.
+// NodeTokenIdleTTL is how long a device or pool node token lives without being used
+// (TON-123). TouchNodeToken slides it; machine tokens keep the fixed expiry they were minted with.
+const NodeTokenIdleTTL = 30 * 24 * time.Hour
+
+// RenewNodeTokens slides the idle expiry of nodeID's live device/pool tokens to
+// at + NodeTokenIdleTTL: the node is connected and in use (TON-123), so its token must not
+// lapse under a long-lived socket.
+func (d *DB) RenewNodeTokens(ctx context.Context, nodeID string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `
+		UPDATE node_tokens SET expires_at = $2
+		WHERE node_id = $1 AND revoked_at IS NULL AND kind IN ('device', 'pool')
+			AND (expires_at IS NULL OR expires_at > $3)`, nodeID, at.UTC().Add(NodeTokenIdleTTL), at.UTC())
+	return err
+}
+
+// TouchNodeToken records a use of a node token and, for device and pool tokens, slides its
+// expiry to at + NodeTokenIdleTTL (a token that was never given one gets one now).
 func (d *DB) TouchNodeToken(ctx context.Context, id string, at time.Time) error {
-	_, err := d.pool.Exec(ctx, `UPDATE node_tokens SET last_used_at = $2 WHERE id = $1`, id, at.UTC())
+	_, err := d.pool.Exec(ctx, `
+		UPDATE node_tokens SET last_used_at = $2,
+			expires_at = CASE WHEN kind IN ('device', 'pool') THEN $3 ELSE expires_at END
+		WHERE id = $1 AND revoked_at IS NULL`, id, at.UTC(), at.UTC().Add(NodeTokenIdleTTL))
 	return err
 }

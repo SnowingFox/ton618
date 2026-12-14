@@ -104,9 +104,12 @@ type Server struct {
 	kv          kv.Store
 	flowState   *kv.Memory
 
-	prCacheMu  sync.RWMutex
-	prCache    map[string]prCacheEntry
-	connectors *connectors.Manager
+	prCacheMu sync.RWMutex
+	prCache   map[string]prCacheEntry
+	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
+	nodeRenewMu sync.Mutex
+	nodeRenewed map[string]time.Time
+	connectors  *connectors.Manager
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
 	larkRegOnce   sync.Once
@@ -254,11 +257,13 @@ func NewServer(deps Dependencies) *Server {
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
+		s.realtimeHub.SetThreadDeviceAuthorizer(s.authorizeThreadDeviceWS)
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
+		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
