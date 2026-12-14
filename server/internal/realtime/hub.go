@@ -290,6 +290,35 @@ func (h *Hub) Close() {
 	}
 }
 
+// DisconnectUser closes every socket userID holds in workspaceID (thread and workspace sockets),
+// for example when they are removed from the workspace: a socket authenticated before the
+// removal must not keep streaming the workspace's events. It returns how many it closed.
+func (h *Hub) DisconnectUser(workspaceID, userID string) int {
+	workspaceID, userID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID)
+	if workspaceID == "" || userID == "" {
+		return 0
+	}
+	var drop []*wsClient
+	h.mu.RLock()
+	for _, subs := range h.threadClients {
+		for c := range subs {
+			if c.workspaceID == workspaceID && c.userID == userID {
+				drop = append(drop, c)
+			}
+		}
+	}
+	for c := range h.workspaceConns[workspaceID] {
+		if c.userID == userID {
+			drop = append(drop, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range drop {
+		c.close() // the read loops then fail and unregister the client
+	}
+	return len(drop)
+}
+
 // HandleThreadWS upgrades `/ws/threads/{id}?after_seq=N`, replays missed events, and pumps live events & client commands.
 func (h *Hub) HandleThreadWS(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
