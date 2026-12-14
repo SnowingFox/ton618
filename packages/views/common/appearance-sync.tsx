@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   clampCodeFontSize,
   subscribeSystemTheme,
+  useAuthMe,
   useBootstrap,
   useComposerStore,
   usePlatform,
@@ -22,8 +23,12 @@ export function AppearanceSync(): null {
   const diffColors = useThemeStore((s) => s.diffColors);
   const bgEffect = useThemeStore((s) => s.bgEffect);
 
-  const bootstrapQuery = useBootstrap();
-  const prefsQuery = usePreferences();
+  // Server preferences need a session; signed out (the sign-in page) there are none to read
+  // (TON-130 F10). `auth/me` is the gate's own query, so this adds no request.
+  const me = useAuthMe({ retry: false });
+  const signedIn = Boolean(me.data);
+  const bootstrapQuery = useBootstrap({ enabled: signedIn });
+  const prefsQuery = usePreferences({ enabled: signedIn });
 
   const hydratedPrefsRef = React.useRef(false);
 

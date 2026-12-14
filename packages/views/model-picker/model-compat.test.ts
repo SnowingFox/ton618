@@ -4,6 +4,7 @@ import {
   filterCompatibleModels,
   findModelEntry,
   isModelCompatible,
+  isModelOffered,
   isModelSelectable,
   pickCompatibleModel,
 } from "./model-compat";
@@ -251,5 +252,48 @@ describe("unavailable routes (no connection gating)", () => {
 
   test("with nothing runnable, the catalog default still applies (it errors at run time)", () => {
     expect(pickCompatibleModel([officialOff], "claude-code")?.key).toBe(officialOff.key);
+  });
+});
+
+describe("signed-out subscriptions (TON-130)", () => {
+  const codexSignedOut = entry({
+    key: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    provider: "openai",
+    routeId: "subscription:codex",
+    routeKind: "subscription",
+    harnesses: ["codex"],
+    featured: true,
+    unavailable: true,
+    signedOut: true,
+  });
+  const codexOfficial = entry({
+    key: "official/gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    provider: "openai",
+    routeId: "official",
+    routeKind: "official",
+    harnesses: ["codex"],
+  });
+
+  test("a signed-out CLI subscription is not offered, unless it is the current pick", () => {
+    expect(isModelOffered(codexSignedOut)).toBe(false);
+    expect(isModelOffered(codexSignedOut, { modelKey: "gpt-6.2-astra", routeId: "subscription:codex" })).toBe(true);
+    expect(isModelOffered(codexSignedOut, { modelKey: "other", routeId: "subscription:codex" })).toBe(false);
+    expect(isModelOffered(codexOfficial)).toBe(true);
+  });
+
+  test("defaults never land on a signed-out subscription", () => {
+    const pick = pickCompatibleModel([codexSignedOut, codexOfficial], "codex");
+    expect(pick?.routeId).toBe("official");
+    // With only the signed-out route there is nothing to offer.
+    expect(pickCompatibleModel([codexSignedOut], "codex")).toBeUndefined();
+    // A thread already on it keeps its model.
+    expect(
+      pickCompatibleModel([codexSignedOut, codexOfficial], "codex", {
+        modelKey: "gpt-6.2-astra",
+        routeId: "subscription:codex",
+      })?.routeId,
+    ).toBe("subscription:codex");
   });
 });

@@ -287,7 +287,7 @@ function compatibleModel(
   harness: HarnessId,
 ): ModelCatalogEntry | undefined {
   // Prefer a model whose route can run; with none, the catalog default (it errors at run time).
-  const compatible = models.filter((m) => m.harnesses.includes(harness));
+  const compatible = models.filter((m) => m.harnesses.includes(harness) && !m.signedOut);
   const runnable = compatible.filter((m) => !m.unavailable);
   const pool = runnable.length > 0 ? runnable : compatible;
   return pool.find((m) => m.featured && !m.older) ?? pool.find((m) => !m.older) ?? pool[0];

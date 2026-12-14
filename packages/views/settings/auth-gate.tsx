@@ -120,5 +120,12 @@ export function AuthGate({
     return <AuthCheckSplash />;
   }
 
+  // The app shell (and its ~20 queries) mounts only once the session answered: a signed-out
+  // visit no longer fires every shell query against 401s before the redirect (TON-130 F10).
+  // Cached `me` (a revisit, the desktop app) renders straight away.
+  if (!me.data && (me.isLoading || isUnauthorized(me.error))) {
+    return <AuthCheckSplash />;
+  }
+
   return <>{children}</>;
 }

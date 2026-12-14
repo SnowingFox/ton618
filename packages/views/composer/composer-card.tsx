@@ -411,16 +411,20 @@ export function ComposerCard({
   // Safety net: a missing, removed, or harness-incompatible model (e.g. a
   // stale/deleted route or DeepSeek on Codex) is swapped for the best compatible one.
   const lastAutoFix = React.useRef<string | null>(null);
+  // A new thread also moves off a subscription that is signed out on this computer (TON-130); a
+  // thread already on it keeps its model and its turn says how to sign in.
   React.useEffect(() => {
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
-    if (current && isModelSelectable(current, harness)) return;
+    const signedOutDefault = Boolean(current?.signedOut) && !resolvedThreadId;
+    if (current && isModelSelectable(current, harness) && !signedOutDefault) return;
     const signature = `${harness}|${modelKey}|${routeId}`;
     if (lastAutoFix.current === signature) return;
     lastAutoFix.current = signature;
-    const pick = pickCompatibleModel(models, harness, { modelKey, routeId }, favorites);
+    const pool = signedOutDefault ? models.filter((m) => !m.signedOut) : models;
+    const pick = pickCompatibleModel(pool, harness, { modelKey, routeId }, favorites);
     if (pick && (pick.key !== modelKey || pick.routeId !== routeId)) applyModel(pick);
-  }, [models, harness, modelKey, routeId, favorites, applyModel]);
+  }, [models, harness, modelKey, routeId, favorites, applyModel, resolvedThreadId]);
 
   const focusInputAt = React.useCallback((pos: number) => {
     window.requestAnimationFrame(() => {

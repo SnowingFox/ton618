@@ -227,6 +227,12 @@ describe("copy", () => {
     );
   });
 
+  test("a zero policy (machines off) never reads as 'after 1s' (TON-130 F6)", () => {
+    expect(
+      describeLifecyclePolicy({ idleSleepAfterSeconds: 0, hibernateAfterSeconds: 0, reclaimAfterSeconds: 0 }),
+    ).toBe("");
+  });
+
   test("wake stages map to transcript copy", () => {
     expect(machineStageCopy("waking")).toBe("Waking machine…");
     expect(machineStageCopy("restoring")).toBe("Restoring checkpoint…");

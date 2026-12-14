@@ -67,6 +67,9 @@ export function MachinesPage(): React.JSX.Element {
   const machineSkeletons = useSkeletonCount("machines", machinesQuery.data?.length);
   const sizes = configQuery.data?.sizes ?? [];
   const policy = configQuery.data?.policy;
+  const policyLine = policy ? describeLifecyclePolicy(policy) : "";
+  // Machines off on this server (prod today): one quiet line, no New action, no empty table.
+  const machinesOff = configQuery.data?.enabled === false && machines.length === 0;
   // A countdown is on screen only while some machine is idle or kept awake.
   const ticking = machines.some((m) => {
     const status = resolveDisplayStatus(m);
@@ -100,17 +103,30 @@ export function MachinesPage(): React.JSX.Element {
               title="Cloud machines"
               count={machines.length > 0 ? machines.length : undefined}
               description={
-                policy
-                  ? `${describeLifecyclePolicy(policy)}.`
-                  : "Sleep when idle and wake on the next message. You pay only while awake."
+                machinesOff
+                  ? "Linux boxes that sleep when idle and wake on the next message."
+                  : policyLine
+                    ? `${policyLine}.`
+                    : "Sleep when idle and wake on the next message. You pay only while awake."
               }
               action={
-                <SectionActionButton
-                  label="New"
-                  onClick={() => setNewMachineOpen(true)}
-                />
+                machinesOff ? undefined : (
+                  <SectionActionButton
+                    label="New"
+                    onClick={() => setNewMachineOpen(true)}
+                  />
+                )
               }
             >
+              {machinesOff ? (
+                <div
+                  data-slot="machines-off"
+                  className="flex items-center justify-center gap-2 rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-5 text-caption text-muted-foreground-2"
+                >
+                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
+                  <span>Cloud machines are turned off on this server.</span>
+                </div>
+              ) : (
               <SettingsCard>
                 {machinesQuery.isLoading ? (
                   Array.from({ length: machineSkeletons }, (_, i) => (
@@ -145,6 +161,7 @@ export function MachinesPage(): React.JSX.Element {
                   ))
                 )}
               </SettingsCard>
+              )}
             </SettingsSection>
 
             {/* Always-on SSH devboxes */}
