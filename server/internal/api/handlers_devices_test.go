@@ -148,7 +148,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	if len(started.Code) != 9 || started.Code[4] != '-' || strings.ContainsAny(started.Code, "IO01L") {
 		t.Fatalf("code %q is not ABCD-2345 from the unambiguous alphabet", started.Code)
 	}
-	if started.ApproveURL != "https://ton.example/machines?pair="+started.Code || started.PollSecret == "" {
+	if started.ApproveURL != "https://ton.example/devices?pair="+started.Code || started.PollSecret == "" {
 		t.Fatalf("start response = %+v", started)
 	}
 	if exp, err := time.Parse(time.RFC3339, started.ExpiresAt); err != nil || time.Until(exp) < 9*time.Minute || time.Until(exp) > 11*time.Minute {

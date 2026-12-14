@@ -78,6 +78,8 @@ type Server struct {
 	grants    grants.Broker
 	pairing   *pairingState
 	metrics   *metricsCache
+	// setupKeyMu serializes setup-key consumption when no shared kv store is wired.
+	setupKeyMu sync.Mutex
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store
@@ -605,28 +607,33 @@ func (s *Server) Router() http.Handler {
 		api.Post("/targets", s.handleCreateTarget)
 		api.Get("/targets/discover/ssh", s.handleDiscoverSSH)
 		api.Get("/targets/discover/docker", s.handleDiscoverDocker)
-		api.Patch("/targets/{id}", s.handleUpdateTarget)
-		api.Delete("/targets/{id}", s.handleDeleteTarget)
-		api.Post("/targets/{id}/probe", s.handleProbeTarget)
-		api.Post("/targets/{id}/enable-bypass-permissions", s.handleEnableTargetBypassPermissions)
-		api.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
-		api.Post("/targets/{id}/docker", s.handleDockerAction)
-		api.Get("/targets/{id}/files", s.handleListTargetFiles)
-		api.Get("/targets/{id}/file", s.handleGetTargetFile)
-		api.Get("/targets/{id}/skills", s.handleListTargetSkills)
-		api.Get("/targets/{id}/dirs", s.handleListTargetDirs)
-		api.Get("/targets/{id}/branches", s.handleListTargetBranches)
-		api.Post("/targets/{id}/branches", s.handleCreateTargetBranch)
-		api.Delete("/targets/{id}/branches", s.handleDeleteTargetBranch)
-		api.Get("/targets/{id}/git", s.handleGetTargetGit)
-		api.Get("/targets/{id}/head", s.handleGetTargetHead)
-		api.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
-		api.Post("/targets/{id}/worktrees", s.handleCreateTargetWorktree)
-		api.Delete("/targets/{id}/worktrees", s.handleRemoveTargetWorktree)
+		// Someone else's personal device target is 404 on every /targets/{id} route (TON-89).
+		api.Group(func(ta chi.Router) {
+			ta.Use(s.requireUsableTarget)
+			ta.Patch("/targets/{id}", s.handleUpdateTarget)
+			ta.Delete("/targets/{id}", s.handleDeleteTarget)
+			ta.Post("/targets/{id}/probe", s.handleProbeTarget)
+			ta.Post("/targets/{id}/enable-bypass-permissions", s.handleEnableTargetBypassPermissions)
+			ta.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
+			ta.Post("/targets/{id}/docker", s.handleDockerAction)
+			ta.Get("/targets/{id}/files", s.handleListTargetFiles)
+			ta.Get("/targets/{id}/file", s.handleGetTargetFile)
+			ta.Get("/targets/{id}/skills", s.handleListTargetSkills)
+			ta.Get("/targets/{id}/dirs", s.handleListTargetDirs)
+			ta.Get("/targets/{id}/branches", s.handleListTargetBranches)
+			ta.Post("/targets/{id}/branches", s.handleCreateTargetBranch)
+			ta.Delete("/targets/{id}/branches", s.handleDeleteTargetBranch)
+			ta.Get("/targets/{id}/git", s.handleGetTargetGit)
+			ta.Get("/targets/{id}/head", s.handleGetTargetHead)
+			ta.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
+			ta.Post("/targets/{id}/worktrees", s.handleCreateTargetWorktree)
+			ta.Delete("/targets/{id}/worktrees", s.handleRemoveTargetWorktree)
+		})
 
 		// Devices & pairing (W1): paired computers and docker pool hosts.
 		api.Post("/devices/pair/start", s.handlePairStart)
 		api.Post("/devices/pair/poll", s.handlePairPoll)
+		api.Post("/devices/setup-keys", s.handleCreateSetupKey)
 		api.Get("/devices/pairings", s.handleListPairings)
 		api.Post("/devices/pairings/{id}/approve", s.handleApprovePairing)
 		api.Post("/devices/pairings/{id}/reject", s.handleRejectPairing)

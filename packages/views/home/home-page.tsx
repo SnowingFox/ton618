@@ -89,6 +89,8 @@ import {
 } from "../machines/machine-model";
 import { MachineStatusDot, MachineStatusLabel } from "../machines/machine-status";
 import { NewMachineDialog } from "../machines/new-machine-dialog";
+import { AddDeviceDialog } from "../machines/devices-section";
+import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
 
@@ -176,6 +178,7 @@ export function HomePage(): React.JSX.Element {
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   const [targetMenuOpen, setTargetMenuOpen] = React.useState(false);
   // A machine picked before its execution target exists (just created) is tracked by id.
   const [machineChoice, setMachineChoice] = React.useState<string | null>(null);
@@ -813,39 +816,40 @@ export function HomePage(): React.JSX.Element {
                     </DropdownMenuItem>
                   ))}
 
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
+                {targets.length === 0 && !targetsQuery.isLoading ? (
+                  // No device yet: one quiet entry that opens Add a device.
+                  <DropdownMenuItem
+                    data-slot="add-device-entry"
+                    onClick={() => {
+                      setTargetMenuOpen(false);
+                      setAddDeviceOpen(true);
+                    }}
+                  >
                     <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span className="flex-1 truncate text-foreground">
-                      Other devices
-                    </span>
-                    {!isCloudAuto && !selectedMachine && activeTarget && (
-                      <Check className="size-3.5 shrink-0 text-foreground" />
-                    )}
-                    <span className="text-caption text-muted-foreground-2 tabular-nums">
-                      {targets.length}
-                    </span>
-                  </DropdownMenuSubTrigger>
+                    <span className="flex-1 truncate text-foreground">Add a device</span>
+                    <Plus className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
+                      <span className="flex-1 truncate text-foreground">
+                        Other devices
+                      </span>
+                      {!isCloudAuto && !selectedMachine && activeTarget && (
+                        <Check className="size-3.5 shrink-0 text-foreground" />
+                      )}
+                      <span className="text-caption text-muted-foreground-2 tabular-nums">
+                        {targets.length}
+                      </span>
+                    </DropdownMenuSubTrigger>
 
-                  <DropdownMenuSubContent sideOffset={6} className="w-64">
-                    {targets.length === 0 ? (
-                      <div className="px-2 py-2 text-caption text-muted-foreground-2">
-                        No devices yet
-                      </div>
-                    ) : (
-                      targets.map((target) => {
+                    <DropdownMenuSubContent sideOffset={6} className="w-64">
+                      {targets.map((target) => {
                         const isSelected =
                           !isCloudAuto &&
                           !selectedMachine &&
                           activeTarget?.id === target.id;
-                        const subtitle =
-                          target.kind === "ssh"
-                            ? target.ssh?.hostAlias || target.ssh?.host || "SSH devbox"
-                            : target.kind === "docker"
-                              ? target.docker?.containerName ||
-                                target.docker?.image ||
-                                "Docker"
-                              : compactPath(target.defaultCwd) || "This machine";
                         return (
                           <DropdownMenuItem
                             key={target.id}
@@ -868,7 +872,7 @@ export function HomePage(): React.JSX.Element {
                                 />
                               </span>
                               <span className="truncate text-micro text-muted-foreground-2">
-                                {subtitle}
+                                {getDevboxSubtitle(target)}
                               </span>
                             </div>
                             {isSelected && (
@@ -876,18 +880,28 @@ export function HomePage(): React.JSX.Element {
                             )}
                           </DropdownMenuItem>
                         );
-                      })
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => nav.push("/devices")}
-                      className="text-muted-foreground-1 hover:text-foreground"
-                    >
-                      <Settings2 className="size-3.5" />
-                      <span>Manage devices</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                      })}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setTargetMenuOpen(false);
+                          setAddDeviceOpen(true);
+                        }}
+                        className="text-muted-foreground-1 hover:text-foreground"
+                      >
+                        <Plus className="size-3.5" />
+                        <span>Add a device…</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => nav.push("/devices")}
+                        className="text-muted-foreground-1 hover:text-foreground"
+                      >
+                        <Settings2 className="size-3.5" />
+                        <span>Manage devices</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -1148,6 +1162,8 @@ export function HomePage(): React.JSX.Element {
         defaultProjectId={selectedProject?.id}
         onCreated={selectMachine}
       />
+
+      <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
 
       <AddProjectDialog
         open={addProjectOpen}
