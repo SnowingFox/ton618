@@ -104,7 +104,7 @@ func parseDueAtInput(raw string) (string, error) {
 	return t.UTC().Format(time.RFC3339), nil
 }
 
-func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue) {
+func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue, workspaceID ...string) {
 	if s.realtimeHub == nil {
 		return
 	}
@@ -113,10 +113,22 @@ func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue
 		v := *iss
 		cp = &v
 	}
+	ws := ""
+	if iss != nil {
+		ws = iss.WorkspaceID
+	}
+	if ws == "" && len(workspaceID) > 0 {
+		ws = workspaceID[0]
+	}
+	if ws == "" {
+		// Without a workspace the hub would send the event to the default workspace's sockets.
+		return
+	}
 	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		Type:    evType,
-		IssueID: issueID,
-		Issue:   cp,
+		WorkspaceID: ws,
+		Type:        evType,
+		IssueID:     issueID,
+		Issue:       cp,
 	})
 }
 
@@ -246,7 +258,11 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
-	captainID := strings.TrimSpace(in.CaptainID)
+	captainID, ok := s.resolveCaptainRef(r, in.CaptainID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return
+	}
 	parentIssueID := strings.TrimSpace(in.ParentIssueID)
 	assignedThreadID := strings.TrimSpace(in.AssignedThreadID)
 
@@ -436,11 +452,10 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		patch.AssignedThreadID = &threadID
 	}
 	if in.CaptainID.Set {
-		captainID := in.CaptainID.Value
-		if captainID != "" {
-			if capTh, cErr := s.db.GetThreadByIDOrCode(ctx, wsID, captainID); cErr == nil {
-				captainID = capTh.ID
-			}
+		captainID, ok := s.resolveCaptainRef(r, in.CaptainID.Value)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not_found", "captain not found")
+			return
 		}
 		patch.CaptainID = &captainID
 	}
@@ -481,7 +496,7 @@ func (s *Server) handleDeleteIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.broadcastIssueEvent("issue.deleted", existing.ID, nil)
+	s.broadcastIssueEvent("issue.deleted", existing.ID, nil, existing.WorkspaceID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -961,7 +976,11 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	captainID := strings.TrimSpace(in.CaptainID)
+	captainID, ok := s.resolveCaptainRef(r, in.CaptainID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return
+	}
 	imported := make([]protocol.Issue, 0, len(ghIssues))
 	for _, ghIss := range ghIssues {
 		if wantNums != nil && !wantNums[ghIss.Number] {

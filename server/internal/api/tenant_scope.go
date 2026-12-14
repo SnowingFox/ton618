@@ -226,6 +226,34 @@ func (s *Server) loadAccessibleBot(w http.ResponseWriter, r *http.Request, botID
 	return bot, true
 }
 
+// resolveCaptainRef resolves a captain id or code from a request body to a captain the caller
+// may see in their workspace (""/true for an empty ref). ok=false: unknown, foreign, private to
+// someone else, or not a captain.
+func (s *Server) resolveCaptainRef(r *http.Request, ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", true
+	}
+	th, err := s.db.GetThreadByIDOrCode(r.Context(), s.callerWorkspaceID(r), ref)
+	if err != nil || !th.IsCaptain || !s.canAccessThread(auth.FromContext(r.Context()), th) {
+		return "", false
+	}
+	return th.ID, true
+}
+
+// threadRefAccessible reports whether a thread id from a request body (a captainId) names a
+// thread the caller may see in their workspace; empty ids pass. TON-104: a foreign captainId
+// would hand the bot's env vars and CREW.md to the caller's turns and wake the bot with
+// caller-written crew events.
+func (s *Server) threadRefAccessible(r *http.Request, threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return true
+	}
+	th, err := s.db.GetThread(r.Context(), threadID)
+	return err == nil && s.canAccessThread(auth.FromContext(r.Context()), th)
+}
+
 // loadAccessibleThread loads a thread by ID and verifies caller workspace + private visibility,
 // returning 404 on any unauthorized access so callers cannot probe foreign thread IDs.
 func (s *Server) loadAccessibleThread(w http.ResponseWriter, r *http.Request, threadID string) (protocol.Thread, bool) {
