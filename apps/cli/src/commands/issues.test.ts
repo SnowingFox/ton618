@@ -5,6 +5,8 @@ import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import {
   describeIssueEvent,
+  findIssueLink,
+  formatIssueChildrenText,
   formatIssueDetailText,
   formatIssueDue,
   formatIssueListText,
@@ -419,6 +421,18 @@ describe('ton issues command', () => {
         if (method === 'DELETE' && path === '/api/issues/TON-12/links/lnk-99') {
           return { status: 204 };
         }
+        if (method === 'GET' && path === '/api/issues/TON-12') {
+          const prLink = {
+            id: 'lnk-99',
+            issueId: ISSUE_1_ID,
+            kind: 'pr' as const,
+            repo: 'acme/ton618',
+            prNumber: 55,
+            prUrl: 'https://github.com/acme/ton618/pull/55',
+            createdAt: '2026-12-10T00:00:00Z',
+          };
+          return { body: { ...DETAIL_1, links: [...DETAIL_1.links, prLink] } };
+        }
         return notFound;
       },
       { env: { TON618_THREAD_ID: THREAD_ID } }
@@ -457,7 +471,7 @@ describe('ton issues command', () => {
 
     output.stdout = '';
     expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', 'lnk-99'], '/repo', runtime)).toBe(0);
-    expect(output.stdout).toContain('Removed link lnk-99 from issue TON-12.');
+    expect(output.stdout).toContain('Removed link lnk-99 (PR #55) from issue TON-12.');
 
     // Rejects passing both --thread and --pr
     output.stderr = '';
@@ -805,5 +819,106 @@ describe('ton issues command', () => {
       'changed priority normal \u2192 urgent'
     );
     expect(describeIssueEvent({ ...base, kind: 'something_new' })).toBe('something new');
+  });
+});
+
+describe('ton issues: assign, status, children, unlink by target, create --parent', () => {
+  const routes = ({ method, path, body, query }: { method: string; path: string; body?: unknown; query: URLSearchParams }) => {
+    if (method === 'PATCH' && path === '/api/issues/TON-12') {
+      const patch = body as Record<string, unknown>;
+      return {
+        body: {
+          ...ISSUE_1,
+          status: (patch.status as string) ?? ISSUE_1.status,
+          assignedThreadId: patch.assignedThreadId === null ? undefined : ISSUE_1.assignedThreadId,
+        },
+      };
+    }
+    if (method === 'GET' && path === '/api/issues' && query.get('parentIssueId') === 'TON-12') {
+      return { body: [ISSUE_2, { ...ISSUE_2, id: 'c3', code: 'TON-14', title: 'Docs', status: 'todo' }] };
+    }
+    if (method === 'GET' && path === '/api/issues/TON-12') return { body: DETAIL_1 };
+    if (method === 'DELETE' && path.startsWith('/api/issues/TON-12/links/')) return { status: 204 };
+    if (method === 'POST' && path === '/api/issues') {
+      return { status: 201, body: { ...ISSUE_2, ...(body as object), code: 'TON-15' } };
+    }
+    return notFound;
+  };
+
+  test('`assign` takes TH-n, me and none; codes pass straight to the server', async () => {
+    const { runtime, output, requests } = createTestRuntime(routes, { env: { TON618_THREAD_ID: THREAD_ID } });
+    expect(await runCli(['node', 'ton', 'issues', 'assign', 'ton-12', 'th-7'], '/repo', runtime)).toBe(0);
+    expect(requests).toEqual([expect.objectContaining({ method: 'PATCH', path: '/api/issues/TON-12', body: { assignedThreadId: 'TH-7' } })]);
+    expect(stripAnsi(output.stdout)).toContain('Assigned issue TON-12');
+    expect(stripAnsi(output.stdout)).toContain('assignee=TH-7');
+
+    expect(await runCli(['node', 'ton', 'issues', 'assign', 'TON-12', 'me', '--status', 'in-progress'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ assignedThreadId: THREAD_ID, status: 'in_progress' });
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'issues', 'assign', 'TON-12', 'none', '--json'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ assignedThreadId: null });
+    expect(JSON.parse(output.stdout).code).toBe('TON-12');
+
+    expect(await runCli(['node', 'ton', 'issues', 'assign', 'TON-12'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: ton issues assign <code|id> <TH-n|threadId|me|none>');
+  });
+
+  test('`status` sets one status and validates it', async () => {
+    const { runtime, output, requests } = createTestRuntime(routes);
+    expect(await runCli(['node', 'ton', 'issues', 'status', 'TON-12', 'needs-you'], '/repo', runtime)).toBe(0);
+    expect(requests[0]).toMatchObject({ method: 'PATCH', body: { status: 'needs_you' } });
+    expect(stripAnsi(output.stdout)).toContain('Updated issue TON-12');
+    expect(stripAnsi(output.stdout)).toContain('status=needs_you');
+
+    expect(await runCli(['node', 'ton', 'issues', 'status', 'TON-12', 'shipped'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('--status must be one of needs_you, todo, in_progress, in_review, done, cancelled');
+    expect(await runCli(['node', 'ton', 'issues', 'status', 'TON-12'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: ton issues status <code|id>');
+    expect(requests).toHaveLength(1);
+  });
+
+  test('`children` lists sub-issues with a done count and forwards --status', async () => {
+    const { runtime, output, requests } = createTestRuntime(routes);
+    expect(await runCli(['node', 'ton', 'issues', 'children', 'TON-12', '--status', 'open'], '/repo', runtime)).toBe(0);
+    const q = new URLSearchParams(requests[0]?.query);
+    expect(q.get('parentIssueId')).toBe('TON-12');
+    expect(q.get('status')).toBe('open');
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('Sub-issues of TON-12 (1/2 done):');
+    expect(plain).toMatch(/TON-14\s+todo/);
+    expect(formatIssueChildrenText('TON-9', [], false)).toContain('ton issues create --parent TON-9 --title "..."');
+  });
+
+  test('`create --parent` sends the parent id; `unlink` finds links by thread or PR', async () => {
+    const { runtime, output, requests } = createTestRuntime(routes);
+    expect(
+      await runCli(['node', 'ton', 'issues', 'create', '--title', 'Child piece', '--parent', ISSUE_1_ID], '/repo', runtime)
+    ).toBe(0);
+    expect(requests[0]?.body).toMatchObject({ title: 'Child piece', parentIssueId: ISSUE_1_ID });
+    expect(output.stdout).toContain('Created issue TON-15');
+
+    expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', '--thread', 'TH-7'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/issues/TON-12/links/lnk-thread-1' });
+    expect(output.stdout).toContain('Removed link lnk-thread-1 (thread TH-7) from issue TON-12. It is still assigned');
+
+    expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', '--pr', '#42'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.path).toBe('/api/issues/TON-12/links/lnk-pr-1');
+    expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', 'lnk-p'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.path).toBe('/api/issues/TON-12/links/lnk-pr-1');
+
+    expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', '--pr', '#7'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('No matching link. Links on TON-12: lnk-thread-1 (thread TH-7), lnk-pr-1 (PR #42).');
+    expect(await runCli(['node', 'ton', 'issues', 'unlink', 'TON-12', 'lnk-pr-1', '--pr', '#42'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: ton issues unlink');
+  });
+
+  test('findIssueLink matches ids, prefixes, threads and PR URLs', () => {
+    const links = DETAIL_1.links;
+    expect(findIssueLink(links, 'TON-12', { linkId: 'LNK-PR-1' }).id).toBe('lnk-pr-1');
+    expect(findIssueLink(links, 'TON-12', { threadId: THREAD_ID }).id).toBe('lnk-thread-1');
+    expect(findIssueLink(links, 'TON-12', { pr: 'https://github.com/acme/ton618/pull/42/' }).id).toBe('lnk-pr-1');
+    expect(() => findIssueLink(links, 'TON-12', { linkId: 'lnk-' })).toThrow('More than one link matches');
+    expect(() => findIssueLink([], 'TON-12', { pr: '1' })).toThrow('Issue TON-12 has no links.');
   });
 });

@@ -6,29 +6,11 @@ import { withApiHints } from '../../cli/api-errors';
 import { SilentError } from '../../errors';
 import {
   resolveCurrentThreadId,
-  resolveThreadId,
+  resolveThreadRef,
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../../runtime';
 import { formatDuration, formatRelativeTime, formatStatus, truncate } from '../../ui/format';
-
-const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
-
-/**
- * Resolve a thread reference for endpoints that accept a thread id or code: codes (`TH-12`)
- * and full ids pass through, `me` is $TON618_THREAD_ID, anything else resolves as an id
- * prefix or title.
- */
-export const resolveThreadRef = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
-  raw: string,
-  runtime: TonCommandRuntime,
-  options?: GlobalCliOptions
-): Promise<string> => {
-  const trimmed = raw.trim();
-  if (THREAD_CODE_RE.test(trimmed)) return trimmed.toUpperCase();
-  return resolveThreadId(client, trimmed, runtime, options);
-};
 
 /** `running`, `idle`, or `needs you (awaiting_approval)`: the word an agent acts on. */
 export const describeThreadState = (status: string, needsYou?: boolean): string => {

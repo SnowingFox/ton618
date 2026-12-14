@@ -20,9 +20,11 @@ import { isFullId, resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
+  isThreadCode,
   resolveCurrentThreadId,
   resolveProjectId,
   resolveThreadId,
+  resolveThreadRef,
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
@@ -62,7 +64,7 @@ export type IssuesCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton issues <list|show|events|create|update|delete|link|unlink|comment|import-github> [...args]';
+  'ton issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args]';
 
 const ISSUE_STATUSES: readonly IssueStatus[] = [
   'needs_you',
@@ -618,6 +620,89 @@ const resolveThreadFilter = async (
   return resolveThreadId(client, trimmed, runtime, options);
 };
 
+/** One-line result of an issue write: code, status, priority, assignee, title. */
+const formatIssueWriteLine = (verb: string, issue: Issue, colorize: boolean): string => {
+  const assignee = issue.assignedThreadId ? formatIssueThreadCell(issue) : undefined;
+  return [
+    `${verb} issue ${issue.code} (${shortId(issue.id)})`,
+    `status=${formatIssueStatus(issue.status, colorize)}`,
+    `priority=${issue.priority}`,
+    ...(assignee ? [`assignee=${assignee}`] : []),
+    ...(issue.dueAt ? [`due=${dueDate(issue.dueAt)}`] : []),
+    `title=${JSON.stringify(issue.title)}`,
+  ].join('  ');
+};
+
+const NONE_VALUES = new Set(['', 'none', 'nobody', '-']);
+
+/** `TON-12`'s sub-issues as a table, with a done count. */
+export const formatIssueChildrenText = (
+  parentRef: string,
+  children: Issue[],
+  colorize: boolean
+): string => {
+  if (children.length === 0) {
+    const bold = (s: string) => (colorize ? pc.bold(s) : s);
+    return `${bold(`Sub-issues of ${parentRef} (0):`)}\n  (none; add one with \`ton issues create --parent ${parentRef} --title "..."\`)`;
+  }
+  const done = children.filter((c) => c.status === 'done').length;
+  return formatIssueListText(
+    children,
+    colorize,
+    `Sub-issues of ${parentRef} (${done}/${children.length} done):`
+  );
+};
+
+const PR_NUMBER_RE = /^#?(\d+)$/;
+
+/**
+ * Find the link `ton issues unlink` means: a link id (or unique prefix), `--thread <id|TH-n|me>`,
+ * or `--pr <url|#n>`. Throws a usage error listing the issue's links when nothing matches.
+ */
+export const findIssueLink = (
+  links: IssueLink[],
+  issueRef: string,
+  target: { linkId?: string; threadId?: string; threadCode?: string; pr?: string }
+): IssueLink => {
+  const describe = () =>
+    links.length === 0
+      ? `Issue ${issueRef} has no links.`
+      : `Links on ${issueRef}: ${links
+          .map((l) =>
+            l.kind === 'thread'
+              ? `${l.id} (thread ${l.threadCode || shortId(l.threadId ?? '')})`
+              : `${l.id} (PR ${l.prNumber ? `#${l.prNumber}` : l.prUrl})`
+          )
+          .join(', ')}.`;
+  let matches: IssueLink[] = [];
+  if (target.linkId) {
+    const want = target.linkId.toLowerCase();
+    const exact = links.filter((l) => l.id.toLowerCase() === want);
+    matches = exact.length > 0 ? exact : links.filter((l) => l.id.toLowerCase().startsWith(want));
+  } else if (target.threadId || target.threadCode) {
+    matches = links.filter(
+      (l) =>
+        l.kind === 'thread' &&
+        ((target.threadId && l.threadId === target.threadId) ||
+          (target.threadCode && l.threadCode?.toUpperCase() === target.threadCode))
+    );
+  } else if (target.pr) {
+    const pr = target.pr.trim();
+    const num = PR_NUMBER_RE.exec(pr)?.[1];
+    const url = pr.replace(/\/+$/, '').toLowerCase();
+    matches = links.filter(
+      (l) =>
+        l.kind === 'pr' &&
+        (num ? l.prNumber === Number(num) : (l.prUrl ?? '').replace(/\/+$/, '').toLowerCase() === url)
+    );
+  }
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    throw new SilentError(`More than one link matches; pass a link id. ${describe()}`);
+  }
+  throw new SilentError(`No matching link. ${describe()}`);
+};
+
 export const runIssuesCommand = async (
   args: string[],
   options: IssuesCommandOptions,
@@ -709,6 +794,70 @@ export const runIssuesCommand = async (
       return 0;
     }
 
+    case 'children':
+    case 'subs':
+    case 'sub-issues': {
+      const rawRef = optString(rest[0]);
+      if (!rawRef) {
+        throw new SilentError('Usage: ton issues children <code|id> [--status <status|open>]');
+      }
+      const ref = await resolveIssueRef(client, rawRef);
+      const children = await client.listIssues({
+        parentIssueId: ref,
+        status: parseListStatus(options.status),
+        limit: optInt(options.limit, '--limit', 1, 500) ?? 500,
+      });
+      if (isJsonMode(options)) {
+        writeJson(runtime, children);
+        return 0;
+      }
+      writeLine(runtime, formatIssueChildrenText(ref, children, colorize));
+      return 0;
+    }
+
+    case 'status': {
+      const rawRef = optString(rest[0]);
+      const rawStatus = optString(rest[1]) ?? optString(options.status);
+      if (!rawRef || !rawStatus) {
+        throw new SilentError(
+          'Usage: ton issues status <code|id> <needs_you|todo|in_progress|in_review|done|cancelled>'
+        );
+      }
+      const status = parseIssueStatus(rawStatus);
+      const ref = await resolveIssueRef(client, rawRef);
+      const updated = await client.updateIssue(ref, { status });
+      if (isJsonMode(options)) {
+        writeJson(runtime, updated);
+        return 0;
+      }
+      writeLine(runtime, formatIssueWriteLine('Updated', updated, colorize));
+      return 0;
+    }
+
+    case 'assign': {
+      const rawRef = optString(rest[0]);
+      const rawThread = optString(rest[1]) ?? optString(options.thread) ?? optString(options.assign);
+      if (!rawRef || !rawThread) {
+        throw new SilentError('Usage: ton issues assign <code|id> <TH-n|threadId|me|none>');
+      }
+      const ref = await resolveIssueRef(client, rawRef);
+      const assignedThreadId = NONE_VALUES.has(rawThread.toLowerCase())
+        ? null
+        : await resolveThreadRef(client, rawThread, runtime, options);
+      const patch: UpdateIssueInput = { assignedThreadId };
+      if (options.status !== undefined) patch.status = parseIssueStatus(options.status);
+      const updated = await client.updateIssue(ref, patch);
+      if (isJsonMode(options)) {
+        writeJson(runtime, updated);
+        return 0;
+      }
+      writeLine(
+        runtime,
+        formatIssueWriteLine(assignedThreadId === null ? 'Unassigned' : 'Assigned', updated, colorize)
+      );
+      return 0;
+    }
+
     case 'events':
     case 'activity':
     case 'timeline': {
@@ -780,7 +929,7 @@ export const runIssuesCommand = async (
 
       const assignRaw = optString(options.assign);
       const assignedThreadId = assignRaw
-        ? await resolveThreadId(client, assignRaw, runtime, options)
+        ? await resolveThreadRef(client, assignRaw, runtime, options)
         : undefined;
 
       const labels =
@@ -804,16 +953,7 @@ export const runIssuesCommand = async (
         writeJson(runtime, created);
         return 0;
       }
-      writeLine(
-        runtime,
-        [
-          `Created issue ${created.code} (${shortId(created.id)})`,
-          `status=${formatIssueStatus(created.status, colorize)}`,
-          `priority=${created.priority}`,
-          ...(created.dueAt ? [`due=${dueDate(created.dueAt)}`] : []),
-          `title=${JSON.stringify(created.title)}`,
-        ].join('  ')
-      );
+      writeLine(runtime, formatIssueWriteLine('Created', created, colorize));
       return 0;
     }
 
@@ -855,7 +995,7 @@ export const runIssuesCommand = async (
         patch.assignedThreadId =
           rawAssign === '' || rawAssign.toLowerCase() === 'none'
             ? null
-            : await resolveThreadId(client, rawAssign, runtime, options);
+            : await resolveThreadRef(client, rawAssign, runtime, options);
       }
       if (options.captain !== undefined) {
         const rawCaptain = String(options.captain).trim();
@@ -888,16 +1028,7 @@ export const runIssuesCommand = async (
         writeJson(runtime, updated);
         return 0;
       }
-      writeLine(
-        runtime,
-        [
-          `Updated issue ${updated.code} (${shortId(updated.id)})`,
-          `status=${formatIssueStatus(updated.status, colorize)}`,
-          `priority=${updated.priority}`,
-          ...(updated.dueAt ? [`due=${dueDate(updated.dueAt)}`] : []),
-          `title=${JSON.stringify(updated.title)}`,
-        ].join('  ')
-      );
+      writeLine(runtime, formatIssueWriteLine('Updated', updated, colorize));
       return 0;
     }
 
@@ -945,7 +1076,7 @@ export const runIssuesCommand = async (
       let input: CreateIssueLinkInput;
 
       if (threadRaw) {
-        const threadId = await resolveThreadId(client, threadRaw, runtime, options);
+        const threadId = await resolveThreadRef(client, threadRaw, runtime, options);
         input = { kind: 'thread', threadId };
       } else {
         const parsed = prRaw ? parseGitHubPRUrl(prRaw) : {};
@@ -983,18 +1114,45 @@ export const runIssuesCommand = async (
     }
 
     case 'unlink': {
+      const usage =
+        'Usage: ton issues unlink <code|id> (<linkId> | --thread <TH-n|id|me> | --pr <url|#n>)';
       const rawRef = optString(rest[0]);
-      const linkId = optString(rest[1]);
-      if (!rawRef || !linkId) {
-        throw new SilentError('Usage: ton issues unlink <code|id> <linkId>');
+      const linkRaw = optString(rest[1]);
+      const threadRaw = optString(options.thread);
+      const prRaw = optString(options.pr);
+      const given = [linkRaw, threadRaw, prRaw].filter(Boolean).length;
+      if (!rawRef || given !== 1) {
+        throw new SilentError(usage);
       }
       const ref = await resolveIssueRef(client, rawRef);
-      await client.removeIssueLink(ref, linkId);
+      let threadId: string | undefined;
+      let threadCode: string | undefined;
+      if (threadRaw) {
+        if (isThreadCode(threadRaw)) threadCode = threadRaw.toUpperCase();
+        else threadId = await resolveThreadId(client, threadRaw, runtime, options);
+      }
+      const detail = await client.getIssue(ref);
+      const links = detail.links.length > 0 ? detail.links : (detail.issue.links ?? []);
+      const link = findIssueLink(links, detail.issue.code || ref, {
+        linkId: linkRaw,
+        threadId,
+        threadCode,
+        pr: prRaw,
+      });
+      await client.removeIssueLink(ref, link.id);
       if (isJsonMode(options)) {
-        writeJson(runtime, { ok: true, issue: ref, linkId, action: 'unlink' });
+        writeJson(runtime, { ok: true, issue: ref, linkId: link.id, kind: link.kind, action: 'unlink' });
         return 0;
       }
-      writeLine(runtime, `Removed link ${linkId} from issue ${ref}.`);
+      const what =
+        link.kind === 'thread'
+          ? `thread ${link.threadCode || shortId(link.threadId ?? '')}`
+          : `PR ${link.prNumber ? `#${link.prNumber}` : link.prUrl}`;
+      const note =
+        link.kind === 'thread' && detail.issue.assignedThreadId && link.threadId === detail.issue.assignedThreadId
+          ? ` It is still assigned; \`ton issues assign ${ref} none\` clears that.`
+          : '';
+      writeLine(runtime, `Removed link ${link.id} (${what}) from issue ${ref}.${note}`);
       return 0;
     }
 
@@ -1095,23 +1253,23 @@ export const registerIssuesCommand = (
     .alias('iss')
     .usage(USAGE)
     .option('--project <id>', 'Project ID, slug, or name (default $TON618_PROJECT_ID on create)')
-    .option('--status <status>', 'Status: needs_you|todo|in_progress|in_review|done|cancelled (list also accepts open)')
+    .option('--status <status>', 'Status: needs_you|todo|in_progress|in_review|done|cancelled (list/children also accept open)')
     .option('--priority <priority>', 'Priority: urgent|high|normal|low (create, update)')
     .option('--title <title>', 'Issue title (create, update)')
     .option('--description <text>', 'Issue description (create, update)')
     .option('--parent <code|id>', 'Parent issue code or ID ("none" clears on update)')
     .option('--root', 'Only root issues without a parent (list)')
     .option('--all', "List every issue, not just the current bot's (list)")
-    .option('--thread <id>', 'Filter by thread ID/prefix/"me" (list) or link a thread (link)')
+    .option('--thread <id>', 'Filter by thread (list); thread to link/unlink/assign: TH-n, ID/prefix, or "me"')
     .option('--assignee <thread>', 'Filter by assigned thread ID/code/"me" (list)')
     .option('--mentions <thread>', 'Filter to issues that @mention a thread ID/"me" (list)')
-    .option('--assign <threadId>', 'Assign thread ID/prefix/"me" ("none" clears on update)')
+    .option('--assign <threadId>', 'Assign thread TH-n, ID/prefix or "me" ("none" clears on update)')
     .option('--due <date>', 'Due date YYYY-MM-DD or RFC3339 ("none" clears on update)')
     .option('--labels <labels>', 'Comma-separated labels ("none" clears on update)')
     .option('--filter <filter>', 'Events to show: all|comments|agents (events)')
     .option('-q, --query <text>', 'Search issues by title or code (list)')
-    .option('--limit <n>', 'Max issues to return (list)')
-    .option('--pr <url>', 'GitHub PR URL to link (link)')
+    .option('--limit <n>', 'Max issues to return (list, children)')
+    .option('--pr <url>', 'GitHub PR URL to link (link), or URL/#number to unlink (unlink)')
     .option('--repo <owner/repo>', 'GitHub repository owner/repo for PR link (link)')
     .option('--pr-number <n>', 'GitHub PR number for PR link (link)')
     .option('--state <state>', 'GitHub issue state: open|closed|all (import-github)')

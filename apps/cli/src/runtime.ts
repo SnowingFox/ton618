@@ -446,6 +446,27 @@ export const resolveThreadId = async (
   return trimmed;
 };
 
+const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+
+/** True when `input` looks like a thread short code such as `TH-12`. */
+export const isThreadCode = (input: string): boolean => THREAD_CODE_RE.test(input.trim());
+
+/**
+ * Resolve a thread reference for endpoints that accept a thread id or code: codes (`TH-12`)
+ * pass through uppercased without a list call, everything else goes through
+ * {@link resolveThreadId} (`me`, full ids, short id prefixes, exact titles).
+ */
+export const resolveThreadRef = async (
+  client: Ton618ApiClient,
+  input: string,
+  runtime: TonCommandRuntime,
+  options?: GlobalCliOptions
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (isThreadCode(trimmed)) return trimmed.toUpperCase();
+  return resolveThreadId(client, trimmed, runtime, options);
+};
+
 /**
  * Resolve a captain reference (explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
  */

@@ -5,9 +5,9 @@ import { writeJson, writeLine } from '../../cli/ai-output';
 import { withApiHints } from '../../cli/api-errors';
 import { optInt } from '../../cli/args';
 import { SilentError } from '../../errors';
-import { resolveCurrentThreadId, type TonCommandRuntime } from '../../runtime';
+import { resolveCurrentThreadId, resolveThreadRef, type TonCommandRuntime } from '../../runtime';
 import { formatRelativeTime, formatStatus, truncate } from '../../ui/format';
-import { describeThreadState, resolveThreadRef } from './peek';
+import { describeThreadState } from './peek';
 import type { ThreadsRelatedOptions } from './types';
 
 const NOT_IN_THREAD =
