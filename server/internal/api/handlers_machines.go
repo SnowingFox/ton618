@@ -59,17 +59,10 @@ func (s *Server) requireMachines(w http.ResponseWriter) bool {
 	return true
 }
 
-// machineWorkspace is the caller's workspace (principal) with the server default as fallback.
+// machineWorkspace is the caller's workspace and user (principal), with the server defaults as
+// fallback in local mode only: in jwt mode a principal without a workspace matches nothing.
 func (s *Server) machineWorkspace(r *http.Request) (string, string) {
-	p := auth.FromContext(r.Context())
-	ws, user := p.WorkspaceID, p.UserID
-	if ws == "" {
-		ws = s.workspaceID
-	}
-	if user == "" {
-		user = s.userID
-	}
-	return ws, user
+	return s.callerWorkspaceID(r), s.callerUserID(r)
 }
 
 // loadMachine fetches a machine and checks it belongs to the caller's workspace.
