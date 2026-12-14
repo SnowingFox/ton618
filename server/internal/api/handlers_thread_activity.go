@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -98,7 +100,7 @@ func (s *Server) buildThreadActivity(ctx context.Context, th protocol.Thread, st
 	for _, step := range src.Steps {
 		act.Steps = append(act.Steps, protocol.ThreadActivityStep{
 			Tool:    step.ToolName,
-			Summary: activityStepSummary(step.ToolName, step.Input, step.Paths),
+			Summary: activityStepSummary(step.ToolName, withPartialInput(step.Input, step.Partial), step.Paths),
 			Status:  step.Status,
 		})
 	}
@@ -110,9 +112,18 @@ func (s *Server) buildThreadActivity(ctx context.Context, th protocol.Thread, st
 
 	var issuePR *protocol.ThreadActivityPR
 	if issues, iErr := s.db.ListIssuesForThread(ctx, th.WorkspaceID, th.ID); iErr == nil {
-		sort.SliceStable(issues, func(i, j int) bool {
-			return issues[i].AssignedThreadID == th.ID && issues[j].AssignedThreadID != th.ID
-		})
+		// Assigned before linked, open before done/cancelled.
+		rank := func(iss protocol.Issue) int {
+			r := 0
+			if iss.AssignedThreadID != th.ID {
+				r += 2
+			}
+			if iss.Status == protocol.IssueStatusDone || iss.Status == protocol.IssueStatusCancelled {
+				r++
+			}
+			return r
+		}
+		sort.SliceStable(issues, func(i, j int) bool { return rank(issues[i]) < rank(issues[j]) })
 		for i, iss := range issues {
 			if i < activityIssueMax {
 				act.Issues = append(act.Issues, protocol.ThreadActivityIssue{
@@ -120,7 +131,8 @@ func (s *Server) buildThreadActivity(ctx context.Context, th protocol.Thread, st
 					Assigned: iss.AssignedThreadID == th.ID,
 				})
 			}
-			if issuePR == nil && iss.AssignedThreadID == th.ID {
+			// Only the PR of open work it is assigned: a finished issue's PR is history.
+			if issuePR == nil && rank(iss) == 0 {
 				for k := len(iss.Links) - 1; k >= 0; k-- {
 					if l := iss.Links[k]; l.Kind == protocol.IssueLinkPR && strings.TrimSpace(l.PRURL) != "" {
 						issuePR = &protocol.ThreadActivityPR{Number: l.PRNumber, URL: l.PRURL}
@@ -244,6 +256,50 @@ func activityStepSummary(toolName string, input map[string]any, paths []string) 
 		input["command"] = strings.Join(words, " ")
 	}
 	return claudeevents.ToolActivity(name, input)
+}
+
+// activityDetailKeys are the input fields a step summary reads (see claudeevents.ToolActivity).
+var activityDetailKeys = []string{"command", "cmd", "file_path", "filePath", "notebook_path", "path", "pattern", "description", "query", "url", "summary", "to"}
+
+// partialFieldRe matches `"key": "value` in the head of a streamed (possibly cut off) JSON input.
+var partialFieldRe = regexp.MustCompile(`"([A-Za-z_]+)"\s*:\s*"((?:[^"\\]|\\.)*)`)
+
+// withPartialInput fills a tool input that only has its streamed `_partialInput` (the call is
+// still being written) with the fields the summary needs, read from that partial JSON.
+func withPartialInput(input map[string]any, partial string) map[string]any {
+	partial = strings.TrimSpace(partial)
+	if partial == "" {
+		return input
+	}
+	for _, k := range activityDetailKeys {
+		if v, ok := input[k]; ok && v != nil && fmt.Sprint(v) != "" {
+			return input
+		}
+	}
+	out := make(map[string]any, len(input)+2)
+	for k, v := range input {
+		out[k] = v
+	}
+	var full map[string]any
+	if json.Unmarshal([]byte(partial), &full) == nil {
+		for _, k := range activityDetailKeys {
+			if v, ok := full[k]; ok {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	for _, m := range partialFieldRe.FindAllStringSubmatch(partial, -1) {
+		if _, seen := out[m[1]]; seen {
+			continue
+		}
+		var v string
+		if json.Unmarshal([]byte(`"`+m[2]+`"`), &v) != nil {
+			v = m[2]
+		}
+		out[m[1]] = v
+	}
+	return out
 }
 
 func baseName(p string) string {
