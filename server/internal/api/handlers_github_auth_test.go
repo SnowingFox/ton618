@@ -189,7 +189,7 @@ func mustExecAPI(t *testing.T, store *db.DB, sql string, args ...any) {
 }
 
 // do sends a request as a browser: loopback peer, Host localhost:5178, optional cookie.
-func (f *githubAuthFixture) do(method, path, body, cookie string) *httptest.ResponseRecorder {
+func (f *githubAuthFixture) do(method, path, body, cookie string, extra ...*http.Cookie) *httptest.ResponseRecorder {
 	var rd io.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
@@ -203,18 +203,24 @@ func (f *githubAuthFixture) do(method, path, body, cookie string) *httptest.Resp
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
 	}
+	for _, c := range extra {
+		req.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	return rec
 }
 
 // remote is the same request from a non-local caller (no local owner fallback).
-func (f *githubAuthFixture) remote(method, path, cookie string) *httptest.ResponseRecorder {
+func (f *githubAuthFixture) remote(method, path, cookie string, extra ...*http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	req.RemoteAddr = "203.0.113.9:40000"
 	req.Host = "ton618.example.com"
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
+	}
+	for _, c := range extra {
+		req.AddCookie(c)
 	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
@@ -253,7 +259,8 @@ func (f *githubAuthFixture) signIn(t *testing.T, u githubapp.GitHubUser, returnT
 	f.site.users[code] = u
 	f.site.verifier[code] = q.Get("code_challenge")
 	f.site.mu.Unlock()
-	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+q.Get("state"), "", "")
+	// The same browser comes back: it carries the binding cookie the login set.
+	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+q.Get("state"), "", "", oauthBindCookies(t, rec)...)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
@@ -429,4 +436,24 @@ func TestGitHubSignInAllowlistAndRoles(t *testing.T) {
 	if code := req(ownerCookie, bob.UserID, "superuser"); code != 400 {
 		t.Fatalf("bad role: %d", code)
 	}
+}
+
+// oauthBindCookies are the browser-binding cookies (TON-117) a login/handoff response set, as
+// the browser sends them back; it checks their flags.
+func oauthBindCookies(t *testing.T, rec *httptest.ResponseRecorder) []*http.Cookie {
+	t.Helper()
+	var out []*http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if !strings.HasPrefix(c.Name, oauthBindCookiePrefix) || c.Value == "" {
+			continue
+		}
+		if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/api/" || c.MaxAge <= 0 || c.MaxAge > 600 {
+			t.Fatalf("binding cookie flags: %+v", c)
+		}
+		out = append(out, &http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	if len(out) != 1 {
+		t.Fatalf("want one binding cookie, got %d (%v)", len(out), rec.Result().Cookies())
+	}
+	return out
 }

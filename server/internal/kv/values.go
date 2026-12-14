@@ -74,3 +74,43 @@ func (r *Redis) GetValue(ctx context.Context, key string) ([]byte, bool, error) 
 func (r *Redis) DeleteValue(ctx context.Context, key string) error {
 	return r.c.Del(ctx, prefix+"val:"+key).Err()
 }
+
+// ValueTaker is an optional ValueStore capability: read and delete a value in one step, so
+// single-use flow state (OAuth states, one-time codes) can't be redeemed twice concurrently.
+type ValueTaker interface {
+	TakeValue(ctx context.Context, key string) (val []byte, ok bool, err error)
+}
+
+func (m *Memory) TakeValue(_ context.Context, key string) ([]byte, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.values[key]
+	delete(m.values, key)
+	if !ok || time.Now().After(v.expires) {
+		return nil, false, nil
+	}
+	return v.val, true, nil
+}
+
+func (r *Redis) TakeValue(ctx context.Context, key string) ([]byte, bool, error) {
+	var get *redis.StringCmd
+	_, err := r.c.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		get = pipe.Get(ctx, prefix+"val:"+key)
+		pipe.Del(ctx, prefix+"val:"+key)
+		return nil
+	})
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	b, err := get.Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
+}
