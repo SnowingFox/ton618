@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { TurnAttachment } from "@ton618/core";
+import { useApi, type TurnAttachment } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import {
   createPreviewObjectUrl,
@@ -10,6 +10,7 @@ import {
   toReadyAttachmentItem,
   validateAttachmentBatch,
   type AcceptedAttachmentFile,
+  type AttachmentBlobUploader,
   type AttachmentProcessingStage,
   type ComposerAttachmentItem,
   type ProcessFilesResult,
@@ -74,6 +75,11 @@ export interface AttachmentIntakeOptions {
     entry: AcceptedAttachmentFile,
     options?: ProcessSingleAttachmentOptions,
   ) => Promise<TurnAttachment>;
+  /**
+   * Background blob uploader (`POST /api/attachments/upload`). When supplied, files stream
+   * directly to blobstore via XHR with real upload progress instead of Base64 JSON encoding.
+   */
+  uploadBlob?: AttachmentBlobUploader;
   /** Injectable preview URL creator (defaults to `createPreviewObjectUrl`). */
   createPreviewUrl?: (blob: Blob) => string | undefined;
   /** Injectable preview URL revoker (defaults to `revokePreviewObjectUrl`). */
@@ -238,11 +244,15 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
       const attachment = await processFile(rec.entry, {
         signal: controller.signal,
         previewUrl: rec.previewUrl,
+        uploadBlob: options.uploadBlob,
         onProgress: (progress, stage) => {
           if (runEpoch !== epoch || controller.signal.aborted) return;
           const current = pending.get(rec.id);
           if (!current || current.status !== "processing") return;
-          const clamped = Math.max(current.progress, Math.min(1, progress));
+          const enteringUpload = stage === "uploading" && current.stage !== "uploading";
+          const clamped = enteringUpload
+            ? Math.max(0, Math.min(1, progress))
+            : Math.max(current.progress, Math.min(1, progress));
           if (clamped === current.progress && stage === current.stage) return;
           pending.set(rec.id, { ...current, progress: clamped, stage });
           emit();
@@ -275,7 +285,10 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
         return {};
       }
 
-      const message = `Couldn't read "${rec.name || "file"}".`;
+      const rawMsg = err instanceof Error ? err.message.trim() : "";
+      const message = options.uploadBlob
+        ? rawMsg || `Couldn't upload "${rec.name || "file"}".`
+        : `Couldn't read "${rec.name || "file"}".`;
       const current = pending.get(rec.id);
       if (current) {
         pending.set(rec.id, {
@@ -317,6 +330,9 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
       nextOrder += 1;
       orderById.set(entry.id, order);
 
+      const initialStage: AttachmentProcessingStage =
+        options.uploadBlob && entry.kind === "file" ? "uploading" : "reading";
+      const initialProgress = options.uploadBlob ? 0 : 0.08;
       const rec: OptimisticAttachmentRecord = {
         id: entry.id,
         file: entry.file,
@@ -327,8 +343,8 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
         size: entry.size,
         previewUrl,
         status: "processing",
-        progress: 0.08,
-        stage: "reading",
+        progress: initialProgress,
+        stage: initialStage,
         order,
       };
       pending.set(entry.id, rec);
@@ -356,8 +372,8 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
     const nextRec: OptimisticAttachmentRecord = {
       ...current,
       status: "processing",
-      progress: 0.08,
-      stage: "reading",
+      progress: options.uploadBlob ? 0 : 0.08,
+      stage: options.uploadBlob && current.kind === "file" ? "uploading" : "reading",
       error: undefined,
     };
     pending.set(id, nextRec);
@@ -510,13 +526,15 @@ export interface UseAttachmentIntakeOptions {
   scopeKey?: string | null;
   /** Injectable overrides for unit tests. */
   processFile?: AttachmentIntakeOptions["processFile"];
+  uploadBlob?: AttachmentBlobUploader;
+  deleteUploadedBlob?: (blobId: string) => void | Promise<void>;
   createPreviewUrl?: AttachmentIntakeOptions["createPreviewUrl"];
   revokePreviewUrl?: AttachmentIntakeOptions["revokePreviewUrl"];
 }
 
 /**
- * React wiring for `createAttachmentIntake`: optimistic attachment items, progress
- * tracking, error/retry, object URL lifecycle cleanup, and send-safety deferral.
+ * React wiring for `createAttachmentIntake`: optimistic attachment items, real background
+ * blob upload with XHR progress, error/retry, object URL lifecycle cleanup, and send-safety deferral.
  */
 export function useAttachmentIntake({
   attachments,
@@ -526,9 +544,18 @@ export function useAttachmentIntake({
   focusInput,
   scopeKey,
   processFile,
+  uploadBlob: uploadBlobProp,
+  deleteUploadedBlob: deleteUploadedBlobProp,
   createPreviewUrl,
   revokePreviewUrl,
 }: UseAttachmentIntakeOptions) {
+  const api = useApi();
+  const defaultUploadBlob = React.useCallback<AttachmentBlobUploader>(
+    (blob, meta) => api.uploadAttachment(blob, meta),
+    [api],
+  );
+  const uploadBlob = uploadBlobProp ?? defaultUploadBlob;
+
   const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
   const [pendingRecords, setPendingRecords] = React.useState<readonly OptimisticAttachmentRecord[]>([]);
   const [isWaitingToSend, setIsWaitingToSend] = React.useState(false);
@@ -538,19 +565,25 @@ export function useAttachmentIntake({
 
   const latest = React.useRef({
     count: attachments.length,
+    attachments,
     hasProcessing: false,
     onAdd,
     onRemove,
     onDeferredSend,
     focusInput,
+    deleteUploadedBlob: deleteUploadedBlobProp,
+    api,
   });
   latest.current = {
     count: attachments.length,
+    attachments,
     hasProcessing: latest.current.hasProcessing,
     onAdd,
     onRemove,
     onDeferredSend,
     focusInput,
+    deleteUploadedBlob: deleteUploadedBlobProp,
+    api,
   };
 
   const intake = React.useMemo(
@@ -567,10 +600,11 @@ export function useAttachmentIntake({
         onWaitingToSendChange: setIsWaitingToSend,
         deferAutoSend: true,
         processFile,
+        uploadBlob,
         createPreviewUrl,
         revokePreviewUrl,
       }),
-    [processFile, createPreviewUrl, revokePreviewUrl],
+    [processFile, uploadBlob, createPreviewUrl, revokePreviewUrl],
   );
 
   // Reset in-flight jobs and revoke object URLs on unmount or thread/side-chat switch.
@@ -662,6 +696,7 @@ export function useAttachmentIntake({
 
   const remove = React.useCallback(
     (id: string) => {
+      const handoffAtt = handoffRef.current.get(id);
       const hadHandoff = handoffRef.current.delete(id);
       if (hadHandoff) {
         setHandoffVersion((v) => v + 1);
@@ -669,6 +704,18 @@ export function useAttachmentIntake({
       }
       const { removed } = intake.removePending(id);
       if (!removed) {
+        const readyAtt =
+          handoffAtt ?? latest.current.attachments.find((att) => att.id === id);
+        if (readyAtt?.blobId) {
+          const cleanup = latest.current.deleteUploadedBlob;
+          if (cleanup) {
+            void Promise.resolve(cleanup(readyAtt.blobId)).catch(() => undefined);
+          } else {
+            void latest.current.api
+              .deleteUploadedAttachment(readyAtt.blobId)
+              .catch(() => undefined);
+          }
+        }
         intake.revokeForId(id);
         latest.current.onRemove?.(id);
       }

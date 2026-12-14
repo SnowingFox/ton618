@@ -1,4 +1,4 @@
-import type { TurnAttachment } from "@ton618/core";
+import type { TurnAttachment, UploadedAttachmentResponse } from "@ton618/core";
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
@@ -7,12 +7,25 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/webp",
 ]);
 
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+/** Maximum byte size per image attachment (10 MB, matching harness vision limits). */
+export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/**
+ * Maximum byte size per uploaded file attachment (100 MB), matching Cloudflare's
+ * 100 MB single-request upload limit on free plans.
+ */
+export const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+/** Backwards-compatible alias for the image attachment size limit (10 MB). */
+export const MAX_ATTACHMENT_BYTES = MAX_IMAGE_ATTACHMENT_BYTES;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const MAX_IMAGE_LONG_EDGE_PX = 2048;
 export const DOWNSCALE_JPEG_QUALITY = 0.9;
 
-export type AttachmentProcessingStage = "reading" | "resizing" | "encoding" | "ready";
+export type AttachmentProcessingStage =
+  | "reading"
+  | "resizing"
+  | "encoding"
+  | "uploading"
+  | "ready";
 export type AttachmentStatus = "processing" | "ready" | "error";
 
 /** UI-facing composer attachment item (covers ready, optimistic processing, and error tiles). */
@@ -24,8 +37,10 @@ export interface ComposerAttachmentItem {
   size?: number;
   /** Lightweight `blob:` URL for instant rendering without diffing multi-MB base64 strings. */
   previewUrl?: string;
-  /** Final base64 data URL once processing finishes (or for pre-existing ready attachments). */
+  /** Final image URL (compact `/api/...` or inline base64 data URL) once ready. */
   dataUrl?: string;
+  /** Server-side blob reference returned by `POST /api/attachments/upload`. */
+  blobId?: string;
   status: AttachmentStatus;
   /** Normalized progress in `[0, 1]` while `status === "processing"`. */
   progress: number;
@@ -51,11 +66,27 @@ export interface ValidateBatchResult {
   errors: string[];
 }
 
+export type AttachmentBlobUploader = (
+  blob: Blob,
+  meta: {
+    name: string;
+    kind: "image" | "file";
+    mimeType: string;
+    onProgress?: (fraction: number) => void;
+    signal?: AbortSignal;
+  },
+) => Promise<UploadedAttachmentResponse>;
+
 export interface ProcessSingleAttachmentOptions {
   onProgress?: (progress: number, stage: AttachmentProcessingStage) => void;
   signal?: AbortSignal;
   /** Reuse an already-created object URL if fallback `Image` decoding is needed. */
   previewUrl?: string;
+  /**
+   * When provided, streams the file/image blob directly to the server's blobstore via XHR
+   * with real upload progress instead of Base64-encoding it into JSON.
+   */
+  uploadBlob?: AttachmentBlobUploader;
 }
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
@@ -83,7 +114,77 @@ export function formatFileSize(bytes?: number): string {
   }
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 100 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+const COMPOUND_FILE_EXTENSIONS = [
+  ".tar.gz",
+  ".tar.bz2",
+  ".tar.xz",
+  ".tar.zst",
+  ".d.ts",
+] as const;
+
+/**
+ * Truncate a filename in the middle with `…`, keeping a readable leading prefix and
+ * the trailing suffix including its extension (e.g. `Aside-2.0.14-universal-arm64.dmg`
+ * → `Aside-2.0.…-arm64.dmg`).
+ */
+export function formatMiddleEllipsisFilename(name: string, maxLength = 21): string {
+  const chars = Array.from(name);
+  if (maxLength < 5 || chars.length <= maxLength) {
+    return name;
+  }
+
+  const lower = name.toLowerCase();
+  let extLen = 0;
+  for (const compound of COMPOUND_FILE_EXTENSIONS) {
+    if (lower.endsWith(compound) && chars.length > compound.length + 1) {
+      extLen = compound.length;
+      break;
+    }
+  }
+  if (extLen === 0) {
+    const lastDot = chars.lastIndexOf(".");
+    if (lastDot > 0 && chars.length - lastDot <= 10) {
+      extLen = chars.length - lastDot;
+    }
+  }
+
+  const available = maxLength - 1; // 1 char reserved for "…"
+  const desiredTail =
+    extLen > 0
+      ? Math.min(available - 3, Math.max(extLen + 6, Math.ceil(available * 0.48)))
+      : Math.floor(available * 0.45);
+  const tailLen = Math.max(1, Math.min(desiredTail, available - 1));
+  const headLen = available - tailLen;
+
+  const head = chars.slice(0, headLen).join("");
+  const tail = chars.slice(chars.length - tailLen).join("");
+  return `${head}…${tail}`;
+}
+
+/** Short uppercase file type label derived from extension (e.g. `PDF`, `DMG`, `ZIP`). */
+export function getFileTypeLabel(name: string, mimeType?: string): string | undefined {
+  const trimmed = name.trim();
+  const dot = trimmed.lastIndexOf(".");
+  if (dot > 0 && dot < trimmed.length - 1) {
+    const ext = trimmed.slice(dot + 1).toUpperCase();
+    if (/^[A-Z0-9]{1,5}$/.test(ext)) {
+      return ext;
+    }
+  }
+  if (mimeType) {
+    const lower = mimeType.toLowerCase();
+    if (lower === "application/pdf") return "PDF";
+    if (lower === "text/plain") return "TXT";
+    if (lower === "text/csv") return "CSV";
+    if (lower === "application/json") return "JSON";
+    if (lower === "application/zip") return "ZIP";
+  }
+  return undefined;
 }
 
 export function inferMimeType(file: Pick<File, "name" | "type">): string {
@@ -118,7 +219,7 @@ export function validateAttachmentFile(
         reason: `"${file.name || "Image"}" is not a supported format. Use PNG, JPEG, GIF, or WebP.`,
       };
     }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
+    if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
       return {
         ok: false,
         reason: `"${file.name || "Image"}" exceeds the 10 MB limit.`,
@@ -127,10 +228,10 @@ export function validateAttachmentFile(
     return { ok: true, kind: "image", mimeType: mime };
   }
 
-  if (file.size > MAX_ATTACHMENT_BYTES) {
+  if (file.size > MAX_FILE_ATTACHMENT_BYTES) {
     return {
       ok: false,
-      reason: `"${file.name || "File"}" exceeds the 10 MB limit.`,
+      reason: `"${file.name || "File"}" exceeds the 100 MB upload limit.`,
     };
   }
   return {
@@ -179,6 +280,7 @@ export function toReadyAttachmentItem(
     size: att.size,
     previewUrl: previewUrl ?? att.dataUrl,
     dataUrl: att.dataUrl,
+    blobId: att.blobId,
     status: "ready",
     progress: 1,
     stage: "ready",
@@ -516,19 +618,22 @@ async function tryDownscaleImageBlob(
 
 /**
  * Non-blocking per-file processing pipeline:
- * - Images decode via `createImageBitmap(file)` and downscale via `OffscreenCanvas.convertToBlob`
- *   (falling back to async `canvas.toBlob`, never synchronous `canvas.toDataURL`).
- * - Generic files read asynchronously via `FileReader` with progress updates.
+ * - When `options.uploadBlob` is provided (default in the live composer), files stream directly
+ *   to `POST /api/attachments/upload` via XHR with real upload progress and zero Base64 encoding;
+ *   images still run non-blocking `createImageBitmap` + `OffscreenCanvas` downscaling first when
+ *   oversized, then upload as binary blobs.
+ * - When `options.uploadBlob` is omitted (unit tests / offline fallback), falls back to async
+ *   `FileReader` data URLs.
  */
 export async function processSingleAttachmentFile(
   entry: AcceptedAttachmentFile,
   options?: ProcessSingleAttachmentOptions,
 ): Promise<TurnAttachment> {
-  const { onProgress, signal } = options ?? {};
+  const { onProgress, signal, uploadBlob } = options ?? {};
   checkAborted(signal);
-  onProgress?.(0.15, "reading");
 
   if (entry.kind === "image") {
+    onProgress?.(0.15, "reading");
     let outputBlob: Blob = entry.file;
     let finalMime = entry.mimeType;
     let finalName = entry.name;
@@ -542,6 +647,28 @@ export async function processSingleAttachmentFile(
       if (!entry.hasOriginalName) {
         finalName = entry.name.replace(/\.[^.]+$/, ".jpg");
       }
+    }
+
+    if (uploadBlob) {
+      onProgress?.(0, "uploading");
+      const uploaded = await uploadBlob(outputBlob, {
+        name: finalName,
+        kind: "image",
+        mimeType: finalMime,
+        signal,
+        onProgress: (frac) => onProgress?.(frac, "uploading"),
+      });
+      checkAborted(signal);
+      onProgress?.(1, "ready");
+      return {
+        id: entry.id,
+        blobId: uploaded.blobId || uploaded.id,
+        kind: "image",
+        name: finalName,
+        mimeType: uploaded.mimeType || finalMime,
+        dataUrl: uploaded.url,
+        size: uploaded.size ?? outputBlob.size,
+      };
     }
 
     onProgress?.(0.75, "encoding");
@@ -565,6 +692,29 @@ export async function processSingleAttachmentFile(
     };
   }
 
+  if (uploadBlob) {
+    // Stream generic / large files straight to blobstore with ZERO Base64 and ZERO RAM buffering.
+    onProgress?.(0, "uploading");
+    const uploaded = await uploadBlob(entry.file, {
+      name: entry.name,
+      kind: "file",
+      mimeType: entry.mimeType,
+      signal,
+      onProgress: (frac) => onProgress?.(frac, "uploading"),
+    });
+    checkAborted(signal);
+    onProgress?.(1, "ready");
+    return {
+      id: entry.id,
+      blobId: uploaded.blobId || uploaded.id,
+      kind: "file",
+      name: entry.name,
+      mimeType: uploaded.mimeType || entry.mimeType,
+      size: uploaded.size ?? entry.file.size,
+    };
+  }
+
+  onProgress?.(0.15, "reading");
   const dataUrl = await readBlobAsDataUrl(entry.file, {
     expectedMime: entry.mimeType,
     signal,

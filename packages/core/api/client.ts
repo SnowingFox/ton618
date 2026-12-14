@@ -489,6 +489,28 @@ export interface SendTurnInput {
   permissionMode?: PermissionMode;
 }
 
+/** Response returned by `POST /api/attachments/upload`. */
+export interface UploadedAttachmentResponse {
+  id: string;
+  blobId: string;
+  kind: "image" | "file";
+  name: string;
+  mimeType: string;
+  size: number;
+  url?: string;
+  sha256?: string;
+}
+
+export interface UploadAttachmentOptions {
+  name?: string;
+  kind?: "image" | "file";
+  mimeType?: string;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+  /** Injectable XHR factory for unit tests. */
+  createXHR?: () => XMLHttpRequest;
+}
+
 /**
  * POST /threads/{id}/turns answered with 202 when a live turn on the thread accepted the
  * message as a steer (e.g. Claude waiting on background subagents) instead of starting a turn.
@@ -1581,13 +1603,217 @@ export class Ton618ApiClient {
     );
   }
 
+  // Composer Attachment Uploads (streaming multipart upload via XHR with real progress + abort)
+  uploadAttachment(
+    file: Blob,
+    options: UploadAttachmentOptions = {},
+  ): Promise<UploadedAttachmentResponse> {
+    const { name, kind, mimeType, onProgress, signal, createXHR } = options;
+
+    const makeAbortError = () => {
+      const err = new Error("Attachment upload aborted");
+      err.name = "AbortError";
+      return err;
+    };
+
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError());
+    }
+
+    const url = this.buildUrl("/api/attachments/upload");
+    const form = new FormData();
+    // Send lightweight metadata fields BEFORE `file` so the server's streaming MultipartReader
+    // reads them before piping file bytes straight to blobstore.
+    if (kind) form.append("kind", kind);
+    const filename =
+      name || (typeof File !== "undefined" && file instanceof File ? file.name : "") || "attachment";
+    if (filename) form.append("name", filename);
+    const resolvedMime = mimeType || file.type;
+    if (resolvedMime) form.append("mimeType", resolvedMime);
+    form.append("file", file, filename);
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+      ...this.defaultHeaders,
+    };
+    // Never set Content-Type manually for FormData — the browser generates the multipart boundary.
+    delete headers["Content-Type"];
+    delete headers["content-type"];
+
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const csrfToken = getCsrfToken();
+    if (csrfToken) headers["X-Ton618-CSRF"] = csrfToken;
+
+    const resolveUploadedUrl = (res: UploadedAttachmentResponse): UploadedAttachmentResponse => {
+      if (this.baseUrl && res.url && res.url.startsWith("/api/")) {
+        return { ...res, url: `${this.baseUrl}${res.url}` };
+      }
+      return res;
+    };
+
+    const xhrFactory =
+      createXHR ??
+      (typeof XMLHttpRequest !== "undefined" ? () => new XMLHttpRequest() : undefined);
+
+    if (xhrFactory) {
+      return new Promise<UploadedAttachmentResponse>((resolve, reject) => {
+        const xhr = xhrFactory();
+        let settled = false;
+        const startedAt = Date.now();
+
+        const cleanup = () => {
+          signal?.removeEventListener("abort", handleAbort);
+        };
+        const finishError = (err: Error, failure?: "aborted" | "network", status: number | null = null) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          notifyApiRequestListeners({
+            method: "POST",
+            path: "/api/attachments/upload",
+            status,
+            failure,
+            startedAt,
+            durationMs: Date.now() - startedAt,
+          });
+          reject(err);
+        };
+        const handleAbort = () => {
+          try {
+            xhr.abort();
+          } catch {
+            // Ignore abort errors on already-closed XHR.
+          }
+          finishError(makeAbortError(), "aborted", null);
+        };
+
+        signal?.addEventListener("abort", handleAbort, { once: true });
+
+        xhr.open("POST", url, true);
+        try {
+          xhr.withCredentials = true;
+        } catch {
+          // Ignore in non-browser/stubbed XHR implementations.
+        }
+        for (const [k, v] of Object.entries(headers)) {
+          xhr.setRequestHeader(k, v);
+        }
+
+        if (xhr.upload) {
+          xhr.upload.onprogress = (ev: ProgressEvent) => {
+            if (ev.lengthComputable && ev.total > 0) {
+              onProgress?.(Math.min(1, Math.max(0, ev.loaded / ev.total)));
+            }
+          };
+        }
+
+        xhr.onload = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          notifyApiRequestListeners({
+            method: "POST",
+            path: "/api/attachments/upload",
+            status: xhr.status,
+            startedAt,
+            durationMs: Date.now() - startedAt,
+          });
+          const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              const parsed = JSON.parse(text) as UploadedAttachmentResponse;
+              onProgress?.(1);
+              resolve(resolveUploadedUrl(parsed));
+            } catch {
+              reject(new Ton618ApiError("Invalid upload response from server", { status: xhr.status }));
+            }
+            return;
+          }
+          let code: string | undefined;
+          let message = `Upload failed (${xhr.status})`;
+          let details: unknown;
+          try {
+            if (text) {
+              const parsed = JSON.parse(text) as Record<string, unknown>;
+              details = parsed;
+              if (typeof parsed.code === "string") code = parsed.code;
+              if (typeof parsed.error === "string") message = parsed.error;
+              else if (typeof parsed.message === "string") message = parsed.message;
+            }
+          } catch {
+            // Non-JSON error body (e.g. Cloudflare 413 HTML page).
+            if (xhr.status === 413) {
+              code = "payload_too_large";
+              message = "File exceeds the 100 MB upload limit.";
+            }
+          }
+          reject(new Ton618ApiError(message, { status: xhr.status, code, details }));
+        };
+
+        xhr.onerror = () => {
+          finishError(new Error("Upload failed — check your connection."), "network", null);
+        };
+
+        xhr.onabort = () => {
+          finishError(makeAbortError(), "aborted", null);
+        };
+
+        xhr.send(form);
+      });
+    }
+
+    // Fallback for non-browser runtimes without XMLHttpRequest (e.g. Bun/Node CLI).
+    return (async () => {
+      const response = await this.fetchImpl(url, {
+        method: "POST",
+        headers,
+        body: form,
+        signal,
+      });
+      if (!response.ok) {
+        let code: string | undefined;
+        let message = `Upload failed (${response.status})`;
+        try {
+          const parsed = JSON.parse(await response.text()) as Record<string, unknown>;
+          if (typeof parsed.code === "string") code = parsed.code;
+          if (typeof parsed.error === "string") message = parsed.error;
+          else if (typeof parsed.message === "string") message = parsed.message;
+        } catch {
+          if (response.status === 413) {
+            code = "payload_too_large";
+            message = "File exceeds the 100 MB upload limit.";
+          }
+        }
+        throw new Ton618ApiError(message, { status: response.status, code });
+      }
+      const parsed = (await response.json()) as UploadedAttachmentResponse;
+      onProgress?.(1);
+      return resolveUploadedUrl(parsed);
+    })();
+  }
+
+  /** Delete an unattached draft upload when the user removes it before sending. */
+  deleteUploadedAttachment(blobId: string): Promise<void> {
+    return this.request<void>(`/api/attachments/${enc(blobId)}`, {
+      method: "DELETE",
+    });
+  }
+
   // Turns & Thread Controls
   /** Start a turn, or steer the live one when the thread already has a running turn. */
-  sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
-    return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
+  async sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
+    const res = await this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
       method: "POST",
       body: input,
     });
+    if (!isSteeredTurnResponse(res)) {
+      this.resolveAttachmentDataUrls([res], undefined);
+    }
+    return res;
   }
 
   /**
@@ -1601,18 +1827,20 @@ export class Ton618ApiClient {
     });
   }
 
-  editTurn(
+  async editTurn(
     threadId: string,
     turnId: string,
     input: EditTurnInput,
   ): Promise<TurnRecord> {
-    return this.request<TurnRecord>(
+    const res = await this.request<TurnRecord>(
       `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/edit`,
       {
         method: "POST",
         body: input,
       },
     );
+    this.resolveAttachmentDataUrls([res], undefined);
+    return res;
   }
 
   cancelTurn(threadId: string): Promise<void> {

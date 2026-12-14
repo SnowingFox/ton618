@@ -19,6 +19,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
@@ -47,6 +48,7 @@ var ServerVersion = "0.2.0"
 type Server struct {
 	cfg          config.Config
 	db           *db.DB
+	blobs        blobstore.Store
 	nodeHub      *node.NodeHub
 	aggregator   *provider.Aggregator
 	realtimeHub  *realtime.Hub
@@ -120,6 +122,7 @@ type cachedDiscoveryEntry struct {
 type Dependencies struct {
 	Config      config.Config
 	DB          *db.DB
+	BlobStore   blobstore.Store
 	NodeHub     *node.NodeHub
 	Aggregator  *provider.Aggregator
 	RealtimeHub *realtime.Hub
@@ -170,6 +173,7 @@ func NewServer(deps Dependencies) *Server {
 	s := &Server{
 		cfg:                   deps.Config,
 		db:                    deps.DB,
+		blobs:                 deps.BlobStore,
 		nodeHub:               deps.NodeHub,
 		aggregator:            deps.Aggregator,
 		realtimeHub:           deps.RealtimeHub,
@@ -692,6 +696,11 @@ func (s *Server) Router() http.Handler {
 		api.Get("/bots/{id}/prs", s.handleGetBotPRs)
 		api.Get("/bots/{id}/integrations", s.handleGetBotIntegrations)
 		api.Get("/bots/{id}/stack", s.handleGetBotStack)
+
+		// Composer Attachment Uploads (blobstore-backed streaming uploads up to 100 MB)
+		api.Post("/attachments/upload", s.handleUploadAttachment)
+		api.Get("/attachments/{id}", s.handleGetUploadedAttachment)
+		api.Delete("/attachments/{id}", s.handleDeleteUploadedAttachment)
 
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)

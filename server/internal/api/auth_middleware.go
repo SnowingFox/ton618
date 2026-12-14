@@ -124,14 +124,28 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return true
 	}
 	reason := ""
+	isMultipartUpload := r.Method == http.MethodPost && r.URL.Path == "/api/attachments/upload" && isMultipartContentType(r.Header.Get("Content-Type"))
 	switch {
 	case strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site"):
 		reason = "cross-site request"
 	case r.Header.Get("Origin") != "" && !config.AllowedAppOrigin(r.Header.Get("Origin"), s.cfg.PublicURL, s.cfg.AllowedOrigins):
 		reason = "origin " + r.Header.Get("Origin") + " is not an app origin"
+	case isMultipartUpload:
+		// HTML <form enctype="multipart/form-data"> can be submitted cross-site without a
+		// CORS preflight, so multipart uploads MUST also carry a non-simple header that forms
+		// cannot set: a valid X-Ton618-CSRF token on cookie sessions, or X-Requested-With /
+		// X-Ton618-CSRF on ambient local-owner browser calls.
+		csrfVal := strings.TrimSpace(r.Header.Get(auth.CSRFHeader))
+		if isCookieSession && p.SessionSID != "" && s.authSvc != nil {
+			if csrfVal == "" || !s.authSvc.ValidCSRFToken(p.SessionSID, csrfVal) {
+				reason = "multipart upload requires a valid CSRF token"
+			}
+		} else if fromBrowser(r) && csrfVal == "" && strings.TrimSpace(r.Header.Get("X-Requested-With")) == "" {
+			reason = "multipart upload requires X-Requested-With or X-Ton618-CSRF header"
+		}
 	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
 		// text/plain, forms and multipart are what cross-site pages can send without a
-		// preflight; this API only takes JSON.
+		// preflight; this API only takes JSON (except /api/attachments/upload above).
 		reason = "mutating requests must send Content-Type: application/json"
 	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
 		// A typeless Blob body is a "simple" request too.
@@ -170,6 +184,11 @@ func fromBrowser(r *http.Request) bool {
 func isJSONContentType(ct string) bool {
 	mt, _, err := mime.ParseMediaType(ct)
 	return err == nil && (mt == "application/json" || strings.HasSuffix(mt, "+json"))
+}
+
+func isMultipartContentType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && mt == "multipart/form-data"
 }
 
 // authorizeAPI applies role and scope rules; it writes 403 and returns false on refusal.
@@ -320,7 +339,8 @@ func RequiredAccess(method, path string) Access {
 	}
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
-		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"):
+		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
+		hasSegmentPrefix(p, "/attachments"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
 		hasSegmentPrefix(p, "/prebuilds"), strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/environment"):
