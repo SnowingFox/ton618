@@ -115,6 +115,8 @@ export interface ThreadStreamStore {
     keys: readonly string[],
     attachments: readonly TurnAttachment[],
   ) => void;
+  /** Drop turns the server removed (a rewind) while keeping the rest of the stream as is. */
+  removeTurns: (threadId: string, turnIds: readonly string[]) => void;
   clearThread: (threadId: string) => void;
   reset: () => void;
 }
@@ -968,6 +970,67 @@ const CLEARS_TURN_WAITING = new Set<StreamEvent["type"]>([
   "turn_failed",
   "turn_cancelled",
 ]);
+
+/**
+ * The stream without `removed` turns and everything that belongs to them (blocks, pending
+ * plans, approvals, questions, lookups). Used for `thread_rewound` and right after a local
+ * rewind; the event cursor and socket status are left alone.
+ */
+function withoutTurns(prev: ThreadStreamState, removed: ReadonlySet<string>): ThreadStreamState {
+  const blocksById: Record<string, ChatBlock> = {};
+  const blockOrder: string[] = [];
+  for (const blockId of prev.blockOrder) {
+    const blk = prev.blocksById[blockId];
+    if (!blk || removed.has(blk.turnId)) continue;
+    blocksById[blockId] = blk;
+    blockOrder.push(blockId);
+  }
+  const turnsById: Record<string, TurnRecord> = {};
+  const turnOrder: string[] = [];
+  for (const turnId of prev.turnOrder) {
+    if (removed.has(turnId)) continue;
+    const turn = prev.turnsById[turnId];
+    if (!turn) continue;
+    turnsById[turnId] = turn;
+    turnOrder.push(turnId);
+  }
+  const keep = (map: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(map).filter(([, blockId]) => blockId in blocksById),
+    );
+  return {
+    ...prev,
+    blocksById,
+    blockOrder,
+    turnsById,
+    turnOrder,
+    activeTurnId:
+      prev.activeTurnId && removed.has(prev.activeTurnId)
+        ? null
+        : prev.activeTurnId,
+    pendingPlan:
+      prev.pendingPlan && removed.has(prev.pendingPlan.turnId)
+        ? null
+        : prev.pendingPlan,
+    pendingApprovals: Object.fromEntries(
+      Object.entries(prev.pendingApprovals).filter(
+        ([, blk]) => !removed.has(blk.turnId),
+      ),
+    ),
+    pendingQuestions: Object.fromEntries(
+      Object.entries(prev.pendingQuestions).filter(
+        ([, blk]) => !removed.has(blk.turnId),
+      ),
+    ),
+    activeTextBlockIdByTurn: keep(prev.activeTextBlockIdByTurn),
+    activeThinkingBlockIdByTurn: keep(prev.activeThinkingBlockIdByTurn),
+    toolCallBlockIdByCallId: keep(prev.toolCallBlockIdByCallId),
+    planBlockIdByPlanId: keep(prev.planBlockIdByPlanId),
+    approvalBlockIdByApprovalId: keep(prev.approvalBlockIdByApprovalId),
+    questionBlockIdByQuestionId: keep(prev.questionBlockIdByQuestionId),
+    taskBlockIdByTaskId: keep(prev.taskBlockIdByTaskId),
+  };
+}
 
 export function reduceThreadEvent(
   prev: ThreadStreamState,
@@ -2147,60 +2210,7 @@ function reduceThreadEventInner(
       if (removed.size === 0) {
         return { ...prev, lastAppliedSeq: seq };
       }
-      const blocksById: Record<string, ChatBlock> = {};
-      const blockOrder: string[] = [];
-      for (const blockId of prev.blockOrder) {
-        const blk = prev.blocksById[blockId];
-        if (!blk || removed.has(blk.turnId)) continue;
-        blocksById[blockId] = blk;
-        blockOrder.push(blockId);
-      }
-      const turnsById: Record<string, TurnRecord> = {};
-      const turnOrder: string[] = [];
-      for (const turnId of prev.turnOrder) {
-        if (removed.has(turnId)) continue;
-        const turn = prev.turnsById[turnId];
-        if (!turn) continue;
-        turnsById[turnId] = turn;
-        turnOrder.push(turnId);
-      }
-      const keep = (map: Record<string, string>) =>
-        Object.fromEntries(
-          Object.entries(map).filter(([, blockId]) => blockId in blocksById),
-        );
-      return {
-        ...prev,
-        lastAppliedSeq: seq,
-        blocksById,
-        blockOrder,
-        turnsById,
-        turnOrder,
-        activeTurnId:
-          prev.activeTurnId && removed.has(prev.activeTurnId)
-            ? null
-            : prev.activeTurnId,
-        pendingPlan:
-          prev.pendingPlan && removed.has(prev.pendingPlan.turnId)
-            ? null
-            : prev.pendingPlan,
-        pendingApprovals: Object.fromEntries(
-          Object.entries(prev.pendingApprovals).filter(
-            ([, blk]) => !removed.has(blk.turnId),
-          ),
-        ),
-        pendingQuestions: Object.fromEntries(
-          Object.entries(prev.pendingQuestions).filter(
-            ([, blk]) => !removed.has(blk.turnId),
-          ),
-        ),
-        activeTextBlockIdByTurn: keep(prev.activeTextBlockIdByTurn),
-        activeThinkingBlockIdByTurn: keep(prev.activeThinkingBlockIdByTurn),
-        toolCallBlockIdByCallId: keep(prev.toolCallBlockIdByCallId),
-        planBlockIdByPlanId: keep(prev.planBlockIdByPlanId),
-        approvalBlockIdByApprovalId: keep(prev.approvalBlockIdByApprovalId),
-        questionBlockIdByQuestionId: keep(prev.questionBlockIdByQuestionId),
-        taskBlockIdByTaskId: keep(prev.taskBlockIdByTaskId),
-      };
+      return { ...withoutTurns(prev, removed), lastAppliedSeq: seq };
     }
 
     case "turn_steered": {
@@ -2804,6 +2814,15 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
           },
         },
       };
+    }),
+
+  removeTurns: (threadId, turnIds) =>
+    set((store) => {
+      const prev = store.threads[threadId];
+      if (!prev || turnIds.length === 0) return store;
+      const removed = new Set(turnIds);
+      if (!prev.turnOrder.some((id) => removed.has(id))) return store;
+      return { threads: { ...store.threads, [threadId]: withoutTurns(prev, removed) } };
     }),
 
   clearThread: (threadId) =>

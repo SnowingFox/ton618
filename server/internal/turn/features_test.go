@@ -296,6 +296,84 @@ func TestRewindTurnTruncatesSetsResumeCheckpointAndForksNextTurn(t *testing.T) {
 	}
 }
 
+func TestRewoundAttachmentsAreComposerReady(t *testing.T) {
+	size := int64(42)
+	in := []protocol.TurnAttachment{
+		{ID: "img-up", Kind: "image", Name: "shot.png", MimeType: "image/png", BlobID: "blob 1", DataURL: "/api/threads/thr/attachments/img-up"},
+		{ID: "file-up", Kind: "file", Name: "log.txt", BlobID: "blob-2", DataURL: "data:text/plain;base64,aGk=", Size: &size},
+		{ID: "img-inline", Kind: "image", Name: "old.png", MimeType: "image/png", DataURL: "data:image/png;base64,iVBORw0KGgo="},
+		{ID: "skill:review", Kind: "skill", Name: "review"},
+		{ID: "issue:TON-1", Kind: "issue", Name: "TON-1", Ref: "TON-1"},
+	}
+	out := turn.RewoundAttachments(in)
+	if len(out) != 4 {
+		t.Fatalf("want 4 attachments (skill dropped), got %+v", out)
+	}
+	// The turn row is gone after a rewind: an uploaded image points at its blob, never at the
+	// removed turn's attachment URL.
+	if out[0].DataURL != "/api/attachments/blob%201" || out[0].BlobID != "blob 1" {
+		t.Fatalf("uploaded image: %+v", out[0])
+	}
+	if out[1].DataURL != "" || out[1].BlobID != "blob-2" {
+		t.Fatalf("uploaded file keeps only its blobId: %+v", out[1])
+	}
+	if out[2].DataURL != in[2].DataURL {
+		t.Fatalf("inline image keeps its bytes: %+v", out[2])
+	}
+	if out[3].Kind != "issue" {
+		t.Fatalf("mention kept: %+v", out[3])
+	}
+	if turn.RewoundAttachments(nil) != nil {
+		t.Fatalf("no attachments -> nil")
+	}
+}
+
+func TestRewindReturnsPromptAttachmentsAndPlanMode(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-rwa"] = protocol.Thread{
+		ID:          "thr-rwa",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Rewind attachments",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+			cb.OnSessionID("sess")
+			return &harness.TurnOutcome{SessionID: "sess", FinalText: "ok"}, nil
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+
+	planMode := true
+	t1, err := coord.StartTurn(context.Background(), "thr-rwa", turn.StartTurnInput{
+		Message:  "Design the rewind flow",
+		PlanMode: &planMode,
+		Attachments: []protocol.TurnAttachment{
+			{ID: "img-1", Kind: "image", Name: "shot.png", MimeType: "image/png", DataURL: "data:image/png;base64,iVBORw0KGgo="},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-rwa")
+
+	res, err := coord.RewindTurn(context.Background(), "thr-rwa", t1.ID, false)
+	if err != nil {
+		t.Fatalf("RewindTurn: %v", err)
+	}
+	if res.UserMessage != "Design the rewind flow" || !res.PlanMode {
+		t.Fatalf("want message + planMode back, got %+v", res)
+	}
+	if len(res.Attachments) != 1 || res.Attachments[0].ID != "img-1" || res.Attachments[0].DataURL == "" {
+		t.Fatalf("want the image back for the composer, got %+v", res.Attachments)
+	}
+}
+
 func TestAutoTitleRulesAndCleanGeneratedTitle(t *testing.T) {
 	// CleanGeneratedTitle rules: <= 6 words, no quotes, no trailing punctuation, preserves language.
 	cases := map[string]string{

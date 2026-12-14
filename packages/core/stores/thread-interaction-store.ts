@@ -23,6 +23,14 @@ export interface ThreadQueuedSteer {
   busy?: boolean;
   /** Held client-side while a finishing turn settles (auto-merged & sent once ready). */
   localOnly?: boolean;
+  /**
+   * Queued before this page showed the thread: restored from storage on a page load, or left
+   * from an earlier visit (TON-129). The conversation may have moved on meanwhile in another
+   * tab or browser (the turn rewound, the steer consumed or withdrawn), so the row is never
+   * sent on its own: it waits while the server says its turn is live, otherwise it goes back
+   * to the composer, or is dropped when its turn is gone.
+   */
+  restored?: boolean;
 }
 
 const STEER_STATUS_RANK: Record<ThreadQueuedSteerStatus, number> = {
@@ -41,9 +49,11 @@ export const STEER_QUEUE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  *   hold it: it becomes a local row (sent once the thread settles) rather than
  *   being lost or sent twice into the live turn;
  * - row-action flags (`busy`) from the previous page are cleared;
- * - rows older than `STEER_QUEUE_MAX_AGE_MS` are dropped.
- * "queued" rows (the server holds them) are kept as-is; the page's existing
- * delivered / undelivered checks settle them once the stream loads.
+ * - rows older than `STEER_QUEUE_MAX_AGE_MS` are dropped;
+ * - every kept row is marked `restored`: it is never auto-sent, because this
+ *   browser can't know what happened to the conversation meanwhile (TON-129).
+ *   The page settles it against the server once the thread loads
+ *   (`settleRestoredSteers`).
  */
 export function restorePersistedSteerQueue(
   queue: readonly ThreadQueuedSteer[],
@@ -56,9 +66,15 @@ export function restorePersistedSteerQueue(
     if (now - item.createdAt > STEER_QUEUE_MAX_AGE_MS) continue;
     const { busy: _busy, ...rest } = item;
     if (rest.status === "sending") {
-      out.push({ ...rest, status: "queued", localOnly: true, steerId: undefined });
+      out.push({
+        ...rest,
+        status: "queued",
+        localOnly: true,
+        steerId: undefined,
+        restored: true,
+      });
     } else {
-      out.push(rest);
+      out.push({ ...rest, restored: true });
     }
   }
   return out;
@@ -96,6 +112,22 @@ export interface ThreadInteractionActions {
       | ((prev: ThreadQueuedSteer[]) => ThreadQueuedSteer[]),
   ) => void;
   removeSteer: (threadId: string, id: string) => void;
+  /**
+   * The thread page opened: rows queued before it showed the thread (an earlier visit, or
+   * this tab while another one rewound) must be checked against the server before anything
+   * is sent (TON-129).
+   */
+  markSteersRestored: (threadId: string) => void;
+  /**
+   * Forget queued messages sent into turns that no longer exist (the conversation was
+   * rewound past them, here or elsewhere): they must never be sent again (TON-129).
+   */
+  dropSteersForTurns: (threadId: string, turnIds: readonly string[]) => void;
+  /**
+   * Queued messages the server withdrew (`steer_cancelled`, possibly from another tab) leave
+   * the queue: they play the exit animation and are never sent.
+   */
+  dismissSteerIds: (threadId: string, steerIds: readonly string[], now: number) => void;
   clearThreadInteractions: (threadId: string) => void;
   reset: () => void;
 }
@@ -185,6 +217,54 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
             nextMap[threadId] = next;
           }
           return { steerQueueByThread: nextMap };
+        }),
+
+      markSteersRestored: (threadId) =>
+        set((state) => {
+          const prev = state.steerQueueByThread[threadId];
+          if (!prev || !prev.some((q) => !q.restored && q.acknowledgedAt === undefined)) {
+            return state;
+          }
+          return {
+            steerQueueByThread: {
+              ...state.steerQueueByThread,
+              [threadId]: prev.map((q) =>
+                q.restored || q.acknowledgedAt !== undefined ? q : { ...q, restored: true },
+              ),
+            },
+          };
+        }),
+
+      dropSteersForTurns: (threadId, turnIds) =>
+        set((state) => {
+          const prev = state.steerQueueByThread[threadId];
+          if (!prev || prev.length === 0 || turnIds.length === 0) return state;
+          const gone = new Set(turnIds);
+          const next = prev.filter((item) => !(item.turnId && gone.has(item.turnId)));
+          if (next.length === prev.length) return state;
+          const nextMap = { ...state.steerQueueByThread };
+          if (next.length === 0) delete nextMap[threadId];
+          else nextMap[threadId] = next;
+          return { steerQueueByThread: nextMap };
+        }),
+
+      dismissSteerIds: (threadId, steerIds, now) =>
+        set((state) => {
+          const prev = state.steerQueueByThread[threadId];
+          if (!prev || prev.length === 0 || steerIds.length === 0) return state;
+          const gone = new Set(steerIds);
+          let changed = false;
+          const next = prev.map((item) => {
+            if (!item.steerId || !gone.has(item.steerId) || item.acknowledgedAt !== undefined) {
+              return item;
+            }
+            changed = true;
+            return { ...item, acknowledgedAt: now, busy: false };
+          });
+          if (!changed) return state;
+          return {
+            steerQueueByThread: { ...state.steerQueueByThread, [threadId]: next },
+          };
         }),
 
       clearThreadInteractions: (threadId) =>
