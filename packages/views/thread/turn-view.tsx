@@ -504,7 +504,7 @@ export interface TurnViewProps {
 }
 
 /** A turn that never started because its repository couldn't be checked out: one quiet line
- * (the fix lives in the checkout status line above the composer). */
+ * (the fix lives in the Setup environment block at the top of the transcript). */
 function CheckoutFailedLine({ message }: { message?: string }): React.JSX.Element {
   return (
     <div

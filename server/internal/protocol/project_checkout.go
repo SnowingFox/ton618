@@ -163,6 +163,30 @@ const (
 	CheckoutFixUseCloud      = "use_cloud"
 )
 
+// CheckoutStepStatus is the lifecycle state of one initialization step inside ThreadCheckoutStatus.
+const (
+	CheckoutStepPending   = "pending"
+	CheckoutStepRunning   = "running"
+	CheckoutStepCompleted = "completed"
+	CheckoutStepError     = "error"
+)
+
+// CheckoutStep is one structured initialization step (e.g. boot sandbox, clone repo, create
+// worktree, run setup.json). Future sandbox steps append to ThreadCheckoutStatus.Steps without
+// changing the transcript UI.
+type CheckoutStep struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail,omitempty"`
+	Percent     *int   `json:"percent,omitempty"`
+	Command     string `json:"command,omitempty"`
+	Output      string `json:"output,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	CompletedAt string `json:"completedAt,omitempty"`
+	DurationMS  int64  `json:"durationMs,omitempty"`
+}
+
 // ThreadCheckoutStatus is the last known state of a thread's project checkout on its target
 // (cloning → preparing → ready | error). Stored on the thread so a reload shows it, and pushed
 // live as "thread.checkout" workspace events.
@@ -174,13 +198,14 @@ type ThreadCheckoutStatus struct {
 	// Step is the current sub-step ("Receiving objects", "Creating worktree", ...).
 	Step string `json:"step,omitempty"`
 	// Percent is git's own progress (0-100), when it reports any.
-	Percent   *int   `json:"percent,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Fix       string `json:"fix,omitempty"`
-	StartedAt string `json:"startedAt,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
-	ElapsedMS int64  `json:"elapsedMs,omitempty"`
+	Percent   *int           `json:"percent,omitempty"`
+	Path      string         `json:"path,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	Fix       string         `json:"fix,omitempty"`
+	StartedAt string         `json:"startedAt,omitempty"`
+	UpdatedAt string         `json:"updatedAt,omitempty"`
+	ElapsedMS int64          `json:"elapsedMs,omitempty"`
+	Steps     []CheckoutStep `json:"steps,omitempty"`
 }
 
 // Active reports whether the checkout is still in progress.
