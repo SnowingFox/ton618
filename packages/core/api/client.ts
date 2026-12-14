@@ -12,7 +12,8 @@ import type {
   ConnectorReplyResult,
   ConversationFile,
   LarkBindInfo,
-  LarkBindResult,
+  LarkBindVerify,
+  ConnectorLinkedAccount,
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
@@ -3600,10 +3601,32 @@ export class Ton618ApiClient {
     return this.request<LarkBindInfo>(`/api/connectors/lark/bind/${enc(token)}`, { signal });
   }
 
-  /** Link the Lark user behind `token` to the signed-in account. */
-  confirmLarkBind(token: string): Promise<LarkBindResult> {
-    return this.request<LarkBindResult>(`/api/connectors/lark/bind/${enc(token)}`, {
+  /** Start (or resume) the Feishu/Lark check of a binding link. */
+  startLarkBindVerify(token: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify`, { method: "POST" });
+  }
+
+  /** Poll the check; it links once Feishu/Lark confirms the account the link was sent to. */
+  pollLarkBindVerify(token: string, id: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify/${enc(id)}`, {
       method: "POST",
     });
+  }
+
+  /** Link the Lark account the check approved to the signed-in user. */
+  confirmLarkBindVerify(token: string, id: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify/${enc(id)}/confirm`, {
+      method: "POST",
+    });
+  }
+
+  /** Chat accounts linked to the signed-in user in the current workspace. */
+  async listMyLinkedAccounts(signal?: AbortSignal): Promise<ConnectorLinkedAccount[]> {
+    const data = await this.request<unknown>("/api/connectors/lark/linked-accounts", { signal });
+    return asArray<ConnectorLinkedAccount>(data);
+  }
+
+  unlinkMyLinkedAccount(id: string): Promise<void> {
+    return this.request<void>(`/api/connectors/lark/linked-accounts/${enc(id)}`, { method: "DELETE" });
   }
 }

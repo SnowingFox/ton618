@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // ConnectorIdentity links a sender of an external chat app (a Lark open_id) to a ton618 user.
@@ -32,10 +34,20 @@ type ConnectorBindToken struct {
 	ExpiresAt    time.Time
 	ConsumedAt   *time.Time
 	ConsumedBy   string
+	// Expired is expires_at <= NOW() by the database clock (the one revocation uses).
+	Expired bool
 }
 
 // ErrBindTokenUsed is returned when a bind link was already used or has expired.
 var ErrBindTokenUsed = errors.New("this link was already used or has expired")
+
+// ErrBindSenderMismatch is returned when the Lark account that signed in is not the sender the
+// link was sent to (TON-131).
+var ErrBindSenderMismatch = errors.New("this link was sent to a different account")
+
+// ErrIdentityLinkedElsewhere is returned when the sender is already linked to another ton618
+// user: a link is never moved to someone else; the current link has to be removed first.
+var ErrIdentityLinkedElsewhere = errors.New("this account is already linked to someone else")
 
 // GetConnectorIdentity returns the user linked to externalID on a connector (ErrNotFound when none).
 func (d *DB) GetConnectorIdentity(ctx context.Context, connectorID, externalID string) (ConnectorIdentity, error) {
@@ -46,6 +58,23 @@ func (d *DB) GetConnectorIdentity(ctx context.Context, connectorID, externalID s
 			COALESCE(u.name, ''), COALESCE(u.email, ''), ci.created_at
 		FROM connector_identities ci LEFT JOIN users u ON u.id = ci.user_id
 		WHERE ci.connector_id = $1 AND ci.external_id = $2`, connectorID, externalID).
+		Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &created)
+	if err != nil {
+		return ConnectorIdentity{}, mapNotFound(err)
+	}
+	ci.CreatedAt = formatTS(created)
+	return ci, nil
+}
+
+// GetConnectorIdentityByID returns one linked sender of a connector (ErrNotFound when none).
+func (d *DB) GetConnectorIdentityByID(ctx context.Context, connectorID, identityID string) (ConnectorIdentity, error) {
+	var ci ConnectorIdentity
+	var created time.Time
+	err := d.pool.QueryRow(ctx, `
+		SELECT ci.id, ci.connector_id, ci.external_id, ci.external_name, ci.user_id,
+			COALESCE(u.name, ''), COALESCE(u.email, ''), ci.created_at
+		FROM connector_identities ci LEFT JOIN users u ON u.id = ci.user_id
+		WHERE ci.connector_id = $1 AND ci.id = $2`, connectorID, identityID).
 		Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &created)
 	if err != nil {
 		return ConnectorIdentity{}, mapNotFound(err)
@@ -79,20 +108,83 @@ func (d *DB) ListConnectorIdentities(ctx context.Context, connectorID string) ([
 	return out, rows.Err()
 }
 
-// LinkConnectorIdentity links externalID on a connector to userID, replacing an earlier link.
+// LinkConnectorIdentity links externalID on a connector to userID. It never moves an existing
+// link to another user: then it returns ErrIdentityLinkedElsewhere (unlink first). Linking the
+// same user again only refreshes the name.
 func (d *DB) LinkConnectorIdentity(ctx context.Context, connectorID, externalID, externalName, userID string) error {
-	_, err := d.pool.Exec(ctx, `
+	ct, err := d.pool.Exec(ctx, `
 		INSERT INTO connector_identities (id, connector_id, external_id, external_name, user_id)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (connector_id, external_id) DO UPDATE
-		SET user_id = EXCLUDED.user_id,
-			external_name = CASE WHEN EXCLUDED.external_name <> '' THEN EXCLUDED.external_name ELSE connector_identities.external_name END,
-			updated_at = NOW()`,
+		SET external_name = CASE WHEN EXCLUDED.external_name <> '' THEN EXCLUDED.external_name ELSE connector_identities.external_name END,
+			updated_at = NOW()
+		WHERE connector_identities.user_id = EXCLUDED.user_id`,
 		uuid.NewString(), connectorID, externalID, externalName, userID)
 	if err != nil {
 		return fmt.Errorf("link connector identity: %w", err)
 	}
+	if ct.RowsAffected() == 0 {
+		return ErrIdentityLinkedElsewhere
+	}
 	return nil
+}
+
+// UnlinkConnectorSender removes the link of externalID on a connector (the sender's /unlink) and
+// returns the user it pointed at ("" with ErrNotFound when there was none).
+func (d *DB) UnlinkConnectorSender(ctx context.Context, connectorID, externalID string) (string, error) {
+	var userID string
+	err := d.pool.QueryRow(ctx, `DELETE FROM connector_identities WHERE connector_id = $1 AND external_id = $2
+		RETURNING user_id`, connectorID, externalID).Scan(&userID)
+	if err != nil {
+		return "", mapNotFound(err)
+	}
+	return userID, nil
+}
+
+// UnlinkOwnConnectorIdentity removes one of userID's own links on a connector of workspaceID,
+// and of connectorID when set (ErrNotFound when the link is someone else's, on another
+// connector or in another workspace).
+func (d *DB) UnlinkOwnConnectorIdentity(ctx context.Context, workspaceID, userID, identityID, connectorID string) (string, error) {
+	var got string
+	err := d.pool.QueryRow(ctx, `
+		DELETE FROM connector_identities ci USING connectors c
+		WHERE ci.id = $1 AND ci.user_id = $2 AND c.id = ci.connector_id AND c.workspace_id = $3
+			AND ($4 = '' OR ci.connector_id = $4)
+		RETURNING ci.connector_id`, identityID, userID, workspaceID, connectorID).Scan(&got)
+	if err != nil {
+		return "", mapNotFound(err)
+	}
+	return got, nil
+}
+
+// ListLinkedAccounts returns the chat accounts linked to userID on Lark connectors of
+// workspaceID, newest first.
+func (d *DB) ListLinkedAccounts(ctx context.Context, workspaceID, userID string) ([]protocol.ConnectorLinkedAccount, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT ci.id, ci.connector_id, c.name, c.bot_id, COALESCE(t.title, ''), COALESCE(c.config->>'domain', ''),
+			ci.external_name, ci.created_at
+		FROM connector_identities ci
+		JOIN connectors c ON c.id = ci.connector_id
+		LEFT JOIN threads t ON t.id = c.bot_id
+		WHERE ci.user_id = $1 AND c.workspace_id = $2 AND c.kind = 'lark'
+		ORDER BY ci.created_at DESC, ci.id DESC`, userID, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list linked accounts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.ConnectorLinkedAccount, 0)
+	for rows.Next() {
+		var a protocol.ConnectorLinkedAccount
+		var domain string
+		var created time.Time
+		if err := rows.Scan(&a.ID, &a.ConnectorID, &a.ConnectorName, &a.BotID, &a.BotName, &domain, &a.ExternalName, &created); err != nil {
+			return nil, fmt.Errorf("scan linked account: %w", err)
+		}
+		a.Cloud = protocol.LarkCloudName(domain)
+		a.CreatedAt = formatTS(created)
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // UnlinkConnectorIdentity removes one linked sender.
@@ -120,6 +212,45 @@ func (d *DB) CreateConnectorBindToken(ctx context.Context, tokenHash string, t C
 		tokenHash, t.ConnectorID, t.ExternalID, t.ExternalName, []byte(pending), t.ExpiresAt.UTC())
 	if err != nil {
 		return fmt.Errorf("create bind token: %w", err)
+	}
+	return nil
+}
+
+// ReplaceConnectorBindToken stores a new link for a sender and revokes every older link of
+// theirs that is still open, so only the newest link they were sent works (TON-131).
+func (d *DB) ReplaceConnectorBindToken(ctx context.Context, tokenHash string, t ConnectorBindToken) error {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin replace bind token: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := revokeOpenBindTokens(ctx, tx, t.ConnectorID, t.ExternalID, ""); err != nil {
+		return err
+	}
+	pending := t.Pending
+	if len(pending) == 0 {
+		pending = json.RawMessage(`{}`)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO connector_bind_tokens (token_hash, connector_id, external_id, external_name, pending, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		tokenHash, t.ConnectorID, t.ExternalID, t.ExternalName, []byte(pending), t.ExpiresAt.UTC()); err != nil {
+		return fmt.Errorf("create bind token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit replace bind token: %w", err)
+	}
+	return nil
+}
+
+// revokeOpenBindTokens ends a sender's open links (except keepHash) at once and drops the
+// message they held. A revoked link reads as expired.
+func revokeOpenBindTokens(ctx context.Context, tx pgx.Tx, connectorID, externalID, keepHash string) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE connector_bind_tokens SET expires_at = LEAST(expires_at, NOW()), pending = '{}'::jsonb
+		WHERE connector_id = $1 AND external_id = $2 AND consumed_at IS NULL AND expires_at > NOW()
+			AND token_hash <> $3`, connectorID, externalID, keepHash); err != nil {
+		return fmt.Errorf("revoke open bind tokens: %w", err)
 	}
 	return nil
 }
@@ -158,45 +289,96 @@ func (d *DB) UpdateConnectorBindPending(ctx context.Context, connectorID, extern
 // GetConnectorBindToken looks up a link by its hash (ErrNotFound when unknown).
 func (d *DB) GetConnectorBindToken(ctx context.Context, tokenHash string) (ConnectorBindToken, error) {
 	return scanBindToken(d.pool.QueryRow(ctx, `
-		SELECT connector_id, external_id, external_name, pending, expires_at, consumed_at, consumed_by
+		SELECT connector_id, external_id, external_name, pending, expires_at, consumed_at, consumed_by,
+			expires_at <= NOW()
 		FROM connector_bind_tokens WHERE token_hash = $1`, tokenHash))
 }
 
-// ConsumeConnectorBindToken marks a link used by userID and links the sender, atomically. It
-// returns ErrBindTokenUsed when the link was already used or has expired.
-func (d *DB) ConsumeConnectorBindToken(ctx context.Context, tokenHash, userID string) (ConnectorBindToken, error) {
+// ConsumeConnectorBindToken links the link's sender to userID once the person at the browser
+// proved, through the sender's own chat app, that they are verifiedExternalID (TON-131). All in
+// one transaction:
+//   - the link must be open (else ErrBindTokenUsed) and sent to verifiedExternalID (else
+//     ErrBindSenderMismatch; the link stays open for its real owner);
+//   - a sender already linked to another user stays linked there (ErrIdentityLinkedElsewhere);
+//   - the link is marked used, its held message is handed back and cleared, and the sender's
+//     other open links are revoked.
+//
+// linked is false when the sender was already linked to userID.
+func (d *DB) ConsumeConnectorBindToken(ctx context.Context, tokenHash, userID, verifiedExternalID, externalName string) (t ConnectorBindToken, linked bool, err error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return ConnectorBindToken{}, fmt.Errorf("begin consume bind token: %w", err)
+		return ConnectorBindToken{}, false, fmt.Errorf("begin consume bind token: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	t, err := scanBindToken(tx.QueryRow(ctx, `
-		WITH old AS (
-			SELECT token_hash, pending FROM connector_bind_tokens
-			WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()
-			FOR UPDATE)
-		UPDATE connector_bind_tokens t SET consumed_at = NOW(), consumed_by = $2, pending = '{}'::jsonb
-		FROM old WHERE t.token_hash = old.token_hash AND t.consumed_at IS NULL
-		RETURNING t.connector_id, t.external_id, t.external_name, old.pending, t.expires_at, t.consumed_at, t.consumed_by`,
-		tokenHash, userID))
+	t, err = scanBindToken(tx.QueryRow(ctx, `
+		SELECT connector_id, external_id, external_name, pending, expires_at, consumed_at, consumed_by,
+			FALSE
+		FROM connector_bind_tokens
+		WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()
+		FOR UPDATE`, tokenHash))
 	if errors.Is(err, ErrNotFound) {
-		return ConnectorBindToken{}, ErrBindTokenUsed
+		return ConnectorBindToken{}, false, ErrBindTokenUsed
 	}
 	if err != nil {
-		return ConnectorBindToken{}, err
+		return ConnectorBindToken{}, false, err
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO connector_identities (id, connector_id, external_id, external_name, user_id)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (connector_id, external_id) DO UPDATE
-		SET user_id = EXCLUDED.user_id, external_name = EXCLUDED.external_name, updated_at = NOW()`,
-		uuid.NewString(), t.ConnectorID, t.ExternalID, t.ExternalName, userID); err != nil {
-		return ConnectorBindToken{}, fmt.Errorf("link connector identity: %w", err)
+	if verifiedExternalID == "" || t.ExternalID != verifiedExternalID {
+		return ConnectorBindToken{}, false, ErrBindSenderMismatch
+	}
+	name := firstNonEmptyString(externalName, t.ExternalName)
+	// Insert the link, or read who has it. A concurrent /unlink can remove the row between the
+	// two, so try twice.
+	for attempt := 0; ; attempt++ {
+		var current string
+		err = tx.QueryRow(ctx, `
+			INSERT INTO connector_identities (id, connector_id, external_id, external_name, user_id)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (connector_id, external_id) DO NOTHING
+			RETURNING user_id`,
+			uuid.NewString(), t.ConnectorID, t.ExternalID, name, userID).Scan(&current)
+		if err == nil {
+			linked = true
+			break
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return ConnectorBindToken{}, false, fmt.Errorf("link connector identity: %w", err)
+		}
+		err = tx.QueryRow(ctx, `SELECT user_id FROM connector_identities
+			WHERE connector_id = $1 AND external_id = $2 FOR UPDATE`, t.ConnectorID, t.ExternalID).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return ConnectorBindToken{}, false, fmt.Errorf("read connector identity: %w", err)
+		}
+		if current != userID {
+			return ConnectorBindToken{}, false, ErrIdentityLinkedElsewhere
+		}
+		break
+	}
+	var consumedAt time.Time
+	if err := tx.QueryRow(ctx, `UPDATE connector_bind_tokens
+		SET consumed_at = NOW(), consumed_by = $2, pending = '{}'::jsonb
+		WHERE token_hash = $1 RETURNING consumed_at`, tokenHash, userID).Scan(&consumedAt); err != nil {
+		return ConnectorBindToken{}, false, fmt.Errorf("consume bind token: %w", err)
+	}
+	if err := revokeOpenBindTokens(ctx, tx, t.ConnectorID, t.ExternalID, tokenHash); err != nil {
+		return ConnectorBindToken{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return ConnectorBindToken{}, fmt.Errorf("commit consume bind token: %w", err)
+		return ConnectorBindToken{}, false, fmt.Errorf("commit consume bind token: %w", err)
 	}
-	return t, nil
+	t.ConsumedAt, t.ConsumedBy = &consumedAt, userID
+	return t, linked, nil
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // DeleteUnusedConnectorBindToken removes a link that was never used (it could not be sent).
@@ -209,13 +391,17 @@ func (d *DB) DeleteUnusedConnectorBindToken(ctx context.Context, connectorID, to
 	return nil
 }
 
-// PruneConnectorBindTokens drops links that expired more than maxAge ago, and links used more than
-// maxAge ago (both hold the sender's message in pending).
+// PruneConnectorBindTokens clears the held message of every link that expired unused (a used
+// link clears it when it is used), and drops links that expired or were used more than maxAge
+// ago. The connector manager runs it on a timer (TON-131).
 func (d *DB) PruneConnectorBindTokens(ctx context.Context, maxAge time.Duration) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE connector_bind_tokens SET pending = '{}'::jsonb
+		WHERE consumed_at IS NULL AND expires_at <= NOW() AND pending <> '{}'::jsonb`); err != nil {
+		return fmt.Errorf("scrub expired bind tokens: %w", err)
+	}
 	cutoff := time.Now().UTC().Add(-maxAge)
-	_, err := d.pool.Exec(ctx, `DELETE FROM connector_bind_tokens
-		WHERE expires_at < $1 OR (consumed_at IS NOT NULL AND consumed_at < $1)`, cutoff)
-	if err != nil {
+	if _, err := d.pool.Exec(ctx, `DELETE FROM connector_bind_tokens
+		WHERE expires_at < $1 OR (consumed_at IS NOT NULL AND consumed_at < $1)`, cutoff); err != nil {
 		return fmt.Errorf("prune bind tokens: %w", err)
 	}
 	return nil
@@ -233,7 +419,7 @@ func (d *DB) IsWorkspaceMember(ctx context.Context, workspaceID, userID string) 
 func scanBindToken(row pgx.Row) (ConnectorBindToken, error) {
 	var t ConnectorBindToken
 	var pending []byte
-	if err := row.Scan(&t.ConnectorID, &t.ExternalID, &t.ExternalName, &pending, &t.ExpiresAt, &t.ConsumedAt, &t.ConsumedBy); err != nil {
+	if err := row.Scan(&t.ConnectorID, &t.ExternalID, &t.ExternalName, &pending, &t.ExpiresAt, &t.ConsumedAt, &t.ConsumedBy, &t.Expired); err != nil {
 		return ConnectorBindToken{}, mapNotFound(err)
 	}
 	t.Pending = json.RawMessage(pending)

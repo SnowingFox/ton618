@@ -589,6 +589,13 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
+    case "connector.account_linked":
+    case "connector.account_unlinked": {
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "linked-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "identities"] });
+      break;
+    }
+
     case "browser.tabs": {
       // The desktop host pushes its whole tab list; mirror it into the status query.
       const online = event.status !== "offline";

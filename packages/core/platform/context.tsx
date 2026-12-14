@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -25,6 +26,7 @@ import {
   setCoreStorageAdapter,
 } from "./storage";
 import type { PlatformAdapter, StorageAdapter } from "./types";
+import type { WorkspaceEvent } from "../protocol/events";
 
 export interface CoreContextValue {
   platform: PlatformAdapter;
@@ -217,4 +219,12 @@ export function useStorage(): StorageAdapter {
 
 export function useWorkspaceWsStatus(): WSConnectionStatus {
   return useCore().workspaceWsStatus;
+}
+
+/** Calls `listener` for every workspace event this client receives (unsubscribes on unmount). */
+export function useWorkspaceEvent(listener: (event: WorkspaceEvent) => void): void {
+  const { workspaceWs } = useCore();
+  const ref = useRef(listener);
+  ref.current = listener;
+  useEffect(() => workspaceWs.onEvent((event) => ref.current(event)), [workspaceWs]);
 }
