@@ -32,14 +32,15 @@ import {
   TextShimmer,
   WorkGroup,
   buildStepGroupSummary,
-  computeExplorationCounts,
   cn,
+  computeExplorationCounts,
   copyText,
   toast,
-  useKeysAtMount,
-  usePresence,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
+  useKeysAtMount,
+  useMarkdownEntityResolver,
+  usePresence,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
@@ -49,6 +50,9 @@ import {
 } from "../composer/attachments";
 import {
   getSkillNamesFromAttachments,
+  mentionTokenOf,
+  mentionTokensFromAttachments,
+  splitMentionSegments,
   tokenizeComposerText,
 } from "../composer/composer-logic";
 import {
@@ -143,17 +147,32 @@ function InlineHighlightedText({
     () => getSkillNamesFromAttachments(attachments),
     [attachments],
   );
-  const segments = React.useMemo(
-    () => tokenizeComposerText(text, skillNames),
-    [text, skillNames],
+  const mentionTokens = React.useMemo(
+    () => mentionTokensFromAttachments(attachments),
+    [attachments],
   );
+  const segments = React.useMemo(
+    () => splitMentionSegments(tokenizeComposerText(text, skillNames), mentionTokens),
+    [text, skillNames, mentionTokens],
+  );
+  const resolveEntity = useMarkdownEntityResolver();
 
   return (
     <>
-      {segments.map((seg, idx) =>
-        seg.kind === "text" ? (
-          <React.Fragment key={idx}>{seg.text}</React.Fragment>
-        ) : (
+      {segments.map((seg, idx) => {
+        if (seg.kind === "text") return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
+        if (seg.kind === "mention") {
+          return (
+            <MentionInline
+              key={idx}
+              text={seg.text}
+              mentionKind={seg.mentionKind}
+              attachments={attachments}
+              resolveEntity={resolveEntity}
+            />
+          );
+        }
+        return (
           <span
             key={idx}
             data-slot={`${seg.kind}-token`}
@@ -166,9 +185,60 @@ function InlineHighlightedText({
           >
             {seg.text}
           </span>
-        ),
-      )}
+        );
+      })}
     </>
+  );
+}
+
+/**
+ * A sent `@mention`: threads, issues and PRs become the app's linked entity chips (hover card
+ * included); other kinds (files, people, devices) render as blue text with their name as title.
+ */
+function MentionInline({
+  text,
+  mentionKind,
+  attachments,
+  resolveEntity,
+}: {
+  text: string;
+  mentionKind: string;
+  attachments?: readonly TurnAttachment[];
+  resolveEntity: ReturnType<typeof useMarkdownEntityResolver>;
+}): React.JSX.Element {
+  const token = text.slice(1);
+  const att = attachments?.find((a) => mentionTokenOf(a) === token);
+  if (resolveEntity && att) {
+    const ref = att.ref ?? "";
+    let node: React.ReactNode = null;
+    if ((mentionKind === "thread" || mentionKind === "captain") && ref) {
+      node = resolveEntity({ kind: "thread", raw: ref, id: ref });
+    } else if (mentionKind === "issue" && ref) {
+      node = resolveEntity({ kind: "issue", raw: ref, id: ref });
+    } else if (mentionKind === "pr" && ref) {
+      const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(ref);
+      if (m) {
+        node = resolveEntity({
+          kind: "pr",
+          raw: ref,
+          id: `${m[1]}/${m[2]}#${m[3]}`,
+          owner: m[1],
+          repo: m[2],
+          number: Number(m[3]),
+          url: ref,
+        });
+      }
+    }
+    if (node) return <>{node}</>;
+  }
+  return (
+    <span
+      data-slot="mention-token"
+      title={att?.path || att?.ref || att?.name}
+      className="rounded-[3px] bg-[var(--text-link)]/10 px-0.5 text-[var(--text-link)]"
+    >
+      {text}
+    </span>
   );
 }
 
