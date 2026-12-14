@@ -35,6 +35,7 @@ const (
 	kvIntegrationPrefix = "github_integration:state:"
 	// IntegrationCallbackPath is the app's setup URL (and an accepted OAuth callback URL).
 	IntegrationCallbackPath = "/api/integrations/github/callback"
+	integrationHandoffPath  = "/api/integrations/github/handoff"
 	integrationReturnPath   = "/settings/integrations/github"
 	webhookGitHubPath       = "/api/webhooks/github"
 )
@@ -52,6 +53,7 @@ func (s *Server) mountIntegrationRoutes(api chi.Router) {
 	api.Get("/integrations", s.handleListIntegrations)
 	api.Get("/integrations/github", s.handleGetGitHubIntegration)
 	api.Post("/integrations/github/connect", s.handleConnectGitHubIntegration)
+	api.Get("/integrations/github/handoff", s.handleGitHubIntegrationHandoff)
 	api.Get("/integrations/github/callback", s.handleGitHubIntegrationCallback)
 	api.Get("/integrations/github/repos", s.handleListGitHubIntegrationRepos)
 	api.Post("/integrations/github/sync", s.handleSyncGitHubIntegration)
@@ -273,6 +275,9 @@ type integrationState struct {
 	// Next is "install" when the user asked to install but had to authorize first: the
 	// callback continues to the app's install page.
 	Next string `json:"next,omitempty"`
+	// BindHash is the hash of the browser-binding cookie set when the browser opened the
+	// round trip (handoff); the callback requires that cookie (TON-117).
+	BindHash string `json:"bindHash,omitempty"`
 }
 
 // requireIntegrationUser: a signed-in human (session or local owner, not an API key) with a
@@ -349,28 +354,25 @@ func (s *Server) handleConnectGitHubIntegration(w http.ResponseWriter, r *http.R
 		Desktop: p.ClientKind == "desktop" || isDesktopOrigin(r.Header.Get("Origin"))}
 	state := githubapp.NewState()
 	conn, _ := s.github.UserConnectionStatus(ctx, ws, uid)
-	var target string
+	// The browser-facing ton618 origin GitHub returns to: the handoff and the callback share
+	// it, so the binding cookie set by one reaches the other.
+	base := info.BaseURL
+	if base == "" {
+		base = origin
+	}
+	if base == "" {
+		base = s.requestOrigin(r)
+	}
+	base = strings.TrimRight(base, "/")
 	if in.Intent != "connect" && conn != nil && !conn.Stale {
 		st.Intent = "install"
-		target = info.InstallURL + "?state=" + url.QueryEscape(state)
 	} else {
 		st.Intent = "connect"
 		if in.Intent == "install" {
 			st.Next = "install"
 		}
-		base := info.BaseURL
-		if base == "" {
-			base = origin
-		}
-		if base == "" {
-			base = s.requestOrigin(r)
-		}
-		st.RedirectURI = strings.TrimRight(base, "/") + githubapp.OAuthCallbackPath
+		st.RedirectURI = base + githubapp.OAuthCallbackPath
 		st.Verifier = githubapp.NewPKCEVerifier()
-		if target, err = s.github.AuthorizeURL(ctx, st.RedirectURI, state, st.Verifier); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "could not build the GitHub authorize URL")
-			return
-		}
 	}
 	raw, _ := json.Marshal(st)
 	if err := s.kvValues().SetValue(ctx, kvIntegrationPrefix+state, raw, oauthStateTTL); err != nil {
@@ -379,7 +381,75 @@ func (s *Server) handleConnectGitHubIntegration(w http.ResponseWriter, r *http.R
 	}
 	kind, actor := s.requestActor(r)
 	s.github.Audit(ws, kind, actor, "integrations.github_connect", "allowed", map[string]any{"intent": st.Intent})
+	// Not GitHub's page itself: the handoff first checks that the browser opening it is signed
+	// in as this user and binds the round trip to that browser (TON-117), then continues to
+	// GitHub. A link that reaches anyone else's browser connects nothing.
+	target := base + integrationHandoffPath + "?state=" + url.QueryEscape(state)
 	writeJSON(w, http.StatusOK, map[string]string{"url": target, "intent": st.Intent})
+}
+
+// integrationGitHubURL is the GitHub page a connect/install round trip continues to.
+func (s *Server) integrationGitHubURL(ctx context.Context, state string, st integrationState) (string, error) {
+	info, err := s.github.App(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Intent == "install" {
+		return info.InstallURL + "?state=" + url.QueryEscape(state), nil
+	}
+	return s.github.AuthorizeURL(ctx, st.RedirectURI, state, st.Verifier)
+}
+
+// GET /api/integrations/github/handoff?state= (public): the browser leg of a connect/install
+// round trip started by POST /api/integrations/github/connect. The browser must be signed in
+// to ton618 as the user who started it (otherwise: sign in first, or refuse when it's someone
+// else). It then gets the short-lived binding cookie the callback requires, and goes on to
+// GitHub. This is how a desktop-started connection reaches the system browser too.
+func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.Request) {
+	if !s.githubReady(w) {
+		return
+	}
+	ctx := r.Context()
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	key := kvIntegrationPrefix + state
+	raw, ok, err := s.kvValues().GetValue(ctx, key)
+	var st integrationState
+	if state == "" || err != nil || !ok || json.Unmarshal(raw, &st) != nil || st.WorkspaceID == "" || st.UserID == "" {
+		writeCalmPage(w, http.StatusBadRequest, "This GitHub link expired",
+			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in TON 618.")
+		return
+	}
+	uid := s.browserUserID(r)
+	if uid == "" {
+		if s.cfg.AuthMode == "jwt" {
+			// Sign in here first (the desktop app's system browser often has no session), then
+			// come back to this link.
+			http.Redirect(w, r, "/signin?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return
+		}
+		writeCalmPage(w, http.StatusUnauthorized, "Sign in to TON 618 in this browser",
+			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Integrations → GitHub.")
+		return
+	}
+	if uid != st.UserID {
+		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_handoff", "denied", map[string]any{"reason": "different user", "browserUser": uid})
+		writeCalmPage(w, http.StatusForbidden, "This GitHub link belongs to someone else",
+			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
+		return
+	}
+	target, err := s.integrationGitHubURL(ctx, state, st)
+	if err != nil {
+		writeCalmPage(w, http.StatusServiceUnavailable, "GitHub isn't available right now",
+			"The GitHub App couldn't be loaded. Try again in a moment.")
+		return
+	}
+	st.BindHash = s.bindOAuthBrowser(w, r, state, oauthStateTTL)
+	raw, _ = json.Marshal(st)
+	if err := s.kvValues().SetValue(ctx, key, raw, oauthStateTTL); err != nil {
+		writeCalmPage(w, http.StatusServiceUnavailable, "GitHub couldn't be opened", "Try again in a moment.")
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func isDesktopOrigin(origin string) bool {
@@ -399,8 +469,9 @@ func (s *Server) isIntegrationState(ctx context.Context, state string) bool {
 
 // GET /api/integrations/github/callback: GitHub's return from the OAuth authorize page
 // (code, state) and from the install page (installation_id, setup_action, state, and code when
-// the app requests user authorization during installation). Public: the single-use state binds
-// the round trip to the workspace and user that started it.
+// the app requests user authorization during installation). Public, but the single-use state
+// only counts in the browser that opened the round trip (its binding cookie) and while that
+// browser is signed in as the user who started it (TON-117). Anything else stores nothing.
 func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := strings.TrimSpace(q.Get("state"))
@@ -420,12 +491,11 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 		return
 	}
 	ctx := r.Context()
-	raw, ok, err := s.kvValues().GetValue(ctx, kvIntegrationPrefix+state)
+	raw, ok, err := s.takeFlowValue(ctx, kvIntegrationPrefix+state) // single use
 	if err != nil || !ok {
 		http.Redirect(w, r, integrationReturnPath+"?error=invalid_state", http.StatusFound)
 		return
 	}
-	_ = s.kvValues().DeleteValue(ctx, kvIntegrationPrefix+state) // single use
 	var st integrationState
 	if err := json.Unmarshal(raw, &st); err != nil || st.WorkspaceID == "" || st.UserID == "" {
 		http.Redirect(w, r, integrationReturnPath+"?error=invalid_state", http.StatusFound)
@@ -434,6 +504,18 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 	fail := func(code string) {
 		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_callback", "error", map[string]any{"error": code})
 		s.finishIntegration(w, r, st, url.Values{"error": {sanitizeErrorCode(code)}})
+	}
+	// Before anything is exchanged or stored: this must be the browser that opened the round
+	// trip, signed in as the user who started it. A link forwarded to someone else (who may
+	// have authorized the app before, so GitHub skips its consent page) ends here.
+	if !s.oauthBrowserMatches(w, r, state, st.BindHash) {
+		fail("browser_mismatch")
+		return
+	}
+	if uid := s.browserUserID(r); uid != st.UserID {
+		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_callback", "denied", map[string]any{"reason": "different user", "browserUser": uid})
+		s.finishIntegration(w, r, st, url.Values{"error": {"session_mismatch"}})
+		return
 	}
 	if e := q.Get("error"); e != "" {
 		fail("github_" + e)
@@ -505,6 +587,8 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 			next := st
 			next.Intent, next.Next, next.Verifier, next.RedirectURI = "install", "", "", ""
 			nextState := githubapp.NewState()
+			// Same (verified) browser: bind the install leg to it as well.
+			next.BindHash = s.bindOAuthBrowser(w, r, nextState, oauthStateTTL)
 			raw, _ := json.Marshal(next)
 			if err := s.kvValues().SetValue(ctx, kvIntegrationPrefix+nextState, raw, oauthStateTTL); err == nil {
 				http.Redirect(w, r, info.InstallURL+"?state="+url.QueryEscape(nextState), http.StatusFound)
