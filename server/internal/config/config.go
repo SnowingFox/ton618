@@ -172,6 +172,46 @@ type EmailConfig struct {
 	SMTPUser    string // TON618_SMTP_USER
 	SMTPPass    string // TON618_SMTP_PASS
 	SMTPTLS     bool   // TON618_SMTP_TLS (default true)
+	// SignIn (TON618_EMAIL_SIGNIN): on | off | auto (default auto). Whether people may sign in
+	// with a 6-digit email code; see Config.EmailSignIn for how it resolves.
+	SignIn string
+	// LogContent lets the dev_log mailer print message bodies (and so sign-in codes) to the
+	// server log. The server sets it only on a local development server (Config.LocalDevServer);
+	// the zero value redacts.
+	LogContent bool
+}
+
+// Email sign-in modes (TON618_EMAIL_SIGNIN).
+const (
+	EmailSignInOn   = "on"
+	EmailSignInOff  = "off"
+	EmailSignInAuto = "auto"
+)
+
+// normalizeEmailSignIn maps TON618_EMAIL_SIGNIN to on | off | auto (unknown values: auto).
+func normalizeEmailSignIn(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "1", "true", "yes", "enabled":
+		return EmailSignInOn
+	case "off", "0", "false", "no", "disabled", "none":
+		return EmailSignInOff
+	default:
+		return EmailSignInAuto
+	}
+}
+
+// RealProvider reports whether email goes out through a real mail service (cf_email, resend,
+// smtp) rather than the dev_log fallback that prints messages to the server log.
+func (e EmailConfig) RealProvider() bool {
+	switch strings.ToLower(strings.TrimSpace(e.Provider)) {
+	case "cf_email":
+		return e.CFAccountID != "" && e.CFAPIToken != ""
+	case "resend":
+		return e.ResendKey != ""
+	case "smtp":
+		return e.SMTPHost != ""
+	}
+	return false
 }
 
 // StripeConfig configures optional Stripe Checkout / Billing Portal / Webhooks.
@@ -387,6 +427,7 @@ func Load() Config {
 		SMTPUser:    strings.TrimSpace(os.Getenv("TON618_SMTP_USER")),
 		SMTPPass:    strings.TrimSpace(os.Getenv("TON618_SMTP_PASS")),
 		SMTPTLS:     envBool("TON618_SMTP_TLS", true),
+		SignIn:      normalizeEmailSignIn(os.Getenv("TON618_EMAIL_SIGNIN")),
 	}
 	if cfg.Email.Provider == "" {
 		switch {
@@ -400,6 +441,8 @@ func Load() Config {
 			cfg.Email.Provider = "dev_log"
 		}
 	}
+	// dev_log prints message bodies (sign-in codes) only on a developer's own server.
+	cfg.Email.LogContent = cfg.LocalDevServer()
 	cfg.Stripe = StripeConfig{
 		SecretKey:        firstEnv("TON618_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
 		WebhookSecret:    firstEnv("TON618_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),

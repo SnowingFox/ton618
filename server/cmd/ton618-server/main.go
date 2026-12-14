@@ -77,6 +77,11 @@ func main() {
 		}
 		cancel()
 	}
+	if on, why := cfg.EmailSignIn(); on {
+		logger.Printf("email sign-in: on (%s)", why)
+	} else {
+		logger.Printf("email sign-in: off (%s)", why)
+	}
 	reloadDir := hotreload.DirFor(cfg.Addr, cfg.DatabaseURL)
 	if err := hotreload.EnsureDir(reloadDir); err != nil {
 		logger.Printf("warning: failed to prepare hot-reload dir %s: %v", reloadDir, err)

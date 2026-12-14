@@ -423,7 +423,7 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 	if _, _, err := h.srv.findOrProvisionUserByIdentity(ctx, "mock_google", "x", "eve@example.com", "Eve", "", true, nil, ""); err == nil {
 		t.Fatal("a real flow must never use a mock provider")
 	}
-	if _, err := h.srv.admitGitHubUser(ctx, githubapp.GitHubUser{ID: 987654321, Login: "eve", Email: "eve@mock.ton618.test"}, ""); err == nil {
+	if _, err := h.srv.admitGitHubUser(ctx, githubapp.GitHubUser{ID: 987654321, Login: "eve", Email: "eve@mock.ton618.test"}, "", true); err == nil {
 		t.Fatal("GitHub sign-in with a mock email must be refused")
 	}
 
