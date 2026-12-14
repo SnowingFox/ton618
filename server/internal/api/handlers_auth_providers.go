@@ -33,9 +33,12 @@ const (
 // mountProductAuthRoutes mounts multi-provider auth, desktop/CLI handoffs, onboarding,
 // workspaces, invitations, and shared skills/MCP import endpoints.
 func (s *Server) mountProductAuthRoutes(api chiRouter) {
-	// Email OTP
-	api.Post("/auth/email/start", s.handleEmailOTPStart)
-	api.Post("/auth/email/verify", s.handleEmailOTPVerify)
+	// Email OTP: mounted only when email sign-in is on (TON618_EMAIL_SIGNIN); otherwise the
+	// paths answer 404 like any unknown endpoint.
+	if s.otpSvc != nil {
+		api.Post("/auth/email/start", s.handleEmailOTPStart)
+		api.Post("/auth/email/verify", s.handleEmailOTPVerify)
+	}
 
 	// Google OAuth2 + PKCE
 	api.Get("/auth/google/login", s.handleGoogleLogin)
@@ -174,6 +177,10 @@ func (s *Server) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, activeWS, err := s.findOrProvisionUserByIdentity(r.Context(), "email", email, email, "", "", true, nil, "")
+	if errors.Is(err, errEmailInUse) {
+		writeError(w, http.StatusConflict, "email_in_use", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "provision_failed", err.Error())
 		return
@@ -271,6 +278,10 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, activeWS, err := s.findOrProvisionUserByIdentity(ctx, "google", gu.Sub, gu.Email, gu.Name, gu.Picture, gu.EmailVerified, nil, "")
+	if errors.Is(err, errEmailInUse) {
+		loginFailed(w, r, "email_in_use")
+		return
+	}
 	if err != nil {
 		loginFailed(w, r, "provision_failed")
 		return
@@ -344,6 +355,10 @@ func (s *Server) standaloneGitHubExchange(ctx context.Context, code, redirectURI
 
 // --- Shared User Resolution & Provisioning ---
 
+// errEmailInUse: a sign-in with a verified email matched an account whose own address was
+// never verified, so it is neither linked nor duplicated (users.email is unique).
+var errEmailInUse = errors.New("this email belongs to another account that has not verified it")
+
 func (s *Server) findOrProvisionUserByIdentity(
 	ctx context.Context,
 	provider, providerUserID, rawEmail, name, avatarURL string,
@@ -372,9 +387,14 @@ func (s *Server) findOrProvisionUserByIdentity(
 		}
 	}
 
-	// 2. Lookup by verified email to unify GitHub / Google / Email into one account.
+	// 2. Lookup by verified email to unify GitHub / Google / Email into one account. Both
+	// sides must be verified: an existing account whose address was never verified could be
+	// a squatter's, and linking would hand them the real owner's sign-in.
 	if email != "" && emailVerified {
 		if u, err := s.db.GetUserByEmailGlobal(ctx, email); err == nil {
+			if u.EmailVerifiedAt == "" {
+				return protocol.User{}, "", errEmailInUse
+			}
 			_, _ = s.db.UpsertUserIdentity(ctx, db.UserIdentityRow{
 				UserID: u.ID, Provider: provider, ProviderUserID: providerUserID, Email: email,
 				Profile: map[string]any{"name": name, "avatarUrl": avatarURL, "login": githubLogin},
