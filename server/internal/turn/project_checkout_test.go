@@ -103,6 +103,8 @@ func TestSameRepoURL(t *testing.T) {
 	}
 }
 
+func machineOpts() checkoutOptions { return checkoutOptions{} }
+
 func TestEnsureProjectCheckoutClonesWhenMissingAndFetchesWhenPresent(t *testing.T) {
 	ctx := context.Background()
 	remote := newRemoteRepo(t)
@@ -110,25 +112,25 @@ func TestEnsureProjectCheckoutClonesWhenMissingAndFetchesWhenPresent(t *testing.
 	proj := protocol.Project{ID: "p1", Name: "skills", RepoURL: remote, DefaultBranch: "main"}
 
 	// No writable preferred root (TestMain): the checkout goes under $HOME.
-	path, err := ensureProjectCheckout(ctx, m, proj)
+	res, err := ensureProjectCheckout(ctx, m, proj, machineOpts())
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
 	want, _ := filepath.EvalSymlinks(filepath.Join(m.home, "skills"))
-	if path != want {
-		t.Fatalf("checkout path = %q, want %q", path, want)
+	if res.path != want || !res.cloned {
+		t.Fatalf("checkout = %+v, want a fresh clone at %q", res, want)
 	}
-	if b := runGit(t, path, "branch", "--show-current"); b != "main" {
+	if b := runGit(t, res.path, "branch", "--show-current"); b != "main" {
 		t.Fatalf("checked out %q, want main", b)
 	}
 
 	// Present: fetched, so origin/main sees a commit pushed after the clone.
 	tip := pushCommit(t, remote, "later")
-	path2, err := ensureProjectCheckout(ctx, m, proj)
-	if err != nil || path2 != path {
-		t.Fatalf("second ensure = %q, %v; want %q", path2, err, path)
+	res2, err := ensureProjectCheckout(ctx, m, proj, machineOpts())
+	if err != nil || res2.path != res.path || res2.cloned {
+		t.Fatalf("second ensure = %+v, %v; want %q reused", res2, err, res.path)
 	}
-	if got := runGit(t, path, "rev-parse", "origin/main"); got != tip {
+	if got := runGit(t, res.path, "rev-parse", "origin/main"); got != tip {
 		t.Fatalf("origin/main = %s after ensure, want fetched tip %s", got, tip)
 	}
 }
@@ -143,14 +145,14 @@ func TestEnsureProjectCheckoutAvoidsForeignOrPlainDirectories(t *testing.T) {
 	// its own <name>-<id prefix> directory instead.
 	runGit(t, m.home, "clone", other, filepath.Join(m.home, "skills"))
 	proj := protocol.Project{ID: "abcdef12-3456", Name: "skills", RepoURL: remote}
-	path, err := ensureProjectCheckout(ctx, m, proj)
+	res, err := ensureProjectCheckout(ctx, m, proj, machineOpts())
 	if err != nil {
 		t.Fatalf("collision not resolved: %v", err)
 	}
-	if filepath.Base(path) != "skills-abcdef12" {
-		t.Fatalf("collision path = %q, want .../skills-abcdef12", path)
+	if filepath.Base(res.path) != "skills-abcdef12" {
+		t.Fatalf("collision path = %q, want .../skills-abcdef12", res.path)
 	}
-	if got := strings.TrimSpace(runGit(t, path, "config", "--get", "remote.origin.url")); got != remote {
+	if got := strings.TrimSpace(runGit(t, res.path, "config", "--get", "remote.origin.url")); got != remote {
 		t.Fatalf("alt checkout origin = %q, want %q", got, remote)
 	}
 	if got := strings.TrimSpace(runGit(t, filepath.Join(m.home, "skills"), "config", "--get", "remote.origin.url")); got != other {
@@ -161,9 +163,9 @@ func TestEnsureProjectCheckoutAvoidsForeignOrPlainDirectories(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(m.home, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	docs, err := ensureProjectCheckout(ctx, m, protocol.Project{ID: "p2", Name: "docs", RepoURL: remote})
-	if err != nil || filepath.Base(docs) != "docs-p2" {
-		t.Fatalf("plain directory collision: path=%q err=%v", docs, err)
+	docs, err := ensureProjectCheckout(ctx, m, protocol.Project{ID: "p2", Name: "docs", RepoURL: remote}, machineOpts())
+	if err != nil || filepath.Base(docs.path) != "docs-p2" {
+		t.Fatalf("plain directory collision: path=%q err=%v", docs.path, err)
 	}
 }
 
@@ -206,12 +208,12 @@ func TestEnsureProjectCheckoutPrefersWritableWorkspaceRoot(t *testing.T) {
 	checkoutRoot = ws
 	defer func() { checkoutRoot = prev }()
 
-	path, err := ensureProjectCheckout(context.Background(), m, protocol.Project{ID: "p1", Name: "skills", RepoURL: remote})
+	res, err := ensureProjectCheckout(context.Background(), m, protocol.Project{ID: "p1", Name: "skills", RepoURL: remote}, machineOpts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, _ := filepath.EvalSymlinks(filepath.Join(ws, "skills"))
-	if path != want {
-		t.Fatalf("checkout path = %q, want %q under the workspace root", path, want)
+	if res.path != want {
+		t.Fatalf("checkout path = %q, want %q under the workspace root", res.path, want)
 	}
 }
