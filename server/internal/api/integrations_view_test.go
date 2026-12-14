@@ -241,7 +241,176 @@ func TestIntegrationStatusAndUnread(t *testing.T) {
 	if conversationUnread(protocol.ExternalConversation{Muted: true}, in) {
 		t.Fatal("muted is never unread")
 	}
-	if conversationUnread(protocol.ExternalConversation{ReadAt: now.Add(time.Second).Format(time.RFC3339Nano)}, in) {
+	if !conversationUnread(protocol.ExternalConversation{ReadAt: now.Add(time.Second).Format(time.RFC3339Nano)}, in) {
+		// expected
+	} else {
 		t.Fatal("read after the last line")
+	}
+}
+
+func TestIntegrationNameNeverExposesRawOpenID(t *testing.T) {
+	raw := protocol.ExternalConversation{
+		Meta: protocol.ExternalConversationMeta{
+			ChatType:     "p2p",
+			Sender:       "ou_54f46a45bb8d2fecc7af1c5a0f7c1000",
+			SenderOpenID: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000",
+		},
+	}
+	if got := integrationName(raw, protocol.IntegrationKindDM, "Feishu"); got != "Feishu user" {
+		t.Fatalf("raw open_id leaked into integrationName: got %q, want %q", got, "Feishu user")
+	}
+	withDisplay := raw
+	withDisplay.DisplayName = "ou_54f46a45bb8d2fecc7af1c5a0f7c1000"
+	if got := integrationName(withDisplay, protocol.IntegrationKindDM, "Lark"); got != "Lark user" {
+		t.Fatalf("raw open_id DisplayName leaked: got %q, want %q", got, "Lark user")
+	}
+	named := raw
+	named.Meta.Sender = "Snow (ou_54f46a45bb8d2fecc7af1c5a0f7c1000)"
+	if got := integrationName(named, protocol.IntegrationKindDM, "Feishu"); got != "Snow" {
+		t.Fatalf("expected stripped sender name, got %q", got)
+	}
+}
+
+func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	mgr := connectors.NewManager(connectors.Deps{Store: store, Identities: NewLarkIdentityStore(store), NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return &apiFakeLark{} }})
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store, Connectors: mgr})
+	router := srv.Router()
+
+	user, err := store.CreateUser(ctx, protocol.User{
+		WorkspaceID: db.DefaultWorkspaceID,
+		Email:       fmt.Sprintf("snow-ton82-%d@example.com", time.Now().UnixNano()),
+		Name:        "Snow Fox",
+		Role:        "owner",
+		AvatarURL:   "https://avatars.example/snow.png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "ton618",
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CreatedByUserID: user.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+
+	conn, err := store.CreateConnector(ctx, protocol.Connector{
+		Kind: protocol.ConnectorKindLark, Name: "ton618 · TON 618", BotID: bot.ID, Enabled: true,
+		Lark: &protocol.LarkConnectorConfig{
+			AppID: "cli_backfill", AppSecret: "s", Domain: "feishu",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), conn.ID) })
+	if err := store.LinkConnectorIdentity(ctx, conn.ID, "ou_54f46a45bb8d2fecc7af1c5a0f7c1000", "", user.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	intThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Feishu · Direct message",
+		TitleSource: "auto", Harness: protocol.HarnessClaudeCode, IntegrationBotID: bot.ID, Status: protocol.ThreadStatusRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), intThread.ID) })
+
+	crewRunning, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Fix avatar resolution",
+		Harness: protocol.HarnessClaudeCode, CaptainID: bot.ID, OriginThreadID: intThread.ID, Status: protocol.ThreadStatusRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crewRunning.ID) })
+
+	crewDone, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Add backfill test",
+		Harness: protocol.HarnessClaudeCode, CaptainID: bot.ID, OriginThreadID: intThread.ID, Status: protocol.ThreadStatusIdle,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crewDone.ID) })
+	if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: crewDone.ID, Status: protocol.TurnStatusCompleted, Harness: protocol.HarnessClaudeCode}); err != nil {
+		t.Fatal(err)
+	}
+
+	conv, err := store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
+		ConnectorID: conn.ID, ExternalKey: "lark:oc_raw_dm", ThreadID: intThread.ID,
+		Meta: protocol.ExternalConversationMeta{
+			ChatID: "oc_raw_dm", ChatType: "p2p",
+			Sender: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000", SenderOpenID: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000",
+			LastMessageText: "hi",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := conn
+	paused.Enabled = false
+	if profile := mgr.ResolveLarkConversationProfile(ctx, paused, conv); profile.Name != "Snow Fox" || profile.AvatarURL != user.AvatarURL {
+		t.Fatalf("paused connector should still use the local account: %+v", profile)
+	}
+	_, _ = store.AddConversationMessage(ctx, protocol.ConversationMessage{
+		ConversationID: conv.ID, Direction: "in", SenderKind: "external",
+		SenderID: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000", SenderName: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000", Text: "hi",
+	})
+
+	issOpen, err := store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: db.DefaultWorkspaceID, CaptainID: bot.ID, Title: "Open task", Status: protocol.IssueStatusInProgress,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, issOpen.ID) })
+	_ = store.SetIssueOriginConversation(ctx, issOpen.ID, conv.ID)
+
+	issDone, err := store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: db.DefaultWorkspaceID, CaptainID: bot.ID, Title: "Done task", Status: protocol.IssueStatusDone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, issDone.ID) })
+	_ = store.SetIssueOriginConversation(ctx, issDone.ID, conv.ID)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bots/"+bot.ID+"/integrations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET integrations: %d %s", rec.Code, rec.Body.String())
+	}
+	var got protocol.BotIntegrations
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Conversations) != 1 {
+		t.Fatalf("expected 1 conversation, got %d", len(got.Conversations))
+	}
+	c0 := got.Conversations[0]
+	if c0.Name != "Snow Fox" || c0.AvatarURL != "https://avatars.example/snow.png" {
+		t.Fatalf("expected backfilled linked user name & avatar, got name=%q avatar=%q", c0.Name, c0.AvatarURL)
+	}
+	if c0.LastMessage == nil || c0.LastMessage.SenderName != "Snow Fox" {
+		t.Fatalf("expected sanitized message senderName, got %+v", c0.LastMessage)
+	}
+	if c0.WorkingThreadCount != 2 || c0.CompletedCrewCount != 1 || c0.OpenIssueCount != 1 || c0.DoneIssueCount != 1 {
+		t.Fatalf("unexpected counts: %+v", c0)
+	}
+	if len(got.ActiveThreads) != 2 {
+		t.Fatalf("expected 2 active threads (integration + running crew), got %d: %+v", len(got.ActiveThreads), got.ActiveThreads)
+	}
+	if got.Providers[0].WorkingThreads != 2 || got.Providers[0].CompletedThreads != 1 || got.Providers[0].OpenIssues != 1 || got.Providers[0].DoneIssues != 1 {
+		t.Fatalf("unexpected provider totals: %+v", got.Providers[0])
+	}
+	// Verify DB was backfilled too.
+	persisted, err := store.GetExternalConversation(ctx, conv.ID)
+	if err != nil || persisted.DisplayName != "Snow Fox" || persisted.AvatarURL != "https://avatars.example/snow.png" {
+		t.Fatalf("DB not backfilled: %+v err=%v", persisted, err)
 	}
 }

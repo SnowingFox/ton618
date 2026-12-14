@@ -679,7 +679,7 @@ export function SetupTab({
                 <SelectTrigger size="sm" className="w-[180px]">
                   <SelectValue>{renderRuntimeLabel(botRuntime)}</SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="flat-overlay">
                   {standaloneTargets.length > 0 && (
                     <SelectGroup>
                       <SelectLabel>Local &amp; SSH</SelectLabel>
@@ -728,7 +728,7 @@ export function SetupTab({
                     {renderRuntimeLabel(crewRuntime, "Same as bot")}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="flat-overlay">
                   <SelectItem value={SAME_AS_BOT}>Same as bot</SelectItem>
                   {standaloneTargets.length > 0 && (
                     <SelectGroup>
@@ -782,7 +782,7 @@ export function SetupTab({
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="flat-overlay">
                   {HARNESS_ORDER.map((h) => (
                     <SelectItem key={h} value={h}>
                       <span className="flex items-center gap-1.5">

@@ -1,7 +1,8 @@
 import * as React from "react";
-import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageCircle, UserRound } from "lucide-react";
+import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageSquare, UserRound } from "lucide-react";
 import { usePlatform, type TurnAttachment } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import { ThreadPreview } from "../entities/entity-chips";
 import { useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
 
@@ -20,7 +21,7 @@ function KindIcon({ kind }: { kind: string }): React.JSX.Element {
   const cls = "size-3.5 shrink-0 text-muted-foreground-2";
   switch (kind) {
     case "thread":
-      return <MessageCircle className={cls} strokeWidth={1.75} />;
+      return <MessageSquare className={cls} strokeWidth={1.75} />;
     case "captain":
       return <Crown className={cls} strokeWidth={1.75} />;
     case "issue":
@@ -97,9 +98,24 @@ export function MentionHoverCard({
     else if (to) nav.push(to);
   };
 
-  const width = 260;
+  const showThread = attachment.kind === "thread" && resolved && to;
+  const width = Math.min(showThread ? 340 : 260, window.innerWidth - 16);
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
   const top = Math.max(8, anchor.top - 8);
+  const style = { position: "fixed", left, top, width, transform: "translateY(-100%)" } as const;
+  if (showThread) {
+    return (
+      <div
+        data-slot="composer-mention-hover"
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        style={style}
+        className="flat-overlay z-50 overflow-hidden rounded-lg bg-popover text-popover-foreground"
+      >
+        <ThreadPreview thread={resolved} href={to} onNavigate={open} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -107,8 +123,8 @@ export function MentionHoverCard({
       data-slot="composer-mention-hover"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      style={{ position: "fixed", left, top, width, transform: "translateY(-100%)" }}
-      className="z-50 flex flex-col gap-1 rounded-lg border-[0.5px] border-border-2/80 bg-popover px-3 py-2 text-popover-foreground shadow-[0_10px_30px_-10px_oklch(0%_0_0/0.14),0_2px_8px_-2px_oklch(0%_0_0/0.06)]"
+      style={style}
+      className="z-50 flex flex-col gap-1 rounded-lg border-[0.5px] border-border-2/80 bg-popover px-3 py-2 text-popover-foreground flat-overlay"
     >
       <div className="flex items-center gap-1.5 text-micro text-muted-foreground-2">
         <KindIcon kind={attachment.kind} />

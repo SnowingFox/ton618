@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import {
   usePlatform,
+  useProjects,
+  useTargets,
   useThread,
   type BackgroundTask,
   type CaptainAvatar as CaptainAvatarValue,
@@ -518,58 +520,19 @@ export function IssueHoverCardBody({
       {/* Bottom flat metadata row: assignee / captain + flat linked threads & PRs */}
       {hasFooterMeta && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption text-muted-foreground-1">
-          {assignee && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onNavigateThread(assignee.id, assignee.isCaptain);
-              }}
-              className="inline-flex min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 text-left text-foreground/90 outline-none transition-colors hover:text-foreground hover:underline"
-            >
-              {assignee.isCaptain ? (
-                <CaptainAvatar
-                  avatar={assignee.avatar}
-                  name={assignee.name}
-                  seed={assignee.id}
-                  size={16}
-                />
-              ) : (
-                <MessageSquare
-                  aria-hidden="true"
-                  className="size-3 shrink-0 text-muted-foreground-2"
-                />
-              )}
-              {!assignee.isCaptain &&
-                assignee.code &&
-                assignee.code !== assignee.name && (
-                  <span className="shrink-0 font-mono text-micro text-muted-foreground-2 tabular-nums">
-                    {assignee.code}
-                  </span>
-                )}
+          {assignee && (assignee.isCaptain ? (
+            <button type="button" onClick={() => onNavigateThread(assignee.id, true)}
+              className="inline-flex min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 text-foreground hover:underline">
+              <CaptainAvatar avatar={assignee.avatar} name={assignee.name} seed={assignee.id} size={16} />
               <span className="truncate font-medium">{assignee.name}</span>
             </button>
-          )}
-
+          ) : (
+            <ThreadEntityChip variant="reference" className="max-w-[180px]" onNavigateThread={onNavigateThread}
+              thread={{ id: assignee.id, code: assignee.code, title: assignee.name }} />
+          ))}
           {footerThreads.slice(0, 4).map((t) => (
-            <button
-              key={t.threadId}
-              type="button"
-              title={t.title || t.code}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onNavigateThread(t.threadId);
-              }}
-              className="inline-flex cursor-pointer items-center gap-1 font-mono text-micro text-[var(--text-link)] tabular-nums outline-none hover:underline"
-            >
-              <MessageSquare
-                aria-hidden="true"
-                className="size-3 shrink-0 text-muted-foreground-2"
-              />
-              <span>{t.code}</span>
-            </button>
+            <ThreadEntityChip key={t.threadId} variant="reference" className="max-w-[180px]" onNavigateThread={onNavigateThread}
+              thread={{ id: t.threadId, code: t.code, title: t.title }} />
           ))}
           {footerThreads.length > 4 && (
             <span className="text-micro text-muted-foreground-3 tabular-nums">
@@ -746,31 +709,25 @@ export function IssueEntityChip({
 
 /* ── ThreadEntityChip ───────────────────────────────────────────────────── */
 
-function getThreadId(thread: Thread | FleetThreadStatus): string {
+/** Issue links and integration summaries may only carry a thread identity. */
+type ThreadReference = FleetThreadStatus | (Pick<Thread, "id"> & Partial<Pick<Thread,
+  "title" | "code" | "status" | "isCaptain" | "modelKey" | "harness"
+>>);
+
+function getThreadId(thread: ThreadReference): string {
   return "threadId" in thread ? thread.threadId : thread.id;
 }
 
-function getThreadIsCaptain(thread: Thread | FleetThreadStatus): boolean {
+function getThreadIsCaptain(thread: ThreadReference): boolean {
   return "isCaptain" in thread ? Boolean(thread.isCaptain) : false;
 }
 
 function getThreadCode(
-  thread: Thread | FleetThreadStatus,
+  thread: ThreadReference,
   codeLabel?: string,
 ): string {
   if (codeLabel?.trim()) return codeLabel.trim();
   if (thread.code?.trim()) return thread.code.trim();
-  return shortId(getThreadId(thread));
-}
-
-function getThreadInlineLabel(
-  thread: Thread | FleetThreadStatus,
-  codeLabel?: string,
-): string {
-  if (codeLabel?.trim()) return codeLabel.trim();
-  if (thread.code?.trim()) return thread.code.trim();
-  const title = thread.title?.trim();
-  if (title && title.length <= 36) return title;
   return shortId(getThreadId(thread));
 }
 
@@ -1225,10 +1182,13 @@ export function ThreadHoverCardBody({
 }
 
 export interface ThreadEntityChipProps {
-  thread: Thread | FleetThreadStatus;
+  thread: ThreadReference;
   codeLabel?: string;
-  /** Optional custom inline text (e.g. truncated title or `TH-12 Title`); defaults to thread code. */
-  label?: string;
+  /** Prose uses the short inline code. Rows and properties use neutral text. */
+  variant?: "inline" | "reference" | "icon";
+  /** A complete row can supply its own content and keep the same preview and navigation. */
+  children?: React.ReactNode;
+  linkProps?: Pick<React.ComponentProps<"a">, "onClick" | "onMouseEnter" | "onMouseLeave" | "onFocus" | "onBlur" | "style">;
   /** Omit the leading icon when the surrounding row already renders the thread glyph. */
   hideIcon?: boolean;
   issues?: readonly Issue[];
@@ -1242,7 +1202,9 @@ export interface ThreadEntityChipProps {
 export function ThreadEntityChip({
   thread,
   codeLabel,
-  label,
+  variant = "inline",
+  children,
+  linkProps,
   hideIcon = false,
   issues,
   projectName,
@@ -1255,35 +1217,16 @@ export function ThreadEntityChip({
   const [open, setOpen] = React.useState(false);
 
   const threadId = getThreadId(thread);
-  const detailQuery = useThread(threadId, {
-    enabled: open,
-    staleTime: 30_000,
-    limitTurns: 4,
-    compactAttachments: true,
-  });
-
-  const resolvedThread = detailQuery.data?.thread;
-  const isCaptain =
-    getThreadIsCaptain(thread) || Boolean(resolvedThread?.isCaptain);
-  const effectiveStatus = resolvedThread?.status ?? thread.status;
-  const code = getThreadCode(thread, codeLabel);
-  const inlineLabel = label?.trim() || getThreadInlineLabel(thread, codeLabel);
-  const title = resolvedThread?.title || thread.title || code;
-  const harness = resolvedThread?.harness ?? thread.harness;
-  const rawModelKey = resolvedThread?.modelKey ?? thread.modelKey;
-  const fallbackTargetName =
-    "targetName" in thread ? thread.targetName : undefined;
+  const isCaptain = getThreadIsCaptain(thread);
   const href = isCaptain ? `/bots/${threadId}` : `/threads/${threadId}`;
-
-  const subagents = React.useMemo(
-    () => extractSubagentSummaries(detailQuery.data),
-    [detailQuery.data],
-  );
-  const subagentsLoading = Boolean(
-    detailQuery.isLoading || (open && !detailQuery.data && !detailQuery.isError),
-  );
+  const displayCode = codeLabel?.trim() || thread.code?.trim();
+  // A title without a TH code is still a named reference, even inside prose.
+  const treatment = variant === "inline" && !displayCode ? "reference" : variant;
+  const displayName = thread.title && thread.title !== displayCode ? thread.title : undefined;
 
   const handleNavigate = (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (!nav && !onNavigateThread)) return;
+    linkProps?.onClick?.(e as React.MouseEvent<HTMLAnchorElement>);
     e.preventDefault();
     e.stopPropagation();
     setOpen(false);
@@ -1294,13 +1237,6 @@ export function ThreadEntityChip({
     }
   };
 
-  const showLiveTriggerGlyph =
-    effectiveStatus === "running" ||
-    effectiveStatus === "awaiting_approval" ||
-    effectiveStatus === "awaiting_plan" ||
-    effectiveStatus === "awaiting_question" ||
-    effectiveStatus === "error";
-
   return (
     <PreviewCard open={open} onOpenChange={setOpen}>
       <PreviewCardTrigger
@@ -1308,51 +1244,54 @@ export function ThreadEntityChip({
         closeDelay={160}
         render={
           <a
+            {...linkProps}
             href={href}
             data-slot="thread-entity-chip"
+            data-variant={treatment}
             data-thread-id={threadId}
-            data-thread-status={effectiveStatus}
+            data-thread-status={thread.status}
+            aria-label={treatment === "icon" ? [displayCode, displayName].filter(Boolean).join(" ") || "Open thread" : undefined}
             onClick={handleNavigate}
-            className={cn(INLINE_ENTITY_CHIP_CLASS, className)}
+            className={cn(
+              children ? "outline-none hover:bg-secondary/50 focus-visible:bg-secondary/60" :
+              treatment === "inline" ? INLINE_ENTITY_CHIP_CLASS :
+              "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-foreground no-underline outline-none hover:bg-secondary/70 focus-visible:bg-secondary",
+              className,
+            )}
           />
         }
       >
-        {!hideIcon &&
-          (showLiveTriggerGlyph ? (
-            <FleetStatusGlyph status={effectiveStatus} size={10} />
-          ) : (
-            <MessageSquare
-              aria-hidden="true"
-              className="size-3 shrink-0 text-muted-foreground-2"
-            />
-          ))}
-        <span
-          data-chip-label
-          className={cn("self-baseline tabular-nums", label && "min-w-0 truncate")}
-        >
-          {inlineLabel}
-        </span>
+        {children ?? (
+          <>
+            {!hideIcon && (
+              <MessageSquare aria-hidden="true" strokeWidth={1.75} className={cn(
+                "shrink-0 text-muted-foreground-2", treatment === "icon" ? "size-3.5" : "size-3",
+              )} />
+            )}
+            {treatment === "inline" ? (
+              <span data-chip-label className="min-w-0 self-baseline truncate tabular-nums">{displayCode}</span>
+            ) : treatment === "reference" && (
+              <>
+                {displayCode && <span data-thread-code className="shrink-0 font-mono text-[0.92em] font-normal text-muted-foreground-2 tabular-nums">{displayCode}</span>}
+                {(displayName || !displayCode) && <span data-chip-label className="min-w-0 truncate">{displayName || "Thread"}</span>}
+              </>
+            )}
+          </>
+        )}
       </PreviewCardTrigger>
       <PreviewCardContent
         side="top"
         align="start"
         sideOffset={8}
-        className="w-[340px] overflow-hidden p-0"
+        className="w-[340px] overflow-hidden p-0 flat-overlay"
       >
-        <ThreadHoverCardBody
-          code={code}
-          title={title}
+        <ThreadPreview
+          thread={thread}
+          codeLabel={codeLabel}
           href={href}
-          status={effectiveStatus}
-          isCaptain={isCaptain}
           projectName={projectName}
           target={target}
-          fallbackTargetName={fallbackTargetName}
-          rawModelKey={rawModelKey}
-          harness={harness}
           issues={issues}
-          subagents={subagents}
-          subagentsLoading={subagentsLoading}
           onNavigate={handleNavigate}
           onSelectIssue={
             onSelectIssue
@@ -1365,6 +1304,41 @@ export function ThreadEntityChip({
         />
       </PreviewCardContent>
     </PreviewCard>
+  );
+}
+
+/** PreviewCard mounts its contents on demand. Long lists should only subscribe to the hovered thread. */
+export function ThreadPreview({ thread, codeLabel, ...props }: Pick<
+  ThreadEntityChipProps, "thread" | "codeLabel" | "target" | "projectName" | "issues" | "onSelectIssue"
+> & {
+  href: string;
+  onNavigate: ThreadHoverCardBodyProps["onNavigate"];
+}) {
+  const detail = useThread(getThreadId(thread), {
+    staleTime: 30_000,
+    limitTurns: 4,
+    compactAttachments: true,
+  });
+  const resolved = detail.data?.thread;
+  const targets = useTargets({ staleTime: 60_000, enabled: !props.target });
+  const projects = useProjects({ staleTime: 60_000, enabled: !props.projectName && Boolean(resolved?.projectId) });
+  const code = getThreadCode(resolved ?? thread, codeLabel);
+  const subagents = React.useMemo(() => extractSubagentSummaries(detail.data), [detail.data]);
+  return (
+    <ThreadHoverCardBody
+      {...props}
+      code={code}
+      target={props.target ?? targets.data?.find((t) => t.id === resolved?.targetId)}
+      projectName={props.projectName ?? projects.data?.find((p) => p.id === resolved?.projectId)?.name}
+      title={(resolved?.integrationBotId && resolved.titleSource === "auto" && thread.title) || resolved?.title || thread.title || code}
+      status={resolved?.status ?? thread.status ?? "idle"}
+      isCaptain={getThreadIsCaptain(thread) || Boolean(resolved?.isCaptain)}
+      fallbackTargetName={"targetName" in thread ? thread.targetName : undefined}
+      rawModelKey={resolved?.modelKey ?? thread.modelKey}
+      harness={resolved?.harness ?? thread.harness}
+      subagents={subagents}
+      subagentsLoading={detail.isLoading}
+    />
   );
 }
 

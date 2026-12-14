@@ -7,7 +7,7 @@ import {
   GitPullRequest,
   ListTree,
   Laptop,
-  MessageCircle,
+  MessageSquare,
   Sparkles,
   Users,
 } from "lucide-react";
@@ -25,7 +25,7 @@ import {
 const CATEGORY_ICONS: Record<MentionCategoryId, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
   people: Users,
   captains: Crown,
-  threads: MessageCircle,
+  threads: MessageSquare,
   prs: GitPullRequest,
   skills: Sparkles,
   subagents: ListTree,
@@ -130,7 +130,7 @@ export function MentionMenu({
   return (
     <div
       data-slot="composer-mention-menu"
-      className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,55vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover shadow-[var(--sh-overlay)] sm:right-auto sm:w-[360px]"
+      className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,55vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover flat-overlay sm:right-auto sm:w-[360px]"
     >
       {current && (
         <button

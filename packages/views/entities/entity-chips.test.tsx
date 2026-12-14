@@ -372,6 +372,19 @@ describe("flat inline entity triggers", () => {
     expect(html).toContain("TH-12");
   });
 
+  test("a missing code keeps a named thread neutral and navigable", () => {
+    const html = renderWithCore(
+      React.createElement(ThreadEntityChip, {
+        thread: { id: "crew", title: "Restore the original destination after signing in with Safari" },
+      }),
+    );
+    expect(html).toContain('href="/threads/crew"');
+    expect(html).toContain('data-variant="reference"');
+    expect(html).toContain("Restore the original destination");
+    expect(html).toContain("truncate");
+    expect(html).not.toContain("text-[var(--text-link)]");
+  });
+
   test("PREntityChip renders flat inline link with subtle stack and checks dot", () => {
     const pr: PullRequestInfo = {
       number: 25,

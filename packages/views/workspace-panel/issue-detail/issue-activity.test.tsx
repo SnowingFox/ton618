@@ -91,7 +91,7 @@ describe("Issue activity feed components", () => {
     expect(chipHtml).not.toContain("lucide-message-circle");
   });
 
-  test("single EventsRow renders one truncated caption line with clickable blue thread chips", () => {
+  test("single EventsRow renders one truncated caption line with clickable neutral thread chips", () => {
     const entry: Extract<ActivityEntry, { kind: "events" }> = {
       kind: "events",
       id: "events:1",
@@ -118,9 +118,11 @@ describe("Issue activity feed components", () => {
     expect(html).toContain('data-slot="thread-entity-chip"');
     expect(html).toContain('href="/threads/th-1"');
     expect(html).toContain('href="/threads/th-2"');
-    expect(html).toContain("text-[var(--text-link)]");
+    expect(html).not.toContain("text-[var(--text-link)]");
+    expect(html).toContain('data-variant="reference"');
     expect(html).toContain("assigned ");
-    expect(html).toContain("TH-394 Issue activity feed restyle (TON-80)");
+    expect(html).toContain("TH-394</span>");
+    expect(html).toContain("Issue activity feed restyle (TON-80)</span>");
     expect(html).toContain("·");
   });
 
@@ -169,7 +171,7 @@ describe("Issue activity feed components", () => {
     expect(expandedHtml).toContain("snowingfox/ton618#56");
   });
 
-  test("CommentCard renders thread author as a clickable blue ThreadEntityChip with aligned square icon", () => {
+  test("CommentCard renders thread author as a clickable neutral ThreadEntityChip with aligned square icon", () => {
     const entry: Extract<ActivityEntry, { kind: "comment" }> = {
       kind: "comment",
       id: "comment:1",

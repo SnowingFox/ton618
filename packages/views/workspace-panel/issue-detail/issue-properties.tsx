@@ -1,10 +1,12 @@
+import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
 import {
   CalendarDays,
   CircleDashed,
+  ChevronDown,
   GitPullRequest,
   ListPlus,
-  MessagesSquare,
+  MessageSquare,
   Plus,
   Tag,
 } from "lucide-react";
@@ -123,40 +125,39 @@ export function IssueProperties({
         <span>{ISSUE_PRIORITY_LABEL[priority]}</span>
       </PriorityPicker>
 
-      <AssigneePicker
-        value={assigneeValue}
-        bot={bot}
-        crew={crew}
-        crewLoading={crewLoading}
-        onSelect={(id) => patch({ assignedThreadId: id })}
-        ariaLabel="Assignee"
-        triggerClassName={cn(PROPERTY_CHIP, "max-w-[14rem]")}
-      >
-        {assignedCrew || assignedLink ? (
-          <>
-            <ThreadChip
-              code={assignedCrew?.code ?? assignedLink?.threadCode}
-              title={assignedCrew?.title ?? assignedLink?.threadTitle}
-              size={14}
-            />
-            <span className="truncate">
-              {assignedCrew
-                ? threadOptionLabel(assignedCrew)
-                : assignedLink?.threadCode || assignedLink?.threadTitle || "Crew thread"}
-            </span>
-          </>
-        ) : assignedToBot && bot ? (
-          <>
-            <BotAvatar bot={bot} size={14} />
-            <span className="truncate">{bot.name}</span>
-          </>
-        ) : (
-          <>
-            <CircleDashed className="size-3.5 text-muted-foreground-2" />
-            <span className="text-muted-foreground-1">Assignee</span>
-          </>
+      <div className={cn(PROPERTY_CHIP, "max-w-[min(15rem,100%)] gap-0 p-0")}>
+        {isIssueAssignedToCrew(issue) && assigneeValue && (
+          <ThreadEntityChip
+            variant="reference"
+            issues={[issue]}
+            thread={assignedCrew ?? { id: assigneeValue, code: assignedLink?.threadCode, title: assignedLink?.threadTitle }}
+            className="h-full gap-1.5 pr-1 pl-2 hover:bg-transparent hover:underline"
+          />
         )}
-      </AssigneePicker>
+        <AssigneePicker
+          value={assigneeValue}
+          bot={bot}
+          crew={crew}
+          crewLoading={crewLoading}
+          onSelect={(id) => patch({ assignedThreadId: id })}
+          ariaLabel="Assignee"
+          triggerClassName="inline-flex h-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 hover:bg-secondary focus-visible:bg-secondary"
+        >
+          {isIssueAssignedToCrew(issue) ? (
+            <ChevronDown className="size-3 text-muted-foreground-2" />
+          ) : assignedToBot && bot ? (
+            <>
+              <BotAvatar bot={bot} size={14} />
+              <span className="truncate">{bot.name}</span>
+            </>
+          ) : (
+            <>
+              <CircleDashed className="size-3.5 text-muted-foreground-2" />
+              <span className="text-muted-foreground-1">Assignee</span>
+            </>
+          )}
+        </AssigneePicker>
+      </div>
 
       <DuePicker
         value={due}
@@ -195,7 +196,7 @@ export function IssueProperties({
         >
           <Plus className="size-3.5" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
+        <DropdownMenuContent align="start" className="w-44 flat-overlay">
           <DropdownMenuItem onClick={onAddSubIssue} className="text-caption">
             <ListPlus className="size-3.5" />
             Add sub-issue
@@ -205,7 +206,7 @@ export function IssueProperties({
             Link pull request
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setLinkMode("thread")} className="text-caption">
-            <MessagesSquare className="size-3.5" />
+            <MessageSquare className="size-3.5" />
             Link thread
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -289,7 +290,7 @@ function LinkPopover({
         <PopoverContent
           anchor={anchorRef}
           align="start"
-          className="w-[min(18rem,calc(100vw-1.5rem))] gap-2 p-2.5"
+          className="w-[min(18rem,calc(100vw-1.5rem))] gap-2 p-2.5 flat-overlay"
         >
           {mode === "pr" ? (
             <form

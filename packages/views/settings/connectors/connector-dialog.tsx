@@ -105,7 +105,7 @@ export function ConnectorDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent forceBackdrop className="sm:max-w-lg flat-overlay">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>
@@ -137,7 +137,7 @@ export function ConnectorDialog({
                     <SelectTrigger id="conn-bot" className="w-full">
                       <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No bots yet" : "Pick a bot")}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="flat-overlay">
                       {bots.map((b) => (
                         <SelectItem key={b.id} value={b.id}>
                           {b.title}
@@ -162,7 +162,7 @@ export function ConnectorDialog({
                           <SelectTrigger id="conn-domain" className="w-full">
                             <SelectValue>{draft.larkDomain === "lark" ? "Lark (larksuite.com)" : "Feishu (feishu.cn)"}</SelectValue>
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className="flat-overlay">
                             <SelectItem value="feishu">Feishu (feishu.cn)</SelectItem>
                             <SelectItem value="lark">Lark (larksuite.com)</SelectItem>
                           </SelectContent>
@@ -187,7 +187,7 @@ export function ConnectorDialog({
                   htmlFor="conn-users"
                   hint="One per line: open_id (ou_…) or email. Everyone else is ignored; the bot runs commands on this machine."
                 >
-                  <Textarea id="conn-users" value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} placeholder={"ou_xxxxxxxx\nyou@company.com"} className="font-mono text-caption" rows={3} />
+                  <Textarea id="conn-users" value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} placeholder="you@company.com" className="font-mono text-caption" rows={3} />
                 </Field>
               </>
             ) : (

@@ -163,7 +163,7 @@ export function AvatarEditor({
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
       </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 gap-2 p-2">
+      <PopoverContent align="center" className="w-80 gap-2 p-2 flat-overlay">
         <div className="flex h-6 items-center justify-between gap-2 pl-1">
           <span className="text-micro text-muted-foreground-2">Face</span>
           <Button type="button" variant="ghost" size="xs" onClick={shuffle}>
@@ -315,7 +315,7 @@ export function CaptainDialogHost(): React.JSX.Element {
     >
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 sm:max-w-[440px]")}
+        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:max-w-[440px]")}
       >
         {state.open && (
           <CaptainForm
@@ -868,7 +868,7 @@ export function CaptainForm({
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent align="end">
+                <SelectContent align="end" className="flat-overlay">
                   <SelectItem value={NO_PROJECT}>No project</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
@@ -900,7 +900,7 @@ export function CaptainForm({
                         {renderRuntimeTriggerLabel(runtimeValue)}
                       </SelectValue>
                     </SelectTrigger>
-                    <SelectContent align="end">
+                    <SelectContent align="end" className="flat-overlay">
                       {standaloneTargets.length > 0 && (
                         <SelectGroup>
                           <SelectLabel>Local &amp; SSH</SelectLabel>
@@ -1001,7 +1001,7 @@ export function CaptainForm({
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent align="end">
+                <SelectContent align="end" className="flat-overlay">
                   {HARNESS_ORDER.map((h) => {
                     const installed =
                       Boolean(selectedMachineId) || isHarnessInstalled(selectedTarget, h);
@@ -1089,7 +1089,7 @@ export function CaptainForm({
                                 {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
                               </SelectValue>
                             </SelectTrigger>
-                            <SelectContent align="end">
+                            <SelectContent align="end" className="flat-overlay">
                               <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
                               {standaloneTargets.length > 0 && (
                                 <SelectGroup>
@@ -1180,7 +1180,7 @@ export function CaptainForm({
                               )}
                             </SelectValue>
                           </SelectTrigger>
-                          <SelectContent align="end">
+                          <SelectContent align="end" className="flat-overlay">
                             <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
                             {HARNESS_ORDER.map((h) => (
                               <SelectItem key={h} value={h}>

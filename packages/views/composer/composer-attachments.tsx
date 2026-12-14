@@ -13,7 +13,7 @@ import {
   GitPullRequest,
   ImagePlus,
   ListTree,
-  MessageCircle,
+  MessageSquare,
   Paperclip,
   RotateCcw,
   Trash2,
@@ -679,7 +679,7 @@ function FileAttachmentIcon({
       case "mention":
         return <FileCode2 className={cls} strokeWidth={sw} />;
       case "thread":
-        return <MessageCircle className={cls} strokeWidth={sw} />;
+        return <MessageSquare className={cls} strokeWidth={sw} />;
       case "captain":
         return <Crown className={cls} strokeWidth={sw} />;
       case "issue":

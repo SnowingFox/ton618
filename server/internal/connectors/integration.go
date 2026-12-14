@@ -110,7 +110,7 @@ func IntegrationThreadTitle(c protocol.Connector, conv protocol.ExternalConversa
 	if c.Lark != nil && c.Lark.Domain != "lark" {
 		cloud = "Feishu"
 	}
-	name := strings.TrimSpace(conv.DisplayName)
+	name := CleanLarkDisplayName(conv.DisplayName)
 	if name == "" {
 		switch LarkConversationKind(conv.Meta, conv.ExternalKey) {
 		case protocol.IntegrationKindDM:
@@ -290,89 +290,237 @@ type LarkNamer interface {
 	UserName(ctx context.Context, openID string) (string, error)
 }
 
+// LarkProfiler looks up display names and avatar URLs (optional on a LarkAPI; *sdkLarkAPI implements it).
+type LarkProfiler interface {
+	ChatProfile(ctx context.Context, chatID string) (LarkProfile, error)
+	UserProfile(ctx context.Context, openID string) (LarkProfile, error)
+}
+
 // UserNamer resolves a ton618 user's display name (satisfied by the identity store adapter).
 type UserNamer interface {
 	UserDisplayName(ctx context.Context, userID string) (string, error)
 }
 
-// larkNameCache remembers looked-up names (and failures) for a while.
-type larkNameCache struct {
-	mu    sync.Mutex
-	names map[string]cachedName
+// UserProfiler resolves a ton618 user's display name and avatar URL.
+type UserProfiler interface {
+	UserProfile(ctx context.Context, userID string) (LarkProfile, error)
 }
 
-type cachedName struct {
-	name string
-	at   time.Time
-}
-
-const larkNameTTL = 6 * time.Hour
-
-func (c *larkNameCache) get(key string, fetch func() string) string {
-	c.mu.Lock()
-	if c.names == nil {
-		c.names = make(map[string]cachedName)
+// LooksLikeLarkRawID reports whether s looks like an opaque Lark identifier (ou_..., on_..., oc_..., om_...)
+// that should never be displayed as a human-readable conversation title.
+func LooksLikeLarkRawID(s string) bool {
+	t := strings.TrimSpace(s)
+	if len(t) < 4 || strings.ContainsAny(t, " \t\n") {
+		return false
 	}
-	if v, ok := c.names[key]; ok && time.Since(v.at) < larkNameTTL {
-		c.mu.Unlock()
-		return v.name
+	for _, prefix := range []string{"ou_", "on_", "oc_", "om_", "cli_"} {
+		if strings.HasPrefix(t, prefix) {
+			return true
+		}
 	}
-	c.mu.Unlock()
-	name := strings.TrimSpace(fetch())
-	c.mu.Lock()
-	c.names[key] = cachedName{name: name, at: time.Now()}
-	c.mu.Unlock()
-	return name
+	return false
 }
 
-// larkSenderName is the sender's name: their Lark name when the app may read it, else the
-// linked ton618 user's name, else "".
-func (m *Manager) larkSenderName(ctx context.Context, c protocol.Connector, api LarkAPI, openID, userID string) string {
-	if openID == "" {
+// CleanLarkDisplayName strips a trailing " (ou_...)" suffix and rejects raw Lark identifiers.
+func CleanLarkDisplayName(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
 		return ""
 	}
-	name := m.names.get(c.ID+"|u|"+openID, func() string {
-		n, ok := api.(LarkNamer)
-		if !ok {
-			return ""
+	if idx := strings.LastIndex(t, " ("); idx > 0 && strings.HasSuffix(t, ")") {
+		inner := strings.TrimSpace(t[idx+2 : len(t)-1])
+		if LooksLikeLarkRawID(inner) {
+			t = strings.TrimSpace(t[:idx])
 		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		v, err := n.UserName(cctx, openID)
-		if err != nil {
-			return ""
+	}
+	if LooksLikeLarkRawID(t) {
+		return ""
+	}
+	return t
+}
+
+// larkProfileCache remembers looked-up names + avatars (and short-lived misses).
+type larkProfileCache struct {
+	mu       sync.Mutex
+	profiles map[string]cachedProfile
+}
+
+type cachedProfile struct {
+	profile LarkProfile
+	at      time.Time
+}
+
+const (
+	larkProfileTTL     = 6 * time.Hour
+	larkProfileMissTTL = 5 * time.Minute
+)
+
+func (c *larkProfileCache) get(key string, fetch func() LarkProfile) LarkProfile {
+	c.mu.Lock()
+	if c.profiles == nil {
+		c.profiles = make(map[string]cachedProfile)
+	}
+	if v, ok := c.profiles[key]; ok {
+		ttl := larkProfileTTL
+		if v.profile.Name == "" && v.profile.AvatarURL == "" {
+			ttl = larkProfileMissTTL
 		}
-		return v
-	})
-	if name != "" || userID == "" {
-		return name
+		if time.Since(v.at) < ttl {
+			c.mu.Unlock()
+			return v.profile
+		}
+	}
+	c.mu.Unlock()
+	p := fetch()
+	p.Name = CleanLarkDisplayName(p.Name)
+	p.AvatarURL = strings.TrimSpace(p.AvatarURL)
+	c.mu.Lock()
+	// Bound the process cache even for busy workspaces with many one-off senders.
+	if len(c.profiles) >= 4096 {
+		for k := range c.profiles {
+			delete(c.profiles, k)
+			break
+		}
+	}
+	c.profiles[key] = cachedProfile{profile: p, at: time.Now()}
+	c.mu.Unlock()
+	return p
+}
+
+func (m *Manager) ton618UserProfile(ctx context.Context, userID string) LarkProfile {
+	if strings.TrimSpace(userID) == "" || m.deps.Identities == nil {
+		return LarkProfile{}
+	}
+	if up, ok := m.deps.Identities.(UserProfiler); ok {
+		if p, err := up.UserProfile(ctx, userID); err == nil {
+			p.Name = CleanLarkDisplayName(p.Name)
+			p.AvatarURL = strings.TrimSpace(p.AvatarURL)
+			return p
+		}
 	}
 	if un, ok := m.deps.Identities.(UserNamer); ok {
 		if v, err := un.UserDisplayName(ctx, userID); err == nil {
-			return strings.TrimSpace(v)
+			return LarkProfile{Name: CleanLarkDisplayName(v)}
 		}
 	}
-	return ""
+	return LarkProfile{}
 }
 
-// larkChatName is a group chat's name ("" when it can't be read).
-func (m *Manager) larkChatName(ctx context.Context, c protocol.Connector, api LarkAPI, chatID string) string {
-	if chatID == "" {
-		return ""
+func mergeProfiles(primary, fallback LarkProfile) LarkProfile {
+	return LarkProfile{
+		Name:      firstNonEmpty(CleanLarkDisplayName(primary.Name), CleanLarkDisplayName(fallback.Name)),
+		AvatarURL: firstNonEmpty(strings.TrimSpace(primary.AvatarURL), strings.TrimSpace(fallback.AvatarURL)),
 	}
-	return m.names.get(c.ID+"|c|"+chatID, func() string {
-		n, ok := api.(LarkNamer)
-		if !ok {
-			return ""
+}
+
+// larkSenderProfile resolves a sender's name and avatar: Lark contact profile when the app may
+// read it, filled in from the linked ton618 user (or connector owner for the installer) when
+// contact scope isn't granted.
+func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, api LarkAPI, openID, userID string) LarkProfile {
+	if openID == "" {
+		return LarkProfile{}
+	}
+	var prof LarkProfile
+	// Paused connections can still resolve a local identity. Do not cache a miss
+	// for a remote profile that was never requested.
+	if api != nil {
+		prof = m.profiles.get(c.ID+"|u|"+openID, func() LarkProfile {
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if p, ok := api.(LarkProfiler); ok {
+				if v, err := p.UserProfile(cctx, openID); err == nil {
+					return v
+				}
+				return LarkProfile{}
+			}
+			if n, ok := api.(LarkNamer); ok {
+				if v, err := n.UserName(cctx, openID); err == nil {
+					return LarkProfile{Name: v}
+				}
+			}
+			return LarkProfile{}
+		})
+	}
+	if prof.Name != "" && prof.AvatarURL != "" {
+		return prof
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" && m.deps.Identities != nil {
+		if linked, err := m.deps.Identities.LinkedUser(ctx, c.ID, openID); err == nil && linked != "" {
+			uid = linked
 		}
+	}
+	if uid == "" && c.Lark != nil && c.Lark.InstallerOpenID == openID {
+		uid = m.connectorOwner(ctx, c)
+	}
+	if uid != "" {
+		prof = mergeProfiles(prof, m.ton618UserProfile(ctx, uid))
+	}
+	return prof
+}
+
+// larkChatProfile resolves a group chat's name and avatar URL.
+func (m *Manager) larkChatProfile(ctx context.Context, c protocol.Connector, api LarkAPI, chatID string) LarkProfile {
+	if chatID == "" {
+		return LarkProfile{}
+	}
+	return m.profiles.get(c.ID+"|c|"+chatID, func() LarkProfile {
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		v, err := n.ChatName(cctx, chatID)
-		if err != nil {
-			return ""
+		if p, ok := api.(LarkProfiler); ok {
+			if v, err := p.ChatProfile(cctx, chatID); err == nil {
+				return v
+			}
+			return LarkProfile{}
 		}
-		return v
+		if n, ok := api.(LarkNamer); ok {
+			if v, err := n.ChatName(cctx, chatID); err == nil {
+				return LarkProfile{Name: v}
+			}
+		}
+		return LarkProfile{}
 	})
+}
+
+// ResolveLarkConversationProfile lazily resolves the display name and avatar URL for an existing
+// Lark conversation (DM user profile or group chat profile).
+func (m *Manager) ResolveLarkConversationProfile(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation) LarkProfile {
+	if c.Kind != protocol.ConnectorKindLark {
+		return LarkProfile{}
+	}
+	var api LarkAPI
+	if c.Enabled {
+		api = m.larkAPI(c)
+	}
+	kind := LarkConversationKind(conv.Meta, conv.ExternalKey)
+	if kind == protocol.IntegrationKindDM {
+		openID := strings.TrimSpace(conv.Meta.SenderOpenID)
+		if openID == "" && LooksLikeLarkRawID(conv.Meta.Sender) {
+			openID = strings.TrimSpace(conv.Meta.Sender)
+		}
+		if openID == "" {
+			if idx := strings.LastIndex(conv.Meta.Sender, " ("); idx > 0 && strings.HasSuffix(conv.Meta.Sender, ")") {
+				cand := strings.TrimSpace(conv.Meta.Sender[idx+2 : len(conv.Meta.Sender)-1])
+				if LooksLikeLarkRawID(cand) {
+					openID = cand
+				}
+			}
+		}
+		return m.larkSenderProfile(ctx, c, api, openID, "")
+	}
+	if api == nil {
+		return LarkProfile{}
+	}
+	chatID := strings.TrimSpace(conv.Meta.ChatID)
+	if chatID == "" && strings.HasPrefix(conv.ExternalKey, "lark:") {
+		rest := strings.TrimPrefix(conv.ExternalKey, "lark:")
+		if base, _, ok := strings.Cut(rest, ":"); ok {
+			chatID = base
+		} else {
+			chatID = rest
+		}
+	}
+	return m.larkChatProfile(ctx, c, api, chatID)
 }
 
 // commandConversation upserts the conversation a chat command (/issue) came from and logs the
@@ -380,11 +528,15 @@ func (m *Manager) larkChatName(ctx context.Context, c protocol.Connector, api La
 func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector, msg LarkMessage, userID string) string {
 	in := larkInbound(msg)
 	api := m.larkAPI(c)
-	in.senderName = m.larkSenderName(ctx, c, api, msg.SenderOpen, userID)
+	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen, userID)
+	in.senderName = senderProf.Name
 	if msg.ChatType == "p2p" {
-		in.displayName = in.senderName
+		in.displayName = senderProf.Name
+		in.avatarURL = senderProf.AvatarURL
 	} else {
-		in.displayName = m.larkChatName(ctx, c, api, msg.ChatID)
+		chatProf := m.larkChatProfile(ctx, c, api, msg.ChatID)
+		in.displayName = chatProf.Name
+		in.avatarURL = chatProf.AvatarURL
 	}
 	meta := in.meta
 	meta.Sender = in.sender
@@ -398,7 +550,8 @@ func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector,
 		threadID = ""
 	}
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
-		ConnectorID: c.ID, ExternalKey: in.externalKey, ThreadID: threadID, Meta: meta, DisplayName: in.displayName,
+		ConnectorID: c.ID, ExternalKey: in.externalKey, ThreadID: threadID, Meta: meta,
+		DisplayName: in.displayName, AvatarURL: in.avatarURL,
 	})
 	if err != nil {
 		m.log.Printf("connector %s: command conversation: %v", c.ID, err)
@@ -406,7 +559,7 @@ func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector,
 	}
 	m.logMessage(ctx, protocol.ConversationMessage{
 		ConversationID: conv.ID, Direction: "in", SenderKind: "external",
-		SenderID: msg.SenderOpen, SenderName: firstNonEmpty(in.senderName, msg.SenderOpen), Text: msg.Text, ExternalID: in.externalID,
+		SenderID: msg.SenderOpen, SenderName: in.senderName, Text: msg.Text, ExternalID: in.externalID,
 	})
 	return conv.ID
 }
