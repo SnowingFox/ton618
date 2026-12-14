@@ -5,8 +5,12 @@ import {
   computeDownscaledDimensions,
   estimateDataUrlByteSize,
   formatFileSize,
+  isAbortError,
   processAttachmentFiles,
+  processSingleAttachmentFile,
+  validateAttachmentBatch,
   validateAttachmentFile,
+  type AttachmentProcessingStage,
 } from "./attachments";
 
 describe("validateAttachmentFile", () => {
@@ -75,7 +79,7 @@ describe("computeDownscaledDimensions", () => {
   });
 });
 
-describe("processAttachmentFiles", () => {
+describe("validateAttachmentBatch & processAttachmentFiles", () => {
   test("enforces max 10 attachments per message", async () => {
     const files = [
       new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" }),
@@ -92,6 +96,184 @@ describe("processAttachmentFiles", () => {
     expect(partial.attachments).toHaveLength(1);
     expect(partial.attachments[0]?.kind).toBe("image");
     expect(partial.errors).toHaveLength(1);
+  });
+
+  test("validates synchronously and preserves input order across multi-file parallel batch", async () => {
+    const files = [
+      new File(["first"], "first.txt", { type: "text/plain" }),
+      new File(["second"], "second.txt", { type: "text/plain" }),
+      new File(["third"], "third.txt", { type: "text/plain" }),
+    ];
+    const batch = validateAttachmentBatch(files, 0);
+    expect(batch.accepted.map((a) => a.name)).toEqual(["first.txt", "second.txt", "third.txt"]);
+    expect(batch.errors).toEqual([]);
+
+    const res = await processAttachmentFiles(files, 0);
+    expect(res.errors).toEqual([]);
+    expect(res.attachments.map((a) => a.name)).toEqual(["first.txt", "second.txt", "third.txt"]);
+    expect(res.attachments.every((a) => a.dataUrl?.startsWith("data:text/plain") && a.dataUrl.includes(";base64,"))).toBe(true);
+  });
+});
+
+describe("processSingleAttachmentFile non-blocking downscale pipeline", () => {
+  test("uses createImageBitmap + OffscreenCanvas.convertToBlob and reports progress stages", async () => {
+    const origCreateImageBitmap = globalThis.createImageBitmap;
+    const origOffscreenCanvas = globalThis.OffscreenCanvas;
+
+    const recorded: {
+      bitmapClosed: boolean;
+      drawnDims: [number, number] | null;
+      convertOpts: { type?: string; quality?: number } | null;
+    } = {
+      bitmapClosed: false,
+      drawnDims: null,
+      convertOpts: null,
+    };
+
+    globalThis.createImageBitmap = (async () => ({
+      width: 4096,
+      height: 2048,
+      close() {
+        recorded.bitmapClosed = true;
+      },
+    })) as unknown as typeof createImageBitmap;
+
+    class MockOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext() {
+        return {
+          drawImage: (_src: unknown, _x: number, _y: number, w: number, h: number) => {
+            recorded.drawnDims = [w, h];
+          },
+        };
+      }
+      async convertToBlob(opts?: { type?: string; quality?: number }) {
+        recorded.convertOpts = opts ?? null;
+        return new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: "image/jpeg" });
+      }
+    }
+    globalThis.OffscreenCanvas = MockOffscreenCanvas as unknown as typeof OffscreenCanvas;
+
+    try {
+      const file = new File([new Uint8Array([1, 2, 3, 4])], "", { type: "image/png" });
+      const { accepted } = validateAttachmentBatch([file], 0);
+      const stages: AttachmentProcessingStage[] = [];
+      const progresses: number[] = [];
+
+      const att = await processSingleAttachmentFile(accepted[0]!, {
+        onProgress: (p, stage) => {
+          progresses.push(p);
+          if (stages.at(-1) !== stage) stages.push(stage);
+        },
+      });
+
+      expect(recorded.bitmapClosed).toBe(true);
+      expect(recorded.drawnDims).toEqual([2048, 1024]);
+      expect(recorded.convertOpts).toEqual({ type: "image/jpeg", quality: 0.9 });
+      expect(att.mimeType).toBe("image/jpeg");
+      expect(att.size).toBe(3);
+      expect(att.name).toMatch(/^image-\d{6}\.jpg$/);
+      expect(att.dataUrl?.startsWith("data:image/jpeg;base64,")).toBe(true);
+      expect(stages).toEqual(["reading", "resizing", "encoding", "ready"]);
+      expect(progresses.at(-1)).toBe(1);
+    } finally {
+      globalThis.createImageBitmap = origCreateImageBitmap;
+      globalThis.OffscreenCanvas = origOffscreenCanvas;
+    }
+  });
+
+  test("falls back to async canvas.toBlob when OffscreenCanvas is absent and never calls toDataURL", async () => {
+    const origCreateImageBitmap = globalThis.createImageBitmap;
+    const origOffscreenCanvas = globalThis.OffscreenCanvas;
+    const origDocument = globalThis.document;
+
+    let toDataUrlCalled = false;
+    let toBlobCalled = false;
+
+    globalThis.createImageBitmap = (async () => ({
+      width: 3000,
+      height: 1500,
+      close() {
+        // closed
+      },
+    })) as unknown as typeof createImageBitmap;
+    // @ts-expect-error testing fallback without OffscreenCanvas
+    globalThis.OffscreenCanvas = undefined;
+    globalThis.document = {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          drawImage: () => undefined,
+        }),
+        toDataURL: () => {
+          toDataUrlCalled = true;
+          throw new Error("synchronous canvas.toDataURL must never be called");
+        },
+        toBlob: (cb: (blob: Blob | null) => void, type?: string) => {
+          toBlobCalled = true;
+          queueMicrotask(() =>
+            cb(new Blob([new Uint8Array([0xff, 0xd8])], { type: type ?? "image/jpeg" })),
+          );
+        },
+      }),
+    } as unknown as Document;
+
+    try {
+      const file = new File([new Uint8Array([9, 8, 7])], "retina.png", { type: "image/png" });
+      const { accepted } = validateAttachmentBatch([file], 0);
+      const att = await processSingleAttachmentFile(accepted[0]!);
+      expect(toBlobCalled).toBe(true);
+      expect(toDataUrlCalled).toBe(false);
+      expect(att.mimeType).toBe("image/jpeg");
+      expect(att.name).toBe("retina.png");
+      expect(att.size).toBe(2);
+    } finally {
+      globalThis.createImageBitmap = origCreateImageBitmap;
+      globalThis.OffscreenCanvas = origOffscreenCanvas;
+      globalThis.document = origDocument;
+    }
+  });
+
+  test("aborts cleanly via AbortSignal and closes bitmap", async () => {
+    const origCreateImageBitmap = globalThis.createImageBitmap;
+    let closed = false;
+    let resolveBitmap!: (bm: { width: number; height: number; close: () => void }) => void;
+
+    globalThis.createImageBitmap = (() =>
+      new Promise((resolve) => {
+        resolveBitmap = resolve;
+      })) as unknown as typeof createImageBitmap;
+
+    try {
+      const file = new File([new Uint8Array([1, 2, 3])], "big.png", { type: "image/png" });
+      const { accepted } = validateAttachmentBatch([file], 0);
+      const controller = new AbortController();
+      const promise = processSingleAttachmentFile(accepted[0]!, { signal: controller.signal });
+      controller.abort();
+      resolveBitmap({
+        width: 4096,
+        height: 4096,
+        close() {
+          closed = true;
+        },
+      });
+      let caught: unknown;
+      try {
+        await promise;
+      } catch (err) {
+        caught = err;
+      }
+      expect(isAbortError(caught)).toBe(true);
+      expect(closed).toBe(true);
+    } finally {
+      globalThis.createImageBitmap = origCreateImageBitmap;
+    }
   });
 });
 

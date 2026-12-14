@@ -2,10 +2,16 @@ import { describe, expect, test } from "bun:test";
 import type { TurnAttachment } from "@ton618/core";
 import {
   createAttachmentIntake,
+  mergeComposerAttachmentItems,
   type DragEventLike,
+  type OptimisticAttachmentRecord,
   type PasteEventLike,
 } from "./attachment-intake";
-import { MAX_ATTACHMENTS_PER_MESSAGE } from "./attachments";
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  type AcceptedAttachmentFile,
+  type ProcessSingleAttachmentOptions,
+} from "./attachments";
 
 // 1x1 PNG
 const PNG_BYTES = Uint8Array.from(
@@ -17,6 +23,10 @@ const PNG_BYTES = Uint8Array.from(
 
 function png(name = "shot.png"): File {
   return new File([PNG_BYTES], name, { type: "image/png" });
+}
+
+function textFile(name = "notes.txt", body = "hello"): File {
+  return new File([body], name, { type: "text/plain" });
 }
 
 function clipboard(files: File[], text = ""): DataTransfer {
@@ -47,6 +57,40 @@ function dragEvent(files: File[], types = ["Files"]): DragEventLike & { prevente
     },
   };
   return ev;
+}
+
+interface DeferredJob {
+  entry: AcceptedAttachmentFile;
+  options: ProcessSingleAttachmentOptions;
+  resolve: (att?: TurnAttachment) => void;
+  reject: (err: Error) => void;
+}
+
+function createControlledProcessor() {
+  const jobs: DeferredJob[] = [];
+  const processFile = (
+    entry: AcceptedAttachmentFile,
+    options: ProcessSingleAttachmentOptions = {},
+  ): Promise<TurnAttachment> =>
+    new Promise<TurnAttachment>((resolve, reject) => {
+      jobs.push({
+        entry,
+        options,
+        resolve: (att) =>
+          resolve(
+            att ?? {
+              id: entry.id,
+              kind: entry.kind,
+              name: entry.name,
+              mimeType: entry.mimeType,
+              dataUrl: `data:${entry.mimeType};base64,QUFB`,
+              size: entry.size,
+            },
+          ),
+        reject,
+      });
+    });
+  return { jobs, processFile };
 }
 
 function setup(existing = 0) {
@@ -150,5 +194,302 @@ describe("createAttachmentIntake", () => {
     expect(intake.drop(drop)).toBeNull();
     expect(paste.prevented).toBe(false);
     expect(drop.prevented).toBe(false);
+  });
+
+  test("inserts optimistic image preview and file chip synchronously before async compression resolves", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const snapshots: Array<readonly OptimisticAttachmentRecord[]> = [];
+    const added: TurnAttachment[] = [];
+    let urlSeq = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: () => undefined,
+      onStateChange: (pending) => snapshots.push(pending),
+      processFile,
+      createPreviewUrl: () => `blob:preview-${++urlSeq}`,
+      revokePreviewUrl: () => undefined,
+    });
+
+    const promise = intake.paste(pasteEvent([png("retina.png"), textFile("spec.md")]));
+
+    // Synchronously visible BEFORE any microtask or compression resolves!
+    expect(added).toHaveLength(0);
+    expect(intake.hasProcessing()).toBe(true);
+    const pending = intake.getPending();
+    expect(pending).toHaveLength(2);
+    expect(pending[0]?.name).toBe("retina.png");
+    expect(pending[0]?.status).toBe("processing");
+    expect(pending[0]?.previewUrl).toBe("blob:preview-1");
+    expect(pending[0]?.progress).toBeGreaterThan(0);
+    expect(pending[1]?.name).toBe("spec.md");
+    expect(pending[1]?.status).toBe("processing");
+    expect(pending[1]?.previewUrl).toBeUndefined();
+
+    // Progress updates flow smoothly to the pending item.
+    jobs[0]!.options.onProgress?.(0.55, "resizing");
+    expect(intake.getPending()[0]?.progress).toBe(0.55);
+    expect(intake.getPending()[0]?.stage).toBe("resizing");
+
+    // Resolve both jobs -> ready items added, pending cleared.
+    jobs[0]!.resolve();
+    jobs[1]!.resolve();
+    await promise;
+
+    expect(intake.hasProcessing()).toBe(false);
+    expect(intake.getPending()).toHaveLength(0);
+    expect(added.map((a) => a.name)).toEqual(["retina.png", "spec.md"]);
+    // Ready image keeps its lightweight blob previewUrl while still attached in composer.
+    expect(intake.getPreviewUrl(added[0]!.id)).toBe("blob:preview-1");
+    expect(snapshots.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("processes multiple files in parallel and keeps insertion order stable on out-of-order completion", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const added: TurnAttachment[] = [];
+    let urlSeq = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: () => undefined,
+      processFile,
+      createPreviewUrl: () => `blob:parallel-${++urlSeq}`,
+      revokePreviewUrl: () => undefined,
+    });
+
+    const batchPromise = intake.drop(
+      dragEvent([png("huge-1.png"), png("tiny-2.png"), png("mid-3.png")]),
+    );
+
+    // All 3 files started processing concurrently before any resolved!
+    expect(jobs).toHaveLength(3);
+    expect(jobs.map((j) => j.entry.name)).toEqual(["huge-1.png", "tiny-2.png", "mid-3.png"]);
+
+    // Second file finishes FIRST.
+    jobs[1]!.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mergedMidFlight = mergeComposerAttachmentItems({
+      attachments: added,
+      pending: intake.getPending(),
+      getPreviewUrl: intake.getPreviewUrl,
+      getOrder: intake.getOrder,
+    });
+    expect(mergedMidFlight.map((i) => [i.name, i.status])).toEqual([
+      ["huge-1.png", "processing"],
+      ["tiny-2.png", "ready"],
+      ["mid-3.png", "processing"],
+    ]);
+
+    // Finish remaining files out of order (3rd, then 1st).
+    jobs[2]!.resolve();
+    jobs[0]!.resolve();
+    await batchPromise;
+
+    const mergedFinal = mergeComposerAttachmentItems({
+      attachments: added,
+      pending: intake.getPending(),
+      getPreviewUrl: intake.getPreviewUrl,
+      getOrder: intake.getOrder,
+    });
+    expect(mergedFinal.map((i) => [i.name, i.status])).toEqual([
+      ["huge-1.png", "ready"],
+      ["tiny-2.png", "ready"],
+      ["mid-3.png", "ready"],
+    ]);
+  });
+
+  test("send waits for all pending processing attachments and auto-submits once ready", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const added: TurnAttachment[] = [];
+    const waitingHistory: boolean[] = [];
+    let deferredSendCount = 0;
+    let attachmentsAtSend: string[] = [];
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: () => undefined,
+      onWaitingToSendChange: (w) => waitingHistory.push(w),
+      onDeferredSend: () => {
+        deferredSendCount += 1;
+        attachmentsAtSend = added.map((a) => a.name);
+      },
+      processFile,
+      createPreviewUrl: () => "blob:send-wait",
+      revokePreviewUrl: () => undefined,
+    });
+
+    const batchPromise = intake.addFiles([png("one.png"), png("two.png")]);
+
+    // User clicks Send while both files are still processing.
+    expect(intake.queueSend()).toBe("queued");
+    expect(intake.isWaitingToSend()).toBe(true);
+    expect(deferredSendCount).toBe(0);
+
+    // First file finishes — still waiting for second file.
+    jobs[0]!.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(intake.isWaitingToSend()).toBe(true);
+    expect(deferredSendCount).toBe(0);
+
+    // Second file finishes — automatically submits with BOTH attachments ready!
+    jobs[1]!.resolve();
+    await batchPromise;
+    expect(intake.isWaitingToSend()).toBe(false);
+    expect(deferredSendCount).toBe(1);
+    expect(attachmentsAtSend).toEqual(["one.png", "two.png"]);
+    expect(waitingHistory).toEqual([true, false]);
+  });
+
+  test("removing a processing attachment aborts it, revokes its object URL, and cancels queued send", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const added: TurnAttachment[] = [];
+    const revoked: string[] = [];
+    let deferredSendCount = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: () => undefined,
+      onDeferredSend: () => {
+        deferredSendCount += 1;
+      },
+      processFile,
+      createPreviewUrl: () => "blob:to-abort",
+      revokePreviewUrl: (url) => {
+        if (url) revoked.push(url);
+      },
+    });
+
+    const batchPromise = intake.addFiles([png("cancel-me.png")]);
+    const pendingId = intake.getPending()[0]!.id;
+
+    expect(intake.queueSend()).toBe("queued");
+    expect(intake.isWaitingToSend()).toBe(true);
+
+    // User removes the attachment while it is still processing.
+    const removed = intake.removePending(pendingId);
+    expect(removed).toEqual({ removed: true, wasProcessing: true });
+    expect(jobs[0]!.options.signal?.aborted).toBe(true);
+    expect(revoked).toEqual(["blob:to-abort"]);
+    expect(intake.isWaitingToSend()).toBe(false);
+    expect(intake.getPending()).toHaveLength(0);
+
+    // Even if the underlying processor later resolves, it is ignored and never sent.
+    jobs[0]!.resolve();
+    await batchPromise;
+    expect(added).toHaveLength(0);
+    expect(deferredSendCount).toBe(0);
+  });
+
+  test("marks tile as error on failure, cancels queued send, and supports retry", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const added: TurnAttachment[] = [];
+    const errors: string[] = [];
+    const revoked: string[] = [];
+    let deferredSendCount = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: (msg) => errors.push(msg),
+      onDeferredSend: () => {
+        deferredSendCount += 1;
+      },
+      processFile,
+      createPreviewUrl: () => "blob:retryable",
+      revokePreviewUrl: (url) => {
+        if (url) revoked.push(url);
+      },
+    });
+
+    const firstAttempt = intake.addFiles([png("flaky.png")]);
+    const id = intake.getPending()[0]!.id;
+    intake.queueSend();
+    expect(intake.isWaitingToSend()).toBe(true);
+
+    // First attempt fails.
+    jobs[0]!.reject(new Error("disk read failed"));
+    const firstResult = await firstAttempt;
+
+    expect(firstResult?.attachments).toHaveLength(0);
+    expect(errors).toEqual(['Couldn\'t read "flaky.png".']);
+    expect(intake.isWaitingToSend()).toBe(false);
+    expect(deferredSendCount).toBe(0);
+    expect(intake.getPending()).toHaveLength(1);
+    expect(intake.getPending()[0]?.status).toBe("error");
+    expect(intake.getPending()[0]?.error).toBe('Couldn\'t read "flaky.png".');
+    // Preview URL stays alive so the error tile can show it and retry cleanly.
+    expect(revoked).toEqual([]);
+
+    // Retry succeeds!
+    const retryPromise = intake.retry(id);
+    expect(intake.getPending()[0]?.status).toBe("processing");
+    expect(jobs).toHaveLength(2);
+    jobs[1]!.resolve();
+    const retried = await retryPromise;
+
+    expect(retried?.name).toBe("flaky.png");
+    expect(added).toHaveLength(1);
+    expect(intake.getPending()).toHaveLength(0);
+  });
+
+  test("revokes object URLs cleanly on remove, send/clear (syncReadyIds), and reset (unmount/switch)", async () => {
+    const { jobs, processFile } = createControlledProcessor();
+    const added: TurnAttachment[] = [];
+    const revoked: string[] = [];
+    let seq = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: () => undefined,
+      processFile,
+      createPreviewUrl: () => `blob:life-${++seq}`,
+      revokePreviewUrl: (url) => {
+        if (url) revoked.push(url);
+      },
+    });
+
+    // 1. Add two images, finish them, then remove one and "send" (clear) the other.
+    const p1 = intake.addFiles([png("a.png"), png("b.png")]);
+    jobs[0]!.resolve();
+    jobs[1]!.resolve();
+    await p1;
+
+    expect(revoked).toEqual([]);
+    const [attA, attB] = added;
+
+    // Removing a ready item revokes its preview URL immediately.
+    intake.revokeForId(attA!.id);
+    expect(revoked).toEqual(["blob:life-1"]);
+
+    // Sending clears ready attachments -> syncReadyIds(empty) revokes remaining preview URLs.
+    intake.syncReadyIds(new Set());
+    expect(revoked).toEqual(["blob:life-1", "blob:life-2"]);
+
+    // 2. Unmount / thread switch calls reset(): aborts in-flight jobs & revokes URLs,
+    // and keeps the intake reusable (React StrictMode safe).
+    const p2 = intake.addFiles([png("in-flight.png")]);
+    expect(intake.getPending()).toHaveLength(1);
+    intake.reset();
+    expect(jobs[2]!.options.signal?.aborted).toBe(true);
+    expect(revoked).toEqual(["blob:life-1", "blob:life-2", "blob:life-3"]);
+    expect(intake.getPending()).toHaveLength(0);
+    jobs[2]!.resolve();
+    await p2;
+
+    // Still usable after reset()!
+    const p3 = intake.addFiles([png("after-reset.png")]);
+    jobs[3]!.resolve();
+    await p3;
+    expect(added.at(-1)?.name).toBe("after-reset.png");
+    intake.reset();
+    expect(revoked.at(-1)).toBe("blob:life-4");
   });
 });
