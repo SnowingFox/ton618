@@ -1,5 +1,4 @@
 import * as React from "react";
-import { AlertCircle, Check, ChevronRight } from "lucide-react";
 import {
   useConnectGitHubIntegration,
   useCreateMachine,
@@ -10,452 +9,341 @@ import {
   useUpdateThread,
   type Thread,
 } from "@ton618/core";
-import { Button, DotGridLoader, DurationRoll, TextShimmer, cn, toast } from "@ton618/ui";
+import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import {
   formatSettledSetupDuration,
-  formatSetupStepDetail,
+  setupStepPhrase,
+  splitSetupError,
   type SetupEnvironmentStep,
   type SetupEnvironmentView,
 } from "./setup-environment-model";
 
-export interface SetupEnvironmentBlockProps {
+type SetupThread = Pick<Thread, "id" | "projectId" | "title">;
+
+export interface SetupEnvironmentLineProps {
   view: SetupEnvironmentView;
-  /** Thread metadata for executing real inline fix actions (optional in pure tests/stories). */
-  thread?: Pick<Thread, "id" | "projectId" | "title">;
-  /** Optional override for initial expand state (defaults to expanded while running/error, collapsed when ready). */
+  /** Thread for the real inline fix action (optional in tests). */
+  thread?: SetupThread;
+  /** Start with the steps listed (tests, screenshots). */
   defaultOpen?: boolean;
-  /** Presentational override for the single inline fix action (tests/stories). */
+  /** Presentational override for the inline fix action (tests). */
   onFix?: () => void;
   fixPending?: boolean;
   className?: string;
 }
 
-function useSetupLiveElapsedMs(
-  active: boolean,
-  startedAt?: string,
-  reportedElapsedMs?: number,
-): number | undefined {
-  const startedAtMs = startedAt ? Date.parse(startedAt) : NaN;
-  const hasStart = Number.isFinite(startedAtMs);
-  const [nowMs, setNowMs] = React.useState(() => Date.now());
-
-  React.useEffect(() => {
-    if (!active || !hasStart) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [active, hasStart]);
-
-  if (!active) return reportedElapsedMs;
-  if (hasStart) {
-    return Math.max(reportedElapsedMs ?? 0, Math.max(0, nowMs - startedAtMs));
+/**
+ * The thread's environment setup as one more line of the turn, in the same style as
+ * "Working for 16s", "Ran 1 command" and "Thinking" (TON-88). It has no card, border or icon.
+ *
+ * - Running: `Starting environment · Cloning acme/web 46%`. "Starting environment" shimmers
+ *   like "Working", and the current step and its percentage each appear once. Opening it (the
+ *   chevron appears on hover and focus, like every step line) lists the steps as transcript
+ *   rows under a hairline. Command steps are our command rows.
+ * - Ready: `Set up environment 3.4s`, a settled row that folds into the turn's "Worked for"
+ *   activity and opens to what ran.
+ * - Error: `Couldn't clone acme/web  permission denied · Connect GitHub`. One line in the
+ *   error tone with one inline fix.
+ */
+export function SetupEnvironmentLine(props: SetupEnvironmentLineProps): React.JSX.Element {
+  switch (props.view.phase) {
+    case "running":
+      return <SetupRunningLine {...props} />;
+    case "error":
+      return <SetupErrorLineForView {...props} />;
+    case "ready":
+      return <SetupReadyRow {...props} />;
   }
-  return reportedElapsedMs;
 }
 
-/**
- * Restrained, collapsible "Setup environment" command block placed at the top of the thread
- * transcript (TON-84). Designed around a structured step list so future sandbox initialization
- * steps (boot container, restore snapshot, run setup.json scripts, stream logs) append without
- * redesigning the UI.
- *
- * - Running: flat hairline-bordered collapsible block, expanded by default, live step timeline.
- * - Ready: auto-collapses to a single quiet muted line (`> ✓ Environment ready · acme/web · 3.4s`),
- *   clickable to inspect the completed steps.
- * - Error: stays expanded with a muted red indicator, concise one-line error reason, and one
- *   inline fix button.
- */
-export function SetupEnvironmentBlock({
+function SetupRunningLine({
   view,
-  thread,
-  defaultOpen,
-  onFix,
-  fixPending,
+  defaultOpen = false,
   className,
-}: SetupEnvironmentBlockProps): React.JSX.Element {
-  const panelId = React.useId();
-  const [open, setOpen] = React.useState<boolean>(() => defaultOpen ?? view.phase !== "ready");
-  const prevPhaseRef = React.useRef(view.phase);
+}: SetupEnvironmentLineProps): React.JSX.Element {
+  const [open, setOpen] = React.useState(defaultOpen);
+  const announcement = view.activeLabel ? `${view.title}: ${view.activeLabel}` : view.title;
 
-  React.useEffect(() => {
-    const prev = prevPhaseRef.current;
-    prevPhaseRef.current = view.phase;
-    if (prev === view.phase) return;
-    if (view.phase === "ready") {
-      setOpen(false);
-    } else {
-      setOpen(true);
-    }
-  }, [view.phase]);
-
-  const isRunning = view.phase === "running";
-  const isReady = view.phase === "ready";
-  const isError = view.phase === "error";
-
-  const liveElapsedMs = useSetupLiveElapsedMs(isRunning, view.startedAt, view.elapsedMs);
-  const settledDuration = formatSettledSetupDuration(view.elapsedMs);
-
-  // Ready state: ultra-quiet single muted line at rest; expands into the flat hairline step card.
-  if (isReady) {
-    return (
-      <div
-        data-slot="setup-environment-block"
-        data-phase="ready"
-        data-raw-phase={view.rawPhase}
-        data-open={open || undefined}
-        role="status"
-        aria-live="polite"
-        aria-atomic="false"
-        className={cn("flex flex-col", className)}
-      >
-        <div className="px-[var(--conversation-text-inset)]">
-          <button
-            type="button"
-            data-slot="setup-environment-toggle"
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={() => setOpen((prev) => !prev)}
-            className="group/setup inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-sm py-0.5 text-left text-[12.5px] leading-[18px] text-muted-foreground-2 outline-none select-none transition-colors hover:text-muted-foreground-1 focus-visible:text-foreground"
-          >
-            <ChevronRight
-              aria-hidden="true"
-              className={cn(
-                "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150 group-hover/setup:text-muted-foreground-2",
-                open && "rotate-90",
-              )}
-            />
-            <Check
-              aria-hidden="true"
-              strokeWidth={2.2}
-              className="size-3 shrink-0 text-muted-foreground-2"
-            />
-            <span className="shrink-0 font-medium">{view.title}</span>
-            {view.repo && (
-              <>
-                <span aria-hidden="true" className="text-muted-foreground-3">
-                  ·
-                </span>
-                <span className="min-w-0 truncate text-muted-foreground-3">{view.repo}</span>
-              </>
-            )}
-            {settledDuration && (
-              <>
-                <span aria-hidden="true" className="text-muted-foreground-3">
-                  ·
-                </span>
-                <span className="shrink-0 text-muted-foreground-3 tabular-nums">
-                  {settledDuration}
-                </span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <div
-          id={panelId}
-          data-slot="setup-environment-panel"
-          className="ton-collapse-grid"
-          data-open={open ? "true" : "false"}
-          aria-hidden={!open || undefined}
-          inert={!open ? true : undefined}
-        >
-          <div>
-            <div className="mt-1.5 overflow-hidden rounded-[10px] border border-border-1 bg-card/80">
-              <SetupStepList steps={view.steps} />
-              {view.path && (
-                <div
-                  data-slot="setup-environment-path"
-                  className="truncate border-t border-border-1 bg-section/40 px-3 py-1.5 font-mono text-[11px] leading-[15px] text-muted-foreground-3"
-                  title={view.path}
-                >
-                  {view.path}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Running or Error state: restrained flat hairline collapsible command block.
   return (
     <div
-      data-slot="setup-environment-block"
-      data-phase={view.phase}
+      data-slot="setup-environment"
+      data-phase="running"
       data-raw-phase={view.rawPhase}
-      data-open={open || undefined}
-      role="status"
-      aria-live="polite"
-      aria-atomic="false"
-      className={cn(
-        "overflow-hidden rounded-[10px] border border-border-1 bg-card/85 text-card-foreground transition-colors",
-        className,
-      )}
+      className={cn("flex min-w-0 flex-col", className)}
     >
-      <button
-        type="button"
-        data-slot="setup-environment-toggle"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((prev) => !prev)}
-        className="group/setup flex min-h-9 w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[12.5px] leading-[18px] outline-none select-none transition-colors hover:bg-section/50 focus-visible:bg-section/60"
+      {/* Step changes are announced; the rolling percentage is not. */}
+      <span role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
+      <CollapsibleStep
+        action={view.title}
+        details={open ? undefined : <RunningDetails view={view} />}
+        loading
+        tone="secondary"
+        open={open}
+        onOpenChange={setOpen}
       >
-        <span className="flex size-3.5 shrink-0 items-center justify-center">
-          {isError ? (
-            <AlertCircle aria-hidden="true" className="size-3.5 text-destructive/85" />
-          ) : (
-            <DotGridLoader
-              shape="sweep_3x3"
-              size={11}
-              role="presentation"
-              aria-hidden="true"
-              className="text-muted-foreground-2"
-            />
-          )}
-        </span>
-
-        {isRunning ? (
-          <TextShimmer tone="secondary" className="shrink-0 font-medium">
-            {view.title}
-          </TextShimmer>
-        ) : (
-          <span className="shrink-0 font-medium text-foreground/90">{view.title}</span>
-        )}
-
-        <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
-          ·
-        </span>
-
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-          {isRunning ? (
-            <>
-              <span className="min-w-0 truncate text-muted-foreground-2">
-                {view.activeLabel}
-              </span>
-              {view.percent !== undefined && (
-                <span className="shrink-0 font-mono text-micro text-muted-foreground-3 tabular-nums">
-                  {view.percent}%
-                </span>
-              )}
-            </>
-          ) : (
-            <span
-              className="min-w-0 truncate text-muted-foreground-2"
-              title={!open ? view.error : view.repo}
-            >
-              {!open ? view.error : view.repo}
-            </span>
-          )}
-        </span>
-
-        <span className="ml-auto flex shrink-0 items-center gap-2 text-micro text-muted-foreground-3 tabular-nums">
-          {isRunning && liveElapsedMs !== undefined && (
-            <DurationRoll
-              ms={liveElapsedMs}
-              align="end"
-              className="text-micro text-muted-foreground-3"
-            />
-          )}
-          {isError && settledDuration && <span>{settledDuration}</span>}
-          <ChevronRight
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 text-muted-foreground-3 transition-transform duration-150 group-hover/setup:text-muted-foreground-2",
-              open && "rotate-90",
-            )}
-          />
-        </span>
-      </button>
-
-      <div
-        id={panelId}
-        data-slot="setup-environment-panel"
-        className="ton-collapse-grid"
-        data-open={open ? "true" : "false"}
-        aria-hidden={!open || undefined}
-        inert={!open ? true : undefined}
-      >
-        <div>
-          <div className="border-t border-border-1">
-            <SetupStepList steps={view.steps} />
-
-            {isError && (
-              <div
-                data-slot="setup-environment-error"
-                className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border-1 bg-destructive-soft/15 px-3 py-2"
-              >
-                <span
-                  className="min-w-0 flex-1 text-[12.5px] leading-[18px] text-foreground/85"
-                  title={view.error}
-                >
-                  {view.error}
-                </span>
-                {view.fix && (
-                  <span className="shrink-0">
-                    {onFix ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-slot="setup-fix-action"
-                        onClick={onFix}
-                        disabled={fixPending}
-                      >
-                        {view.fix.label}
-                      </Button>
-                    ) : thread ? (
-                      <SetupFixButton thread={thread} fix={view.fix} />
-                    ) : null}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+        <SetupStepRows steps={view.steps} />
+      </CollapsibleStep>
     </div>
   );
 }
 
-function SetupStepList({ steps }: { steps: readonly SetupEnvironmentStep[] }): React.JSX.Element {
+function RunningDetails({ view }: { view: SetupEnvironmentView }): React.JSX.Element | null {
+  if (!view.activeLabel) return null;
   return (
-    <ol data-slot="setup-step-list" className="flex flex-col gap-1.5 px-3 py-2">
-      {steps.map((step) => {
-        const isRunning = step.status === "running";
-        const isCompleted = step.status === "completed";
-        const isError = step.status === "error";
-        const detailLine = formatSetupStepDetail(step);
-        const stepDuration = isCompleted ? formatSettledSetupDuration(step.durationMs) : undefined;
-        const inlineMeta = !isRunning
-          ? step.detail || (step.command ? `$ ${step.command}` : undefined)
-          : undefined;
+    <span data-slot="setup-environment-current" aria-hidden="true" className="inline-flex min-w-0 items-baseline gap-1.5">
+      <span className="text-muted-foreground-3">·</span>
+      <span className="min-w-0 truncate">{view.activeLabel}</span>
+      {view.percent !== undefined && (
+        <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
+          <NumberRoll value={view.percent} suffix="%" className="font-sans" />
+        </span>
+      )}
+    </span>
+  );
+}
 
-        return (
-          <li
-            key={step.id}
-            data-slot="setup-step-row"
-            data-step-id={step.id}
-            data-step-status={step.status}
-            className="flex flex-col gap-1"
-          >
-            <div className="flex min-h-[18px] min-w-0 items-center gap-2 text-[12px] leading-[17px]">
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
-                {isCompleted ? (
-                  <Check
-                    aria-hidden="true"
-                    strokeWidth={2.2}
-                    className="size-3 text-muted-foreground-2"
-                  />
-                ) : isRunning ? (
-                  <DotGridLoader
-                    shape="sweep_3x3"
-                    size={10}
-                    role="presentation"
-                    aria-hidden="true"
-                    className="text-muted-foreground-1"
-                  />
-                ) : isError ? (
-                  <AlertCircle aria-hidden="true" className="size-3 text-destructive/85" />
-                ) : (
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-border-3" />
-                )}
-              </span>
+function SetupReadyRow({
+  view,
+  defaultOpen = false,
+  className,
+}: SetupEnvironmentLineProps): React.JSX.Element {
+  const duration = formatSettledSetupDuration(view.elapsedMs);
+  return (
+    <div
+      data-slot="setup-environment"
+      data-phase="ready"
+      title={view.path}
+      className={cn("flex min-w-0 flex-col", className)}
+    >
+      <CollapsibleStep
+        action={view.title}
+        details={
+          duration ? (
+            <span className="text-muted-foreground-3 tabular-nums">{duration}</span>
+          ) : undefined
+        }
+        tone="tertiary"
+        defaultOpen={defaultOpen}
+        collapsible={view.steps.length > 0}
+      >
+        <SetupStepRows steps={view.steps} />
+      </CollapsibleStep>
+    </div>
+  );
+}
 
-              <span
-                className={cn(
-                  "shrink-0",
-                  isRunning || isError
-                    ? "font-medium text-foreground/90"
-                    : isCompleted
-                      ? "text-muted-foreground-1"
-                      : "text-muted-foreground-3",
-                )}
-              >
-                {step.label}
-              </span>
+function SetupErrorLineForView({
+  view,
+  thread,
+  onFix,
+  fixPending,
+  className,
+}: SetupEnvironmentLineProps): React.JSX.Element {
+  // A failing step that ran a command keeps its command row (output + `exit N`) below the line.
+  const failedCommand = view.steps.find((s) => s.status === "error" && s.command);
+  const action = view.fix ? (
+    onFix ? (
+      <SetupFixAction label={view.fix.label} onClick={onFix} pending={fixPending} />
+    ) : thread ? (
+      <SetupFixButton thread={thread} fix={view.fix} />
+    ) : null
+  ) : null;
 
-              {inlineMeta && (
-                <span
-                  className="min-w-0 truncate font-mono text-[11px] text-muted-foreground-3"
-                  title={inlineMeta}
-                >
-                  {inlineMeta}
-                </span>
-              )}
+  return (
+    <div
+      data-slot="setup-environment"
+      data-phase="error"
+      className={cn("flex min-w-0 flex-col", className)}
+    >
+      <SetupErrorLine
+        title={view.title}
+        reason={view.errorReason}
+        fullMessage={view.error}
+        action={action}
+        live
+      />
+      {failedCommand?.command && (
+        <ShellToolView
+          command={failedCommand.command}
+          output={failedCommand.output}
+          status="error"
+        />
+      )}
+    </div>
+  );
+}
 
-              {stepDuration && (
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground-3 tabular-nums">
-                  {stepDuration}
-                </span>
-              )}
-            </div>
+/**
+ * One line in the error tone: the headline, the muted reason and at most one inline action
+ * ("Couldn't clone acme/web  permission denied · Connect GitHub"). Also used, without an
+ * action, for earlier turns that failed on their checkout.
+ */
+export function SetupErrorLine({
+  title,
+  reason,
+  message,
+  fullMessage,
+  action,
+  live = false,
+  className,
+}: {
+  title?: string;
+  reason?: string;
+  /** Full message, split into headline and reason when `title` is absent. */
+  message?: string;
+  fullMessage?: string;
+  action?: React.ReactNode;
+  /** Announce it (the current setup); earlier turns' failures stay quiet. */
+  live?: boolean;
+  className?: string;
+}): React.JSX.Element {
+  const split = title ? { title, reason } : splitSetupError(message || "Couldn't check out the repository");
+  return (
+    <div
+      data-slot="setup-error-line"
+      role={live ? "status" : undefined}
+      aria-live={live ? "polite" : undefined}
+      title={fullMessage ?? message}
+      className={cn(
+        "flex min-h-6 min-w-0 items-center gap-1.5 text-[13px] leading-[18px]",
+        className,
+      )}
+    >
+      <span className="shrink-0 font-medium text-destructive/90">{split.title}</span>
+      {split.reason && (
+        <span className="min-w-0 truncate text-muted-foreground-2">{split.reason}</span>
+      )}
+      {action && (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
+            ·
+          </span>
+          {action}
+        </>
+      )}
+    </div>
+  );
+}
 
-            {(isRunning || step.output) && (
-              <div className="flex flex-col gap-1 pl-[22px]">
-                {isRunning && step.command && (
-                  <code className="block truncate font-mono text-[11px] leading-[15px] text-muted-foreground-2">
-                    $ {step.command}
-                  </code>
-                )}
-                {isRunning && detailLine && (
-                  <span
-                    data-slot="setup-step-detail"
-                    className="block truncate font-mono text-[11px] leading-[15px] text-muted-foreground-3 tabular-nums"
-                  >
-                    {detailLine}
-                  </span>
-                )}
-                {isRunning && (
-                  <SetupStepProgressBar label={step.label} percent={step.percent} />
-                )}
-                {step.output && (
-                  <pre
-                    data-slot="setup-step-output"
-                    style={{ fontFamily: "var(--font-terminal)" }}
-                    className="mt-0.5 max-h-28 overflow-y-auto rounded-md border border-border-1 bg-section/50 px-2.5 py-1.5 text-[11px] leading-[16px] whitespace-pre-wrap break-words text-muted-foreground-2"
-                  >
-                    {step.output}
-                  </pre>
-                )}
-              </div>
-            )}
-          </li>
-        );
-      })}
+/** The steps as transcript rows under a hairline, like an opened "Ran N commands". */
+function SetupStepRows({ steps }: { steps: readonly SetupEnvironmentStep[] }): React.JSX.Element {
+  return (
+    <ol
+      data-slot="setup-step-list"
+      className="flex flex-col gap-0.5 border-l border-border-1/75 pl-3"
+    >
+      {steps.map((step) => (
+        <li
+          key={step.id}
+          data-slot="setup-step-row"
+          data-step-id={step.id}
+          data-step-status={step.status}
+        >
+          <SetupStepRow step={step} />
+        </li>
+      ))}
     </ol>
   );
 }
 
-/** Thin 2px inline progress track: determinate when percent is known, sliding segment otherwise. */
-function SetupStepProgressBar({
+function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Element {
+  const isRunning = step.status === "running";
+  const isPending = step.status === "pending";
+  const isError = step.status === "error";
+
+  // A step that runs a command is a command row, exactly like the agent's own.
+  if (step.command && !isPending) {
+    return (
+      <ShellToolView
+        command={step.command}
+        output={step.output}
+        status={isRunning ? "running" : isError ? "error" : "completed"}
+      />
+    );
+  }
+
+  const { action, object } = setupStepPhrase(step);
+  const duration = step.status === "completed" ? formatSettledSetupDuration(step.durationMs) : undefined;
+  const detail = step.detail?.trim();
+  const details = (
+    <span className="inline-flex min-w-0 items-baseline gap-1.5">
+      {object && <span className="min-w-0 truncate">{object}</span>}
+      {isPending && step.command && (
+        <span className="min-w-0 truncate font-mono text-[12px]">{step.command}</span>
+      )}
+      {detail && (
+        <span
+          className={cn(
+            "min-w-0 truncate text-muted-foreground-3",
+            !/\s/.test(detail) && "font-mono text-[12px]",
+          )}
+        >
+          {detail}
+        </span>
+      )}
+      {isRunning && step.percent !== undefined && (
+        <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
+          <NumberRoll value={step.percent} suffix="%" className="font-sans" />
+        </span>
+      )}
+      {duration && <span className="shrink-0 text-muted-foreground-3 tabular-nums">{duration}</span>}
+    </span>
+  );
+
+  return (
+    <div className={cn(isPending && "opacity-60")}>
+      <CollapsibleStep
+        action={action}
+        details={details}
+        loading={isRunning}
+        tone="tertiary"
+        trailing={
+          isError ? (
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground-2">
+              <span className="size-1.5 rounded-full bg-destructive/80" />
+              <span>failed</span>
+            </span>
+          ) : undefined
+        }
+        collapsible={Boolean(step.output)}
+      >
+        {step.output && (
+          <pre
+            data-slot="setup-step-output"
+            style={{ fontFamily: "var(--font-terminal)" }}
+            className="max-h-56 overflow-auto rounded-lg border border-border-1 bg-section/45 px-3 py-2 text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground-1"
+          >
+            {step.output}
+          </pre>
+        )}
+      </CollapsibleStep>
+    </div>
+  );
+}
+
+/** The inline fix: flat foreground text, like the links in our other status lines. */
+function SetupFixAction({
   label,
-  percent,
+  onClick,
+  pending,
 }: {
   label: string;
-  percent?: number;
+  onClick: () => void;
+  pending?: boolean;
 }): React.JSX.Element {
-  const determinate = percent !== undefined;
   return (
-    <div
-      data-slot="setup-step-progress"
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={determinate ? percent : undefined}
-      aria-label={`${label} progress`}
-      className="relative mt-0.5 h-[2px] w-full overflow-hidden rounded-full bg-border-1"
+    <button
+      type="button"
+      data-slot="setup-fix-action"
+      onClick={onClick}
+      disabled={pending}
+      className="shrink-0 cursor-pointer rounded-sm font-medium text-foreground underline-offset-4 outline-none transition-opacity hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-50"
     >
-      {determinate ? (
-        <div
-          className="h-full rounded-full bg-muted-foreground-2/85 transition-[width] duration-300 ease-out"
-          style={{ width: `${Math.max(2, percent)}%` }}
-        />
-      ) : (
-        <div className="ton-progress-indeterminate h-full w-[28%] rounded-full bg-muted-foreground-3/85" />
-      )}
-    </div>
+      {label}
+    </button>
   );
 }
 
@@ -464,7 +352,7 @@ function SetupFixButton({
   thread,
   fix,
 }: {
-  thread: Pick<Thread, "id" | "projectId" | "title">;
+  thread: SetupThread;
   fix: NonNullable<SetupEnvironmentView["fix"]>;
 }): React.JSX.Element {
   const retry = useRetryCheckout();
@@ -544,16 +432,5 @@ function SetupFixButton({
   const pending =
     retry.isPending || connect.isPending || createMachine.isPending || updateThread.isPending;
 
-  return (
-    <Button
-      type="button"
-      size="xs"
-      variant="outline"
-      data-slot="setup-fix-action"
-      onClick={onClick}
-      disabled={pending}
-    >
-      {fix.label}
-    </Button>
-  );
+  return <SetupFixAction label={fix.label} onClick={onClick} pending={pending} />;
 }
