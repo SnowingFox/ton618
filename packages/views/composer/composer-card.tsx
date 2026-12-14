@@ -2,24 +2,28 @@ import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
   ArrowUp,
+  Cloud,
   CornerDownLeft,
+  Crown,
   FileCode2,
-  Folder,
+  GitPullRequest,
   ImagePlus,
   ListTodo,
+  ListTree,
+  MessageCircle,
   MessageCircleQuestion,
   Minimize2,
   Paperclip,
   Plus,
   Square,
   Trash2,
+  UserRound,
   X,
   Zap,
 } from "lucide-react";
 import {
   useComposerStore,
   useModels,
-  useTargetFiles,
   useTargetSkills,
   useThemeStore,
   type EffortLevel,
@@ -69,6 +73,15 @@ import {
 } from "./composer-logic";
 import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
+import { MentionMenu } from "./mention-menu";
+import {
+  buildMentionRows,
+  mentionInsertText,
+  type MentionCategoryId,
+  type MentionEntity,
+  type MentionRow,
+} from "./mention-model";
+import { useMentionEntities } from "./use-mention-entities";
 
 export interface ComposerCardProps {
   /** Controlled text. Omit it and pass `draftKey` to let the card own its draft. */
@@ -218,12 +231,19 @@ export function ComposerCard({
   );
 
   const effectiveCwd = cwd || target?.defaultCwd;
-  const filesQuery = useTargetFiles(
-    target?.id,
-    effectiveCwd,
-    mentionToken?.query,
-    { enabled: Boolean(mentionToken && target?.id && effectiveCwd) },
-  );
+  const [mentionCategory, setMentionCategory] = React.useState<MentionCategoryId | null>(null);
+  React.useEffect(() => {
+    if (!mentionToken) setMentionCategory(null);
+  }, [mentionToken]);
+  const mentionData = useMentionEntities({
+    open: Boolean(mentionToken),
+    category: mentionCategory,
+    query: mentionToken?.query ?? "",
+    threadId: resolvedThreadId,
+    targetId: target?.id,
+    cwd: effectiveCwd,
+    harness,
+  });
   const skillsQuery = useTargetSkills(target?.id, effectiveCwd, harness, {
     enabled: Boolean(target?.id),
   });
@@ -271,15 +291,26 @@ export function ComposerCard({
     [filteredCommands, filteredSkills],
   );
 
-  const mentionFiles = React.useMemo(() => {
-    if (!mentionToken) return [];
-    return (filesQuery.data ?? []).slice(0, 8);
-  }, [mentionToken, filesQuery.data]);
+  const mentionRows = React.useMemo<MentionRow[]>(
+    () =>
+      mentionToken
+        ? buildMentionRows({
+            query: mentionToken.query,
+            category: mentionCategory,
+            entities: mentionData.entities,
+          })
+        : [],
+    [mentionToken, mentionCategory, mentionData.entities],
+  );
+  const mentionLoading = Boolean(
+    mentionToken &&
+      (mentionCategory
+        ? mentionData.loading[mentionCategory]
+        : mentionToken.query.trim() && Object.values(mentionData.loading).some(Boolean)),
+  );
 
   const slashOpen = Boolean(slashToken && slashEntries.length > 0);
-  const mentionOpen = Boolean(
-    mentionToken && (mentionFiles.length > 0 || filesQuery.isLoading),
-  );
+  const mentionOpen = Boolean(mentionToken);
 
   const imageAttachments = React.useMemo(
     () => attachments.filter((att) => att.kind === "image" && Boolean(att.dataUrl)),
@@ -403,7 +434,7 @@ export function ComposerCard({
 
   React.useEffect(() => {
     setMenuIndex(0);
-  }, [slashToken?.query, mentionToken?.query]);
+  }, [slashToken?.query, mentionToken?.query, mentionCategory]);
 
   React.useEffect(() => {
     if (!slashOpen) return;
@@ -597,24 +628,33 @@ export function ComposerCard({
     }
   };
 
-  const insertFileMention = (filePath: string) => {
+  const insertMention = (entity: MentionEntity) => {
     if (!mentionToken) return;
     const before = value.slice(0, mentionToken.start);
     const after = value.slice(caretPos);
-    const nextValue = `${before}@${filePath} ${after}`;
-    onChange(nextValue);
+    const text = mentionInsertText(entity);
+    onChange(`${before}${text}${after}`);
+    if (onAddAttachment) onAddAttachment(entity.attachment);
+    setMentionCategory(null);
+    focusInputAt(before.length + text.length);
+  };
 
-    if (onAddAttachment) {
-      const name = filePath.split("/").pop() ?? filePath;
-      onAddAttachment({
-        id: `mention:${filePath}`,
-        kind: "mention",
-        name,
-        path: filePath,
-      });
+  const selectMentionRow = (row: MentionRow) => {
+    if (row.kind === "category") {
+      setMentionCategory(row.category.id);
+      setMenuIndex(0);
+      // Drilling in starts a fresh search inside the category: drop the typed query.
+      if (mentionToken && mentionToken.query) {
+        const before = value.slice(0, mentionToken.start + 1);
+        const after = value.slice(caretPos);
+        onChange(`${before}${after}`);
+        focusInputAt(before.length);
+      } else {
+        textareaRef.current?.focus();
+      }
+      return;
     }
-
-    focusInputAt(before.length + filePath.length + 2);
+    insertMention(row.entity);
   };
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -719,28 +759,50 @@ export function ComposerCard({
       }
     }
 
-    if (mentionOpen && mentionFiles.length > 0) {
-      if (event.key === "ArrowDown") {
+    if (mentionOpen) {
+      const count = mentionRows.length;
+      if (event.key === "ArrowDown" && count > 0) {
         event.preventDefault();
-        setMenuIndex((i) => (i + 1) % mentionFiles.length);
+        setMenuIndex((i) => (i + 1) % count);
         return;
       }
-      if (event.key === "ArrowUp") {
+      if (event.key === "ArrowUp" && count > 0) {
         event.preventDefault();
-        setMenuIndex(
-          (i) => (i - 1 + mentionFiles.length) % mentionFiles.length,
-        );
+        setMenuIndex((i) => (i - 1 + count) % count);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if ((event.key === "Enter" || event.key === "Tab") && count > 0) {
         event.preventDefault();
-        const file = mentionFiles[menuIndex];
-        if (file) insertFileMention(file.path);
+        const row = mentionRows[Math.min(menuIndex, count - 1)];
+        if (row) selectMentionRow(row);
+        return;
+      }
+      if (event.key === "ArrowRight" && count > 0) {
+        const row = mentionRows[Math.min(menuIndex, count - 1)];
+        if (row?.kind === "category") {
+          event.preventDefault();
+          selectMentionRow(row);
+          return;
+        }
+      }
+      if (
+        mentionCategory &&
+        (event.key === "ArrowLeft" || event.key === "Backspace") &&
+        !(mentionToken?.query ?? "")
+      ) {
+        event.preventDefault();
+        setMentionCategory(null);
+        setMenuIndex(0);
         return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setMenuDismissed(true);
+        if (mentionCategory) {
+          setMentionCategory(null);
+          setMenuIndex(0);
+        } else {
+          setMenuDismissed(true);
+        }
         return;
       }
     }
@@ -929,51 +991,21 @@ export function ComposerCard({
         </div>
       )}
 
-      {/* Floating @ File Mention Popup */}
+      {/* Floating categorized @ mention menu */}
       {mentionOpen && (
-        <div
-          data-slot="composer-mention-menu"
-          className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover p-1 shadow-[var(--sh-overlay)]"
-        >
-          <div className="flex items-center justify-between px-2 py-1 text-micro font-medium text-muted-foreground-2">
-            <span>Mention file</span>
-            {effectiveCwd && (
-              <span className="truncate font-mono text-[10px] opacity-75">
-                {effectiveCwd}
-              </span>
-            )}
-          </div>
-          {filesQuery.isLoading ? (
-            <div className="px-2 py-3 text-caption text-muted-foreground-2">
-              Searching files…
-            </div>
-          ) : (
-            mentionFiles.map((file, idx) => (
-              <button
-                key={file.path}
-                type="button"
-                onMouseEnter={() => setMenuIndex(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  insertFileMention(file.path);
-                }}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                  idx === menuIndex
-                    ? "bg-popover-hover text-foreground"
-                    : "text-foreground/85",
-                )}
-              >
-                {file.isDir ? (
-                  <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
-                ) : (
-                  <FileCode2 className="size-3.5 shrink-0 text-muted-foreground-2" />
-                )}
-                <span className="truncate font-mono">{file.path}</span>
-              </button>
-            ))
-          )}
-        </div>
+        <MentionMenu
+          rows={mentionRows}
+          category={mentionCategory}
+          highlighted={Math.min(menuIndex, Math.max(0, mentionRows.length - 1))}
+          loading={mentionLoading}
+          onHighlight={setMenuIndex}
+          onSelectRow={selectMentionRow}
+          onBack={() => {
+            setMentionCategory(null);
+            setMenuIndex(0);
+            textareaRef.current?.focus();
+          }}
+        />
       )}
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
@@ -1030,11 +1062,7 @@ export function ComposerCard({
                   key={att.id}
                   className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-full border border-border-1 bg-secondary px-2 font-mono text-micro text-foreground"
                 >
-                  {att.kind === "mention" ? (
-                    <FileCode2 className="size-3 shrink-0 text-muted-foreground-2" />
-                  ) : (
-                    <Paperclip className="size-3 shrink-0 text-muted-foreground-2" />
-                  )}
+                  <AttachmentKindIcon kind={att.kind} />
                   <span className="truncate">{att.name}</span>
                   {att.size !== undefined && att.kind === "file" && (
                     <span className="shrink-0 text-[10px] text-muted-foreground-2">
@@ -1315,4 +1343,29 @@ export function ComposerCard({
       </Dialog>
     </div>
   );
+}
+
+/** Leading icon of a composer attachment chip, by attachment kind. */
+function AttachmentKindIcon({ kind }: { kind: TurnAttachment["kind"] }): React.JSX.Element {
+  const cls = "size-3 shrink-0 text-muted-foreground-2";
+  switch (kind) {
+    case "mention":
+      return <FileCode2 className={cls} />;
+    case "thread":
+      return <MessageCircle className={cls} />;
+    case "captain":
+      return <Crown className={cls} />;
+    case "issue":
+      return <ListTree className={cls} />;
+    case "pr":
+      return <GitPullRequest className={cls} />;
+    case "person":
+      return <UserRound className={cls} />;
+    case "device":
+      return <Cloud className={cls} />;
+    case "subagent":
+      return <ListTree className={cls} />;
+    default:
+      return <Paperclip className={cls} />;
+  }
 }
