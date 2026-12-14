@@ -317,21 +317,15 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 // streamUploadedAttachment streams a stored blob to w with XSS-safe headers.
 // Safe raster images are served inline; all other types (including SVG/HTML/DMG/PDF)
 // are forced to Content-Disposition: attachment with application/octet-stream + sandbox CSP.
+//
+// Caching (TON-93): an upload never changes under its id, so the browser keeps it for a year
+// (private: per-user, never in a shared cache). The strong ETag is the content sha256; a forced
+// reload that sends it gets a 304 before the blob is even opened.
 func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request, row protocol.UploadedAttachment) {
 	if s.blobs == nil {
 		writeError(w, http.StatusServiceUnavailable, "blobstore_unavailable", "attachment storage is not configured")
 		return
 	}
-	rc, err := s.blobs.Get(r.Context(), row.BlobKey)
-	if err != nil {
-		if errors.Is(err, blobstore.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment")
-		return
-	}
-	defer rc.Close()
 
 	mediaType := strings.ToLower(strings.TrimSpace(row.MimeType))
 	if parsed, _, err := mime.ParseMediaType(mediaType); err == nil && parsed != "" {
@@ -339,10 +333,6 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 	}
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
-	if row.SizeBytes >= 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
-	}
 	if allowedAttachmentImageMIME[mediaType] {
 		w.Header().Set("Content-Type", mediaType)
 	} else {
@@ -354,8 +344,52 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 			w.Header().Set("Content-Disposition", "attachment")
 		}
 	}
+	etag, modtime := uploadedAttachmentValidators(row)
+	setCacheHeaders(w, cacheImmutablePrivate, etag, modtime)
+	if requestNotModified(r, etag, modtime) {
+		writeNotModified(w)
+		return
+	}
+
+	rc, err := s.blobs.Get(r.Context(), row.BlobKey)
+	if err != nil {
+		if errors.Is(err, blobstore.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment")
+		return
+	}
+	defer rc.Close()
+
+	// A seekable blob (LocalFS) goes through ServeContent for Range and If-Range (resuming a
+	// large download); the preconditions above already answered conditional GETs.
+	if rs, ok := rc.(io.ReadSeeker); ok {
+		http.ServeContent(noStoreOnError{w}, r, "", modtime, rs)
+		return
+	}
+	if row.SizeBytes >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
+}
+
+// uploadedAttachmentValidators returns the strong ETag (content sha256, or a digest of the
+// immutable id for rows stored without one) and the upload time of an uploaded attachment.
+func uploadedAttachmentValidators(row protocol.UploadedAttachment) (string, time.Time) {
+	etag := ""
+	if digest := strings.ToLower(strings.TrimSpace(row.SHA256)); isSHA256Hex(digest) {
+		etag = strongETag(digest)
+	} else {
+		sum := sha256.Sum256([]byte("attachment\x00" + row.ID))
+		etag = strongETag(hex.EncodeToString(sum[:]))
+	}
+	var modtime time.Time
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.CreatedAt)); err == nil {
+		modtime = t
+	}
+	return etag, modtime
 }
 
 // handleGetUploadedAttachment streams an uploaded attachment after enforcing workspace,
