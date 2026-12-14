@@ -139,7 +139,7 @@ func (s *Server) buildRelatedThreads(ctx context.Context, th protocol.Thread, op
 		if capTh, err := s.db.GetThread(ctx, captainID); err == nil {
 			add(capTh, "captain", relRankCaptain)
 		}
-		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: ws, CaptainID: captainID, Limit: 100})
+		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: ws, CaptainID: captainID, AllVisibility: true, Limit: 100}) // filtered by canAccessThread below
 		if err != nil {
 			return protocol.RelatedThreads{}, err
 		}
@@ -148,7 +148,7 @@ func (s *Server) buildRelatedThreads(ctx context.Context, th protocol.Thread, op
 		}
 	}
 	if th.IsCaptain {
-		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: ws, CaptainID: th.ID, Limit: 100})
+		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: ws, CaptainID: th.ID, AllVisibility: true, Limit: 100})
 		if err != nil {
 			return protocol.RelatedThreads{}, err
 		}

@@ -109,7 +109,7 @@ func (s *Server) handleGetBot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.buildCaptainCard(r.Context(), bot))
+	writeJSON(w, http.StatusOK, s.buildCaptainCard(r.Context(), bot, s.callerUserID(r)))
 }
 
 func (s *Server) handleGetBotSoul(w http.ResponseWriter, r *http.Request) {
@@ -285,7 +285,7 @@ func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) 
 		workspaceID = s.workspaceID
 	}
 	if s.coordinator != nil {
-		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: workspaceID, CaptainID: botID, Limit: 500})
+		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: workspaceID, CaptainID: botID, AllVisibility: true, Limit: 500})
 		if err == nil {
 			for _, th := range crew {
 				if s.coordinator.IsTurnActive(th.ID) {

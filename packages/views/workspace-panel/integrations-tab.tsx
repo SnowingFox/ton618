@@ -253,6 +253,7 @@ function Connection(props: ConnectionProps) {
               conversation={c}
               providerLabel={provider.label}
               botId={botId}
+              canManage={data.canManage === true}
               onNavigateThread={onNavigateThread}
             />
           ))}
@@ -428,11 +429,13 @@ function ConversationRow({
   conversation: c,
   providerLabel,
   botId,
+  canManage,
   onNavigateThread,
 }: {
   conversation: IntegrationConversation;
   providerLabel: string;
   botId: string;
+  canManage: boolean;
   onNavigateThread?: (threadId: string) => void;
 }) {
   const update = useUpdateConversation(botId);
@@ -489,7 +492,13 @@ function ConversationRow({
       ) : (
         <div className={rowClass}>{body}</div>
       )}
-      <ConversationMenu conversation={c} providerLabel={providerLabel} botId={botId} onNavigateThread={onNavigateThread} />
+      <ConversationMenu
+        conversation={c}
+        providerLabel={providerLabel}
+        botId={botId}
+        canManage={canManage}
+        onNavigateThread={onNavigateThread}
+      />
     </div>
   );
 }
@@ -498,11 +507,14 @@ function ConversationMenu({
   conversation: c,
   providerLabel,
   botId,
+  canManage,
   onNavigateThread,
 }: {
   conversation: IntegrationConversation;
   providerLabel: string;
   botId: string;
+  /** Mute and pause change what the captain does: owners/admins and the captain's owner only. */
+  canManage: boolean;
   onNavigateThread?: (threadId: string) => void;
 }) {
   const update = useUpdateConversation(botId);
@@ -533,7 +545,8 @@ function ConversationMenu({
             Earlier history
           </DropdownMenuItem>
         )}
-        <DropdownMenuSeparator />
+        {canManage && <DropdownMenuSeparator />}
+        {canManage && (
         <DropdownMenuItem
           disabled={update.isPending}
           onClick={() => update.mutate({ conversationId: c.id, patch: { muted: !c.muted } })}
@@ -545,6 +558,8 @@ function ConversationMenu({
           )}
           {c.muted ? "Unmute" : "Mute"}
         </DropdownMenuItem>
+        )}
+        {canManage && (
         <DropdownMenuItem
           disabled={update.isPending}
           onClick={() =>
@@ -568,6 +583,7 @@ function ConversationMenu({
           )}
           {c.paused ? "Resume" : "Pause"}
         </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

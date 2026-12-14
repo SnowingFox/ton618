@@ -5,6 +5,7 @@ import type {
   LarkDomain,
   UpdateConnectorInput,
 } from "@ton618/core";
+import { effectiveLarkAccess, larkAccessSummary } from "./lark-integration-model";
 
 /** Editable fields of the connector dialog (lists are newline/comma separated text). */
 export interface ConnectorDraft {
@@ -16,7 +17,6 @@ export interface ConnectorDraft {
   /** Empty while editing means "keep the stored secret". */
   larkAppSecret: string;
   larkDomain: LarkDomain;
-  larkAllowedUsers: string;
   githubRepos: string;
   githubTriggerWord: string;
   githubAllowedLogins: string;
@@ -33,7 +33,6 @@ export function emptyDraft(kind: ConnectorKind, botId = "", ghLogin = ""): Conne
     larkAppId: "",
     larkAppSecret: "",
     larkDomain: "feishu",
-    larkAllowedUsers: "",
     githubRepos: "",
     githubTriggerWord: DEFAULT_GITHUB_TRIGGER,
     githubAllowedLogins: ghLogin,
@@ -49,7 +48,6 @@ export function draftFromConnector(c: Connector): ConnectorDraft {
     larkAppId: c.lark?.appId ?? "",
     larkAppSecret: "",
     larkDomain: c.lark?.domain === "lark" ? "lark" : "feishu",
-    larkAllowedUsers: (c.lark?.allowedUsers ?? []).join("\n"),
     githubRepos: (c.github?.repos ?? []).join("\n"),
     githubTriggerWord: c.github?.triggerWord || DEFAULT_GITHUB_TRIGGER,
     githubAllowedLogins: (c.github?.allowedLogins ?? []).join("\n"),
@@ -107,7 +105,6 @@ export function draftToCreateInput(draft: ConnectorDraft): CreateConnectorInput 
         appId: draft.larkAppId.trim(),
         appSecret: draft.larkAppSecret.trim(),
         domain: draft.larkDomain,
-        allowedUsers: parseList(draft.larkAllowedUsers),
       },
     };
   }
@@ -157,9 +154,8 @@ export function connectorStatusView(c: Connector): { tone: ConnectorTone; label:
 /** One-line summary of what a connector listens to. */
 export function connectorSummary(c: Connector): string {
   if (c.kind === "lark") {
-    const users = c.lark?.allowedUsers.length ?? 0;
     const domain = c.lark?.domain === "lark" ? "Lark" : "Feishu";
-    return `${domain} app ${c.lark?.appId || "?"} · ${users === 0 ? "no allowed users" : `${users} allowed user${users === 1 ? "" : "s"}`}`;
+    return `${domain} app ${c.lark?.appId || "?"} · ${larkAccessSummary(effectiveLarkAccess(c))}`;
   }
   const repos = c.github?.repos ?? [];
   return `${repos.join(", ") || "no repos"} · trigger ${c.github?.triggerWord || DEFAULT_GITHUB_TRIGGER}`;

@@ -436,6 +436,8 @@ func TestConversationFileCaching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Files download only for messages logged in the conversation (TON-133 L8).
+	_, _ = store.AddConversationMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "in", ExternalID: "lark:om_1"})
 
 	path := "/api/connectors/conversations/" + conv.ID + "/files/file_v3_abc?messageId=om_1"
 	rec := cacheGet(t, router, path, nil)

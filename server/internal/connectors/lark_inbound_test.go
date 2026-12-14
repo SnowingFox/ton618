@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -247,13 +246,33 @@ func TestLarkLinkedMemberIsDeliveredAsThemselvesAndNonMemberIsRefused(t *testing
 	}
 }
 
-func TestLarkAllowListStillWorksWithoutLinking(t *testing.T) {
-	h, _, _, _ := bindingHarness(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s", AllowedUsers: []string{"ou_me"}})
+// TON-133 L6: the legacy "allowed without linking" list no longer lets anyone in. A sender
+// listed in a stored config but never linked gets a one-time link like everyone else, and
+// nothing reaches the captain as its owner.
+func TestLarkLegacyAllowListNoLongerBypassesLinking(t *testing.T) {
+	ids := newMemIdentities()
+	h, _ := newLarkHarnessWith(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s"}, func(d *Deps) {
+		d.Identities = ids
+		d.PublicURL = "https://ton.example/"
+	})
+	// A connector saved before TON-133 still carries the old list.
+	c := h.store.connectors["conn-lark"]
+	legacy := *c.Lark
+	legacy.AllowedUsers = []string{"ou_stranger", "stranger@example.com"}
+	c.Lark = &legacy
+	h.store.connectors["conn-lark"] = c
 	stream := h.start(t)
-	stream.push(t, larkEvent("e1", "om_1", "oc_dm", "p2p", "ou_me", "text", `{"text":"hi"}`, ""))
-	got := h.sender.wait(t)
-	if got.userID != db.DefaultUserID {
-		t.Fatalf("allow-listed sender should speak as the owner, got %q", got.userID)
+	stream.push(t, larkEvent("e1", "om_1", "oc_dm", "p2p", "ou_stranger", "text", `{"text":"hi"}`, ""))
+	reply := h.api.lastReply(t)
+	if !strings.Contains(reply.content, "/lark/bind?token=") {
+		t.Fatalf("a legacy allow-listed sender should get a link, got %q", reply.content)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if h.sender.count() != 0 {
+		t.Fatal("a legacy allow-listed, unlinked sender reached the bot")
+	}
+	if ids.tokenCount() != 1 {
+		t.Fatalf("want one held message, got %d", ids.tokenCount())
 	}
 }
 
