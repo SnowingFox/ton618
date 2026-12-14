@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type {
   ConnectorIdentity,
@@ -10,12 +10,26 @@ import type {
 import { queryKeys } from "./keys";
 
 // Feishu/Lark bot QR setup (device flow). A session is opened by `useBeginLarkRegistration`,
-// polled by `useLarkRegistration` every `interval` seconds while pending, and cancelled with
+// polled by `useLarkRegistration` every second while pending, and cancelled with
 // `useCancelLarkRegistration`. Success creates a connector, so the connectors list is refreshed.
+//
+// The session key must NOT start with "connectors": success invalidates ["connectors"], and an
+// invalidation that matches the query doing it cancels that very fetch, so the success response
+// was dropped and the dialog sat on "Waiting for you to authorize" forever (TON-72).
 
-export const larkRegistrationKeys = {
-  session: (sessionId: string) => ["connectors", "lark-register", sessionId] as const,
-};
+export const larkRegistrationKeys = queryKeys.larkRegistration;
+
+/**
+ * Poll cadence of a pending session. The server polls Feishu itself and keeps the session in
+ * memory, so reading it is cheap; a 1 s cadence shows completion within a second or two.
+ */
+export const LARK_REGISTRATION_POLL_MS = 1000;
+
+export function larkRegistrationRefetchInterval(
+  session: Pick<LarkRegistrationSession, "status"> | undefined,
+): number | false {
+  return session?.status === "pending" ? LARK_REGISTRATION_POLL_MS : false;
+}
 
 export function useBeginLarkRegistration() {
   const api = useApi();
@@ -28,13 +42,15 @@ export function useBeginLarkRegistration() {
   });
 }
 
-/** Poll a setup session while it is pending; stops on success/error. */
-export function useLarkRegistration(sessionId: string | undefined) {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useQuery({
+/** Query options of a setup session (exported for tests; use `useLarkRegistration`). */
+export function larkRegistrationQueryOptions(
+  api: Pick<ReturnType<typeof useApi>, "getLarkRegistration">,
+  queryClient: QueryClient,
+  sessionId: string | undefined,
+) {
+  return {
     queryKey: larkRegistrationKeys.session(sessionId ?? ""),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<LarkRegistrationSession> => {
       const session = await api.getLarkRegistration(sessionId ?? "", signal);
       if (session.status === "success") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
@@ -42,16 +58,22 @@ export function useLarkRegistration(sessionId: string | undefined) {
       return session;
     },
     enabled: Boolean(sessionId),
-    // The QR flow is bounded: no focus refetches or retries that would fight the cadence.
+    // The QR flow is bounded: no focus refetches or retries that would fight the cadence. The
+    // tab is often in the background while the phone scans, so keep polling there too.
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: true,
     retry: false,
     staleTime: 0,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data || data.status !== "pending") return false;
-      return Math.max(2, data.interval || 5) * 1000;
-    },
-  });
+    refetchInterval: (query: { state: { data?: LarkRegistrationSession } }) =>
+      larkRegistrationRefetchInterval(query.state.data),
+  } as const;
+}
+
+/** Poll a setup session while it is pending; stops on success/error. */
+export function useLarkRegistration(sessionId: string | undefined) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useQuery(larkRegistrationQueryOptions(api, queryClient, sessionId));
 }
 
 export function useCancelLarkRegistration() {

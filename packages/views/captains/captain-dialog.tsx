@@ -126,7 +126,7 @@ function pickOther<T>(items: readonly T[], current: (item: T) => boolean): T {
   return from[Math.floor(Math.random() * from.length)]!;
 }
 
-function AvatarEditor({
+export function AvatarEditor({
   avatar,
   name,
   onChange,

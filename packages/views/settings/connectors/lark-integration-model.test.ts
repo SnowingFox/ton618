@@ -92,3 +92,35 @@ describe("larkConnectionPhase", () => {
     expect(botLarkConnectors([mk("a", "lark", "b1"), mk("b", "github", "b1"), mk("c", "lark", "b2")], "b1").map((c) => c.id)).toEqual(["a"]);
   });
 });
+
+import { larkQrPhase, larkReachCopy } from "./lark-integration-model";
+
+describe("larkQrPhase (TON-72)", () => {
+  const pending = { status: "pending" as const, expiresAt: "2026-12-14T12:00:00Z" };
+  const now = Date.parse("2026-12-14T11:50:00Z");
+  test("idle until started, starting until the session arrives", () => {
+    expect(larkQrPhase({ started: false })).toBe("idle");
+    expect(larkQrPhase({ started: true })).toBe("starting");
+  });
+  test("pending is waiting, and flips to success on completion", () => {
+    expect(larkQrPhase({ started: true, session: pending, now })).toBe("waiting");
+    expect(larkQrPhase({ started: true, session: { ...pending, status: "success" }, now })).toBe("success");
+  });
+  test("expired, denied and other errors are distinct", () => {
+    expect(larkQrPhase({ started: true, session: { ...pending, status: "error", reason: "expired" } })).toBe("expired");
+    expect(larkQrPhase({ started: true, session: { ...pending, status: "error", reason: "access_denied" } })).toBe("denied");
+    expect(larkQrPhase({ started: true, session: { ...pending, status: "error", reason: "create_failed" } })).toBe("error");
+    expect(larkQrPhase({ started: true, session: { ...pending, status: "error", reason: "protocol_error" } })).toBe("error");
+  });
+  test("a pending session past its expiry reads as expired", () => {
+    expect(larkQrPhase({ started: true, session: pending, now: Date.parse("2026-12-14T12:00:01Z") })).toBe("expired");
+  });
+  test("begin failures and lost sessions are errors, even with stale data", () => {
+    expect(larkQrPhase({ started: true, beginError: new Error("x") })).toBe("error");
+    expect(larkQrPhase({ started: true, session: pending, lost: true })).toBe("error");
+  });
+  test("reach copy names the bot", () => {
+    expect(larkReachCopy("ton618 · TON 618")).toBe("DM ton618 · TON 618, or @ton618 · TON 618 in a group");
+    expect(larkReachCopy(undefined)).toBe("DM the bot, or @the bot in a group");
+  });
+});

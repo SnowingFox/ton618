@@ -7,50 +7,50 @@ icon: MessageCircle
 A Lark (or Feishu) bot lets people work with one of your ton618 [bots](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the ton618 bot does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one ton618 bot; connect another one for each ton618 bot you want in chat.
 
 <Callout title="Only captains can be connected to Lark">
-A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected, and their pages have no Messaging card. Messages from Lark always go to the captain's conversation; the captain may start crew to do the work, but crew never receive Lark messages directly. Crew can still answer in the chat when the captain hands them the conversation id (see [Replying from crew](#replying-from-crew)).
+A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected. Messages from Lark always go to the captain's conversation; the captain may start crew to do the work, but crew never receive Lark messages directly. Crew can still answer in the chat when the captain hands them the conversation id (see [Replying from crew](#replying-from-crew)).
 </Callout>
 
 ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
 
 ## Connect a bot
 
-Open the bot, then its **Setup** tab. The **Messaging** card lists the chat apps the bot answers in.
+Everything about a captain's Lark bot lives in one place: open the captain, click **⋯** in its header, choose **Captain settings**, then the **Lark** pane. (The **Setup** tab's Messaging row opens the same pane.)
 
 <Steps>
 <Step>
 
 ### Add Feishu / Lark
 
-In **Messaging**, click **Add** next to Feishu / Lark, then choose the cloud your team is on: **Feishu 飞书** (feishu.cn) or **Lark** (larksuite.com).
+In the **Lark** pane, choose the cloud your team is on: **Feishu 飞书** (feishu.cn) or **Lark** (larksuite.com), then click **Create bot with QR**.
 
 </Step>
 <Step>
 
 ### Scan the code
 
-Scan the QR code with the Feishu or Lark app on your phone and approve. Feishu creates a bot app that you own, with the permissions and the message event ton618 needs already filled in. Nothing to copy by hand. A code lasts a few minutes; if it runs out, scan again.
+Scan the QR code with the Feishu or Lark app on your phone and approve. Feishu creates a bot app that you own, with the permissions and the message event ton618 needs already filled in. Nothing to copy by hand. As soon as Feishu finishes, the pane switches to the connected bot (within a second or two). A code lasts up to an hour; if it runs out, or you cancel in Feishu, start again.
 
 </Step>
 <Step>
 
 ### Send the first message
 
-The card now says **Waiting for first message**. Open the chat with the new bot (**Open the chat**) and say hello. When your message reaches ton618 the card switches to **Connected**.
+The pane now shows the bot with **Waiting for first message**. Under **Message it from Feishu**, click **Open chat** (or copy the bot's name to find it) and say hello: DM it, or add it to a group and @-mention it. When your message reaches ton618 the status switches to **Connected**.
 
 </Step>
 </Steps>
 
 **Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the ton618 bot can run; check the status dot and the bot's runtime for that.
 
-Once connected, the card offers **Manage in Feishu** (or **Manage in Lark**), which opens the app in the developer console to rename it, change its avatar or adjust permissions. The **⋯** menu opens the chat, tests the connection, shows linked accounts, pauses the bot or disconnects it. Disconnecting stops new messages; past conversations stay in the bot's thread.
+Once connected, the pane offers **Manage in Feishu** (or **Manage in Lark**), which opens the app in the developer console to rename it, change its avatar or adjust permissions, plus **Test**, **Pause**, **Linked accounts** and **Disconnect**. Disconnecting stops new messages; past conversations stay in the captain's thread.
 
-You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace. Choose **Advanced: connect an existing app** there if you already have a custom app and want to paste its App ID and App Secret.
+You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace with the captain it answers as (click the captain to open its Lark pane). **Connect bot** there first asks which captain the new bot binds to (or lets you create a new captain), then shows the QR code; it never creates a bot without a captain. Choose **Advanced: connect an existing app** if you already have a custom app and want to paste its App ID and App Secret.
 
 ## Replying from crew
 
 When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `ton connectors reply <id> "…"`: the reply goes out through the captain's connector, into the captain's conversation. The captain can also wait for the crew report and reply itself.
 
-If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Setup › Messaging**.
+If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Captain settings › Lark**.
 
 ## Who can talk to the bot
 
@@ -62,7 +62,7 @@ ton618 has to know which workspace member is writing before it runs anything.
 
 Links work once and expire after 30 minutes. Sending the bot another message gets a new one (at most one every 10 minutes; a newer message replaces the one waiting).
 
-Each linked person's messages run as their own ton618 account. To see or remove links, use **⋯ → Linked accounts** on the Messaging card.
+Each linked person's messages run as their own ton618 account. To see or remove links, use **Linked accounts** in **Captain settings › Lark**.
 
 <Callout>
 Linking only confirms who is writing. It doesn't add anyone to your workspace: invite teammates first (see [Teams](/docs/account/teams)).

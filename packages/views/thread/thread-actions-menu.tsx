@@ -14,6 +14,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Settings2,
   Trash2,
 } from "lucide-react";
 import type { Project, PullRequestInfo, Thread } from "@ton618/core";
@@ -30,6 +31,7 @@ import {
   copyText,
   toast,
 } from "@ton618/ui";
+import { openCaptainSettings } from "../captains/captain-settings-store";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import {
@@ -133,6 +135,16 @@ export function ThreadTopBarActions({
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="bottom" align="end" className="w-52">
+            {thread.isCaptain && (
+              <DropdownMenuItem
+                data-slot="captain-settings-item"
+                onClick={() => openCaptainSettings(thread.id)}
+              >
+                <Settings2 className="size-3.5" />
+                <span>Captain settings</span>
+              </DropdownMenuItem>
+            )}
+
             <DropdownMenuItem onClick={onPinToggle}>
               {thread.pinned ? (
                 <>

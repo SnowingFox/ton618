@@ -239,6 +239,11 @@ export const queryKeys = {
     prs: (botId: string) => ["bots", botId, "prs"] as const,
     stack: (botId: string) => ["bots", botId, "stack"] as const,
   },
+  // Kept outside "connectors" on purpose: see larkRegistrationKeys (TON-72).
+  larkRegistration: {
+    all: ["lark-registration"] as const,
+    session: (sessionId: string) => ["lark-registration", sessionId] as const,
+  },
   connectors: {
     all: ["connectors"] as const,
     conversations: (connectorId?: string, botId?: string) =>
@@ -551,6 +556,9 @@ export function applyWorkspaceEventToQueryClient(
 
     case "connectors.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+      // The server also sends this when a QR setup session finishes: re-read open sessions so
+      // the dialog flips at once instead of on its next poll.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.larkRegistration.all });
       break;
     }
 

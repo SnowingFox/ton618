@@ -172,13 +172,25 @@ func (a *sdkLarkAPI) ResolveEmails(ctx context.Context, emails []string) (map[st
 	return out, nil
 }
 
+// newLarkEventDispatcher routes the events a QR-created app is subscribed to. Reactions arrive
+// because the app may add the "Typing" reaction (im:message.reactions:write_only); they carry
+// nothing the connector uses, so they get no-op handlers instead of the SDK logging
+// "not found handler" for every one.
+func newLarkEventDispatcher(onMessage func(context.Context, *larkim.P2MessageReceiveV1) error) *dispatcher.EventDispatcher {
+	handler := dispatcher.NewEventDispatcher("", "").
+		OnP2MessageReceiveV1(onMessage).
+		OnP2MessageReactionCreatedV1(func(context.Context, *larkim.P2MessageReactionCreatedV1) error { return nil }).
+		OnP2MessageReactionDeletedV1(func(context.Context, *larkim.P2MessageReactionDeletedV1) error { return nil })
+	handler.Config.Logger = quietLarkLogger{}
+	return handler
+}
+
 type sdkLarkStream struct {
 	client *larkws.Client
 }
 
 func newSDKLarkStream(cfg protocol.LarkConnectorConfig, onMessage func(context.Context, *larkim.P2MessageReceiveV1) error, hooks LarkStreamHooks) LarkStream {
-	handler := dispatcher.NewEventDispatcher("", "").OnP2MessageReceiveV1(onMessage)
-	handler.Config.Logger = quietLarkLogger{}
+	handler := newLarkEventDispatcher(onMessage)
 	opts := []larkws.ClientOption{
 		larkws.WithEventHandler(handler),
 		larkws.WithDomain(LarkBaseURL(cfg.Domain)),

@@ -49,7 +49,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { BotMemoryNotesList } from "../captains/bot-soul-panel";
-import { BotMessagingCard, BotMessagingCardSkeleton } from "./bot-messaging-card";
+import { BotMessagingCardSkeleton, BotMessagingSummary } from "./bot-messaging-card";
 import { larkMessagingCardState } from "../settings/connectors/lark-integration-model";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
@@ -69,6 +69,11 @@ export interface SetupTabProps {
   onDeleted?: () => void;
   onDemoted?: () => void;
   className?: string;
+  /**
+   * Render one section only (Captain settings › Environment shows "runtime"). Default: the whole
+   * Setup tab.
+   */
+  only?: "runtime";
 }
 
 const SAME_AS_BOT = "__same__";
@@ -146,7 +151,7 @@ function SetupFieldRow({
 /* Instructions & Memory Inline Tabbed Editor                                 */
 /* -------------------------------------------------------------------------- */
 
-function InstructionsMemoryCard({ botId }: { botId: string }): React.JSX.Element {
+export function InstructionsMemoryCard({ botId }: { botId: string }): React.JSX.Element {
   const [activeFile, setActiveFile] = React.useState<InstructionFile>("SOUL.md");
   const fileQuery = useBotFile(botId, activeFile);
   const memoryQuery = useBotMemory(botId, { enabled: activeFile === "MEMORY.md" });
@@ -328,6 +333,7 @@ export function SetupTab({
   onDeleted,
   onDemoted,
   className,
+  only,
 }: SetupTabProps): React.JSX.Element {
   const nav = useNavigation();
   const captainsQuery = useCaptains();
@@ -566,6 +572,7 @@ export function SetupTab({
       className={cn("flex flex-col gap-3 px-3 py-3", className)}
     >
       {/* 1. Bot Identity Header */}
+      {!only && (
       <section className="flex items-start gap-2.5 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3">
         {!bot && captainsQuery.isLoading ? (
           <div className="flex w-full items-start gap-2.5" aria-hidden="true">
@@ -602,6 +609,7 @@ export function SetupTab({
           </>
         )}
       </section>
+      )}
 
       {/* 2. Runtime & Crew Defaults */}
       <section
@@ -967,17 +975,18 @@ export function SetupTab({
         )}
       </section>
 
-      {/* 3. Messaging (Feishu / Lark): captains only */}
-      {messagingState === "show" ? (
-        <BotMessagingCard botId={botId} />
-      ) : messagingState === "loading" ? (
+      {/* 3. Messaging (Feishu / Lark): lives in Captain settings › Lark; this is a shortcut. */}
+      {!only && messagingState === "show" ? (
+        <BotMessagingSummary botId={botId} />
+      ) : !only && messagingState === "loading" ? (
         <BotMessagingCardSkeleton />
       ) : null}
 
       {/* 4. Instructions & Memory */}
-      <InstructionsMemoryCard botId={botId} />
+      {!only && <InstructionsMemoryCard botId={botId} />}
 
       {/* 5. Lifecycle Footer Card */}
+      {!only && (
       <section
         data-slot="setup-lifecycle-card"
         className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/55 p-3"
@@ -1105,6 +1114,7 @@ export function SetupTab({
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }
