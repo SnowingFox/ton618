@@ -514,6 +514,8 @@ type WorkspaceEvent struct {
 	Pairing       any    `json:"pairing,omitempty"`
 	// browser.tabs: the desktop browser host's full tab list (empty when it has none or went offline).
 	Tabs []BrowserTab `json:"tabs,omitempty"`
+	// thread.checkout: live checkout progress of ThreadID (cloning / preparing / ready / error).
+	Checkout *ThreadCheckoutStatus `json:"checkout,omitempty"`
 	// issue.created | issue.updated | issue.deleted
 	IssueID string `json:"issueId,omitempty"`
 	Issue   *Issue `json:"issue,omitempty"`
@@ -1262,9 +1264,12 @@ type Thread struct {
 	OriginThreadID string     `json:"originThreadId,omitempty"`
 	BotHome        string     `json:"botHome,omitempty"` // bot (captain) home folder on its target
 	BotConfig      *BotConfig `json:"botConfig,omitempty"`
-	LastActivityAt string     `json:"lastActivityAt"`
-	CreatedAt      string     `json:"createdAt"`
-	UpdatedAt      string     `json:"updatedAt"`
+	// CheckoutStatus: the project's repository on this thread's target is being cloned or
+	// prepared (or failed to be). Nil once nothing has needed preparing.
+	CheckoutStatus *ThreadCheckoutStatus `json:"checkoutStatus,omitempty"`
+	LastActivityAt string                `json:"lastActivityAt"`
+	CreatedAt      string                `json:"createdAt"`
+	UpdatedAt      string                `json:"updatedAt"`
 }
 
 // CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.

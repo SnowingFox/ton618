@@ -65,6 +65,7 @@ import {
   isLlmGatewayError,
 } from "./llm-error-notice";
 import { RouteErrorNotice, isRouteError } from "./route-error-notice";
+import { queuedForCheckoutHint } from "./checkout-status-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -497,6 +498,25 @@ export interface TurnViewProps {
   waitingHint?: WaitingHint | null;
   /** A later turn exists (proposed plans here were never reviewed). */
   isLatestTurn?: boolean;
+  /** The thread's repository is still being cloned / prepared ("acme/web"): the active turn
+   * waits for it, so it says so instead of "Working". */
+  waitingForRepo?: string;
+}
+
+/** A turn that never started because its repository couldn't be checked out: one quiet line
+ * (the fix lives in the checkout status line above the composer). */
+function CheckoutFailedLine({ message }: { message?: string }): React.JSX.Element {
+  return (
+    <div
+      data-slot="checkout-failed"
+      className="flex min-h-6 min-w-0 items-center gap-2 text-[13px] leading-[18px] text-muted-foreground-1"
+    >
+      <AlertCircle className="size-3.5 shrink-0 text-destructive" />
+      <span className="min-w-0 truncate" title={message}>
+        {message || "Couldn't check out the repository"}
+      </span>
+    </div>
+  );
 }
 
 export const TurnView = React.memo(function TurnView({
@@ -512,6 +532,7 @@ export const TurnView = React.memo(function TurnView({
   onOpenFile,
   waitingHint,
   isLatestTurn = true,
+  waitingForRepo,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
@@ -780,7 +801,10 @@ export const TurnView = React.memo(function TurnView({
     (isActiveTurn || turn.status === "running" || turn.status === "queued")
       ? turn.machineStatus
       : undefined;
-  const machineWaking = Boolean(machineStatus && machineStatus.stage !== "failed");
+  const repoWaiting =
+    waitingForRepo !== undefined && isActiveTurn && !machineStatus && blocks.length === 0;
+  const machineWaking =
+    Boolean(machineStatus && machineStatus.stage !== "failed") || repoWaiting;
   // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".
   const retrying =
     turn.retrying && (isActiveTurn || turn.status === "running")
@@ -1017,6 +1041,16 @@ export const TurnView = React.memo(function TurnView({
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
         {machineStatus && <MachineStatusLine status={machineStatus} />}
+        {repoWaiting && (
+          <div
+            data-slot="turn-waiting-for-repo"
+            className="glass-rise-in flex min-h-6 items-center gap-2 text-[13px] leading-[18px] text-muted-foreground-2"
+          >
+            <TextShimmer tone="tertiary" className="font-medium">
+              {queuedForCheckoutHint(waitingForRepo)}
+            </TextShimmer>
+          </div>
+        )}
         {!machineWaking && retrying && <TurnRetryLine retrying={retrying} />}
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
@@ -1264,7 +1298,9 @@ export const TurnView = React.memo(function TurnView({
 
               {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
               {seg.errorBlocks.map((block) =>
-                isBypassPermissionError(block.code, block.message) ? (
+                block.code === "checkout_failed" ? (
+                  <CheckoutFailedLine key={block.id} message={block.message} />
+                ) : isBypassPermissionError(block.code, block.message) ? (
                   <BypassPermissionNotice
                     key={block.id}
                     targetId={targetId}
@@ -1409,7 +1445,9 @@ export const TurnView = React.memo(function TurnView({
         {/* Turn-level error fallback if no error block exists */}
         {turn.status === "failed" &&
           !hasAnyErrorBlock &&
-          (isBypassPermissionError(turn.errorCode, turn.errorMessage) ? (
+          (turn.errorCode === "checkout_failed" ? (
+            <CheckoutFailedLine message={turn.errorMessage} />
+          ) : isBypassPermissionError(turn.errorCode, turn.errorMessage) ? (
             <BypassPermissionNotice
               targetId={targetId}
               cwd={cwd}
