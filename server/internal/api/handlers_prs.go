@@ -492,6 +492,18 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	// The GitHub App first (server-side, no gh, no online device); the gh CLI on the project's
+	// target stays the fallback for repositories no installation covers.
+	if slug := projectRepoSlug(proj); slug != "" {
+		if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
+			return
+		}
+	}
+	if isCloudProject(proj) {
+		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
+		return
+	}
 	prs, repo := s.fetchRepoPRs(r.Context(), proj.TargetID, proj.Cwd, refresh)
 	writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{
 		ProjectID:    proj.ID,
@@ -503,27 +515,40 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 // handleGetThreadPRs returns the PR matching a thread's active branch plus recent repo PRs.
 func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	thread, _, gt, cwd, err := s.threadGitContext(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "thread not found")
-			return
-		}
-		writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{
-			ThreadID:     id,
-			PullRequests: []protocol.PullRequestInfo{},
-		})
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		return
 	}
 	branch := strings.TrimSpace(thread.Branch)
-	if cwd != "" && branch == "" {
+	if err == nil && cwd != "" && branch == "" {
 		headCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		if head, herr := gt.GitHead(headCtx, cwd); herr == nil && head != nil && head.Branch != "" {
 			branch = head.Branch
 		}
 		cancel()
 	}
-	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	// The project's repository through the GitHub App: works while the machine sleeps and
+	// with no gh anywhere.
+	if thread.ProjectID != "" {
+		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
+			if slug := projectRepoSlug(proj); slug != "" {
+				if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+					writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: slug,
+						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
+					return
+				}
+			}
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{
+			ThreadID:     id,
+			PullRequests: []protocol.PullRequestInfo{},
+		})
+		return
+	}
 	prs, repo := s.fetchRepoPRs(r.Context(), thread.TargetID, cwd, refresh)
 	writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{
 		ThreadID:     thread.ID,
@@ -767,6 +792,31 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
+
+	// Every project repository the bot and its crew work in, through the GitHub App first.
+	appRepos := map[string]bool{}
+	addAppPRs := func(slug string) {
+		key := strings.ToLower(slug)
+		if slug == "" || appRepos[key] {
+			return
+		}
+		appRepos[key] = true
+		prs, aerr := s.appRepoPRs(ctx, wsID, slug, refresh)
+		if aerr != nil {
+			return
+		}
+		for _, pr := range prs {
+			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
+			if !seenPRs[prKey] {
+				seenPRs[prKey] = true
+				combined = append(combined, pr)
+			}
+		}
+	}
+	addAppPRs(projectRepo(bot.ProjectID))
+	for _, cb := range crewBranches {
+		addAppPRs(cb.repo)
+	}
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {

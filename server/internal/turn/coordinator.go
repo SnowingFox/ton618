@@ -1091,7 +1091,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
-			sameTarget := proj.TargetID == "" || proj.TargetID == thread.TargetID
+			// A cloud project (TON-74: no target, no device path) is always checked out on the
+			// thread's target; a project with a path and no target keeps the old "same" meaning.
+			sameTarget := projectOnTarget(proj, thread.TargetID)
 			// repoCwd is the project's main checkout on this target: its own cwd on its own
 			// target; elsewhere a clone of its repository (ProjectCheckoutPath), when it has one.
 			repoCwd := ""
@@ -2645,7 +2647,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	}
 	if effectiveCwd == "" && thread.ProjectID != "" {
 		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {
-			if proj.TargetID == "" || proj.TargetID == thread.TargetID {
+			if projectOnTarget(proj, thread.TargetID) {
 				effectiveCwd = strings.TrimSpace(proj.Cwd)
 			} else {
 				// The checkout turns run in on a foreign target (never cloned from here).

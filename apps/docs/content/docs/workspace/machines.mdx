@@ -100,7 +100,7 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 
 ### Credentials
 
-Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants).
+Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants). A [cloud project](/docs/workspace/projects#adding-a-project) is checked out on each machine under `/workspace/<name>` the first time a thread runs there; no device and no `gh` login are involved. See [GitHub](/docs/integrations/github#credentials-for-git-on-machines).
 
 ## Add an SSH devbox
 

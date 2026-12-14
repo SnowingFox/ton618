@@ -110,6 +110,11 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"GET", "/api/issues/TON-4", sc, true},
 		{"GET", "/api/projects/p1/prs", sc, true},
 		{"GET", "/api/projects/p1/github-issues", sc, true},
+		// `ton prs create|land|restack` (handler pins the request to the token's own thread).
+		{"POST", "/api/github/pulls", sc, true},
+		{"POST", "/api/github/pulls/4/merge", sc, true},
+		{"PATCH", "/api/github/pulls/4", sc, true},
+		{"DELETE", "/api/github/pulls/4", sc, false},
 		{"GET", "/api/threads/th-other/prs", sc, true},
 		{"GET", "/api/bots/b1/prs", sc, true},
 		{"GET", "/api/bots/b1/files", sc, true},

@@ -736,6 +736,21 @@ const extractPRUrlFromGhOutput = (stdout: string): string | undefined => {
 
 type LayerView = LocalLayer | (import('@ton618/core/protocol').BotStackLayer);
 
+/** owner/name of the origin remote when it is on github.com. */
+const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+  const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
+  if (res.exitCode !== 0) return undefined;
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(res.stdout.trim());
+  return m ? `${m[1]}/${m[2]}` : undefined;
+};
+
+/** origin's default branch (origin/HEAD), when known. */
+const defaultBaseOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+  const res = await runtime.runGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], runtime.cwd);
+  if (res.exitCode !== 0) return undefined;
+  return res.stdout.trim().replace(/^origin\//, '') || undefined;
+};
+
 const currentBranchOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
   const res = await runtime.runGit(['symbolic-ref', '-q', '--short', 'HEAD'], runtime.cwd);
   return res.exitCode === 0 ? res.stdout.trim() || undefined : undefined;
@@ -903,19 +918,58 @@ export const runPRsCommand = async (
       }
 
       const body = optString(options.body) ?? '';
-      const ghArgs = ['pr', 'create', '--title', title, '--body', body];
-      if (baseBranch) {
-        ghArgs.push('--base', baseBranch);
+      // Cloud-first (TON-74): the server opens the PR through the ton618 GitHub App (your own
+      // GitHub sign-in when connected, else the app installation), so no gh login is needed.
+      // A repository the app doesn't cover falls back to the local gh CLI.
+      let prUrl: string | undefined;
+      let via = 'app';
+      const head = await currentBranchOf(runtime);
+      const repoSlug = await originRepoSlug(runtime);
+      const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
+      let fallbackToGh = !head || (!repoSlug && !threadId);
+      if (!fallbackToGh) {
+        try {
+          const res = await client.createGitHubPull({
+            repo: repoSlug,
+            threadId,
+            head,
+            base: baseBranch || (await defaultBaseOf(runtime)) || 'main',
+            title,
+            body,
+            draft: options.draft === true,
+          });
+          prUrl = res.pullRequest.htmlUrl;
+          via = res.via;
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          const details = (err as { details?: { pullRequest?: { htmlUrl?: string } } }).details;
+          if (code === 'pr_exists' && details?.pullRequest?.htmlUrl) {
+            prUrl = details.pullRequest.htmlUrl;
+            via = 'existing';
+          } else if (code === 'github_app_missing' || code === 'not_found' || code === 'http_404' || code === 'validation_error') {
+            fallbackToGh = true;
+          } else {
+            throw new SilentError(`Creating the pull request failed: ${(err as Error).message}`);
+          }
+        }
       }
-      if (options.draft === true) {
-        ghArgs.push('--draft');
-      }
-
-      const ghRes = await runtime.runGh(ghArgs, runtime.cwd);
-      if (ghRes.exitCode !== 0) {
-        throw new SilentError(
-          `gh pr create failed: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}`
-        );
+      if (fallbackToGh) {
+        const ghArgs = ['pr', 'create', '--title', title, '--body', body];
+        if (baseBranch) {
+          ghArgs.push('--base', baseBranch);
+        }
+        if (options.draft === true) {
+          ghArgs.push('--draft');
+        }
+        const ghRes = await runtime.runGh(ghArgs, runtime.cwd);
+        if (ghRes.exitCode !== 0) {
+          throw new SilentError(
+            `The ton618 GitHub App doesn't cover this repository and gh pr create failed: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
+              'Add the repository to the app in Settings → Integrations → GitHub (or sign in to gh on this machine).'
+          );
+        }
+        prUrl = extractPRUrlFromGhOutput(ghRes.stdout);
+        via = 'gh';
       }
 
       // A PR opened on another branch makes this branch a layer on it (for restack/land).
@@ -926,7 +980,6 @@ export const runPRsCommand = async (
         }
       }
 
-      const prUrl = extractPRUrlFromGhOutput(ghRes.stdout);
       const issueRaw =
         optString(options.issue) || runtime.env.TON618_ISSUE_CODE?.trim();
 
@@ -953,6 +1006,7 @@ export const runPRsCommand = async (
           base: baseBranch ?? null,
           draft: options.draft === true,
           pushed: needsPush,
+          via,
           issue: linkedIssue ?? null,
         });
         return 0;

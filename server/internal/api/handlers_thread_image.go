@@ -89,7 +89,7 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
 	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "node_offline", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_offline", "Your device is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)

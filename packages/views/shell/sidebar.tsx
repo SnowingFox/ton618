@@ -1,4 +1,5 @@
 import * as React from "react";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import {
   ArrowDown,
   ArrowDownCircle,
@@ -713,7 +714,7 @@ function SidebarProjectGroupSection({
                   <span>Move down</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                {group.project && onNewWorktree && (
+                {group.project?.targetId && onNewWorktree && (
                   <>
                     <DropdownMenuItem onClick={() => onNewWorktree(group.project!)}>
                       <FolderTree className="size-3.5" />
@@ -1253,7 +1254,8 @@ export function MainSidebar({
         setSelectedBranch(null);
       } else {
         setSelectedProjectId(project.id);
-        setSelectedTargetId(project.targetId);
+        // A cloud project (no device) runs on a cloud machine.
+        setSelectedTargetId(project.targetId || CLOUD_AUTO_TARGET_ID);
         setSelectedBranch(branchOverride ?? project.defaultBranch ?? null);
         if (project.defaultHarness) {
           setHarness(project.defaultHarness);
@@ -1429,7 +1431,7 @@ export function MainSidebar({
               key={group.key}
               group={group}
               target={
-                group.project
+                group.project?.targetId
                   ? targetsById.get(group.project.targetId)
                   : undefined
               }

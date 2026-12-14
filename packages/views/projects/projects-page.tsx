@@ -107,9 +107,9 @@ function groupProjectsBySection(
 
   const byTarget = new Map<string, { label: string; projects: Project[] }>();
   for (const project of rest) {
-    const target = targetsById.get(project.targetId);
-    const key = target?.id ?? project.targetId ?? "local";
-    const label = target?.name ?? "Personal";
+    const target = project.targetId ? targetsById.get(project.targetId) : undefined;
+    const key = target?.id ?? (project.targetId || "__cloud__");
+    const label = target?.name ?? (project.targetId ? "Personal" : "Cloud");
     let bucket = byTarget.get(key);
     if (!bucket) {
       bucket = { label, projects: [] };

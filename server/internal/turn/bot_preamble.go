@@ -89,7 +89,7 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 		case s.MachineID != "":
 			// Same path ensureProjectCheckoutOnTarget clones to on a machine.
 			s.CheckoutPath = ProjectCheckoutPath(*proj, true)
-		case strings.TrimSpace(proj.TargetID) == "" || proj.TargetID == s.TargetID:
+		case projectOnTarget(*proj, s.TargetID):
 			s.CheckoutPath = strings.TrimSpace(proj.Cwd)
 		}
 	} else {

@@ -80,6 +80,7 @@ export const queryKeys = {
       ["projects", "overview", id, commitLimit, summaryOnly] as const,
     file: (id: string, filePath: string) =>
       ["projects", "file", id, filePath] as const,
+    files: (id: string, query?: string) => ["projects", "files", id, query ?? ""] as const,
     prs: (id: string) => ["projects", "prs", id] as const,
     githubIssues: (id: string, state?: string) =>
       ["projects", "githubIssues", id, state ?? ""] as const,

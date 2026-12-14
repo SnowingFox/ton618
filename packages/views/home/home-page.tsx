@@ -1,4 +1,5 @@
 import * as React from "react";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import {
   AlertTriangle,
   Check,
@@ -91,7 +92,6 @@ import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
 
-const CLOUD_AUTO_TARGET_ID = "__cloud_auto__";
 
 function TargetKindIcon({
   kind,
@@ -359,7 +359,8 @@ export function HomePage(): React.JSX.Element {
     }
     setSelectedProjectId(project.id);
     if (!selectedMachine && !isCloudAuto) {
-      setSelectedTargetId(project.targetId);
+      // A cloud project (no device) runs on a cloud machine.
+      setSelectedTargetId(project.targetId || CLOUD_AUTO_TARGET_ID);
     }
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {

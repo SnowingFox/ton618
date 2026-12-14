@@ -86,6 +86,9 @@ import type {
   EnableBypassPermissionsResult,
   ExecutionTarget,
   GitHubRepo,
+  GitHubAppPull,
+  CreateGitHubPullInput,
+  CreateGitHubPullResult,
   GitHeadInfo,
   GitHubStatus,
   GitStatusAndDiff,
@@ -1157,6 +1160,11 @@ export class Ton618ApiClient {
     return asArray<TargetFileEntry>(data);
   }
 
+  async listProjectFiles(id: string, query?: string, signal?: AbortSignal): Promise<TargetFileEntry[]> {
+    const data = await this.request<unknown>(`/api/projects/${enc(id)}/files`, { query: { q: query }, signal });
+    return asArray<TargetFileEntry>(data);
+  }
+
   getTargetFile(
     id: string,
     cwd: string,
@@ -1307,6 +1315,25 @@ export class Ton618ApiClient {
       signal,
     });
     return asArray<GitHubRepo>(data);
+  }
+
+  /** Opens a pull request server-side through the ton618 GitHub App (no gh CLI). */
+  createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult> {
+    return this.request<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
+  }
+
+  mergeGitHubPull(
+    number: number,
+    input: { repo?: string; threadId?: string; projectId?: string; method?: "squash" | "merge" | "rebase" },
+  ): Promise<{ merged: boolean; sha: string; repo: string; number: number }> {
+    return this.request(`/api/github/pulls/${number}/merge`, { method: "POST", body: input });
+  }
+
+  updateGitHubPullBase(
+    number: number,
+    input: { repo?: string; threadId?: string; projectId?: string; base: string },
+  ): Promise<{ pullRequest: GitHubAppPull; repo: string }> {
+    return this.request(`/api/github/pulls/${number}`, { method: "PATCH", body: input });
   }
 
   listGitHubBranches(
