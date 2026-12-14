@@ -861,7 +861,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Pro
 		stdout = res.Stdout
 	} else if fullRepo != "" {
 		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
-		if hostTarget, herr := s.resolveHostLocalTarget(""); herr == nil {
+		if hostTarget, herr := s.serverHostLocalTarget(); herr == nil {
 			hostArgs := append([]string{"issue", "list", "-R", fullRepo}, ghArgs[2:]...)
 			if hres, herr2 := hostTarget.ExecOnce(queryCtx, target.ExecRequest{
 				Command: "gh",

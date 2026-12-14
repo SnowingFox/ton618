@@ -120,7 +120,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var execTarget target.ExecutionTarget
 	if !cloud {
 		tgtCfg, err := s.db.GetTarget(ctx, targetID)
-		if err != nil || (targetID != db.DefaultLocalTargetID && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != wsID) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgtCfg) {
+		// TON-114: canAccessTarget keeps the Local Machine exemption in local mode only; in jwt
+		// mode it is the server host and belongs to the server's own workspace.
+		if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
 			return
 		}

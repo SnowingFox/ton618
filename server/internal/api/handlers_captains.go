@@ -386,7 +386,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
 	}
-	if !s.callerMayUseTarget(r, targetID) {
+	// TON-114: also the fallback (Local Machine) and the project's target: in jwt mode the
+	// built-in Local Machine belongs to the server's own workspace only.
+	if !s.callerMayAccessTarget(r, targetID) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}

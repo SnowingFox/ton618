@@ -16,10 +16,15 @@ import (
 // `tgt-<node id>`. A personal device belongs to the person who added it, so its target is
 // listed, used and probed only by them (admins included only when the device is shared).
 
-// targetUsableBy reports whether p may see and use tgt. Only device targets are restricted.
+// targetUsableBy reports whether p may see and use tgt: a device target only by its owner
+// (unless shared), and (TON-114) any other target only when p may use the node it runs on, so
+// a target row pointing at another tenant's node or a colleague's personal device is dead.
 func (s *Server) targetUsableBy(ctx context.Context, p auth.Principal, tgt protocol.ExecutionTarget) bool {
-	if s.db == nil || tgt.MachineID != "" || !strings.HasPrefix(tgt.ID, "tgt-") || tgt.ID != db.DeviceTargetID(tgt.NodeID) {
+	if s.db == nil || tgt.MachineID != "" {
 		return true
+	}
+	if !strings.HasPrefix(tgt.ID, "tgt-") || tgt.ID != db.DeviceTargetID(tgt.NodeID) {
+		return s.nodeUsableBy(ctx, p, tgt.NodeID)
 	}
 	n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
 	if err != nil {
@@ -36,6 +41,33 @@ func (s *Server) targetUsableBy(ctx context.Context, p auth.Principal, tgt proto
 		uid = s.userID
 	}
 	return uid != "" && uid == n.OwnerUserID
+}
+
+// nodeUsableBy reports whether p may run things on node nodeID (TON-114).
+//   - jwt mode: canAccessNode on its row (its workspace; a personal device only its owner's).
+//     An unknown node is refused: every real node is persisted when it registers.
+//   - local mode: the one human owns every workspace and the embedded node, so only someone
+//     else's personal device is refused; unknown (unpersisted) nodes pass, as before.
+func (s *Server) nodeUsableBy(ctx context.Context, p auth.Principal, nodeID string) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	if s.db == nil || nodeID == "" {
+		return true
+	}
+	n, err := s.db.GetNode(ctx, nodeID)
+	if err != nil {
+		return s.cfg.AuthMode != "jwt"
+	}
+	if s.cfg.AuthMode == "jwt" {
+		return s.canAccessNode(p, n)
+	}
+	if n.Kind == "device" && n.Access != deviceAccessShared && n.OwnerUserID != "" {
+		uid := p.UserID
+		if uid == "" {
+			uid = s.userID
+		}
+		return uid == n.OwnerUserID
+	}
+	return true
 }
 
 // callerMayUseTarget is targetUsableBy for the request's principal; unknown ids pass (the

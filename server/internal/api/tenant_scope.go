@@ -327,11 +327,12 @@ func (s *Server) canModifyProvider(p auth.Principal, cfg protocol.ProviderConfig
 // canAccessNode checks whether caller may see or execute on a node row.
 // Shared workspace nodes & machines: any workspace member. Personal devices: owner only.
 func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
-	ws := p.WorkspaceID
-	if ws == "" && s.cfg.AuthMode != "jwt" {
-		ws = s.workspaceID
-	}
-	if ws != "" && n.WorkspaceID != "" && n.WorkspaceID != ws {
+	// TON-114: in jwt mode a node with no workspace, or a caller with none, matches nothing.
+	if strings.TrimSpace(n.WorkspaceID) == "" {
+		if s.cfg.AuthMode == "jwt" {
+			return false
+		}
+	} else if !s.inCallerWorkspace(p, n.WorkspaceID) {
 		return false
 	}
 	if n.Kind == "device" && n.Access != "shared" && n.OwnerUserID != "" {

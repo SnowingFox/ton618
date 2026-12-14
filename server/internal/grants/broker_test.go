@@ -520,3 +520,88 @@ func mustExec(t *testing.T, store *db.DB, sql string, args ...any) {
 		t.Fatalf("exec %q: %v", sql, err)
 	}
 }
+
+// countingGH counts every command run on a fakeGH (auth status, api, token).
+type countingGH struct {
+	*fakeGH
+	execs atomic.Int32
+}
+
+func (c *countingGH) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	c.execs.Add(1)
+	return c.fakeGH.ExecOnce(ctx, req)
+}
+
+// fakeDaemon is a connected (non-embedded) daemon: someone's paired device.
+type fakeDaemon struct {
+	id  string
+	tgt target.ExecutionTarget
+}
+
+func (n *fakeDaemon) Info() protocol.NodeInfo {
+	return protocol.NodeInfo{ID: n.id, Status: protocol.NodeStatusOnline}
+}
+func (n *fakeDaemon) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
+	return n.tgt, nil
+}
+func (n *fakeDaemon) ReadFile(context.Context, string) ([]byte, error)          { return nil, nil }
+func (n *fakeDaemon) HTTPGetLocal(context.Context, string) ([]byte, int, error) { return nil, 0, nil }
+func (n *fakeDaemon) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
+	return nil, nil
+}
+func (n *fakeDaemon) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) { return nil, nil }
+func (n *fakeDaemon) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
+	return nil, nil
+}
+
+// TestGitHubHostSourceNeverUsesAnotherTenantsDevice is the TON-119 regression: on a
+// multi-tenant server (jwt: hub without a default node, NoHostGitHubResolver) a workspace that
+// discovers GitHub accounts or asks for a git credential never reaches the gh login of a
+// device that happens to be connected (another tenant's paired Mac): no account, no token,
+// and gh never runs there.
+func TestGitHubHostSourceNeverUsesAnotherTenantsDevice(t *testing.T) {
+	ctx := context.Background()
+	victimGH := &countingGH{fakeGH: &fakeGH{status: twoAccountStatus, tokens: map[string]string{"SnowingFox": ghToken, "acme-bot": "gho_ACMEbotToken"}}}
+	hub := node.NewNodeHub("default", nil)
+	hub.RegisterRuntime(&fakeDaemon{id: "device-victim", tgt: victimGH})
+
+	for _, tc := range []struct {
+		name    string
+		resolve grants.GitHubTargetResolver
+	}{
+		// What main.go wires in jwt mode.
+		{"jwt resolver", grants.NoHostGitHubResolver},
+		// Even the host resolver finds nothing once the hub has no default node.
+		{"host resolver on a hub without default node", func() grants.GitHubTargetResolver {
+			hub.SetNoDefaultNode(true)
+			return grants.HostNodeResolver(hub, "")
+		}()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestDB(t)
+			ws := newWorkspace(t, store)
+			gstore := grants.NewStore(store, grants.StoreOptions{})
+			broker := grants.NewBroker(gstore, grants.BrokerOptions{})
+			broker.RegisterConnector(grants.NewGitHubConnector(tc.resolve))
+
+			accts, err := gstore.Discover(ctx, ws, grants.ConnectorGitHub)
+			if err == nil {
+				for _, a := range accts {
+					if a.Source == grants.SourceGHCLI && a.Status == grants.AccountConnected {
+						t.Fatalf("discover found the victim's gh login %q", a.AccountLabel)
+					}
+				}
+			}
+			cred, err := broker.Credential(ctx, grants.Request{
+				WorkspaceID: ws, Connector: grants.ConnectorGitHub, Resource: "repo:acme/private", Action: grants.ActionRead,
+				Principals: []grants.PrincipalRef{{Type: "workspace", ID: ws}}, Purpose: "git-credential",
+			})
+			if err == nil || cred.Secret != "" {
+				t.Fatalf("credential handed out: %+v err=%v", cred, err)
+			}
+			if n := victimGH.execs.Load(); n != 0 {
+				t.Fatalf("gh ran %d times on the victim's device", n)
+			}
+		})
+	}
+}

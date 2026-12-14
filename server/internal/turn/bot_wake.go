@@ -449,8 +449,8 @@ func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread
 	if err != nil {
 		return "", 0, nil
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return "", 0, nil
 	}
 	execTarget, err := rt.Target(tgtCfg)

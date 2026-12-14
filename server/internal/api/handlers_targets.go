@@ -53,6 +53,14 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	if in.NodeID == "" {
 		in.NodeID = db.DefaultLocalNodeID
 	}
+	in.NodeID = strings.TrimSpace(in.NodeID)
+	// TON-114: a target runs everything on its node, so the node must be one the caller may use:
+	// in their workspace, and a personal device only when it is theirs. 404 either way, so node
+	// ids of other tenants cannot be probed.
+	if !s.callerMayUseNode(r, in.NodeID) {
+		writeError(w, http.StatusNotFound, "not_found", "node not found")
+		return
+	}
 
 	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
 		WorkspaceID: s.callerWorkspaceID(r),
@@ -364,8 +372,9 @@ func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol
 }
 
 func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
-	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
-	rt, ok := s.resolveNodeRuntime(nodeID)
+	// TON-114: only a node the caller may use; no ?nodeId= in jwt mode is no node (never the
+	// first connected daemon of some other tenant).
+	rt, ok := s.resolveCallerNode(r, r.URL.Query().Get("nodeId"))
 	if !ok {
 		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
 		return
@@ -379,8 +388,7 @@ func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiscoverDocker(w http.ResponseWriter, r *http.Request) {
-	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
-	rt, ok := s.resolveNodeRuntime(nodeID)
+	rt, ok := s.resolveCallerNode(r, r.URL.Query().Get("nodeId"))
 	if !ok {
 		writeJSON(w, http.StatusOK, []protocol.DockerContainerInfo{})
 		return

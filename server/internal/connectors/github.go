@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -68,6 +69,26 @@ func NormalizeGitHubRepo(raw string) (string, bool) {
 // TargetGH runs `gh` on an execution target (the server host's local target in production).
 type TargetGH struct {
 	Resolve func() (target.ExecutionTarget, error)
+}
+
+// ErrNoHostGH: a multi-tenant server has no host `gh` for GitHub bot connectors.
+var ErrNoHostGH = errors.New("gh on a device is off on a multi-user server; use the GitHub App")
+
+// HostGH is the TargetGH of the server: `gh` on the server's default node. multiTenant (jwt
+// mode) turns it off (TON-114 / TON-119): every node there is some tenant's device or the
+// operator's host, so a GitHub connector of one workspace would poll private repositories and
+// post comments as whoever's gh is logged in on that device.
+func HostGH(lookup node.NodeLookup, multiTenant bool) *TargetGH {
+	return &TargetGH{Resolve: func() (target.ExecutionTarget, error) {
+		if multiTenant {
+			return nil, ErrNoHostGH
+		}
+		rt, err := node.ResolveNode(lookup, "")
+		if err != nil {
+			return nil, err
+		}
+		return rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal})
+	}}
 }
 
 // Run executes `gh <args>` with prompts disabled and returns stdout.
