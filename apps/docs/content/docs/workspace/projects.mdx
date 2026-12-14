@@ -16,7 +16,7 @@ Projects keep the order you give them; they never reorder because a thread becam
 
 1. **Repository**: the repositories the ton618 GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
 2. **Branch** and **Name** fill themselves in from the repository.
-3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional).
+3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional), into `~/.ton618/workbench/<owner>/<repo>` (see [Where repositories are cloned](#where-repositories-are-cloned)).
 
 | State | What you see |
 | --- | --- |
@@ -37,8 +37,38 @@ A cloud project's README, commits, files, pull requests and GitHub issues come f
 ```bash
 ton projects create --repo-url https://github.com/acme/api.git            # cloud project
 ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
-ton projects create --name api --repo-url https://github.com/acme/api.git --cwd ~/code/api --target my-laptop --clone
+ton projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.ton618/workbench/acme/api
 ```
+
+## Where repositories are cloned
+
+When ton618 clones a project's repository onto one of your own devices (a paired computer, an SSH devbox, or the computer running the server), it goes under the **workbench**:
+
+```text
+~/.ton618/
+  workbench/<owner>/<repo>    # repositories ton618 cloned, e.g. ~/.ton618/workbench/acme/web
+  worktrees/...               # one worktree per thread branch (unchanged)
+```
+
+- `<owner>/<repo>` comes from the repository's remote (`github.com/acme/web` → `acme/web`). A remote without an owner uses the project name.
+- `~` means the home directory **on the device**, so on Windows (WSL) it is your Linux home.
+- A **Folder** project (a directory you picked) stays exactly where it is; ton618 never clones or moves it.
+- Cloud machines keep their checkouts in `/workspace/<name>`.
+
+**Existing checkouts are kept.** If a device already has the project's repository at its older location (`~/<name>`), ton618 keeps using it there and records the path, rather than cloning again. Nothing is moved, and your branches, stashes and uncommitted work stay as they are. Only new clones go to the workbench. To move an old checkout yourself, move the folder and then the thread worktrees with `git worktree repair`.
+
+## While a repository gets ready
+
+The first time a thread runs where the project isn't checked out yet, the thread says what it is doing in one quiet line above the composer:
+
+| Phase | What you see |
+| --- | --- |
+| Cloning | **Cloning acme/web…** with a thin progress bar (git's own percentage when it reports one) |
+| Preparing | **Preparing environment…** while it fetches, creates the thread's worktree, or (on a cloud machine) runs setup |
+| Ready | The line goes away |
+| Error | One line, such as *Couldn't clone acme/web: permission denied*, with one fix: **Retry**, **Connect GitHub**, **Add repository access** or **Use a cloud machine** |
+
+The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. Private GitHub repositories clone with the ton618 GitHub App's short-lived token for that one repository, so the device needs no git login of its own.
 
 ## Project page
 

@@ -72,15 +72,21 @@ export function basenameOf(path: string): string {
   return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
 }
 
-/** Where a GitHub repo is cloned on the chosen devbox. */
+/** ton618's own clones on a device live here (TON-77); ~ is expanded on the device. */
+export const WORKBENCH_ROOT = "~/.ton618/workbench";
+
+/**
+ * Where a GitHub repo is cloned on the chosen device: ~/.ton618/workbench/<owner>/<repo>
+ * (a docker target keeps /workspace/<repo>).
+ */
 export function defaultCloneDir(
   target: Pick<ExecutionTarget, "kind" | "defaultCwd" | "env"> | undefined,
-  repoName: string,
+  repo: string | { owner?: string; name: string },
 ): string {
-  const base =
-    (target?.defaultCwd || "").replace(/\/repo\/?$/, "").replace(/\/+$/, "") ||
-    (target?.kind === "docker" ? "/workspace" : "~/dev");
-  return `${base}/${repoName}`;
+  const name = typeof repo === "string" ? repo : repo.name;
+  const owner = typeof repo === "string" ? "" : (repo.owner ?? "");
+  if (target?.kind === "docker") return `/workspace/${name}`;
+  return owner ? `${WORKBENCH_ROOT}/${owner}/${name}` : `${WORKBENCH_ROOT}/${name}`;
 }
 
 function pickDefaultHarness(target: ExecutionTarget | undefined): HarnessId {
@@ -207,7 +213,7 @@ function AddProjectForm({
 
   const handleSelectRepo = (next: GitHubRepo) => {
     setRepo(next);
-    setCloneDir(defaultCloneDir(target, next.name));
+    setCloneDir(defaultCloneDir(target, next));
     setBranchTouched(false);
   };
 
@@ -220,7 +226,7 @@ function AddProjectForm({
   const handleGithubTargetChange = (nextId: string) => {
     setGithubTarget(nextId);
     const nextTarget = targets.find((t) => t.id === nextId);
-    if (repo) setCloneDir(defaultCloneDir(nextTarget, repo.name));
+    if (repo) setCloneDir(defaultCloneDir(nextTarget, repo));
   };
 
   const isNewBranch =

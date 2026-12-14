@@ -23,7 +23,7 @@ var checkoutRoot = MachineWorkspaceRoot
 const (
 	checkoutProbeTimeout = 8 * time.Second
 	checkoutFetchTimeout = 20 * time.Second
-	checkoutCloneTimeout = 120 * time.Second
+	checkoutCloneTimeout = 30 * time.Minute
 	// checkoutRetryAfter spaces out retries of a failing checkout so a repo that can't be cloned
 	// (no access, bad URL) doesn't cost every turn a clone attempt.
 	checkoutRetryAfter = 5 * time.Minute
@@ -95,42 +95,155 @@ func checkoutKey(targetID, epoch string, project protocol.Project) string {
 	return strings.Join([]string{targetID, epoch, project.ID, strings.TrimSpace(project.RepoURL), projectCheckoutName(project)}, "\x00")
 }
 
+// CheckoutStore is implemented by *db.DB: where a project is checked out on a foreign device
+// target (so an old-location checkout is kept and reused) and the thread's last checkout phase.
+type CheckoutStore interface {
+	GetProjectCheckoutPath(ctx context.Context, projectID, targetID string) (string, bool, error)
+	PutProjectCheckoutPath(ctx context.Context, projectID, targetID, path string, legacy bool) error
+	DeleteProjectCheckout(ctx context.Context, projectID, targetID string) error
+	SetThreadCheckoutStatus(ctx context.Context, threadID string, st *protocol.ThreadCheckoutStatus) error
+}
+
+// CloneAuth is what the GitHub App can do for one clone: a short-lived read token, or why not.
+type CloneAuth struct {
+	Token string
+	// State: "ok" (Token set), "not_connected" (no App installation for the workspace),
+	// "no_access" (installed, but this repository isn't covered), "" (not a GitHub repo / no App).
+	State string
+}
+
+// CloneTokenSource returns App credentials for cloning repoURL in workspaceID.
+type CloneTokenSource func(ctx context.Context, workspaceID, repoURL string) CloneAuth
+
+// SetCloneTokenSource wires the GitHub App token broker used for clones (private repos on a
+// device that has no git login of its own).
+func (c *Coordinator) SetCloneTokenSource(fn CloneTokenSource) {
+	c.cfgMu.Lock()
+	c.cloneTokens = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) cloneAuth(ctx context.Context, workspaceID, repoURL string) CloneAuth {
+	c.cfgMu.RLock()
+	fn := c.cloneTokens
+	c.cfgMu.RUnlock()
+	if fn == nil {
+		return CloneAuth{}
+	}
+	actx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return fn(actx, workspaceID, repoURL)
+}
+
+// checkoutProgress receives checkout steps: phase is cloning or preparing; pct is git's own
+// progress when it reports one.
+type checkoutProgress func(phase, step string, pct *int)
+
+func (p checkoutProgress) report(phase, step string, pct *int) {
+	if p != nil {
+		p(phase, step, pct)
+	}
+}
+
+// checkoutOptions carry what ensureProjectCheckout needs beyond the project.
+type checkoutOptions struct {
+	// device: a user's own device (paired desktop, SSH devbox, embedded local node). New clones
+	// go to ~/.ton618/workbench/<owner>/<repo>; otherwise (cloud machines) to <root>/<name>.
+	device bool
+	// recorded is a path recorded for this project on this target earlier ("" if none).
+	recorded string
+	token    string
+	progress checkoutProgress
+}
+
+// checkoutResult is where a checkout ended up.
+type checkoutResult struct {
+	path string
+	// legacy: an existing checkout at the pre-workbench location, kept in place.
+	legacy bool
+	cloned bool
+}
+
 // ensureProjectCheckoutOnTarget makes sure the project's repository is checked out on a target
-// other than the project's own and returns its path there: /workspace/<name> when /workspace is
-// a writable directory (always on cloud machines), else $HOME/<name>. A missing checkout is
-// cloned on the project's default branch; an existing one is verified to be a clone of RepoURL
-// and fetched (best effort). Errors leave the caller on its old cwd fallback.
+// other than the project's own and returns its path there. On a cloud machine that is
+// /workspace/<name>; on a device a recorded checkout, else ~/.ton618/workbench/<owner>/<repo>
+// (an existing clone at the old $HOME/<name> location is kept and recorded, never moved).
+// A missing checkout is cloned on the project's default branch (with git's progress); an
+// existing one is verified to be a clone of RepoURL and fetched (best effort).
 func (c *Coordinator) ensureProjectCheckoutOnTarget(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project) (string, error) {
+	return c.ensureProjectCheckoutWithProgress(ctx, execTarget, tgtCfg, project, "", nil)
+}
+
+func (c *Coordinator) ensureProjectCheckoutWithProgress(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID string, progress checkoutProgress) (string, error) {
 	repoURL := strings.TrimSpace(project.RepoURL)
 	if execTarget == nil || repoURL == "" {
 		return "", errors.New("project has no repository to check out")
 	}
 	key := checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)
-	if e, ok := c.checkouts.get(key); ok && (e.err == nil || time.Since(e.at) < checkoutRetryAfter) {
+	// A caller that shows progress (a thread's turn) shows a failure with its fix, so it retries
+	// every time (the user may have just fixed access); quiet callers back off.
+	useCached := func(e checkoutEntry) bool {
+		return e.err == nil || (progress == nil && time.Since(e.at) < checkoutRetryAfter)
+	}
+	if e, ok := c.checkouts.get(key); ok && useCached(e) {
 		return e.path, e.err
 	}
-	unlock := c.checkouts.locks.lock(tgtCfg.ID + "\x00" + projectCheckoutName(project))
+	unlock := c.checkouts.locks.lock(tgtCfg.ID + "\x00" + project.ID)
 	defer unlock()
-	if e, ok := c.checkouts.get(key); ok && (e.err == nil || time.Since(e.at) < checkoutRetryAfter) {
+	if e, ok := c.checkouts.get(key); ok && useCached(e) {
 		return e.path, e.err
 	}
 
-	path, err := ensureProjectCheckout(ctx, execTarget, project)
+	device := tgtCfg.MachineID == ""
+	store, _ := c.store.(CheckoutStore)
+	opts := checkoutOptions{device: device, progress: progress}
+	if device && store != nil {
+		if p, _, err := store.GetProjectCheckoutPath(ctx, project.ID, tgtCfg.ID); err == nil {
+			opts.recorded = p
+		}
+	}
+	if auth := c.cloneAuth(ctx, firstNonEmptyStr(workspaceID, project.WorkspaceID), repoURL); auth.Token != "" {
+		opts.token = auth.Token
+	}
+
+	res, err := ensureProjectCheckout(ctx, execTarget, project, opts)
 	if ctx.Err() == nil || err == nil { // a cancelled turn says nothing about the target
-		c.checkouts.put(key, checkoutEntry{path: path, err: err, at: time.Now()})
+		c.checkouts.put(key, checkoutEntry{path: res.path, err: err, at: time.Now()})
 	}
 	who := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID)
 	if err != nil {
 		log.Printf("target %s: project %s checkout failed: %v", who, project.Name, err)
-	} else {
-		log.Printf("target %s: project %s checked out at %s", who, project.Name, path)
+		return "", err
 	}
-	return path, err
+	if device && store != nil && (res.path != opts.recorded || res.legacy) {
+		if perr := store.PutProjectCheckoutPath(context.WithoutCancel(ctx), project.ID, tgtCfg.ID, res.path, res.legacy); perr != nil {
+			log.Printf("target %s: record checkout of %s: %v", who, project.Name, perr)
+		}
+	}
+	switch {
+	case res.legacy:
+		log.Printf("target %s: project %s uses its existing checkout at %s (kept in place)", who, project.Name, res.path)
+	case res.cloned:
+		log.Printf("target %s: project %s cloned to %s", who, project.Name, res.path)
+	default:
+		log.Printf("target %s: project %s checked out at %s", who, project.Name, res.path)
+	}
+	return res.path, nil
+}
+
+// forgetCheckoutFailure drops a cached checkout failure so the next attempt runs now (Retry).
+func (c *Coordinator) forgetCheckoutFailure(tgtCfg protocol.ExecutionTarget, project protocol.Project) {
+	key := checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)
+	c.checkouts.mu.Lock()
+	if e, ok := c.checkouts.entries[key]; ok && e.err != nil {
+		delete(c.checkouts.entries, key)
+	}
+	c.checkouts.mu.Unlock()
 }
 
 // cachedProjectCheckout is the checkout path for out-of-band requests that must not clone
-// (/btw, titles, rewind): the path a turn already ensured, else on a machine the fixed
-// /workspace/<name>; "" otherwise.
+// (/btw, titles, rewind): the path a turn already ensured, else the recorded device checkout,
+// else on a machine the fixed /workspace/<name>; "" otherwise.
 func (c *Coordinator) cachedProjectCheckout(tgtCfg protocol.ExecutionTarget, project protocol.Project) string {
 	if strings.TrimSpace(project.RepoURL) == "" {
 		return ""
@@ -141,85 +254,175 @@ func (c *Coordinator) cachedProjectCheckout(tgtCfg protocol.ExecutionTarget, pro
 	if tgtCfg.MachineID != "" {
 		return ProjectCheckoutPath(project, true)
 	}
+	if store, ok := c.store.(CheckoutStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if p, _, err := store.GetProjectCheckoutPath(ctx, project.ID, tgtCfg.ID); err == nil {
+			return p
+		}
+	}
 	return ""
 }
 
-// ensureProjectCheckout probes <root>/<name> on tgt (root = /workspace when writable, else
-// $HOME), then fetches an existing clone of project.RepoURL or clones a missing one.
-func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project) (string, error) {
-	path, err := ensureProjectCheckoutNamed(ctx, tgt, project, projectCheckoutName(project))
-	var occ *checkoutOccupiedError
-	if errors.As(err, &occ) {
-		// Another project with the same (sanitized) name owns <root>/<name> on this target:
-		// use a per-project directory instead of failing every turn of this project.
-		return ensureProjectCheckoutNamed(ctx, tgt, project, projectCheckoutAltName(project))
+// ensureProjectCheckout finds or makes the project's checkout on tgt.
+//
+// Cloud machine: <root>/<name> (root = /workspace when writable, else $HOME), or
+// <name>-<id prefix> when another repository owns <name>.
+//
+// Device: the recorded path when it still holds the repository; else
+// ~/.ton618/workbench/<owner>/<repo> when it holds it; else an existing clone at the old
+// location (<root>/<name> or its -<id> variant), kept in place; else a fresh clone into the
+// workbench (its -<id> variant when the workbench path is taken by something else).
+func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project, opts checkoutOptions) (checkoutResult, error) {
+	repoURL := strings.TrimSpace(project.RepoURL)
+	name, alt := projectCheckoutName(project), projectCheckoutAltName(project)
+	var cands []checkoutCandidate
+	if opts.device {
+		if p := strings.TrimSpace(opts.recorded); p != "" {
+			cands = append(cands, checkoutCandidate{expr: target.ShellQuote(p), kind: candRecorded})
+		}
+		wb := protocol.WorkbenchCheckoutRel(project)
+		cands = append(cands,
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb), kind: candWorkbench},
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb+"-"+checkoutIDSuffix(project)), kind: candWorkbenchAlt},
+			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(name), kind: candLegacy},
+			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(alt), kind: candLegacy},
+		)
+	} else {
+		cands = append(cands,
+			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(name), kind: candWorkbench},
+			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(alt), kind: candWorkbenchAlt},
+		)
 	}
-	return path, err
+	probes, err := probeCheckouts(ctx, tgt, cands)
+	if err != nil {
+		return checkoutResult{}, err
+	}
+	// An existing clone of this repository wins, in candidate order.
+	for _, pr := range probes {
+		if pr.state == "present" && sameRepoURL(pr.origin, repoURL) {
+			opts.progress.report(protocol.CheckoutPhasePreparing, "Fetching", nil)
+			path := firstNonEmptyStr(pr.path, pr.dest)
+			fetchCheckout(ctx, tgt, path)
+			return checkoutResult{path: path, legacy: pr.kind == candLegacy}, nil
+		}
+	}
+	// Otherwise clone into the first free new-location candidate.
+	var dest string
+	var reasons []string
+	for _, pr := range probes {
+		if pr.kind != candWorkbench && pr.kind != candWorkbenchAlt {
+			continue
+		}
+		switch pr.state {
+		case "missing":
+			dest = pr.dest
+		case "present":
+			reasons = append(reasons, fmt.Sprintf("%s is a checkout of %q, not %q", pr.dest, pr.origin, repoURL))
+		case "occupied":
+			reasons = append(reasons, fmt.Sprintf("%s exists and is not a git repository", pr.dest))
+		}
+		if dest != "" {
+			break
+		}
+	}
+	if dest == "" {
+		if len(reasons) == 0 {
+			return checkoutResult{}, errors.New("probe checkout: no destination")
+		}
+		return checkoutResult{}, &checkoutOccupiedError{strings.Join(reasons, "; ")}
+	}
+	opts.progress.report(protocol.CheckoutPhaseCloning, "", nil)
+	path, err := cloneCheckout(ctx, tgt, repoURL, dest, strings.TrimSpace(project.DefaultBranch), opts.token, opts.progress)
+	if err != nil {
+		return checkoutResult{}, err
+	}
+	return checkoutResult{path: path, cloned: true}, nil
 }
 
-// checkoutOccupiedError: <root>/<name> exists but is not a clone of the project's repo.
+type candidateKind int
+
+const (
+	candRecorded candidateKind = iota
+	candWorkbench
+	candWorkbenchAlt
+	candLegacy
+)
+
+type checkoutCandidate struct {
+	expr string // shell expression for the path ("$HOME/..." / "$root/..." / a quoted path)
+	kind candidateKind
+}
+
+type checkoutProbe struct {
+	kind                      candidateKind
+	dest, state, origin, path string
+}
+
+// probeCheckouts inspects every candidate path on tgt in one exec. $root is /workspace when
+// writable (cloud machines), else $HOME.
+func probeCheckouts(ctx context.Context, tgt target.ExecutionTarget, cands []checkoutCandidate) ([]checkoutProbe, error) {
+	pref := target.ShellQuote(checkoutRoot)
+	var b strings.Builder
+	b.WriteString(`root="$HOME"
+if [ -d ` + pref + ` ] && [ -w ` + pref + ` ]; then root=` + pref + `; fi
+probe() {
+  printf '%s.dest=%s\n' "$1" "$2"
+  if [ -e "$2/.git" ]; then
+    printf '%s.state=present\n' "$1"
+    printf '%s.origin=%s\n' "$1" "$(git -C "$2" config --get remote.origin.url 2>/dev/null)"
+    printf '%s.path=%s\n' "$1" "$(cd "$2" && pwd -P)"
+  elif [ -e "$2" ]; then
+    printf '%s.state=occupied\n' "$1"
+  else
+    printf '%s.state=missing\n' "$1"
+  fi
+}
+`)
+	for i, c := range cands {
+		fmt.Fprintf(&b, "probe %d %s\n", i, c.expr)
+	}
+	pctx, cancel := context.WithTimeout(ctx, checkoutProbeTimeout)
+	res, err := tgt.ExecOnce(pctx, target.ExecRequest{Command: b.String(), Shell: true, Timeout: checkoutProbeTimeout})
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("probe checkout: %w", err)
+	}
+	if res == nil || res.ExitCode != 0 {
+		return nil, fmt.Errorf("probe checkout: %s", execFailure(res))
+	}
+	kv := parseKeyValues(res.Stdout)
+	out := make([]checkoutProbe, 0, len(cands))
+	for i, c := range cands {
+		p := fmt.Sprintf("%d.", i)
+		pr := checkoutProbe{kind: c.kind, dest: kv[p+"dest"], state: kv[p+"state"], origin: kv[p+"origin"], path: kv[p+"path"]}
+		if pr.state == "" {
+			return nil, fmt.Errorf("probe checkout: unexpected output %q", firstLine(res.Stdout))
+		}
+		out = append(out, pr)
+	}
+	return out, nil
+}
+
+// checkoutOccupiedError: every candidate directory is taken by something else.
 type checkoutOccupiedError struct{ msg string }
 
 func (e *checkoutOccupiedError) Error() string { return e.msg }
 
-// projectCheckoutAltName is the collision-free checkout directory: <name>-<project id prefix>.
-func projectCheckoutAltName(project protocol.Project) string {
+func checkoutIDSuffix(project protocol.Project) string {
 	id := strings.ReplaceAll(strings.TrimSpace(project.ID), "-", "")
 	if len(id) > 8 {
 		id = id[:8]
 	}
 	if id == "" {
-		return projectCheckoutName(project) + "-2"
+		return "2"
 	}
-	return projectCheckoutName(project) + "-" + strings.ToLower(id)
+	return strings.ToLower(id)
 }
 
-func ensureProjectCheckoutNamed(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project, name string) (string, error) {
-	repoURL := strings.TrimSpace(project.RepoURL)
-	pref := target.ShellQuote(checkoutRoot)
-	script := `root="$HOME"
-if [ -d ` + pref + ` ] && [ -w ` + pref + ` ]; then root=` + pref + `; fi
-dest="$root/"` + target.ShellQuote(name) + `
-printf 'dest=%s\n' "$dest"
-if [ -e "$dest/.git" ]; then
-  printf 'state=present\n'
-  printf 'origin=%s\n' "$(git -C "$dest" config --get remote.origin.url 2>/dev/null)"
-  printf 'path=%s\n' "$(cd "$dest" && pwd -P)"
-elif [ -e "$dest" ]; then
-  printf 'state=occupied\n'
-else
-  printf 'state=missing\n'
-fi
-`
-	pctx, cancel := context.WithTimeout(ctx, checkoutProbeTimeout)
-	res, err := tgt.ExecOnce(pctx, target.ExecRequest{Command: script, Shell: true, Timeout: checkoutProbeTimeout})
-	cancel()
-	if err != nil {
-		return "", fmt.Errorf("probe checkout: %w", err)
-	}
-	if res == nil || res.ExitCode != 0 {
-		return "", fmt.Errorf("probe checkout: %s", execFailure(res))
-	}
-	kv := parseKeyValues(res.Stdout)
-	dest := kv["dest"]
-	switch kv["state"] {
-	case "present":
-		if !sameRepoURL(kv["origin"], repoURL) {
-			return "", &checkoutOccupiedError{fmt.Sprintf("%s is a checkout of %q, not %q", dest, kv["origin"], repoURL)}
-		}
-		path := firstNonEmptyStr(kv["path"], dest)
-		fetchCheckout(ctx, tgt, path)
-		return path, nil
-	case "missing":
-		if dest == "" {
-			return "", errors.New("probe checkout: no destination")
-		}
-		return cloneCheckout(ctx, tgt, repoURL, dest, strings.TrimSpace(project.DefaultBranch))
-	case "occupied":
-		return "", &checkoutOccupiedError{fmt.Sprintf("%s exists and is not a git repository", dest)}
-	default:
-		return "", fmt.Errorf("probe checkout: unexpected output %q", firstLine(res.Stdout))
-	}
+// projectCheckoutAltName is the collision-free checkout directory: <name>-<project id prefix>.
+func projectCheckoutAltName(project protocol.Project) string {
+	return projectCheckoutName(project) + "-" + checkoutIDSuffix(project)
 }
 
 // fetchCheckout refreshes origin's refs so new worktrees start from the remote tip. Best effort.
@@ -244,13 +447,22 @@ func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path string)
 	}
 }
 
-func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch string) (string, error) {
-	cctx, cancel := context.WithTimeout(ctx, checkoutCloneTimeout)
-	defer cancel()
-	path, err := target.CloneRepoViaExec(cctx, tgt.ExecOnce, repoURL, dest, branch)
-	if err != nil && branch != "" && cctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
+func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch, token string, progress checkoutProgress) (string, error) {
+	var last time.Time
+	onProgress := func(p target.CloneProgress) {
+		// git redraws many times a second: forward at most ~4 updates/s, always the 100%.
+		if p.Percent != nil && *p.Percent < 100 && time.Since(last) < 250*time.Millisecond {
+			return
+		}
+		last = time.Now()
+		progress.report(protocol.CheckoutPhaseCloning, p.Step, p.Percent)
+	}
+	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Token: token, Timeout: checkoutCloneTimeout}
+	path, err := target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
+	if err != nil && branch != "" && ctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
 		// The project's default branch is gone upstream: take the remote's default instead.
-		path, err = target.CloneRepoViaExec(cctx, tgt.ExecOnce, repoURL, dest, "")
+		req.Branch = ""
+		path, err = target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
 	}
 	if err != nil {
 		return "", fmt.Errorf("clone %s into %s: %w", repoURL, dest, err)

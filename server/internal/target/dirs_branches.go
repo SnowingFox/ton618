@@ -535,7 +535,7 @@ func CloneRepoViaExec(
 
 	destDir = strings.TrimSpace(destDir)
 	if destDir == "" {
-		destDir = "~/dev/" + RepoNameFromURL(repoURL)
+		destDir = protocol.WorkbenchPathForRepo(repoURL, "")
 	}
 
 	destExpr := shellExprForPath(destDir)
@@ -618,7 +618,7 @@ func cloneRepoScript(
 	}
 	destDir = strings.TrimSpace(destDir)
 	if destDir == "" {
-		destDir = "~/dev/" + RepoNameFromURL(repoURL)
+		destDir = protocol.WorkbenchPathForRepo(repoURL, "")
 	}
 	branchFlag := ""
 	if branch != "" {

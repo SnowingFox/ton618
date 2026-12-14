@@ -1621,6 +1621,14 @@ export class Ton618ApiClient {
     });
   }
 
+  /** Re-run a thread whose project checkout failed (the Retry fix action). */
+  retryCheckout(threadId: string): Promise<TurnRecord | undefined> {
+    return this.request<TurnRecord | undefined>(
+      `/api/threads/${enc(threadId)}/checkout/retry`,
+      { method: "POST" },
+    );
+  }
+
   /** Queue a steer message; resolves with a receipt (older servers return nothing). */
   steerTurn(
     threadId: string,

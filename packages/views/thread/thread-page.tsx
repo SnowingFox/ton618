@@ -128,6 +128,8 @@ import {
   computeThreadUsageTotals,
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
+import { CheckoutStatusLine } from "./checkout-status-line";
+import { isCheckoutPreparing } from "./checkout-status-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import {
   collectThreadTasks,
@@ -2408,6 +2410,11 @@ function ThreadPageContent({
                   onOpenFile={handleOpenFile}
                   onPinnedChange={setPinnedToBottom}
                   scrollToBottomRef={scrollToBottomRef}
+                  waitingForRepo={
+                    isCheckoutPreparing(thread)
+                      ? thread?.checkoutStatus?.repo || project?.name || "the repository"
+                      : undefined
+                  }
                 />
               )}
 
@@ -2637,12 +2644,25 @@ function ThreadPageContent({
                     />
                   )}
 
+                  {/* 2b. Repository not ready on the target yet: one quiet status line (TON-77) */}
+                  {thread && (
+                    <CheckoutStatusLine
+                      thread={thread}
+                      isCloud={Boolean(target?.machineId)}
+                    />
+                  )}
+
                   {/* 3. Messages sent while running (waiting for next turn boundary) */}
                   <SteerQueue
                     items={steerQueue}
                     onEdit={handleEditQueued}
                     onSendNow={handleSendNowQueued}
                     onRemove={handleRemoveQueued}
+                    waitingFor={
+                      isCheckoutPreparing(thread)
+                        ? thread?.checkoutStatus?.repo || project?.name
+                        : undefined
+                    }
                   />
 
                   {/* 4. Composer Card */}
