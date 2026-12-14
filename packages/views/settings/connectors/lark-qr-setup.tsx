@@ -1,6 +1,6 @@
 import * as React from "react";
 import { QRCode } from "react-qr-code";
-import { Check, Copy, ExternalLink, RefreshCw, Smartphone, TriangleAlert } from "lucide-react";
+import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import {
   Ton618ApiError,
   useBeginLarkRegistration,
@@ -13,6 +13,7 @@ import { Button, DotGridLoader, DurationRoll, Skeleton, TextShimmer, buttonVaria
 import {
   larkQrPhase,
   larkRegionLabel,
+  larkScanStatus,
   registrationErrorView,
   remainingMs,
   type LarkQrPhase,
@@ -92,11 +93,16 @@ export function useLarkQrSetup(): LarkQrSetup {
   return { phase, session, beginError: begin.error, lost, left: remainingMs(session?.expiresAt, now), start, stop };
 }
 
-const QR_SIZE = 184;
+/** QR code size and its white quiet zone (scanners need ~4 modules of margin). */
+const QR_SIZE = 192;
+const QR_QUIET = 14;
+const QR_FRAME = QR_SIZE + QR_QUIET * 2;
 
 /**
- * The scan view of a QR setup: the code while waiting, then the outcome (expired, cancelled in
- * Feishu, or an error, each with a way to start again). Fixed footprint in every phase.
+ * The scan step: a centered card with a large QR, one instruction line, a quiet live status
+ * ("Waiting for scan…" → "Authorizing…", time left in small text) and "Open in {cloud}". A
+ * failure (expired, cancelled in Feishu, any error) keeps the same footprint: the faded code,
+ * one line and "Try again".
  */
 export function LarkQrScan({
   region,
@@ -109,100 +115,105 @@ export function LarkQrScan({
   onRetry: () => void;
   className?: string;
 }): React.JSX.Element {
-  const cloud = larkRegionLabel(region);
   const { phase, session, beginError, lost, left } = setup;
+  const cloud = larkRegionLabel(session?.region ?? region);
   const failed = phase === "expired" || phase === "denied" || phase === "error";
   const errorView = !failed
     ? undefined
     : beginError
-      ? { title: `Could not reach ${cloud}`, detail: beginError.message, retryLabel: "Retry" }
+      ? { title: `Couldn't reach ${cloud}`, detail: beginError.message, retryLabel: "Try again" }
       : phase === "expired"
         ? registrationErrorView({ region, reason: "expired" })
         : registrationErrorView(session, lost);
-  const showQr = Boolean(session?.qrUrl) && phase === "waiting";
+  const qrUrl = session?.qrUrl;
+  const waiting = phase === "waiting" && Boolean(qrUrl);
+  const status = larkScanStatus(session);
 
   return (
-    <div data-slot="lark-qr-scan" data-phase={phase} className={cn("flex flex-col items-center gap-3", className)}>
+    <div data-slot="lark-qr-scan" data-phase={phase} className={cn("flex flex-col items-center gap-4", className)}>
       <div
-        className="relative grid place-items-center rounded-xl border-[0.5px] border-card-hairline bg-white p-3 shadow-card"
-        style={{ width: QR_SIZE + 24, height: QR_SIZE + 24 }}
+        className="relative grid shrink-0 place-items-center overflow-hidden rounded-[var(--radius-card)] bg-white shadow-card ring-[0.5px] ring-black/10"
+        style={{ width: QR_FRAME, height: QR_FRAME }}
       >
-        {showQr && session ? (
-          <QRCode value={session.qrUrl} size={QR_SIZE} level="M" bgColor="#ffffff" fgColor="#0a0a0a" title={`Scan with ${cloud}`} />
-        ) : failed ? (
-          <div className="flex flex-col items-center gap-2 px-4 text-center text-neutral-700">
-            <TriangleAlert className="size-5" />
-            <span className="text-caption font-medium">{errorView?.title}</span>
-          </div>
-        ) : phase === "success" ? (
-          <div className="flex flex-col items-center gap-2 px-4 text-center text-neutral-800">
-            <span className="grid size-9 place-items-center rounded-full bg-neutral-900 text-white">
-              <Check className="size-4" />
-            </span>
-            <span className="text-caption font-medium">Connected</span>
-          </div>
-        ) : (
-          <Skeleton className="size-full rounded-md" />
+        {qrUrl && (waiting || failed) ? (
+          <QRCode
+            value={qrUrl}
+            size={QR_SIZE}
+            level="M"
+            bgColor="#ffffff"
+            fgColor="#0a0a0a"
+            title={waiting ? `QR code: scan with ${cloud}` : undefined}
+            aria-hidden={waiting ? undefined : true}
+            className={cn("transition-[opacity,filter] duration-200", failed && "opacity-[0.12] blur-[1.5px]")}
+          />
+        ) : failed ? null : (
+          <Skeleton className="rounded-md bg-neutral-200/70" style={{ width: QR_SIZE, height: QR_SIZE }} />
+        )}
+        {failed && (
+          <span aria-hidden="true" className="absolute grid size-10 place-items-center rounded-full bg-neutral-900 text-white">
+            <RefreshCw className="size-4" />
+          </span>
         )}
       </div>
 
-      {failed && errorView ? (
-        <div className="flex min-h-[52px] w-full flex-col items-center gap-2 text-center">
-          {errorView.detail && (
-            <p className="line-clamp-2 max-w-[360px] break-words text-caption text-muted-foreground-2">{errorView.detail}</p>
+      {/* Two fixed-height lines: instruction (or the failure) and the live status. */}
+      <div className="flex w-full flex-col items-center gap-1 text-center">
+        <p className={cn("h-5 truncate text-label", failed ? "font-medium text-foreground" : "text-foreground")}>
+          {failed ? errorView?.title : `Open ${cloud} on your phone and scan`}
+        </p>
+        <div className="flex h-4 items-center justify-center gap-1.5 text-caption text-muted-foreground-2">
+          {failed ? (
+            errorView?.detail ? <span className="max-w-[340px] truncate">{errorView.detail}</span> : null
+          ) : waiting && session ? (
+            <>
+              <span role="status" aria-live="polite" className="flex items-center gap-1.5">
+                <DotGridLoader size={10} className="text-muted-foreground-2" />
+                <TextShimmer tone="tertiary">{status === "authorizing" ? "Authorizing…" : "Waiting for scan…"}</TextShimmer>
+              </span>
+              <span aria-hidden="true" className="text-muted-foreground-3">·</span>
+              <span className="text-micro text-muted-foreground-3 tabular-nums">
+                <DurationRoll ms={Math.max(left, 1000)} align="end" /> left
+              </span>
+            </>
+          ) : (
+            <Skeleton className="h-3 w-40 rounded-[3px]" />
           )}
-          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
-            <RefreshCw className="size-3.5" />
-            {errorView.retryLabel}
-          </Button>
         </div>
-      ) : phase === "success" ? (
-        <div className="flex min-h-[52px] w-full flex-col items-center justify-center gap-1 text-center">
-          <p className="text-caption font-medium text-foreground">Connected: {session?.botName || "your bot"}</p>
-          <p className="text-micro text-muted-foreground-2">Messages to this bot now reach your captain.</p>
-        </div>
-      ) : (
-        <div className="flex min-h-[52px] w-full flex-col items-center gap-1.5 text-center">
-          <p className="flex items-center gap-1.5 text-caption text-muted-foreground-1">
-            <Smartphone className="size-3.5 shrink-0" />
-            Open {cloud} on your phone and scan to create your bot.
-          </p>
-          <div className="flex items-center gap-2 text-caption">
-            <DotGridLoader size={11} label="Waiting for authorization" className="text-muted-foreground-2" />
-            <TextShimmer tone="tertiary">Waiting for you to authorize in {cloud}…</TextShimmer>
-            <span className="text-muted-foreground-3">·</span>
-            <span className="text-muted-foreground-2">
-              {session ? (
-                <>
-                  <DurationRoll ms={Math.max(left, 1000)} align="end" /> left
-                </>
-              ) : (
-                <Skeleton className="inline-block h-3 w-14 align-middle" />
-              )}
-            </span>
-          </div>
-        </div>
-      )}
+      </div>
 
-      <div className="flex w-full items-center justify-center gap-2 border-t-[0.5px] border-border-1 pt-3">
-        {showQr && session ? (
-          <>
-            <a href={session.qrUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "xs" })}>
-              <ExternalLink className="size-3" />
-              Open in {cloud}
-            </a>
-            <CopyButton text={session.qrUrl} label="Copy link" />
-          </>
-        ) : phase === "starting" ? (
-          <>
-            <Skeleton className="h-[var(--button-height-xs)] w-28" />
-            <Skeleton className="h-[var(--button-height-xs)] w-20" />
-          </>
+      <div className="flex h-[var(--button-height-sm)] items-center justify-center">
+        {failed ? (
+          <Button type="button" size="sm" onClick={onRetry} autoFocus>
+            {errorView?.retryLabel ?? "Try again"}
+          </Button>
+        ) : waiting && qrUrl ? (
+          <a href={qrUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <ExternalLink className="size-3.5" />
+            Open in {cloud}
+          </a>
         ) : (
-          <span className="h-[var(--button-height-xs)]" />
+          <Skeleton className="h-[var(--button-height-sm)] w-32" />
         )}
       </div>
     </div>
+  );
+}
+
+/** A brief "done" moment: the disc pops in and the tick draws itself (static under reduced motion). */
+export function SuccessCheck({ size = 48, className }: { size?: number; className?: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "ton-check-pop grid shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 ring-[0.5px] ring-emerald-500/25 dark:text-emerald-400",
+        className,
+      )}
+      style={{ width: size, height: size }}
+    >
+      <svg viewBox="0 0 24 24" width={size * 0.46} height={size * 0.46} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+        <path className="ton-check-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+    </span>
   );
 }
 
@@ -211,11 +222,13 @@ export function CopyButton({
   label,
   copiedLabel = "Copied",
   variant = "ghost",
+  className,
 }: {
   text: string;
   label: string;
   copiedLabel?: string;
   variant?: "ghost" | "outline";
+  className?: string;
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
   React.useEffect(() => {
@@ -228,12 +241,15 @@ export function CopyButton({
       type="button"
       size="xs"
       variant={variant}
+      className={className}
       onClick={() => {
         void copyText(text).then((ok) => ok && setCopied(true));
       }}
     >
-      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-      <span className="inline-block min-w-[7ch] text-left">{copied ? copiedLabel : label}</span>
+      {copied ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="size-3" />}
+      <span className="inline-block min-w-[6ch] text-left" aria-live="polite">
+        {copied ? copiedLabel : label}
+      </span>
     </Button>
   );
 }

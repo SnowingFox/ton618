@@ -75,37 +75,46 @@ export interface RegistrationErrorView {
   retryLabel: string;
 }
 
-/** Copy for a failed QR setup session (or a lost one: `reason` "session_lost"). */
+/** One-line copy for a failed QR setup session (or a lost one: the server no longer knows it). */
 export function registrationErrorView(
   session: Pick<LarkRegistrationSession, "reason" | "message" | "region"> | undefined,
   lost = false,
 ): RegistrationErrorView {
   const cloud = larkRegionLabel(session?.region);
-  if (lost) {
-    return {
-      title: "This setup session is gone",
-      detail: "The server restarted or the session was closed. Start again with a fresh code.",
-      retryLabel: "Scan again",
-    };
-  }
+  const retryLabel = "Try again";
+  if (lost) return { title: "This code is no longer valid", retryLabel };
   switch (session?.reason) {
     case "expired":
-      return { title: "QR code expired", detail: "Codes last an hour. Generate a new one and scan it.", retryLabel: "Scan again" };
+      return { title: "The code expired", retryLabel };
     case "access_denied":
-      return { title: `Cancelled in ${cloud}`, detail: "Nothing was created. Try again when you're ready.", retryLabel: "Try again" };
+      return { title: `Cancelled in ${cloud}`, retryLabel };
     case "bot_info_failed":
-      return {
-        title: "Bot created, but it is not answering yet",
-        detail: session.message,
-        retryLabel: "Retry",
-      };
+      return { title: "Bot created, but not answering yet", detail: session.message, retryLabel };
     case "create_failed":
-      return { title: "Bot created, but the connector could not be saved", detail: session.message, retryLabel: "Retry" };
+      return { title: "Bot created, but not saved", detail: session.message, retryLabel };
     case "cancelled":
-      return { title: "Setup cancelled", retryLabel: "Start again" };
+      return { title: "Setup cancelled", retryLabel };
     default:
-      return { title: `${cloud} returned an error`, detail: session?.message, retryLabel: "Retry" };
+      return { title: `${cloud} returned an error`, detail: session?.message, retryLabel };
   }
+}
+
+/**
+ * Live status of a pending QR session: `waiting` until Feishu hands over the new app, then
+ * `authorizing` while the server checks the bot and saves the connector (the session carries
+ * the app id from that point, still pending).
+ */
+export function larkScanStatus(session: Pick<LarkRegistrationSession, "status" | "appId"> | undefined): "waiting" | "authorizing" {
+  return session?.status === "pending" && session.appId ? "authorizing" : "waiting";
+}
+
+/** What the captain picker says about a captain's Lark state. */
+export function captainLarkSummary(connectors: readonly Connector[], botId: string): string {
+  const mine = botLarkConnectors(connectors, botId);
+  if (mine.length === 0) return "Not connected";
+  if (mine.length > 1) return `${mine.length} bots connected`;
+  const c = mine[0]!;
+  return `${larkConnectionView(larkConnectionPhase(c)).label} · ${c.lark?.botName || c.name}`;
 }
 
 export type IntegrationTone = "ok" | "off" | "error" | "busy";
