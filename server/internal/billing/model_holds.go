@@ -69,7 +69,7 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 			return err
 		}
 		avail := spendableMicros(*a, *p) - held
-		if a.OutOfCreditsPolicy == PolicyAllowOverdraft {
+		if l.mayOverdraw(*a) {
 			avail = wantMicros
 		}
 		if avail <= 0 {
@@ -117,7 +117,7 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 		}
 		avail := spendableMicros(*a, *p) - held // what is left beyond every open hold
 		grow := totalMicros - h.Micros
-		if a.OutOfCreditsPolicy != PolicyAllowOverdraft {
+		if !l.mayOverdraw(*a) {
 			grow = min(grow, max(0, avail))
 		}
 		out = h.Micros + grow

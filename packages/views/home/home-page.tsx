@@ -1,7 +1,6 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import {
-  AlertTriangle,
   Check,
   ChevronDown,
   Cloud,
@@ -61,6 +60,8 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { isOfficialSelection } from "../billing/credits-model";
+import { ComposerCreditsNotice } from "../billing/credits-notice";
 import {
   FundingSheet,
   useFundingGate,
@@ -345,13 +346,11 @@ export function HomePage(): React.JSX.Element {
       "main";
 
   const runsOnCloudSelected = isCloudAuto || Boolean(selectedMachine);
-  const billingAccount = fundingGate.account;
-  const showCloudCreditsHint = Boolean(
-    runsOnCloudSelected &&
-      billingAccount &&
-      billingAccount.outOfCreditsPolicy !== "allow_overdraft" &&
-      (billingAccount.outOfCredits ||
-        (billingAccount.planId === "free" && billingAccount.balanceMicros <= 0)),
+  const selectedModelEntry = findModelEntry(models, modelKey, routeId);
+  const usesOfficialSelected = isOfficialSelection(
+    routeId,
+    modelKey,
+    selectedModelEntry?.routeKind,
   );
 
   const handleSelectProject = (project: Project | null) => {
@@ -425,8 +424,11 @@ export function HomePage(): React.JSX.Element {
       }
 
       const runsOnCloud = isCloudAuto || Boolean(selectedMachine);
-      const usesOfficialModel =
-        resolvedModel?.routeKind === "official" || routeId === "official";
+      const usesOfficialModel = isOfficialSelection(
+        resolvedModel?.routeId ?? routeId,
+        resolvedModel?.key ?? modelKey,
+        resolvedModel?.routeKind,
+      );
 
       if (!opts?.skipFundingCheck) {
         const needs = fundingGate.checkFunding({
@@ -1007,26 +1009,16 @@ export function HomePage(): React.JSX.Element {
             </div>
           </div>
 
-          {showCloudCreditsHint && (
-            <div className="flex items-center px-0.5 pb-2 sm:px-1">
-              <button
-                type="button"
-                data-slot="cloud-credits-pill"
-                onClick={() => {
-                  setFundingNeeds(["machine"]);
-                  setFundingOpen(true);
-                }}
-                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-secondary/75 px-2.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                <AlertTriangle className="size-3 shrink-0" />
-                <span>
-                  {billingAccount?.planId === "free"
-                    ? "Free plan · Add credits to start cloud machines"
-                    : "Out of credits · Add credits to start cloud machines"}
-                </span>
-              </button>
-            </div>
-          )}
+          {/* Credits only where they matter: an Official model or a cloud machine on a server
+              that bills them, and the workspace can't pay (TON-92). */}
+          <ComposerCreditsNotice
+            className="mb-2"
+            usesOfficialModel={usesOfficialSelected}
+            runsOnCloud={runsOnCloudSelected}
+            onUseLocal={
+              defaultLocalTarget ? () => selectTarget(defaultLocalTarget) : undefined
+            }
+          />
 
           {/* Shared Composer Card */}
           <ComposerCard

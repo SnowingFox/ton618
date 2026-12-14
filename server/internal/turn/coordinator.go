@@ -164,6 +164,14 @@ type managedTurn struct {
 	// shutdown is set when the server (not the user) is ending the turn, so still-running
 	// subagents are recorded as interrupted/resumable instead of stopped.
 	shutdown atomic.Bool
+	// planDecided is set when the user decided this turn's plan while the turn was still live
+	// (parked on background subagents, a pending steer or the idle grace). DecidePlan stops the
+	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
+	// cancelled: the plan was its result and the next turn takes over.
+	planDecided atomic.Bool
+	// planMode: the turn runs in plan mode (read-only). Only such a turn is ended early when its
+	// plan is decided; a normal-mode turn that proposed a plan is still doing work.
+	planMode bool
 	// launched is closed once the async launch has either started the harness (active set)
 	// or given up; steers that arrive during launch wait on it.
 	launched     chan struct{}
@@ -286,6 +294,10 @@ type Coordinator struct {
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
+
+	// planDecideLocks serializes plan decisions per thread (threadID -> *sync.Mutex), so a
+	// double click on Build sees the first decision instead of racing it.
+	planDecideLocks sync.Map
 }
 
 // SetUserRouteResolver wires a user-aware model route resolver (personal BYOK / Magpie).
@@ -873,6 +885,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, string(thread.Harness))
 	c.mu.Lock()
 	placeholder.turnID = turnRecord.ID
+	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	c.mu.Unlock()
 	c.cfgMu.RLock()
@@ -1793,7 +1806,7 @@ func (c *Coordinator) finishTurn(
 	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
 	// retry once in a fresh session with a concise prior-conversation summary.
 	if strings.TrimSpace(turnReq.ProviderSessionID) != "" &&
-		!outcome.Cancelled &&
+		!outcome.Cancelled && !m.planDecided.Load() &&
 		isMissingProviderSessionError(outcome.ErrorMessage) {
 		log.Printf("turn %s (thread %s): provider session %q not found on runtime; clearing stale session ID",
 			turnRecord.ID, thread.ID, turnReq.ProviderSessionID)
@@ -1865,6 +1878,26 @@ func (c *Coordinator) finishTurn(
 	}
 
 	switch {
+	case m.planDecided.Load():
+		// The user approved or revised this turn's plan while it was still live; DecidePlan
+		// stopped the harness to hand the thread to the next turn. The plan was the turn's
+		// result, so it ends as completed. Background work it was still waiting on is moot.
+		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		finalUsage := outcome.Usage
+		if finalUsage == nil {
+			finalUsage = m.normalizer.LastUsage()
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCompleted, "", "", &durMS)
+		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_completed",
+			TurnID:      turnRecord.ID,
+			CompletedAt: completedAt,
+			DurationMS:  &durMS,
+			Usage:       finalUsage,
+			StopReason:  planDecidedStopReason,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
+
 	case outcome.Cancelled:
 		finalStatus = "cancelled"
 		if m.shutdown.Load() {

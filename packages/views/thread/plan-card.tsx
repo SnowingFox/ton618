@@ -14,6 +14,7 @@ import {
   type PlanStatus,
 } from "@ton618/core";
 import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
+import { showPlanDecisionError } from "./plan-decision";
 import {
   hasLeadingPlanToken,
   stripLeadingPlanToken,
@@ -117,7 +118,7 @@ export function PlanCard({
             wasEdited ? "Plan updated & approved" : "Plan approved — implementing",
           );
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };
@@ -143,7 +144,7 @@ export function PlanCard({
           setFeedback("");
           toast.success("Requested changes to plan");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };

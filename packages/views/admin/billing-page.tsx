@@ -61,6 +61,7 @@ import {
   type AdminColumn,
 } from "./admin-shared";
 import { ChartLegend, SERIES_COLOR, StackedColumns, type ChartSeries, type ColumnBucket } from "./charts";
+import { billingEnforced, creditsExhausted } from "../billing/credits-model";
 
 // ---------------------------------------------------------------------------
 // Plan
@@ -260,11 +261,15 @@ function CreditSourcesCard({
     <AdminCard
       title="Credit sources"
       aside={
-        account?.outOfCredits ? (
-          <span className="text-destructive">Out of credits</span>
-        ) : account ? (
-          account.outOfCreditsPolicy === "allow_overdraft" ? "Overdraft allowed" : "Stops when credits run out"
-        ) : undefined
+        !account ? undefined : !billingEnforced(account) ? (
+          "Not billed on this server"
+        ) : creditsExhausted(account) ? (
+          <span className="text-foreground">Credits used up</span>
+        ) : account.outOfCreditsPolicy === "allow_overdraft" ? (
+          "Overdraft allowed"
+        ) : (
+          "Official models and cloud machines pause when credits run out"
+        )
       }
     >
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">

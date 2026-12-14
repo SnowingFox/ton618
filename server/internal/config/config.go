@@ -49,6 +49,12 @@ type Config struct {
 	// and plans without Stripe, for local development. Ignored unless BillingInstantTopUpError
 	// is nil (a loopback, non-production server); without Stripe or this flag, checkout is 503.
 	BillingInstantTopUp bool
+	// BillingEnforced (TON618_BILLING) says whether this server charges credits: "on" (hosted
+	// ton618: credits gate Official models and cloud machines) or "off" (self-hosted: metering
+	// is still recorded, but nothing is ever gated and no workspace is "out of credits").
+	// Default: on only for a hosted server (jwt auth with Stripe or ton618's own Official
+	// gateway); off in local mode and on other self-hosted servers (TON-92).
+	BillingEnforced bool
 	// AuthTrustedNetworks (TON618_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
 	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
 	// bridge network the host's browser arrives from). Empty = loopback only.
@@ -458,6 +464,8 @@ func Load() Config {
 		PriceMaxMonthly:  firstEnv("TON618_STRIPE_PRICE_MAX_MONTHLY", "STRIPE_PRICE_MAX_MONTHLY"),
 		PriceMaxAnnual:   firstEnv("TON618_STRIPE_PRICE_MAX_ANNUAL", "STRIPE_PRICE_MAX_ANNUAL"),
 	}
+	cfg.BillingEnforced = ResolveBillingEnforced(os.Getenv("TON618_BILLING"), cfg.AuthMode,
+		cfg.Stripe.Enabled() || cfg.OfficialGateway.GatewayURL != "")
 	return cfg
 }
 
@@ -567,6 +575,21 @@ func (c Config) MachineWSURL() string {
 		base = "ws://" + strings.TrimPrefix(base, "http://")
 	}
 	return base + "/ws/nodes"
+}
+
+// ResolveBillingEnforced reads TON618_BILLING ("on"/"off", also true/false/1/0). Unset or
+// unrecognized: credits are enforced only on a hosted ton618, a jwt server that takes payments
+// (Stripe) or sells Official models through ton618's own gateway . A local-mode
+// server or a friend's self-hosted one is someone's own install: its users run their own
+// subscriptions and machines, so ton618 never gates or warns about credits there.
+func ResolveBillingEnforced(raw, authMode string, hostedBilling bool) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "on", "true", "1", "yes", "enforce", "enforced", "hosted":
+		return true
+	case "off", "false", "0", "no", "disabled", "self-hosted":
+		return false
+	}
+	return authMode == "jwt" && hostedBilling
 }
 
 // DefaultOfficialUpstreamURL is the official gateway upstream when neither

@@ -1,0 +1,113 @@
+import { describe, expect, test } from "bun:test";
+import type { BillingAccount, BillingPlan } from "@ton618/core";
+import {
+  billingEnforced,
+  cloudNeedsFunding,
+  creditsExhausted,
+  creditsNeeds,
+  creditsNoticeCopy,
+  usageCreditsNotice,
+} from "./credits-model";
+
+const freePlan: BillingPlan = {
+  id: "free",
+  name: "Free",
+  monthlyPriceMicros: 0,
+  includedMachineMinutes: 0,
+  includedModelMicros: 0,
+  memoryCapGb: 0,
+  maxSize: "",
+  apiRpm: 30,
+  sortOrder: 0,
+};
+
+/** A free workspace with zero credits: what the owner's friend had (TON-92). */
+function zeroCredits(over: Partial<BillingAccount> = {}): BillingAccount {
+  return {
+    workspaceId: "ws",
+    planId: "free",
+    plan: freePlan,
+    periodStart: "2026-12-01T00:00:00Z",
+    periodEnd: "2027-01-01T00:00:00Z",
+    machineMinutesUsed: 0,
+    machineMinutesIncluded: 0,
+    modelMicrosUsed: 0,
+    modelMicrosIncluded: 0,
+    balanceMicros: 0,
+    outOfCreditsPolicy: "block",
+    awakeMemoryGb: 0,
+    outOfCredits: true,
+    updatedAt: "2026-12-14T00:00:00Z",
+    ...over,
+  };
+}
+
+const subscription = { usesOfficialModel: false, runsOnCloud: false };
+const official = { usesOfficialModel: true, runsOnCloud: false };
+const cloud = { usesOfficialModel: false, runsOnCloud: true };
+
+describe("credits on a local / self-hosted server", () => {
+  // The server reports billingEnforced=false and outOfCredits=false there; even an old server
+  // that still says outOfCredits=true without Stripe must stay quiet.
+  for (const account of [
+    zeroCredits({ billingEnforced: false, outOfCredits: false }),
+    zeroCredits({ billingEnforced: undefined, outOfCredits: true, stripeConfigured: false }),
+  ]) {
+    test(`never warns (billingEnforced=${String(account.billingEnforced)})`, () => {
+      expect(billingEnforced(account)).toBe(false);
+      expect(creditsExhausted(account)).toBe(false);
+      expect(cloudNeedsFunding(account)).toBe(false);
+      for (const ctx of [subscription, official, cloud]) {
+        expect(creditsNeeds(account, ctx)).toEqual([]);
+      }
+      expect(usageCreditsNotice(account)).toBeUndefined();
+    });
+  }
+});
+
+describe("credits on hosted ton618 with zero credits", () => {
+  const hosted = zeroCredits({ billingEnforced: true });
+
+  test("a subscription or own-key turn is never gated or warned about", () => {
+    expect(creditsNeeds(hosted, subscription)).toEqual([]);
+    expect(creditsNoticeCopy(hosted, creditsNeeds(hosted, subscription))).toBeUndefined();
+  });
+
+  test("an Official model turn gets one calm message with one action", () => {
+    const needs = creditsNeeds(hosted, official);
+    expect(needs).toEqual(["official"]);
+    const copy = creditsNoticeCopy(hosted, needs)!;
+    expect(copy.title).toBe("Official models need credits");
+    expect(copy.body).toContain("own subscriptions");
+    expect(copy.actionLabel).toBe("Add credits");
+    expect(copy.alternative?.kind).toBe("own-model");
+    expect(`${copy.title} ${copy.body}`).not.toMatch(/out of credits/i);
+  });
+
+  test("a cloud machine on the free plan asks for a plan", () => {
+    const needs = creditsNeeds(hosted, cloud);
+    expect(needs).toEqual(["cloud"]);
+    const copy = creditsNoticeCopy(hosted, needs)!;
+    expect(copy.actionLabel).toBe("Choose a plan");
+    expect(copy.alternative?.kind).toBe("local");
+  });
+
+  test("Usage explains what is paused and what isn't", () => {
+    const n = usageCreditsNotice(hosted)!;
+    expect(n.body).toContain("Official models and cloud machines");
+    expect(n.body).toContain("aren't affected");
+  });
+
+  test("overdraft workspaces are never out of credits", () => {
+    const overdraft = zeroCredits({ billingEnforced: true, outOfCreditsPolicy: "allow_overdraft" });
+    expect(creditsNeeds(overdraft, official)).toEqual([]);
+    expect(creditsNeeds(overdraft, cloud)).toEqual([]);
+    expect(usageCreditsNotice(overdraft)).toBeUndefined();
+  });
+
+  test("a paid workspace with credits left says nothing", () => {
+    const paid = zeroCredits({ billingEnforced: true, planId: "lite", outOfCredits: false, balanceMicros: 5_000_000 });
+    expect(creditsNeeds(paid, official)).toEqual([]);
+    expect(creditsNeeds(paid, cloud)).toEqual([]);
+  });
+});
