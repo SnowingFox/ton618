@@ -1,3 +1,4 @@
+import type { RelatedThreads } from '@ton618/core/protocol';
 import type { CAC, Command } from 'cac';
 import { findHelpGroup } from './help';
 import { getCliVersion } from './help-data/root';
@@ -48,10 +49,45 @@ export type AgentContextSchema = {
   usage: string;
   /** One-line "Your setup" summary, present when run inside a bot ($TON618_BOT_ID). */
   setup?: string;
+  /**
+   * Inside a thread ($TON618_THREAD_ID): the threads that matter to it (captain, fellow crew,
+   * same/parent/child issues, same branch), running first. Best effort; absent on error.
+   */
+  related?: AgentContextRelated;
   globalFlags: AgentContextFlag[];
   commandCount: number;
   commands: AgentContextCommand[];
 };
+
+export type AgentContextRelated = {
+  hint: string;
+  thread: string;
+  threads: Array<{
+    code: string;
+    title: string;
+    status: string;
+    relations: string[];
+    nowDoing?: string;
+  }>;
+  truncated?: boolean;
+};
+
+export const RELATED_HINT =
+  'Before duplicating work or touching the same files, check peers: `ton threads related`, then `ton threads peek <code>`; message one with `ton threads tell <code> "..."`.';
+
+/** The compact `related` section of `ton agent-context` built from the related-threads API. */
+export const toAgentContextRelated = (related: RelatedThreads): AgentContextRelated => ({
+  hint: RELATED_HINT,
+  thread: related.code || related.threadId,
+  threads: related.items.map((t) => ({
+    code: t.code || t.threadId,
+    title: t.title,
+    status: t.needsYou ? `needs_you:${t.status}` : t.status,
+    relations: t.relations,
+    ...(t.nowDoing ? { nowDoing: t.nowDoing } : {}),
+  })),
+  ...(related.truncated ? { truncated: true } : {}),
+});
 
 /** `-m, --message <text>` -> `["-m", "--message"]`. */
 const flagSpellings = (rawName: string): string[] =>
@@ -172,7 +208,8 @@ export const agentSetupLine = (
  */
 export const buildAgentContext = (
   cli: CAC,
-  env: Record<string, string | undefined> = {}
+  env: Record<string, string | undefined> = {},
+  related?: RelatedThreads
 ): AgentContextSchema => {
   const commands = cli.commands
     .filter((c) => c.name !== '' && !c.isGlobalCommand)
@@ -185,6 +222,7 @@ export const buildAgentContext = (
     version: getCliVersion(),
     usage: 'ton <command> [...args] [flags]',
     ...(setup ? { setup } : {}),
+    ...(related ? { related: toAgentContextRelated(related) } : {}),
     globalFlags: cli.globalCommand.options
       // `--tree` is a hidden flag (kept off help output too).
       .filter((o) => !o.rawName.includes('--tree'))

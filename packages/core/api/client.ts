@@ -49,6 +49,7 @@ import type {
   RewindTurnInput,
   RewindTurnResult,
   SteerReceipt,
+  RelatedThreads,
   ThreadActivity,
   ThreadContextUsage,
   UpdateCaptainInput,
@@ -1979,6 +1980,18 @@ export class Ton618ApiClient {
     return this.request<ThreadActivity>(
       `/api/threads/${enc(idOrCode)}/activity`,
       { signal },
+    );
+  }
+
+  /** Threads related to `idOrCode` (captain, fellow crew, same/parent/child issues, same branch). */
+  getRelatedThreads(
+    idOrCode: string,
+    params?: { limit?: number },
+    signal?: AbortSignal,
+  ): Promise<RelatedThreads> {
+    return this.request<RelatedThreads>(
+      `/api/threads/${enc(idOrCode)}/related`,
+      { query: { limit: params?.limit }, signal },
     );
   }
 

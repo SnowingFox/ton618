@@ -218,8 +218,12 @@ func decodeJSONObject(raw []byte) map[string]any {
 // ThreadNowDoing is the latest assistant text and tool call of a thread.
 type ThreadNowDoing struct {
 	Text     string
+	TextSeq  int64
 	ToolName string
 	Input    map[string]any
+	ToolSeq  int64
+	// ToolRunning is true while the newest tool call has not finished.
+	ToolRunning bool
 }
 
 // ListThreadNowDoing returns, per thread id, its newest assistant text and newest tool call.
@@ -230,17 +234,19 @@ func (d *DB) ListThreadNowDoing(ctx context.Context, threadIDs []string) (map[st
 		return out, nil
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT t.id, COALESCE(tx.content, ''), COALESCE(tc.tool_name, ''), tc.input
+		SELECT t.id, COALESCE(tx.content, ''), COALESCE(tx.seq, 0), COALESCE(tc.tool_name, ''), tc.input,
+			COALESCE(tc.seq, 0), COALESCE(tc.status, '')
 		FROM unnest($1::text[]) AS t(id)
 		LEFT JOIN LATERAL (
-			SELECT left(payload->>'content', 400) AS content
+			SELECT left(payload->>'content', 400) AS content, seq
 			FROM thread_blocks
 			WHERE thread_id = t.id AND kind = 'text' AND COALESCE(payload->>'content', '') <> ''
 			ORDER BY seq DESC
 			LIMIT 1
 		) tx ON TRUE
 		LEFT JOIN LATERAL (
-			SELECT COALESCE(payload->>'toolName', '') AS tool_name, `+activityInputSQL+` AS input
+			SELECT COALESCE(payload->>'toolName', '') AS tool_name, `+activityInputSQL+` AS input,
+				seq, COALESCE(payload->>'status', '') AS status
 			FROM thread_blocks
 			WHERE thread_id = t.id AND kind = 'tool_call'
 				AND lower(COALESCE(payload->>'toolName', '')) NOT IN `+activityTodoToolsSQL+`
@@ -253,13 +259,14 @@ func (d *DB) ListThreadNowDoing(ctx context.Context, threadIDs []string) (map[st
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
+		var id, toolStatus string
 		var nd ThreadNowDoing
 		var rawInput []byte
-		if err := rows.Scan(&id, &nd.Text, &nd.ToolName, &rawInput); err != nil {
+		if err := rows.Scan(&id, &nd.Text, &nd.TextSeq, &nd.ToolName, &rawInput, &nd.ToolSeq, &toolStatus); err != nil {
 			return nil, fmt.Errorf("scan thread now doing: %w", err)
 		}
 		nd.Input = decodeJSONObject(rawInput)
+		nd.ToolRunning = toolStatus == "running"
 		out[id] = nd
 	}
 	return out, rows.Err()
@@ -286,9 +293,10 @@ func (d *DB) ListThreadsByIDs(ctx context.Context, ids []string) ([]protocol.Thr
 	return out, rows.Err()
 }
 
-// ListThreadsOnBranch returns non-archived threads of workspaceID working on branch (in
-// projectID when set), newest activity first, excluding excludeID.
-func (d *DB) ListThreadsOnBranch(ctx context.Context, workspaceID, projectID, branch, excludeID string, limit int) ([]protocol.Thread, error) {
+// ListThreadsOnBranch returns non-archived threads of workspaceID working on branch, newest
+// activity first, excluding excludeID. With a projectID it matches threads of that project;
+// without one, threads on the same target (a bare branch name says little across repos).
+func (d *DB) ListThreadsOnBranch(ctx context.Context, workspaceID, projectID, targetID, branch, excludeID string, limit int) ([]protocol.Thread, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
@@ -303,10 +311,10 @@ func (d *DB) ListThreadsOnBranch(ctx context.Context, workspaceID, projectID, br
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1 AND archived = FALSE AND branch = $2 AND id <> $3
-			AND ($4 = '' OR project_id = $4)
+			AND (CASE WHEN $4 <> '' THEN project_id = $4 ELSE target_id = $5 END)
 		ORDER BY last_activity_at DESC
-		LIMIT $5
-	`, workspaceID, branch, excludeID, projectID, limit)
+		LIMIT $6
+	`, workspaceID, branch, excludeID, projectID, targetID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list threads on branch: %w", err)
 	}
@@ -317,6 +325,37 @@ func (d *DB) ListThreadsOnBranch(ctx context.Context, workspaceID, projectID, br
 			return nil, fmt.Errorf("scan thread: %w", err)
 		}
 		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListAssignedIssueCodes returns, per thread id, the code of the open issue assigned to it
+// (the most recently updated one when there are several).
+func (d *DB) ListAssignedIssueCodes(ctx context.Context, workspaceID string, threadIDs []string) (map[string]string, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	out := make(map[string]string, len(threadIDs))
+	if len(threadIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT DISTINCT ON (assigned_thread_id) assigned_thread_id, code
+		FROM issues
+		WHERE workspace_id = $1 AND assigned_thread_id = ANY($2)
+			AND status NOT IN ('done', 'cancelled')
+		ORDER BY assigned_thread_id, updated_at DESC
+	`, workspaceID, threadIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list assigned issue codes: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tid, code string
+		if err := rows.Scan(&tid, &code); err != nil {
+			return nil, fmt.Errorf("scan assigned issue code: %w", err)
+		}
+		out[tid] = code
 	}
 	return out, rows.Err()
 }

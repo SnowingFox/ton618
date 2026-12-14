@@ -76,8 +76,14 @@ export type ThreadsGitOptions = GlobalCliOptions & {
   thread?: string;
 };
 
+export type ThreadsRelatedOptions = GlobalCliOptions & {
+  thread?: string;
+  limit?: number | string;
+};
+
 export type ThreadsCommandOptions = ThreadsListOptions &
   ThreadsGitOptions &
+  ThreadsRelatedOptions &
   ThreadsShowOptions &
   ThreadsCreateOptions &
   ThreadsControlOptions &

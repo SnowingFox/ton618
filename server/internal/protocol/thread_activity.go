@@ -108,3 +108,35 @@ type ThreadActivityPR struct {
 	Title   string `json:"title,omitempty"`
 	IsDraft bool   `json:"isDraft,omitempty"`
 }
+
+// RelatedThread is a thread that matters to another one (GET /api/threads/{id}/related,
+// `ton threads related`): its captain, fellow crew, threads on the same, parent or child issues,
+// and threads on the same branch.
+type RelatedThread struct {
+	ThreadID   string       `json:"threadId"`
+	Code       string       `json:"code,omitempty"`
+	Title      string       `json:"title"`
+	Status     ThreadStatus `json:"status"`
+	LiveActive bool         `json:"liveActive"`
+	NeedsYou   bool         `json:"needsYou,omitempty"`
+	// Role is bot, crew or standalone.
+	Role string `json:"role"`
+	// Relations say why it is related: captain, crew, fellow crew, same issue TON-7,
+	// parent issue TON-6, sub-issue TON-8, same branch.
+	Relations []string `json:"relations"`
+	Branch    string   `json:"branch,omitempty"`
+	// IssueCode is the open issue assigned to the related thread.
+	IssueCode string `json:"issueCode,omitempty"`
+	// NowDoing is one line: the running tool step, or the latest assistant text.
+	NowDoing       string `json:"nowDoing,omitempty"`
+	LastActivityAt string `json:"lastActivityAt,omitempty"`
+}
+
+// RelatedThreads lists the threads related to ThreadID, running first.
+type RelatedThreads struct {
+	ThreadID string          `json:"threadId"`
+	Code     string          `json:"code,omitempty"`
+	Items    []RelatedThread `json:"items"`
+	// Truncated is true when more related threads exist than Items holds.
+	Truncated bool `json:"truncated,omitempty"`
+}
