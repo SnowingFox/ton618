@@ -343,12 +343,15 @@
   }
 }
 
-/* Waiting for the site fonts (see HOLD_FOR_FONTS in hero-app.tsx). */
-.ha-window[data-fonts="pending"] {
+/*
+ * Waiting for the site fonts (see HOLD_FOR_FONTS in hero-app.tsx): the empty
+ * window frame is the placeholder, and the content fades in once fonts load.
+ */
+.ha-window[data-fonts="pending"] .ha-window-inner {
   opacity: 0;
 }
 
-.ha-window {
+.ha-window-inner {
   transition: opacity 240ms ease;
 }
 
