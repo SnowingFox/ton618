@@ -20,8 +20,9 @@ import (
 //   - the ton CLI, the desktop app (renderer requests and its daemon) send it as
 //     `Authorization: Bearer ton_ls_…`;
 //   - browsers hold it in the HttpOnly, SameSite=Strict cookie ton618_ls, set by the login URL
-//     `<server>/?ls=<secret>` (printed at startup; cookies are per host, not per port, so the
-//     Vite dev server on 127.0.0.1:5178 sends the same cookie through its proxy).
+//     `<server>/?ls=<secret>` (built from the file; the startup log shows how but never prints
+//     the secret; cookies are per host, not per port, so the Vite dev server on 127.0.0.1:5178
+//     sends the same cookie through its proxy).
 const (
 	LocalSecretPrefix = "ton_ls_"
 	LocalSecretCookie = "ton618_ls"
@@ -87,6 +88,15 @@ func LocalLoginURL(base, secret string) string {
 	return strings.TrimRight(base, "/") + "/?" + LocalLoginParam + "=" + url.QueryEscape(secret)
 }
 
+// LocalLoginHint is the startup log line that tells a person how to sign a browser in. It
+// names the secret file and builds the link with a shell substitution, but never contains the
+// secret itself: logs end up in scrollback, log files and `docker compose logs`, and the
+// secret is a long-lived owner credential (TON-22).
+func LocalLoginHint(base, secretFile string) string {
+	link := strings.TrimRight(base, "/") + "/?" + LocalLoginParam + "="
+	return fmt.Sprintf("sign a browser in as the local owner (keep the link private): open \"%s$(cat %s)\"", link, secretFile)
+}
+
 // validLocalSecret compares candidate with the configured secret in constant time.
 func (s *Service) validLocalSecret(candidate string) bool {
 	if s.localSecret == "" || candidate == "" {
@@ -114,7 +124,7 @@ func (s *Service) LocalLoginHandler(next http.Handler) http.Handler {
 			return
 		}
 		if OnUntrustedListener(r) || !s.LocalMode() || !s.validLocalSecret(strings.TrimSpace(q.Get(LocalLoginParam))) {
-			http.Error(w, "invalid ton618 login link: use the one printed by ton618-server at startup", http.StatusUnauthorized)
+			http.Error(w, "invalid ton618 login link: build it from the local secret file, as the ton618-server startup log shows", http.StatusUnauthorized)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{
