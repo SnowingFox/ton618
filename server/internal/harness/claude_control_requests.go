@@ -230,7 +230,10 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			markdown = "(empty plan)"
 		}
 		planID := uuid.NewString()
-		t.cb.emit(protocol.StreamEvent{
+		// A plan is held for review when the user asked for plan mode, or when the agent entered
+		// it on its own and a person reviews this thread's plans. Otherwise the agent proceeds.
+		review := t.req.Mode == "plan" || (t.inAgentPlanMode() && !t.req.AutoProceedPlans)
+		ev := protocol.StreamEvent{
 			Type:     "plan_proposed",
 			TurnID:   t.req.TurnID,
 			BlockID:  "plan-" + planID,
@@ -238,8 +241,12 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			Title:    ExtractPlanTitle(markdown),
 			Overview: ExtractPlanOverview(markdown),
 			Markdown: markdown,
-		})
-		if t.req.Mode == "plan" {
+		}
+		if !review {
+			ev.Status = string(protocol.PlanProceeding)
+		}
+		t.cb.emit(ev)
+		if review {
 			_ = t.sendControlResponse(requestID, map[string]any{
 				"behavior": "deny",
 				"message":  "Plan submitted to user for review. Stop here and await explicit approval before making edits.",

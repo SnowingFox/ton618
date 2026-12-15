@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# ton618-backup (TON-113): back up the ton618 production state on this host.
+#
+#   ton618-backup                 take a backup now (ton618-backup.timer runs it nightly)
+#   ton618-backup list            the backups on this host, newest first
+#   ton618-backup drill [file]    restore drill: restore a backup (default: the newest) into
+#                                 throwaway databases in the same Postgres, compare the row
+#                                 count of every table with the backup's INFO, drop them
+#
+# One root-only tar per run in /var/backups/ton618 (0700), the newest 14 kept:
+#
+#   ton618-<UTC stamp>.tar
+#     db/<name>.pgdump   pg_dump -Fc of every ton618 database (ton618, ton618_telemetry)
+#     files.tar.gz       /var/lib/ton618: secret.key (stored secrets are sealed with it; a dump
+#                        without it cannot unseal them), local-secret, blobs/ (attachments),
+#                        not worktrees/; /etc/ton618 (env, postgres.env, gateway.env, supply.json,
+#                        backup.pass, compose, nft); /etc/cloudflared (tunnel config + credentials,
+#                        managed outside the repo). Everything a rebuilt host needs.
+#     INFO               time, release, Postgres version, sizes, row count of every table
+#     SHA256SUMS
+#
+# Restore: deploy/lighthouse/README.md (Backups). Every failure exits non-zero, so the unit fails
+# (systemctl --failed, journalctl -u ton618-backup) and no partial backup is left behind.
+# pipefail: in "producer | grep" checks, grep reads all its input (-c, never -q), so an early
+# exit cannot SIGPIPE the producer into a false failure.
+set -euo pipefail
+
+BACKUPS=/var/backups/ton618
+KEEP_BACKUPS=14
+PG=ton618-postgres
+PGUSER=ton618
+DRILL_PREFIX=restore_drill_
+MIN_FREE_KB=$((1024 * 1024)) # refuse to start with less than 1 GB free
+
+# Exact row count of every table, one "schema.table count" line each.
+COUNTS="$(
+  cat <<'SQL'
+select table_schema || '.' || table_name || ' ' ||
+  (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I',
+    table_schema, table_name), false, true, '')))[1]::text
+from information_schema.tables
+where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')
+order by 1
+SQL
+)"
+
+WORK="" PARTIAL="" HOLDER="" DRILL_DBS=()
+
+log() { echo "ton618-backup: $*"; }
+die() {
+  # Under systemd, "<3>" makes the journal record the line at priority err.
+  echo "${INVOCATION_ID:+<3>}ton618-backup: FAILED: $*" >&2
+  exit 1
+}
+cleanup() {
+  local db
+  # Closing fd 3 ends a snapshot session left open by a failed dump_db (psql reads EOF).
+  if [ -n "$HOLDER" ]; then exec 3>&- || true; wait "$HOLDER" 2>/dev/null || true; fi
+  for db in "${DRILL_DBS[@]}"; do
+    psql_q postgres "drop database if exists \"$db\"" >/dev/null 2>&1 || true
+  done
+  [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
+  [ -z "$WORK" ] || rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+[ "$(id -u)" = 0 ] || { echo "ton618-backup: run as root (sudo)" >&2; exit 1; }
+
+psql_q() { docker exec "$PG" psql -U "$PGUSER" -d "$1" -XAtq -v ON_ERROR_STOP=1 -c "$2"; }
+
+# rows_from_info <INFO> <db>: the "schema.table count" lines recorded for <db>.
+rows_from_info() {
+  awk -v db="$2" '$0 == "rows " db ":" { on = 1; next } /^[^ ]/ { on = 0 } on { sub(/^  /, ""); print }' "$1"
+}
+
+newest() { ls -1 "$BACKUPS"/ton618-*.tar 2>/dev/null | sort | tail -n 1; }
+
+# dump_db <db> <out> <rows>: pg_dump -Fc of <db> into <out>, and the row count of every table
+# into <rows>, both read from one exported snapshot, so the counts are exactly what the dump
+# holds even while the server writes. A psql session keeps that snapshot's transaction open
+# (its stdin is a fifo held on fd 3) until both are done.
+dump_db() {
+  local db="$1" out="$2" rows="$3" fifo="$WORK/.snapshot" snapfile snap=""
+  snapfile="/tmp/ton618-backup-snapshot-$db-$$"
+  mkfifo "$fifo"
+  docker exec -i "$PG" psql -U "$PGUSER" -d "$db" -XAtq -v ON_ERROR_STOP=1 <"$fifo" >/dev/null &
+  HOLDER=$!
+  exec 3>"$fifo"
+  # \o writes the id to a file inside the container; the second \o closes (flushes) it.
+  printf '%s\n' 'begin isolation level repeatable read read only;' "\\o $snapfile" \
+    'select pg_export_snapshot();' '\o' >&3
+  for _ in $(seq 1 100); do
+    snap="$(docker exec "$PG" cat "$snapfile" 2>/dev/null || true)"
+    [ -n "$snap" ] && break
+    kill -0 "$HOLDER" 2>/dev/null || break
+    sleep 0.1
+  done
+  [[ "$snap" =~ ^[0-9A-F-]+$ ]] || die "could not export a snapshot of $db"
+  docker exec "$PG" pg_dump -U "$PGUSER" -d "$db" -Fc -Z 6 --snapshot="$snap" >"$out" ||
+    die "pg_dump $db"
+  { echo "rows $db:"
+    docker exec "$PG" psql -U "$PGUSER" -d "$db" -XAtq -v ON_ERROR_STOP=1 \
+      -c 'begin isolation level repeatable read read only' -c "set transaction snapshot '$snap'" \
+      -c "$COUNTS" -c 'commit' | sed 's/^/  /'
+  } >"$rows" || die "row counts of $db"
+  echo 'commit;' >&3
+  exec 3>&-
+  wait "$HOLDER" || die "the snapshot session of $db failed"
+  HOLDER=""
+  docker exec "$PG" rm -f "$snapfile"
+  rm -f "$fifo"
+}
+
+cmd_list() {
+  local f
+  ls -1 "$BACKUPS"/ton618-*.tar 2>/dev/null | sort -r | while read -r f; do
+    printf '%6s  %s\n' "$(du -h "$f" | cut -f1)" "$f"
+  done
+}
+
+cmd_backup() {
+  umask 077
+  install -d -o root -g root -m 0700 "$BACKUPS"
+  local stamp out dbs db f n free rc=0
+  free="$(df -Pk "$BACKUPS" | awk 'NR == 2 { print $4 }')"
+  [ "$free" -ge "$MIN_FREE_KB" ] || die "only ${free} KB free on $BACKUPS"
+  [ "$(docker inspect -f '{{.State.Health.Status}}' "$PG" 2>/dev/null)" = healthy ] ||
+    die "container $PG is not running or not healthy"
+  [ -s /var/lib/ton618/secret.key ] || die "/var/lib/ton618/secret.key is missing or empty"
+
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  out="$BACKUPS/ton618-$stamp.tar"
+  WORK="$(mktemp -d "$BACKUPS/.work-$stamp.XXXXXX")"
+  mkdir "$WORK/db"
+  {
+    echo "created $stamp"
+    echo "host $(hostname)"
+    echo "release $(cat /opt/ton618/REVISION 2>/dev/null || echo unknown)"
+    echo "postgres $(psql_q postgres 'show server_version')"
+  } >"$WORK/INFO"
+
+  dbs="$(psql_q postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and datname not like '${DRILL_PREFIX}%' order by 1")"
+  grep -qx ton618 <<<"$dbs" || die "database ton618 not found in $PG"
+  for db in $dbs; do
+    f="$WORK/db/$db.pgdump"
+    dump_db "$db" "$f" "$WORK/rows-$db"
+    # A readable archive with table data in it, or fail tonight rather than on restore day.
+    n="$(docker exec -i "$PG" pg_restore --list <"$f" | grep -c ' TABLE DATA ' || true)"
+    [ "$n" -gt 0 ] || die "the $db dump is unreadable or has no table data"
+    echo "db $db $(du -h "$f" | cut -f1) ($n tables with data)" >>"$WORK/INFO"
+  done
+
+  local paths=(var/lib/ton618 etc/ton618)
+  [ -d /etc/cloudflared ] && paths+=(etc/cloudflared)
+  tar -C / --numeric-owner --exclude=var/lib/ton618/worktrees -czf "$WORK/files.tar.gz" "${paths[@]}" || rc=$?
+  # 1 = a file changed while it was read (a blob being written); anything else is fatal.
+  [ "$rc" -le 1 ] || die "tar of ${paths[*]} (exit $rc)"
+  [ "$rc" -eq 0 ] || log "warning: a file changed while it was archived"
+  tar -tzf "$WORK/files.tar.gz" | grep -cx var/lib/ton618/secret.key >/dev/null || die "secret.key is not in the archive"
+  echo "files $(du -h "$WORK/files.tar.gz" | cut -f1) (blobs $(du -sh /var/lib/ton618/blobs | cut -f1))" >>"$WORK/INFO"
+  cat "$WORK"/rows-* >>"$WORK/INFO" && rm -f "$WORK"/rows-*
+
+  (cd "$WORK" && sha256sum INFO files.tar.gz db/*.pgdump >SHA256SUMS)
+  PARTIAL="$BACKUPS/.ton618-$stamp.tar.partial"
+  tar -C "$WORK" -cf "$PARTIAL" INFO SHA256SUMS files.tar.gz db
+  chmod 0600 "$PARTIAL"
+  mv -f "$PARTIAL" "$out"
+  PARTIAL=""
+
+  ls -1 "$BACKUPS"/ton618-*.tar | sort -r | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+  grep -E '^(release|db|files) ' "$WORK/INFO" | sed 's/^/  /'
+  log "backup: $out ($(du -h "$out" | cut -f1)), $(ls -1 "$BACKUPS"/ton618-*.tar | wc -l) kept"
+}
+
+cmd_drill() {
+  local tarball="${1:-$(newest)}" dump db tmp want got bad=0
+  [ -n "$tarball" ] && [ -f "$tarball" ] || die "no backup to drill (${tarball:-none in $BACKUPS})"
+  log "drill: $tarball"
+  WORK="$(mktemp -d "$BACKUPS/.drill.XXXXXX")"
+  tar -xf "$tarball" -C "$WORK"
+  (cd "$WORK" && sha256sum -c --quiet SHA256SUMS) || die "checksums do not match"
+  tar -tzf "$WORK/files.tar.gz" | grep -cx var/lib/ton618/secret.key >/dev/null || die "secret.key is not in the backup"
+  log "checksums ok, secret.key present"
+
+  for dump in "$WORK"/db/*.pgdump; do
+    db="$(basename "$dump" .pgdump)"
+    tmp="$DRILL_PREFIX$db"
+    psql_q postgres "drop database if exists \"$tmp\"" >/dev/null
+    DRILL_DBS+=("$tmp")
+    psql_q postgres "create database \"$tmp\"" >/dev/null
+    docker exec -i "$PG" pg_restore -U "$PGUSER" -d "$tmp" --no-owner --exit-on-error <"$dump" ||
+      die "pg_restore of $db into $tmp"
+    want="$(rows_from_info "$WORK/INFO" "$db")"
+    got="$(psql_q "$tmp" "$COUNTS")"
+    [ -n "$want" ] || die "no row counts for $db in INFO"
+    if [ "$want" = "$got" ]; then
+      log "$db: restored into $tmp, $(wc -l <<<"$got") tables, every row count matches"
+    else
+      bad=1
+      log "$db: restored into $tmp, row counts differ (backup INFO vs restored):"
+      diff <(echo "$want") <(echo "$got") | grep '^[<>]' | sed 's/^/  /' || true
+    fi
+    psql_q postgres "drop database \"$tmp\"" >/dev/null
+    log "$db: dropped $tmp"
+  done
+  DRILL_DBS=()
+  [ "$bad" = 0 ] || die "row counts differ (a table written during the dump? run a fresh backup and drill again)"
+  log "drill ok"
+}
+
+case "${1:-backup}" in
+backup) cmd_backup ;;
+list) cmd_list ;;
+drill) shift; cmd_drill "$@" ;;
+*) sed -n '2,8p' "$0"; exit 2 ;;
+esac

@@ -182,6 +182,9 @@ type managedTurn struct {
 	// planMode: the turn runs in plan mode (read-only). Only such a turn is ended early when its
 	// plan is decided; a normal-mode turn that proposed a plan is still doing work.
 	planMode bool
+	// heldPlanID: a plan this turn proposed and is holding for review (the agent entered plan
+	// mode on its own, then stopped at ExitPlanMode). Deciding that plan may end the turn too.
+	heldPlanID atomic.Value
 	// launched is closed once the async launch has either started the harness (active set)
 	// or given up; steers that arrive during launch wait on it.
 	launched     chan struct{}
@@ -1604,6 +1607,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		Prompt:             prompt,
 		Attachments:        harnessAttachments,
 		Mode:               mode,
+		AutoProceedPlans:   autoProceedPlans(thread),
 		Model:              thread.ModelKey,
 		RouteKind:          routeInfo.RouteKind,
 		RouteMeta:          routeInfo.Meta,
@@ -1644,7 +1648,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					}
 				}
 				_, _ = norm.Emit(context.Background(), ev)
-				if ev.Type == "plan_proposed" && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) && ev.PlanID != "" {
+					l.m.heldPlanID.Store(ev.PlanID)
+				}
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) &&
+					!thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
 					sum := strings.TrimSpace(ev.Title)
 					if sum == "" {
 						sum = strings.TrimSpace(ev.Overview)

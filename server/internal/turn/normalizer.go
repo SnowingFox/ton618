@@ -274,7 +274,8 @@ func (n *Normalizer) HasOpenTasks() bool {
 	return false
 }
 
-// PlanProposed reports whether a plan_proposed event was emitted during this turn.
+// PlanProposed reports whether this turn proposed a plan that waits for a person's review (a
+// plan the agent carried on with by itself, status "proceeding", does not count).
 func (n *Normalizer) PlanProposed() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -322,6 +323,7 @@ func (n *Normalizer) assignBlockIDLocked(ev protocol.StreamEvent) protocol.Strea
 			ev.BlockID = n.activeThinkingBlockID
 		}
 	case "tool_call_started", "tool_call_delta", "tool_call_completed":
+		harness.StampToolEvent(&ev)
 		if ev.BlockID == "" && ev.CallID != "" {
 			if existing, ok := n.toolBlockByCallID[ev.CallID]; ok {
 				ev.BlockID = existing
@@ -549,6 +551,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CallID:    ev.CallID,
 			ToolName:  ev.ToolName,
 			Category:  cat,
+			ToolKind:  ev.ToolKind,
+			Display:   ev.Display,
 			Status:    string(protocol.ToolCallRunning),
 			Input:     input,
 			StartedAt: startedAt,
@@ -904,7 +908,12 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 
 	case "plan_proposed":
 		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
-		n.planProposed = true
+		planStatus := string(protocol.PlanProposed)
+		if ev.Status == string(protocol.PlanProceeding) {
+			planStatus = ev.Status
+		} else {
+			n.planProposed = true
+		}
 		id := ev.BlockID
 		overview := ev.Overview
 		if overview == "" && ev.Markdown != "" {
@@ -920,7 +929,7 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			Title:     ev.Title,
 			Overview:  overview,
 			Markdown:  ev.Markdown,
-			Status:    string(protocol.PlanProposed),
+			Status:    planStatus,
 			CreatedAt: ts,
 			UpdatedAt: ts,
 		}

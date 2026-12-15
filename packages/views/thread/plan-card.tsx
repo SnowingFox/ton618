@@ -56,6 +56,12 @@ function getPlanStatusBadge(status: PlanStatus): {
         variant: "secondary",
         className: "bg-secondary text-muted-foreground-1",
       };
+    case "proceeding":
+      return {
+        label: "Proceeding",
+        variant: "secondary",
+        className: "bg-secondary text-muted-foreground-1",
+      };
     case "superseded":
     default:
       return {

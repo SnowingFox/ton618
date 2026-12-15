@@ -2,9 +2,12 @@
 # Runs on the Lighthouse host as root (deploy.sh uploads and calls it). Idempotent.
 #
 #   remote.sh setup                 swap, Node, Bun, ton618 user, dirs, Postgres, env, units,
-#                                   magpie (Official supply), ton618-gateway and SSH hardening
+#                                   magpie (Official supply), ton618-gateway, SSH hardening,
+#                                   nightly backups and security updates
 #   remote.sh supply                magpie + gateway secrets only (part of setup)
 #   remote.sh ssh                   sshd keys-only + public :22 closed (part of setup)
+#   remote.sh backups               ton618-backup script + nightly timer (part of setup)
+#   remote.sh updates               unattended security updates, reboot window 20:30 UTC (part of setup)
 #   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
 #                                   switch /opt/ton618/current, restart the services
 set -euo pipefail
@@ -75,6 +78,67 @@ setup() {
   systemctl daemon-reload
   systemctl enable ton618-server ton618-site ton618-docs ton618-gateway >/dev/null 2>&1
   setup_ssh
+  setup_backups
+  setup_updates
+}
+
+# setup_backups (TON-113): ton618-backup.timer runs /usr/local/sbin/ton618-backup at 19:30 UTC
+# (03:30 Asia/Shanghai): pg_dump -Fc of every ton618 database plus secret.key, blobs and the
+# host config, one root 0600 tar per night in /var/backups/ton618 (0700), 14 kept. README: Backups.
+setup_backups() {
+  install -d -o root -g root -m 0700 /var/backups/ton618
+  install -m 0755 "$HERE/backup/ton618-backup" /usr/local/sbin/ton618-backup
+  for unit in ton618-backup.service ton618-backup.timer; do
+    install -m 0644 "$HERE/backup/$unit" "/etc/systemd/system/$unit"
+  done
+  systemctl daemon-reload
+  systemctl enable --now ton618-backup.timer >/dev/null 2>&1
+}
+
+# setup_updates (TON-112): unattended-upgrades installs noble-security (this image ships it
+# commented out, so nothing was installed for months) and reboots at 20:30 UTC (04:30
+# Asia/Shanghai) when an update needs it. Automatic-Reboot-Time goes to `shutdown -r` in host
+# local time, so it is computed from the time zone. apt-daily-upgrade.timer runs at 20:00 UTC,
+# after the 19:30 UTC backup. -updates stays off, as in the stock file. The original file is
+# kept once in /root (not in apt.conf.d, where apt would read the copy too).
+setup_updates() {
+  local f=/etc/apt/apt.conf.d/50unattended-upgrades bak=/root/50unattended-upgrades.bak-ton112 tmp cfg want rt
+  # shellcheck disable=SC2016 # apt expands ${distro_id}, not the shell
+  local sec='"${distro_id}:${distro_codename}-security";'
+  rt="$(date -d '20:30 UTC' +%H:%M)"
+  if [ ! -f "$f" ]; then
+    log "WARNING: $f is missing: install unattended-upgrades for automatic security updates"
+    return 0
+  fi
+  [ -f "$bak" ] || install -m 0600 "$f" "$bak"
+  tmp="$(mktemp)"
+  sed -E \
+    -e 's@^([[:space:]]*)//[[:space:]]*("\$\{distro_id\}:\$\{distro_codename\}-security";)@\1\2@' \
+    -e 's@^[[:space:]]*(//)?[[:space:]]*Unattended-Upgrade::Automatic-Reboot "[a-z]+";@Unattended-Upgrade::Automatic-Reboot "true";@' \
+    -e "s@^[[:space:]]*(//)?[[:space:]]*Unattended-Upgrade::Automatic-Reboot-Time \"[^\"]*\";@Unattended-Upgrade::Automatic-Reboot-Time \"$rt\";@" \
+    "$f" >"$tmp"
+  grep -qF "	$sec" "$tmp" || sed -i "/^Unattended-Upgrade::Allowed-Origins {/a\\	$sec" "$tmp"
+  grep -q '^Unattended-Upgrade::Automatic-Reboot "true";' "$tmp" ||
+    echo 'Unattended-Upgrade::Automatic-Reboot "true";' >>"$tmp"
+  grep -q "^Unattended-Upgrade::Automatic-Reboot-Time \"$rt\";" "$tmp" ||
+    echo "Unattended-Upgrade::Automatic-Reboot-Time \"$rt\";" >>"$tmp"
+  if ! cmp -s "$tmp" "$f"; then
+    log "unattended-upgrades: noble-security on, reboot window $rt (20:30 UTC; backup: $bak)"
+    install -m 0644 "$tmp" "$f"
+  fi
+  rm -f "$tmp"
+  cfg="$(apt-config dump Unattended-Upgrade)"
+  for want in "Unattended-Upgrade::Allowed-Origins:: $sec" 'Unattended-Upgrade::Automatic-Reboot "true";' \
+    "Unattended-Upgrade::Automatic-Reboot-Time \"$rt\";"; do
+    grep -qxF "$want" <<<"$cfg" || { echo "unattended-upgrades: want '$want' (apt-config dump)" >&2; exit 1; }
+  done
+
+  install -d -m 0755 /etc/systemd/system/apt-daily-upgrade.timer.d
+  if ! cmp -s "$HERE/apt/apt-daily-upgrade.timer.conf" /etc/systemd/system/apt-daily-upgrade.timer.d/ton618.conf; then
+    install -m 0644 "$HERE/apt/apt-daily-upgrade.timer.conf" /etc/systemd/system/apt-daily-upgrade.timer.d/ton618.conf
+    systemctl daemon-reload
+    systemctl restart apt-daily-upgrade.timer
+  fi
 }
 
 # setup_ssh (TON-111): sshd takes keys only (no passwords, no root login, no X11), and public :22
@@ -224,6 +288,8 @@ case "${1:-}" in
 setup) setup ;;
 supply) setup_supply ;;
 ssh) setup_ssh ;;
+backups) setup_backups ;;
+updates) setup_updates ;;
 release) release "$2" "$3" ;;
-*) echo "usage: $0 setup | supply | ssh | release <dir> <rev>" >&2; exit 2 ;;
+*) echo "usage: $0 setup | supply | ssh | backups | updates | release <dir> <rev>" >&2; exit 2 ;;
 esac

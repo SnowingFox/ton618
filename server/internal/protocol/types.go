@@ -44,6 +44,50 @@ const (
 	ToolCategoryOther    ToolCategory = "other"
 )
 
+// ToolKind says what a tool call does, whatever the harness calls the tool (Claude `Bash`,
+// Codex `commandExecution`, OpenCode `bash` are all "shell"). Set by harness.DescribeTool.
+type ToolKind string
+
+const (
+	ToolKindRead        ToolKind = "read"
+	ToolKindList        ToolKind = "list"
+	ToolKindSearch      ToolKind = "search"
+	ToolKindEdit        ToolKind = "edit"
+	ToolKindShell       ToolKind = "shell"
+	ToolKindWebFetch    ToolKind = "web_fetch"
+	ToolKindWebSearch   ToolKind = "web_search"
+	ToolKindSubagent    ToolKind = "subagent"
+	ToolKindMCP         ToolKind = "mcp"
+	ToolKindPeerMessage ToolKind = "peer_message"
+	ToolKindPeerList    ToolKind = "peer_list"
+	ToolKindTaskStop    ToolKind = "task_stop"
+	ToolKindTaskOutput  ToolKind = "task_output"
+	ToolKindPlanEnter   ToolKind = "plan_enter"
+	ToolKindPlanExit    ToolKind = "plan_exit"
+	ToolKindQuestion    ToolKind = "question"
+	ToolKindToolSearch  ToolKind = "tool_search"
+	ToolKindTodo        ToolKind = "todo"
+	ToolKindSkill       ToolKind = "skill"
+	ToolKindCompaction  ToolKind = "compaction"
+	ToolKindImageView   ToolKind = "image_view"
+	ToolKindSchedule    ToolKind = "schedule"
+	ToolKindOther       ToolKind = "other"
+)
+
+// ToolDisplay says how the transcript shows a tool call.
+type ToolDisplay string
+
+const (
+	// ToolDisplayCard: a rich card (shell command, file edit, subagent).
+	ToolDisplayCard ToolDisplay = "card"
+	// ToolDisplayLine: one step line ("Read coordinator.go"); output on expand.
+	ToolDisplayLine ToolDisplay = "line"
+	// ToolDisplayQuiet: one muted line, never the raw output the CLI wrote for the model.
+	ToolDisplayQuiet ToolDisplay = "quiet"
+	// ToolDisplayHidden: not a step (harness plumbing, or a call with its own card).
+	ToolDisplayHidden ToolDisplay = "hidden"
+)
+
 // DiffFileStatus describes the change type of a file in a diff.
 type DiffFileStatus string
 
@@ -103,6 +147,9 @@ const (
 	PlanChangesRequested PlanStatus = "changes_requested"
 	PlanEditedApproved   PlanStatus = "edited_and_approved"
 	PlanSuperseded       PlanStatus = "superseded"
+	// PlanProceeding: the agent left plan mode on its own and carried on with the plan (crew
+	// threads under a captain); it was never offered for review, so it has no Build button.
+	PlanProceeding PlanStatus = "proceeding"
 )
 
 // PlanDecision matches @ton618/core/protocol PlanDecision.
@@ -256,6 +303,8 @@ type ChatBlock struct {
 	CallID      string          `json:"callId,omitempty"`
 	ToolName    string          `json:"toolName,omitempty"`
 	Category    ToolCategory    `json:"category,omitempty"`
+	ToolKind    ToolKind        `json:"toolKind,omitempty"`
+	Display     ToolDisplay     `json:"display,omitempty"`
 	Status      string          `json:"status,omitempty"`
 	Input       map[string]any  `json:"input,omitempty"`
 	Output      any             `json:"output,omitempty"`
@@ -330,6 +379,8 @@ type StreamEvent struct {
 	CallID      string          `json:"callId,omitempty"`
 	ToolName    string          `json:"toolName,omitempty"`
 	Category    ToolCategory    `json:"category,omitempty"`
+	ToolKind    ToolKind        `json:"toolKind,omitempty"`
+	Display     ToolDisplay     `json:"display,omitempty"`
 	Input       map[string]any  `json:"input,omitempty"`
 	InputDelta  string          `json:"inputDelta,omitempty"`
 	OutputDelta string          `json:"outputDelta,omitempty"`

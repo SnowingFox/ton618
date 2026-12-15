@@ -420,9 +420,11 @@ export function ResolvedPlanPill({
         ? "Plan edited & approved"
         : block.status === "changes_requested"
           ? "Requested plan changes"
-          : block.status === "proposed"
-            ? "Plan (not reviewed)"
-            : "Plan superseded";
+          : block.status === "proceeding"
+            ? "Planned, then proceeded"
+            : block.status === "proposed"
+              ? "Plan (not reviewed)"
+              : "Plan superseded";
 
   return (
     <CollapsibleStep

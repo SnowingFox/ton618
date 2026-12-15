@@ -59,6 +59,9 @@ type TurnRequest struct {
 	Prompt             string
 	Attachments        []protocol.TurnAttachment
 	Mode               string // "normal" | "plan"
+	// AutoProceedPlans: a plan the agent proposes after entering plan mode on its own is not
+	// held for review; the agent carries on (crew threads, where no person is watching).
+	AutoProceedPlans bool
 	Model              string
 	RouteKind          protocol.ModelRouteKind
 	RouteMeta          RouteMeta
@@ -297,34 +300,6 @@ func (r *Registry) GetOrDefault(id protocol.HarnessID) Runner {
 // Pool exposes the shared WarmSessionPool used by runners.
 func (r *Registry) Pool() *WarmSessionPool {
 	return r.pool
-}
-
-// NormalizeToolCategory maps harness-specific tool names into canonical UI ToolCategory values.
-func NormalizeToolCategory(toolName string) protocol.ToolCategory {
-	trimmed := strings.TrimSpace(toolName)
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "mcp__") || strings.HasPrefix(lower, "mcp_") {
-		return protocol.ToolCategoryMCP
-	}
-	switch lower {
-	case "read", "read_file", "readfile", "view", "view_file", "cat", "file_read":
-		return protocol.ToolCategoryRead
-	case "grep", "glob", "ls", "list_dir", "list_files", "search", "find", "find_files", "ripgrep", "rg":
-		return protocol.ToolCategorySearch
-	case "edit", "write", "write_file", "writefile", "multiedit", "multi_edit", "patch", "apply_patch", "notebookedit", "notebook_edit", "str_replace", "file_edit", "filechange", "file_change":
-		return protocol.ToolCategoryEdit
-	case "bash", "shell", "command", "exec", "execute", "terminal", "run_command", "commandexecution", "command_execution":
-		return protocol.ToolCategoryShell
-	case "webfetch", "web_fetch", "websearch", "web_search", "fetch", "browser":
-		return protocol.ToolCategoryWeb
-	case "task", "agent", "subagent", "dispatch":
-		return protocol.ToolCategorySubagent
-	default:
-		if strings.Contains(lower, "mcp") {
-			return protocol.ToolCategoryMCP
-		}
-		return protocol.ToolCategoryOther
-	}
 }
 
 // EffectiveModelID returns the provider-specific model ID when present, falling back to req.Model.

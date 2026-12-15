@@ -395,7 +395,9 @@ func TestDecidePlanLeavesNormalModeTurnAlone(t *testing.T) {
 	release := make(chan struct{})
 	reg := harness.NewRegistry(nil)
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
-		cb.OnEvent(protocol.StreamEvent{Type: "plan_proposed", TurnID: req.TurnID, PlanID: "plan-1", Title: "P", Markdown: "# P\n- x"})
+		// The agent wrote a plan and carried on with it (not held for review).
+		cb.OnEvent(protocol.StreamEvent{Type: "plan_proposed", TurnID: req.TurnID, PlanID: "plan-1", Title: "P", Markdown: "# P\n- x",
+			Status: string(protocol.PlanProceeding)})
 		<-release
 		return &harness.TurnOutcome{}, nil
 	}})
@@ -412,14 +414,74 @@ func TestDecidePlanLeavesNormalModeTurnAlone(t *testing.T) {
 		}
 		return false
 	})
-	if err := coord.DecidePlan(context.Background(), "thr-normal", "plan-1", protocol.PlanDecisionApprove, "", ""); !errors.Is(err, turn.ErrTurnAlreadyActive) {
-		t.Fatalf("decide over a working normal-mode turn: %v, want ErrTurnAlreadyActive", err)
+	if got := planBlock(t, store, "thr-normal").Status; got != string(protocol.PlanProceeding) {
+		t.Fatalf("plan status = %q, want proceeding", got)
+	}
+	if err := coord.DecidePlan(context.Background(), "thr-normal", "plan-1", protocol.PlanDecisionApprove, "", ""); !errors.Is(err, turn.ErrPlanAlreadyDecided) {
+		t.Fatalf("decide on a plan the agent already carried out: %v, want ErrPlanAlreadyDecided", err)
 	}
 	close(release)
 	_ = coord.WaitThreadIdle(context.Background(), "thr-normal")
 	turns, _ := store.ListTurns(context.Background(), "thr-normal")
 	if len(turns) != 1 || turns[0].Status != protocol.TurnStatusCompleted {
 		t.Fatalf("the normal-mode turn was disturbed: %+v", turns)
+	}
+	if th, _ := store.GetThread(context.Background(), "thr-normal"); th.Status == protocol.ThreadStatusAwaitingPlan {
+		t.Fatal("a proceeding plan must not leave the thread awaiting plan review")
+	}
+}
+
+// TestDecidePlanEndsTurnHoldingAgentPlan is TH-404: the agent entered plan mode on its own in a
+// normal turn and stopped at ExitPlanMode, holding the plan for review while the turn stays live.
+// Build must end that turn and start the execution turn, not answer "another turn is running".
+func TestDecidePlanEndsTurnHoldingAgentPlan(t *testing.T) {
+	store := newMemStore()
+	newPlanThread(store, "thr-held")
+	thr := store.threads["thr-held"]
+	thr.PlanMode = false
+	thr.PermissionMode = "bypassPermissions"
+	store.threads["thr-held"] = thr
+	cancelled := make(chan struct{})
+	var once sync.Once
+	reg := harness.NewRegistry(nil)
+	var calls atomic.Int32
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+		if calls.Add(1) > 1 {
+			return &harness.TurnOutcome{FinalText: "Building."}, nil
+		}
+		cb.OnEvent(protocol.StreamEvent{Type: "plan_proposed", TurnID: req.TurnID, PlanID: "plan-1", Title: "Flows v3", Markdown: "# Flows v3\n- strip"})
+		<-ctx.Done()
+		once.Do(func() { close(cancelled) })
+		return &harness.TurnOutcome{Cancelled: true}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	if _, err := coord.StartTurn(context.Background(), "thr-held", turn.StartTurnInput{Message: "plan the flows tab"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		blocks, _ := store.ListBlocks(context.Background(), "thr-held")
+		for _, b := range blocks {
+			if b.Kind == protocol.BlockKindPlan && b.Status == string(protocol.PlanProposed) {
+				return true
+			}
+		}
+		return false
+	})
+	if err := coord.DecidePlan(context.Background(), "thr-held", "plan-1", protocol.PlanDecisionApprove, "", ""); err != nil {
+		t.Fatalf("Build on the held plan: %v", err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn holding the plan was not ended")
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-held")
+	if got := planBlock(t, store, "thr-held").Status; got != string(protocol.PlanApproved) {
+		t.Fatalf("plan status = %q, want approved", got)
+	}
+	turns, _ := store.ListTurns(context.Background(), "thr-held")
+	if len(turns) != 2 || turns[0].Status != protocol.TurnStatusCompleted {
+		t.Fatalf("want the planning turn completed and an execution turn started, got %+v", turns)
 	}
 }
 

@@ -352,6 +352,8 @@ type claudeActiveTurn struct {
 	syntheticAPIErrorCode string
 	syntheticAPIErrorText string
 	bypassDowngradedTo    string
+	// agentPlanMode: the agent entered plan mode on its own (EnterPlanMode) in a normal turn.
+	agentPlanMode bool
 	sawResult             bool
 	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
 	waitingOn      int
@@ -596,6 +598,10 @@ func (t *claudeActiveTurn) handleLine(line string) {
 	case "system":
 		// session_id already captured above on subtype=="init".
 		switch env.Subtype {
+		case "status":
+			if env.PermissionMode != "" {
+				t.notePermissionMode(env.PermissionMode)
+			}
 		case "init":
 			if resolveClaudePermissionMode(t.req) == "bypassPermissions" &&
 				env.PermissionMode != "" &&

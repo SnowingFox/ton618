@@ -2,8 +2,16 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import { NextResponse, type NextRequest } from "next/server"
+import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
 
 /**
+ * Two jobs:
+ *
+ * 1. Every environment, every path: a path with a malformed percent-escape answers 400 (review
+ *    INF-7). Next's router would otherwise throw on it and answer 500 (Cloudflare shows 520).
+ *
+ * 2. `next dev` only, /api and /ws: the bridge to a local ton618-server below.
+ *
  * Dev-only bridge to a local ton618-server, mirroring the Vite proxy in apps/web/vite.config.ts.
  *
  * A local-mode server trusts the browser only with the local owner secret (the ton618_ls
@@ -42,8 +50,14 @@ function localSecret(): string | undefined {
   }
 }
 
+/** The paths the dev bridge rewrites (the old matcher: /api/:path*, /ws/:path*). */
+function isServerPath(pathname: string): boolean {
+  return /^\/(api|ws)(\/|$)/.test(pathname)
+}
+
 export function proxy(request: NextRequest) {
-  if (!DEV) return NextResponse.next()
+  if (!isDecodablePath(request.nextUrl.pathname)) return badPathResponse()
+  if (!DEV || !isServerPath(request.nextUrl.pathname)) return NextResponse.next()
 
   const headers = new Headers(request.headers)
   let changed = false
@@ -70,8 +84,4 @@ export function proxy(request: NextRequest) {
   }
 
   return changed ? NextResponse.next({ request: { headers } }) : NextResponse.next()
-}
-
-export const config = {
-  matcher: ["/api/:path*", "/ws/:path*"],
 }
