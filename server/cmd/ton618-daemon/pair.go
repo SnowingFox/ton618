@@ -272,7 +272,7 @@ func runPair(args []string) int {
 		if *foreground {
 			return runForeground(ctx, *configPath, existing)
 		}
-		return installAndWait(ctx, svcLabel, *configPath, existing, os.Stdout)
+		return installAndWait(ctx, svcLabel, *configPath, existing, false, os.Stdout)
 	}
 
 	p := pairer{server: serverURL, http: &http.Client{Timeout: 20 * time.Second}, out: os.Stdout}
@@ -305,7 +305,7 @@ func runPair(args []string) int {
 	if *foreground {
 		return runForeground(ctx, *configPath, saved)
 	}
-	return installAndWait(ctx, svcLabel, *configPath, saved, os.Stdout)
+	return installAndWait(ctx, svcLabel, *configPath, saved, true, os.Stdout)
 }
 
 func sameServer(a, b string) bool {
@@ -321,26 +321,33 @@ func runForeground(ctx context.Context, configPath string, saved savedConfig) in
 // installAndWait installs (or refreshes) the service for the pairing and waits until the
 // daemon reports it is connected. Where no service manager is available it says so and runs
 // in the foreground, as before.
-func installAndWait(ctx context.Context, label, configPath string, saved savedConfig, out io.Writer) int {
+// newPairing: a pairing was just written, so a service already running the old one restarts.
+func installAndWait(ctx context.Context, label, configPath string, saved savedConfig, newPairing bool, out io.Writer) int {
 	mgr, err := newServiceManager(label)
 	if err != nil {
 		fmt.Fprintf(out, "Can't install the background service: %v.\nRunning in this terminal instead; keep it open.\n", err)
 		return runForeground(ctx, configPath, saved)
 	}
-	if code := ensureService(mgr, label, configPath, out); code != 0 {
+	changed, code := ensureService(mgr, label, configPath, out)
+	if code != 0 {
 		return code
 	}
-	return waitConnected(ctx, mgr, statePathFor(configPath), 45*time.Second, out)
+	if newPairing && !changed {
+		if err := mgr.Restart(); err != nil {
+			return fatalf("restart %s: %v", mgr.Describe(), err)
+		}
+	}
+	return waitConnected(ctx, mgr, statePathFor(configPath), saved.NodeID, 45*time.Second, out)
 }
 
 // ensureService installs or refreshes the service. Another daemon already running this pairing
 // in the foreground (an older `pair`, `run`) is stopped first so the two never fight.
-func ensureService(mgr serviceManager, label, configPath string, out io.Writer) int {
+func ensureService(mgr serviceManager, label, configPath string, out io.Writer) (changed bool, code int) {
 	bin, err := daemonBinaryPath()
 	if err != nil {
-		return fatalf("can't find this program's path: %v", err)
+		return false, fatalf("can't find this program's path: %v", err)
 	}
-	if st, err := readState(statePathFor(configPath)); err == nil && st.live() && st.RunsAs != "service" && st.PID != os.Getpid() {
+	if st, err := readState(statePathFor(configPath)); err == nil && st.live() && st.Label == "" && st.PID != os.Getpid() {
 		fmt.Fprintf(out, "Stopping the ton618-daemon already running in a terminal (pid %d)...\n", st.PID)
 		if p, err := os.FindProcess(st.PID); err == nil {
 			_ = p.Signal(os.Interrupt)
@@ -359,9 +366,9 @@ func ensureService(mgr serviceManager, label, configPath string, out io.Writer) 
 		Home:       home,
 		Env:        captureEnv(os.Getenv, home),
 	}
-	changed, err := mgr.Install(spec)
+	changed, err = mgr.Install(spec)
 	if err != nil {
-		return fatalf("install %s: %v", mgr.Describe(), err)
+		return false, fatalf("install %s: %v", mgr.Describe(), err)
 	}
 	if changed {
 		fmt.Fprintf(out, "Installed %s (%s).\n", mgr.Describe(), mgr.UnitPath())
@@ -371,7 +378,7 @@ func ensureService(mgr serviceManager, label, configPath string, out io.Writer) 
 	for _, n := range mgr.Notes() {
 		fmt.Fprintln(out, n)
 	}
-	return 0
+	return changed, 0
 }
 
 // daemonBinaryPath is the absolute, symlink-resolved path of this program. A Homebrew-style
@@ -392,12 +399,13 @@ func daemonBinaryPath() (string, error) {
 	return exe, nil
 }
 
-// waitConnected polls the daemon's state file until it reports a connection.
-func waitConnected(ctx context.Context, mgr serviceManager, statePath string, timeout time.Duration, out io.Writer) int {
+// waitConnected polls the daemon's state file until the daemon running nodeID (any, when empty)
+// reports a connection.
+func waitConnected(ctx context.Context, mgr serviceManager, statePath, nodeID string, timeout time.Duration, out io.Writer) int {
 	deadline := time.Now().Add(timeout)
 	var last daemonState
 	for {
-		if st, err := readState(statePath); err == nil {
+		if st, err := readState(statePath); err == nil && (nodeID == "" || st.NodeID == nodeID) {
 			last = st
 			if st.Connected && st.live() {
 				fmt.Fprintf(out, "Connected as %s. It keeps running in the background, after you close this terminal and after a restart.\n", st.NodeID)
@@ -524,9 +532,9 @@ func runWithConfig(ctx context.Context, configPath string, saved savedConfig, ru
 		if st.RunsAs != "" {
 			how = fmt.Sprintf("ton618-daemon (%s, pid %d)", st.RunsAs, st.PID)
 		}
-		if runsAs == "service" {
-			// Someone else runs it (the desktop app, a terminal): stay out of the way without
-			// exiting, so the service manager does not restart us in a loop.
+		if label != "" {
+			// Someone else runs it (a terminal): stay out of the way without exiting, so the
+			// service manager does not restart us in a loop.
 			logger.Printf("%s already runs this pairing; waiting for it to stop", how)
 			return waitForLock(ctx, configPath, saved, runsAs, label, logger)
 		}

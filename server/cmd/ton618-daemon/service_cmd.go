@@ -177,7 +177,7 @@ func runStart(args []string) int {
 		if !errors.Is(err, errServiceNotInstalled) {
 			return fatalf("start: %v", err)
 		}
-		if code := ensureService(mgr, label, *f.configPath, os.Stdout); code != 0 {
+		if _, code := ensureService(mgr, label, *f.configPath, os.Stdout); code != 0 {
 			return code
 		}
 	} else {
@@ -188,7 +188,7 @@ func runStart(args []string) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	return waitConnected(ctx, mgr, statePathFor(*f.configPath), *wait, os.Stdout)
+	return waitConnected(ctx, mgr, statePathFor(*f.configPath), "", *wait, os.Stdout)
 }
 
 func runStop(args []string) int {
@@ -239,7 +239,7 @@ func runRestart(args []string) int {
 	fmt.Printf("Restarted %s.\n", mgr.Describe())
 	ctx, stop := signalContext()
 	defer stop()
-	return waitConnected(ctx, mgr, statePathFor(*f.configPath), 45*time.Second, os.Stdout)
+	return waitConnected(ctx, mgr, statePathFor(*f.configPath), "", 45*time.Second, os.Stdout)
 }
 
 func runUninstall(args []string) int {
@@ -422,7 +422,7 @@ func runInstall(args []string) int {
 	if err != nil {
 		return fatalf("install: %v", err)
 	}
-	if code := ensureService(mgr, label, *f.configPath, os.Stderr); code != 0 {
+	if _, code := ensureService(mgr, label, *f.configPath, os.Stderr); code != 0 {
 		return code
 	}
 	if token != "" && loadErr == nil && existing.Token != token {
@@ -435,7 +435,7 @@ func runInstall(args []string) int {
 	}
 	if *wait > 0 {
 		ctx, stop := signalContext()
-		_ = waitConnected(ctx, mgr, statePathFor(*f.configPath), *wait, io.Discard)
+		_ = waitConnected(ctx, mgr, statePathFor(*f.configPath), "", *wait, io.Discard)
 		stop()
 	}
 	raw, _ := json.MarshalIndent(collectStatus(*f.configPath, label), "", "  ")

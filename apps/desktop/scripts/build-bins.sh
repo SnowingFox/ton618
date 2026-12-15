@@ -14,9 +14,10 @@ rm -rf "$out"
 for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
   os="${target%/*}"
   goarch="${target#*/}"
-  # electron-builder names architectures arm64 and x64.
+  # electron-builder's ${os} is mac|linux and its ${arch} is arm64|x64.
   case "$goarch" in amd64) arch=x64 ;; *) arch="$goarch" ;; esac
-  dir="$out/$os-$arch"
+  case "$os" in darwin) ebos=mac ;; *) ebos="$os" ;; esac
+  dir="$out/$ebos-$arch"
   mkdir -p "$dir"
   for cmd in ton618-daemon ton618-server; do
     (cd "$root/server" && CGO_ENABLED=0 GOOS="$os" GOARCH="$goarch" go build -trimpath \

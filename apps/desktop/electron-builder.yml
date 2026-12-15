@@ -15,8 +15,7 @@ asarUnpack:
 # TON-143: the Go binaries the app runs (ton618-daemon for this computer's device, and
 # ton618-server for local mode), built per OS/arch by scripts/build-bins.sh. They land in
 # <app>/Contents/Resources/bin (process.resourcesPath/bin), where daemon-manager.ts and
-# server-manager.ts look first. A missing directory fails the build instead of shipping an
-# app without them.
+# server-manager.ts look first. ${os} is mac|linux here, matching build-bins.sh's directories.
 extraResources:
   - from: bin/${os}-${arch}
     to: bin
