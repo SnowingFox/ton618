@@ -4,15 +4,14 @@ import type { Flow } from "@ton618/core";
 import { Skeleton } from "@ton618/ui";
 import { useCaptainPRIndex } from "./flow-hover";
 import { FlowRuns } from "./flow-runs";
-import { FlowsSituation, useCaptainFlows } from "./flows-tab";
+import { useCaptainFlows } from "./flows-tab";
 
 /** Runs shown on Overview; the rest are one click away in the Flows tab. */
-const OVERVIEW_RUNS = 2;
+const OVERVIEW_RUNS = 1;
 
 /**
- * Flows on the captain Overview: the first runs as Actions pipelines (a small part of the
- * Flows tab), with the situation line and a way into the tab. Hidden when the captain has
- * never drawn a flow.
+ * Flows on the captain Overview: the top run as an Actions pipeline (a small part of the
+ * Flows tab) and a way into the tab. Hidden when the captain has never drawn a flow.
  */
 export function FlowsSummaryRow({
   captainId,
@@ -40,7 +39,6 @@ export function FlowsSummaryRow({
       >
         <Workflow className="size-3.5 shrink-0 text-muted-foreground-2" />
         Flows
-        {query.isLoading ? <Skeleton className="h-3 w-28" /> : <FlowsSituation flows={active} captainName={captainName} />}
         <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
       </button>
       {query.isLoading ? (
