@@ -96,6 +96,9 @@ type DaemonClient struct {
 
 	detachedMu sync.Mutex
 	detached   map[string]*daemonStream // streams kept alive after a disconnect
+
+	drainingMu sync.Mutex
+	draining   map[*daemonSession]struct{} // sessions of a draining server generation (node.drain)
 }
 
 // NewDaemonClient constructs a DaemonClient with safe defaults.
@@ -308,6 +311,7 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		var readErr error
 		// Reported last, after the session is torn down (streams released), as before.
 		defer func() { served <- readErr }()
+		defer c.forgetDraining(sess)
 		defer sessionCancel()
 		defer c.clearSession(sess)
 		defer sess.failPending()
@@ -334,9 +338,21 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		return err
 	case <-sess.drainCh:
 		c.cfg.Logger.Printf("server is handing over to a new generation; reconnecting (the old session keeps its running streams)")
+		c.drainingMu.Lock()
+		if c.draining == nil {
+			c.draining = make(map[*daemonSession]struct{})
+		}
+		c.draining[sess] = struct{}{}
+		c.drainingMu.Unlock()
 		c.clearSession(sess)
 		return ErrServerDraining
 	}
+}
+
+func (c *DaemonClient) forgetDraining(s *daemonSession) {
+	c.drainingMu.Lock()
+	delete(c.draining, s)
+	c.drainingMu.Unlock()
 }
 
 // ErrServerDraining: the server generation this daemon was connected to is draining (hot
@@ -675,9 +691,18 @@ func (c *DaemonClient) DetachedStreams() (streams int, bufferedBytes int) {
 func (c *DaemonClient) ActiveWork() int {
 	n := 0
 	c.sessMu.Lock()
-	sess := c.sess
+	sessions := []*daemonSession{c.sess}
 	c.sessMu.Unlock()
-	if sess != nil {
+	// Sessions a draining server generation still uses for its turns count too (TON-145).
+	c.drainingMu.Lock()
+	for s := range c.draining {
+		sessions = append(sessions, s)
+	}
+	c.drainingMu.Unlock()
+	for _, sess := range sessions {
+		if sess == nil {
+			continue
+		}
 		sess.streamMu.Lock()
 		n += len(sess.streams)
 		sess.streamMu.Unlock()
