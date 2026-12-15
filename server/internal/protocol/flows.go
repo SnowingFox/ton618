@@ -76,6 +76,9 @@ type FlowStepIssueRef struct {
 	SubIssueCount     int         `json:"subIssueCount,omitempty"`
 	SubIssueDoneCount int         `json:"subIssueDoneCount,omitempty"`
 	PRCount           int         `json:"prCount,omitempty"`
+	// Assignee is the thread the issue is assigned to (the crew on it), so a step's hover can
+	// show who works on it even when no thread is linked to the step itself.
+	Assignee *FlowStepThreadRef `json:"assignee,omitempty"`
 }
 
 // FlowStepThreadRef is the linked thread (usually a crew thread).

@@ -1,9 +1,11 @@
 import * as React from "react";
 import { useFlows, type Flow } from "@ton618/core";
-import { Skeleton } from "@ton618/ui";
-import { applyFlowOrder, isStepLive, orderFlows } from "./flow-model";
+import { DotGridLoader, Skeleton } from "@ton618/ui";
+import { applyFlowOrder, orderFlows } from "./flow-model";
 import { useCaptainPRIndex } from "./flow-hover";
+import { useWorkingStepCount } from "./flow-live";
 import { FlowRuns } from "./flow-runs";
+import type { IssueTabRef } from "./workspace-panel-store";
 
 const ORDER_KEY = (captainId: string) => `ton618.flows-order.${captainId}`;
 
@@ -43,10 +45,10 @@ export function useCaptainFlows(captainId: string, state: "active" | "all" = "al
   return { query, ...ordered, saveOrder };
 }
 
-/** "4 need you · 4 jobs running · 2 proposals for Atlas" — zero parts drop out. */
+/** "4 need you · ⠿ 4 jobs running · 2 proposals for Atlas" — zero parts drop out. */
 export function FlowsSituation({ flows, captainName }: { flows: Flow[]; captainName: string }): React.JSX.Element {
   const needsYou = flows.reduce((n, f) => n + f.progress.needsYou, 0);
-  const running = flows.reduce((n, f) => n + f.steps.filter(isStepLive).length, 0);
+  const running = useWorkingStepCount(flows);
   const proposals = flows.reduce((n, f) => n + (f.proposals?.length ?? 0), 0);
   const parts = [
     needsYou > 0 ? (
@@ -54,7 +56,12 @@ export function FlowsSituation({ flows, captainName }: { flows: Flow[]; captainN
         {needsYou} need{needsYou === 1 ? "s" : ""} you
       </span>
     ) : null,
-    running > 0 ? <span key="r">{running} {running === 1 ? "job" : "jobs"} running</span> : null,
+    running > 0 ? (
+      <span key="r" data-slot="flows-running" className="inline-flex items-baseline gap-1.5">
+        <DotGridLoader size={9} label="Working" className="shrink-0 self-center text-muted-foreground-2" />
+        {running} {running === 1 ? "job" : "jobs"} running
+      </span>
+    ) : null,
     proposals > 0 ? (
       <span key="p">
         {proposals} {proposals === 1 ? "proposal" : "proposals"} for {captainName}
@@ -78,6 +85,8 @@ export interface FlowsTabProps {
   captainName?: string;
   /** Open a crew thread. */
   onOpenThread?: (threadId: string) => void;
+  /** Open an issue in its own panel tab (from a step's hover). */
+  onOpenIssue?: (issue: IssueTabRef) => void;
   /** Kept for deep links from Overview; the run list shows every request at once. */
   initialFlow?: string;
   initialStep?: string;
@@ -88,7 +97,7 @@ export interface FlowsTabProps {
  * priority, drag a job into another stage to propose the move (the captain applies it), and
  * hover a run or a job for the details (crew, issue, PR state and checks).
  */
-export function FlowsTab({ captainId, captainName = "the captain", onOpenThread, initialFlow }: FlowsTabProps): React.JSX.Element {
+export function FlowsTab({ captainId, captainName = "the captain", onOpenThread, onOpenIssue, initialFlow }: FlowsTabProps): React.JSX.Element {
   const { query, active, finished, saveOrder } = useCaptainFlows(captainId);
   const prIndex = useCaptainPRIndex(captainId);
   const scroller = React.useRef<HTMLDivElement>(null);
@@ -140,6 +149,7 @@ export function FlowsTab({ captainId, captainName = "the captain", onOpenThread,
           prIndex={prIndex}
           onReorder={saveOrder}
           onOpenThread={onOpenThread}
+          onOpenIssue={onOpenIssue}
         />
       </div>
     </div>

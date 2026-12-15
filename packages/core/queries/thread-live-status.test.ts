@@ -9,6 +9,7 @@ import {
   helloDisagreesWithDetail,
   isThreadStatusWorking,
   readThreadLiveStatus,
+  readThreadLiveStatuses,
 } from "./thread-live-status";
 
 /* TON-138: thread glyphs read a thread's current status; a socket hello re-syncs a detail
@@ -96,5 +97,26 @@ describe("countWorkingThreads", () => {
     assert.equal(countWorkingThreads(client, crew), 2);
     assert.equal(countWorkingThreads(undefined, crew), 1);
     assert.equal(countWorkingThreads(client, []), 0);
+  });
+});
+
+describe("readThreadLiveStatuses (TON-151: a flow's crew threads at once)", () => {
+  it("returns the known statuses by id and leaves unknown threads out", () => {
+    const client = new QueryClient();
+    client.setQueryData<FleetSummary>(queryKeys.fleet.summary(), {
+      threads: [
+        { threadId: "a", status: "running" },
+        { threadId: "b", status: "idle", liveActive: true },
+        { threadId: "c", status: "idle" },
+      ],
+      captains: [],
+    } as unknown as FleetSummary);
+    const live = readThreadLiveStatuses(client, ["a", "b", "c", "unknown", "a", ""]);
+    assert.deepEqual([...live.entries()].sort(), [
+      ["a", "running"],
+      ["b", "running"],
+      ["c", "idle"],
+    ]);
+    assert.equal(readThreadLiveStatuses(undefined, ["a"]).size, 0);
   });
 });

@@ -308,6 +308,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		}
 		for _, iss := range list {
 			issues[iss.ID] = iss
+			// The issue's assignee rides along with the step threads (one query for both).
+			if iss.AssignedThreadID != "" {
+				threadIDs = append(threadIDs, iss.AssignedThreadID)
+			}
 		}
 	}
 	threads := make(map[string]protocol.FlowStepThreadRef)
@@ -349,6 +353,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			st.Issue = &protocol.FlowStepIssueRef{
 				ID: iss.ID, Code: iss.Code, Title: iss.Title, Status: iss.Status, NeedsYou: iss.NeedsYou,
 				SubIssueCount: iss.SubIssueCount, SubIssueDoneCount: iss.SubIssueDoneCount, PRCount: iss.PRCount,
+			}
+			if th, ok := threads[iss.AssignedThreadID]; ok {
+				cp := th
+				st.Issue.Assignee = &cp
 			}
 			for _, l := range iss.Links {
 				if l.Kind == protocol.IssueLinkPR && l.PRURL != "" {

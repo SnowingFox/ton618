@@ -68,6 +68,7 @@ import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
+import type { IssueTabRef } from "./workspace-panel-store";
 import {
   effectivePullRequestState,
   recentPullRequests,
@@ -80,6 +81,8 @@ export interface BotOverviewProps {
   thread?: Thread;
   stream?: ThreadStreamState;
   onOpenIssue: (issue: Issue) => void;
+  /** Opens an issue tab from a bare ref (a flow step's issue). Defaults to `onOpenIssue`'s tab. */
+  onOpenIssueTab?: (issue: IssueTabRef) => void;
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
@@ -521,6 +524,7 @@ export function BotOverview({
   thread,
   stream,
   onOpenIssue,
+  onOpenIssueTab,
   onOpenSubagent,
   onNavigateThread,
   onOpenTab,
@@ -650,6 +654,7 @@ export function BotOverview({
         captainName={bot?.name}
         onOpen={(code, step) => (onOpenFlow ? onOpenFlow(code, step) : onOpenTab?.("flows"))}
         onOpenThread={onNavigateThread}
+        onOpenIssue={onOpenIssueTab}
         onJumpToRequest={onJumpToRequest}
       />
 
