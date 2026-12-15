@@ -107,6 +107,12 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 		t.Helper()
 		th.WorkspaceID, th.TargetID, th.ProjectID, th.Cwd = wsA.ID, tgt.ID, proj.ID, base
 		th.Harness, th.CreatedByUserID, th.TitleSource = protocol.HarnessClaudeCode, alice.ID, "user"
+		// carol edits alice's workspace threads (TON-116): a comment wakes only threads its
+		// author may change; what is tested here is whose identity the wake runs as. The private
+		// thread stays alice's alone.
+		if th.Visibility != "private" {
+			th.EditorUserIDs = []string{carol.ID}
+		}
 		th.RouteID = "sub-claude"
 		created, err := store.CreateThread(ctx, th)
 		if err != nil {
