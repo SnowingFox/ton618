@@ -346,6 +346,13 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		return out
 	}
 
+	// TON-144: a CLI subscription found on the computer is used only after Connect.
+	rec0 := httptest.NewRecorder()
+	router.ServeHTTP(rec0, httptest.NewRequest(http.MethodPost, "/api/providers/codex/reconnect", bytes.NewBufferString(`{}`)))
+	if rec0.Code != http.StatusOK {
+		t.Fatalf("connect codex: %d %s", rec0.Code, rec0.Body.String())
+	}
+
 	// Baseline: both Magpie (2) and Codex (5) models present, route resolves Magpie.
 	if models := getModels(); len(models) != magpieCount+codexCount {
 		t.Fatalf("expected %d initial models (%d magpie + %d codex), got %d", magpieCount+codexCount, magpieCount, codexCount, len(models))
@@ -376,8 +383,10 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		}
 	}
 	route = srv.ResolveModelRouteForUser(context.Background(), db.DefaultWorkspaceID, db.DefaultUserID, "magpie", "auto/claude-opus-5-5")
-	if route.RouteKind != "" || route.Meta.BaseURL != "" {
-		t.Fatalf("expected empty route for disconnected magpie, got %+v", route)
+	if route.RouteKind != protocol.RouteKindMagpie || route.Meta.BaseURL != "" {
+		// TON-144: an unreachable Magpie route (preflight fails it as magpie_unavailable),
+		// never a fallback that runs the Magpie id on the harness's own login.
+		t.Fatalf("expected an unreachable magpie route for disconnected magpie, got %+v", route)
 	}
 	// Refresh while disconnected reports disconnected=true.
 	rec = httptest.NewRecorder()
@@ -391,36 +400,38 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		t.Fatalf("expected refresh on disconnected magpie to return ok=false disconnected=true, got %+v", discRefresh)
 	}
 
-	// 2. Disconnect Codex subscription -> Codex models, quotas, and route vanish.
+	// 2. Disconnect Codex subscription -> back to found (TON-144): listed but not usable, its
+	// quota says connected:false.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/providers/codex/disconnect", bytes.NewBufferString(`{}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disconnect codex failed: %d body=%s", rec.Code, rec.Body.String())
 	}
-	if models := getModels(); len(models) != 0 {
-		t.Fatalf("expected 0 models after disconnecting magpie and codex, got %d", len(models))
+	for _, m := range getModels() {
+		if !m.Unavailable || m.UnavailableCode != provider.UnavailableNotConnected {
+			t.Fatalf("codex model after disconnect = %+v, want found (not_connected)", m)
+		}
 	}
-	if quotas := getQuotas(); len(quotas) != 0 {
-		t.Fatalf("expected 0 quotas after disconnecting magpie and codex, got %+v", quotas)
-	}
-	codexRoute := srv.ResolveModelRouteForUser(context.Background(), db.DefaultWorkspaceID, db.DefaultUserID, "subscription:codex", "gpt-6.2-astra")
-	if codexRoute.RouteKind != "" {
-		t.Fatalf("expected empty route for disconnected codex subscription, got %+v", codexRoute)
+	for _, q := range getQuotas() {
+		if q.Provider == "codex" && (q.Connected == nil || *q.Connected) {
+			t.Fatalf("codex quota after disconnect = %+v, want connected:false", q)
+		}
 	}
 
-	// 3. Reconnect Magpie -> Magpie models & cursor quota return, while codex remains disconnected.
+	// 3. Reconnect Magpie -> Magpie models return; codex stays found (not usable).
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/providers/magpie/reconnect", bytes.NewBufferString(`{}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reconnect magpie failed: %d body=%s", rec.Code, rec.Body.String())
 	}
-	if models := getModels(); len(models) != magpieCount {
-		t.Fatalf("expected %d magpie models after reconnecting magpie, got %d", magpieCount, len(models))
-	}
-	for _, q := range getQuotas() {
-		if q.Provider == "codex" {
-			t.Fatalf("expected codex quota to stay hidden while codex is disconnected, got %+v", q)
+	usable := 0
+	for _, m := range getModels() {
+		if !m.Unavailable {
+			usable++
 		}
+	}
+	if usable != magpieCount {
+		t.Fatalf("expected %d usable magpie models after reconnecting magpie, got %d", magpieCount, usable)
 	}
 
 	// 4. Reconnect Codex -> all 7 models & codex quotas restored.
@@ -527,23 +538,36 @@ func TestProviderDisconnectPersistsInDBAndPreservesBYOK(t *testing.T) {
 	// Spin up brand-new Server #2 (simulating process restart) against the same DB.
 	srv2, router2 := newSrv()
 
-	// GET /api/models on Server #2 should ONLY contain the BYOK model (Magpie & Codex remain disconnected).
+	// GET /api/models on Server #2: only the BYOK model is usable (Magpie off survives the restart;
+	// Codex is found, not connected: listed muted, TON-144).
 	rec = httptest.NewRecorder()
 	router2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
 	var models []protocol.ModelCatalogEntry
 	_ = json.Unmarshal(rec.Body.Bytes(), &models)
-	if len(models) != 1 || models[0].RouteKind != protocol.RouteKindBYOK || models[0].Key != "gpt-5.4" {
-		t.Fatalf("expected only BYOK model after restart with magpie+codex disconnected, got %+v", models)
+	var usable []protocol.ModelCatalogEntry
+	for _, m := range models {
+		if m.RouteKind == protocol.RouteKindMagpie {
+			t.Fatalf("magpie model after restart with magpie off: %+v", m)
+		}
+		if !m.Unavailable {
+			usable = append(usable, m)
+		}
+	}
+	if len(usable) != 1 || usable[0].RouteKind != protocol.RouteKindBYOK || usable[0].Key != "gpt-5.4" {
+		t.Fatalf("expected only the BYOK model usable after restart, got %+v", usable)
 	}
 
-	// GET /api/quotas on Server #2 must filter out previously persisted DB codex quotas.
+	// GET /api/quotas on Server #2: Magpie quotas stay hidden; a codex quota says connected:false.
 	rec = httptest.NewRecorder()
 	router2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/quotas", nil))
 	var quotas []protocol.QuotaStatus
 	_ = json.Unmarshal(rec.Body.Bytes(), &quotas)
 	for _, q := range quotas {
-		if q.Provider == "codex" || q.Source == protocol.QuotaSourceMagpie {
-			t.Fatalf("disconnected quota persisted in DB leaked in GET /api/quotas: %+v", q)
+		if q.Source == protocol.QuotaSourceMagpie {
+			t.Fatalf("magpie quota leaked while magpie is off: %+v", q)
+		}
+		if q.Provider == "codex" && (q.Connected == nil || *q.Connected) {
+			t.Fatalf("codex quota after disconnect = %+v, want connected:false", q)
 		}
 	}
 

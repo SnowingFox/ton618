@@ -638,7 +638,11 @@ type ModelCatalogEntry struct {
 	// UnavailableReason says why and Connect names what fixes it ("official" | "codex" | "claude").
 	Unavailable       bool   `json:"unavailable,omitempty"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
-	Connect           string `json:"connect,omitempty"`
+	// UnavailableCode is the machine form of UnavailableReason (TON-144): "not_connected" (a CLI
+	// subscription found on a device that the user hasn't connected), "signed_out",
+	// "official_unavailable". Pickers list these entries muted with the reason, not selectable.
+	UnavailableCode string `json:"unavailableCode,omitempty"`
+	Connect         string `json:"connect,omitempty"`
 	// SignedOut: a subscription whose CLI is installed but signed out on the caller's computer,
 	// with no web sign-in. Pickers don't offer it (it stays resolvable for a thread already on it).
 	SignedOut bool `json:"signedOut,omitempty"`
@@ -720,6 +724,10 @@ type QuotaStatus struct {
 	Windows      []QuotaWindow  `json:"windows"`
 	ProbedAt     string         `json:"probedAt,omitempty"`
 	UpdatedAt    string         `json:"updatedAt"`
+	// Connected is set per caller on CLI subscription quotas (claude, codex, opencode) (TON-144):
+	// true when the caller clicked Connect for that provider or signed in to it on the web.
+	// Detection alone never connects a subscription; unset on other quotas.
+	Connected *bool `json:"connected,omitempty"`
 }
 
 // FavoriteModelSlot matches @ton618/core/protocol FavoriteModelSlot.

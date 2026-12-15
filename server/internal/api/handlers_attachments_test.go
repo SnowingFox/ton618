@@ -409,7 +409,9 @@ func TestAttachmentUploadTurnSendHydrationServingAndOrphanCleanup(t *testing.T) 
 		Title:       "Blob Attachment Turn Test",
 		Harness:     protocol.HarnessClaudeCode,
 		ModelKey:    "claude-sonnet-4-5",
-		RouteID:     "magpie",
+		// No Magpie gateway runs in this test: since TON-144 a magpie route without one fails
+		// before launch, so the turn uses the default route (this test is about attachments).
+		RouteID: "",
 	})
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)

@@ -44,6 +44,12 @@ export interface ModelCatalogEntry {
   unavailable?: boolean;
   /** Why the route can't run ("Official gateway not configured"); settings only. */
   unavailableReason?: string;
+  /**
+   * Machine form of the reason (TON-144): "not_connected" (a CLI subscription found on a device
+   * that this user hasn't connected), "signed_out", "official_unavailable". Pickers list these
+   * entries muted with the reason and don't let them be picked.
+   */
+  unavailableCode?: "not_connected" | "signed_out" | "official_unavailable" | string;
   /** What fixes an unavailable route (Settings → Models deep link). */
   connect?: ModelConnectTarget;
   /**

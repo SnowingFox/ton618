@@ -37,6 +37,9 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "missing_api_key",
   "upstream_auth_failed",
   "personal_route_not_yours",
+  "route_mismatch",
+  "magpie_unavailable",
+  "device_offline",
 ]);
 
 /**
@@ -92,6 +95,9 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   missing_api_key: "API key missing",
   upstream_auth_failed: "Sign-in rejected",
   personal_route_not_yours: "Pick your own model",
+  route_mismatch: "Model not available here",
+  magpie_unavailable: "Magpie isn't reachable",
+  device_offline: "Device went offline",
 };
 
 /**

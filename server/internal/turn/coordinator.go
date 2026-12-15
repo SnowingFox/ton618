@@ -214,6 +214,9 @@ type managedTurn struct {
 	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
 	targetName string
 	webSignIn  bool
+	// nodeID is the device node the turn runs on ("" for cloud machines and the embedded node's
+	// default); a failure while that node is gone reads "device went offline" (TON-144).
+	nodeID string
 	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
 	// servers are that user's. Set when the slot is reserved and never changed.
 	actingUser string
@@ -1155,6 +1158,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.res = res
 	l.m.isCloudMachine = tgtCfg.MachineID != ""
 	l.m.targetName = tgtCfg.Name
+	if tgtCfg.MachineID == "" {
+		l.m.nodeID = tgtCfg.NodeID
+	}
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
@@ -2993,6 +2999,10 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		if execTarget == nil {
 			return protocol.BtwAnswer{}, errors.New("execution target unavailable")
 		}
+		// The side question runs the thread's model like a turn: never one its route can't serve.
+		if rerr := RouteCoherence(thread.Harness, thread.RouteID, thread.ModelKey, RouteInfo{RouteKind: turnReq.RouteKind, Meta: turnReq.RouteMeta}); rerr != nil {
+			return protocol.BtwAnswer{}, rerr
+		}
 		if thread.HarnessSessionID == "" {
 			// No session to fork: answer from the carried-over conversation (TON-141). No
 			// summarization here: a side question must answer quickly; a stored summary is
@@ -3532,6 +3542,11 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 				}
 			}
 		}
+	}
+	switch r := strings.ToLower(strings.TrimSpace(routeID)); {
+	case r == "magpie":
+		// No resolver gave a Magpie gateway: an unreachable Magpie route (preflight fails it).
+		return RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: routeID, ProviderModelID: modelKey}}
 	}
 	return RouteInfo{
 		RouteKind: protocol.RouteKindSubscription,

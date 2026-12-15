@@ -46,7 +46,7 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 			store := newMemStore()
 			store.threads["th"] = protocol.Thread{
 				ID: "th", WorkspaceID: "default", TargetID: "local-target", Title: "x",
-				Harness: protocol.HarnessClaudeCode, ModelKey: "claude-opus-5-5", RouteID: tc.route.Meta.RouteID,
+				Harness: protocol.HarnessClaudeCode, ModelKey: modelFor(tc.route.Meta.RouteID), RouteID: tc.route.Meta.RouteID,
 				Status: protocol.ThreadStatusIdle,
 			}
 			var started atomic.Bool
@@ -79,4 +79,13 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// modelFor picks a model key the route actually serves, so these cases exercise availability
+// and not the (harness, route, model) coherence guard.
+func modelFor(routeID string) string {
+	if routeID == "official" {
+		return "official/anthropic/claude-opus-5-5"
+	}
+	return "claude-opus-5-5"
 }

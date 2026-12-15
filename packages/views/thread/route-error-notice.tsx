@@ -16,6 +16,9 @@ export const ROUTE_ERROR_CODES = [
   "missing_api_key",
   "upstream_auth_failed",
   "personal_route_not_yours",
+  "route_mismatch",
+  "magpie_unavailable",
+  "device_offline",
 ] as const;
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
@@ -97,6 +100,28 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         title: "Pick your own model",
         body: PERSONAL_ROUTE_NOT_YOURS_BODY,
         action: { label: "Pick a model", pickModel: true },
+        calm: true,
+      };
+    case "route_mismatch":
+      // "GPT-6.3 Astra isn't available on Claude Code here. Pick a model to continue." (TON-144)
+      return {
+        title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "This model isn't available here",
+        body: "Pick a model this harness can run.",
+        action: { label: "Pick model", pickModel: true },
+        calm: true,
+      };
+    case "magpie_unavailable":
+      return {
+        title: "Magpie isn't reachable",
+        body: body || "Start Magpie on your computer, or pick another model.",
+        action: { label: "Pick model", pickModel: true },
+        calm: true,
+      };
+    case "device_offline":
+      return {
+        title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "The device went offline",
+        body: "Send again once it's back online.",
+        action: { label: "Open devices", href: "/devices" },
         calm: true,
       };
     case "missing_api_key":
