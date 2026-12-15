@@ -797,6 +797,10 @@ type pairedDevice struct {
 	LastSeenAt  string `json:"lastSeenAt,omitempty"`
 	CreatedAt   string `json:"createdAt"`
 	RevokedAt   string `json:"revokedAt,omitempty"`
+	// RunsAs is how the device is kept online (TON-143): what its daemon reports while
+	// connected (service | desktop | terminal); while offline, "desktop" for a computer the
+	// desktop app added, else empty.
+	RunsAs string `json:"runsAs,omitempty"`
 }
 
 func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
@@ -814,6 +818,9 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	if !n.LastSeenAt.IsZero() {
 		out.LastSeenAt = n.LastSeenAt.UTC().Format(time.RFC3339Nano)
 	}
+	if n.Desktop {
+		out.RunsAs = "desktop"
+	}
 	if n.RevokedAt != nil {
 		out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
 	} else if s.nodeHub != nil {
@@ -821,6 +828,9 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 			info := rt.Info()
 			out.Online = info.Status == protocol.NodeStatusOnline
 			out.LastSeenAt = info.LastSeenAt
+			if info.RunsAs != "" {
+				out.RunsAs = info.RunsAs
+			}
 		}
 	}
 	return out

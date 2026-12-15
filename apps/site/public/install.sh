@@ -4,8 +4,10 @@
 #   curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 #
 # It downloads the binary for this OS and CPU from the latest GitHub release, checks its
-# sha256, and puts it in a directory on your PATH (no sudo). Then run the `pair` command from
-# Add a device in the app.
+# sha256, and puts it in a directory on your PATH (no sudo). It does not pair or start anything.
+# Pairing (`ton618-daemon pair`) installs a background service, so the computer stays online
+# after the terminal closes and after a restart. If that service is already installed, it
+# restarts on the new binary by itself once no agent is running.
 #
 # Environment:
 #   TON618_VERSION      release tag to install (default: latest), e.g. v0.2.1
@@ -91,5 +93,4 @@ if ! on_path "$dir"; then
   say "Add it to your PATH:"
   say "  export PATH=\"$dir:\$PATH\""
 fi
-say ""
-say "Next: run the pair command from Add a device in the app."
+say "To connect this computer, run: ton618-daemon pair --server https://ton618.ai-skills.sh"

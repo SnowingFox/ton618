@@ -283,6 +283,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		Embedded:     false,
 		Status:       protocol.NodeStatusOnline,
 		Version:      strings.TrimSpace(reg.Version),
+		RunsAs:       normalizeRunsAs(reg.RunsAs),
 		Capabilities: caps,
 		LastSeenAt:   nowStr,
 		CreatedAt:    nowStr,
@@ -389,4 +390,13 @@ func ResolveTargetNode(r NodeLookup, tgt protocol.ExecutionTarget) (NodeRuntime,
 		return nil, fmt.Errorf("%w: local target %q has no node and no embedded local node is running", ErrNodeUnavailable, tgt.ID)
 	}
 	return rt, nil
+}
+
+// normalizeRunsAs keeps only the known RegisterPayload.RunsAs values.
+func normalizeRunsAs(v string) string {
+	switch v = strings.TrimSpace(v); v {
+	case "service", "desktop", "terminal":
+		return v
+	}
+	return ""
 }

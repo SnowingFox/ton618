@@ -29,8 +29,8 @@ func registerCommand(name, summary string, run func(args []string) int) {
 func init() {
 	registerCommand("daemon", "Run as the desktop app's edge node (the default when only flags are given)", runDaemonMode)
 	registerCommand("machine", "Run inside a cloud machine (configured from TON618_* environment)", runMachineMode)
-	registerCommand("pair", "Pair this computer with a ton618 server by approval code, then run", runPair)
-	registerCommand("run", "Run with the configuration saved by `pair` (~/.ton618/daemon.json)", runSaved)
+	registerCommand("pair", "Pair this computer with a ton618 server, then keep it connected as a background service", runPair)
+	registerCommand("run", "Run in this terminal with the pairing saved by `pair` (~/.ton618/daemon.json)", runSaved)
 	registerCommand("credential", "Git credential helper: get|store|erase (asks the running machine daemon)", runCredential)
 	registerCommand("version", "Print the version", func([]string) int {
 		fmt.Println(versionString())

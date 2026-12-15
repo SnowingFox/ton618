@@ -11,7 +11,7 @@ A **device** is your own computer connected to ton618. Threads on it use its fol
 Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker).
 
 1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
-2. **Download TON 618 Desktop.** The dialog offers the build for your computer: macOS (Apple silicon or Intel) or Linux (AppImage or .deb). Open it and sign in; signing in adds that computer, and the app keeps it connected.
+2. **Download TON 618 Desktop.** The dialog offers the build for your computer: macOS (Apple silicon or Intel) or Linux (AppImage or .deb). Open it, sign in, and choose **Add this Mac** when the app asks (it asks once; signing in alone never adds the computer). The app keeps it connected through a background service, so it stays online with the window closed and after a restart.
 3. **Inside the desktop app**, the dialog shows **This Mac** with **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
 
 The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on &lt;device&gt;**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
@@ -25,7 +25,19 @@ curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
 ```
 
-The `--key` is a single-use setup key (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code. Later, `ton618-daemon run` reconnects with the saved pairing.
+The `--key` is a single-use setup key (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code.
+
+`pair` installs a background service and returns as soon as the computer is connected: a LaunchAgent on macOS (`~/Library/LaunchAgents/ai.ton618.daemon.plist`, log in `~/Library/Logs/ton618/daemon.log`) or a systemd user unit on Linux (`ton618-daemon.service`, log in `~/.local/state/ton618/daemon.log`). It keeps running after you close the terminal, restarts if it crashes, and starts again after a reboot. On Linux it turns on lingering so the unit also runs while you're logged out; when that isn't allowed, `pair` prints the `sudo loginctl enable-linger` line an admin can run. Running `pair` again on a paired computer only makes sure the service is installed and running; `--force` pairs it again.
+
+| Command | What it does |
+| --- | --- |
+| `ton618-daemon status` | Pairing, service and connection |
+| `ton618-daemon stop` / `start` | Take the computer offline (it stays off after a reboot) / bring it back |
+| `ton618-daemon restart` | Restart the service |
+| `ton618-daemon logs [-f]` | The daemon's log |
+| `ton618-daemon uninstall` | Remove the service and the saved pairing (revoke the device in **Devices** to remove it from your account too) |
+
+When install.sh puts a new `ton618-daemon` in place, the running service notices and restarts on it once no agent is running on the computer. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
 
 The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64) from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), checks its sha256 and puts it on your `PATH` (no sudo). The same script is on the release itself:
 
@@ -45,7 +57,9 @@ ton devices approve K7QX-2M9P --name gpu-box
 
 The code is the proof that you're at that computer: whoever types it adds the computer to their own workspace, so only type a code you see on a screen in front of you and never share it. Pending codes aren't listed for anyone to pick, a code works once and expires after 5 minutes, and repeated wrong codes are paused for a minute. When the device connects, the daemon prints who approved it; if that isn't you, stop the command and revoke the device.
 
-`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
+`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
+
+An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
 
 ## Host cloud machines
 

@@ -1,7 +1,9 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   Menu,
+  powerMonitor,
   nativeImage,
   nativeTheme,
   safeStorage,
@@ -11,7 +13,7 @@ import {
 } from "electron";
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -78,6 +80,8 @@ const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
 let mainWindow: BrowserWindow | null = null;
 let windowStateTimer: ReturnType<typeof setTimeout> | null = null;
 let isQuitting = false;
+let quitAnswered = false;
+let takeOfflineOnQuit = false;
 let cleanupIpc: (() => void) | null = null;
 let updaterHandle: AutoUpdaterHandle | null = null;
 let authManager: AuthManager | null = null;
@@ -109,6 +113,21 @@ function handleIncomingDeepLink(rawUrl: string): void {
 }
 
 const serverManager = new ServerManager();
+
+/**
+ * The person turned "open at login" off in System Settings after the app turned it on once: a
+ * marker in userData keeps the app from turning it back on at every launch.
+ */
+function readLoginItemOptOut(): boolean {
+  const marker = join(app.getPath("userData"), "login-item-registered");
+  if (existsSync(marker)) return true;
+  try {
+    writeFileSync(marker, `${new Date().toISOString()}\n`, { mode: 0o600 });
+  } catch {
+    // Not fatal: at worst the login item is offered again next launch.
+  }
+  return false;
+}
 
 /** The local owner secret ton618-server writes on this computer (undefined when absent). */
 function readLocalSecret(): string | undefined {
@@ -603,6 +622,26 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     electronApp.setAppUserModelId("dev.ton618.desktop");
 
+    // Logout, restart and shutdown quit the app without the "Keep online?" prompt (it would
+    // block them); the device stays online (TON-143).
+    powerMonitor.on("shutdown", () => {
+      quitAnswered = true;
+    });
+
+    // TON-143: the app opens at login so its local server and daemon come back after a
+    // restart. A device added in remote mode does not need this: it runs as a background
+    // service on its own.
+    if (app.isPackaged && !userDataOverride && process.platform === "darwin") {
+      try {
+        const login = app.getLoginItemSettings();
+        if (!login.openAtLogin && !readLoginItemOptOut()) {
+          app.setLoginItemSettings({ openAtLogin: true });
+        }
+      } catch (err) {
+        console.warn("[ton618:desktop] could not register the login item:", err);
+      }
+    }
+
     if (process.platform === "darwin" && is.dev && existsSync(BUNDLED_ICON_PATH)) {
       const dockIcon = nativeImage.createFromPath(BUNDLED_ICON_PATH);
       if (!dockIcon.isEmpty()) {
@@ -727,6 +766,8 @@ if (!gotSingleInstanceLock) {
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
+      // Closing the window is not "quit from the menu": the device stays online (TON-143).
+      quitAnswered = true;
       app.quit();
     }
   });
@@ -738,6 +779,29 @@ if (!gotSingleInstanceLock) {
 
   app.on("before-quit", (event) => {
     if (isQuitting) return;
+    // TON-143: quitting from the menu while this computer is a device asks whether to keep it
+    // online (the background service keeps running) or take it offline.
+    if (
+      !quitAnswered &&
+      !updaterHandle?.isQuittingForUpdate() &&
+      daemonManager.isServiceMode()
+    ) {
+      event.preventDefault();
+      const choice = dialog.showMessageBoxSync({
+        type: "question",
+        buttons: ["Keep online", "Take offline", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+        message: "Keep this computer online?",
+        detail:
+          "Agents can keep running here after you quit. Take it offline to stop them until you open Ton618 again.",
+      });
+      if (choice === 2) return;
+      quitAnswered = true;
+      takeOfflineOnQuit = choice === 1;
+      app.quit();
+      return;
+    }
     isQuitting = true;
     saveMainWindowState();
     event.preventDefault();
@@ -747,7 +811,10 @@ if (!gotSingleInstanceLock) {
     cleanupBrowserIpc = null;
     browserHostBridge?.stop();
     browserManager.dispose();
-    void Promise.allSettled([daemonManager.stop(), serverManager.stop()]).finally(
+    const daemonDone = takeOfflineOnQuit
+      ? daemonManager.stopService().then(() => daemonManager.stop())
+      : daemonManager.stop();
+    void Promise.allSettled([daemonDone, serverManager.stop()]).finally(
       () => {
         app.quit();
       },
