@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,9 +11,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/realtime"
 )
+
+// Browser tenancy (TON-135). The desktop browser carries its owner's signed-in cookies, so it
+// is personal, like a personal device: a host belongs to the person who connected it
+// (browserOwner: their workspace and user), and every /api/browser route reaches only the
+// caller's own host. Someone else's host, its tabs and their contents are invisible: a caller
+// without a host of their own gets the same "no desktop app" answer whether or not anyone else
+// has one. In local mode the server owner's desktop is their own computer and stays usable from
+// any of their workspaces (like the built-in Local Machine target, canAccessTarget).
 
 const browserHostUnavailableMsg = "No ton618 desktop app is connected to this server, and the browser runs inside it. Open the ton618 desktop app (pointed at this server) and retry."
 
@@ -25,14 +36,103 @@ var browserExecCommands = map[string]bool{
 	"screenshot": true, "close": true, "focus": true,
 }
 
-// handleBrowserStatus reports whether a desktop browser host is connected and its tabs.
-// Always 200, so UIs can render "open the desktop app" without treating it as an error.
+// browserOwner is the browser host p may use (and the one p registers as a host): p's workspace
+// and user. ok=false: p has no user or (jwt mode) no workspace, and so no browser.
+func (s *Server) browserOwner(p auth.Principal) (browserhost.Owner, bool) {
+	uid := strings.TrimSpace(p.UserID)
+	local := s.cfg.AuthMode != "jwt"
+	if uid == "" && local {
+		uid = s.userID
+	}
+	if uid == "" {
+		return browserhost.Owner{}, false
+	}
+	if local && uid == s.userID {
+		// The server owner's desktop on their own computer, from any of their workspaces.
+		return browserhost.Owner{UserID: uid}, true
+	}
+	ws := s.principalWorkspace(p)
+	if ws == "" {
+		return browserhost.Owner{}, false
+	}
+	return browserhost.Owner{WorkspaceID: ws, UserID: uid}, true
+}
+
+// authorizeBrowserHost is the browserhost.Authorizer of `/ws/browser-host`: the upgrade's
+// credential (Authorization header or `?token=`, else the local owner's loopback trust) must be
+// the local owner or a person on an interactive session. API keys, turn and node tokens never
+// register a browser: a host answers every `ton browser` command of its owner's agents.
+func (s *Server) authorizeBrowserHost(w http.ResponseWriter, r *http.Request) (browserhost.Owner, func(context.Context) error, bool) {
+	ar := r
+	if tok := wsToken(r); tok != "" && auth.BearerToken(r) == "" {
+		ar = r.Clone(r.Context())
+		ar.Header.Set("Authorization", "Bearer "+tok)
+	}
+	p, err := s.auth.Resolve(ar)
+	if err != nil {
+		if !errors.Is(err, auth.ErrUnauthorized) {
+			writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "could not verify the token")
+			return browserhost.Owner{}, nil, false
+		}
+		s.auditDenied(r, p, "browser host: "+err.Error())
+		writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		return browserhost.Owner{}, nil, false
+	}
+	p = untrustedListenerPrincipal(r, p)
+	switch {
+	case p.Kind == auth.PrincipalLocalOwner:
+	case p.Kind == auth.PrincipalUser && p.APIKeyID == "" && p.UserID != "" && (p.SessionID != "" || s.db == nil) && !p.SessionSuperseded:
+		// A person on a sign-in session (requireInteractiveHuman's rule).
+	case p.Kind == auth.PrincipalAnonymous:
+		s.auditDenied(r, p, "browser host without credentials")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "the browser host needs a signed-in session or the local owner secret")
+		return browserhost.Owner{}, nil, false
+	default:
+		s.auditDenied(r, p, "browser host with a non-session credential")
+		writeError(w, http.StatusForbidden, "forbidden", "only a signed-in person's desktop app can be a browser host")
+		return browserhost.Owner{}, nil, false
+	}
+	p, ok := s.resolveCallerWorkspace(w, ar, p)
+	if !ok {
+		return browserhost.Owner{}, nil, false
+	}
+	owner, ok := s.browserOwner(p)
+	if !ok {
+		s.auditDenied(r, p, "browser host without a workspace")
+		writeError(w, http.StatusForbidden, "forbidden", "this session has no workspace")
+		return browserhost.Owner{}, nil, false
+	}
+	if p.Kind != auth.PrincipalUser {
+		return owner, nil, true // the local owner (local mode only) has nothing to revoke
+	}
+	// The same re-check as /ws/events (TON-124): a signed-out session or a lost membership
+	// disconnects the host.
+	base := ar.Clone(context.WithoutCancel(r.Context()))
+	base.Header.Set(WorkspaceHeader, p.WorkspaceID)
+	opened := p
+	return owner, func(ctx context.Context) error {
+		if err := s.revalidateWS(ctx, base, opened, true); errors.Is(err, realtime.ErrAccessRevoked) {
+			return browserhost.ErrAccessRevoked
+		} else {
+			return err
+		}
+	}, true
+}
+
+// callerBrowserOwner is the browser host the request's caller may use.
+func (s *Server) callerBrowserOwner(r *http.Request) (browserhost.Owner, bool) {
+	return s.browserOwner(auth.FromContext(r.Context()))
+}
+
+// handleBrowserStatus reports whether the caller's desktop browser host is connected and its
+// tabs. Always 200, so UIs can render "open the desktop app" without treating it as an error.
 func (s *Server) handleBrowserStatus(w http.ResponseWriter, r *http.Request) {
-	if s.browserHost == nil {
+	owner, ok := s.callerBrowserOwner(r)
+	if s.browserHost == nil || !ok {
 		writeJSON(w, http.StatusOK, browserhost.Status{Tabs: []protocol.BrowserTab{}})
 		return
 	}
-	st := s.browserHost.Status()
+	st := s.browserHost.Status(owner)
 	if tid := strings.TrimSpace(r.URL.Query().Get("threadId")); tid != "" {
 		st.Tabs = filterBrowserTabs(st.Tabs, tid)
 	}
@@ -65,6 +165,11 @@ func (s *Server) handleOpenBrowserTab(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+		return
+	}
+	if s.db != nil && !s.threadRefAccessible(r, in.ThreadID) {
+		// A tab is tagged only with a thread the caller may see (404, so ids can't be probed).
+		writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		return
 	}
 	args := map[string]any{
@@ -120,11 +225,13 @@ func (s *Server) handleCloseBrowserTab(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// callBrowser runs op on the caller's own browser host (ErrUnavailable when they have none).
 func (s *Server) callBrowser(r *http.Request, op, tabID string, args any, timeout time.Duration) (json.RawMessage, error) {
-	if s.browserHost == nil {
+	owner, ok := s.callerBrowserOwner(r)
+	if s.browserHost == nil || !ok {
 		return nil, browserhost.ErrUnavailable
 	}
-	return s.browserHost.Call(r.Context(), op, tabID, args, timeout)
+	return s.browserHost.Call(r.Context(), owner, op, tabID, args, timeout)
 }
 
 // browserExecTimeout gives `wait` (and an explicit timeoutMs) room beyond the 30 s default.
