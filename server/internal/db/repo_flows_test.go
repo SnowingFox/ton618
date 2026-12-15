@@ -38,6 +38,14 @@ func TestFlowsRepository(t *testing.T) {
 		t.Fatalf("CreateIssue: %v", err)
 	}
 	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, iss.ID) })
+	// An issue assigned to its own crew thread, linked to a step without a thread (TON-151:
+	// the step's hover names the crew from the issue's assignee).
+	reviewer := mkThread("Flow Reviewer "+suffix, false, bot.ID)
+	review, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, Title: "Review " + suffix, CaptainID: bot.ID, AssignedThreadID: reviewer.ID})
+	if err != nil {
+		t.Fatalf("CreateIssue (assigned): %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, review.ID) })
 
 	botCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorBot, ID: bot.ID, Name: bot.Title})
 	f, err := store.CreateFlow(botCtx, db.NewFlow{
@@ -49,7 +57,7 @@ func TestFlowsRepository(t *testing.T) {
 			{Key: "repro", Title: "Reproduce", HasAfter: true},
 			{Key: "fix", Title: "Restore return URL", After: []string{"repro"}, HasAfter: true, IssueID: iss.ID, ThreadID: crew.ID},
 			{Key: "cookies", Title: "Compare cookies", After: []string{"repro"}, HasAfter: true},
-			{Key: "land", Title: "Review & land", After: []string{"fix", "cookies"}, HasAfter: true},
+			{Key: "land", Title: "Review & land", After: []string{"fix", "cookies"}, HasAfter: true, IssueID: review.ID},
 		},
 	})
 	if err != nil {
@@ -73,6 +81,16 @@ func TestFlowsRepository(t *testing.T) {
 	}
 	if steps["fix"].Issue == nil || steps["fix"].Issue.Code != iss.Code || steps["fix"].Thread == nil || steps["fix"].Thread.ID != crew.ID {
 		t.Fatalf("fix links not hydrated: %+v", steps["fix"])
+	}
+	if steps["fix"].Issue.Assignee != nil {
+		t.Fatalf("fix issue has no assignee, got %+v", steps["fix"].Issue.Assignee)
+	}
+	// The land step reaches its crew only through its issue's assignee.
+	if a := steps["land"].Issue; a == nil || a.Assignee == nil || a.Assignee.ID != reviewer.ID || a.Assignee.Code != reviewer.Code || steps["land"].Thread != nil {
+		t.Fatalf("land issue assignee not hydrated: %+v", steps["land"].Issue)
+	}
+	if steps["land"].Status != protocol.IssueStatusTodo {
+		t.Fatalf("an assignee alone must not change the derived status: land=%s", steps["land"].Status)
 	}
 	if got := steps["land"].After; len(got) != 2 || got[0] != "cookies" || got[1] != "fix" {
 		t.Fatalf("land.after = %v", got)

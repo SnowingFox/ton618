@@ -878,8 +878,9 @@ function flowMatchesListParams(flow: Flow, params: ListFlowsParams | undefined):
 
 /**
  * A linked thread or issue moved: refetch the cached flows that show it, so derived step status
- * (crew running → idle, issue → in review) follows without a dedicated flow event. Skips the
- * refetch when the cached step already shows the same thread status (streaming deltas).
+ * (crew running → idle, issue → in review) follows without a dedicated flow event. A thread shows
+ * on a step as its crew thread or as its issue's assignee. Skips the refetch when the cached step
+ * already shows the same thread status (streaming deltas).
  */
 function invalidateFlowsShowing(
   queryClient: QueryClient,
@@ -888,8 +889,10 @@ function invalidateFlowsShowing(
   let stale = false;
   const check = (flow: Flow) => {
     for (const st of flow.steps) {
-      if (ref.threadId && st.thread?.id === ref.threadId) {
-        if (!ref.threadStatus || st.thread.status !== ref.threadStatus) stale = true;
+      if (ref.threadId) {
+        for (const th of [st.thread, st.issue?.assignee]) {
+          if (th?.id === ref.threadId && (!ref.threadStatus || th.status !== ref.threadStatus)) stale = true;
+        }
       }
       if (ref.issueId && st.issue?.id === ref.issueId) {
         if (!ref.issueStatus || st.issue.status !== ref.issueStatus) stale = true;

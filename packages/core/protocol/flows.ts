@@ -22,6 +22,8 @@ export interface FlowStepIssueRef {
   subIssueCount?: number;
   subIssueDoneCount?: number;
   prCount?: number;
+  /** The thread the issue is assigned to (the crew on it), when there is one. */
+  assignee?: FlowStepThreadRef;
 }
 
 export interface FlowStepThreadRef {
