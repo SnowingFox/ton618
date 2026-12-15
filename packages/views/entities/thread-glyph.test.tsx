@@ -90,6 +90,19 @@ describe("ThreadGlyph", () => {
     const html = render(<ThreadGlyph status="idle" size={14} line={18} />);
     expect(html).toContain("width:14px;height:18px");
   });
+
+  test("a rest icon replaces the chat icon at rest and the loader still wins while running", () => {
+    const rest = render(
+      <ThreadGlyph status="idle" size={14} restIcon={<span data-slot="env-glyph" />} />,
+    );
+    expect(rest).not.toContain("lucide-message-square");
+    expect(rest).toContain('data-slot="env-glyph"');
+    const running = render(
+      <ThreadGlyph status="running" size={14} restIcon={<span data-slot="env-glyph" />} />,
+    );
+    expect(working(running)).toBe(true);
+    expect(running).not.toContain('data-slot="env-glyph"');
+  });
 });
 
 describe("ThreadEntityChip live status", () => {

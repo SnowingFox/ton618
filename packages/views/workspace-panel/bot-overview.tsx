@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, GitBranch, GitPullRequest, MessageSquare } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -130,6 +130,7 @@ function CrewThreadRow({
   onPrefetch?: PrefetchThreadOnHover;
 }) {
   const running = member.status === "running";
+  const EnvIcon = isCloud ? Cloud : Laptop;
   const lead = prs[0];
   const modelSlug = shortModelLabel(member.modelKey);
 
@@ -146,7 +147,19 @@ function CrewThreadRow({
       }}
       className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <ThreadGlyph threadId={member.id} status={member.status} line={THREAD_ROW_TITLE_LINE} />
+      <ThreadGlyph
+        threadId={member.id}
+        status={member.status}
+        line={THREAD_ROW_TITLE_LINE}
+        title={isCloud ? "Cloud machine" : "Local"}
+        restIcon={
+          <EnvIcon
+            aria-label={isCloud ? "Cloud machine" : "Local"}
+            strokeWidth={1.75}
+            className="size-3.5 text-muted-foreground-2"
+          />
+        }
+      />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(
@@ -157,18 +170,6 @@ function CrewThreadRow({
           {member.title || "Untitled thread"}
         </span>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
-          {/* One chat glyph for every thread, local or cloud: the model and code follow. */}
-          <span
-            className="inline-flex shrink-0 items-center"
-            title={isCloud ? "Cloud machine" : "Local"}
-          >
-            <MessageSquare
-              aria-label={isCloud ? "Cloud machine" : "Local"}
-              strokeWidth={1.75}
-              className="size-3 text-muted-foreground-2"
-            />
-          </span>
-          <span className="text-muted-foreground-3">·</span>
           {modelSlug && (
             <>
               <span className="inline-flex min-w-0 items-center gap-1">
@@ -310,13 +311,16 @@ function StackLayerRow({
 
 function NeedsYouThreadRow({
   member,
+  isCloud,
   onNavigate,
   onPrefetch,
 }: {
   member: Thread;
+  isCloud: boolean;
   onNavigate?: (threadId: string) => void;
   onPrefetch?: PrefetchThreadOnHover;
 }) {
+  const EnvIcon = isCloud ? Cloud : Laptop;
   const label =
     member.status === "awaiting_approval"
       ? "Needs approval"
@@ -336,7 +340,19 @@ function NeedsYouThreadRow({
       }}
       className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
     >
-      <ThreadGlyph threadId={member.id} status={member.status} line={THREAD_ROW_TITLE_LINE} />
+      <ThreadGlyph
+        threadId={member.id}
+        status={member.status}
+        line={THREAD_ROW_TITLE_LINE}
+        title={isCloud ? "Cloud machine" : "Local"}
+        restIcon={
+          <EnvIcon
+            aria-label={isCloud ? "Cloud machine" : "Local"}
+            strokeWidth={1.75}
+            className="size-3.5 text-muted-foreground-2"
+          />
+        }
+      />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-semibold text-foreground">
           {member.title || "Untitled thread"}
@@ -579,6 +595,7 @@ export function BotOverview({
                 <NeedsYouThreadRow
                   key={member.id}
                   member={member}
+                  isCloud={cloudTargetIds.has(member.targetId)}
                   onNavigate={onNavigateThread}
                   onPrefetch={prefetchThread}
                 />
