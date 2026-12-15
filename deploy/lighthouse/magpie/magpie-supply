@@ -77,6 +77,8 @@ ensure_key() {
 
 cmd_sync() {
   ensure_supply_file
+  local gw_before
+  gw_before="$(sha256sum <"$GWENV" 2>/dev/null || true)"
   ensure_key ton618-shared TON618_GATEWAY_MAGPIE_KEY_SHARED
   ensure_key ton618-owner TON618_GATEWAY_MAGPIE_KEY_OWNER
   ensure_key ton618-team TON618_GATEWAY_MAGPIE_KEY_TEAM
@@ -132,7 +134,15 @@ print("SUBS "+" ".join(subs))' "$ROUTES" "$SUPPLY")"
   fi
   mp gateway-key accounts "$owner" all >/dev/null
   echo "synced: keys ton618-shared, ton618-team, ton618-owner, ton618-ro"
-  systemctl try-restart ton618-gateway 2>/dev/null || true
+  # Deploys handle the gateway themselves (remote.sh upgrade_gateway). Otherwise: new keys in
+  # gateway.env need a restart; routes alone only a reload (SIGHUP), which keeps the model
+  # streams in flight (TON-145).
+  [ -n "${MAGPIE_SUPPLY_SKIP_GATEWAY:-}" ] && return 0
+  if [ "$(sha256sum <"$GWENV")" != "$gw_before" ]; then
+    systemctl try-restart ton618-gateway 2>/dev/null || true
+  else
+    systemctl try-reload-or-restart ton618-gateway 2>/dev/null || true
+  fi
 }
 
 cmd_provider_add() {

@@ -50,6 +50,13 @@ const (
 	FrameReadFileAbs       = "node.read_file_abs" // server → machine daemon: any path under allowed roots
 	FrameReadFileAbsResult = "node.read_file_abs.result"
 
+	// FrameNodeDrain (server → daemon, no reply): this server generation is handing over to a
+	// new one (hot reload / zero-downtime deploy, TON-145). The daemon opens a fresh session,
+	// which reaches the new generation, and keeps this one only until its in-flight streams
+	// and proxied requests finish. Older daemons ignore it and reconnect when the old
+	// generation closes their socket.
+	FrameNodeDrain = "node.drain"
+
 	FramePing  = "ping"
 	FramePong  = "pong"
 	FrameError = "error"

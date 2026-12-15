@@ -16,12 +16,18 @@
 //
 // SIGHUP reloads routes.json and re-reads the env file named by TON618_GATEWAY_ENV_FILE
 // (default /etc/ton618/gateway.env) for rotated magpie keys.
+//
+// SIGUSR2 is a zero-downtime binary upgrade (TON-145): the gateway starts the binary at its
+// own path (the deploy put the new one there) with the listening socket, the new process
+// takes over new connections and becomes systemd's main process, and this one finishes the
+// model streams it is serving (up to TON618_GATEWAY_DRAIN_TIMEOUT, default 30m), then exits.
 package main
 
 import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -30,7 +36,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/handoff"
 	"github.com/SnowingFox/ton618/server/internal/officialgw"
+	"github.com/SnowingFox/ton618/server/internal/sdnotify"
 )
 
 func main() {
@@ -85,19 +93,68 @@ func main() {
 		}
 	}()
 
-	srv := &http.Server{Addr: addr, Handler: gw.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		stop := make(chan os.Signal, 1)
-		signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-		<-stop
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	}()
-	logger.Printf("listening on %s, %d Official routes", addr, len(routes.Models))
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Fatal(err)
+	execPath := handoff.ResolveExecutable()
+	ln, inherited, err := handoff.AcquireListener(addr)
+	if err != nil {
+		logger.Fatalf("listen %s: %v", addr, err)
 	}
+	srv := &http.Server{Handler: gw.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	logger.Printf("listening on %s (pid %d, inherited=%v), %d Official routes", addr, os.Getpid(), inherited, len(routes.Models))
+	if err := sdnotify.Ready(fmt.Sprintf("serving on %s (pid %d)", addr, os.Getpid())); err != nil {
+		logger.Printf("sd_notify: %v", err)
+	}
+	handoff.SignalReady()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	upgrade := make(chan os.Signal, 1)
+	signal.Notify(upgrade, syscall.SIGUSR2)
+	for {
+		select {
+		case err := <-served:
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Fatal(err)
+			}
+			return
+		case <-stop:
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_ = srv.Shutdown(ctx)
+			cancel()
+			return
+		case <-upgrade:
+			pid, err := handoff.SpawnAndHandoff(execPath, os.Args[1:], ln, nil, 20*time.Second)
+			if err != nil {
+				logger.Printf("upgrade failed, still serving: %v", err)
+				continue
+			}
+			// The successor accepts new connections; finish the streams we already serve.
+			drain := envDuration("TON618_GATEWAY_DRAIN_TIMEOUT", 30*time.Minute)
+			logger.Printf("handed the listener to pid %d; draining in-flight requests (cap %s)", pid, drain)
+			ctx, cancel := context.WithTimeout(context.Background(), drain)
+			go func() {
+				select {
+				case <-stop: // a stop while draining ends the remaining streams now
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+			if err := srv.Shutdown(ctx); err != nil {
+				logger.Printf("drain ended with requests still open: %v", err)
+			}
+			cancel()
+			logger.Printf("drained; exiting")
+			return
+		}
+	}
+}
+
+func envDuration(k string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(k))); err == nil && d > 0 {
+		return d
+	}
+	return def
 }
 
 func keysFromEnv(get func(string) string) officialgw.Keys {

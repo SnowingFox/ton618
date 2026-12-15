@@ -64,6 +64,8 @@ import {
 } from "./bypass-permission-notice";
 import {
   LlmErrorNotice,
+  SERVER_RESTARTED_CODE,
+  SERVER_RESTARTED_LABEL,
   formatGenericErrorTitle,
   isLlmGatewayError,
 } from "./llm-error-notice";
@@ -740,8 +742,12 @@ export const TurnView = React.memo(function TurnView({
   // Retry a failed turn (F14): the same message and attachments, sent again in its place with
   // the composer's current model (so a model or connection fixed meanwhile is used). The
   // server keeps the stored attachments when none are sent.
+  // A server update (restart, crash, drain cap) ended the turn, not the user (TON-145): a quiet
+  // note with Retry instead of a bare "Cancelled". The next message resumes the same session.
+  const interruptedByServer =
+    turn.status === "cancelled" && turn.errorCode === SERVER_RESTARTED_CODE;
   const canRetry =
-    turn.status === "failed" &&
+    (turn.status === "failed" || interruptedByServer) &&
     isLatestTurn &&
     !isActiveTurn &&
     !threadBusy &&
@@ -1705,6 +1711,7 @@ export const TurnView = React.memo(function TurnView({
                 <span>Retry</span>
               )}
             </button>
+            {interruptedByServer && <span>{SERVER_RESTARTED_LABEL}</span>}
             {timestampLabel && <span>{timestampLabel}</span>}
           </div>
         )}
@@ -1727,8 +1734,15 @@ export const TurnView = React.memo(function TurnView({
                 )}
               </button>
             )}
-            {timestampLabel && <span>{timestampLabel}</span>}
-            {turn.status === "cancelled" && <span>· Cancelled</span>}
+            {/* The Retry row above already carries the time and the interruption note. */}
+            {timestampLabel && !canRetry && <span>{timestampLabel}</span>}
+            {turn.status === "cancelled" &&
+              !canRetry &&
+              (interruptedByServer ? (
+                <span>· {SERVER_RESTARTED_LABEL}</span>
+              ) : (
+                <span>· Cancelled</span>
+              ))}
           </div>
         )}
 

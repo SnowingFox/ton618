@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -46,6 +47,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/sdnotify"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -410,6 +412,9 @@ func main() {
 	}
 	defer kvStore.Close()
 	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret, CSRFSecret: csrfSecret})
+	// TON-145: a turn still draining in an older generation keeps calling the gateway and the
+	// `ton` CLI here with the token that generation minted (prod has no shared kv).
+	authSvc.SetTurnTokenPeers(peerTurnTokens{peerHub})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 
 	gatewayRelay := gateway.NewRelay(gateway.Config{
@@ -641,7 +646,7 @@ func main() {
 	var (
 		reloadMu     sync.Mutex
 		reloading    atomic.Bool
-		drainStartCh = make(chan *hotreload.DrainServer, 1)
+		drainStartCh = make(chan drainStart, 1)
 		activeDrain  atomic.Pointer[hotreload.DrainServer]
 	)
 
@@ -665,7 +670,16 @@ func main() {
 		// inside this dying process.
 		coordinator.SetCrewWakeForwarder(drainSrv.PublishCrewWake)
 
-		newPID, err := hotreload.SpawnAndHandoffWithMachine(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, 25*time.Second)
+		drainSrv.SetTurnTokenLookup(func(hash string) (json.RawMessage, time.Time, bool) {
+			p, expires, ok := authSvc.LookupTurnTokenHash(hash)
+			if !ok {
+				return nil, time.Time{}, false
+			}
+			raw, err := json.Marshal(p)
+			return raw, expires, err == nil
+		})
+
+		child, err := hotreload.SpawnChild(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, 25*time.Second)
 		if err != nil {
 			coordinator.SetCrewWakeForwarder(nil)
 			relayBroadcaster.SetDrain(nil)
@@ -677,11 +691,11 @@ func main() {
 
 		res := hotreload.ReloadResult{
 			OldPID:        os.Getpid(),
-			NewPID:        newPID,
+			NewPID:        child.PID,
 			DrainingTurns: coordinator.ActiveCount(),
 		}
 		select {
-		case drainStartCh <- drainSrv:
+		case drainStartCh <- drainStart{srv: drainSrv, child: child}:
 		default:
 		}
 		return res, nil
@@ -708,6 +722,7 @@ func main() {
 		PublicURL: cfg.PublicURL,
 	})
 
+	browserHost := browserhost.NewHub(realtimeHub, browserhost.Options{})
 	apiServer = api.NewServer(api.Dependencies{
 		Config:      cfg,
 		DB:          store,
@@ -738,7 +753,7 @@ func main() {
 		// W14:
 		GitHub:      githubPlatform,
 		Connectors:  connectorManager,
-		BrowserHost: browserhost.NewHub(realtimeHub, browserhost.Options{}),
+		BrowserHost: browserHost,
 		ReloadFn:    triggerHotReload,
 		HealthMetaFn: func() map[string]any {
 			return map[string]any{
@@ -868,6 +883,11 @@ func main() {
 	}
 
 	_ = hotreload.WriteActivePID(reloadDir, os.Getpid())
+	// systemd first (TON-145): once the parent hears READY it drains and may exit, and systemd
+	// must already know this process is the unit's main process by then.
+	if err := sdnotify.Ready(fmt.Sprintf("serving on %s (pid %d)", cfg.Addr, os.Getpid())); err != nil {
+		logger.Printf("warning: sd_notify: %v", err)
+	}
 	hotreload.SignalReady()
 
 	for {
@@ -887,10 +907,11 @@ func main() {
 					res.OldPID, res.NewPID, res.DrainingTurns)
 			}()
 
-		case drainSrv := <-drainStartCh:
+		case ds := <-drainStartCh:
+			drainSrv := ds.srv
 			// New server generation is live on cfg.Addr. Hand off all serving responsibilities
 			// and stay alive only until our in-flight turns finish naturally.
-			logger.Printf("entering drain mode (pid=%d, activeTurns=%d)...", os.Getpid(), coordinator.ActiveCount())
+			logger.Printf("entering drain mode (pid=%d, activeTurns=%d, successor=%d)...", os.Getpid(), coordinator.ActiveCount(), ds.child.PID)
 			peerHub.Close()
 			cancelWatch()
 			watchStopCtx, cancelWatchStop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -914,21 +935,58 @@ func main() {
 				}
 			}
 			cancelHTTPShut()
+			// Our listener is closed, so every reconnect below lands on the new generation.
+			// Devices are told to open a session there now; the ones our turns run on keep their
+			// socket here too until those turns end (TON-145).
+			nodeHub.BeginDrain(coordinator.ActiveNodeIDs(), 5*time.Second)
+			browserHost.CloseAll()
 			// Close old WebSocket connections so clients immediately reconnect to the new server.
 			realtimeHub.Close()
 
 			if n := coordinator.ActiveCount(); n > 0 {
-				logger.Printf("draining %d active turn(s) in background (pid=%d); send SIGTERM to force-stop", n, os.Getpid())
-				drainWaitCtx, cancelDrainWait := context.WithCancel(context.Background())
+				maxDrain := drainTimeout()
+				logger.Printf("draining %d active turn(s) in background (pid=%d, cap %s); send SIGTERM to force-stop", n, os.Getpid(), maxDrain)
+				drainWaitCtx, cancelDrainWait := context.WithTimeout(context.Background(), maxDrain)
+				replacements := 0
 				go func() {
-					select {
-					case <-sigTermCh:
-						logger.Printf("received termination signal while draining; cancelling remaining turns...")
-						cancelDrainWait()
-					case <-drainWaitCtx.Done():
+					for {
+						select {
+						case <-sigTermCh:
+							logger.Printf("received termination signal while draining; ending remaining turns (resumable)...")
+							cancelDrainWait()
+							return
+						case <-ds.child.Exited:
+							// A clean exit means it was asked to stop (systemctl stop/restart, which
+							// starts the next one itself). A crash (signal, non-zero exit) while we
+							// drain: we are its parent, so systemd does not see it die and nobody
+							// would serve until we exit; put a fresh generation on the port ourselves
+							// (it reports itself as the unit's main process).
+							if st := ds.child.State(); st != nil && st.Success() {
+								logger.Printf("successor pid %d stopped; still draining", ds.child.PID)
+								return
+							}
+							logger.Printf("successor pid %d crashed (%v) while draining", ds.child.PID, ds.child.State())
+							if replacements >= 3 {
+								logger.Printf("successor keeps exiting; not starting another")
+								return
+							}
+							replacements++
+							next, err := respawnSuccessor(cfg.Addr, execPath)
+							if err != nil {
+								logger.Printf("could not start a replacement: %v", err)
+								return
+							}
+							logger.Printf("replacement successor pid %d is serving", next.PID)
+							ds.child = next
+						case <-drainWaitCtx.Done():
+							return
+						}
 					}
 				}()
 				if err := coordinator.WaitAllIdle(drainWaitCtx); err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						logger.Printf("drain cap %s reached with %d turn(s) still running; ending them (resumable)", maxDrain, coordinator.ActiveCount())
+					}
 					forceCtx, cancelForce := context.WithTimeout(context.Background(), 15*time.Second)
 					coordinator.Shutdown(forceCtx)
 					cancelForce()
@@ -1073,4 +1131,58 @@ func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
 	}
 	logger.Printf("%s: %d provider config(s), %d MCP server(s), %d Lark connector(s)", cmd, np, nm, nc)
 	return 0
+}
+
+// drainStart hands a finished reload to the main loop: the drain server this process now
+// serves its draining turns on, and the successor that took over the listener.
+type drainStart struct {
+	srv   *hotreload.DrainServer
+	child *hotreload.Child
+}
+
+// respawnSuccessor binds addr afresh (the dead successor released it) and starts a new
+// generation on it. The child binds its own machine listener (cold path).
+func respawnSuccessor(addr, execPath string) (*hotreload.Child, error) {
+	var ln net.Listener
+	var err error
+	for i := 0; i < 25; i++ {
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	defer ln.Close() // the child holds its own copy
+	return hotreload.SpawnChild(execPath, os.Args[1:], ln, nil, "", nil, 25*time.Second)
+}
+
+// peerTurnTokens adapts PeerHub (raw principal JSON) to auth.TurnTokenPeers.
+type peerTurnTokens struct{ hub *hotreload.PeerHub }
+
+func (p peerTurnTokens) LookupTurnToken(ctx context.Context, hash string) (auth.Principal, time.Time, bool) {
+	raw, expires, ok := p.hub.LookupTurnToken(ctx, hash)
+	if !ok {
+		return auth.Principal{}, time.Time{}, false
+	}
+	var pr auth.Principal
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		return auth.Principal{}, time.Time{}, false
+	}
+	return pr, expires, true
+}
+
+// defaultDrainTimeout caps how long a draining generation waits for its turns (TON-145).
+// Turns still running then end as cancelled/server_restarted: resumable, and the UI offers
+// Retry. TON618_DRAIN_TIMEOUT overrides it (a Go duration, e.g. 45m).
+const defaultDrainTimeout = 30 * time.Minute
+
+func drainTimeout() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("TON618_DRAIN_TIMEOUT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	return defaultDrainTimeout
 }
