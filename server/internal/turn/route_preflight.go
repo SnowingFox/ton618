@@ -7,6 +7,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 // Route error codes: the turn's model route can't run. Pickers list every model without
@@ -27,7 +28,32 @@ const (
 	// or login, which only serves that member's own turns (TON-107). The sender picks a model
 	// of their own; the owner's key is never used for them.
 	ErrorCodePersonalRouteNotYours = "personal_route_not_yours"
+	// ErrorCodeRouteMismatch: the thread's harness can't run its model on its route (a Magpie
+	// model id on Claude Code with no Magpie behind it, a Codex subscription on Claude Code, an
+	// Official model the harness doesn't speak). Calm: the user picks another model (TON-144).
+	ErrorCodeRouteMismatch = "route_mismatch"
+	// ErrorCodeMagpieUnavailable: a Magpie model with no reachable Magpie gateway for the turn's
+	// user (its device is offline or Magpie is stopped or turned off).
+	ErrorCodeMagpieUnavailable = "magpie_unavailable"
 )
+
+// RouteMismatch builds the error for a (harness, route, model) that can't run together:
+// "GPT-6.3 Astra isn't available on Claude Code here. Pick a model to continue."
+func RouteMismatch(reason string) *RouteError {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "This model isn't available here"
+	}
+	return &RouteError{Code: ErrorCodeRouteMismatch, Message: reason + ". Pick a model to continue."}
+}
+
+// MagpieUnavailable builds the error for a Magpie model whose gateway isn't reachable.
+func MagpieUnavailable(modelKey string) *RouteError {
+	return &RouteError{
+		Code:    ErrorCodeMagpieUnavailable,
+		Message: provider.ModelDisplayName(modelKey) + " runs on Magpie, which isn't reachable from here. Start Magpie on your computer, or pick another model.",
+	}
+}
 
 // PersonalRouteNotYoursMessage is the thread copy when a member's turn hits another member's
 // personal route. Calm: nothing is broken, the sender just needs a model of their own.
@@ -159,6 +185,9 @@ func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput
 	if in.Route.ForeignPersonal {
 		return PersonalRouteNotYours()
 	}
+	if err := RouteCoherence(in.Harness, in.RouteID, in.ModelKey, in.Route); err != nil {
+		return err
+	}
 	c.cfgMu.RLock()
 	fn := c.routeAvailability
 	c.cfgMu.RUnlock()
@@ -174,6 +203,28 @@ func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput
 			label = in.Route.Meta.Provider
 		}
 		return MissingAPIKey(label)
+	}
+	return nil
+}
+
+// RouteCoherence is the structural guard every turn passes before launch (main, aux and captain
+// turns, TON-144): the static (harness, route, model) rules, and a Magpie route needs a base URL.
+// Without it a Magpie model id runs on the harness's own login, which rejects or misroutes it.
+func RouteCoherence(h protocol.HarnessID, routeID, modelKey string, route RouteInfo) *RouteError {
+	if strings.TrimSpace(routeID) == "" {
+		routeID = route.Meta.RouteID
+	}
+	if mm := provider.CheckCompatibility(h, routeID, modelKey); !mm.OK() {
+		return RouteMismatch(mm.Reason)
+	}
+	if route.RouteKind == protocol.RouteKindMagpie && strings.TrimSpace(route.Meta.BaseURL) == "" {
+		return MagpieUnavailable(modelKey)
+	}
+	// A Magpie id resolved to anything but a gateway route (subscription fallback, no route)
+	// would reach the harness's own provider with a name it doesn't know.
+	if strings.TrimSpace(routeID) == "magpie" && route.RouteKind != protocol.RouteKindMagpie &&
+		route.RouteKind != protocol.RouteKindBYOK && route.RouteKind != protocol.RouteKindOfficial {
+		return MagpieUnavailable(modelKey)
 	}
 	return nil
 }
@@ -197,6 +248,8 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 		return OfficialUnavailable("")
 	case ErrorCodePersonalRouteNotYours:
 		return PersonalRouteNotYours()
+	case ErrorCodeRouteMismatch, ErrorCodeMagpieUnavailable:
+		return &RouteError{Code: lowCode, Message: strings.TrimSpace(msg)}
 	case ErrorCodeSubscriptionNotConnected, ErrorCodeMissingAPIKey, ErrorCodeUpstreamAuth:
 		return &RouteError{Code: lowCode, Message: strings.TrimSpace(msg)}
 	}

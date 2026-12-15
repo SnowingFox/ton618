@@ -415,6 +415,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	if in.Effort == "" {
 		in.Effort = protocol.EffortHigh
 	}
+	if !s.refuseIncompatibleModel(w, r, harnessID, routeID, modelKey) {
+		return
+	}
 
 	permMode := harness.NormalizePermissionMode(in.PermissionMode)
 
@@ -639,6 +642,10 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
+	}
+	if (in.Harness != nil || in.ModelKey != nil || in.RouteID != nil) &&
+		!s.refuseIncompatibleModel(w, r, existing.Harness, existing.RouteID, existing.ModelKey) {
+		return
 	}
 	if in.BotConfig != nil {
 		// Only a changed crew target is checked: a form that sends the whole config back keeps

@@ -24,14 +24,35 @@ export function isModelCompatible(
 }
 
 /**
- * Every compatible entry can be picked: pickers never gate on connection state. A route that
- * can't run fails the turn at run time with an actionable error instead.
+ * Codes for entries the picker lists but doesn't let you pick (TON-144): a CLI subscription found
+ * on a device that you haven't connected, or one signed out there. Other unavailable entries
+ * (Official supply) stay selectable and fail at run time with a fix.
+ */
+const BLOCKING_CODES = new Set(["not_connected", "signed_out"]);
+
+/**
+ * Why a compatible entry can't be picked here, as a short muted label ("Not connected",
+ * "Signed out"), or undefined when it can. The fix lives in Settings > Models.
+ */
+export function unpickableReason(
+  entry: Pick<ModelCatalogEntry, "unavailable" | "unavailableCode" | "unavailableReason" | "signedOut">,
+): string | undefined {
+  if (entry.signedOut || entry.unavailableCode === "signed_out") return "Signed out";
+  if (entry.unavailable && entry.unavailableCode && BLOCKING_CODES.has(entry.unavailableCode)) {
+    return "Not connected";
+  }
+  return undefined;
+}
+
+/**
+ * A compatible entry can be picked unless its route needs a click first (a found CLI
+ * subscription, TON-144). Other unavailable routes fail at run time with an actionable error.
  */
 export function isModelSelectable(
-  entry: Pick<ModelCatalogEntry, "harnesses">,
+  entry: Pick<ModelCatalogEntry, "harnesses" | "unavailable" | "unavailableCode" | "unavailableReason" | "signedOut">,
   harness: HarnessId,
 ): boolean {
-  return isModelCompatible(entry, harness);
+  return isModelCompatible(entry, harness) && !unpickableReason(entry);
 }
 
 /** The catalog hints this entry's route can run now (used only to prefer a default). */
@@ -45,10 +66,10 @@ export function isModelRunnable(entry: Pick<ModelCatalogEntry, "unavailable">): 
  * already on it still shows what it runs.
  */
 export function isModelOffered(
-  entry: Pick<ModelCatalogEntry, "key" | "routeId" | "signedOut">,
+  entry: Pick<ModelCatalogEntry, "key" | "routeId" | "signedOut" | "unavailable" | "unavailableCode" | "unavailableReason">,
   current?: CurrentModelRef | null,
 ): boolean {
-  if (!entry.signedOut) return true;
+  if (!unpickableReason(entry)) return true;
   return Boolean(
     current?.modelKey && entry.key === current.modelKey && entry.routeId === (current.routeId ?? entry.routeId),
   );

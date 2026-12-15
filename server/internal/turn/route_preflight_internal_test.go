@@ -1,10 +1,12 @@
 package turn
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -149,3 +151,42 @@ func TestSubscriptionCredentialUserOnlyForTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code prints "[claude-code:unrecognized_model] {...}" on stderr for any gateway model id.
+// It is a warning, never the reason a turn failed (TON-144, prod TH-2): stripped from real errors,
+// and on its own (nothing else said) it becomes a calm route_mismatch instead of a raw red block.
+func TestUnrecognizedModelWarningIsNeverTheError(t *testing.T) {
+	warn := `[claude-code:unrecognized_model] {"model":"codex/gpt-6.3-astra","query_source":"sdk"}`
+	res := classifyTurnFailure(turnFailureInput{
+		Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindMagpie,
+		Code: "process_exit_error", Message: warn,
+	})
+	if res.Code != ErrorCodeRouteMismatch || strings.Contains(res.Message, "unrecognized_model") {
+		t.Fatalf("warning only = (%q, %q), want route_mismatch without the raw line", res.Code, res.Message)
+	}
+	res = classifyTurnFailure(turnFailureInput{
+		Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindMagpie,
+		Code: "process_exit_error", Message: warn + "\nAPI Error: 401 invalid x-api-key",
+	})
+	if strings.Contains(res.Message, "unrecognized_model") {
+		t.Fatalf("warning leaked into a real error: %q", res.Message)
+	}
+}
+
+// A device that drops mid-turn kills the agent process; the thread says the device went offline
+// (prod TH-2 turn 7 and TH-3 failed at the instant the device's daemon stopped).
+func TestDeviceOfflineMidTurnIsClassified(t *testing.T) {
+	c := &Coordinator{nodes: offlineNodes{}}
+	m := &managedTurn{targetName: "HQMLJ00CYK", nodeID: "device-30b0"}
+	res := c.classifyErrorForTurn(context.Background(), protocol.Thread{ID: "th", Harness: protocol.HarnessClaudeCode}, "t1",
+		harness.TurnRequest{RouteKind: protocol.RouteKindMagpie}, m, "process_exit_error",
+		`[claude-code:unrecognized_model] {"model":"codex/gpt-6.3-astra","query_source":"sdk"}`)
+	if res.Code != ErrorCodeDeviceOffline || !strings.HasPrefix(res.Message, "HQMLJ00CYK went offline") {
+		t.Fatalf("got (%q, %q), want device_offline naming the device", res.Code, res.Message)
+	}
+}
+
+type offlineNodes struct{}
+
+func (offlineNodes) GetNode(string) (node.NodeRuntime, bool) { return nil, false }
+func (offlineNodes) DefaultNode() (node.NodeRuntime, bool)   { return nil, false }
