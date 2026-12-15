@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { browserHostUrl, nextBackoff } from "./host-bridge";
+import { BrowserHostBridge, browserHostUrl, nextBackoff } from "./host-bridge";
 import { isAllowedUrl, normalizeBrowserUrl } from "./url";
 
 describe("normalizeBrowserUrl", () => {
@@ -43,5 +43,47 @@ describe("host bridge helpers", () => {
     assert.equal(nextBackoff(8000, mid), 15000);
     assert.equal(nextBackoff(15000, mid), 15000);
     assert.ok(nextBackoff(1000, () => 0) >= 1600 && nextBackoff(1000, () => 0.999) <= 2400);
+  });
+});
+
+describe("host bridge authorization (TON-135)", () => {
+  const fakeSocket = () =>
+    ({ addEventListener() {}, close() {}, readyState: 0, send() {} }) as unknown as WebSocket;
+  const executor = { execute: async () => null, list: () => [] };
+
+  it("sends the authorization header, read fresh on every connect", () => {
+    const seen: Record<string, string>[] = [];
+    let secret = "Bearer ton_ls_one";
+    const bridge = new BrowserHostBridge({
+      wsBaseUrl: "ws://127.0.0.1:8618",
+      executor,
+      authorization: () => secret,
+      createSocket: (_url, headers) => {
+        seen.push(headers);
+        return fakeSocket();
+      },
+    });
+    bridge.start();
+    bridge.stop();
+    secret = "Bearer ton_ls_two";
+    bridge.start();
+    bridge.stop();
+    assert.deepEqual(seen, [{ Authorization: "Bearer ton_ls_one" }, { Authorization: "Bearer ton_ls_two" }]);
+  });
+
+  it("sends no header without a credential", () => {
+    const seen: Record<string, string>[] = [];
+    const bridge = new BrowserHostBridge({
+      wsBaseUrl: "ws://127.0.0.1:8618",
+      executor,
+      authorization: () => undefined,
+      createSocket: (_url, headers) => {
+        seen.push(headers);
+        return fakeSocket();
+      },
+    });
+    bridge.start();
+    bridge.stop();
+    assert.deepEqual(seen, [{}]);
   });
 });

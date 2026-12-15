@@ -6,9 +6,13 @@
 // The host also pushes {type:"tabs", tabs} whenever its tab list changes; the hub caches the
 // list and fans it out as a `browser.tabs` workspace event so UIs follow along.
 //
-// One host at a time: the latest connection wins and the previous one is closed with
-// CloseReplaced. The host socket is only accepted from loopback without an Origin header
-// (no auth yet), unless TON618_BROWSER_HOST_ALLOW_REMOTE=1.
+// A host belongs to the person who connected it (Owner: workspace + user, TON-135): the
+// desktop browser carries its owner's signed-in cookies, so only its owner (and turns acting
+// for them) may drive it or see its tabs. One host per owner: the owner's latest connection
+// wins and their previous one is closed with CloseReplaced; other owners' hosts are untouched.
+// The host socket is only accepted from loopback without an Origin header unless
+// TON618_BROWSER_HOST_ALLOW_REMOTE=1, and the Authorizer (set by the API server) decides whose
+// host it is.
 package browserhost
 
 import (
@@ -79,6 +83,26 @@ type HostInfo struct {
 	ConnectedAt string `json:"connectedAt"`
 }
 
+// Owner is the person a browser host belongs to: the workspace and user that connected it.
+type Owner struct {
+	WorkspaceID string
+	UserID      string
+}
+
+// Authorizer authenticates a `/ws/browser-host` upgrade and returns whose host it is. On
+// refusal it writes the response itself and returns ok=false. revalidate (optional) is run
+// every RecheckInterval while the host stays connected; ErrAccessRevoked closes it.
+type Authorizer func(w http.ResponseWriter, r *http.Request) (owner Owner, revalidate func(context.Context) error, ok bool)
+
+// ErrAccessRevoked from a revalidate func closes the host with CloseAccessRevoked.
+var ErrAccessRevoked = errors.New("browser host access revoked")
+
+// CloseAccessRevoked is the close code for a host whose credential or membership went away.
+const CloseAccessRevoked = 4403
+
+// RecheckInterval is how often a connected host's access is re-checked (Options can override).
+const RecheckInterval = 30 * time.Second
+
 // Status is the hub's view of the browser host for UIs (`GET /api/browser/status`).
 type Status struct {
 	Connected bool                  `json:"connected"`
@@ -93,17 +117,25 @@ type Options struct {
 	AllowRemote *bool
 	// DefaultTimeout overrides DefaultTimeout (tests).
 	DefaultTimeout time.Duration
+	// RecheckInterval overrides RecheckInterval (tests).
+	RecheckInterval time.Duration
 }
 
-// Hub owns the single browser host connection and correlates requests to it.
+// Hub owns the browser host connections (one per owner) and correlates requests to them.
 type Hub struct {
 	broadcaster    Broadcaster
 	allowRemote    bool
 	defaultTimeout time.Duration
+	recheck        time.Duration
 	upgrader       websocket.Upgrader
 
-	mu   sync.Mutex
-	host *hostConn
+	mu         sync.Mutex
+	authorizer Authorizer
+	hosts      map[Owner]*hostEntry
+}
+
+type hostEntry struct {
+	conn *hostConn
 	tabs []protocol.BrowserTab
 }
 
@@ -117,10 +149,16 @@ func NewHub(broadcaster Broadcaster, opts Options) *Hub {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
+	recheck := opts.RecheckInterval
+	if recheck <= 0 {
+		recheck = RecheckInterval
+	}
 	return &Hub{
 		broadcaster:    broadcaster,
 		allowRemote:    allowRemote,
 		defaultTimeout: timeout,
+		recheck:        recheck,
+		hosts:          make(map[Owner]*hostEntry),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  64 * 1024,
 			WriteBufferSize: 64 * 1024,
@@ -136,38 +174,53 @@ func (h *Hub) Mount(r chi.Router) {
 	r.HandleFunc("/ws/browser-host", h.HandleHostWS)
 }
 
-// Connected reports whether a browser host is connected.
-func (h *Hub) Connected() bool {
+// SetAuthorizer installs the host socket's Authorizer. Without one (tests), every host
+// belongs to the zero Owner.
+func (h *Hub) SetAuthorizer(a Authorizer) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.host != nil
+	h.authorizer = a
+	h.mu.Unlock()
 }
 
-// Status returns the host info and its last pushed tab list.
-func (h *Hub) Status() Status {
+// Connected reports whether owner has a browser host connected.
+func (h *Hub) Connected(owner Owner) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st := Status{Connected: h.host != nil, Tabs: append([]protocol.BrowserTab{}, h.tabs...)}
-	if h.host != nil {
-		info := h.host.info
-		st.Host = &info
+	return h.hosts[owner] != nil
+}
+
+// Status returns owner's host info and its last pushed tab list.
+func (h *Hub) Status(owner Owner) Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := Status{Tabs: []protocol.BrowserTab{}}
+	if e := h.hosts[owner]; e != nil {
+		info := e.conn.info
+		st.Connected, st.Host = true, &info
+		st.Tabs = append(st.Tabs, e.tabs...)
 	}
 	return st
 }
 
-// CachedTabs returns the host's last pushed tab list (empty when offline).
-func (h *Hub) CachedTabs() []protocol.BrowserTab {
+// CachedTabs returns owner's host's last pushed tab list (empty when offline).
+func (h *Hub) CachedTabs(owner Owner) []protocol.BrowserTab {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]protocol.BrowserTab{}, h.tabs...)
+	if e := h.hosts[owner]; e != nil {
+		return append([]protocol.BrowserTab{}, e.tabs...)
+	}
+	return []protocol.BrowserTab{}
 }
 
-// Call sends one request to the host and waits for its answer. timeout <= 0 uses the
-// hub default; it is capped at MaxTimeout. Errors: ErrUnavailable, ErrTimeout, *HostError,
-// or the context's error.
-func (h *Hub) Call(ctx context.Context, op, tabID string, args any, timeout time.Duration) (json.RawMessage, error) {
+// Call sends one request to owner's host and waits for its answer. timeout <= 0 uses the
+// hub default; it is capped at MaxTimeout. Errors: ErrUnavailable (owner has no host),
+// ErrTimeout, *HostError, or the context's error.
+func (h *Hub) Call(ctx context.Context, owner Owner, op, tabID string, args any, timeout time.Duration) (json.RawMessage, error) {
 	h.mu.Lock()
-	host := h.host
+	var host *hostConn
+	if e := h.hosts[owner]; e != nil {
+		host = e.conn
+	}
 	h.mu.Unlock()
 	if host == nil {
 		return nil, ErrUnavailable
@@ -229,6 +282,22 @@ func (h *Hub) HandleHostWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "browser host must connect from loopback", http.StatusForbidden)
 		return
 	}
+	if r.Header.Get("Origin") != "" {
+		// Checked before the authorizer too: a web page must not learn anything here.
+		http.Error(w, "browser host must not send an Origin", http.StatusForbidden)
+		return
+	}
+	h.mu.Lock()
+	authorize := h.authorizer
+	h.mu.Unlock()
+	var owner Owner
+	var revalidate func(context.Context) error
+	if authorize != nil {
+		var ok bool
+		if owner, revalidate, ok = authorize(w, r); !ok {
+			return
+		}
+	}
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -260,36 +329,42 @@ func (h *Hub) HandleHostWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.mu.Lock()
-	prev := h.host
-	h.host = hc
-	h.tabs = normalizeTabs(hello.Tabs)
-	tabs := append([]protocol.BrowserTab{}, h.tabs...)
+	var prev *hostConn
+	if e := h.hosts[owner]; e != nil {
+		prev = e.conn
+	}
+	entry := &hostEntry{conn: hc, tabs: normalizeTabs(hello.Tabs)}
+	h.hosts[owner] = entry
+	tabs := append([]protocol.BrowserTab{}, entry.tabs...)
 	h.mu.Unlock()
 
 	if prev != nil {
 		prev.closeWith(CloseReplaced, "replaced by a newer browser host")
 	}
 	_ = hc.writeJSON(map[string]any{"type": "welcome", "hostId": hc.info.ID})
-	h.broadcastTabs("online", tabs)
+	h.broadcastTabs(owner, "online", tabs)
 
 	go hc.pingLoop()
-	h.readLoop(hc)
+	if revalidate != nil {
+		go hc.recheckLoop(h.recheck, revalidate)
+	}
+	h.readLoop(owner, hc)
 
 	// Connection ended: fail in-flight requests and drop the host if it is still current.
 	hc.failPending()
 	h.mu.Lock()
-	wasCurrent := h.host == hc
+	e := h.hosts[owner]
+	wasCurrent := e != nil && e.conn == hc
 	if wasCurrent {
-		h.host = nil
-		h.tabs = nil
+		delete(h.hosts, owner)
 	}
 	h.mu.Unlock()
 	if wasCurrent {
-		h.broadcastTabs("offline", nil)
+		h.broadcastTabs(owner, "offline", nil)
 	}
 }
 
-func (h *Hub) readLoop(hc *hostConn) {
+func (h *Hub) readLoop(owner Owner, hc *hostConn) {
 	conn := hc.conn
 	_ = conn.SetReadDeadline(time.Now().Add(hostPongWait))
 	conn.SetPongHandler(func(string) error {
@@ -311,13 +386,14 @@ func (h *Hub) readLoop(hc *hostConn) {
 		case frame.Type == "tabs":
 			tabs := normalizeTabs(frame.Tabs)
 			h.mu.Lock()
-			current := h.host == hc
+			e := h.hosts[owner]
+			current := e != nil && e.conn == hc
 			if current {
-				h.tabs = tabs
+				e.tabs = tabs
 			}
 			h.mu.Unlock()
 			if current {
-				h.broadcastTabs("online", tabs)
+				h.broadcastTabs(owner, "online", tabs)
 			}
 		case frame.Type == "" || frame.Type == "response":
 			if frame.ID != "" {
@@ -327,14 +403,17 @@ func (h *Hub) readLoop(hc *hostConn) {
 	}
 }
 
-func (h *Hub) broadcastTabs(status string, tabs []protocol.BrowserTab) {
+// broadcastTabs tells owner's own clients (and nobody else) about their host's tabs.
+func (h *Hub) broadcastTabs(owner Owner, status string, tabs []protocol.BrowserTab) {
 	if h.broadcaster == nil {
 		return
 	}
 	h.broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		Type:   "browser.tabs",
-		Status: status,
-		Tabs:   tabs,
+		Type:        "browser.tabs",
+		Status:      status,
+		Tabs:        tabs,
+		WorkspaceID: owner.WorkspaceID,
+		OnlyUserID:  owner.UserID,
 	})
 }
 
@@ -441,6 +520,27 @@ func (c *hostConn) pingLoop() {
 			c.writeMu.Unlock()
 			if err != nil {
 				c.closeWith(websocket.CloseGoingAway, "")
+				return
+			}
+		case <-c.done:
+			return
+		}
+	}
+}
+
+// recheckLoop re-runs the host's access check every interval and closes the host once its
+// credential or membership is gone. Transient errors keep it connected.
+func (c *hostConn) recheckLoop(interval time.Duration, revalidate func(context.Context) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err := revalidate(ctx)
+			cancel()
+			if errors.Is(err, ErrAccessRevoked) {
+				c.closeWith(CloseAccessRevoked, "access revoked")
 				return
 			}
 		case <-c.done:

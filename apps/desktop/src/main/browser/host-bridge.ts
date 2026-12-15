@@ -5,6 +5,9 @@
  * host. The server forwards `ton browser ...` requests `{id, op, tabId?, args}`; the bridge
  * runs them on the BrowserManager and answers `{id, ok, result}` or `{id, ok: false, error}`.
  * Tab list changes are pushed as `{type: "tabs", tabs}`. Reconnects with backoff.
+ *
+ * The host belongs to whoever the socket authenticates as (TON-135): `authorization()` is read
+ * on every connect, so a rotated secret or a new sign-in takes effect on the next reconnect.
  */
 import { hostname } from "node:os";
 import { toBrowserError, type BrowserTabInfo } from "./types";
@@ -21,8 +24,13 @@ export interface BrowserHostBridgeOptions {
   appVersion?: string;
   platform?: string;
   onStatus?: (status: { connected: boolean; error?: string }) => void;
-  /** Test seam; defaults to the global WebSocket (Node 22 in Electron 35). */
-  createSocket?: (url: string) => WebSocket;
+  /**
+   * `Authorization` header value for the host socket (e.g. `Bearer ton_ls_…`), read on every
+   * connect; undefined sends none. The server decides whose browser this is from it.
+   */
+  authorization?: () => string | undefined;
+  /** Test seam; defaults to the global WebSocket (Node's undici, which takes headers). */
+  createSocket?: (url: string, headers: Record<string, string>) => WebSocket;
   log?: (message: string) => void;
 }
 
@@ -118,7 +126,15 @@ export class BrowserHostBridge {
     if (this.stopped) return;
     let socket: WebSocket;
     try {
-      socket = this.options.createSocket ? this.options.createSocket(this.url) : new WebSocket(this.url);
+      const authorization = this.options.authorization?.();
+      const headers: Record<string, string> = authorization ? { Authorization: authorization } : {};
+      socket = this.options.createSocket
+        ? this.options.createSocket(this.url, headers)
+        : // Node's WebSocket (undici) accepts `{ headers }` as its second argument.
+          new (WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocket)(
+            this.url,
+            { headers },
+          );
     } catch (err) {
       this.setConnected(false, err instanceof Error ? err.message : String(err));
       this.scheduleReconnect();
