@@ -22,6 +22,17 @@
   box-shadow: none;
 }
 
+/* A quiet dotted field behind canvases (Flows). Position/size follow the view when panned. */
+.ton-dot-field {
+  background-color: color-mix(in oklch, var(--foreground) 1.5%, transparent);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--foreground) 11%, transparent) 1px,
+    transparent 1.3px
+  );
+  background-size: 20px 20px;
+}
+
 /* Skeleton: 200ms hold to prevent flicker on fast cache hits, then pulse */
 @keyframes skeleton-hold {
   from,

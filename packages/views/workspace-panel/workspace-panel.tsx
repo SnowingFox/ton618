@@ -274,6 +274,8 @@ export function WorkspacePanel({
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** Flow (and step) the Flows tab should open on, set from the Overview card. */
+  const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const [menuSearch, setMenuSearch] = React.useState("");
 
   const mounted = presence.value !== null;
@@ -776,6 +778,11 @@ export function WorkspacePanel({
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
                 onNavigateThread={onNavigateThread}
+                onOpenFlow={(code, step) => {
+                  setFlowFocus((f) => ({ code, step, n: f.n + 1 }));
+                  openTab(threadId, "flows", defaults);
+                }}
+                onJumpToRequest={handleJumpToRequest}
               />
             </div>
           )}
@@ -817,11 +824,12 @@ export function WorkspacePanel({
 
           {(activeTab === "flows" || activeFlowId) && isBot && (
             <FlowsTab
-              key={activeFlowId ?? "flows"}
+              key={activeFlowId ?? `flows-${flowFocus.n}`}
               captainId={threadId}
-              initialFlow={activeFlowId ?? undefined}
+              captainName={bot?.name}
+              initialFlow={activeFlowId ?? flowFocus.code}
+              initialStep={activeFlowId ? undefined : flowFocus.step}
               onOpenThread={onNavigateThread}
-              onOpenIssue={handleOpenIssue}
               onJumpToRequest={handleJumpToRequest}
             />
           )}
