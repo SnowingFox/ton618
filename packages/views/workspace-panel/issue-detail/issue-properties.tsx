@@ -338,7 +338,7 @@ function LinkPopover({
                       onClick={() => linkThread(t)}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-caption text-foreground/90 hover:bg-popover-hover disabled:opacity-60"
                     >
-                      <ThreadChip code={t.code} title={t.title} size={14} />
+                      <ThreadChip id={t.id} status={t.status} code={t.code} title={t.title} size={14} />
                       <span className="min-w-0 flex-1 truncate">{threadOptionLabel(t)}</span>
                     </button>
                   ))

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, MessageSquare, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
 import {
   useCaptains,
   type CaptainCard,
@@ -21,6 +21,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { ThreadEntityChip } from "../entities";
+import { ThreadGlyph } from "../entities/thread-glyph";
 import { AppLink, useNavigation } from "../navigation";
 import { CaptainAvatar } from "./captain-avatar";
 import { plainPreview } from "./fleet-shared";
@@ -238,7 +239,7 @@ export function CaptainRow({
                     : "text-foreground/80 hover:bg-row-hover",
                 )}
               >
-                <MessageSquare className="size-3 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
+                <ThreadGlyph threadId={t.id} status={t.status} size={12} />
                 {meta.tone === "working" ? (
                   <TextShimmer tone="primary" className="min-w-0 flex-1 truncate">
                     {t.title || "Untitled thread"}

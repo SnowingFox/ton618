@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  MessageSquare,
   Search,
   Tag,
   X,
@@ -27,6 +26,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
+import { ThreadGlyph } from "../entities/thread-glyph";
 import { formatRelativeTime } from "../common/format";
 import {
   ISSUE_PRIORITY_LABEL,
@@ -372,29 +372,33 @@ export function BotAvatar({
   );
 }
 
-/** A thread's canonical glyph: the crisp square MessageSquare icon (titled with code for hover). */
+/** A thread's canonical glyph: the square chat icon, the dot loader while it works (TON-138). */
 export function ThreadChip({
+  id,
+  status,
   code,
   title,
   size = 14,
   className,
 }: {
+  /** The thread's id: its live status comes from the query caches. */
+  id?: string;
+  status?: Thread["status"];
   code?: string;
   title?: string;
   size?: number;
   className?: string;
 }): React.JSX.Element {
   return (
-    <MessageSquare
-      aria-hidden="true"
-      data-slot="thread-chip"
-      data-thread-code={code}
-      strokeWidth={1.75}
-      className={cn("shrink-0 text-muted-foreground-2", className)}
-      style={{ width: size, height: size }}
-    >
-      {title || code ? <title>{[code, title].filter(Boolean).join(" ")}</title> : null}
-    </MessageSquare>
+    <span data-slot="thread-chip" data-thread-code={code} className="inline-flex shrink-0">
+      <ThreadGlyph
+        threadId={id}
+        status={status}
+        size={size}
+        title={title || code ? [code, title].filter(Boolean).join(" ") : undefined}
+        className={className}
+      />
+    </span>
   );
 }
 
@@ -410,12 +414,17 @@ export function ActorAvatar({
   kind,
   name,
   threadCode,
+  threadId,
+  threadStatus,
   bot,
   size = 16,
 }: {
   kind: string;
   name?: string;
   threadCode?: string;
+  /** Thread actors: the live status of this thread animates the glyph (TON-138). */
+  threadId?: string;
+  threadStatus?: Thread["status"];
   bot?: Pick<BotIdentity, "name" | "avatar"> | null;
   size?: number;
 }): React.JSX.Element {
@@ -426,14 +435,13 @@ export function ActorAvatar({
     const iconSize = Math.max(11, Math.round(size * 0.75));
     return (
       <span
-        aria-hidden="true"
         data-slot="actor-thread-glyph"
         data-thread-code={threadCode}
         title={[threadCode, name].filter(Boolean).join(" ") || undefined}
-        className="inline-grid shrink-0 place-items-center text-muted-foreground-2"
+        className="inline-grid shrink-0 place-items-center"
         style={{ width: size, height: size }}
       >
-        <MessageSquare strokeWidth={1.75} style={{ width: iconSize, height: iconSize }} />
+        <ThreadGlyph threadId={threadId} status={threadStatus} size={iconSize} />
       </span>
     );
   }
@@ -688,7 +696,7 @@ export function AssigneePicker({
           ) : (
             members.map((t) => (
               <button key={t.id} type="button" onClick={() => pick(t.id)} className={rowClass}>
-                <ThreadChip code={t.code} title={t.title} size={14} />
+                <ThreadChip id={t.id} status={t.status} code={t.code} title={t.title} size={14} />
                 {t.code && (
                   <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
                     {t.code}

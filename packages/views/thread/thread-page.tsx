@@ -51,6 +51,7 @@ import {
   type TurnRecord,
 } from "@ton618/core";
 import {
+  DotGridLoader,
   ErrorBoundary,
   LarkLogo,
   MarkdownImageResolverProvider,
@@ -2047,23 +2048,35 @@ function ThreadPageContent({
                     ) : (
                       <Skeleton className="size-[18px] rounded-[4px]" />
                     )}
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "absolute -right-[3px] -bottom-[3px] size-[7px] rounded-full ring-[1.5px] ring-panel",
-                        statusMeta.dotClass,
-                        statusMeta.pulse && "animate-pulse",
-                      )}
-                    />
+                    {statusMeta.tone === "working" ? (
+                      // Working: the pixel loader in a small plate, like the sidebar's bot row
+                      <span
+                        data-slot="thread-header-working"
+                        className="absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-[3px] bg-panel text-foreground/80"
+                      >
+                        <DotGridLoader size={8} label="Working" />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "absolute -right-[3px] -bottom-[3px] size-[7px] rounded-full ring-[1.5px] ring-panel",
+                          statusMeta.dotClass,
+                        )}
+                      />
+                    )}
                   </span>
                 ) : (
-                  <span
-                    className={cn(
-                      "size-2 shrink-0 rounded-full",
-                      statusMeta.dotClass,
-                      statusMeta.pulse && "animate-pulse",
+                  // Fixed slot: the dot at rest, the pixel loader while working (TON-138)
+                  <span className="grid size-2.5 shrink-0 place-items-center">
+                    {statusMeta.tone === "working" ? (
+                      <span data-slot="thread-header-working" className="grid place-items-center text-foreground/75">
+                        <DotGridLoader size={10} label="Working" />
+                      </span>
+                    ) : (
+                      <span className={cn("size-2 rounded-full", statusMeta.dotClass)} />
                     )}
-                  />
+                  </span>
                 )}
                 {thread?.visibility === "private" && (
                   <Lock
