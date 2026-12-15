@@ -342,13 +342,13 @@ export function IssueStatusGlyph({
             stroke="currentColor"
             strokeWidth="1.4"
           />
+          {/* Multica's "blocked": the ring with a slash — waiting on you, nothing moves. */}
           <path
-            d="M 7 3.8 V 7.2"
+            d="M 4.53 4.53 L 9.47 9.47"
             stroke="currentColor"
-            strokeWidth="1.7"
+            strokeWidth="1.5"
             strokeLinecap="round"
           />
-          <circle cx="7" cy="10" r="0.95" fill="currentColor" />
         </svg>
       );
     case "cancelled":
