@@ -534,6 +534,17 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeReadOnly(w)
 		return
 	}
+	// A captain's own turn token (TON-140) changes only how it presents itself: name,
+	// description, avatar and pin. Its runtime, model, route, permission mode, project, crew
+	// config (env vars, crew placement), archive and captain flag stay its owner's call.
+	if auth.FromContext(ctx).Kind == auth.PrincipalTurn &&
+		(in.TargetID != nil || in.MachineID != nil || in.ProjectID != nil || in.Harness != nil ||
+			in.ModelKey != nil || in.RouteID != nil || in.Effort != nil || in.PermissionMode != nil ||
+			in.Archived != nil || in.BotConfig != nil || in.IsCaptain != nil) {
+		s.auditDenied(r, auth.FromContext(ctx), "agent changing its own runtime settings "+existing.ID)
+		writeError(w, http.StatusForbidden, "forbidden", "an agent may change only its own name, description, avatar and pin; ask your owner to change runtime, model, permissions, project or crew settings")
+		return
+	}
 
 	var switchedRuntime bool
 	var nextMachineID string

@@ -920,7 +920,14 @@ export const TurnView = React.memo(function TurnView({
   // record catches up with checkout_failed a moment later).
   const setupFailedLive =
     setupView?.phase === "error" &&
+    !setupView.continued &&
     (isActiveTurn || turn.status === "running" || turn.status === "queued");
+  // The checkout failed but the turn ran anyway (a captain in its home, TON-140): one quiet
+  // note on this turn, alongside its work, never in place of it.
+  const setupFailedNote =
+    setupView?.phase === "error" && setupView.continued ? (
+      <SetupEnvironmentLine view={setupView} thread={setupThread} />
+    ) : null;
   const repoWaiting =
     !setupRunning &&
     !setupFailedLive &&
@@ -1182,6 +1189,7 @@ export const TurnView = React.memo(function TurnView({
         {(setupRunning || setupFailedLive) && setupView && (
           <SetupEnvironmentLine view={setupView} thread={setupThread} />
         )}
+        {!machineStatus && setupFailedNote}
         {repoWaiting && (
           <div
             data-slot="turn-waiting-for-repo"

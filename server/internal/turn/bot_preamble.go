@@ -61,9 +61,12 @@ type BotSetup struct {
 	ProjectName   string
 	RepoURL       string
 	DefaultBranch string
-	// CheckoutPath is the project's checkout on the bot's own target: /workspace/<project> on a
-	// cloud machine, the project's cwd on the project's own target, "" when there is none.
+	// CheckoutPath is the project's checkout on the bot's own target, named only once it exists
+	// (TON-140): the turn's own checkout (a device workbench clone, /workspace/<project> on a
+	// cloud machine), or the project's folder on its own target. "" when there is none.
 	CheckoutPath string
+	// CheckoutError is the one-line reason the checkout couldn't be prepared this turn.
+	CheckoutError string
 
 	TargetID   string
 	TargetName string
@@ -103,11 +106,9 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 		s.ProjectID = strings.TrimSpace(proj.ID)
 		s.ProjectName = strings.TrimSpace(proj.Name)
 		s.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
-		switch {
-		case s.MachineID != "":
-			// Same path ensureProjectCheckoutOnTarget clones to on a machine.
-			s.CheckoutPath = ProjectCheckoutPath(*proj, true)
-		case projectOnTarget(*proj, s.TargetID):
+		if projectOnTarget(*proj, s.TargetID) {
+			// A folder project on its own target: the folder is there. Clones (devices, cloud
+			// machines) are named by the turn that ensured them (projectCheckoutInfo.applyTo).
 			s.CheckoutPath = strings.TrimSpace(proj.Cwd)
 		}
 	} else {
@@ -197,9 +198,12 @@ func botSetupSection(bot protocol.Thread, name string, s BotSetup) string {
 			p += ", default branch `" + s.DefaultBranch + "`"
 		}
 		p += "."
-		if s.CheckoutPath != "" {
-			p += " Its checkout where you run: `" + s.CheckoutPath + "`."
-		} else {
+		switch {
+		case s.CheckoutPath != "":
+			p += " Its checkout where you run: `" + s.CheckoutPath + "` (`$TON618_PROJECT_DIR`): read the code there by absolute path or `cd` into it in a command; your cwd stays your home. Crew get their own worktrees off this checkout; never edit or commit in it yourself."
+		case s.CheckoutError != "":
+			p += " It is not checked out where you run (" + s.CheckoutError + "); your owner sees this with a fix in the thread. Don't clone it yourself; crew can still start."
+		default:
 			p += " No checkout of it where you run; crew get their own worktree."
 		}
 		lines = append(lines, p)

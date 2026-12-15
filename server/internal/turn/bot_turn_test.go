@@ -209,7 +209,7 @@ func TestCoordinatorBotSetupAndCrewDraftNote(t *testing.T) {
 	bot := reqs["bot-s"].SystemInstructions
 	for _, want := range []string{
 		"## Your setup",
-		"- Project: skills (`p-skills`), default branch `main`. Its checkout where you run: `/work/skills`.",
+		"- Project: skills (`p-skills`), default branch `main`. Its checkout where you run: `/work/skills` (`$TON618_PROJECT_DIR`)",
 		"- You run on: local target \"Local\" (`local-target`).",
 		"project skills, run where you run, model `claude-opus-5-5` (yours), PRs as drafts",
 		"- maxConcurrentCrew: 2 live crew threads.",

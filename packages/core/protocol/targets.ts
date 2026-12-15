@@ -609,6 +609,11 @@ export interface ThreadCheckoutStatus {
   elapsedMs?: number;
   /** Ordered initialization timeline; populated by the server and extensible for sandbox steps. */
   steps?: CheckoutStep[];
+  /**
+   * The checkout failed but the turn ran anyway without it (a captain runs in its home, TON-140):
+   * the error is a note on that turn, not a turn that never started.
+   */
+  continued?: boolean;
 }
 
 export type TurnStatus =

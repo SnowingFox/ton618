@@ -312,6 +312,32 @@ describe("resolveSetupAnchor: setup sits under the message it belongs to, never 
     expect(resolveSetupAnchor(failed, [], null)).toEqual({ kind: "standalone" });
   });
 
+  test("continued error (a captain ran without its checkout, TON-140): a note on the turn that ran", () => {
+    const continued = setupEnvironmentView({
+      phase: "error",
+      repo: "SnowingFox/ton618",
+      error: "Couldn't clone SnowingFox/ton618: permission denied",
+      fix: "connect_github",
+      continued: true,
+      startedAt: at(5_000),
+      updatedAt: at(3_000),
+    });
+    expect(continued?.phase).toBe("error");
+    expect(continued?.continued).toBe(true);
+    expect(continued?.fix).toEqual({ kind: "connect_github", label: "Connect GitHub" });
+    // The live captain turn owns it as a note (never standalone above its work)...
+    expect(resolveSetupAnchor(continued, [turn("t1", "running", 6_000)], "t1")).toEqual({
+      kind: "turn",
+      turnId: "t1",
+    });
+    // ...and keeps it once that turn completed normally.
+    expect(
+      resolveSetupAnchor(continued, [turn("t1", "completed", 6_000, 1_000)], null),
+    ).toEqual({ kind: "turn", turnId: "t1" });
+    // A plain error without the flag keeps the old rule.
+    expect(failed?.continued).toBeUndefined();
+  });
+
   test("ready: folds into the turn that ran while it set up; nothing when it ran before any turn", () => {
     expect(
       resolveSetupAnchor(ready, [turn("t1", "completed", 121_000, 100_000)], null),
