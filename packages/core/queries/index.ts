@@ -127,6 +127,22 @@ import {
 } from "./thread-snapshots";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { applyRewindResult } from "./rewind";
+import { createFrameBatcher } from "./frame-batcher";
+
+/**
+ * Events that end or start a turn, or need the user, apply at once instead of waiting for
+ * the frame batch: the query cache flips its live flag in the same message handler.
+ */
+const FLUSH_NOW_EVENTS: ReadonlySet<string> = new Set([
+  "turn_started",
+  "turn_completed",
+  "turn_failed",
+  "turn_cancelled",
+  "thread_rewound",
+  "approval_requested",
+  "question_requested",
+  "plan_proposed",
+]);
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
 export * from "./machines";
@@ -936,36 +952,22 @@ export function useThreadStream(
     });
     clientRef.current = client;
 
-    // Coalesce burst WS replays / same-tick delta storms into one atomic Zustand commit.
-    let pendingBatch: Array<{
+    // Coalesce WS replays and delta storms into one atomic store commit per animation frame
+    // (TON-147): applied per message, a fast stream re-rendered the transcript 1,000+ times
+    // a second. Turn boundaries flush at once so the page never sees a turn end late.
+    const batcher = createFrameBatcher<{
       seq: number;
       ts: string;
       event: Extract<WSServerMessage, { type: "event" }>["event"];
-    }> = [];
-    let flushScheduled = false;
-    let disposed = false;
-
-    const flushBatch = () => {
-      flushScheduled = false;
-      if (disposed || pendingBatch.length === 0) {
-        pendingBatch = [];
-        return;
-      }
-      const batch = pendingBatch;
-      pendingBatch = [];
-      useThreadStreamStore.getState().applyEventsBatch(threadId, batch);
-    };
+    }>((batch) => useThreadStreamStore.getState().applyEventsBatch(threadId, batch));
 
     const unsubStatus = client.onStatusChange((status) => {
       useThreadStreamStore.getState().setWsStatus(threadId, status);
     });
     const unsubMsg = client.onMessage((msg) => {
       if (msg.type === "event") {
-        pendingBatch.push({ seq: msg.seq, ts: msg.ts, event: msg.event });
-        if (!flushScheduled) {
-          flushScheduled = true;
-          queueMicrotask(flushBatch);
-        }
+        batcher.push({ seq: msg.seq, ts: msg.ts, event: msg.event });
+        if (FLUSH_NOW_EVENTS.has(msg.event.type)) batcher.flush();
       } else {
         useThreadStreamStore.getState().applyServerMessage(threadId, msg);
         if (msg.type === "hello") {
@@ -1055,8 +1057,9 @@ export function useThreadStream(
     client.connect();
 
     return () => {
-      disposed = true;
-      pendingBatch = [];
+      // What already arrived still lands (the socket resumes after the store's seq).
+      batcher.flush();
+      batcher.dispose();
       unsubStatus();
       unsubMsg();
       client.close();

@@ -123,14 +123,16 @@ function useMainAgentBusy(
   const [, forceTick] = React.useState(0);
   const quietForMs = lastMs !== undefined ? Date.now() - lastMs : Infinity;
   const recentlyActive = quietForMs < MAIN_AGENT_QUIET_MS;
+  // Keyed on `lastMs`, not the render-time gap: that changed on every render and re-armed
+  // the timer each time (TON-45).
   React.useEffect(() => {
-    if (!active || streaming || !recentlyActive) return;
+    if (!active || streaming || !recentlyActive || lastMs === undefined) return;
     const timer = window.setTimeout(
       () => forceTick((n) => n + 1),
-      Math.max(50, MAIN_AGENT_QUIET_MS - quietForMs),
+      Math.max(50, MAIN_AGENT_QUIET_MS - (Date.now() - lastMs)),
     );
     return () => window.clearTimeout(timer);
-  }, [active, streaming, recentlyActive, quietForMs]);
+  }, [active, streaming, recentlyActive, lastMs]);
   return streaming || (active && recentlyActive);
 }
 
@@ -153,10 +155,10 @@ function useQuietFor(when: boolean, sinceMs: number | undefined, quietMs: number
     if (!when || sinceMs === undefined || reached) return;
     const timer = window.setTimeout(
       () => forceTick((n) => n + 1),
-      Math.max(50, quietMs - quietForMs),
+      Math.max(50, quietMs - (Date.now() - sinceMs)),
     );
     return () => window.clearTimeout(timer);
-  }, [when, sinceMs, reached, quietMs, quietForMs]);
+  }, [when, sinceMs, reached, quietMs]);
   return reached;
 }
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
@@ -598,13 +600,6 @@ export const TurnView = React.memo(function TurnView({
   const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
 
-  const harness = useComposerStore((s) => s.harness);
-  const modelKey = useComposerStore((s) => s.modelKey);
-  const routeId = useComposerStore((s) => s.routeId);
-  const effort = useComposerStore((s) => s.effort);
-  const fastMode = useComposerStore((s) => s.fastMode);
-  const planMode = useComposerStore((s) => s.planMode);
-  const permissionMode = useComposerStore((s) => s.permissionMode);
 
   const userMessageText = React.useMemo(
     () =>
@@ -690,6 +685,9 @@ export const TurnView = React.memo(function TurnView({
   };
 
   const submitEditedUser = () => {
+    // Read at submit time: subscribing re-rendered every mounted turn on each composer change.
+    const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } =
+      useComposerStore.getState();
     const trimmed = editDraft.trim();
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
@@ -752,6 +750,8 @@ export const TurnView = React.memo(function TurnView({
     (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
   const retryTurn = () => {
     if (editTurn.isPending) return;
+    const { harness, modelKey, routeId, effort, fastMode, permissionMode } =
+      useComposerStore.getState();
     editTurn.mutate(
       {
         threadId,

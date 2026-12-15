@@ -69,7 +69,12 @@ export function useMentionEntities(src: MentionSources): {
     limit: 40,
   });
 
-  const stream = useThreadStreamStore((s) => (src.threadId ? s.threads[src.threadId] : undefined));
+  // Only while the menu lists subagents: subscribed always, the composer re-rendered and rebuilt
+  // every category on each stream event of the open thread (TON-147).
+  const wantSubagents = want("subagents");
+  const stream = useThreadStreamStore((s) =>
+    wantSubagents && src.threadId ? s.threads[src.threadId] : undefined,
+  );
 
   const entities = React.useMemo(() => {
     const out: Partial<Record<MentionCategoryId, MentionEntity[]>> = {};

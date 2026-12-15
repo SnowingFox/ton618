@@ -118,6 +118,11 @@ export function getTaskCallId(task: BackgroundTask): string | undefined {
   return looksLikeToolCallId(task.taskId) ? task.taskId : undefined;
 }
 
+// Inputs are immutable (a delta replaces the object), so the parse is cached per object: the
+// streamed `_partialInput` JSON can be hundreds of KB and was re-parsed by every row, summary and
+// live line on every render (TON-147). Callers get a copy, as before.
+const normalizedInputCache = new WeakMap<Record<string, unknown>, Record<string, unknown>>();
+
 /**
  * Tool inputs sometimes arrive as `{ _partialInput: "<json>" }` when the stream
  * ended before the input JSON was finalized; recover what we can.
@@ -128,6 +133,15 @@ export function normalizeToolInput(
   if (!input || typeof input !== "object") return {};
   const partial = input._partialInput;
   if (typeof partial !== "string") return input;
+  let parsed = normalizedInputCache.get(input);
+  if (!parsed) {
+    parsed = parsePartialToolInput(partial);
+    normalizedInputCache.set(input, parsed);
+  }
+  return { ...parsed };
+}
+
+function parsePartialToolInput(partial: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(partial);
     if (parsed && typeof parsed === "object") {
@@ -1575,8 +1589,20 @@ function patchStats(patch: string): LineStats {
   return { additions, deletions };
 }
 
+// Blocks are immutable: an update replaces the object, so per-block results can be cached by
+// identity. Settled turns re-derive these on every render of a live thread (TON-147).
+const editLineStatsCache = new WeakMap<ToolCallBlock, LineStats | null>();
+
 /** Lines one edit/write tool call adds and removes (best effort from its input/diff). */
 export function editToolLineStats(block: ToolCallBlock): LineStats | undefined {
+  const cached = editLineStatsCache.get(block);
+  if (cached !== undefined) return cached ?? undefined;
+  const stats = computeEditToolLineStats(block);
+  editLineStatsCache.set(block, stats ?? null);
+  return stats;
+}
+
+function computeEditToolLineStats(block: ToolCallBlock): LineStats | undefined {
   if (block.status === "error" || block.status === "denied") return undefined;
   const fromDiff =
     typeof block.diff === "string" ? patchStats(block.diff) : diffSummaryStats(block.diff);
@@ -1681,14 +1707,26 @@ export function estimateTokensFromBlocks(blocks: readonly ChatBlock[]): number {
     if (block.kind === "text" || block.kind === "thinking") {
       chars += block.content.length;
     } else if (block.kind === "tool_call") {
-      try {
-        chars += JSON.stringify(block.input ?? {}).length;
-      } catch {
-        // ignore unserializable inputs
-      }
+      chars += toolInputChars(block);
     }
   }
   return Math.round(chars / 4);
+}
+
+const toolInputCharsCache = new WeakMap<ToolCallBlock, number>();
+
+/** Serialized size of a tool call's input, once per block object (inputs can be 100s of KB). */
+function toolInputChars(block: ToolCallBlock): number {
+  const cached = toolInputCharsCache.get(block);
+  if (cached !== undefined) return cached;
+  let chars = 0;
+  try {
+    chars = JSON.stringify(block.input ?? {}).length;
+  } catch {
+    // ignore unserializable inputs
+  }
+  toolInputCharsCache.set(block, chars);
+  return chars;
 }
 
 function basenameTail(path: string, segments = 2): string {
