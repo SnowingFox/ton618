@@ -229,7 +229,11 @@ export const runAuthCommand = async (
         const before = await client.authMe().catch(() => undefined);
         const url = `${base}/api/auth/github/login?return=${encodeURIComponent('/settings/github')}`;
         const opened = options.open === false ? false : await runtime.openUrl(url);
-        if (!json) {
+        if (json) {
+          // stdout stays one JSON document; the link still has to reach a person who may
+          // need to open it by hand (--no-open, or no browser), so it goes to stderr (TON-25).
+          if (!before?.githubLogin) runtime.stderr(`Open this URL to sign in with GitHub: ${url}\n`);
+        } else {
           writeLine(runtime, `${opened ? 'Opened' : 'Open'} ${url} ${opened ? 'in your browser' : 'in a browser'} and continue with GitHub.`);
           if (before?.githubLogin) {
             writeLine(runtime, `Currently linked to @${before.githubLogin}. Complete the flow in your browser to refresh your token or switch accounts.`);

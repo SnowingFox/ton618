@@ -878,18 +878,34 @@ export class Ton618ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
+  /** Seconds the server asked us to wait before retrying (Retry-After on a 429/503). */
+  readonly retryAfterSeconds?: number;
 
   constructor(
     message: string,
-    options: { status: number; code?: string; details?: unknown },
+    options: { status: number; code?: string; details?: unknown; retryAfterSeconds?: number },
   ) {
     super(message);
     this.name = "Ton618ApiError";
     this.status = options.status;
     this.code = options.code ?? `http_${options.status}`;
     this.details = options.details;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
 }
+
+/** A Retry-After header (delta-seconds or an HTTP date) as whole seconds from now. */
+export function parseRetryAfterSeconds(value: string | null | undefined): number | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Math.ceil(Number(trimmed));
+  const at = Date.parse(trimmed);
+  if (Number.isFinite(at)) return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+  return undefined;
+}
+
+/** At most this much of a non-JSON body is kept on an error, enough to see what answered. */
+const ERROR_BODY_SNIPPET = 512;
 
 interface RequestOptions {
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -1054,10 +1070,23 @@ export class Ton618ApiClient {
       let code: string | undefined;
       let message = `${method} ${path} failed with status ${response.status}`;
       let details: unknown;
+      let retryAfterSeconds = parseRetryAfterSeconds(response.headers?.get?.("Retry-After"));
+      let text = "";
       try {
-        const text = await response.text();
-        if (text) {
-          const parsed = JSON.parse(text) as Record<string, unknown>;
+        text = await response.text();
+      } catch {
+        // Body unreadable; keep the status message.
+      }
+      if (text) {
+        let parsed: Record<string, unknown> | undefined;
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          // A proxy's plain-text 502/504 or an HTML error page: keep a snippet so the failure
+          // can be diagnosed instead of dropping it (TON-38).
+          details = text.trim().slice(0, ERROR_BODY_SNIPPET) || undefined;
+        }
+        if (parsed && typeof parsed === "object") {
           details = parsed;
           if (typeof parsed.code === "string") {
             code = parsed.code;
@@ -1067,9 +1096,11 @@ export class Ton618ApiClient {
           } else if (typeof parsed.message === "string") {
             message = parsed.message;
           }
+          const fromBody = parsed.retryAfterSeconds;
+          if (retryAfterSeconds === undefined && typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0) {
+            retryAfterSeconds = Math.ceil(fromBody);
+          }
         }
-      } catch {
-        // Response body was not JSON; keep default message.
       }
       // The session's CSRF token is stale (a deploy that changed the CSRF key, or a rotated
       // session): fetch a fresh one from /api/auth/me and retry the mutation once (TON-118).
@@ -1087,6 +1118,7 @@ export class Ton618ApiClient {
         status: response.status,
         code,
         details,
+        retryAfterSeconds,
       });
     }
 
@@ -1098,7 +1130,17 @@ export class Ton618ApiClient {
     if (!text) {
       return undefined as T;
     }
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      // A 2xx that isn't JSON (an HTML fallback page behind a proxy) used to escape as a raw
+      // SyntaxError, past every `instanceof Ton618ApiError` handler (TON-38).
+      throw new Ton618ApiError(`${method} ${path} returned a non-JSON response (status ${response.status})`, {
+        status: response.status,
+        code: "invalid_json",
+        details: text.trim().slice(0, ERROR_BODY_SNIPPET),
+      });
+    }
   }
 
   /**

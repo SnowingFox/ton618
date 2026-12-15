@@ -125,3 +125,21 @@ func TestLocalLoginHandler(t *testing.T) {
 		t.Fatalf("login url %q", got)
 	}
 }
+
+// TestLocalLoginHintNeverContainsTheSecret (TON-22): the startup log line explains how to
+// build the login link from the 0600 file, and never carries the secret itself.
+func TestLocalLoginHintNeverContainsTheSecret(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "local-secret")
+	secret, _, err := auth.LoadOrCreateLocalSecret(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := auth.LocalLoginHint("http://127.0.0.1:8618/", path)
+	if strings.Contains(hint, secret) || strings.Contains(hint, auth.LocalSecretPrefix) {
+		t.Fatalf("hint leaks the secret: %q", hint)
+	}
+	if !strings.Contains(hint, `http://127.0.0.1:8618/?ls=$(cat `+path+`)`) {
+		t.Fatalf("hint should show how to build the link from %s: %q", path, hint)
+	}
+}

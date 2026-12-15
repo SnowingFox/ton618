@@ -63,3 +63,139 @@ describe("WebSocket auth token", () => {
     ]);
   });
 });
+
+/** A socket the test drives by hand: open it, feed it frames, see what was sent and closed. */
+const controllableSocket = () => {
+  const sockets: FakeSocket[] = [];
+  let throwNext = false;
+  class FakeSocket {
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    sent: string[] = [];
+    closed = false;
+    constructor(public url: string) {
+      if (throwNext) {
+        throwNext = false;
+        throw new SyntaxError("blocked");
+      }
+      sockets.push(this);
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      this.closed = true;
+      this.readyState = 3;
+    }
+    open(): void {
+      this.readyState = 1;
+      this.onopen?.();
+    }
+    frame(payload: unknown): void {
+      this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+    }
+    drop(): void {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+  return { sockets, throwOnNextConnect: () => (throwNext = true), WebSocketImpl: FakeSocket as unknown as typeof WebSocket };
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// Reconnect delays have a 100ms floor (computeBackoffDelayMs).
+const fast = { pingIntervalMs: 10, pongTimeoutMs: 25, initialReconnectDelayMs: 100, maxReconnectDelayMs: 100, jitterRatio: 0 };
+
+describe("WebSocket half-open sockets (TON-42)", () => {
+  it("a workspace socket whose ping goes unanswered is replaced", async () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({ wsBaseUrl: "ws://h", WebSocketImpl, ...fast });
+    client.connect();
+    sockets[0]!.open();
+    await sleep(60);
+    assert.ok(sockets[0]!.sent.some((s) => s.includes('"ping"')), "pinged");
+    assert.equal(sockets[0]!.closed, true, "silent socket closed");
+    assert.equal(client.getStatus(), "reconnecting");
+    await sleep(120);
+    assert.equal(sockets.length, 2, "reconnected");
+    client.close();
+  });
+
+  it("a socket that answers its pings is kept, and pong is not a workspace event", async () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    const events: unknown[] = [];
+    const client = new WorkspaceWSClient({ wsBaseUrl: "ws://h", WebSocketImpl, ...fast });
+    client.onEvent((e) => events.push(e));
+    client.connect();
+    const ws = sockets[0]!;
+    ws.open();
+    const answer = setInterval(() => ws.frame({ type: "pong", ts: "now" }), 5);
+    await sleep(80);
+    clearInterval(answer);
+    assert.equal(ws.closed, false);
+    assert.equal(sockets.length, 1);
+    assert.equal(client.getStatus(), "connected");
+    assert.deepEqual(events, []);
+    client.close();
+  });
+
+  it("a thread socket whose ping goes unanswered is replaced", async () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    const client = new ThreadWSClient({ wsBaseUrl: "ws://h", threadId: "t1", WebSocketImpl, ...fast });
+    client.connect();
+    sockets[0]!.open();
+    sockets[0]!.frame({ type: "hello" });
+    await sleep(60);
+    assert.equal(sockets[0]!.closed, true);
+    await sleep(120);
+    assert.equal(sockets.length, 2);
+    client.close();
+  });
+
+  it("a constructor throw schedules a reconnect instead of getting stuck", async () => {
+    const { sockets, throwOnNextConnect, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({ wsBaseUrl: "ws://h", WebSocketImpl, ...fast });
+    throwOnNextConnect();
+    client.connect();
+    assert.equal(client.getStatus(), "reconnecting");
+    assert.equal(sockets.length, 0);
+    await sleep(140);
+    assert.equal(sockets.length, 1, "second attempt opened a socket");
+    client.close();
+  });
+
+  it("backoff resets on the first valid frame, not on open", async () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    const client = new ThreadWSClient({
+      wsBaseUrl: "ws://h",
+      threadId: "t1",
+      WebSocketImpl,
+      pingIntervalMs: 60_000,
+      initialReconnectDelayMs: 100,
+      maxReconnectDelayMs: 10_000,
+      jitterRatio: 0,
+    });
+    client.connect();
+    // A server that accepts and closes at once: 100ms, then 200ms, then 400ms.
+    sockets[0]!.open();
+    sockets[0]!.drop();
+    await sleep(130);
+    assert.equal(sockets.length, 2);
+    sockets[1]!.open();
+    sockets[1]!.drop();
+    await sleep(130);
+    assert.equal(sockets.length, 2, "second retry waits longer than the first");
+    await sleep(110);
+    assert.equal(sockets.length, 3);
+    // One valid frame proves the connection, so the next drop starts again from 100ms.
+    sockets[2]!.open();
+    sockets[2]!.frame({ type: "hello" });
+    sockets[2]!.drop();
+    await sleep(130);
+    assert.equal(sockets.length, 4);
+    client.close();
+  });
+});

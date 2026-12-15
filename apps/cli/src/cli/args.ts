@@ -58,3 +58,67 @@ export const oneOf = <T extends string>(
   if ((choices as readonly string[]).includes(value)) return value as T;
   throw new SilentError(`${flag} must be one of ${choices.join(', ')} (got "${value}").`);
 };
+
+/**
+ * Value placeholders of flags that really take a number (`--limit <n>`, `--timeout <sec>`).
+ * Every other value flag keeps the text the user typed (see {@link keepStringFlagValues}).
+ */
+const NUMERIC_PLACEHOLDERS = new Set(['n', 'sec', 'minutes']);
+
+type ParsedFlagOption = { names: string[]; rawName: string; isBoolean?: boolean };
+
+/**
+ * cac turns every all-digit flag value into a number (`--captain 54060114` -> 54060114,
+ * `--thread 00123456` -> 123456), so ids that happen to be all digits crash `.trim()` calls
+ * or lose their leading zeros (TON-23). After parsing, put the exact text from argv back for
+ * every value flag whose placeholder is not numeric. Repeated flags keep their order.
+ */
+export const keepStringFlagValues = (
+  argv: string[],
+  declared: ParsedFlagOption[],
+  options: Record<string, unknown>
+): void => {
+  const byName = new Map<string, ParsedFlagOption>();
+  for (const option of declared) {
+    if (option.isBoolean) continue;
+    const placeholder = /[<[]([^>\]]+)[>\]]/.exec(option.rawName)?.[1];
+    if (placeholder === undefined || NUMERIC_PLACEHOLDERS.has(placeholder)) continue;
+    for (const name of option.names) byName.set(name, option);
+  }
+  if (byName.size === 0) return;
+
+  const raw = new Map<ParsedFlagOption, string[]>();
+  const end = argv.indexOf('--');
+  const args = end === -1 ? argv : argv.slice(0, end);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith('-') || arg === '-') continue;
+    const body = arg.replace(/^--?/, '');
+    const eq = body.indexOf('=');
+    const name = camelFlag(eq === -1 ? body : body.slice(0, eq));
+    const option = byName.get(name);
+    if (!option) continue;
+    let value: string | undefined;
+    if (eq !== -1) value = body.slice(eq + 1);
+    else if (i + 1 < args.length && !args[i + 1]!.startsWith('-')) value = args[++i];
+    if (value === undefined) continue;
+    const list = raw.get(option) ?? [];
+    list.push(value);
+    raw.set(option, list);
+  }
+
+  for (const [option, values] of raw) {
+    for (const name of option.names) {
+      if (!(name in options)) continue;
+      const parsed = options[name];
+      if (Array.isArray(parsed)) {
+        if (parsed.length === values.length) options[name] = values;
+      } else if (typeof parsed === 'number') {
+        options[name] = values[values.length - 1];
+      }
+    }
+  }
+};
+
+const camelFlag = (name: string): string =>
+  name.replaceAll(/([a-z])-([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());

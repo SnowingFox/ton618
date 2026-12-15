@@ -279,8 +279,9 @@ const runSub = async (
       const threadId = await scopeThreadId(client, options, runtime);
       const tab = (await client.openBrowserTab({ threadId, url })) as BrowserNavResult;
       if (json) {
+        // Scripts read the exit code: a failed load is a failure in --json too (TON-25).
         writeJson(runtime, tab);
-        return 0;
+        return tab.loadError ? 1 : 0;
       }
       writeLine(runtime, `Opened tab ${tabLine(tab)}`);
       if (tab.loadError) writeLine(runtime, `Load error: ${tab.loadError}`);
@@ -294,7 +295,7 @@ const runSub = async (
       const res = await exec<BrowserNavResult>(client, tab, 'goto', { url });
       if (json) {
         writeJson(runtime, res);
-        return 0;
+        return res.loadError ? 1 : 0;
       }
       writeLine(runtime, `${res.loadError ? 'Failed to load' : 'Loaded'} ${tabLine(res)}`);
       if (res.loadError) writeLine(runtime, `Load error: ${res.loadError}`);

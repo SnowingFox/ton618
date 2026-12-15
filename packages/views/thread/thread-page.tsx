@@ -68,6 +68,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { needsAttention } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
+import { handleTabActivationKey } from "../common/tab-keys";
 import { ComposerCard } from "../composer/composer-card";
 import {
   hasLeadingPlanToken,
@@ -2188,12 +2189,11 @@ function ThreadPageContent({
                       closeWorkspaceTab(threadId, { kind: "files" });
                     }
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setActiveWorkspaceTab(threadId, { kind: "files" });
-                    }
-                  }}
+                  onKeyDown={(e) =>
+                    handleTabActivationKey(e, () =>
+                      setActiveWorkspaceTab(threadId, { kind: "files" }),
+                    )
+                  }
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingFilesTab
@@ -2214,7 +2214,7 @@ function ThreadPageContent({
                       "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
                       showingFilesTab
                         ? "opacity-75 hover:opacity-100"
-                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100! focus-visible:opacity-100",
                     )}
                   >
                     <X className="size-3" />
@@ -2252,15 +2252,14 @@ function ThreadPageContent({
                           });
                         }
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
+                      onKeyDown={(e) =>
+                        handleTabActivationKey(e, () =>
                           setActiveWorkspaceTab(threadId, {
                             kind: "file",
                             path: filePath,
-                          });
-                        }
-                      }}
+                          }),
+                        )
+                      }
                       className={cn(
                         "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
@@ -2284,7 +2283,7 @@ function ThreadPageContent({
                           "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
                           isActive
                             ? "opacity-75 hover:opacity-100"
-                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100! focus-visible:opacity-100",
                         )}
                       >
                         <X className="size-3" />
@@ -2309,12 +2308,11 @@ function ThreadPageContent({
                       closeWorkspaceTab(threadId, { kind: "changes" });
                     }
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setActiveWorkspaceTab(threadId, { kind: "changes" });
-                    }
-                  }}
+                  onKeyDown={(e) =>
+                    handleTabActivationKey(e, () =>
+                      setActiveWorkspaceTab(threadId, { kind: "changes" }),
+                    )
+                  }
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingChangesTab
@@ -2340,7 +2338,7 @@ function ThreadPageContent({
                       "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
                       showingChangesTab
                         ? "opacity-75 hover:opacity-100"
-                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100! focus-visible:opacity-100",
                     )}
                   >
                     <X className="size-3" />
@@ -2375,15 +2373,14 @@ function ThreadPageContent({
                           handleCloseBrowserTab(browserTab.tabId);
                         }
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
+                      onKeyDown={(e) =>
+                        handleTabActivationKey(e, () =>
                           setActiveWorkspaceTab(threadId, {
                             kind: "browser",
                             tabId: browserTab.tabId,
-                          });
-                        }
-                      }}
+                          }),
+                        )
+                      }
                       className={cn(
                         "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
@@ -2409,7 +2406,7 @@ function ThreadPageContent({
                           "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
                           isActive
                             ? "opacity-75 hover:opacity-100"
-                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100! focus-visible:opacity-100",
                         )}
                       >
                         <X className="size-3" />

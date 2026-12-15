@@ -865,7 +865,7 @@ func main() {
 			if loginBase == "" {
 				loginBase = serverBaseURL
 			}
-			logger.Printf("open ton618 in your browser (local owner login, keep it private): %s", auth.LocalLoginURL(loginBase, localSecret))
+			logger.Print(auth.LocalLoginHint(loginBase, cfg.LocalSecretFile))
 		}
 		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
