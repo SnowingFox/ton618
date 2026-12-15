@@ -108,171 +108,208 @@ export function flowElapsedMs(flow: Pick<Flow, "createdAt" | "closedAt">, now: n
 }
 
 /* -------------------------------------------------------------------------- */
-/* Layered graph (canvas + mini-graph)                                        */
+/* Run layout: Actions-style stages by needs-depth                            */
 /* -------------------------------------------------------------------------- */
 
-export interface GraphGeom {
-  nodeW: number;
-  nodeH: number;
-  /** Horizontal gap between stages. */
-  stageGap: number;
-  /** Vertical gap between parallel jobs of one stage. */
-  laneGap: number;
-  pad: number;
-}
-
-export interface GraphNode {
-  step: FlowStep;
+/** A proposed placement drawn as a dashed card (a live drag, or a proposal waiting on the captain). */
+export interface RunGhost {
+  /** The step proposed to move. */
+  key: string;
   stage: number;
-  x: number;
-  y: number;
-  /** Width of this node's stage (finished stages may be collapsed). */
-  w: number;
+  /** Slot among the stage's jobs (the moving job excluded). */
+  index: number;
+  title: string;
+  /** A live drag preview rather than a sent proposal. */
+  live?: boolean;
 }
 
-export interface GraphEdge {
-  from: GraphNode;
-  to: GraphNode;
-  /** Points a long edge passes through, one per stage it skips, so it runs in a gap. */
-  via: { x: number; y: number; w: number }[];
+export type RunCellKind = "job" | "pass" | "ghost";
+
+export interface RunCell {
+  id: string;
+  kind: RunCellKind;
+  stage: number;
+  /** Row position; half rows allowed so a fan of two sits either side of its source. */
+  pos: number;
+  step?: FlowStep;
+  ghost?: RunGhost;
 }
 
-export interface GraphLayout {
-  nodes: GraphNode[];
-  byKey: Map<string, GraphNode>;
-  edges: GraphEdge[];
-  stages: number;
-  width: number;
-  height: number;
+/** One `needs:` edge; long edges run through invisible pass cells in the stages they skip. */
+export interface RunChain {
+  id: string;
+  from: string;
+  to: string;
+  ids: string[];
+}
+
+export interface RunLayout {
+  stageCount: number;
+  cells: Map<string, RunCell>;
+  cols: RunCell[][];
+  chains: RunChain[];
+  rows: number;
+}
+
+/** Positions in order, at least one row apart, as close to `desired` as possible (half rows). */
+function placeRows(desired: number[]): number[] {
+  type Block = { lo: number; n: number; start: number };
+  const blocks: Block[] = [];
+  desired.forEach((d, i) => {
+    let b: Block = { lo: i, n: 1, start: d };
+    while (blocks.length > 0) {
+      const prev = blocks[blocks.length - 1]!;
+      if (prev.start + prev.n <= b.start + 1e-9) break;
+      blocks.pop();
+      const lo = prev.lo;
+      const n = prev.n + b.n;
+      let sum = 0;
+      for (let j = lo; j < lo + n; j++) sum += desired[j]! - (j - lo);
+      b = { lo, n, start: sum / n };
+    }
+    blocks.push(b);
+  });
+  const out: number[] = [];
+  for (const b of blocks) {
+    const start = Math.round(b.start * 2) / 2;
+    for (let j = 0; j < b.n; j++) out.push(start + j);
+  }
+  for (let i = 1; i < out.length; i++) if (out[i]! < out[i - 1]! + 1) out[i] = out[i - 1]! + 1;
+  return out;
 }
 
 /**
- * Layered (Sugiyama-style) layout, left to right: a step's stage is its longest `after:` chain,
- * long edges get a dummy slot in every stage they skip so they pass between jobs instead of
- * behind them, and each stage is ordered by the mean row of what feeds it. Stages are centred
- * vertically.
+ * Lays a flow out like a GitHub Actions run: each job in the stage after its deepest `needs:`,
+ * long edges routed through pass cells, and rows balanced forwards then backwards so fans and
+ * joins stay symmetric. Stable: ties keep creation order.
  */
-export function layoutGraph(steps: readonly FlowStep[], g: GraphGeom, opts: { collapsedW?: number } = {}): GraphLayout {
+export function layoutRun(steps: readonly FlowStep[]): RunLayout {
   const ordered = topoSteps(steps);
-  const keys = new Set(ordered.map((s) => s.key));
-  const depth = new Map<string, number>();
-  for (const st of ordered) {
-    depth.set(st.key, st.after.reduce((m, k) => (depth.has(k) ? Math.max(m, depth.get(k)! + 1) : m), 0));
+  const known = new Set(steps.map((s) => s.key));
+  const stage = new Map<string, number>();
+  for (const s of ordered) {
+    let d = 0;
+    for (const a of s.after) if (known.has(a) && stage.has(a)) d = Math.max(d, stage.get(a)! + 1);
+    stage.set(s.key, d);
   }
-  type Slot = { id: string; step?: FlowStep; preds: string[]; pos: number };
-  const columns: Slot[][] = [];
-  const add = (col: number, slot: Slot) => (columns[col] ??= []).push(slot);
-  const slots = new Map<string, Slot>();
-  for (const st of ordered) {
-    const slot: Slot = { id: st.key, step: st, preds: [], pos: st.position };
-    slots.set(st.key, slot);
-    add(depth.get(st.key) ?? 0, slot);
-  }
-  const chains = new Map<string, string[]>();
-  for (const st of ordered) {
-    const to = depth.get(st.key) ?? 0;
-    for (const k of st.after) {
-      if (!keys.has(k) || k === st.key) continue;
-      let prev = k;
-      const chain: string[] = [];
-      for (let d = (depth.get(k) ?? 0) + 1; d < to; d++) {
-        const id = `${k}>${st.key}@${d}`;
-        add(d, { id, preds: [prev], pos: st.position });
-        chain.push(id);
-        prev = id;
+  const stageCount = Math.max(1, ...ordered.map((s) => stage.get(s.key)! + 1));
+  const cells = new Map<string, RunCell>();
+  const preds = new Map<string, string[]>();
+  const succs = new Map<string, string[]>();
+  const rank = new Map<string, number>();
+  const add = (c: RunCell, r: number) => {
+    cells.set(c.id, c);
+    preds.set(c.id, []);
+    succs.set(c.id, []);
+    rank.set(c.id, r);
+  };
+  for (const s of ordered) add({ id: s.key, kind: "job", stage: stage.get(s.key)!, pos: 0, step: s }, s.position);
+  const chains: RunChain[] = [];
+  for (const s of ordered) {
+    for (const a of s.after) {
+      const from = stage.get(a);
+      const to = stage.get(s.key)!;
+      if (from === undefined || a === s.key || from >= to) continue;
+      const ids = [a];
+      for (let k = from + 1; k < to; k++) {
+        const id = `~${a}>${s.key}@${k}`;
+        add({ id, kind: "pass", stage: k, pos: 0 }, s.position - 0.5);
+        ids.push(id);
       }
-      chains.set(`${k}>${st.key}`, chain);
-      slots.get(st.key)!.preds.push(prev);
+      ids.push(s.key);
+      for (let i = 1; i < ids.length; i++) {
+        succs.get(ids[i - 1]!)!.push(ids[i]!);
+        preds.get(ids[i]!)!.push(ids[i - 1]!);
+      }
+      chains.push({ id: `${a}>${s.key}`, from: a, to: s.key, ids });
     }
   }
-  const rows = Math.max(1, ...columns.map((c) => c?.length ?? 0));
-  // A stage whose steps are all finished can shrink to a small pill, so live work keeps the room.
-  const colW = columns.map((column) => {
-    const real = (column ?? []).filter((sl) => sl.step);
-    return opts.collapsedW && real.length > 0 && real.every((sl) => isStepFinished(sl.step!)) ? opts.collapsedW : g.nodeW;
-  });
-  const colX: number[] = [];
-  colW.reduce((x, w, c) => ((colX[c] = x), x + w + g.stageGap), g.pad);
-  const rowOf = new Map<string, number>();
-  const at = new Map<string, { x: number; y: number; w: number }>();
-  columns.forEach((column, c) => {
-    if (!column) return;
-    const mean = (s: Slot) => {
-      const r = s.preds.map((k) => rowOf.get(k)).filter((v): v is number => v !== undefined);
-      return r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0;
-    };
-    const sorted = c === 0 ? column : [...column].sort((a, b) => mean(a) - mean(b) || a.pos - b.pos);
-    const offset = (rows - sorted.length) / 2;
-    sorted.forEach((slot, i) => {
-      rowOf.set(slot.id, offset + i);
-      at.set(slot.id, { x: colX[c]!, y: g.pad + (offset + i) * (g.nodeH + g.laneGap), w: colW[c]! });
-    });
-  });
-  const nodes: GraphNode[] = [];
-  const byKey = new Map<string, GraphNode>();
-  for (const st of ordered) {
-    const p = at.get(st.key)!;
-    const node = { step: st, stage: depth.get(st.key) ?? 0, x: p.x, y: p.y, w: p.w };
-    nodes.push(node);
-    byKey.set(st.key, node);
-  }
-  const edges: GraphEdge[] = [];
-  for (const to of nodes) {
-    for (const k of to.step.after) {
-      const from = byKey.get(k);
-      if (from && from !== to) edges.push({ from, to, via: (chains.get(`${k}>${to.step.key}`) ?? []).map((id) => at.get(id)!) });
-    }
-  }
-  const stages = Math.max(1, columns.length);
-  return {
-    nodes,
-    byKey,
-    edges,
-    stages,
-    width: g.pad * 2 + colW.reduce((a, w) => a + w, 0) + Math.max(0, colW.length - 1) * g.stageGap,
-    height: g.pad * 2 + rows * (g.nodeH + g.laneGap) - g.laneGap,
+  const cols: RunCell[][] = Array.from({ length: stageCount }, () => []);
+  for (const c of cells.values()) cols[c.stage]!.push(c);
+  const mean = (ids: string[], fallback: number) =>
+    ids.length ? ids.reduce((t, id) => t + cells.get(id)!.pos, 0) / ids.length : fallback;
+  const arrange = (col: RunCell[], desired: Map<string, number>, resort: boolean) => {
+    if (resort) col.sort((a, b) => desired.get(a.id)! - desired.get(b.id)! || rank.get(a.id)! - rank.get(b.id)!);
+    const pos = placeRows(col.map((c) => desired.get(c.id)!));
+    col.forEach((c, i) => (c.pos = pos[i]!));
   };
+  cols[0]!.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  cols[0]!.forEach((c, i) => (c.pos = i));
+  for (let k = 1; k < stageCount; k++) {
+    arrange(cols[k]!, new Map(cols[k]!.map((c, i) => [c.id, mean(preds.get(c.id)!, i)] as const)), true);
+  }
+  for (let k = stageCount - 2; k >= 0; k--) {
+    arrange(cols[k]!, new Map(cols[k]!.map((c) => [c.id, mean(succs.get(c.id)!, c.pos)] as const)), false);
+  }
+  let min = Infinity;
+  let max = -Infinity;
+  for (const c of cells.values()) {
+    min = Math.min(min, c.pos);
+    max = Math.max(max, c.pos);
+  }
+  for (const c of cells.values()) c.pos -= min;
+  for (const col of cols) col.sort((a, b) => a.pos - b.pos);
+  return { stageCount, cells, cols, chains, rows: max - min + 1 };
 }
 
-/** Smooth port-to-port path (right edge of `from` → left edge of `to`), through any dummy slots. */
-export function graphEdgePath(e: GraphEdge, g: GraphGeom): string {
-  const curve = (x1: number, y1: number, x2: number, y2: number) => {
-    const dx = Math.max(6, (x2 - x1) / 2);
-    return `C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-  };
-  let x = e.from.x + e.from.w;
-  let y = e.from.y + g.nodeH / 2;
-  let d = `M${x} ${y}`;
-  for (const p of e.via) {
-    d += ` ${curve(x, y, p.x, p.y + g.nodeH / 2)} L${p.x + p.w} ${p.y + g.nodeH / 2}`;
-    x = p.x + p.w;
-    y = p.y + g.nodeH / 2;
+/** The layout with proposed placements inserted; jobs below a ghost make room for it. */
+export function withRunGhosts(base: RunLayout, ghosts: readonly RunGhost[]): RunLayout {
+  if (ghosts.length === 0) return base;
+  const cells = new Map<string, RunCell>();
+  for (const [id, c] of base.cells) cells.set(id, { ...c });
+  const cols = base.cols.map((col) => col.map((c) => cells.get(c.id)!));
+  for (const g of ghosts) {
+    while (cols.length <= g.stage) cols.push([]);
+    const col = cols[g.stage]!;
+    const jobs = col.filter((c) => c.kind === "job" && c.id !== g.key);
+    let pos: number;
+    if (g.index < jobs.length) {
+      pos = jobs[g.index]!.pos;
+      for (const c of col) if (c.pos >= pos - 1e-9) c.pos += 1;
+    } else if (col.length > 0) {
+      pos = col[col.length - 1]!.pos + 1;
+    } else {
+      pos = cells.get(g.key)?.pos ?? 0;
+    }
+    const cell: RunCell = { id: `ghost:${g.key}`, kind: "ghost", stage: g.stage, pos, ghost: g };
+    cells.set(cell.id, cell);
+    col.push(cell);
+    col.sort((a, b) => a.pos - b.pos);
   }
-  return `${d} ${curve(x, y, e.to.x, e.to.y + g.nodeH / 2)}`;
+  let rows = 0;
+  for (const c of cells.values()) rows = Math.max(rows, c.pos + 1);
+  return { ...base, cells, cols, stageCount: Math.max(base.stageCount, cols.length), rows };
+}
+
+/**
+ * Where moving `key` into `stage` puts it: the same `needs:` as the first job already there
+ * (so it runs alongside), else every job of the stage before. Steps that depend on `key` are
+ * dropped so the plan cannot loop. Null when the move changes nothing or cannot be expressed.
+ */
+export function stageMoveAfter(steps: readonly FlowStep[], layout: RunLayout, key: string, stage: number): string[] | null {
+  const self = layout.cells.get(key);
+  if (!self || self.stage === stage) return null;
+  const downstream = new Set<string>([key]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const s of steps) {
+      if (!downstream.has(s.key) && s.after.some((a) => downstream.has(a))) {
+        downstream.add(s.key);
+        grew = true;
+      }
+    }
+  }
+  const jobsIn = (k: number) => (layout.cols[k] ?? []).filter((c) => c.kind === "job" && c.id !== key && c.step);
+  const alongside = jobsIn(stage)[0]?.step;
+  const after = (alongside ? alongside.after : stage > 0 ? jobsIn(stage - 1).map((c) => c.id) : []).filter((k) => !downstream.has(k));
+  if (stage > 0 && after.length === 0) return null;
+  return after;
 }
 
 /* -------------------------------------------------------------------------- */
-/* Board columns & PRs                                                        */
+/* PRs & order                                                               */
 /* -------------------------------------------------------------------------- */
-
-/** Where a step sits on the status board under the graph. */
-export type StepColumn = "needs_you" | "up_next" | "working" | "in_review" | "done";
-
-export function stepColumn(step: Pick<FlowStep, "status">): StepColumn {
-  switch (step.status) {
-    case "needs_you":
-      return "needs_you";
-    case "in_progress":
-      return "working";
-    case "in_review":
-      return "in_review";
-    case "done":
-    case "cancelled":
-      return "done";
-    default:
-      return "up_next";
-  }
-}
 
 export interface FlowPRRef {
   url: string;

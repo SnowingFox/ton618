@@ -1,14 +1,13 @@
 import * as React from "react";
-import { ArrowUpRight, GitPullRequest, MessageSquare } from "lucide-react";
-import { useBotPRs, type Flow, type FlowStep, type PullRequestInfo } from "@ton618/core";
+import { GitPullRequest } from "lucide-react";
+import { useBotPRs, type Flow, type FlowStep, type PullRequestInfo, type ThreadStatus } from "@ton618/core";
 import { DotGridLoader, DurationRoll, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { useNow } from "../machines/use-live-ui";
+import { IssueStatusGlyph, ThreadEntityChip } from "../entities";
 import { prChecksMeta, prStateMeta } from "../git/pr-badge";
+import { useNow } from "../machines/use-live-ui";
 import {
   FLOW_STATUS_LABEL,
-  flowDoneLabel,
-  flowElapsedMs,
   flowPRs,
   isStepFinished,
   isStepLive,
@@ -16,11 +15,10 @@ import {
   stepSuccessors,
   type FlowPRRef,
 } from "./flow-model";
-import { IssueStatusIcon } from "./issue-primitives";
 
-const MONO = "font-mono text-[11px] leading-4 tabular-nums";
+const MONO = "font-mono tabular-nums";
 
-/** Live PR data for a captain's PRs, keyed `owner/repo#n` (lower case). */
+/** Live PR data for a captain's PRs, keyed by URL and `owner/repo#n` (lower case). */
 export function useCaptainPRIndex(captainId: string): Map<string, PullRequestInfo> {
   const q = useBotPRs(captainId);
   return React.useMemo(() => {
@@ -37,183 +35,67 @@ function livePR(ref: FlowPRRef, index: Map<string, PullRequestInfo>): PullReques
   return index.get(ref.url) ?? (ref.fullRepo && ref.number ? index.get(`${ref.fullRepo.toLowerCase()}#${ref.number}`) : undefined);
 }
 
-/** One PR: state glyph, number, title, checks; links out. */
-function PRLine({ refPR, pr }: { refPR: FlowPRRef; pr?: PullRequestInfo }) {
-  const state = prStateMeta(pr?.state ?? "open");
+/** `#73 Open · Passing`: one PR in a hover footer, with its live state and checks. */
+function PRRef({ refPR, pr }: { refPR: FlowPRRef; pr?: PullRequestInfo }) {
+  const state = pr ? prStateMeta(pr.state) : null;
   const checks = prChecksMeta(pr?.checksState);
-  const Icon = pr ? state.Icon : GitPullRequest;
+  const Icon = state?.Icon ?? GitPullRequest;
   return (
     <a
       href={refPR.url}
       target="_blank"
       rel="noreferrer"
-      className="group/pr flex min-w-0 items-center gap-1.5 text-caption text-foreground/85 hover:text-foreground"
+      title={pr?.title}
+      className="inline-flex min-w-0 items-center gap-1 text-micro outline-none hover:underline"
     >
-      <Icon className={cn("size-3 shrink-0", pr ? state.iconClass : "text-muted-foreground-2")} />
-      <span className={cn(MONO, "text-muted-foreground-2")}>#{refPR.number ?? "?"}</span>
-      <span className="min-w-0 flex-1 truncate">{pr?.title ?? refPR.fullRepo ?? "Pull request"}</span>
-      {pr && <span className={cn("shrink-0 text-micro", state.iconClass)}>{state.label}</span>}
+      <Icon aria-hidden="true" className={cn("size-3 shrink-0", state?.iconClass ?? "text-muted-foreground-2")} />
+      <span className={cn(MONO, "text-[var(--text-link)]")}>#{refPR.number ?? "?"}</span>
+      {state && <span className={state.iconClass}>{state.label}</span>}
       {checks && (
-        <span className="inline-flex shrink-0 items-center gap-1 text-micro" title={checks.label}>
+        <span className="inline-flex items-center gap-1 text-muted-foreground-2">
           <span className={cn("size-1.5 rounded-full", checks.dotClass)} />
-          <span className={checks.textClass}>{checks.shortLabel}</span>
+          {checks.shortLabel}
         </span>
       )}
-      {pr && (pr.additions || pr.deletions) ? (
-        <span className={cn(MONO, "shrink-0 text-muted-foreground-3")}>
-          <span className="text-success">+{pr.additions ?? 0}</span> <span className="text-destructive">−{pr.deletions ?? 0}</span>
-        </span>
-      ) : null}
     </a>
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Request hover                                                              */
-/* -------------------------------------------------------------------------- */
-
-/** The whole request at a glance: ask, progress by status, PRs, plan changes, last activity. */
-export function FlowHoverBody({
-  flow,
-  captainId,
-  onOpenThread,
-}: {
-  flow: Flow;
-  captainId: string;
-  onOpenThread?: (id: string) => void;
-}): React.JSX.Element {
-  const prIndex = useCaptainPRIndex(captainId);
-  const now = useNow(1000, flow.state === "active");
-  const p = flow.progress;
-  const prs = flowPRs(flow);
-  const finished = p.done + (p.cancelled ?? 0);
-  const proposals = flow.proposals?.length ?? 0;
-  const live = flow.steps.filter(isStepLive).length;
-  const parts: { status: FlowStep["status"]; n: number; label: string }[] = [
-    { status: "needs_you", n: p.needsYou, label: "need you" },
-    { status: "in_progress", n: p.inProgress, label: "in progress" },
-    { status: "in_review", n: p.inReview ?? 0, label: "in review" },
-    { status: "todo", n: p.todo, label: "to do" },
-  ];
-  return (
-    <div className="flex flex-col gap-2.5 px-3.5 py-3">
-      <div className="flex items-start justify-between gap-3">
-        <span className="min-w-0 text-label font-medium text-foreground">{flow.title}</span>
-        <span className={cn(MONO, "mt-px shrink-0 text-muted-foreground-3")}>{flow.code}</span>
-      </div>
-      {flow.request.text && (
-        <p className="line-clamp-3 text-caption text-muted-foreground-1">
-          “{flow.request.text}”
-          <span className="text-muted-foreground-3">
-            {" "}— {flow.request.integration && flow.request.threadTitle ? flow.request.threadTitle : "You"}
-            {flow.request.at ? `, ${formatRelativeTime(flow.request.at)}` : ""}
-          </span>
-        </p>
-      )}
-      <div className="flex flex-col gap-1.5">
-        <span className="flex h-1 overflow-hidden rounded-full bg-foreground/[0.07]" aria-label={`${finished} of ${p.total} steps finished`}>
-          {flow.steps.length > 0 &&
-            [...flow.steps]
-              .sort((a, b) => order(a) - order(b))
-              .map((s) => <span key={s.key} className={cn("h-full flex-1 border-r border-popover last:border-r-0", barTone(s))} />)}
-        </span>
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-micro text-muted-foreground-2">
-          <span className={cn(MONO, "text-muted-foreground-1")}>{flowDoneLabel(flow)} done</span>
-          {parts
-            .filter((x) => x.n > 0)
-            .map((x) => (
-              <span key={x.status} className={cn("inline-flex items-center gap-1 tabular-nums", x.status === "needs_you" && "text-destructive")}>
-                <IssueStatusIcon status={x.status} size={10} />
-                {x.n} {x.label}
-              </span>
-            ))}
-        </span>
-      </div>
-      {prs.length > 0 && (
-        <div className="flex flex-col gap-1">
-          {prs.slice(0, 4).map((r) => (
-            <PRLine key={r.url} refPR={r} pr={livePR(r, prIndex)} />
-          ))}
-          {prs.length > 4 && <span className="text-micro text-muted-foreground-3">+{prs.length - 4} more</span>}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t-[0.5px] border-border-1 pt-2 text-micro text-muted-foreground-2">
-        {live > 0 && (
-          <span className="inline-flex items-center gap-1 tabular-nums">
-            <DotGridLoader size={8} label="Working" className="text-foreground/55" />
-            {live} crew at work
-          </span>
-        )}
-        {proposals > 0 && <span className="tabular-nums">{proposals} plan {proposals === 1 ? "change" : "changes"} waiting</span>}
-        <span className="ml-auto inline-flex items-center gap-1">
-          {flow.state === "active" ? "open" : flow.state}
-          <DurationRoll ms={flowElapsedMs(flow, now)} className="text-micro" />
-        </span>
-      </div>
-      {flow.request.threadId && onOpenThread && flow.request.integration && (
-        <button
-          type="button"
-          onClick={() => onOpenThread(flow.request.threadId!)}
-          className="inline-flex w-fit items-center gap-1 text-micro text-muted-foreground-2 hover:text-foreground"
-        >
-          Open {flow.request.threadTitle ?? "conversation"} <ArrowUpRight className="size-3" />
-        </button>
-      )}
-    </div>
-  );
-}
-
-function order(s: FlowStep): number {
-  return { done: 0, cancelled: 1, in_review: 2, in_progress: 3, needs_you: 4, todo: 5 }[s.status] ?? 6;
-}
-
-function barTone(s: FlowStep): string {
-  switch (s.status) {
-    case "done":
-      return "bg-complete/70";
-    case "cancelled":
-      return "bg-muted-foreground-3/40";
-    case "in_review":
-      return "bg-success/70";
-    case "in_progress":
-      return "bg-warning-fg/70";
-    case "needs_you":
-      return "bg-destructive/70";
-    default:
-      return "bg-transparent";
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Step hover                                                                 */
-/* -------------------------------------------------------------------------- */
-
-const THREAD_STATE: Record<string, string> = {
-  running: "running",
-  idle: "idle",
-  awaiting_question: "asked you",
-  awaiting_approval: "needs approval",
-  awaiting_plan: "plan to review",
-  error: "crashed",
-  archived: "released",
+const STATUS_TEXT: Record<string, string> = {
+  needs_you: "text-destructive",
+  in_progress: "text-warning-fg",
+  in_review: "text-success",
+  done: "text-complete",
+  cancelled: "text-muted-foreground-3",
+  todo: "text-muted-foreground-1",
 };
 
-/** One step in detail: note, crew thread, issue, PRs with live status, what it waits on. */
+/* -------------------------------------------------------------------------- */
+/* Step hover (the issue hover card's layout)                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One step, laid out like the issue hover: glyph · code · status on top, the title and the
+ * crew's latest note, what it waits on; a flat footer with the crew thread, issue and PRs.
+ */
 export function StepHoverBody({
   flow,
   step,
   prIndex,
+  onNavigateThread,
 }: {
   flow: Flow;
   step: FlowStep;
   prIndex: Map<string, PullRequestInfo>;
+  onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const live = isStepLive(step);
   const now = useNow(1000, live);
   const ms = stepElapsedMs(step, now);
   const byKey = new Map(flow.steps.map((s) => [s.key, s]));
-  const before = step.after.map((k) => byKey.get(k)?.title ?? k);
-  const next = stepSuccessors(flow, step.key).map((s) => s.title);
+  const before = step.after.map((k) => byKey.get(k)).filter((s): s is FlowStep => !!s);
+  const openBefore = before.filter((s) => !isStepFinished(s));
+  const next = stepSuccessors(flow, step.key);
   const prs: FlowPRRef[] = (step.prs ?? []).map((p) => ({
     url: p.url,
     number: p.number,
@@ -221,66 +103,140 @@ export function StepHoverBody({
     fullRepo: /github\.com\/([^/\s]+\/[^/\s]+)\/pull/i.exec(p.url)?.[1],
     steps: [step.key],
   }));
+  const label = step.status === "todo" && step.waiting ? "Waiting" : FLOW_STATUS_LABEL[step.status];
+  const hasFooter = Boolean(step.thread || step.issue || prs.length > 0);
   return (
-    <div className="flex flex-col gap-2.5 px-3.5 py-3">
-      <div className="flex items-start gap-2">
-        <span className="mt-px">
-          <IssueStatusIcon status={step.status} size={14} />
-        </span>
-        <span className="min-w-0 flex-1 text-label font-medium text-foreground">{step.title}</span>
-        <span className={cn("mt-px shrink-0 text-micro", step.status === "needs_you" ? "text-destructive" : "text-muted-foreground-2")}>
-          {step.waiting ? "Waiting" : FLOW_STATUS_LABEL[step.status]}
-        </span>
-      </div>
-      {step.note && <p className="pl-[22px] text-caption text-foreground/85">{step.note}</p>}
-      <div className="flex flex-col gap-1 pl-[22px]">
-        {step.thread && (
-          <span className="flex min-w-0 items-center gap-1.5 text-caption text-foreground/85">
-            <MessageSquare className="size-3 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
-            <span className={cn(MONO, "text-muted-foreground-2")}>{step.thread.code}</span>
-            <span className="min-w-0 flex-1 truncate">{step.thread.title}</span>
-            <span className={cn("inline-flex shrink-0 items-center gap-1 text-micro", step.thread.status === "error" || step.thread.status?.startsWith("awaiting") ? "text-destructive" : "text-muted-foreground-2")}>
-              {live && <DotGridLoader size={8} label="Running" className="text-foreground/55" />}
-              {THREAD_STATE[step.thread.status] ?? step.thread.status}
-              {live && ms > 0 && <DurationRoll ms={ms} className="text-micro" />}
-            </span>
-          </span>
-        )}
-        {step.issue && (
-          <span className="flex min-w-0 items-center gap-1.5 text-caption text-foreground/85">
-            <IssueStatusIcon status={step.issue.needsYou ? "needs_you" : step.issue.status} size={12} />
-            <span className={cn(MONO, "text-muted-foreground-2")}>{step.issue.code}</span>
-            <span className="min-w-0 flex-1 truncate">{step.issue.title}</span>
-            {(step.issue.subIssueCount ?? 0) > 0 && (
-              <span className={cn(MONO, "shrink-0 text-muted-foreground-3")}>
-                {step.issue.subIssueDoneCount ?? 0}/{step.issue.subIssueCount}
-              </span>
-            )}
-          </span>
-        )}
-        {prs.map((r) => (
-          <PRLine key={r.url} refPR={r} pr={livePR(r, prIndex)} />
-        ))}
-        {!step.thread && !step.issue && prs.length === 0 && (
-          <span className="text-caption text-muted-foreground-3">No crew on it yet{isStepFinished(step) ? "" : " — the captain assigns it"}.</span>
-        )}
-      </div>
-      {(before.length > 0 || next.length > 0) && (
-        <div className="flex flex-col gap-0.5 border-t-[0.5px] border-border-1 pt-2 pl-[22px] text-micro text-muted-foreground-2">
-          {before.length > 0 && (
-            <span className="truncate">
-              <span className="text-muted-foreground-3">After </span>
-              {before.join(" · ")}
+    <>
+      <div className="flex flex-col gap-2.5 px-4 py-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-caption">
+            <IssueStatusGlyph status={step.status} size={14} />
+            <span className={cn(MONO, "shrink-0 font-medium text-muted-foreground-1")}>{flow.code}</span>
+            <span className={cn("truncate font-medium", STATUS_TEXT[step.status])}>{label}</span>
+          </div>
+          {(live || ms > 0) && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+              {live && <DotGridLoader size={9} label="Running" className="text-foreground/55" />}
+              <DurationRoll ms={ms} className="text-caption" />
             </span>
           )}
-          {next.length > 0 && (
-            <span className="truncate">
-              <span className="text-muted-foreground-3">Then </span>
-              {next.join(" · ")}
+        </div>
+        <div className="flex flex-col gap-1">
+          <p className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">{step.title}</p>
+          {step.note && <p className="line-clamp-2 text-caption leading-relaxed text-muted-foreground-1">{step.note}</p>}
+        </div>
+        {(before.length > 0 || next.length > 0) && (
+          <div className="flex flex-col gap-0.5 text-micro text-muted-foreground-2">
+            {before.length > 0 && (
+              <span className="truncate">
+                <span className="text-muted-foreground-3">{openBefore.length > 0 ? "Waits for " : "After "}</span>
+                {(openBefore.length > 0 ? openBefore : before).map((s) => s.title).join(" · ")}
+              </span>
+            )}
+            {next.length > 0 && (
+              <span className="truncate">
+                <span className="text-muted-foreground-3">Then </span>
+                {next.map((s) => s.title).join(" · ")}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      {hasFooter && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption text-muted-foreground-1">
+          {step.thread && (
+            <ThreadEntityChip
+              variant="reference"
+              className="max-w-[180px]"
+              onNavigateThread={onNavigateThread ? (id) => onNavigateThread(id) : undefined}
+              thread={{ id: step.thread.id, code: step.thread.code, title: step.thread.title, status: step.thread.status as ThreadStatus }}
+            />
+          )}
+          {step.issue && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <IssueStatusGlyph status={step.issue.needsYou ? "needs_you" : step.issue.status} size={12} />
+              <span className={cn(MONO, "text-micro text-muted-foreground-1")}>{step.issue.code}</span>
+            </span>
+          )}
+          {prs.map((r) => (
+            <PRRef key={r.url} refPR={r} pr={livePR(r, prIndex)} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Run hover (the whole request)                                              */
+/* -------------------------------------------------------------------------- */
+
+/** The whole request, laid out like the issue hover: status, the ask, progress, PRs. */
+export function FlowHoverBody({ flow, prIndex }: { flow: Flow; prIndex: Map<string, PullRequestInfo> }): React.JSX.Element {
+  const p = flow.progress;
+  const done = p.done + (p.cancelled ?? 0);
+  const pct = p.total > 0 ? Math.round((done / p.total) * 100) : 0;
+  const prs = flowPRs(flow);
+  const live = flow.steps.filter(isStepLive).length;
+  const proposals = flow.proposals?.length ?? 0;
+  const status = flow.state !== "active" ? (flow.state === "cancelled" ? "cancelled" : "done") : p.needsYou > 0 ? "needs_you" : p.inProgress > 0 ? "in_progress" : (p.inReview ?? 0) > 0 ? "in_review" : "todo";
+  const parts = [
+    p.needsYou > 0 ? `${p.needsYou} need${p.needsYou === 1 ? "s" : ""} you` : "",
+    p.inProgress > 0 ? `${p.inProgress} in progress` : "",
+    (p.inReview ?? 0) > 0 ? `${p.inReview} in review` : "",
+  ].filter(Boolean);
+  return (
+    <>
+      <div className="flex flex-col gap-2.5 px-4 py-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-caption">
+            <IssueStatusGlyph status={status} size={14} />
+            <span className={cn(MONO, "shrink-0 font-medium text-muted-foreground-1")}>{flow.code}</span>
+            <span className={cn("truncate font-medium", STATUS_TEXT[status])}>{parts[0] ?? FLOW_STATUS_LABEL[status as FlowStep["status"]]}</span>
+          </div>
+          {live > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground-2 tabular-nums">
+              <DotGridLoader size={9} label="Working" className="text-foreground/55" />
+              {live} at work
+            </span>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <p className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">{flow.title}</p>
+          {flow.request.text && (
+            <p className="line-clamp-2 text-caption leading-relaxed text-muted-foreground-1">
+              “{flow.request.text}”
+              <span className="text-muted-foreground-3">
+                {" "}— {flow.request.integration && flow.request.threadTitle ? flow.request.threadTitle : "You"}
+                {flow.request.at ? `, ${formatRelativeTime(flow.request.at)}` : ""}
+              </span>
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2 pt-0.5">
+          <span className="shrink-0 text-micro text-muted-foreground-2">Steps</span>
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
+            <div className={cn("h-full rounded-full transition-[width] duration-150", pct === 100 ? "bg-success" : "bg-foreground/45")} style={{ width: `${pct}%` }} />
+          </div>
+          <span className="shrink-0 text-micro text-muted-foreground-2 tabular-nums">
+            {done}/{p.total}
+          </span>
+        </div>
+        {parts.length > 1 && <p className="text-micro text-muted-foreground-2">{parts.slice(1).join(" · ")}</p>}
+      </div>
+      {(prs.length > 0 || proposals > 0) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption text-muted-foreground-1">
+          {prs.slice(0, 4).map((r) => (
+            <PRRef key={r.url} refPR={r} pr={livePR(r, prIndex)} />
+          ))}
+          {prs.length > 4 && <span className="text-micro text-muted-foreground-3 tabular-nums">+{prs.length - 4}</span>}
+          {proposals > 0 && (
+            <span className="text-micro text-muted-foreground-2 tabular-nums">
+              {proposals} plan {proposals === 1 ? "change" : "changes"} waiting
             </span>
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }

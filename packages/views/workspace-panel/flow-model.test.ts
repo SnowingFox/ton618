@@ -3,8 +3,9 @@ import type { Flow, FlowStep, FlowStepStatus } from "@ton618/core";
 import {
   applyFlowOrder,
   flowPRs,
-  layoutGraph,
-  stepColumn,
+  layoutRun,
+  stageMoveAfter,
+  withRunGhosts,
   flowDoneLabel,
   orderFlows,
   stepStateLabel,
@@ -64,41 +65,40 @@ describe("status", () => {
   });
 });
 
-describe("layoutGraph (canvas)", () => {
-  const g = { nodeW: 10, nodeH: 4, stageGap: 6, laneGap: 2, pad: 1 };
-  test("fork and join: stages by longest chain, join centred", () => {
-    const steps = [st("a"), st("b", ["a"]), st("c", ["a"]), st("d", ["b", "c"])];
-    const l = layoutGraph(steps, g);
-    expect(l.stages).toBe(3);
-    expect(l.byKey.get("d")!.stage).toBe(2);
-    expect(l.byKey.get("b")!.y).not.toBe(l.byKey.get("c")!.y);
-    // the single first and last jobs sit between the two parallel ones
-    expect(l.byKey.get("a")!.y).toBe(l.byKey.get("d")!.y);
-    expect(l.width).toBe(1 * 2 + 3 * (10 + 6) - 6);
+describe("layoutRun (Actions stages)", () => {
+  test("fork into three and join: the join sits level with the fork source", () => {
+    const steps = [st("repro"), st("fix", ["repro"]), st("cookies", ["repro"]), st("private", ["repro"]), st("land", ["fix", "cookies", "private"])];
+    const l = layoutRun(steps);
+    expect(l.stageCount).toBe(3);
+    expect(l.cols[1]!.map((c) => c.id)).toEqual(["fix", "cookies", "private"]);
+    expect(l.cells.get("repro")!.pos).toBe(l.cells.get("cookies")!.pos);
+    expect(l.cells.get("land")!.pos).toBe(l.cells.get("cookies")!.pos);
+    expect(l.rows).toBe(3);
   });
-  test("finished stages collapse to the given width", () => {
-    const steps = [st("a", [], "done"), st("b", ["a"]), st("c", ["b"])];
-    const l = layoutGraph(steps, g, { collapsedW: 3 });
-    expect(l.byKey.get("a")!.w).toBe(3);
-    expect(l.byKey.get("b")!.x).toBe(1 + 3 + 6);
-    expect(l.width).toBe(1 * 2 + 3 + 10 + 10 + 2 * 6);
+  test("a long edge runs through a pass cell in each skipped stage", () => {
+    const l = layoutRun([st("a"), st("b", ["a"]), st("c", ["b"]), st("d", ["a", "c"])]);
+    const chain = l.chains.find((c) => c.id === "a>d")!;
+    expect(chain.ids.filter((id) => l.cells.get(id)!.kind === "pass")).toHaveLength(2);
   });
-  test("a long edge runs through a dummy slot in each skipped stage", () => {
-    const steps = [st("a"), st("b", ["a"]), st("c", ["b"]), st("d", ["a", "c"])];
-    const l = layoutGraph(steps, g);
-    const long = l.edges.find((e) => e.from.step.key === "a" && e.to.step.key === "d")!;
-    expect(long.via).toHaveLength(2);
+  test("a ghost makes room in its stage", () => {
+    const steps = [st("a"), st("b", ["a"]), st("c", ["a"])];
+    const base = layoutRun(steps);
+    const g = withRunGhosts(base, [{ key: "a", stage: 1, index: 0, title: "a" }]);
+    expect(g.cells.get("ghost:a")!.stage).toBe(1);
+    expect(g.rows).toBe(base.rows + 1);
+  });
+  test("stageMoveAfter: alongside the first job there, never after its own dependants", () => {
+    const steps = [st("a"), st("b", ["a"]), st("c", ["b"]), st("x", ["a"])];
+    const l = layoutRun(steps);
+    expect(stageMoveAfter(steps, l, "x", 2)).toEqual(["b"]);
+    expect(stageMoveAfter(steps, l, "x", 1)).toBeNull();
+    expect(stageMoveAfter(steps, l, "b", 0)).toEqual([]);
+    // moving "a" after its own dependants would loop
+    expect(stageMoveAfter(steps, l, "a", 2)).toBeNull();
   });
 });
 
-describe("board + PRs", () => {
-  test("stepColumn maps issue statuses to board columns", () => {
-    expect(stepColumn({ status: "todo" })).toBe("up_next");
-    expect(stepColumn({ status: "in_progress" })).toBe("working");
-    expect(stepColumn({ status: "in_review" })).toBe("in_review");
-    expect(stepColumn({ status: "needs_you" })).toBe("needs_you");
-    expect(stepColumn({ status: "cancelled" })).toBe("done");
-  });
+describe("PRs + order", () => {
   test("flowPRs de-duplicates by URL and keeps every step", () => {
     const url = "https://github.com/acme/web/pull/73";
     const f = flow({

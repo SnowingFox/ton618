@@ -830,7 +830,6 @@ export function WorkspacePanel({
               initialFlow={activeFlowId ?? flowFocus.code}
               initialStep={activeFlowId ? undefined : flowFocus.step}
               onOpenThread={onNavigateThread}
-              onJumpToRequest={handleJumpToRequest}
             />
           )}
 

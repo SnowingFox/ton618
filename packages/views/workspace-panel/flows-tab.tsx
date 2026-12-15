@@ -1,31 +1,38 @@
 import * as React from "react";
-import { Maximize2, Quote } from "lucide-react";
 import { useFlows, type Flow } from "@ton618/core";
-import { Dialog, DialogContent, DialogTitle, DotGridLoader, DurationRoll, Skeleton, cn } from "@ton618/ui";
-import { formatRelativeTime } from "../common/format";
-import { useNow } from "../machines/use-live-ui";
-import { applyFlowOrder, flowElapsedMs, isStepLive, orderFlows } from "./flow-model";
-import { FlowCanvas } from "./flow-canvas";
+import { Skeleton } from "@ton618/ui";
+import { applyFlowOrder, isStepLive, orderFlows } from "./flow-model";
 import { useCaptainPRIndex } from "./flow-hover";
-import { FlowSections } from "./flow-sections";
-import { FlowStrip, FlowStripSkeleton, STRIP_SIZE, STRIP_SIZE_SMALL, useFlowOrder } from "./flow-strip";
+import { FlowRuns } from "./flow-runs";
 
-/** Width of an element that may mount later (callback ref, so loading states don't break it). */
-function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
-  const [el, setEl] = React.useState<T | null>(null);
-  const [width, setWidth] = React.useState(0);
-  React.useLayoutEffect(() => {
-    if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [el]);
-  return [setEl, width];
+const ORDER_KEY = (captainId: string) => `ton618.flows-order.${captainId}`;
+
+/** The owner's run order for one captain (a view preference; never changes a plan). */
+function useFlowOrder(captainId: string): [string[] | undefined, (codes: string[]) => void] {
+  const [order, setOrder] = React.useState<string[] | undefined>(() => {
+    try {
+      const raw = window.localStorage.getItem(ORDER_KEY(captainId));
+      const parsed = raw ? (JSON.parse(raw) as unknown) : undefined;
+      return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === "string") : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const save = React.useCallback(
+    (codes: string[]) => {
+      setOrder(codes);
+      try {
+        window.localStorage.setItem(ORDER_KEY(captainId), JSON.stringify(codes));
+      } catch {
+        /* private mode: keep it for this session */
+      }
+    },
+    [captainId],
+  );
+  return [order, save];
 }
 
-/** Active (owner-ordered) and finished flows for a captain, plus the strip order setter. */
+/** Active (owner-ordered) and finished flows for a captain, plus the order setter. */
 export function useCaptainFlows(captainId: string, state: "active" | "all" = "all") {
   const query = useFlows({ captainId, state, limit: 60 }, { retry: (n, err) => n < 2 && !/404/.test(err.message) });
   const [order, saveOrder] = useFlowOrder(captainId);
@@ -36,234 +43,79 @@ export function useCaptainFlows(captainId: string, state: "active" | "all" = "al
   return { query, ...ordered, saveOrder };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Situation line + quote                                                     */
-/* -------------------------------------------------------------------------- */
-
-function SituationLine({ flows, onJumpToNeedsYou }: { flows: Flow[]; onJumpToNeedsYou?: () => void }) {
-  const needs = flows.reduce((n, f) => n + f.progress.needsYou, 0);
-  const working = flows.reduce((n, f) => n + f.steps.filter(isStepLive).length, 0);
+/** "4 need you · 4 jobs running · 2 proposals for Atlas" — zero parts drop out. */
+export function FlowsSituation({ flows, captainName }: { flows: Flow[]; captainName: string }): React.JSX.Element {
+  const needsYou = flows.reduce((n, f) => n + f.progress.needsYou, 0);
+  const running = flows.reduce((n, f) => n + f.steps.filter(isStepLive).length, 0);
+  const proposals = flows.reduce((n, f) => n + (f.proposals?.length ?? 0), 0);
+  const parts = [
+    needsYou > 0 ? (
+      <span key="n" className="text-destructive">
+        {needsYou} need{needsYou === 1 ? "s" : ""} you
+      </span>
+    ) : null,
+    running > 0 ? <span key="r">{running} {running === 1 ? "job" : "jobs"} running</span> : null,
+    proposals > 0 ? (
+      <span key="p">
+        {proposals} {proposals === 1 ? "proposal" : "proposals"} for {captainName}
+      </span>
+    ) : null,
+  ].filter(Boolean);
   return (
-    <p data-slot="flows-situation" className="truncate text-caption text-muted-foreground-1">
-      <span className="font-medium text-foreground tabular-nums">{flows.length}</span> in flight
-      {needs > 0 && (
-        <>
-          <span className="text-muted-foreground-3"> · </span>
-          <button type="button" onClick={onJumpToNeedsYou} className="font-medium text-destructive tabular-nums hover:underline">
-            {needs} {needs === 1 ? "needs" : "need"} you
-          </button>
-        </>
-      )}
-      {working > 0 && (
-        <>
-          <span className="text-muted-foreground-3"> · </span>
-          <span className="inline-flex items-center gap-1 tabular-nums">
-            <DotGridLoader size={8} label="Working" className="text-foreground/55" />
-            {working} crew at work
-          </span>
-        </>
-      )}
-    </p>
+    <span className="text-caption text-muted-foreground-2 tabular-nums">
+      {parts.map((el, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && " · "}
+          {el}
+        </React.Fragment>
+      ))}
+    </span>
   );
 }
-
-function QuoteLine({ flow, onJumpToRequest }: { flow: Flow; onJumpToRequest?: (flow: Flow) => void }) {
-  const now = useNow(1000, flow.state === "active");
-  const by = flow.request.integration && flow.request.threadTitle ? flow.request.threadTitle : "You";
-  return (
-    <div data-slot="flow-quote" className="flex min-w-0 flex-col gap-1">
-      <button
-        type="button"
-        disabled={!onJumpToRequest || !flow.request.threadId}
-        onClick={() => onJumpToRequest?.(flow)}
-        title={flow.request.threadId ? "Go to the message" : undefined}
-        className="flex min-w-0 items-start gap-2 text-left text-label text-foreground/90 outline-none transition-colors hover:text-foreground disabled:hover:text-foreground/90"
-      >
-        <Quote className="mt-[3px] size-3 shrink-0 -scale-x-100 text-muted-foreground-3" aria-hidden="true" />
-        <span className="line-clamp-2 min-w-0">
-          {flow.request.text || flow.title}
-          <span className="text-caption text-muted-foreground-3">
-            {" "}— {by}
-            {flow.request.at ? `, ${formatRelativeTime(flow.request.at)}` : ""}
-            {" · "}
-            {flow.state === "active" ? "open " : `${flow.state} · `}
-            <DurationRoll ms={flowElapsedMs(flow, now)} className="text-caption" />
-          </span>
-        </span>
-      </button>
-      {flow.summary && <p className="pl-5 text-caption text-muted-foreground-2">{flow.summary}</p>}
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Body: strip → quote → canvas → sections (tab and fullscreen share it)      */
-/* -------------------------------------------------------------------------- */
-
-interface BodyProps {
-  captainId: string;
-  captainName?: string;
-  active: Flow[];
-  finished: Flow[];
-  saveOrder: (codes: string[]) => void;
-  selectedCode?: string;
-  onSelectCode: (code: string) => void;
-  selectedStep?: string;
-  onSelectStep: (key: string | undefined) => void;
-  onOpenThread?: (threadId: string) => void;
-  onJumpToRequest?: (flow: Flow) => void;
-  onExpand?: () => void;
-  full?: boolean;
-}
-
-function FlowsBody({
-  captainId,
-  captainName,
-  active,
-  finished,
-  saveOrder,
-  selectedCode,
-  onSelectCode,
-  selectedStep,
-  onSelectStep,
-  onOpenThread,
-  onJumpToRequest,
-  onExpand,
-  full = false,
-}: BodyProps) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const prIndex = useCaptainPRIndex(captainId);
-  const all = [...active, ...finished];
-  const flow = all.find((f) => f.code === selectedCode) ?? all[0];
-  const small = width > 0 && width < 640;
-  if (!flow) return null;
-  return (
-    <div ref={ref} className={cn("flex flex-col", full ? "gap-5" : "gap-4")}>
-      <div className="flex items-center gap-3">
-        <SituationLine
-          flows={active}
-          onJumpToNeedsYou={() => {
-            const target = active.find((f) => f.progress.needsYou > 0);
-            if (!target) return;
-            onSelectCode(target.code);
-            onSelectStep(target.steps.find((s) => s.status === "needs_you")?.key);
-          }}
-        />
-        {onExpand && (
-          <button
-            type="button"
-            onClick={onExpand}
-            aria-label="Open full screen"
-            title="Open full screen"
-            className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-          >
-            <Maximize2 className="size-3.5" />
-          </button>
-        )}
-      </div>
-      <FlowStrip
-        captainId={captainId}
-        active={active}
-        finished={finished}
-        selected={flow.code}
-        onSelect={(code) => {
-          onSelectCode(code);
-          onSelectStep(undefined);
-        }}
-        onReorder={saveOrder}
-        onOpenThread={onOpenThread}
-        size={small ? STRIP_SIZE_SMALL : STRIP_SIZE}
-      />
-      <QuoteLine flow={flow} onJumpToRequest={onJumpToRequest} />
-      <FlowCanvas
-        key={flow.id}
-        flow={flow}
-        selected={selectedStep}
-        onSelect={(key) => onSelectStep(selectedStep === key ? undefined : key)}
-        prIndex={prIndex}
-        mode={full ? "full" : "inline"}
-        small={small}
-        className={full ? "h-[min(40vh,380px)] shrink-0 rounded-xl" : undefined}
-      />
-      <FlowSections
-        flow={flow}
-        captainId={captainId}
-        captainName={captainName}
-        selected={selectedStep}
-        onSelect={onSelectStep}
-        onOpenThread={onOpenThread}
-        width={width}
-        full={full}
-      />
-    </div>
-  );
-}
-
-/** Fullscreen: the same body at full size, with zoom and pan on the canvas. */
-export function FlowsFullscreen({ open, onOpenChange, ...props }: BodyProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flat-overlay flex h-[min(92dvh,960px)] w-[min(94vw,1440px)] max-w-[min(94vw,1440px)] flex-col gap-0 overflow-hidden bg-panel p-0 sm:max-w-[min(94vw,1440px)]">
-        <div className="flex h-10 shrink-0 items-center border-b-[0.5px] border-border-1 pr-10 pl-4">
-          <DialogTitle className="text-caption font-medium text-foreground">Flows</DialogTitle>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          <FlowsBody {...props} full />
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Tab                                                                        */
-/* -------------------------------------------------------------------------- */
 
 export interface FlowsTabProps {
   captainId: string;
   captainName?: string;
   /** Open a crew thread. */
   onOpenThread?: (threadId: string) => void;
-  /** Scroll to the owner's message a flow answers. */
-  onJumpToRequest?: (flow: Flow) => void;
-  /** Initially selected flow (a deep link or "open as tab"). */
+  /** Kept for deep links from Overview; the run list shows every request at once. */
   initialFlow?: string;
   initialStep?: string;
 }
 
 /**
- * The captain's Flows tab, top to bottom: every request as a small card with its real shape
- * (drag to set priority, hover for the whole request); the selected request's ask; its plan
- * on a canvas (hover a job for crew, issue and PR status; drag a job onto another to propose
- * "do it after"); then what waits on the owner, plan changes from crew, and a status board.
+ * The captain's Flows tab: every request as a GitHub-Actions-style run. Drag a run to set
+ * priority, drag a job into another stage to propose the move (the captain applies it), and
+ * hover a run or a job for the details (crew, issue, PR state and checks).
  */
-export function FlowsTab({ captainId, captainName, onOpenThread, onJumpToRequest, initialFlow, initialStep }: FlowsTabProps): React.JSX.Element {
+export function FlowsTab({ captainId, captainName = "the captain", onOpenThread, initialFlow }: FlowsTabProps): React.JSX.Element {
   const { query, active, finished, saveOrder } = useCaptainFlows(captainId);
-  const all = [...active, ...finished];
-  const [selectedCode, setSelectedCode] = React.useState<string | undefined>(initialFlow);
-  const [selectedStep, setSelectedStep] = React.useState<string | undefined>(initialStep);
-  const [full, setFull] = React.useState(false);
-  const flow = all.find((f) => f.code === selectedCode || f.id === selectedCode) ?? all[0];
-
-  // Open on the step that needs the owner, once per request.
-  const opened = React.useRef<string | undefined>(undefined);
+  const prIndex = useCaptainPRIndex(captainId);
+  const scroller = React.useRef<HTMLDivElement>(null);
+  // A deep link (from Overview) scrolls its run into view once.
   React.useEffect(() => {
-    if (!flow || opened.current === flow.id) return;
-    opened.current = flow.id;
-    setSelectedStep((cur) => (cur && flow.steps.some((s) => s.key === cur) ? cur : flow.steps.find((s) => s.status === "needs_you")?.key));
-  }, [flow]);
+    if (!initialFlow || query.isLoading) return;
+    scroller.current?.querySelector(`[data-run="${initialFlow}"]`)?.scrollIntoView({ block: "start" });
+  }, [initialFlow, query.isLoading]);
 
   if (query.isLoading) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 py-4" aria-hidden="true">
-        <Skeleton className="h-4 w-48 rounded-[3px]" />
-        <FlowStripSkeleton />
-        <Skeleton className="h-4 w-2/3 rounded-[3px]" />
-        <Skeleton className="h-48 w-full rounded-xl" />
+      <div className="flex min-h-0 flex-1 flex-col gap-6 px-6 py-6" aria-hidden="true">
+        <Skeleton className="h-5 w-56 rounded-[3px]" />
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="flex gap-6">
+            <div className="flex w-[232px] shrink-0 flex-col gap-1.5">
+              <Skeleton className="h-4 w-40 rounded-[3px]" />
+              <Skeleton className="h-3 w-48 rounded-[3px]" />
+              <Skeleton className="h-3 w-24 rounded-[3px]" />
+            </div>
+            <Skeleton className="h-[30px] flex-1 rounded-md" />
+          </div>
+        ))}
       </div>
     );
   }
-  if (!flow) {
+  if (active.length + finished.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
         <span className="text-label font-medium text-foreground">No flows yet</span>
@@ -274,25 +126,22 @@ export function FlowsTab({ captainId, captainName, onOpenThread, onJumpToRequest
       </div>
     );
   }
-  const body: BodyProps = {
-    captainId,
-    captainName,
-    active,
-    finished,
-    saveOrder,
-    selectedCode: flow.code,
-    onSelectCode: setSelectedCode,
-    selectedStep,
-    onSelectStep: setSelectedStep,
-    onOpenThread,
-    onJumpToRequest,
-  };
   return (
-    <div data-slot="flows-tab" className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[1080px] px-4 py-4">
-        <FlowsBody {...body} onExpand={() => setFull(true)} />
+    <div ref={scroller} data-slot="flows-tab" className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex flex-col gap-3 px-4 pt-5 pb-8">
+        <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3">
+          <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.01em] text-foreground">Flows</h2>
+          <FlowsSituation flows={active} captainName={captainName} />
+        </header>
+        <FlowRuns
+          captainName={captainName}
+          active={active}
+          finished={finished}
+          prIndex={prIndex}
+          onReorder={saveOrder}
+          onOpenThread={onOpenThread}
+        />
       </div>
-      <FlowsFullscreen open={full} onOpenChange={setFull} {...body} />
     </div>
   );
 }

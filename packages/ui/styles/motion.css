@@ -721,7 +721,7 @@
   }
 }
 
-/* ── Captain flows (Flows tab canvas) ──────────────────────────────────── */
+/* ── Captain flows (Flows tab runs) ──────────────────────────────────── */
 
 /* Work flowing down a rail into a working step: a slow dash drift, quiet enough to ignore. */
 @keyframes ton-flow-rail {
@@ -738,37 +738,10 @@
   animation: ton-flow-rail 1.2s linear infinite;
 }
 
-/* A soft halo behind a working node, breathing at rest pace. */
-@keyframes ton-flow-halo {
-  0%,
-  100% {
-    opacity: 0.18;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 0.38;
-    transform: scale(1.15);
-  }
-}
-
-.ton-flow-halo {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ton-flow-halo 2.4s var(--motion-ease-cubic, ease-in-out) infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ton-flow-rail-live,
-  .ton-flow-halo {
-    animation: none !important;
-  }
-
   .ton-flow-rail-live {
+    animation: none !important;
     stroke-dasharray: none;
-  }
-
-  .ton-flow-halo {
-    opacity: 0.25;
   }
 }
 
