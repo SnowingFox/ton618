@@ -319,7 +319,7 @@ describe("TON-144 found subscriptions", () => {
   } as unknown as ModelCatalogEntry;
 
   test("lists a found subscription with its reason but doesn't let it be picked", () => {
-    expect(unpickableReason(found)).toBe("Not connected");
+    expect(unpickableReason(found)).toBe("Found");
     expect(isModelCompatible(found, "codex")).toBe(true);
     expect(isModelSelectable(found, "codex")).toBe(false);
   });

@@ -355,6 +355,20 @@ export function mergeSubscriptions(
   });
 }
 
+/**
+ * Where a `?connect=<provider>` deep link lands (a thread's "Connect Claude", a picker row):
+ * the Found row when this user's login was found on a device (one Connect click, TON-146 R1),
+ * otherwise the sign-in sheet.
+ */
+export function connectDeepLinkTarget(
+  subscriptions: readonly Pick<SubscriptionView, "key" | "found" | "disconnected">[],
+  provider: string,
+): "found_row" | "sheet" {
+  return subscriptions.some((s) => s.key === provider && s.found && !s.disconnected)
+    ? "found_row"
+    : "sheet";
+}
+
 /** Any quota saying "connected" wins; otherwise any explicit false; otherwise unknown. */
 function mergeConnected(prev: boolean | undefined, next: boolean | undefined): boolean | undefined {
   if (prev === true || next === true) return true;
