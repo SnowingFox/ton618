@@ -1509,7 +1509,7 @@ function ThreadPageContent({
       });
       return;
     }
-    toast.message("Queued — will steer as soon as the current tool/subagent finishes");
+    toast.message("Queued — the agent reads it at its next step");
   };
 
   const handleCancel = () => {

@@ -83,6 +83,10 @@ type SteerInput struct {
 	SteerID     string
 	Text        string
 	Attachments []protocol.TurnAttachment
+	// FromPerson: a person sent it (the owner in the app, or someone on Lark or GitHub), not
+	// another agent or the server. Claude Code moves a long foreground command or subagent to
+	// the background so a person's steer is not held until it returns.
+	FromPerson bool
 }
 
 // SteerReceipt reports whether a steer was queued for the next boundary or immediately delivered.

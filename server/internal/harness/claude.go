@@ -245,10 +245,14 @@ type claudeToolMeta struct {
 }
 
 type claudePendingSteer struct {
-	steerID       string
-	mergedIDs     []string
-	text          string
-	attachments   []protocol.TurnAttachment
+	steerID     string
+	mergedIDs   []string
+	text        string
+	attachments []protocol.TurnAttachment
+	// queuedAt / fromPerson: when a person's steer (the oldest of a merged group) started
+	// waiting in Claude's queue; see claude_steer_nudge.go.
+	queuedAt      time.Time
+	fromPerson    bool
 	consumed      bool
 	cancelled     bool
 	userCancelled bool
@@ -321,6 +325,10 @@ type claudeActiveTurn struct {
 	liveCacheWriteTokens int64
 	msgOutputTokens      int64
 	steers               []string
+	// fgTasks: foreground tool calls (shell, subagent) the main agent is blocked on, by
+	// tool_use id; steerNudgeTimer fires when one should move to the background for a steer.
+	fgTasks              map[string]*claudeForegroundTask
+	steerNudgeTimer      *time.Timer
 	pendingSteers        map[string]*claudePendingSteer
 	steerAlias           map[string]string
 	lastPendingSteerID   string
@@ -475,6 +483,9 @@ func (t *claudeActiveTurn) run() {
 	t.ctrlWg.Wait()
 	t.failPendingControls()
 	t.closeStdin()
+	t.stateMu.Lock()
+	t.clearForegroundTasksLocked()
+	t.stateMu.Unlock()
 
 	procErr := t.proc.Wait()
 
@@ -626,6 +637,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				})
 			}
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
+			t.noteForegroundTaskFrame(env.Subtype, []byte(line), env.ParentToolUseID)
 			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
 			t.refreshWaitingSignal()
 		case "api_retry":
@@ -688,6 +700,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		if env.UUID != "" {
 			t.markSteerConsumed(env.UUID)
 		}
+		t.noteForegroundToolResults(env.Message)
 		t.handleUserMessage(env.Message, env.ToolUseResult)
 		t.refreshWaitingSignal()
 
