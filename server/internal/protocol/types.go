@@ -1363,11 +1363,14 @@ type Thread struct {
 	LastSeq          int64        `json:"-"`
 	LastUsage        *TurnUsage   `json:"lastUsage,omitempty"`
 	TotalCostUSD     float64      `json:"totalCostUsd,omitempty"`
-	MessageCount     int          `json:"messageCount,omitempty"`
-	Pinned           bool         `json:"pinned,omitempty"`
-	Archived         bool         `json:"archived,omitempty"`
-	IsCaptain        bool         `json:"isCaptain,omitempty"`
-	CaptainID        string       `json:"captainId,omitempty"`
+	// UsageSummary: all-turn usage of the thread (tokens, cost, by model). Set on crew
+	// listings with `usage=true`; nil elsewhere.
+	UsageSummary *ThreadUsageSummary `json:"usageSummary,omitempty"`
+	MessageCount int                 `json:"messageCount,omitempty"`
+	Pinned       bool                `json:"pinned,omitempty"`
+	Archived     bool                `json:"archived,omitempty"`
+	IsCaptain    bool                `json:"isCaptain,omitempty"`
+	CaptainID    string              `json:"captainId,omitempty"`
 	// CrewOfCaptain is set when CaptainID names a captain (bot) thread: the thread is that
 	// captain's crew and is managed by it. A helper thread spawned by an ordinary thread has a
 	// CaptainID (its parent may drive it) but is not crew.

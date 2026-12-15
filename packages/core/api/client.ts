@@ -2804,10 +2804,17 @@ export class Ton618ApiClient {
     captainId: string,
     includeArchived = false,
     signal?: AbortSignal,
+    includeUsage = false,
   ): Promise<Thread[]> {
     const data = await this.request<unknown>(
       `/api/captains/${enc(captainId)}/crew`,
-      { query: { archived: includeArchived ? "true" : undefined }, signal },
+      {
+        query: {
+          archived: includeArchived ? "true" : undefined,
+          usage: includeUsage ? "true" : undefined,
+        },
+        signal,
+      },
     );
     return asArray<Thread>(data);
   }

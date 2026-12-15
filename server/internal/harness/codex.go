@@ -1380,6 +1380,7 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 	t.mu.Unlock()
 
 	u := openAITurnUsage(turnCounters)
+	applyListPricing(u, t.req.RouteMeta.Pricing)
 	if p.TokenUsage.ModelContextWindow > 0 {
 		cw := p.TokenUsage.ModelContextWindow
 		u.ContextWindow = &cw
@@ -1793,6 +1794,7 @@ func (t *codexExecTurn) parseLine(line string) {
 			// Kept as this turn's usage: without per-request usage there is no way to tell a
 			// carried-over running total from a fresh count, so no baseline is applied here.
 			u := openAITurnUsage(codexUsageCounters(ev.Usage.InputTokens, ev.Usage.CachedInputTokens, ev.Usage.OutputTokens, ev.Usage.ReasoningOutputTokens))
+			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
 				Type:            "turn_usage",

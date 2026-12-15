@@ -526,6 +526,8 @@ export interface Thread {
   lastTurnId?: string;
   lastUsage?: TurnUsage;
   totalCostUsd?: number;
+  /** All-turn usage summary; set on crew listings fetched with usage (captain breakdown). */
+  usageSummary?: ThreadUsageSummary;
   messageCount?: number;
   pinned?: boolean;
   archived?: boolean;

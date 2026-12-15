@@ -129,6 +129,22 @@ func PriceUsage(c protocol.UsageCounters, p *protocol.ModelPricing) (cost float6
 	return cost, true
 }
 
+// applyListPricing prices a usage row at the route's catalog list price when the harness did
+// not report a cost of its own (Codex, OpenCode, and plan/subscription routes).
+func applyListPricing(u *protocol.TurnUsage, pricing *protocol.ModelPricing) {
+	if u == nil || u.CostUSD > 0 || pricing == nil {
+		return
+	}
+	if cost, ok := PriceUsage(protocol.UsageCounters{
+		Input:      u.InputTokens,
+		Output:     u.OutputTokens,
+		CacheRead:  u.CacheReadTokens,
+		CacheWrite: u.CacheWriteTokens,
+	}, pricing); ok {
+		u.CostUSD = cost
+	}
+}
+
 // matchMainModel finds the modelUsage key for the model passed to `--model`: exact id, then a
 // case/suffix-insensitive match (e.g. "claude-x[1m]"), then the only model present.
 func matchMainModel[V any](models map[string]V, modelID string) string {

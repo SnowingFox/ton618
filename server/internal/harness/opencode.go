@@ -493,6 +493,7 @@ func (t *openCodeACPTurn) runPrompt() {
 				if u.TotalTokens == 0 {
 					u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.ReasoningTokens
 				}
+				applyListPricing(u, t.req.RouteMeta.Pricing)
 				if u.TotalTokens > 0 || u.CostUSD > 0 {
 					t.mu.Lock()
 					t.usage = u
@@ -939,6 +940,7 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 			if u.TotalTokens == 0 {
 				u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.ReasoningTokens
 			}
+			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.mu.Lock()
 			t.usage = u
 			t.mu.Unlock()
@@ -1445,6 +1447,7 @@ func (t *openCodeRunTurn) parseLine(line string) {
 				u.CacheWriteTokens += ev.Part.Tokens.Cache.Write
 			}
 			u.TotalTokens = u.InputTokens + u.OutputTokens + u.ReasoningTokens + u.CacheReadTokens + u.CacheWriteTokens
+			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
 				Type:             "turn_usage",

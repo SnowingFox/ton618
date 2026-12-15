@@ -50,6 +50,9 @@ export interface ThreadTopBarActionsProps {
   /** PRs opened for this thread's branch or created during the thread. */
   pullRequests?: readonly PullRequestInfo[];
   usage: ThreadUsageTotals;
+  /** Captain usage of this thread alone (the crew rows add up to `usage`). */
+  ownUsage?: ThreadUsageTotals;
+  usageLoading?: boolean;
   subagentUsage?: readonly SubagentUsageItem[];
   diffStats: DiffChangeStats;
   isStreaming: boolean;
@@ -79,6 +82,8 @@ export function ThreadTopBarActions({
   thread,
   project,
   usage,
+  ownUsage,
+  usageLoading,
   subagentUsage,
   diffStats,
   isStreaming,
@@ -122,6 +127,8 @@ export function ThreadTopBarActions({
       <ThreadUsagePopover
         thread={thread}
         usage={usage}
+        ownUsage={ownUsage}
+        usageLoading={usageLoading}
         subagents={subagentUsage}
       />
 

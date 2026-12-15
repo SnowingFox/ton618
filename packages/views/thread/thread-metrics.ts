@@ -266,6 +266,79 @@ export function computeThreadUsageTotals(
   };
 }
 
+/**
+ * Captain team usage: the captain's own usage plus every crew thread's all-turn summary
+ * (archived crew included, and an optional in-flight crew turn the summaries don't hold yet).
+ * Models are merged across the team so the Breakdown tab matches the team total.
+ */
+export function combineCaptainUsage(
+  own: ThreadUsageTotals,
+  crew: readonly { id?: string; usageSummary?: ThreadUsageSummary }[],
+): ThreadUsageTotals {
+  let inputTokens = own.inputTokens;
+  let outputTokens = own.outputTokens;
+  let cacheReadTokens = own.cacheReadTokens;
+  let cacheWriteTokens = own.cacheWriteTokens;
+  let reasoningTokens = own.reasoningTokens;
+  let totalTokens = own.totalTokens;
+  let totalCostUsd = own.totalCostUsd;
+  let turnCount = own.turnCount;
+  const models = new Map<string, ModelUsageBreakdown>();
+  for (const m of own.byModel) {
+    models.set(m.modelKey, { ...m });
+  }
+  for (const member of crew) {
+    const s = member.usageSummary;
+    if (!s) continue;
+    inputTokens += s.inputTokens ?? 0;
+    outputTokens += s.outputTokens ?? 0;
+    cacheReadTokens += s.cacheReadTokens ?? 0;
+    cacheWriteTokens += s.cacheWriteTokens ?? 0;
+    reasoningTokens += s.reasoningTokens ?? 0;
+    totalTokens += s.totalTokens ?? 0;
+    totalCostUsd += s.totalCostUsd ?? 0;
+    turnCount += s.turnCount ?? 0;
+    for (const m of s.byModel ?? []) {
+      const existing = models.get(m.modelKey);
+      if (existing) {
+        existing.totalTokens += m.totalTokens ?? 0;
+        existing.costUsd += m.costUsd ?? 0;
+        existing.turnCount += m.turnCount ?? 0;
+        if (!existing.routeId && m.routeId) existing.routeId = m.routeId;
+      } else {
+        models.set(m.modelKey, {
+          modelKey: m.modelKey,
+          ...(m.routeId ? { routeId: m.routeId } : {}),
+          totalTokens: m.totalTokens ?? 0,
+          costUsd: m.costUsd ?? 0,
+          turnCount: m.turnCount ?? 0,
+        });
+      }
+    }
+  }
+  const promptTokens = cacheReadTokens + inputTokens + cacheWriteTokens;
+  const cacheHitPercent =
+    promptTokens > 0 ? Math.round((cacheReadTokens / promptTokens) * 100) : undefined;
+  const byModel = Array.from(models.values()).sort(
+    (a, b) =>
+      b.totalTokens - a.totalTokens ||
+      b.costUsd - a.costUsd ||
+      a.modelKey.localeCompare(b.modelKey),
+  );
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens,
+    totalTokens,
+    totalCostUsd,
+    turnCount,
+    ...(cacheHitPercent !== undefined ? { cacheHitPercent } : {}),
+    byModel,
+  };
+}
+
 const MODEL_TOKEN_OVERRIDES: Record<string, string> = {
   gpt: "GPT",
   glm: "GLM",

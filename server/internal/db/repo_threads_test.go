@@ -300,3 +300,90 @@ func TestThreadDetailWindowAndHistoryPaging(t *testing.T) {
 		t.Fatalf("expected all 5 unique turns across tail+history, got %d", len(seenTurns))
 	}
 }
+
+func TestThreadUsageSummariesCrewTotalsAndPricing(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+
+	mk := func(title string, archived bool) protocol.Thread {
+		thr, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID,
+			TargetID:    db.DefaultLocalTargetID,
+			Cwd:         "/tmp/crew-usage-test",
+			Title:       title,
+			Harness:     protocol.HarnessClaudeCode,
+			ModelKey:    "claude-opus-4-6",
+			RouteID:     "magpie",
+		})
+		if err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		if archived {
+			full, err := store.GetThread(ctx, thr.ID)
+			if err != nil {
+				t.Fatalf("GetThread: %v", err)
+			}
+			full.Archived = true
+			if _, err := store.UpdateThread(ctx, full); err != nil {
+				t.Fatalf("archive: %v", err)
+			}
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thr.ID) })
+		return thr
+	}
+	addTurnUsage := func(thr protocol.Thread, model string, in, out, cached, total int64, cost float64) {
+		rec, err := store.CreateTurn(ctx, protocol.TurnRecord{
+			ThreadID: thr.ID, UserMessage: "go", Harness: protocol.HarnessClaudeCode, ModelKey: model,
+			Status: protocol.TurnStatusCompleted,
+		})
+		if err != nil {
+			t.Fatalf("CreateTurn: %v", err)
+		}
+		if _, err := store.InsertTurnUsage(ctx, protocol.TurnUsage{
+			TurnID: rec.ID, ThreadID: thr.ID, ModelKey: model,
+			InputTokens: in, OutputTokens: out, CacheReadTokens: cached, TotalTokens: total, CostUSD: cost,
+		}); err != nil {
+			t.Fatalf("InsertTurnUsage: %v", err)
+		}
+	}
+
+	active := mk("active crew", false)
+	archived := mk("archived crew", true)
+	addTurnUsage(active, "claude-2/claude-opus-5-5", 1000, 200, 8000, 9200, 1.5)
+	addTurnUsage(archived, "codex/gpt-6.3-astra", 100000, 50000, 400000, 550000, 0)
+	addTurnUsage(archived, "claude-2/claude-opus-5-5", 500, 100, 3000, 3600, 0.5)
+
+	var seen []string
+	summaries, err := store.ThreadUsageSummaries(ctx, []string{active.ID, archived.ID}, func(modelKey string, c protocol.UsageCounters) (float64, bool) {
+		seen = append(seen, modelKey)
+		if modelKey == "codex/gpt-6.3-astra" {
+			// $8/M input, $0.40/M cached, $40/M output.
+			return float64(c.Input)*8/1e6 + float64(c.CacheRead)*0.4/1e6 + float64(c.Output)*40/1e6, true
+		}
+		return 0, false
+	})
+	if err != nil {
+		t.Fatalf("ThreadUsageSummaries: %v", err)
+	}
+	if len(seen) != 1 || seen[0] != "codex/gpt-6.3-astra" {
+		t.Fatalf("priced models = %v, want only the unpriced codex model", seen)
+	}
+	a := summaries[active.ID]
+	if a == nil || a.TotalTokens != 9200 || a.TotalCostUSD != 1.5 || len(a.ByModel) != 1 {
+		t.Fatalf("active summary = %+v", a)
+	}
+	ar := summaries[archived.ID]
+	if ar == nil {
+		t.Fatal("archived crew thread missing from summaries")
+	}
+	wantCodexCost := 100000.0*8/1e6 + 400000.0*0.4/1e6 + 50000.0*40/1e6
+	if ar.TotalTokens != 553600 {
+		t.Fatalf("archived tokens = %d, want 553600", ar.TotalTokens)
+	}
+	if math.Abs(ar.TotalCostUSD-(0.5+wantCodexCost)) > 1e-9 {
+		t.Fatalf("archived cost = %v, want %v", ar.TotalCostUSD, 0.5+wantCodexCost)
+	}
+	if len(ar.ByModel) != 2 || math.Abs(ar.ByModel[0].CostUSD-wantCodexCost) > 1e-9 {
+		t.Fatalf("archived byModel = %+v", ar.ByModel)
+	}
+}

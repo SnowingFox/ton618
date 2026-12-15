@@ -62,15 +62,21 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 		t.streamedText = false
 		t.streamedThinking = false
 		t.msgOutputTokens = 0
+		t.msgInputTokens = 0
+		t.msgCacheReadTokens = 0
+		t.msgCacheWriteTokens = 0
 		if ev.Message != nil && ev.Message.Usage != nil {
 			u := ev.Message.Usage
 			if u.InputTokens > 0 {
+				t.msgInputTokens = u.InputTokens
 				t.liveInputTokens += u.InputTokens
 			}
 			if u.CacheReadInputTokens > 0 {
+				t.msgCacheReadTokens = u.CacheReadInputTokens
 				t.liveCacheReadTokens += u.CacheReadInputTokens
 			}
 			if u.CacheCreationInputTokens > 0 {
+				t.msgCacheWriteTokens = u.CacheCreationInputTokens
 				t.liveCacheWriteTokens += u.CacheCreationInputTokens
 			}
 			if u.OutputTokens > 0 {
@@ -320,11 +326,25 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 			if ev.Usage.OutputTokensDetails != nil && ev.Usage.OutputTokensDetails.ThinkingTokens > 0 {
 				t.thinkingTokens += ev.Usage.OutputTokensDetails.ThinkingTokens
 			}
+			// Gateways may report the prompt tokens only on message_delta (message_start
+			// carries zeros); count each request's input/cache once per message.
+			if ev.Usage.InputTokens > t.msgInputTokens {
+				t.liveInputTokens += ev.Usage.InputTokens - t.msgInputTokens
+				t.msgInputTokens = ev.Usage.InputTokens
+			}
+			if ev.Usage.CacheReadInputTokens > t.msgCacheReadTokens {
+				t.liveCacheReadTokens += ev.Usage.CacheReadInputTokens - t.msgCacheReadTokens
+				t.msgCacheReadTokens = ev.Usage.CacheReadInputTokens
+			}
+			if ev.Usage.CacheCreationInputTokens > t.msgCacheWriteTokens {
+				t.liveCacheWriteTokens += ev.Usage.CacheCreationInputTokens - t.msgCacheWriteTokens
+				t.msgCacheWriteTokens = ev.Usage.CacheCreationInputTokens
+			}
 			if ev.Usage.OutputTokens > t.msgOutputTokens {
 				t.liveOutputTokens += ev.Usage.OutputTokens - t.msgOutputTokens
 				t.msgOutputTokens = ev.Usage.OutputTokens
 			}
-			if t.liveOutputTokens > 0 {
+			if t.liveOutputTokens > 0 || t.liveInputTokens > 0 || t.liveCacheReadTokens > 0 || t.liveCacheWriteTokens > 0 {
 				total := t.liveInputTokens + t.liveOutputTokens + t.liveCacheReadTokens + t.liveCacheWriteTokens
 				liveUsage = &protocol.TurnUsage{
 					InputTokens:      t.liveInputTokens,

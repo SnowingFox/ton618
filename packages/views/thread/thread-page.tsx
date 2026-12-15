@@ -21,6 +21,7 @@ import {
   useApi,
   useBotPRs,
   useCaptainCrew,
+  useCaptainCrewUsage,
   useWorkspaceWsStatus,
   useCancelSteer,
   useCancelTurn,
@@ -132,6 +133,7 @@ import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import {
+  combineCaptainUsage,
   computeGitChangeStats,
   computeThreadUsageTotals,
 } from "./thread-metrics";
@@ -403,6 +405,10 @@ function ThreadPageContent({
   );
   const crewQuery = useCaptainCrew(isBot ? threadId : undefined, {
     enabled: Boolean(isBot && threadId),
+  });
+  const crewUsageQuery = useCaptainCrewUsage(isBot ? threadId : undefined, {
+    enabled: Boolean(isBot && threadId),
+    refetchInterval: 10_000,
   });
   const botPRsQuery = useBotPRs(isBot ? threadId : undefined, {
     enabled: Boolean(isBot && threadId),
@@ -1800,6 +1806,16 @@ function ThreadPageContent({
     ],
   );
 
+  // A captain's usage is its whole team: its own thread plus every crew thread (archived
+  // included). The popover's Crew rows add up to this total.
+  const ownUsageTotals = usageTotals;
+  const displayUsageTotals = React.useMemo(() => {
+    if (!thread?.isCaptain) return ownUsageTotals;
+    const crew = (crewUsageQuery.data ?? []).filter((c) => c.id !== thread.id);
+    return combineCaptainUsage(ownUsageTotals, crew);
+  }, [thread?.isCaptain, thread?.id, ownUsageTotals, crewUsageQuery.data]);
+  const usageLoading = Boolean(thread?.isCaptain && crewUsageQuery.isLoading);
+
   const subagentUsage = React.useMemo(
     () =>
       threadTasks
@@ -2409,7 +2425,9 @@ function ThreadPageContent({
             thread={thread}
             project={project}
             pullRequests={threadPRs}
-            usage={usageTotals}
+            usage={displayUsageTotals}
+            ownUsage={ownUsageTotals}
+            usageLoading={usageLoading}
             subagentUsage={subagentUsage}
             diffStats={diffStats}
             isStreaming={isStreaming}
