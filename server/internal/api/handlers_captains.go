@@ -750,7 +750,10 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 		for i := range crew {
 			if sum, ok := summaries[crew[i].ID]; ok {
 				crew[i].UsageSummary = sum
-				crew[i].TotalCostUSD = sum.TotalCostUSD
+				// A summary with only time worked (no usage rows) keeps the thread's own cost.
+				if sum.TurnCount > 0 || sum.TotalCostUSD > 0 {
+					crew[i].TotalCostUSD = sum.TotalCostUSD
+				}
 			}
 		}
 	}

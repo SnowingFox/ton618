@@ -93,6 +93,39 @@ export function useThreadLiveStatus(
   return live ?? fallback;
 }
 
+/**
+ * How many of `threads` are working right now by their live status (the saved status when no
+ * cache knows one), skipping archived threads. Re-renders only when the count changes.
+ */
+export function useWorkingThreadCount(
+  threads: readonly Pick<Thread, "id" | "status" | "archived">[] | undefined,
+): number {
+  const client = useContext(QueryClientContext);
+  const subscribe = useCallback(
+    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
+    [client],
+  );
+  const read = useCallback(
+    () => countWorkingThreads(client, threads ?? []),
+    [client, threads],
+  );
+  return useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+}
+
+/** Non-hook form of `useWorkingThreadCount`. */
+export function countWorkingThreads(
+  client: QueryClient | undefined,
+  threads: readonly Pick<Thread, "id" | "status" | "archived">[],
+): number {
+  let n = 0;
+  for (const t of threads) {
+    if (t.archived) continue;
+    const live = client ? readThreadLiveStatus(client, t.id) : undefined;
+    if (isThreadStatusWorking(live ?? t.status)) n += 1;
+  }
+  return n;
+}
+
 /** A thread with this status is doing work: its glyph animates. */
 export function isThreadStatusWorking(status: ThreadStatus | string | undefined): boolean {
   return status === "running";

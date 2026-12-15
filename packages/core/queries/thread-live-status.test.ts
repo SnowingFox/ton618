@@ -4,7 +4,12 @@ import { QueryClient } from "@tanstack/react-query";
 import type { FleetSummary } from "../protocol/fleet";
 import type { Thread, ThreadDetail } from "../protocol/targets";
 import { queryKeys } from "./keys";
-import { helloDisagreesWithDetail, isThreadStatusWorking, readThreadLiveStatus } from "./thread-live-status";
+import {
+  countWorkingThreads,
+  helloDisagreesWithDetail,
+  isThreadStatusWorking,
+  readThreadLiveStatus,
+} from "./thread-live-status";
 
 /* TON-138: thread glyphs read a thread's current status; a socket hello re-syncs a detail
    that missed turn_started (hot reload, dropped socket). */
@@ -74,5 +79,22 @@ describe("readThreadLiveStatus", () => {
     for (const s of ["idle", "awaiting_approval", "awaiting_plan", "error", "archived", undefined]) {
       assert.equal(isThreadStatusWorking(s), false);
     }
+  });
+});
+
+describe("countWorkingThreads", () => {
+  const row = (id: string, status: Thread["status"], archived = false) =>
+    ({ id, status, archived }) as Pick<Thread, "id" | "status" | "archived">;
+
+  it("counts crew working by live status, skipping archived threads", () => {
+    const client = new QueryClient();
+    client.setQueryData<FleetSummary>(queryKeys.fleet.summary(), {
+      threads: [{ threadId: "b", status: "idle", liveActive: true }],
+      captains: [],
+    } as unknown as FleetSummary);
+    const crew = [row("a", "running"), row("b", "idle"), row("c", "idle"), row("d", "running", true)];
+    assert.equal(countWorkingThreads(client, crew), 2);
+    assert.equal(countWorkingThreads(undefined, crew), 1);
+    assert.equal(countWorkingThreads(client, []), 0);
   });
 });
