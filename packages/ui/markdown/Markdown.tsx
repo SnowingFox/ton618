@@ -383,6 +383,55 @@ const RICH_REMARK_PLUGINS: RemarkPluginsList = [
   remarkInlineEntities,
 ]
 
+/**
+ * Parsed documents by mode and text, so a thread opened again (or a turn scrolled back into
+ * the virtualized list) reuses its parse instead of running remark over it again. Elements
+ * are immutable and safe to render in several places; components inside still mount.
+ */
+const PARSE_CACHE_MAX_ENTRIES = 300
+/** Total source characters the cache holds (its trees grow with the text). */
+const PARSE_CACHE_MAX_CHARS = 2_000_000
+const parseCache = new Map<string, { element: React.ReactElement; chars: number }>()
+let parseCacheChars = 0
+let markdownParseCount = 0
+
+/** Number of Markdown documents parsed so far (tests assert re-renders don't re-parse). */
+export function getMarkdownParseCount(): number {
+  return markdownParseCount
+}
+
+function parsedMarkdown(text: string, mode: RenderMode): React.ReactElement {
+  const key = `${mode}\u0000${text}`
+  const hit = parseCache.get(key)
+  if (hit) {
+    // Refresh recency (Map keeps insertion order)
+    parseCache.delete(key)
+    parseCache.set(key, hit)
+    return hit.element
+  }
+  markdownParseCount += 1
+  const element = ReactMarkdown({
+    remarkPlugins: mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS,
+    components: COMPONENTS_BY_MODE[mode],
+    urlTransform: markdownUrlTransform,
+    children: text,
+  })
+  if (text.length <= PARSE_CACHE_MAX_CHARS / 4) {
+    parseCache.set(key, { element, chars: text.length })
+    parseCacheChars += text.length
+    while (
+      parseCache.size > PARSE_CACHE_MAX_ENTRIES ||
+      parseCacheChars > PARSE_CACHE_MAX_CHARS
+    ) {
+      const oldest = parseCache.keys().next().value
+      if (oldest === undefined) break
+      parseCacheChars -= parseCache.get(oldest)?.chars ?? 0
+      parseCache.delete(oldest)
+    }
+  }
+  return element
+}
+
 export function Markdown({
   children,
   mode = "minimal",
@@ -397,8 +446,11 @@ export function Markdown({
     [onUrlClick, onFileClick, resolveEntity]
   )
 
-  const components = COMPONENTS_BY_MODE[mode]
-  const remarkPlugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
+  // Parse only when the text or mode changes (TON-147). ReactMarkdown parses the whole
+  // document on every render, and a Markdown re-renders whenever its parent or the entity
+  // resolver context changes, which during a stream was every delta. The same element
+  // makes React skip it; links and code blocks read the handlers context themselves.
+  const tree = React.useMemo(() => parsedMarkdown(children, mode), [children, mode])
 
   return (
     <div
@@ -409,33 +461,13 @@ export function Markdown({
       )}
     >
       <MarkdownHandlersContext.Provider value={handlers}>
-        <MarkdownSourceContext.Provider value={children}>
-          <ReactMarkdown
-            remarkPlugins={remarkPlugins}
-            components={components}
-            urlTransform={markdownUrlTransform}
-          >
-            {children}
-          </ReactMarkdown>
-        </MarkdownSourceContext.Provider>
+        <MarkdownSourceContext.Provider value={children}>{tree}</MarkdownSourceContext.Provider>
       </MarkdownHandlersContext.Provider>
     </div>
   )
 }
 
-export const MemoizedMarkdown = React.memo(Markdown, (prev, next) => {
-  if (prev.id && next.id) {
-    return (
-      prev.id === next.id &&
-      prev.children === next.children &&
-      prev.mode === next.mode &&
-      prev.className === next.className
-    )
-  }
-  return (
-    prev.children === next.children &&
-    prev.mode === next.mode &&
-    prev.className === next.className
-  )
-})
+// Callbacks are compared too (TON-45): a re-render no longer re-parses, so a changed
+// onUrlClick / onFileClick (e.g. once the thread's cwd loads) can reach the links cheaply.
+export const MemoizedMarkdown = React.memo(Markdown)
 MemoizedMarkdown.displayName = "MemoizedMarkdown"

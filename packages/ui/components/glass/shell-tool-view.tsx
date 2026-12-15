@@ -297,9 +297,86 @@ export function plainShellOutput(output: string): string {
     .join("\n")
 }
 
+/** Outputs longer than this render as line chunks the browser can skip while off-screen. */
+const OUTPUT_CHUNK_MIN_LINES = 300
+const OUTPUT_CHUNK_LINES = 150
+/** `leading-[17.5px]` of the output `<pre>`: the size a chunk reserves before it is laid out. */
+const OUTPUT_LINE_PX = 17.5
+
+/**
+ * Splits terminal output into blocks of about `size` lines; concatenated, the blocks give back
+ * the text exactly. Every block but the last keeps its trailing "\n", so the text, the line
+ * breaks and what a selection copies stay the same as one text node.
+ */
+export function chunkOutputText(text: string, size: number = OUTPUT_CHUNK_LINES): string[] {
+  const chunks: string[] = []
+  let start = 0
+  while (start < text.length) {
+    let end = start
+    for (let n = 0; n < size; n += 1) {
+      const nl = text.indexOf("\n", end)
+      if (nl === -1) {
+        end = text.length
+        break
+      }
+      end = nl + 1
+    }
+    chunks.push(text.slice(start, end))
+    start = end
+  }
+  return chunks
+}
+
 function ShellOutputBody({ output }: { output: string }): React.JSX.Element {
   const text = React.useMemo(() => plainShellOutput(output), [output])
-  return <>{text}</>
+  const chunks = React.useMemo(() => {
+    let lines = 1
+    for (let i = text.indexOf("\n"); i !== -1 && lines < OUTPUT_CHUNK_MIN_LINES; i = text.indexOf("\n", i + 1)) {
+      lines += 1
+    }
+    return lines < OUTPUT_CHUNK_MIN_LINES ? null : chunkOutputText(text)
+  }, [text])
+  if (!chunks) return <>{text}</>
+  // 10k-line outputs (TON-147): the same text, in blocks with `content-visibility: auto`, so
+  // only the lines in the 264px window get styled, laid out and painted. Each block is a
+  // `display: block` span holding its lines without the final "\n" (a block box already
+  // breaks the line there); the "\n" itself stays in the text between blocks, so
+  // `textContent`, selection and copy are exactly the output.
+  return (
+    <>
+      {chunks.map((chunk, index) => {
+        const last = index === chunks.length - 1
+        const body = !last && chunk.endsWith("\n") ? chunk.slice(0, -1) : chunk
+        const lineCount = body.split("\n").length
+        return (
+          <React.Fragment key={index}>
+            <span
+              data-slot="shell-output-chunk"
+              style={
+                index === 0
+                  ? // The first block is what opens on screen: no containment, so it paints
+                    // exactly like before (containment snaps to whole pixels under the
+                    // card's 0.5px border)
+                    { display: "block" }
+                  : {
+                      display: "block",
+                      contentVisibility: "auto",
+                      containIntrinsicSize: `auto ${Math.round(lineCount * OUTPUT_LINE_PX)}px`,
+                    }
+              }
+            >
+              {body}
+            </span>
+            {!last && body !== chunk && (
+              <span aria-hidden="true" style={{ display: "none" }}>
+                {"\n"}
+              </span>
+            )}
+          </React.Fragment>
+        )
+      })}
+    </>
+  )
 }
 
 /** Footer label of a settled (or running) command: `exit 0`, `exit 2`, `failed`, … */

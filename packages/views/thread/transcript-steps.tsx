@@ -166,7 +166,19 @@ function mapToolCategoryForGrouping(
   }
 }
 
+// Blocks are immutable, so their step projection is cached by identity: settled rows then keep
+// equal props and memoized rows skip re-rendering while a turn streams (TON-147).
+const stepCache = new WeakMap<ChatBlock, BlockStep>();
+
 export function toTranscriptStep(block: ChatBlock): BlockStep {
+  const cached = stepCache.get(block);
+  if (cached) return cached;
+  const step = buildTranscriptStep(block);
+  stepCache.set(block, step);
+  return step;
+}
+
+function buildTranscriptStep(block: ChatBlock): BlockStep {
   switch (block.kind) {
     case "thinking":
       return {
@@ -649,19 +661,173 @@ export function TranscriptStepList({
 
   // Thinking runs project as (headerless) groups too, so when a tool joins them the
   // same group grows a header instead of the thinking rows remounting.
-  const projected = React.useMemo<ProjectedTranscriptItem<BlockStep>[]>(
-    () =>
-      groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep), {
-        thinkingRuns: true,
-      }),
-    [effectiveBlocks],
+  const projectionCacheRef = React.useRef<Map<string, ProjectedTranscriptItem<BlockStep>>>(
+    new Map(),
   );
+  const projected = React.useMemo<ProjectedTranscriptItem<BlockStep>[]>(() => {
+    const next = groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep), {
+      thinkingRuns: true,
+    });
+    // A group whose steps are all unchanged keeps its object, so its memoized row skips
+    // the re-render a delta elsewhere in the turn causes (TON-147).
+    const prev = projectionCacheRef.current;
+    const cache = new Map<string, ProjectedTranscriptItem<BlockStep>>();
+    const stable = next.map((proj) => {
+      const key = projectedKey(proj);
+      const old = prev.get(key);
+      const kept = old && sameProjection(old, proj) ? old : proj;
+      cache.set(key, kept);
+      return kept;
+    });
+    projectionCacheRef.current = cache;
+    return stable;
+  }, [effectiveBlocks]);
   const liveGroupId = findLiveStepGroupId(projected, liveTail ?? turnActive);
   const keysAtMount = useKeysAtMount(projected.map(projectedKey));
 
-  const renderStepInGroup = (step: BlockStep): React.ReactNode => {
-    const block = step.block;
-    if (block.kind === "thinking") {
+  return (
+    <>
+      {projected.map((proj) => {
+        const key = projectedKey(proj);
+        return (
+          <TranscriptStepItem
+            key={key}
+            proj={proj}
+            animateIn={!keysAtMount.has(key)}
+            live={proj.kind === "tool_group" && proj.id === liveGroupId}
+            threadId={threadId}
+            cwd={cwd}
+            turnActive={turnActive}
+            onOpenDiff={onOpenDiff}
+            onUrlClick={onUrlClick}
+            onFileClick={onFileClick}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function sameProjection(
+  a: ProjectedTranscriptItem<BlockStep>,
+  b: ProjectedTranscriptItem<BlockStep>,
+): boolean {
+  if (a.kind === "item" || b.kind === "item") {
+    return a.kind === "item" && b.kind === "item" && a.item === b.item;
+  }
+  if (a.items.length !== b.items.length || a.label !== b.label) return false;
+  for (let i = 0; i < a.items.length; i += 1) if (a.items[i] !== b.items[i]) return false;
+  return true;
+}
+
+interface StepRowContext {
+  threadId: string;
+  cwd?: string;
+  turnActive: boolean;
+  onOpenDiff?: (filePath?: string) => void;
+  onUrlClick?: (url: string) => void;
+  onFileClick?: (path: string) => void;
+}
+
+/** One projected item (a step group or a lone block), memoized on its projection. */
+const TranscriptStepItem = React.memo(function TranscriptStepItem({
+  proj,
+  animateIn,
+  live,
+  ...ctx
+}: StepRowContext & {
+  proj: ProjectedTranscriptItem<BlockStep>;
+  animateIn: boolean;
+  live: boolean;
+}): React.JSX.Element {
+  const { threadId, cwd, turnActive, onOpenDiff, onUrlClick, onFileClick } = ctx;
+  return (
+    <div data-slot="transcript-step-item" className={cn(animateIn && "sd-block-in")}>
+      {proj.kind === "tool_group" ? (
+        // A lone command or a thinking-only run renders as its bare rows; the group
+        // keeps its identity as it grows, so nothing remounts when a step joins
+        <StepGroupSummary
+          group={proj}
+          live={live}
+          renderStep={(step) => (
+            <GroupStepRow
+              block={step.block}
+              title={step.title}
+              toolName={step.toolName}
+              status={step.status}
+              threadId={threadId}
+              turnActive={turnActive}
+            />
+          )}
+        />
+      ) : (
+        <StandaloneStepRow
+          block={proj.item.block}
+          threadId={threadId}
+          cwd={cwd}
+          turnActive={turnActive}
+          onOpenDiff={onOpenDiff}
+          onUrlClick={onUrlClick}
+          onFileClick={onFileClick}
+        />
+      )}
+    </div>
+  );
+});
+
+/** A step row inside a group, memoized on its block so a growing group re-renders one row. */
+const GroupStepRow = React.memo(function GroupStepRow({
+  block,
+  title,
+  toolName,
+  status,
+  threadId,
+  turnActive,
+}: {
+  block: ChatBlock;
+  title?: string;
+  toolName?: string;
+  status?: StepStatus;
+  threadId: string;
+  turnActive: boolean;
+}): React.JSX.Element {
+  if (block.kind === "thinking") {
+    return (
+      <ThinkingLine
+        content={block.content}
+        loading={turnActive && Boolean(block.streaming)}
+        durationMs={block.durationMs}
+      />
+    );
+  }
+  if (block.kind === "tool_call") {
+    return <CompactToolStepRow block={block} threadId={threadId} />;
+  }
+  if (block.kind === "task") {
+    return <BackgroundTaskRow threadId={threadId} block={block} />;
+  }
+  return (
+    <CollapsibleStep
+      action={toolName ?? "Step"}
+      details={title}
+      loading={turnActive && (status === "running" || status === "pending")}
+      tone="tertiary"
+      collapsible={false}
+    />
+  );
+});
+
+const StandaloneStepRow = React.memo(function StandaloneStepRow({
+  block,
+  threadId,
+  cwd,
+  turnActive,
+  onOpenDiff,
+  onUrlClick,
+  onFileClick,
+}: StepRowContext & { block: ChatBlock }): React.JSX.Element | null {
+  switch (block.kind) {
+    case "thinking":
       return (
         <ThinkingLine
           content={block.content}
@@ -669,120 +835,62 @@ export function TranscriptStepList({
           durationMs={block.durationMs}
         />
       );
-    }
-    if (block.kind === "tool_call") {
+    case "text":
+      return (
+        <div className="py-0.5 text-[13.5px] leading-[1.62] text-foreground">
+          <StreamingMarkdown
+            content={block.content}
+            isStreaming={turnActive && Boolean(block.streaming)}
+            mode="minimal"
+            onUrlClick={onUrlClick}
+            onFileClick={onFileClick}
+          />
+        </div>
+      );
+    case "tool_call": {
+      if (block.category === "edit") {
+        return <EditStepRow block={block} cwd={cwd} turnActive={turnActive} onOpenDiff={onOpenDiff} />;
+      }
       return <CompactToolStepRow block={block} threadId={threadId} />;
     }
-    if (block.kind === "task") {
+    case "task":
       return <BackgroundTaskRow threadId={threadId} block={block} />;
-    }
-    return (
-      <CollapsibleStep
-        action={step.toolName ?? "Step"}
-        details={step.title}
-        loading={turnActive && (step.status === "running" || step.status === "pending")}
-        tone="tertiary"
-        collapsible={false}
-      />
-    );
-  };
+    case "plan":
+      return <ResolvedPlanPill block={block} />;
+    case "question":
+      return <ResolvedQuestionPill block={block} />;
+    case "approval":
+      return <ResolvedApprovalPill block={block} />;
+    case "error":
+      return <p className="text-[12.5px] leading-relaxed text-destructive">{block.message}</p>;
+    default:
+      return null;
+  }
+});
 
-  const renderItem = (proj: ProjectedTranscriptItem<BlockStep>) => {
-    if (proj.kind === "tool_group") {
-      // A lone command or a thinking-only run renders as its bare rows; the group
-      // keeps its identity as it grows, so nothing remounts when a step joins
-      return (
-        <StepGroupSummary
-          group={proj}
-          live={proj.id === liveGroupId}
-          renderStep={(step) => renderStepInGroup(step)}
-        />
-      );
-    }
-
-    const block = proj.item.block;
-    switch (block.kind) {
-      case "thinking":
-        return (
-          <ThinkingLine
-            key={block.id}
-            content={block.content}
-            loading={turnActive && Boolean(block.streaming)}
-            durationMs={block.durationMs}
-          />
-        );
-      case "text":
-        return (
-          <div
-            key={block.id}
-            className="py-0.5 text-[13.5px] leading-[1.62] text-foreground"
-          >
-            <StreamingMarkdown
-              content={block.content}
-              isStreaming={turnActive && Boolean(block.streaming)}
-              mode="minimal"
-              onUrlClick={onUrlClick}
-              onFileClick={onFileClick}
-            />
-          </div>
-        );
-      case "tool_call": {
-        if (block.category === "edit") {
-          const info = extractEditInfo(block);
-          return (
-            <EditToolView
-              key={block.id}
-              filePath={info.filePath}
-              cwd={cwd}
-              diff={info.diffText}
-              additions={info.additions}
-              deletions={info.deletions}
-              isStreaming={turnActive && block.status === "running"}
-              onFileClick={(p) => onOpenDiff?.(p)}
-            />
-          );
-        }
-        return <CompactToolStepRow key={block.id} block={block} threadId={threadId} />;
-      }
-      case "task":
-        return (
-          <BackgroundTaskRow key={block.id} threadId={threadId} block={block} />
-        );
-      case "plan":
-        return <ResolvedPlanPill key={block.id} block={block} />;
-      case "question":
-        return <ResolvedQuestionPill key={block.id} block={block} />;
-      case "approval":
-        return <ResolvedApprovalPill key={block.id} block={block} />;
-      case "error":
-        return (
-          <p
-            key={block.id}
-            className="text-[12.5px] leading-relaxed text-destructive"
-          >
-            {block.message}
-          </p>
-        );
-      default:
-        return null;
-    }
-  };
-
+function EditStepRow({
+  block,
+  cwd,
+  turnActive,
+  onOpenDiff,
+}: {
+  block: ToolCallBlock;
+  cwd?: string;
+  turnActive: boolean;
+  onOpenDiff?: (filePath?: string) => void;
+}): React.JSX.Element {
+  const info = React.useMemo(() => extractEditInfo(block), [block]);
+  const openDiff = React.useCallback((p: string) => onOpenDiff?.(p), [onOpenDiff]);
   return (
-    <>
-      {projected.map((proj) => {
-        const key = projectedKey(proj);
-        return (
-          <div
-            key={key}
-            data-slot="transcript-step-item"
-            className={cn(!keysAtMount.has(key) && "sd-block-in")}
-          >
-            {renderItem(proj)}
-          </div>
-        );
-      })}
-    </>
+    <EditToolView
+      filePath={info.filePath}
+      cwd={cwd}
+      diff={info.diffText}
+      additions={info.additions}
+      deletions={info.deletions}
+      isStreaming={turnActive && block.status === "running"}
+      onFileClick={openDiff}
+    />
   );
 }
 

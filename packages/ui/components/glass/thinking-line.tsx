@@ -63,7 +63,7 @@ export interface ThinkingLineProps {
  * - Auto-collapses cleanly when `loading` flips `true -> false` into `Thought 4s`
  *   (or the extracted header title).
  */
-export function ThinkingLine({
+export const ThinkingLine = React.memo(function ThinkingLine({
   content,
   loading = false,
   durationMs,
@@ -141,4 +141,4 @@ export function ThinkingLine({
       ) : null}
     </CollapsibleStep>
   )
-}
+})
