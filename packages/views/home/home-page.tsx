@@ -94,6 +94,7 @@ import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { AddDeviceDialog } from "../machines/devices-section";
 import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
+import { AddProjectLabel } from "../projects/project-picker";
 import { TopBar } from "../shell/topbar";
 
 
@@ -629,10 +630,7 @@ export function HomePage(): React.JSX.Element {
 
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => setAddProjectOpen(true)}>
-                  <Plus className="size-3.5 text-primary" />
-                  <span className="font-medium text-primary-ink">
-                    Add project
-                  </span>
+                  <AddProjectLabel />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

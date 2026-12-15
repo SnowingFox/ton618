@@ -7,10 +7,11 @@ import {
   useCore,
   type CaptainCard,
   type PlatformAdapter,
+  type Project,
 } from "@ton618/core";
 import { Dialog } from "@ton618/ui";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
-import { CaptainForm, buildCreateCaptainInput } from "./captain-dialog";
+import { CaptainForm, buildCreateCaptainInput, projectPickPatch } from "./captain-dialog";
 
 const testPlatform: PlatformAdapter = {
   isDesktop: false,
@@ -32,24 +33,31 @@ const testNav: NavigationAdapter = {
 
 function SeedCache({
   captains,
+  projects,
   children,
 }: {
   captains: CaptainCard[];
+  /** null = the projects query hasn't answered yet. */
+  projects: Project[] | null;
   children: React.ReactNode;
 }): React.JSX.Element {
   const { queryClient } = useCore();
   queryClient.setQueryData(queryKeys.captains.all, captains);
-  queryClient.setQueryData(queryKeys.projects.all, []);
+  if (projects) queryClient.setQueryData(queryKeys.projects.all, projects);
   queryClient.setQueryData(queryKeys.targets.all, []);
   queryClient.setQueryData(queryKeys.machines.all, []);
   queryClient.setQueryData(queryKeys.models.all, []);
   return React.createElement(React.Fragment, null, children);
 }
 
-function renderForm(captainId: string | null, captains: CaptainCard[] = []): string {
+function renderForm(
+  captainId: string | null,
+  captains: CaptainCard[] = [],
+  projects: Project[] | null = [],
+): string {
   const formEl = React.createElement(CaptainForm, { captainId });
   const dialogEl = React.createElement(Dialog, { open: true, children: formEl });
-  const seedEl = React.createElement(SeedCache, { captains, children: dialogEl });
+  const seedEl = React.createElement(SeedCache, { captains, projects, children: dialogEl });
   const navEl = React.createElement(NavigationProvider, { adapter: testNav, children: seedEl });
   return renderToStaticMarkup(
     React.createElement(CoreProvider, {
@@ -188,5 +196,57 @@ describe("CaptainForm", () => {
     expect(html).not.toContain("SOUL.md");
     expect(html).not.toContain("CREW.md");
     expect(html).not.toContain("First message");
+  });
+});
+
+const sampleProject: Project = {
+  id: "proj_api",
+  name: "api",
+  cwd: "",
+  targetId: "tgt_box",
+  defaultHarness: "codex",
+  createdAt: "2026-12-15T00:00:00Z",
+  updatedAt: "2026-12-15T00:00:00Z",
+} as Project;
+
+describe("Project row guidance (TON-139)", () => {
+  test("an empty workspace shows the muted 'No projects yet · Add project' hint", () => {
+    const html = renderForm(null, [], []);
+    expect(html).toContain('data-slot="no-projects-hint"');
+    expect(html).toContain("No projects yet");
+    expect(html).toContain("Add project");
+    // "No project" stays the selected, valid choice.
+    expect(html).toContain("No project");
+  });
+
+  test("no hint once the workspace has a project, or while projects are still loading", () => {
+    expect(renderForm(null, [], [sampleProject])).not.toContain("no-projects-hint");
+    expect(renderForm(null, [], null)).not.toContain("no-projects-hint");
+  });
+
+  test("Edit Captain gets the same hint", () => {
+    expect(renderForm("cap_1", [sampleCaptain], [])).toContain('data-slot="no-projects-hint"');
+  });
+
+  test("a created project is selected with its harness and runtime, like picking it", () => {
+    expect(
+      projectPickPatch(sampleProject, sampleProject.id, { isEdit: false, runtimeTouched: false }),
+    ).toEqual({ projectId: "proj_api", harness: "codex", runtimeTargetId: "tgt_box" });
+    // A runtime the user picked by hand, or an edited captain's runtime, is kept.
+    expect(
+      projectPickPatch(sampleProject, sampleProject.id, { isEdit: false, runtimeTouched: true })
+        .runtimeTargetId,
+    ).toBeUndefined();
+    expect(
+      projectPickPatch(sampleProject, sampleProject.id, { isEdit: true, runtimeTouched: false })
+        .runtimeTargetId,
+    ).toBeUndefined();
+    // A cloud project (no device) leaves the runtime alone.
+    expect(
+      projectPickPatch({ ...sampleProject, targetId: "" }, sampleProject.id, {
+        isEdit: false,
+        runtimeTouched: false,
+      }),
+    ).toEqual({ projectId: "proj_api", harness: "codex", runtimeTargetId: undefined });
   });
 });
