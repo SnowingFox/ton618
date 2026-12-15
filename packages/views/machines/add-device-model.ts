@@ -50,3 +50,60 @@ export function deviceSetupState(
 ): { state: SetupStateKind; label: string } {
   return device.online ? { state: "connected", label: "Online" } : { state: "offline", label: "Offline" };
 }
+
+/** How a device stays online, in the row's words (TON-143 `runsAs`). */
+export const RUNS_AS_LABEL: Record<NonNullable<PairedDevice["runsAs"]>, string> = {
+  service: "Background service",
+  desktop: "Desktop app",
+  terminal: "Terminal only",
+};
+
+export interface DeviceRowView {
+  state: SetupStateKind;
+  label: string;
+  /** Muted text after the label: how it runs (online) or when it was last seen (offline). */
+  detail?: string;
+  /** The one way back, once it has been offline a while: an app to open or a command to run. */
+  fix?: { kind: "open_app"; label: string } | { kind: "command"; command: string };
+  /** A foreground run stops with its terminal, logout or reboot: say so while it is online. */
+  fragile: boolean;
+}
+
+/**
+ * One paired device's row (TON-146 R2 + TON-143). Online: "Online · Background service".
+ * Offline for a while: "Offline · last seen 2h ago" plus one fix (Open TON 618, or
+ * `ton618-daemon start`). Pool hosts keep "Hosts cloud machines".
+ */
+export function deviceRowView(
+  device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "kind" | "revokedAt">,
+  hint: { lastSeen: string; fix: "Open Ton618" | "ton618-daemon start" } | null,
+  seenAgo?: string,
+): DeviceRowView {
+  const runs = device.runsAs ? RUNS_AS_LABEL[device.runsAs] : undefined;
+  if (device.online) {
+    return {
+      state: "connected",
+      label: "Online",
+      detail: device.kind === "pool" ? "Hosts cloud machines" : runs,
+      fragile: device.runsAs === "terminal",
+    };
+  }
+  if (hint) {
+    return {
+      state: "offline",
+      label: "Offline",
+      detail: hint.lastSeen ? `last seen ${hint.lastSeen}` : undefined,
+      fix:
+        hint.fix === "Open Ton618"
+          ? { kind: "open_app", label: "Open TON 618 on it" }
+          : { kind: "command", command: "ton618-daemon start" },
+      fragile: false,
+    };
+  }
+  return {
+    state: "offline",
+    label: "Offline",
+    detail: seenAgo ? `seen ${seenAgo}` : undefined,
+    fragile: false,
+  };
+}
