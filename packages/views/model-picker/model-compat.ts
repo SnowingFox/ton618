@@ -31,15 +31,16 @@ export function isModelCompatible(
 const BLOCKING_CODES = new Set(["not_connected", "signed_out"]);
 
 /**
- * Why a compatible entry can't be picked here, as a short muted label ("Not connected",
- * "Signed out"), or undefined when it can. The fix lives in Settings > Models.
+ * Why a compatible entry can't be picked here, as a short muted label in the shared setup-state
+ * words (TON-146 R2): "Found" (a CLI login found on a device, one Connect away) or "Signed out";
+ * undefined when it can be picked. The fix lives in Settings > Models.
  */
 export function unpickableReason(
   entry: Pick<ModelCatalogEntry, "unavailable" | "unavailableCode" | "unavailableReason" | "signedOut">,
 ): string | undefined {
   if (entry.signedOut || entry.unavailableCode === "signed_out") return "Signed out";
   if (entry.unavailable && entry.unavailableCode && BLOCKING_CODES.has(entry.unavailableCode)) {
-    return "Not connected";
+    return "Found";
   }
   return undefined;
 }
