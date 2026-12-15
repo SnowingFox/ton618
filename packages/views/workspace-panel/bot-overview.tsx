@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
+import { ArrowUpDown, GitBranch, GitPullRequest, MessageSquare } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -130,7 +130,6 @@ function CrewThreadRow({
   onPrefetch?: PrefetchThreadOnHover;
 }) {
   const running = member.status === "running";
-  const EnvIcon = isCloud ? Cloud : Laptop;
   const lead = prs[0];
   const modelSlug = shortModelLabel(member.modelKey);
 
@@ -158,11 +157,16 @@ function CrewThreadRow({
           {member.title || "Untitled thread"}
         </span>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+          {/* One chat glyph for every thread, local or cloud: the model and code follow. */}
           <span
             className="inline-flex shrink-0 items-center"
             title={isCloud ? "Cloud machine" : "Local"}
           >
-            <EnvIcon aria-label={isCloud ? "Cloud machine" : "Local"} className="size-3 text-muted-foreground-2" />
+            <MessageSquare
+              aria-label={isCloud ? "Cloud machine" : "Local"}
+              strokeWidth={1.75}
+              className="size-3 text-muted-foreground-2"
+            />
           </span>
           <span className="text-muted-foreground-3">·</span>
           {modelSlug && (
