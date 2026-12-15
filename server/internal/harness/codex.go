@@ -176,6 +176,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 
 	// Start or resume thread.
 	sessionID := strings.TrimSpace(req.ProviderSessionID)
+	sessionFallback := false
 	threadCtx, cancelThread := context.WithTimeout(ctx, r.handshakeTimeout)
 	var threadRaw json.RawMessage
 	var threadErr error
@@ -189,8 +190,10 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		}
 		threadRaw, threadErr = conn.Call(threadCtx, "thread/resume", resumeParams)
 		if threadErr != nil {
-			// Fall back to starting a fresh thread if resume failed.
+			// Fall back to starting a fresh thread if resume failed; it gets the prior
+			// conversation ton618 rendered, so nothing is lost (TON-141).
 			sessionID = ""
+			sessionFallback = true
 		}
 	}
 	if sessionID == "" {
@@ -227,6 +230,10 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		cb.sessionID(sessionID)
 	}
 
+	if sessionFallback {
+		// The stored thread is gone: the fresh one starts with the prior conversation.
+		req.Prompt, sessionFallback = resumeFallbackPrompt(req)
+	}
 	turnInput, cleanupImgs, err := buildCodexUserInput(req.Prompt, req.Attachments)
 	if err != nil {
 		conn.SetHandlers(nil, nil)
@@ -236,20 +243,21 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	active := &codexAppServerTurn{
-		runner:         r,
-		req:            req,
-		cb:             cb,
-		conn:           conn,
-		sessionID:      sessionID,
-		turnCtx:        turnCtx,
-		cancelTurn:     cancelTurn,
-		doneCh:         make(chan struct{}),
-		turnCompleteCh: make(chan struct{}),
-		streamedAgents: make(map[string]bool),
-		toolNames:      make(map[string]string),
-		toolInputs:     make(map[string]map[string]any),
-		activeTasks:    make(map[string]*protocol.BackgroundTask),
-		tempCleanups:   []func(){cleanupImgs},
+		runner:          r,
+		req:             req,
+		cb:              cb,
+		conn:            conn,
+		sessionID:       sessionID,
+		sessionFallback: sessionFallback,
+		turnCtx:         turnCtx,
+		cancelTurn:      cancelTurn,
+		doneCh:          make(chan struct{}),
+		turnCompleteCh:  make(chan struct{}),
+		streamedAgents:  make(map[string]bool),
+		toolNames:       make(map[string]string),
+		toolInputs:      make(map[string]map[string]any),
+		activeTasks:     make(map[string]*protocol.BackgroundTask),
+		tempCleanups:    []func(){cleanupImgs},
 	}
 
 	conn.SetHandlers(active.handleNotification, active.handleServerRequest)
@@ -423,14 +431,16 @@ func extractCodexTurnID(raw json.RawMessage) string {
 }
 
 type codexAppServerTurn struct {
-	runner      *CodexRunner
-	req         TurnRequest
-	cb          Callbacks
-	conn        *jsonRPCConn
-	sessionID   string
-	codexTurnID string
-	turnCtx     context.Context
-	cancelTurn  context.CancelFunc
+	runner    *CodexRunner
+	req       TurnRequest
+	cb        Callbacks
+	conn      *jsonRPCConn
+	sessionID string
+	// sessionFallback: req.ProviderSessionID could not be resumed (TON-141).
+	sessionFallback bool
+	codexTurnID     string
+	turnCtx         context.Context
+	cancelTurn      context.CancelFunc
 
 	mu                 sync.Mutex
 	finalText          strings.Builder
@@ -597,6 +607,7 @@ func (t *codexAppServerTurn) waitLoop() {
 		ErrorCode:          t.errCode,
 		ErrorMessage:       t.errMessage,
 		Cancelled:          cancelled,
+		SessionFallback:    t.sessionFallback,
 		UserMessageID:      t.codexTurnID,
 		AssistantMessageID: t.codexTurnID,
 	}
@@ -1527,7 +1538,14 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		prompt = "<system_instructions>\n" + instr + "\n</system_instructions>\n\n" + prompt
 	}
-	args = append(args, prompt)
+	// Long prompts (a carried-over conversation, TON-141) go on stdin: one argument is capped
+	// at 128 KiB on Linux.
+	viaStdin := len(prompt) > maxPromptArgBytes
+	if viaStdin {
+		args = append(args, "-")
+	} else {
+		args = append(args, prompt)
+	}
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
 	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
@@ -1542,6 +1560,9 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 		return nil, fmt.Errorf("start codex exec fallback: %w", err)
 	}
 	if proc.Stdin != nil {
+		if viaStdin {
+			_, _ = io.WriteString(proc.Stdin, prompt)
+		}
 		_ = proc.Stdin.Close()
 	}
 

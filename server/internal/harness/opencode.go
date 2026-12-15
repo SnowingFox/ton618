@@ -104,6 +104,7 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 	}
 
 	sessionID := strings.TrimSpace(req.ProviderSessionID)
+	sessionFallback := false
 	sessCtx, cancelSess := context.WithTimeout(ctx, r.handshakeTimeout)
 	var sessRaw json.RawMessage
 	var sessErr error
@@ -115,6 +116,7 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 		})
 		if sessErr != nil {
 			sessionID = ""
+			sessionFallback = true
 		}
 	}
 	if sessionID == "" {
@@ -164,6 +166,10 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 	cancelCfg()
 
 	turnCtx, cancelTurn := context.WithCancel(ctx)
+	if sessionFallback {
+		// The stored session is gone: the fresh one starts with the prior conversation (TON-141).
+		req.Prompt, sessionFallback = resumeFallbackPrompt(req)
+	}
 	active := &openCodeACPTurn{
 		runner:      r,
 		req:         req,
@@ -178,6 +184,7 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 		toolInputs:  make(map[string]map[string]any),
 		activeTasks: make(map[string]*protocol.BackgroundTask),
 	}
+	active.sessionFallback = sessionFallback
 
 	conn.SetHandlers(active.handleNotification, active.handleServerRequest)
 
@@ -248,6 +255,8 @@ type openCodeACPTurn struct {
 	steers           []string
 	queuedSteers     []*queuedOpenCodeSteer
 	cancelled        atomic.Bool
+	// sessionFallback: req.ProviderSessionID could not be loaded (TON-141).
+	sessionFallback bool
 
 	doneCh  chan struct{}
 	outcome *TurnOutcome
@@ -422,9 +431,10 @@ func (t *openCodeACPTurn) runPrompt() {
 
 	cancelled := t.cancelled.Load() || errors.Is(t.turnCtx.Err(), context.Canceled)
 	out := &TurnOutcome{
-		SessionID: t.sessionID,
-		FinalText: t.finalText.String(),
-		Cancelled: cancelled,
+		SessionID:       t.sessionID,
+		FinalText:       t.finalText.String(),
+		Cancelled:       cancelled,
+		SessionFallback: t.sessionFallback,
 	}
 
 	if err == nil && len(promptRes) > 0 {
@@ -1138,21 +1148,25 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		prompt = "<system_instructions>\n" + instr + "\n</system_instructions>\n\n" + prompt
 	}
-	args = append(args, "--agent", agent, prompt)
+	args = append(args, "--agent", agent)
+	er := openCodeRunRequest(args, prompt)
+	er.Cwd = req.Cwd
+	er.Env = BuildRouteEnv(protocol.HarnessOpenCode, req)
+	// Streams take stdin through proc.Stdin, written below.
+	stdinData := er.Stdin
+	er.Stdin = nil
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
-		Command: "opencode",
-		Args:    args,
-		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessOpenCode, req),
-	})
+	proc, err := execTarget.ExecStream(turnCtx, er)
 	if err != nil {
 		cancelCtx()
 		cleanupImgs()
 		return nil, fmt.Errorf("start opencode run fallback: %w", err)
 	}
 	if proc.Stdin != nil {
+		if len(stdinData) > 0 {
+			_, _ = proc.Stdin.Write(stdinData)
+		}
 		_ = proc.Stdin.Close()
 	}
 

@@ -40,6 +40,29 @@ describe("presentToolCall", () => {
     expect(presentToolCall(tool("imageView", { path: "/tmp/a.png" }))).toEqual({ kind: "quiet", action: "Viewed image", detail: "/tmp/a.png" });
   });
 
+  test("a carried-over conversation is one quiet status line (TON-141)", () => {
+    const carry = (input: Record<string, unknown>) =>
+      presentToolCall({ ...tool("ton618_carryover", input), toolKind: "carryover", display: "quiet" } as ToolCallBlock);
+    expect(carry({ mode: "transcript", turns: 42 })).toEqual({ kind: "quiet", action: "Carried over 42 earlier turns" });
+    expect(carry({ mode: "transcript", turns: 1 })).toEqual({ kind: "quiet", action: "Carried over 1 earlier turn" });
+    expect(carry({ mode: "compacted", turns: 120, summarized: 90 })).toEqual({
+      kind: "quiet",
+      action: "Carried over 120 earlier turns",
+      detail: "90 summarized",
+    });
+    expect(carry({ mode: "trimmed", turns: 120, omitted: 70 })).toEqual({
+      kind: "quiet",
+      action: "Carried over 120 earlier turns",
+      detail: "70 oldest left out",
+    });
+    expect(carry({ mode: "session_moved", from: "MacBook" })).toEqual({ kind: "quiet", action: "Moved session", detail: "from MacBook" });
+    // Blocks from a server without the stamp still read as the quiet line (name fallback).
+    expect(presentToolCall(tool("ton618_carryover", { mode: "transcript", turns: 3 }))).toEqual({
+      kind: "quiet",
+      action: "Carried over 3 earlier turns",
+    });
+  });
+
   test("ordinary tools keep their regular views", () => {
     expect(presentToolCall({ ...tool("Bash", { command: "ls" }), category: "shell" })).toBeUndefined();
     expect(presentToolCall({ ...tool("Read", { file_path: "a.ts" }), category: "read" })).toBeUndefined();

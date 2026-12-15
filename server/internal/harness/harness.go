@@ -79,6 +79,11 @@ type TurnRequest struct {
 	// turn (nil when unknown). Harnesses whose usage counters are running session totals
 	// subtract it to report this turn's own usage.
 	UsageBaseline *protocol.UsageSnapshot
+	// ResumeFallback renders the thread's prior conversation (TON-141). A harness that cannot
+	// load ProviderSessionID and silently starts a fresh session instead (Codex thread/resume,
+	// OpenCode session/load) calls it once and puts the result before the prompt of that fresh
+	// session, so the conversation is never lost unnoticed. It may record a status line.
+	ResumeFallback func() string
 }
 
 // SteerInput carries a mid-turn steering message with optional attachments and a client-visible steer ID.
@@ -172,6 +177,9 @@ type TurnOutcome struct {
 	Cancelled          bool
 	UserMessageID      string
 	AssistantMessageID string
+	// SessionFallback: ProviderSessionID could not be resumed and the turn ran in a fresh
+	// session that got the ResumeFallback conversation instead.
+	SessionFallback bool
 }
 
 // ActiveTurn controls an in-flight harness turn.
@@ -300,6 +308,19 @@ func (r *Registry) GetOrDefault(id protocol.HarnessID) Runner {
 // Pool exposes the shared WarmSessionPool used by runners.
 func (r *Registry) Pool() *WarmSessionPool {
 	return r.pool
+}
+
+// resumeFallbackPrompt returns req.Prompt prefixed with the prior conversation, for a fresh
+// session that replaces one the harness could not resume. ok is false when there is none.
+func resumeFallbackPrompt(req TurnRequest) (string, bool) {
+	if req.ResumeFallback == nil {
+		return req.Prompt, false
+	}
+	fb := strings.TrimSpace(req.ResumeFallback())
+	if fb == "" {
+		return req.Prompt, false
+	}
+	return fb + "\n\n" + req.Prompt, true
 }
 
 // EffectiveModelID returns the provider-specific model ID when present, falling back to req.Model.

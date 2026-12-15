@@ -69,9 +69,12 @@ const (
 	ToolKindTodo        ToolKind = "todo"
 	ToolKindSkill       ToolKind = "skill"
 	ToolKindCompaction  ToolKind = "compaction"
-	ToolKindImageView   ToolKind = "image_view"
-	ToolKindSchedule    ToolKind = "schedule"
-	ToolKindOther       ToolKind = "other"
+	// ToolKindCarryover: ton618 carried the conversation into a new native session (another
+	// machine, model or agent), or moved the native session file; one quiet status line.
+	ToolKindCarryover ToolKind = "carryover"
+	ToolKindImageView ToolKind = "image_view"
+	ToolKindSchedule  ToolKind = "schedule"
+	ToolKindOther     ToolKind = "other"
 )
 
 // ToolDisplay says how the transcript shows a tool call.
