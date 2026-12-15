@@ -18,6 +18,8 @@ export interface ThreadGlyphProps {
   line?: number;
   /** Hover title, e.g. "TH-12 Fix the checkout flow". */
   title?: string;
+  /** Icon shown at rest instead of the chat square (e.g. the local/cloud device glyph). */
+  restIcon?: React.ReactNode;
   className?: string;
 }
 
@@ -25,10 +27,10 @@ export interface ThreadGlyphProps {
 export const THREAD_ROW_TITLE_LINE = 18;
 
 /**
- * A thread's one glyph (TON-138): the square chat icon at rest, the pixel dot loader while the
- * thread works. Both sit in the same fixed box in the same muted color, so a row or chip never
- * shifts when its thread starts or stops. The status is live: a chip in an old message shows
- * what the thread is doing now.
+ * A thread's one glyph (TON-138): an icon at rest (the square chat icon by default, or
+ * `restIcon`), the pixel dot loader while the thread works. Both sit in the same fixed box in
+ * the same muted color, so a row or chip never shifts when its thread starts or stops. The
+ * status is live: a chip in an old message shows what the thread is doing now.
  */
 export function ThreadGlyph({
   threadId,
@@ -36,6 +38,7 @@ export function ThreadGlyph({
   size = 14,
   line,
   title,
+  restIcon,
   className,
 }: ThreadGlyphProps): React.JSX.Element {
   const live = useThreadLiveStatus(threadId, status as ThreadStatus | undefined);
@@ -55,7 +58,7 @@ export function ThreadGlyph({
       {working ? (
         <DotGridLoader size={loaderSize} label="Working" />
       ) : (
-        <MessageSquare strokeWidth={1.75} style={{ width: size, height: size }} />
+        (restIcon ?? <MessageSquare strokeWidth={1.75} style={{ width: size, height: size }} />)
       )}
     </span>
   );
