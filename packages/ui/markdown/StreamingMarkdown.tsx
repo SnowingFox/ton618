@@ -18,14 +18,6 @@ interface MarkdownBlock {
   isCodeBlock: boolean
 }
 
-function simpleHash(str: string): string {
-  let hash = 5381
-  for (let i = 0; i < str.length; i++) {
-    hash = ((hash << 5) + hash) ^ str.charCodeAt(i)
-  }
-  return (hash >>> 0).toString(36)
-}
-
 function splitIntoBlocks(content: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = []
   const lines = content.split("\n")
@@ -104,11 +96,14 @@ export function useSmoothedStreamingText(content: string, isStreaming: boolean):
   const shownRef = React.useRef(shownLen)
   shownRef.current = shownLen
 
+  // One pacing loop at a time, kept running across deltas (TON-43): cancelling and
+  // re-scheduling it on every delta starved it whenever deltas came faster than frames.
+  const rafRef = React.useRef(0)
   React.useEffect(() => {
-    if (!paced || content.length === shownRef.current) return
+    if (!paced || content.length === shownRef.current || rafRef.current) return
 
-    let rafId = 0
     const step = () => {
+      rafRef.current = 0
       const target = targetRef.current
       const cur = shownRef.current
       const remaining = target - cur
@@ -129,18 +124,32 @@ export function useSmoothedStreamingText(content: string, isStreaming: boolean):
       setDisplayedLen(next)
 
       if (next < target) {
-        rafId = window.requestAnimationFrame(step)
+        rafRef.current = window.requestAnimationFrame(step)
       }
     }
 
-    rafId = window.requestAnimationFrame(step)
-    return () => window.cancelAnimationFrame(rafId)
+    rafRef.current = window.requestAnimationFrame(step)
   }, [content.length, paced])
+  // Pacing off (stream ended, reduced motion) or unmounted: stop the loop.
+  React.useEffect(() => {
+    if (paced) return
+    window.cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
+  }, [paced])
+  React.useEffect(
+    () => () => {
+      window.cancelAnimationFrame(rafRef.current)
+      rafRef.current = 0
+    },
+    []
+  )
 
   if (!paced || shownLen >= content.length) return content
   return content.slice(0, shownLen)
 }
 
+// Default prop comparison, callbacks included (TON-45): Markdown only re-parses when its text
+// changes, so a new onUrlClick / onFileClick is cheap and never left stale.
 const MemoizedBlock = React.memo(
   function Block({
     content,
@@ -165,11 +174,7 @@ const MemoizedBlock = React.memo(
         {content}
       </Markdown>
     )
-  },
-  (prev, next) =>
-    prev.content === next.content &&
-    prev.mode === next.mode &&
-    prev.className === next.className
+  }
 )
 MemoizedBlock.displayName = "MemoizedBlock"
 
@@ -213,12 +218,11 @@ export function StreamingMarkdown({
     <div className="space-y-2">
       {blocks.map((block, index) => {
         const isLast = index === blocks.length - 1
-        const key = isLast
-          ? `active-${index}`
-          : `block-${index}-${simpleHash(block.content)}`
-
+        // Keyed by position (TON-43): the growing block keeps its element when the next one
+        // starts, instead of remounting and re-parsing under a content-hash key. Blocks never
+        // reorder while a stream appends, and a block's text only changes while it is last.
         return (
-          <div key={key} className={cn(isLast && "sd-block-in")}>
+          <div key={`block-${index}`} className={cn(isLast && "sd-block-in")}>
             <MemoizedBlock
               content={block.content}
               mode={mode}

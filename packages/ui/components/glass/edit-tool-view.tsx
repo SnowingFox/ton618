@@ -165,11 +165,6 @@ export function EditToolView({
     counts.del === 0 &&
     parsedLines.every((l) => l.type !== "context")
   const actionLabel = isStreaming ? "Editing" : isCreated ? "Created" : "Edited"
-  const tokenLines = useHighlightedDiffLines(parsedLines, filePath, open && hasDiff)
-  const inlineHighlights = React.useMemo(
-    () => (open && hasDiff ? computeInlineHighlights(parsedLines) : new Map<number, [number, number]>()),
-    [open, hasDiff, parsedLines]
-  )
 
   const headerRow = (
     <span className="flex min-w-0 items-baseline gap-1.5">
@@ -265,128 +260,213 @@ export function EditToolView({
         className="glass-collapsible-panel"
       >
         <div className="pt-1 pb-1.5">
-          <div className="overflow-hidden rounded-[10px] border-[0.5px] border-border-2/80 bg-card shadow-[var(--sh-plate)]">
-            <div
-              data-slot="edit-card-header"
-              className="flex h-8 items-center justify-between gap-3 border-b-[0.5px] border-border-1 px-2.5 text-[11.5px]"
-            >
-              <span title={relPath} className="flex min-w-0 items-center gap-1.5 font-mono">
-                <FileTypeIcon name={fileName} className="size-3.5" />
-                <span className="min-w-0 truncate font-medium text-foreground">{fileName}</span>
-                {dirHint && (
-                  // The directory gives way first; the file name only truncates once it is gone
-                  <span
-                    data-slot="edit-card-dir"
-                    className="min-w-0 shrink-[100] truncate text-muted-foreground-3"
-                  >
-                    {dirHint}
-                  </span>
-                )}
-              </span>
-              <span className="flex shrink-0 items-center gap-2">
-                {(counts.add > 0 || counts.del > 0) && (
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums">
-                    {counts.add > 0 && <span className="text-diff-add">+{counts.add}</span>}
-                    {counts.del > 0 && <span className="text-diff-del">−{counts.del}</span>}
-                  </span>
-                )}
-                {onFileClick && (
-                  <button
-                    type="button"
-                    onClick={() => onFileClick(filePath)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-                  >
-                    <span>Diff</span>
-                    <ArrowUpRight className="size-3" />
-                  </button>
-                )}
-              </span>
-            </div>
-            <div
-              data-slot="edit-diff-body"
-              className="max-h-[280px] overflow-auto py-0.5 font-mono text-[11.5px] leading-[18px]"
-            >
-              {parsedLines.map((line, index) => {
-                if (line.type === "hunk") {
-                  return (
-                    <div
-                      key={index}
-                      className="border-y border-sky-500/12 bg-sky-500/[0.06] px-2.5 py-0.5 text-[10.5px] text-sky-700/85 select-none first:border-t-0 dark:bg-sky-400/[0.08] dark:text-sky-300/85"
-                    >
-                      {line.content}
-                    </div>
-                  )
-                }
-
-                const marker =
-                  line.type === "add" ? "+" : line.type === "del" ? "−" : " "
-                const lineTokens = tokenLines?.[index]
-                const emphasisRange = inlineHighlights.get(index)
-
-                return (
-                  <div
-                    key={index}
-                    className={cn(
-                      "grid grid-cols-[2rem_2rem_1rem_minmax(0,1fr)] border-l-2 pr-2.5",
-                      line.type === "add" && "border-l-diff-add/70 bg-diff-add-wash text-foreground",
-                      line.type === "del" && "border-l-diff-del/70 bg-diff-del-wash text-foreground",
-                      line.type === "context" && "border-l-transparent text-foreground/75"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "pr-1.5 text-right text-[10.5px] tabular-nums select-none",
-                        line.type === "del"
-                          ? "bg-diff-del/[0.08] text-diff-del/75"
-                          : line.type === "add"
-                            ? "bg-diff-add/[0.08] text-muted-foreground-3/60"
-                            : "text-muted-foreground-3/80"
-                      )}
-                    >
-                      {line.oldLine ?? ""}
-                    </span>
-                    <span
-                      className={cn(
-                        "pr-1.5 text-right text-[10.5px] tabular-nums select-none",
-                        line.type === "add"
-                          ? "bg-diff-add/[0.08] text-diff-add/75"
-                          : line.type === "del"
-                            ? "bg-diff-del/[0.08] text-muted-foreground-3/60"
-                            : "text-muted-foreground-3/80"
-                      )}
-                    >
-                      {line.newLine ?? ""}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-center font-medium select-none",
-                        line.type === "add" && "text-diff-add",
-                        line.type === "del" && "text-diff-del",
-                        line.type === "context" && "text-muted-foreground-3/50"
-                      )}
-                    >
-                      {marker}
-                    </span>
-                    <DiffCodeLine
-                      content={line.content}
-                      tokens={lineTokens}
-                      emphasisRange={emphasisRange}
-                      emphasisClassName={
-                        line.type === "add"
-                          ? "bg-diff-add-emphasis"
-                          : line.type === "del"
-                            ? "bg-diff-del-emphasis"
-                            : undefined
-                      }
-                      className="whitespace-pre-wrap break-all"
-                    />
-                  </div>
-                )
-              })}
-            </div>
-          </div>
+          {/* Built only while the panel is shown: a closed panel renders nothing, but its rows
+              used to be created on every render of the transcript (TON-147) */}
+          <EditDiffCard
+            filePath={filePath}
+            fileName={fileName}
+            dirHint={dirHint}
+            relPath={relPath}
+            counts={counts}
+            parsedLines={parsedLines}
+            onFileClick={onFileClick}
+          />
         </div>
       </CollapsiblePrimitive.Panel>
     </CollapsiblePrimitive.Root>
   )
 }
+
+/** Diffs with at least this many rows render their rows in skippable blocks. */
+const DIFF_CHUNK_MIN_ROWS = 300
+const DIFF_CHUNK_ROWS = 100
+
+interface EditDiffCardProps {
+  filePath: string
+  fileName: string
+  dirHint?: string
+  relPath: string
+  counts: { add: number; del: number }
+  parsedLines: readonly DiffLine[]
+  onFileClick?: (filePath: string) => void
+}
+
+/** The expanded card: header and the diff with line numbers, syntax colours and word emphasis. */
+const EditDiffCard = React.memo(function EditDiffCard({
+  filePath,
+  fileName,
+  dirHint,
+  relPath,
+  counts,
+  parsedLines,
+  onFileClick,
+}: EditDiffCardProps): React.JSX.Element {
+  const tokenLines = useHighlightedDiffLines(parsedLines, filePath, true)
+  const inlineHighlights = React.useMemo(
+    () => computeInlineHighlights(parsedLines),
+    [parsedLines]
+  )
+
+  // Row blocks for long diffs; short ones render as before.
+  const chunks = React.useMemo(() => {
+    if (parsedLines.length < DIFF_CHUNK_MIN_ROWS) return null
+    const out: { start: number; end: number }[] = []
+    for (let start = 0; start < parsedLines.length; start += DIFF_CHUNK_ROWS) {
+      out.push({ start, end: Math.min(parsedLines.length, start + DIFF_CHUNK_ROWS) })
+    }
+    return out
+  }, [parsedLines])
+
+  const renderRow = (line: DiffLine, index: number): React.ReactNode => {
+    if (line.type === "hunk") {
+      return (
+        <div
+          key={index}
+          className={cn(
+            "border-y border-sky-500/12 bg-sky-500/[0.06] px-2.5 py-0.5 text-[10.5px] text-sky-700/85 select-none dark:bg-sky-400/[0.08] dark:text-sky-300/85",
+            // The diff's first row, also when long diffs render in blocks
+            index === 0 && "first:border-t-0"
+          )}
+        >
+          {line.content}
+        </div>
+      )
+    }
+
+    const marker =
+      line.type === "add" ? "+" : line.type === "del" ? "−" : " "
+    const lineTokens = tokenLines?.[index]
+    const emphasisRange = inlineHighlights.get(index)
+
+    return (
+      <div
+        key={index}
+        className={cn(
+          "grid grid-cols-[2rem_2rem_1rem_minmax(0,1fr)] border-l-2 pr-2.5",
+          line.type === "add" && "border-l-diff-add/70 bg-diff-add-wash text-foreground",
+          line.type === "del" && "border-l-diff-del/70 bg-diff-del-wash text-foreground",
+          line.type === "context" && "border-l-transparent text-foreground/75"
+        )}
+      >
+        <span
+          className={cn(
+            "pr-1.5 text-right text-[10.5px] tabular-nums select-none",
+            line.type === "del"
+              ? "bg-diff-del/[0.08] text-diff-del/75"
+              : line.type === "add"
+                ? "bg-diff-add/[0.08] text-muted-foreground-3/60"
+                : "text-muted-foreground-3/80"
+          )}
+        >
+          {line.oldLine ?? ""}
+        </span>
+        <span
+          className={cn(
+            "pr-1.5 text-right text-[10.5px] tabular-nums select-none",
+            line.type === "add"
+              ? "bg-diff-add/[0.08] text-diff-add/75"
+              : line.type === "del"
+                ? "bg-diff-del/[0.08] text-muted-foreground-3/60"
+                : "text-muted-foreground-3/80"
+          )}
+        >
+          {line.newLine ?? ""}
+        </span>
+        <span
+          className={cn(
+            "text-center font-medium select-none",
+            line.type === "add" && "text-diff-add",
+            line.type === "del" && "text-diff-del",
+            line.type === "context" && "text-muted-foreground-3/50"
+          )}
+        >
+          {marker}
+        </span>
+        <DiffCodeLine
+          content={line.content}
+          tokens={lineTokens}
+          emphasisRange={emphasisRange}
+          emphasisClassName={
+            line.type === "add"
+              ? "bg-diff-add-emphasis"
+              : line.type === "del"
+                ? "bg-diff-del-emphasis"
+                : undefined
+          }
+          className="whitespace-pre-wrap break-all"
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="overflow-hidden rounded-[10px] border-[0.5px] border-border-2/80 bg-card shadow-[var(--sh-plate)]">
+      <div
+        data-slot="edit-card-header"
+        className="flex h-8 items-center justify-between gap-3 border-b-[0.5px] border-border-1 px-2.5 text-[11.5px]"
+      >
+        <span title={relPath} className="flex min-w-0 items-center gap-1.5 font-mono">
+          <FileTypeIcon name={fileName} className="size-3.5" />
+          <span className="min-w-0 truncate font-medium text-foreground">{fileName}</span>
+          {dirHint && (
+            // The directory gives way first; the file name only truncates once it is gone
+            <span
+              data-slot="edit-card-dir"
+              className="min-w-0 shrink-[100] truncate text-muted-foreground-3"
+            >
+              {dirHint}
+            </span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {(counts.add > 0 || counts.del > 0) && (
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums">
+              {counts.add > 0 && <span className="text-diff-add">+{counts.add}</span>}
+              {counts.del > 0 && <span className="text-diff-del">−{counts.del}</span>}
+            </span>
+          )}
+          {onFileClick && (
+            <button
+              type="button"
+              onClick={() => onFileClick(filePath)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <span>Diff</span>
+              <ArrowUpRight className="size-3" />
+            </button>
+          )}
+        </span>
+      </div>
+      <div
+        data-slot="edit-diff-body"
+        className="max-h-[280px] overflow-auto py-0.5 font-mono text-[11.5px] leading-[18px]"
+      >
+        {chunks
+          ? chunks.map((chunk) => (
+              // Long diffs (TON-147): rows in blocks with `content-visibility: auto`, so only
+              // the rows in the 280px window get styled, laid out and painted.
+              <div
+                key={chunk.start}
+                data-slot="edit-diff-chunk"
+                style={
+                  chunk.start === 0
+                    ? // What opens on screen paints exactly as before (no containment)
+                      undefined
+                    : {
+                        contentVisibility: "auto",
+                        // Rows are 18px (`leading-[18px]`); hunk rows are a little taller,
+                        // and the block's real size replaces this once it has been shown.
+                        containIntrinsicSize: `auto ${(chunk.end - chunk.start) * 18}px`,
+                      }
+                }
+              >
+                {parsedLines
+                  .slice(chunk.start, chunk.end)
+                  .map((line, k) => renderRow(line, chunk.start + k))}
+              </div>
+            ))
+          : parsedLines.map(renderRow)}
+      </div>
+    </div>
+  )
+})
