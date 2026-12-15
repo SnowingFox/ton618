@@ -8,18 +8,24 @@ A **device** is your own computer connected to ton618. Threads on it use its fol
 
 ## Add a device
 
-Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker). It's one flow for every computer:
+Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker).
 
 1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
-2. **This Mac.** In the desktop app, **Add this Mac** adds the computer you're on in one click. In Local mode it already is the server's own **Local Machine**.
-3. **Another computer.** Install the daemon, then run the connect command the dialog shows:
+2. **Download TON 618 Desktop.** The dialog offers the build for your computer: macOS (Apple silicon or Intel) or Linux (AppImage or .deb). Open it and sign in; signing in adds that computer, and the app keeps it connected.
+3. **Inside the desktop app**, the dialog shows **This Mac** with **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
+
+The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on <device>**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
+
+### From a terminal (headless servers)
+
+For a computer without a desktop session, such as a server, install the daemon and pair it. The Add a device dialog doesn't show these commands. On a computer where `ton` is signed in, `ton devices setup-key` (add `--shared` to share it) prints both lines with a fresh setup key:
 
 ```bash
 curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
 ```
 
-The `--key` is a single-use setup key from the dialog (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code. Keep the command running; later, `ton618-daemon run` reconnects with the saved pairing.
+The `--key` is a single-use setup key (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code. Later, `ton618-daemon run` reconnects with the saved pairing.
 
 The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64) from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), checks its sha256 and puts it on your `PATH` (no sudo). The same script is on the release itself:
 
@@ -31,7 +37,7 @@ Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose t
 
 ### Without a setup key: type the code
 
-`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open **Devices** > **Add a device** > **Approve its code** (or the link the daemon prints), type the code, then choose a name and the scope. From a terminal:
+`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open the link the daemon prints (**Devices**, with the code dialog open), type the code, then choose a name and the scope. From a terminal:
 
 ```bash
 ton devices approve K7QX-2M9P --name gpu-box
@@ -43,7 +49,7 @@ The code is the proof that you're at that computer: whoever types it adds the co
 
 ## Host cloud machines
 
-A **pool node** is a Docker server that runs the workspace's [cloud machines](/docs/workspace/machines#providers). It's always shared and doesn't run threads itself. Admins find its command under **Host cloud machines** in Add a device (shown when cloud machines are on); it's the same command with `--pool`:
+A **pool node** is a Docker server that runs the workspace's [cloud machines](/docs/workspace/machines#providers). It's always shared and doesn't run threads itself. Admins pair it from a terminal: `ton devices setup-key --pool` prints the same command with `--pool`:
 
 ```bash
 ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_… --pool
@@ -71,7 +77,7 @@ Folders you chose for a project stay where they are, and a project already check
 
 Paired devices don't receive GitHub tokens from ton618: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
 
-The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it.
+The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it. Its Claude Code and Codex logins are found, not used, until you connect them.
 
 ## Device isolation model
 

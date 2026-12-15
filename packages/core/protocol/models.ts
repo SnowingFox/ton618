@@ -127,6 +127,12 @@ export interface QuotaStatus {
   windows: QuotaWindow[];
   probedAt?: string;
   updatedAt: string;
+  /**
+   * TON-144/146: whether the caller connected this subscription (clicked Connect, or has a web
+   * sign-in). A CLI login found on a device is `false` until then: shown as "Found on <device>",
+   * never used. Absent on older servers (treated as connected when signed in).
+   */
+  connected?: boolean;
 }
 
 export interface FavoriteModelSlot {

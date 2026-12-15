@@ -5,7 +5,7 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
   description:
     'Devices (the web app\'s Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints) and paired always-on devices (pairing, revoke)',
   usageText:
-    'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|pairings|approve|reject|revoke|rm> [...args] [options]',
+    'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args] [options]',
   subcommands: [
     ['devices list [--machines|--paired] [--project <id>]', 'Cloud machines (status, sleep countdown, threads) and paired devices (online, access, platform)'],
     ['devices show <id|name>', 'A cloud machine (leases, instance, checkpoints, metrics) or a paired device (node, platform, last seen)'],
@@ -20,6 +20,7 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
     ['devices events <id> [--limit <n>]', 'Lifecycle and telemetry events for one cloud machine'],
     ['devices sizes', 'Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
     ['devices config', 'Machine providers, lifecycle policy, and the default provider'],
+    ['devices setup-key [--shared] [--pool]', 'Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min)'],
     ['devices pairings', 'Pending pairing requests with their codes'],
     ['devices approve <code|pairingId> [--name] [--shared]', 'Approve the device showing <code>'],
     ['devices reject <code|pairingId>', 'Reject a pairing request'],

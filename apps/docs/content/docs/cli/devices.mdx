@@ -12,7 +12,7 @@ For concepts and workflows, see [Devices & pairing](/docs/workspace/devices).
 Devices (the web app's Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints) and paired always-on devices (pairing, revoke)
 
 ```bash
-ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|pairings|approve|reject|revoke|rm> [...args] [options]
+ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args] [options]
 ```
 
 Aliases: `device`.
@@ -34,7 +34,8 @@ Aliases: `device`.
 | `ton devices events <id> [--limit <n>]` | Lifecycle and telemetry events for one cloud machine |
 | `ton devices sizes` | Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks |
 | `ton devices config` | Machine providers, lifecycle policy, and the default provider |
-| `ton devices pairings` | Pending pairing requests in your workspace (requests started without a setup key aren't listed on a multi-user server: type their code) |
+| `ton devices setup-key [--shared] [--pool]` | Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min) |
+| `ton devices pairings` | Pending pairing requests with their codes |
 | `ton devices approve <code\|pairingId> [--name] [--shared]` | Approve the device showing \<code\> |
 | `ton devices reject <code\|pairingId>` | Reject a pairing request |
 | `ton devices revoke <nodeId> [--yes]` | Revoke a paired device and disconnect it |
@@ -55,7 +56,8 @@ Aliases: `device`.
 | `--wait-timeout <sec>` | Max seconds to wait (wake --wait, default 600) |
 | `--hours <n>` | Keep-awake hours 1-4 (keep-awake, default 4) |
 | `--limit <n>` | Max events (events, default 50) |
-| `--shared` | Share the device with the workspace (approve; default personal) |
+| `--shared` | Share the device with the workspace (approve, setup-key; default personal) |
+| `--pool` | Command for a host of cloud machines (setup-key; admins, always shared) |
 | `-y, --yes` | Skip delete/revoke confirmation (required with --ai) |
 
 **Examples**

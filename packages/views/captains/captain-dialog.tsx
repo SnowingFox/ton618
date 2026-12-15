@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  AlertTriangle,
   Check,
   ChevronRight,
   Cloud,
@@ -1020,16 +1019,12 @@ export function CaptainForm({
               {machineProjectMismatch && (
                 <p
                   data-slot="captain-runtime-project-warning"
-                  className="mb-2.5 flex items-start gap-2 rounded-md bg-warning-subtle px-2.5 py-2 text-caption text-warning-fg"
+                  title={`This machine was created for ${machineProjectMismatch.machineProject}.`}
+                  className="mb-2.5 truncate text-micro text-muted-foreground-2"
                 >
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 leading-[17px]">
-                    This machine was created for {machineProjectMismatch.machineProject};{" "}
-                    {machineProjectMismatch.project} will be checked out at{" "}
-                    <span className="font-mono text-[11px] break-all">
-                      {machineProjectMismatch.checkoutPath}
-                    </span>
-                  </span>
+                  {machineProjectMismatch.project} is checked out at{" "}
+                  <span className="font-mono">{machineProjectMismatch.checkoutPath}</span> on
+                  first run.
                 </p>
               )}
             </div>
