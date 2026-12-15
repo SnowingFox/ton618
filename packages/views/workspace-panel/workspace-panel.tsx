@@ -17,12 +17,14 @@ import {
   Plus,
   Search,
   Settings2,
+  Workflow,
   X,
 } from "lucide-react";
 import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
+  useFlow,
   useIssue,
   useIssues,
   useMachines,
@@ -32,6 +34,7 @@ import {
   useTargets,
   useThreadPRs,
   useWakeMachine,
+  type Flow,
   type PullRequestInfo,
   type QuestionBlock,
   type Thread,
@@ -61,8 +64,10 @@ import {
 } from "../machines/machine-model";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
+import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
+import { FlowsTab } from "./flows-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { integrationAttentionCount } from "./integrations-model";
@@ -78,8 +83,10 @@ import { SideChatTab } from "./side-chat-tab";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
+  isFlowTabId,
   isIssueTabId,
   isSideTabId,
+  parseFlowTabId,
   parseIssueTabId,
   parseSideTabId,
   useThreadWorkspacePanelState,
@@ -152,6 +159,26 @@ function IssueTabLabel({
   );
 }
 
+/** Flow tab label: live glyph + code, fixed-width skeleton until the flow loads. */
+function FlowTabLabel({ flowIdOrCode }: { flowIdOrCode: string }): React.JSX.Element {
+  const query = useFlow(flowIdOrCode);
+  const flow = query.data?.flow;
+  if (!flow) {
+    if (query.error) return <span className="whitespace-nowrap text-muted-foreground-3">Flow</span>;
+    return <IssueTabLabelSkeleton />;
+  }
+  return (
+    <span className="flex items-center gap-1.5" title={`${flow.code} ${flow.title}`}>
+      {flow.steps.some((s) => s.status === "in_progress" && s.thread?.status === "running") ? (
+        <DotGridLoader size={10} label="Working" className="shrink-0 text-foreground/75" />
+      ) : (
+        <Workflow className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      )}
+      <span className="whitespace-nowrap font-mono tabular-nums">{flow.code}</span>
+    </span>
+  );
+}
+
 function SideTabLabel({
   threadId,
   sideId,
@@ -182,6 +209,7 @@ const TAB_META: Record<
   }
 > = {
   overview: { label: "Overview", Icon: LayoutGrid },
+  flows: { label: "Flows", Icon: Workflow },
   issues: { label: "Issues", Icon: CircleDot },
   integrations: { label: "Integrations", Icon: Plug },
   files: { label: "Files", Icon: FolderTree },
@@ -242,8 +270,12 @@ export function WorkspacePanel({
   const openSideTab = useWorkspacePanelStore((s) => s.openSideTab);
   const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
+  const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
+  const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** Flow (and step) the Flows tab should open on, set from the Overview card. */
+  const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const [menuSearch, setMenuSearch] = React.useState("");
 
   const mounted = presence.value !== null;
@@ -350,12 +382,29 @@ export function WorkspacePanel({
         description: isBot ? "Issues, crew threads, and pull requests" : "Subagents, PRs, files, and changes",
         Icon: LayoutGrid,
       },
+      ...(isBot
+        ? [
+            {
+              id: "flows" as const,
+              label: "Flows",
+              description: "Every request as a run: steps, who is on each, what needs you",
+              Icon: Workflow,
+            },
+          ]
+        : []),
       {
         id: "issues",
         label: "Issues",
         description: "Track tasks, sub-issues, and crew runs",
         Icon: CircleDot,
         badge: openIssueCount > 0 ? openIssueCount : undefined,
+      },
+      // Subagents rank above Integrations (resident) and the rest.
+      {
+        id: "subagent",
+        label: "Subagents",
+        description: "Inspect subagent timelines and output",
+        Icon: Bot,
       },
       {
         id: "files",
@@ -387,21 +436,13 @@ export function WorkspacePanel({
         Icon: Globe,
       });
     }
-    items.push(
-      {
-        id: "prs",
-        label: "Pull requests",
-        description: "Stacked and standalone pull requests",
-        Icon: GitPullRequest,
-        badge: openPRCount > 0 ? openPRCount : undefined,
-      },
-      {
-        id: "subagent",
-        label: "Subagents",
-        description: "Inspect subagent timelines and output",
-        Icon: Bot,
-      },
-    );
+    items.push({
+      id: "prs",
+      label: "Pull requests",
+      description: "Stacked and standalone pull requests",
+      Icon: GitPullRequest,
+      badge: openPRCount > 0 ? openPRCount : undefined,
+    });
     return items;
   }, [isBot, openIssueCount, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
 
@@ -425,6 +466,18 @@ export function WorkspacePanel({
       : panelState.activeTab;
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
+  const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+
+  const handleJumpToRequest = (flow: Flow) => {
+    const target = flow.request.threadId;
+    if (!target) return;
+    if (target !== threadId && onNavigateThread) {
+      onNavigateThread(target);
+    }
+    if (flow.request.turnId) {
+      requestFocusTurn({ threadId: target, turnId: flow.request.turnId, turnIndex: flow.request.turnIndex });
+    }
+  };
 
   const isFullscreen = presentation === "fullscreen";
   const leaving = presence.leaving;
@@ -465,12 +518,13 @@ export function WorkspacePanel({
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
+            const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
             const meta =
-              issueRef || sideRef ? null : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? (sideRef ? "Side chat" : "Tab");
+              issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !sideRef && !flowRef && !meta) return null;
+            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side chat" : "Tab");
             const selected = activeTab === tab;
-            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations";
+            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations" && tab !== "flows";
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -497,6 +551,8 @@ export function WorkspacePanel({
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
                   ) : sideRef ? (
                     <SideTabLabel threadId={threadId} sideId={sideRef} />
+                  ) : flowRef ? (
+                    <FlowTabLabel flowIdOrCode={flowRef} />
                   ) : (
                     <span className="whitespace-nowrap">{label}</span>
                   )}
@@ -519,6 +575,7 @@ export function WorkspacePanel({
                       e.stopPropagation();
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
                       else if (sideRef) closeSideTab(threadId, sideRef, defaults);
+                      else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
                       else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
@@ -721,6 +778,11 @@ export function WorkspacePanel({
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
                 onNavigateThread={onNavigateThread}
+                onOpenFlow={(code, step) => {
+                  setFlowFocus((f) => ({ code, step, n: f.n + 1 }));
+                  openTab(threadId, "flows", defaults);
+                }}
+                onJumpToRequest={handleJumpToRequest}
               />
             </div>
           )}
@@ -757,6 +819,17 @@ export function WorkspacePanel({
               onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}
+            />
+          )}
+
+          {(activeTab === "flows" || activeFlowId) && isBot && (
+            <FlowsTab
+              key={activeFlowId ?? `flows-${flowFocus.n}`}
+              captainId={threadId}
+              captainName={bot?.name}
+              initialFlow={activeFlowId ?? flowFocus.code}
+              initialStep={activeFlowId ? undefined : flowFocus.step}
+              onOpenThread={onNavigateThread}
             />
           )}
 

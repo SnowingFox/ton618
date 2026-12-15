@@ -5,6 +5,7 @@ import { createStore } from "zustand/vanilla";
 
 export type WorkspacePanelTab =
   | "overview"
+  | "flows"
   | "issues"
   | "integrations"
   | "files"
@@ -19,10 +20,14 @@ export type IssueTabId = `issue:${string}`;
 /** A side chat opened as its own closable tab: `side:<sideId>`. */
 export type SideTabId = `side:${string}`;
 
-export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId;
+/** A captain flow opened as its own closable tab: `flow:<id or code>`. */
+export type FlowTabId = `flow:${string}`;
+
+export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | FlowTabId;
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
+  "flows",
   "issues",
   "integrations",
   "files",
@@ -39,6 +44,21 @@ export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 
 const ISSUE_TAB_PREFIX = "issue:";
 const SIDE_TAB_PREFIX = "side:";
+const FLOW_TAB_PREFIX = "flow:";
+
+export function flowTabId(flowIdOrCode: string): FlowTabId {
+  return `${FLOW_TAB_PREFIX}${flowIdOrCode.trim()}`;
+}
+
+export function isFlowTabId(tab: string): tab is FlowTabId {
+  return tab.startsWith(FLOW_TAB_PREFIX) && tab.length > FLOW_TAB_PREFIX.length;
+}
+
+/** The flow id or code of a flow tab, or null for any other tab. */
+export function parseFlowTabId(tab: string): string | null {
+  if (!isFlowTabId(tab)) return null;
+  return tab.slice(FLOW_TAB_PREFIX.length) || null;
+}
 
 export function issueTabId(issueIdOrCode: string): IssueTabId {
   return `${ISSUE_TAB_PREFIX}${issueIdOrCode.trim()}`;
@@ -80,7 +100,8 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
     typeof tab === "string" &&
     (isWorkspacePanelTab(tab) ||
       (isIssueTabId(tab) && tab.trim() === tab) ||
-      (isSideTabId(tab) && tab.trim() === tab))
+      (isSideTabId(tab) && tab.trim() === tab) ||
+      (isFlowTabId(tab) && tab.trim() === tab))
   );
 }
 
@@ -160,7 +181,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations") return prev;
+  if (tab === "overview" || tab === "integrations" || tab === "flows") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -293,13 +314,37 @@ export function closeSideTabState(
 }
 
 /** Tabs that only exist on captain (bot) panels. */
-export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations"];
+export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations", "flows"];
 
-/** Resident tabs are always first, even for saved layouts predating Integrations. */
+/**
+ * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
+ * Issues, then an open Subagent tab (it ranks above Integrations), then Integrations.
+ */
 export function visiblePanelTabs(tabs: readonly WorkspacePanelTabId[], isBot: boolean): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
-  const resident: WorkspacePanelTabId[] = ["overview", "issues", "integrations"];
+  const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
+    ? ["overview", "flows", "issues", "subagent", "integrations"]
+    : ["overview", "flows", "issues", "integrations"];
   return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
+}
+
+/** Open a flow as its own tab (after the resident tabs, in opening order). */
+export function openFlowTabState(
+  prev: WorkspacePanelThreadState,
+  flowIdOrCode: string,
+): WorkspacePanelThreadState {
+  const clean = flowIdOrCode.trim();
+  if (!clean) return prev;
+  return openWorkspacePanelTabState(prev, flowTabId(clean));
+}
+
+export function closeFlowTabState(
+  prev: WorkspacePanelThreadState,
+  flowIdOrCode: string,
+): WorkspacePanelThreadState {
+  const clean = flowIdOrCode.trim();
+  if (!clean) return prev;
+  return closeWorkspacePanelTabState(prev, flowTabId(clean));
 }
 
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
@@ -508,6 +553,16 @@ export interface WorkspacePanelStore {
     sideId: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openFlowTab: (
+    threadId: string,
+    flowIdOrCode: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  closeFlowTab: (
+    threadId: string,
+    flowIdOrCode: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
   setFocusedIssue: (
     threadId: string,
     issueIdOrCode: string | null,
@@ -580,6 +635,10 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
         closeSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => closeSideTabState(cur, sideId), defaults),
+        openFlowTab: (threadId, flowIdOrCode, defaults) =>
+          updateThread(threadId, (cur) => openFlowTabState(cur, flowIdOrCode), defaults),
+        closeFlowTab: (threadId, flowIdOrCode, defaults) =>
+          updateThread(threadId, (cur) => closeFlowTabState(cur, flowIdOrCode), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
         openBotFile: (threadId, path, defaults) =>

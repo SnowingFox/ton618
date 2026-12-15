@@ -42,13 +42,13 @@ describe("Multica-style IssueStatusIcon", () => {
     expect(html).toContain('fill="white"');
   });
 
-  test("needs_you draws destructive outer ring with inner exclamation mark", () => {
+  test("needs_you draws Multica's blocked glyph: destructive ring with a slash", () => {
     const html = renderIcon("needs_you");
     expect(html).toContain('data-status="needs_you"');
     expect(html).toContain("text-destructive");
     expect(html).toContain('<circle cx="7" cy="7" r="6" fill="none"');
     expect(html).toContain("<line ");
-    expect(html).toContain('cy="9.9"');
+    expect(html).not.toContain("<circle cx=\"7\" cy=\"9.9\"");
   });
 
   test("cancelled draws muted outer ring with crisp cross", () => {

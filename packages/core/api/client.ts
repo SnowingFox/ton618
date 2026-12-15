@@ -71,6 +71,19 @@ import type {
   UpdateIssueInput,
 } from "../protocol/issues";
 import type {
+  AddFlowStepInput,
+  ApplyFlowSpecInput,
+  CreateFlowInput,
+  CreateFlowProposalInput,
+  FlowProposal,
+  Flow,
+  FlowDetail,
+  FlowEvent,
+  ListFlowsParams,
+  UpdateFlowInput,
+  UpdateFlowStepInput,
+} from "../protocol/flows";
+import type {
   BootstrapResponse,
   DiscoveredProvider,
   MCPServer,
@@ -444,6 +457,9 @@ export interface CreateThreadInput {
   baseBranch?: string;
   createWorktree?: boolean;
   issueId?: string;
+  /** Link the new crew thread to this step of its captain's flow (FL-n + step key). */
+  flowId?: string;
+  flowStep?: string;
   title?: string;
   harness?: HarnessId;
   modelKey?: string;
@@ -2894,6 +2910,75 @@ export class Ton618ApiClient {
       method: "PUT",
       body: { path, content, by },
     });
+  }
+
+  // Flows (captain plan graphs)
+  async listFlows(params?: ListFlowsParams, signal?: AbortSignal): Promise<Flow[]> {
+    const data = await this.request<unknown>("/api/flows", {
+      query: params
+        ? {
+            captainId: params.captainId,
+            state: params.state,
+            threadId: params.threadId,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return asArray<Flow>(data);
+  }
+
+  getFlow(idOrCode: string, signal?: AbortSignal): Promise<FlowDetail> {
+    return this.request<FlowDetail>(`/api/flows/${enc(idOrCode)}`, { signal });
+  }
+
+  async listFlowEvents(idOrCode: string, signal?: AbortSignal): Promise<FlowEvent[]> {
+    const data = await this.request<unknown>(`/api/flows/${enc(idOrCode)}/events`, { signal });
+    return asArray<FlowEvent>(data);
+  }
+
+  createFlow(input: CreateFlowInput): Promise<Flow> {
+    return this.request<Flow>("/api/flows", { method: "POST", body: input });
+  }
+
+  updateFlow(idOrCode: string, patch: UpdateFlowInput): Promise<Flow> {
+    return this.request<Flow>(`/api/flows/${enc(idOrCode)}`, { method: "PATCH", body: patch });
+  }
+
+  applyFlowSpec(idOrCode: string, spec: ApplyFlowSpecInput): Promise<Flow> {
+    return this.request<Flow>(`/api/flows/${enc(idOrCode)}/spec`, { method: "PUT", body: spec });
+  }
+
+  addFlowStep(idOrCode: string, step: AddFlowStepInput): Promise<Flow> {
+    return this.request<Flow>(`/api/flows/${enc(idOrCode)}/steps`, { method: "POST", body: step });
+  }
+
+  updateFlowStep(idOrCode: string, key: string, patch: UpdateFlowStepInput): Promise<Flow> {
+    return this.request<Flow>(`/api/flows/${enc(idOrCode)}/steps/${enc(key)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  removeFlowStep(idOrCode: string, key: string): Promise<Flow> {
+    return this.request<Flow>(`/api/flows/${enc(idOrCode)}/steps/${enc(key)}`, {
+      method: "DELETE",
+    });
+  }
+
+  proposeFlowChange(idOrCode: string, input: CreateFlowProposalInput): Promise<FlowProposal> {
+    return this.request<FlowProposal>(`/api/flows/${enc(idOrCode)}/proposals`, { method: "POST", body: input });
+  }
+
+  decideFlowProposal(idOrCode: string, proposalId: string, accept: boolean): Promise<FlowProposal> {
+    return this.request<FlowProposal>(
+      `/api/flows/${enc(idOrCode)}/proposals/${enc(proposalId)}/${accept ? "accept" : "decline"}`,
+      { method: "POST" },
+    );
+  }
+
+  deleteFlow(idOrCode: string): Promise<void> {
+    return this.request<void>(`/api/flows/${enc(idOrCode)}`, { method: "DELETE" });
   }
 
   // Issues, sub-issues, links & comments

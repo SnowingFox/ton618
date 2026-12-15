@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -170,6 +171,32 @@ func BuildWorkspaceCLIBriefWithOptions(thread protocol.Thread, apiURL string, op
 	}
 
 	return strings.TrimSpace(sb.String())
+}
+
+// CrewFlowBrief tells a crew thread where it sits in its captain's flow(s): its step, what it
+// waits on and what waits on it, and how to reshape the plan when the work changes.
+func CrewFlowBrief(refs []db.FlowStepRef) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("## Flow")
+	for i, r := range refs {
+		if i >= 3 {
+			sb.WriteString(fmt.Sprintf("\n- ... and %d more flow steps", len(refs)-i))
+			break
+		}
+		line := fmt.Sprintf("\n- You are step `%s` (%s) of `%s` %s.", r.StepKey, collapseCaptainPreview(r.StepTitle, 80), r.FlowCode, collapseCaptainPreview(r.FlowTitle, 80))
+		if len(r.After) > 0 {
+			line += " After: " + strings.Join(r.After, ", ") + "."
+		}
+		if len(r.Next) > 0 {
+			line += " Waiting on you: " + strings.Join(r.Next, ", ") + "."
+		}
+		sb.WriteString(line)
+	}
+	sb.WriteString("\nYour step's status follows your issue and this thread. Only your captain changes the plan: if it should change (a new piece of work, a split, a step no longer needed), propose it with `ton flows propose " + refs[0].FlowCode + " '<what>' --detail '<why>'`. Note progress on your own step with `ton flows step note " + refs[0].FlowCode + " " + refs[0].StepKey + " '...'`.")
+	return sb.String()
 }
 
 // CrewIssueWorkflow tells a crew thread how to keep its assigned issue (exported as

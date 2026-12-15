@@ -86,6 +86,12 @@ const GROUPS: Group[] = [
     guide: { href: "/docs/agent/issues", label: "Issues" },
   },
   {
+    slug: "flows",
+    title: "ton flows",
+    description: "Flows: the plan graph per request on the captain Overview.",
+    commands: ["flows"],
+  },
+  {
     slug: "prs",
     title: "ton prs",
     description: "Pull requests, stacked diffs, and restacking.",

@@ -720,3 +720,52 @@
     opacity: 0.45;
   }
 }
+
+/* ── Captain flows (Flows tab runs) ──────────────────────────────────── */
+
+/* Work flowing down a rail into a working step: a slow dash drift, quiet enough to ignore. */
+@keyframes ton-flow-rail {
+  from {
+    stroke-dashoffset: 8;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ton-flow-rail-live {
+  stroke-dasharray: 2 2;
+  animation: ton-flow-rail 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-flow-rail-live {
+    animation: none !important;
+    stroke-dasharray: none;
+  }
+}
+
+/* Jump-to-message: the focused turn gets a soft ring that fades out. */
+@keyframes ton-focus-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--text-link) 0%, transparent);
+  }
+  20% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--text-link) 28%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--text-link) 0%, transparent);
+  }
+}
+
+[data-turn-id][data-focus-ring="true"] {
+  border-radius: 12px;
+  animation: ton-focus-ring 1.6s var(--motion-ease-cubic, ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-turn-id][data-focus-ring="true"] {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-link) 25%, transparent);
+  }
+}
