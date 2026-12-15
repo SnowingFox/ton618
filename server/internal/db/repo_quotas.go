@@ -605,7 +605,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
-			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5 OR $5 = ANY(th.editor_user_ids))
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
@@ -638,7 +638,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
-			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5 OR $5 = ANY(th.editor_user_ids))
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
@@ -681,7 +681,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
-			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5 OR $5 = ANY(th.editor_user_ids))
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
@@ -723,7 +723,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
-			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5 OR $5 = ANY(th.editor_user_ids))
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
@@ -806,7 +806,7 @@ func (d *DB) QueryUsageAnalyticsForUser(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
-			AND ($6 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $6)
+			AND ($6 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $6 OR $6 = ANY(th.editor_user_ids))
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)

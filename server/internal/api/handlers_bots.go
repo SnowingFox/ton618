@@ -58,9 +58,14 @@ func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description
 
 // botHomeContext loads bot {id}, resolves its target and makes sure its home exists (existing
 // captains get theirs here or on their next turn). Writes the HTTP error and returns ok=false on failure.
+// Writes (PUT/POST: soul, memory, files) need write access to the bot thread (TON-116).
 func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protocol.Thread, target.ExecutionTarget, bothome.Files, bool) {
 	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return protocol.Thread{}, nil, bothome.Files{}, false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.canWriteThread(r.Context(), writerPrincipal(r), bot) {
+		writeReadOnly(w)
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
 	_, execTarget, err := s.execTargetFor(r.Context(), bot.TargetID)
@@ -431,8 +436,12 @@ func (s *Server) handlePutBotFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	bot, ok := s.loadDeletableThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
 	if !ok {
+		return
+	}
+	if !bot.IsCaptain {
+		writeError(w, http.StatusNotFound, "not_found", "bot not found")
 		return
 	}
 	if s.coordinator != nil && s.coordinator.IsTurnActive(bot.ID) {
@@ -452,10 +461,9 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 			Type:        "thread.deleted",
 			ThreadID:    bot.ID,
 		}
-		if bot.Visibility == "private" {
-			ev.OnlyUserID = bot.CreatedByUserID
+		if ev.ScopeToThread(bot) {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

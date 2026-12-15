@@ -178,6 +178,10 @@ func (s *Server) prActor(r *http.Request, threadID string) (workspaceID, userID 
 			(auth.FromContext(r.Context()).Kind != auth.PrincipalTurn && !s.canAccessThread(auth.FromContext(r.Context()), th)) {
 			return "", "", nil, db.ErrNotFound
 		}
+		// Opening, merging or retargeting a thread's PR is a change to that thread (TON-116).
+		if !s.canWriteThread(r.Context(), writerPrincipal(r), th) {
+			return "", "", nil, errThreadReadOnly
+		}
 		thread = &th
 		if userID == "" {
 			userID = th.CreatedByUserID
@@ -185,6 +189,9 @@ func (s *Server) prActor(r *http.Request, threadID string) (workspaceID, userID 
 	}
 	return workspaceID, userID, thread, nil
 }
+
+// errThreadReadOnly: the caller may see the thread but not change it (403 read_only).
+var errThreadReadOnly = errors.New("thread is read-only for this caller")
 
 type prWriteInput struct {
 	Repo     string `json:"repo"` // owner/name; default: the thread's / project's repo
@@ -230,6 +237,8 @@ func (s *Server) writeAppError(w http.ResponseWriter, err error) {
 			"The ton618 GitHub App doesn't cover this repository. Connect GitHub or add the repository to the installation in Settings → Integrations → GitHub.")
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "thread not found")
+	case errors.Is(err, errThreadReadOnly):
+		writeReadOnly(w)
 	default:
 		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 	}

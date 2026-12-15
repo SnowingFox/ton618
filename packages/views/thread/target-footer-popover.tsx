@@ -69,6 +69,7 @@ import {
   resolveCloudFooterTrigger,
   resolveCloudPopoverStatus,
 } from "./target-footer-model";
+import { useThreadReadOnly } from "./thread-read-only";
 
 const GIB = 1024 ** 3;
 const SPARK_W = 240;
@@ -433,6 +434,8 @@ export function TargetFooterPopover({
   const wakeMachine = useWakeMachine();
   const updateThread = useUpdateThread();
   const createMachine = useCreateMachine();
+  // TON-116: viewers see where the thread runs, but cannot wake or move it.
+  const readOnly = useThreadReadOnly();
 
   const runtimeViewOpen = open && view === "runtime";
 
@@ -1017,6 +1020,7 @@ export function TargetFooterPopover({
             )}
 
             {/* Action rows */}
+            {!readOnly && (
             <div className="flex flex-col p-1.5">
               {machine && canWakeMachine && (
                 <button
@@ -1053,6 +1057,7 @@ export function TargetFooterPopover({
                 <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
               </button>
             </div>
+            )}
           </>
         )}
       </PopoverContent>
