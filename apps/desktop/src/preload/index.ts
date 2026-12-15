@@ -1,5 +1,13 @@
+/**
+ * Preload for the app window (TON-115). Exposes exactly one object, `window.ton618Desktop`: a
+ * typed API whose every method maps to one fixed IPC channel. Nothing generic crosses the bridge
+ * (no raw `ipcRenderer`, no `process.env`, no channel names chosen by the page), and main checks
+ * that each message comes from the app renderer's own frame (see main/security.ts).
+ *
+ * The built-in browser tabs never load this preload: they run in their own session with no
+ * preload at all.
+ */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { electronAPI } from "@electron-toolkit/preload";
 import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
@@ -225,11 +233,10 @@ const ton618Desktop: Ton618DesktopAPI = {
   },
 };
 
+// Context isolation is always on for the app window. If it were ever off, exposing anything would
+// hand page scripts the preload's own `ipcRenderer`, so refuse instead.
 if (process.contextIsolated) {
-  contextBridge.exposeInMainWorld("electron", electronAPI);
-  contextBridge.exposeInMainWorld("ton618Desktop", ton618Desktop);
+  contextBridge.exposeInMainWorld("ton618Desktop", Object.freeze(ton618Desktop));
 } else {
-  const globalWindow = window as unknown as Record<string, unknown>;
-  globalWindow.electron = electronAPI;
-  globalWindow.ton618Desktop = ton618Desktop;
+  console.error("[ton618] context isolation is off; the desktop bridge is not exposed");
 }

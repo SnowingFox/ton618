@@ -6,10 +6,16 @@ import { join } from "node:path";
 import type { BrowserWindow } from "electron";
 import { IPC_CHANNELS } from "../shared/ipc-types";
 import {
+  canSelfUpdate,
   configurePlatformUpdateChannel,
   extractReleaseNotesText,
+  fetchLatestGitHubRelease,
   macBuildCanSelfUpdate,
+  parseSha256Sums,
+  releaseAssetName,
   setupAutoUpdater,
+  verifyReleaseChecksum,
+  windowsBuildCanSelfUpdate,
   type AutoUpdaterCheckResult,
   type AutoUpdaterLike,
   type UpdaterElectronRuntime,
@@ -197,6 +203,110 @@ describe("macBuildCanSelfUpdate", () => {
   });
 });
 
+describe("canSelfUpdate (TON-115)", () => {
+  it("lets only signed builds download and install updates themselves", () => {
+    assert.equal(canSelfUpdate({ platform: "darwin", macCodesign: "Authority=Developer ID Application: X (T)\n" }), true);
+    assert.equal(canSelfUpdate({ platform: "darwin", macCodesign: "Signature=adhoc\n" }), false);
+    assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: "provider: github\npublisherName: TON 618 Inc\n" }), true);
+    assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: "provider: github\nowner: SnowingFox\n" }), false);
+    assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: null }), false);
+    // Linux AppImage/deb updates carry no verified signature: never automatic.
+    assert.equal(canSelfUpdate({ platform: "linux" }), false);
+  });
+
+  it("reads publisherName lists from app-update.yml", () => {
+    assert.equal(windowsBuildCanSelfUpdate("publisherName:\n  - TON 618 Inc\n"), true);
+    assert.equal(windowsBuildCanSelfUpdate("publisherName: \nupdaterCacheDirName: x\n"), false);
+  });
+});
+
+describe("release checksums (TON-115)", () => {
+  const sha = "d677a53aeb360bd50ab574114f97c0029dec7ce413425758e9fd8b6e79669d40";
+  const other = "0".repeat(64);
+  const sums = `${sha}  ton618-desktop-0.2.1-mac-arm64.dmg\n${other}  ton618-desktop-0.2.1-mac-x64.dmg\n`;
+
+  it("names the platform asset like electron-builder.yml", () => {
+    assert.equal(releaseAssetName("v0.2.1", "darwin", "arm64"), "ton618-desktop-0.2.1-mac-arm64.dmg");
+    assert.equal(releaseAssetName("0.2.1", "linux", "x64", { appImage: true }), "ton618-desktop-0.2.1-linux-x86_64.AppImage");
+    assert.equal(releaseAssetName("0.2.1", "linux", "arm64"), "ton618-desktop-0.2.1-linux-arm64.deb");
+    assert.equal(releaseAssetName("0.2.1", "freebsd", "x64"), null);
+  });
+
+  it("parses sha256sum output", () => {
+    const parsed = parseSha256Sums(`${sums}garbage line\n`);
+    assert.equal(parsed.get("ton618-desktop-0.2.1-mac-arm64.dmg"), sha);
+    assert.equal(parsed.size, 2);
+  });
+
+  it("accepts an asset whose GitHub digest matches SHA256SUMS.txt", () => {
+    const res = verifyReleaseChecksum(
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
+      sums,
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
+    );
+    assert.deepEqual(res, { ok: true, checksum: { assetName: "ton618-desktop-0.2.1-mac-arm64.dmg", sha256: sha } });
+  });
+
+  it("flags a replaced asset or sums file as a mismatch", () => {
+    const replaced = verifyReleaseChecksum(
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${other}` }],
+      sums,
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
+    );
+    assert.equal(replaced.ok, false);
+    if (!replaced.ok) assert.equal(replaced.mismatch, true);
+    const unlisted = verifyReleaseChecksum(
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
+      `${other}  something-else.dmg\n`,
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
+    );
+    assert.equal(unlisted.ok, false);
+    if (!unlisted.ok) assert.equal(unlisted.mismatch, true);
+  });
+
+  it("reports (but does not block on) releases without sums or assets", () => {
+    const noSums = verifyReleaseChecksum([{ name: "ton618-desktop-0.2.1-mac-arm64.dmg" }], null, "ton618-desktop-0.2.1-mac-arm64.dmg");
+    assert.equal(noSums.ok, false);
+    if (!noSums.ok) assert.equal(noSums.mismatch, false);
+  });
+
+  function releaseFetch(digest: string) {
+    return (async (input: string) => {
+      if (input.endsWith("/releases/latest")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: "v0.2.1",
+            html_url: "https://github.com/SnowingFox/ton618/releases/tag/v0.2.1",
+            assets: [
+              { name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${digest}`, browser_download_url: "https://github.com/x/y/releases/download/v0.2.1/ton618-desktop-0.2.1-mac-arm64.dmg" },
+              { name: "SHA256SUMS.txt", browser_download_url: "https://github.com/SnowingFox/ton618/releases/download/v0.2.1/SHA256SUMS.txt" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (input.endsWith("/SHA256SUMS.txt")) return new Response(sums, { status: 200 });
+      return new Response("nope", { status: 404 });
+    }) as unknown as Parameters<typeof fetchLatestGitHubRelease>[1];
+  }
+
+  it("offers a verified release with its checksum", async () => {
+    const res = await fetchLatestGitHubRelease("0.2.0", releaseFetch(sha), { platform: "darwin", arch: "arm64" });
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.available, true);
+      assert.equal(res.latestVersion, "0.2.1");
+      assert.deepEqual(res.checksum, { assetName: "ton618-desktop-0.2.1-mac-arm64.dmg", sha256: sha });
+    }
+  });
+
+  it("does not offer a release whose asset fails the checksum", async () => {
+    const res = await fetchLatestGitHubRelease("0.2.0", releaseFetch(other), { platform: "darwin", arch: "arm64" });
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.match(res.error, /checksum/);
+  });
+});
+
 describe("setupAutoUpdater", () => {
   let userDataDir = "";
   let disposeHandle: (() => void) | null = null;
@@ -377,6 +487,56 @@ describe("setupAutoUpdater", () => {
     // Install is a no-op without a native updater (nothing to quit for).
     await invokeIpc(IPC_CHANNELS.UPDATER_INSTALL);
     assert.equal(handle.isQuittingForUpdate(), false);
+  });
+
+  it("never loads the native updater for unsigned packaged builds (TON-115)", async () => {
+    const { runtime } = createFakeRuntime(userDataDir);
+    const { win } = makeFakeWindow();
+    for (const platform of ["linux", "win32", "darwin"] as const) {
+      const prev = process.env.TON618_FORCE_NATIVE_UPDATER;
+      delete process.env.TON618_FORCE_NATIVE_UPDATER;
+      const handle = setupAutoUpdater({
+        getWindows: () => [win],
+        platform,
+        arch: "x64",
+        isPackaged: true,
+        userDataPath: userDataDir,
+        currentVersion: "0.2.0",
+        runtime,
+        startupDelayMs: 60_000,
+        periodicIntervalMs: 60_000,
+        fetchDevLatestRelease: async () => ({
+          ok: true,
+          latestVersion: "0.2.1",
+          available: true,
+          releaseUrl: "https://github.com/SnowingFox/ton618/releases/tag/v0.2.1",
+        }),
+      });
+      const result = await handle.checkForUpdatesFromMenu();
+      assert.equal(result.ok, true, platform);
+      if (result.ok) assert.equal(result.manualOnly, true, platform);
+      handle.dispose();
+      if (prev !== undefined) process.env.TON618_FORCE_NATIVE_UPDATER = prev;
+    }
+  });
+
+  it("refuses updater IPC from untrusted senders", async () => {
+    const fake = createFakeAutoUpdater();
+    const { runtime, invokeIpc } = createFakeRuntime(userDataDir);
+    const handle = setupAutoUpdater({
+      getWindows: () => [],
+      isPackaged: true,
+      userDataPath: userDataDir,
+      currentVersion: "0.1.0",
+      autoUpdater: fake.updater,
+      runtime,
+      startupDelayMs: 60_000,
+      periodicIntervalMs: 60_000,
+      isTrustedSender: () => false,
+    });
+    disposeHandle = handle.dispose;
+    await assert.rejects(invokeIpc(IPC_CHANNELS.UPDATER_INSTALL), /Not allowed/);
+    assert.equal(fake.quitAndInstallCalls, 0);
   });
 
   it("ignores destroyed BrowserWindow instances when broadcasting", () => {

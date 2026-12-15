@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { parseTon618DeepLink } from "./security";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -489,15 +490,13 @@ export class AuthManager extends EventEmitter {
       return { handled: false, ok: false };
     }
 
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl.trim());
-    } catch {
+    // Strict shape check (TON-115): exactly `code` and `nonce`, token characters only.
+    const link = parseTon618DeepLink(rawUrl);
+    if (!link) {
       return { handled: true, ok: false, error: "Invalid callback URL" };
     }
 
-    const code = parsed.searchParams.get("code")?.trim() ?? "";
-    const nonce = parsed.searchParams.get("nonce")?.trim() ?? "";
+    const { code, nonce } = link;
     if (!code || !nonce) {
       return {
         handled: true,
