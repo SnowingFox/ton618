@@ -17,13 +17,15 @@ function statusInQueryData(data: unknown, threadId: string): ThreadStatus | unde
   const detail = data as Partial<ThreadDetail>;
   if (detail.thread && typeof detail.thread === "object" && "status" in detail.thread) {
     if (detail.thread.id !== threadId) return undefined;
-    // The server already reports a live turn as running (even one on a draining peer).
+    // A live turn on a thread whose saved status says idle is still working (e.g. it runs on
+    // an older server generation draining after a hot reload).
+    if (detail.liveActive && detail.thread.status === "idle") return "running";
     return detail.thread.status;
   }
   const fleet = data as Partial<FleetSummary>;
   if (Array.isArray(fleet.threads) || Array.isArray(fleet.captains)) {
     const row = (fleet.threads as FleetThreadStatus[] | undefined)?.find((t) => t.threadId === threadId);
-    if (row) return row.status;
+    if (row) return row.liveActive && row.status === "idle" ? "running" : row.status;
     const captain = (fleet.captains as CaptainCard[] | undefined)?.find((c) => c.id === threadId);
     if (captain) return captain.status;
   }
