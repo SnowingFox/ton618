@@ -212,15 +212,18 @@ type PairedDeviceRow struct {
 	LastSeenAt  time.Time
 	CreatedAt   time.Time
 	RevokedAt   *time.Time
+	// Desktop: added by the desktop app's sign-in (has an enrollment fingerprint), so the
+	// desktop app is what keeps it online (TON-143).
+	Desktop bool
 }
 
 const pairedDeviceColumns = `id, workspace_id, name, hostname, os, arch, kind, access, owner_user_id, status,
-	last_seen_at, created_at, revoked_at`
+	last_seen_at, created_at, revoked_at, (fingerprint <> '')`
 
 func scanPairedDevice(row pgx.Row) (PairedDeviceRow, error) {
 	var n PairedDeviceRow
 	err := row.Scan(&n.NodeID, &n.WorkspaceID, &n.Name, &n.Hostname, &n.OS, &n.Arch, &n.Kind, &n.Access,
-		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt)
+		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop)
 	if err != nil {
 		return PairedDeviceRow{}, mapNotFound(err)
 	}

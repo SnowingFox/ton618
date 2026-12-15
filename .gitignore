@@ -18,6 +18,7 @@ build/
 .vite/
 *.tsbuildinfo
 /server/bin/
+/apps/desktop/bin/
 /server/ton618-server
 /server/ton618-daemon
 /deploy/machines/bin/

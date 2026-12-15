@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,9 +30,19 @@ type savedConfig struct {
 	Name        string `json:"name,omitempty"`
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	PairedAt    string `json:"pairedAt,omitempty"`
+	// ManagedBy is "desktop" when the desktop app added this computer and owns the service
+	// (it then reports runsAs=desktop and the desktop removes it on sign-out).
+	ManagedBy string `json:"managedBy,omitempty"`
 }
 
-func defaultConfigPath() string { return config.ExpandHome("~/.ton618/daemon.json") }
+// defaultConfigPath is ~/.ton618/daemon.json, or $TON618_DAEMON_CONFIG (smoke tests and the
+// desktop app's scratch profiles use their own).
+func defaultConfigPath() string {
+	if v := strings.TrimSpace(os.Getenv("TON618_DAEMON_CONFIG")); v != "" {
+		return config.ExpandHome(v)
+	}
+	return config.ExpandHome("~/.ton618/daemon.json")
+}
 
 func loadSavedConfig(path string) (savedConfig, error) {
 	raw, err := os.ReadFile(path)
@@ -215,7 +226,9 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 }
 
 // runPair pairs this computer (or a pool host) with a server, saves the node token to
-// ~/.ton618/daemon.json and then runs as that node.
+// ~/.ton618/daemon.json, installs the background service and returns once it is connected
+// (TON-143). On a computer that is already paired with that server it only makes sure the
+// service is installed and running.
 func runPair(args []string) int {
 	hostname, _ := os.Hostname()
 	fs := flag.NewFlagSet("ton618-daemon pair", flag.ContinueOnError)
@@ -224,7 +237,10 @@ func runPair(args []string) int {
 	pool := fs.Bool("pool", false, "Pair as a docker pool node that hosts cloud machines")
 	key := fs.String("key", os.Getenv("TON618_SETUP_KEY"), "Setup key from the app's Add a device dialog (connects without a code)")
 	configPath := fs.String("config", defaultConfigPath(), "Where to save the pairing")
-	noRun := fs.Bool("no-run", false, "Save the pairing and exit instead of running")
+	noRun := fs.Bool("no-run", false, "Save the pairing and exit (no service, nothing runs)")
+	foreground := fs.Bool("foreground", false, "Run in this terminal instead of installing the background service")
+	force := fs.Bool("force", false, "Pair again even if this computer is already paired with the server")
+	label := fs.String("label", "", "Service label (default "+defaultServiceLabel+")")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -241,11 +257,25 @@ func runPair(args []string) int {
 	if *pool {
 		kind = "pool"
 	}
+	serverURL := strings.TrimRight(strings.TrimSpace(*server), "/")
+	svcLabel := serviceLabel(*label)
 
 	ctx, stop := signalContext()
 	defer stop()
 
-	p := pairer{server: strings.TrimRight(*server, "/"), http: &http.Client{Timeout: 20 * time.Second}, out: os.Stdout}
+	// Already paired with this server: keep the pairing, just make sure it runs.
+	if existing, err := loadSavedConfig(*configPath); err == nil && !*force && sameServer(existing.Server, serverURL) && existing.Kind == kind {
+		fmt.Printf("This computer is already paired with %s as %s.\n", existing.Server, existing.NodeID)
+		if *noRun {
+			return 0
+		}
+		if *foreground {
+			return runForeground(ctx, *configPath, existing)
+		}
+		return installAndWait(ctx, svcLabel, *configPath, existing, os.Stdout)
+	}
+
+	p := pairer{server: serverURL, http: &http.Client{Timeout: 20 * time.Second}, out: os.Stdout}
 	res, err := p.pair(ctx, pairStartRequest{
 		Hostname: hostname,
 		OS:       runtime.GOOS,
@@ -258,7 +288,7 @@ func runPair(args []string) int {
 		return fatalf("pair: %v", err)
 	}
 	saved := savedConfig{
-		Server:   strings.TrimRight(*server, "/"),
+		Server:   serverURL,
 		NodeID:   res.NodeID,
 		Token:    res.Token,
 		Kind:     kind,
@@ -272,13 +302,148 @@ func runPair(args []string) int {
 	if *noRun {
 		return 0
 	}
-	return runWithConfig(ctx, saved)
+	if *foreground {
+		return runForeground(ctx, *configPath, saved)
+	}
+	return installAndWait(ctx, svcLabel, *configPath, saved, os.Stdout)
 }
 
-// runSaved runs with the saved pairing.
+func sameServer(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
+	return norm(a) == norm(b)
+}
+
+// runForeground runs the saved pairing in this terminal (pair --foreground, run).
+func runForeground(ctx context.Context, configPath string, saved savedConfig) int {
+	return runWithConfig(ctx, configPath, saved, "terminal", "")
+}
+
+// installAndWait installs (or refreshes) the service for the pairing and waits until the
+// daemon reports it is connected. Where no service manager is available it says so and runs
+// in the foreground, as before.
+func installAndWait(ctx context.Context, label, configPath string, saved savedConfig, out io.Writer) int {
+	mgr, err := newServiceManager(label)
+	if err != nil {
+		fmt.Fprintf(out, "Can't install the background service: %v.\nRunning in this terminal instead; keep it open.\n", err)
+		return runForeground(ctx, configPath, saved)
+	}
+	if code := ensureService(mgr, label, configPath, out); code != 0 {
+		return code
+	}
+	return waitConnected(ctx, mgr, statePathFor(configPath), 45*time.Second, out)
+}
+
+// ensureService installs or refreshes the service. Another daemon already running this pairing
+// in the foreground (an older `pair`, `run`) is stopped first so the two never fight.
+func ensureService(mgr serviceManager, label, configPath string, out io.Writer) int {
+	bin, err := daemonBinaryPath()
+	if err != nil {
+		return fatalf("can't find this program's path: %v", err)
+	}
+	if st, err := readState(statePathFor(configPath)); err == nil && st.live() && st.RunsAs != "service" && st.PID != os.Getpid() {
+		fmt.Fprintf(out, "Stopping the ton618-daemon already running in a terminal (pid %d)...\n", st.PID)
+		if p, err := os.FindProcess(st.PID); err == nil {
+			_ = p.Signal(os.Interrupt)
+		}
+		for i := 0; i < 50 && processAlive(st.PID); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	abs, _ := filepath.Abs(configPath)
+	spec := serviceSpec{
+		Label:      label,
+		Binary:     bin,
+		ConfigPath: abs,
+		LogPath:    defaultLogPath(label),
+		Home:       home,
+		Env:        captureEnv(os.Getenv, home),
+	}
+	changed, err := mgr.Install(spec)
+	if err != nil {
+		return fatalf("install %s: %v", mgr.Describe(), err)
+	}
+	if changed {
+		fmt.Fprintf(out, "Installed %s (%s).\n", mgr.Describe(), mgr.UnitPath())
+	} else {
+		fmt.Fprintf(out, "%s is already installed and running.\n", mgr.Describe())
+	}
+	for _, n := range mgr.Notes() {
+		fmt.Fprintln(out, n)
+	}
+	return 0
+}
+
+// daemonBinaryPath is the absolute, symlink-resolved path of this program. A Homebrew-style
+// symlink is kept as is, so upgrading through it keeps the service pointed at the new binary.
+func daemonBinaryPath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(exe) {
+		if exe, err = filepath.Abs(exe); err != nil {
+			return "", err
+		}
+	}
+	if strings.Contains(exe, string(filepath.Separator)+"go-build") {
+		return "", errors.New("this is a `go run` build; build the binary first (make build-server)")
+	}
+	return exe, nil
+}
+
+// waitConnected polls the daemon's state file until it reports a connection.
+func waitConnected(ctx context.Context, mgr serviceManager, statePath string, timeout time.Duration, out io.Writer) int {
+	deadline := time.Now().Add(timeout)
+	var last daemonState
+	for {
+		if st, err := readState(statePath); err == nil {
+			last = st
+			if st.Connected && st.live() {
+				fmt.Fprintf(out, "Connected as %s. It keeps running in the background, after you close this terminal and after a restart.\n", st.NodeID)
+				fmt.Fprintln(out, "Check it with `ton618-daemon status`; see its log with `ton618-daemon logs`.")
+				return 0
+			}
+			if st.LastError != "" && tokenRejected(st.LastError) {
+				fmt.Fprintf(out, "The server rejected this computer's token (%s). Pair again with `ton618-daemon pair --server <url> --force`.\n", st.LastError)
+				return 1
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			fmt.Fprintln(out, "\nStopped waiting. The background service keeps trying; check it with `ton618-daemon status`.")
+			return 0
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	svc, _ := mgr.Status()
+	switch {
+	case !svc.Running:
+		fmt.Fprintf(out, "The service is installed but not running (%s). See `ton618-daemon logs`.\n", orUnknown(svc.LastExit))
+	case last.LastError != "":
+		fmt.Fprintf(out, "The service is running but not connected yet: %s\nIt keeps retrying in the background. See `ton618-daemon logs`.\n", last.LastError)
+	default:
+		fmt.Fprintln(out, "The service is running but has not connected yet. It keeps retrying in the background; see `ton618-daemon status`.")
+	}
+	return 1
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "no exit status"
+	}
+	return "last exit " + s
+}
+
+// runSaved runs with the saved pairing (the service's command, or `run` by hand).
 func runSaved(args []string) int {
 	fs := flag.NewFlagSet("ton618-daemon run", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	service := fs.String("service", "", "Set by the background service: its label")
+	runsAs := fs.String("runs-as", "", "How this run is kept alive: service | desktop | terminal")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -288,16 +453,56 @@ func runSaved(args []string) int {
 	saved, err := loadSavedConfig(*configPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if *service != "" {
+				// The pairing was removed (uninstall, desktop sign-out) but the service is still
+				// loaded: idle instead of exiting, so launchd/systemd do not restart us in a loop.
+				return idleWithoutPairing(*configPath)
+			}
 			return fatalf("run: no pairing at %s; run `ton618-daemon pair --server <url>` first", *configPath)
 		}
 		return fatalf("run: %v", err)
 	}
+	mode := strings.TrimSpace(*runsAs)
+	if mode == "" {
+		mode = "terminal"
+		if *service != "" {
+			mode = "service"
+			if saved.ManagedBy == "desktop" {
+				mode = "desktop"
+			}
+		}
+	}
 	ctx, stop := signalContext()
 	defer stop()
-	return runWithConfig(ctx, saved)
+	return runWithConfig(ctx, *configPath, saved, mode, *service)
 }
 
-func runWithConfig(ctx context.Context, saved savedConfig) int {
+// idleWithoutPairing waits (as a service with nothing to run) until the pairing appears or the
+// process is stopped. Exiting instead would make launchd/systemd restart it every few seconds.
+func idleWithoutPairing(configPath string) int {
+	logger := newLogger()
+	logger.Printf("no pairing at %s; waiting (run `ton618-daemon pair` or `ton618-daemon uninstall`)", configPath)
+	ctx, stop := signalContext()
+	defer stop()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-ticker.C:
+			if _, err := loadSavedConfig(configPath); err == nil {
+				logger.Printf("pairing found; restarting")
+				return 1 // the service manager restarts us with the pairing
+			}
+		}
+	}
+}
+
+// revokedRetry is how long a daemon whose token was rejected waits between attempts.
+const revokedRetry = 5 * time.Minute
+
+func runWithConfig(ctx context.Context, configPath string, saved savedConfig, runsAs, label string) int {
 	wsURL, err := wsURLFor(saved.Server)
 	if err != nil {
 		return fatalf("%v", err)
@@ -307,21 +512,119 @@ func runWithConfig(ctx context.Context, saved savedConfig) int {
 		kind = "device"
 	}
 	logger := newLogger()
-	client := node.NewDaemonClient(node.DaemonConfig{
-		ServerWSURL:   wsURL,
-		NodeID:        saved.NodeID,
-		WorkspaceID:   saved.WorkspaceID,
-		Name:          saved.Name,
-		SSHControlDir: config.DefaultSSHControlDir(),
-		WorktreeRoot:  config.ExpandHome("~/.ton618/worktrees"),
-		Logger:        logger,
-		Token:         saved.Token,
-		Kind:          kind,
-		Version:       version,
-		Metrics:       node.NewHostMetrics("", ""),
+
+	// One daemon per pairing.
+	lock, ok, err := tryLock(lockPathFor(configPath))
+	if err != nil {
+		return fatalf("lock %s: %v", lockPathFor(configPath), err)
+	}
+	if !ok {
+		st, _ := readState(statePathFor(configPath))
+		how := "another ton618-daemon"
+		if st.RunsAs != "" {
+			how = fmt.Sprintf("ton618-daemon (%s, pid %d)", st.RunsAs, st.PID)
+		}
+		if runsAs == "service" {
+			// Someone else runs it (the desktop app, a terminal): stay out of the way without
+			// exiting, so the service manager does not restart us in a loop.
+			logger.Printf("%s already runs this pairing; waiting for it to stop", how)
+			return waitForLock(ctx, configPath, saved, runsAs, label, logger)
+		}
+		return fatalf("%s already runs this pairing (%s). Check it with `ton618-daemon status`.", how, configPath)
+	}
+	defer lock.release()
+	return runLocked(ctx, configPath, saved, wsURL, kind, runsAs, label, logger)
+}
+
+// waitForLock waits until the other daemon releases the pairing, then runs.
+func waitForLock(ctx context.Context, configPath string, saved savedConfig, runsAs, label string, logger interface{ Printf(string, ...any) }) int {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-ticker.C:
+		}
+		lock, ok, err := tryLock(lockPathFor(configPath))
+		if err != nil || !ok {
+			continue
+		}
+		defer lock.release()
+		wsURL, _ := wsURLFor(saved.Server)
+		kind := saved.Kind
+		if kind == "" {
+			kind = "device"
+		}
+		return runLocked(ctx, configPath, saved, wsURL, kind, runsAs, label, newLogger())
+	}
+}
+
+func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL, kind, runsAs, label string, logger *log.Logger) int {
+	state := newStateWriter(statePathFor(configPath), daemonState{
+		PID:       os.Getpid(),
+		RunsAs:    runsAs,
+		Label:     label,
+		NodeID:    saved.NodeID,
+		Server:    saved.Server,
+		Version:   version,
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	})
-	logger.Printf("starting %s node %s (server=%s)", kind, saved.NodeID, wsURL)
-	if err := client.RunWithReconnect(ctx); err != nil && ctx.Err() == nil {
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	upgraded := false
+
+	var client *node.DaemonClient
+	client = node.NewDaemonClient(node.DaemonConfig{
+		ServerWSURL:    wsURL,
+		NodeID:         saved.NodeID,
+		WorkspaceID:    saved.WorkspaceID,
+		Name:           saved.Name,
+		SSHControlDir:  config.DefaultSSHControlDir(),
+		WorktreeRoot:   config.ExpandHome("~/.ton618/worktrees"),
+		Logger:         logger,
+		Token:          saved.Token,
+		Kind:           kind,
+		Version:        version,
+		RunsAs:         runsAs,
+		Metrics:        node.NewHostMetrics("", ""),
+		OnConnected:    func(context.Context) { state.connected() },
+		OnDisconnected: state.disconnected,
+		RetryAfter: func(err error) time.Duration {
+			if err != nil && tokenRejected(err.Error()) {
+				return revokedRetry
+			}
+			return 0
+		},
+	})
+
+	// A service restarts itself on a new binary once it is idle (install.sh, an update).
+	if label != "" {
+		if bin, err := daemonBinaryPath(); err == nil {
+			go binaryWatcher{
+				path:      bin,
+				idle:      func() bool { return client.ActiveWork() == 0 },
+				verify:    verifyBinary,
+				onPending: func() { state.update(func(st *daemonState) { st.UpgradePending = true }) },
+				restart: func() {
+					logger.Printf("restarting on the new version")
+					upgraded = true
+					cancelRun()
+				},
+				logf: logger.Printf,
+			}.run(runCtx)
+		}
+	}
+
+	logger.Printf("starting %s node %s %s (server=%s, %s)", kind, saved.NodeID, version, wsURL, runsAs)
+	err := client.RunWithReconnect(runCtx)
+	state.stopped()
+	if upgraded {
+		// Exit non-zero: launchd KeepAlive and systemd Restart=always start the new binary.
+		return 3
+	}
+	if err != nil && ctx.Err() == nil {
 		logger.Printf("daemon exited with error: %v", err)
 		return 1
 	}

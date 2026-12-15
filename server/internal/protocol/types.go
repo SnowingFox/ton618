@@ -765,6 +765,9 @@ type NodeInfo struct {
 	Capabilities []string   `json:"capabilities,omitempty"`
 	LastSeenAt   string     `json:"lastSeenAt"`
 	CreatedAt    string     `json:"createdAt,omitempty"`
+	// RunsAs is how a connected daemon is kept running (TON-143): service | desktop |
+	// terminal; empty for older daemons. Live only (not stored).
+	RunsAs string `json:"runsAs,omitempty"`
 }
 
 // TargetKind matches @ton618/core/protocol TargetKind.

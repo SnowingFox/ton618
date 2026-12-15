@@ -200,6 +200,12 @@ export interface PlatformDesktopConnection {
   userId?: string;
   nodeId?: string;
   relayOnline?: boolean;
+  /**
+   * TON-143 / audit R3: signed in, but not yet asked whether this computer should be added as a
+   * device. Sign-in never adds it by itself; show "Add this Mac" once (enrollRelay adds it,
+   * declineEnroll stops asking).
+   */
+  enrollPending?: boolean;
 }
 
 export interface PlatformDesktopAuthBridge {
@@ -212,6 +218,8 @@ export interface PlatformDesktopAuthBridge {
   /** revoked: the server confirmed it ended the session (local credentials are cleared anyway). */
   signOut: () => Promise<{ revoked: boolean; error?: string } | void>;
   enrollRelay: () => Promise<{ ok: boolean; nodeId?: string; error?: string }>;
+  /** "Not now" on the one-time "Add this Mac" prompt (desktop builds with TON-143). */
+  declineEnroll?: () => Promise<void>;
 }
 
 export interface PlatformAdapter {

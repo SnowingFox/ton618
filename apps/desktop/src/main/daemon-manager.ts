@@ -1,11 +1,33 @@
 import { app } from "electron";
-import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants as fsConstants } from "node:fs";
-import { hostname } from "node:os";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
+import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import type { DaemonStatus } from "../shared/ipc-types";
+import {
+  DaemonServiceController,
+  httpServerUrl,
+  sameServerUrl,
+  serviceSupported,
+  type DaemonServiceReport,
+} from "./daemon-service";
 
 const STOP_GRACE_MS = 2_000;
+/** Crash restarts of the in-app daemon: 1s, 2s, 4s ... capped (TON-143). */
+const RESTART_BASE_MS = 1_000;
+const RESTART_MAX_MS = 30_000;
+/** A child that ran this long resets the backoff. */
+const RESTART_RESET_AFTER_MS = 60_000;
+/** How often the service's state is re-read while the app runs. */
+const SERVICE_POLL_MS = 5_000;
 const CONNECTED_LOG_RE = /connected as node "([^"]+)"/;
 const DISCONNECTED_LOG_RE = /disconnected from .+\((.+)\);/;
 
@@ -33,6 +55,16 @@ export class DaemonManager {
   private status: DaemonStatus;
   private stopping = false;
   private activeNodeToken: string | undefined = undefined;
+  private lastStart: DaemonStartOptions | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartAttempts = 0;
+  private childStartedAt = 0;
+
+  // TON-143: remote mode hands the device to the background service.
+  private readonly service: DaemonServiceController;
+  private serviceMode = false;
+  private servicePoll: ReturnType<typeof setInterval> | null = null;
+  private stableBinary: string | null = null;
 
   constructor(wsBaseUrl: string) {
     const clean = wsBaseUrl.replace(/\/+$/, "");
@@ -45,6 +77,74 @@ export class DaemonManager {
       serverWsUrl: this.defaultServerWsUrl,
       binaryFound: this.findDaemonBinary() !== null,
     };
+    this.service = new DaemonServiceController({ findBinary: () => this.serviceBinary() });
+  }
+
+  /**
+   * The background service is used by packaged apps on macOS/Linux (and dev runs that opt in
+   * with TON618_DESKTOP_SERVICE=1, e.g. with a test TON618_SERVICE_LABEL), never by a plain
+   * `electron-vite dev` run, which must not take over the computer's real service.
+   */
+  private serviceAllowed(): boolean {
+    if (!serviceSupported()) return false;
+    let packaged = false;
+    try {
+      packaged = app.isPackaged;
+    } catch {
+      packaged = false;
+    }
+    return (packaged || process.env.TON618_DESKTOP_SERVICE === "1") && this.serviceBinary() !== null;
+  }
+
+  /**
+   * The binary the service runs: a copy at ~/.ton618/bin/ton618-daemon, refreshed from the app
+   * bundle when it differs. The bundle path is not stable (an AppImage mount disappears when the
+   * app quits, a translocated or trashed .app moves), and refreshing the copy is how a desktop
+   * update upgrades the service (the daemon restarts on the new file once idle).
+   */
+  private serviceBinary(): string | null {
+    if (this.stableBinary) return this.stableBinary;
+    const bundled = this.findDaemonBinary();
+    if (!bundled) return null;
+    let packaged = false;
+    try {
+      packaged = app.isPackaged;
+    } catch {
+      packaged = false;
+    }
+    if (!packaged) return bundled;
+    const dir = join(homedir(), ".ton618", "bin");
+    const stable = join(dir, process.platform === "win32" ? "ton618-daemon.exe" : "ton618-daemon");
+    try {
+      const want = readFileSync(bundled);
+      let have: Buffer | null = null;
+      try {
+        have = readFileSync(stable);
+      } catch {
+        have = null;
+      }
+      if (!have || !have.equals(want)) {
+        mkdirSync(dir, { recursive: true, mode: 0o755 });
+        const tmp = `${stable}.${process.pid}.tmp`;
+        copyFileSync(bundled, tmp);
+        chmodSync(tmp, 0o755);
+        renameSync(tmp, stable);
+        if (process.platform === "darwin") {
+          execFile("xattr", ["-d", "com.apple.quarantine", stable], () => undefined);
+        }
+      }
+      // Synced once per app run (the bundle does not change while the app runs).
+      this.stableBinary = stable;
+      return stable;
+    } catch (err) {
+      console.warn("[ton618:daemon] could not copy ton618-daemon for the service:", err);
+      return null;
+    }
+  }
+
+  /** Whether this computer's device runs as the background service (remote mode). */
+  isServiceMode(): boolean {
+    return this.serviceMode;
   }
 
   onStatus(listener: (status: DaemonStatus) => void): () => void {
@@ -117,17 +217,143 @@ export class DaemonManager {
       : `${normalized}/ws/nodes`;
   }
 
+  /**
+   * Keep this computer connected to a remote server as its device. On macOS and Linux the device
+   * runs as the per-user background service (adopting one the CLI installed for the same
+   * server), so it stays online with the window closed, after a crash and after a reboot. When
+   * the service can't be used (another server's pairing, no launchd/systemd, no binary path) it
+   * falls back to a supervised child that runs while the app does.
+   */
   async connectRemote(
     wsUrl: string,
     nodeToken: string,
     options?: { nodeId?: string; workspaceId?: string },
   ): Promise<DaemonStatus> {
-    return this.start({
+    const childOpts: DaemonStartOptions = {
       wsUrl,
       nodeToken,
       ...(options?.nodeId ? { nodeId: options.nodeId } : {}),
       ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
+    };
+    if (options?.nodeId && this.serviceAllowed()) {
+      const viaService = await this.connectViaService(wsUrl, nodeToken, options.nodeId);
+      if (viaService) return viaService;
+    }
+    return this.start(childOpts);
+  }
+
+  /**
+   * Adopt a background service the CLI installed for `wsUrl`'s server (`ton618-daemon pair`):
+   * this computer already is a device there, so the desktop must not add a second one or run a
+   * second daemon. Starts the service if it was stopped. Returns its node id, or null.
+   */
+  async adoptExisting(wsUrl: string): Promise<{ nodeId: string } | null> {
+    if (!this.serviceAllowed()) return null;
+    const report = await this.service.status();
+    if (!report?.paired || !report.nodeId || report.managedBy === "desktop") return null;
+    if (!sameServerUrl(report.server, this.resolveTargetWsUrl(wsUrl))) return null;
+    if (!report.serviceStatus.running || !report.serviceStatus.enabled || !report.serviceStatus.installed) {
+      await this.service.start();
+    }
+    await this.stopChild();
+    this.serviceMode = true;
+    this.startServicePoll();
+    this.applyReport(await this.service.status(), this.resolveTargetWsUrl(wsUrl));
+    return { nodeId: report.nodeId };
+  }
+
+  private async connectViaService(
+    wsUrl: string,
+    nodeToken: string,
+    nodeId: string,
+  ): Promise<DaemonStatus | null> {
+    const serverUrl = httpServerUrl(this.resolveTargetWsUrl(wsUrl));
+    const result = await this.service.install({
+      serverUrl,
+      nodeId,
+      nodeToken,
+      name: hostname() || "Desktop",
     });
+    if (!result.ok) {
+      if (result.pairedElsewhere) {
+        // The CLI paired this computer: adopt it when it is the same server.
+        const adopted = await this.adoptExisting(wsUrl);
+        if (adopted) return this.getStatus();
+      }
+      console.warn(
+        `[ton618:daemon] background service not used: ${result.error ?? "unknown error"}`,
+      );
+      return null;
+    }
+    // A child from an earlier start (local mode) must not run next to the service.
+    await this.stopChild();
+    this.serviceMode = true;
+    this.startServicePoll();
+    return this.applyReport(result.report, this.resolveTargetWsUrl(wsUrl));
+  }
+
+  private startServicePoll(): void {
+    if (this.servicePoll) return;
+    this.servicePoll = setInterval(() => {
+      void this.refreshService();
+    }, SERVICE_POLL_MS);
+    this.servicePoll.unref?.();
+  }
+
+  private stopServicePoll(): void {
+    if (this.servicePoll) clearInterval(this.servicePoll);
+    this.servicePoll = null;
+  }
+
+  private async refreshService(): Promise<void> {
+    if (!this.serviceMode) return;
+    const report = await this.service.status();
+    this.applyReport(report, this.status.serverWsUrl);
+  }
+
+  private applyReport(report: DaemonServiceReport | null, serverWsUrl?: string): DaemonStatus {
+    const d = report?.daemon;
+    const running = Boolean(d) || Boolean(report?.serviceStatus.running);
+    return this.emit({
+      running,
+      connected: Boolean(d?.connected),
+      ...(d?.nodeId || report?.nodeId ? { nodeId: d?.nodeId ?? report?.nodeId } : {}),
+      ...(d?.version ? { version: d.version } : {}),
+      pid: d?.pid ?? report?.serviceStatus.pid,
+      ...(serverWsUrl ? { serverWsUrl } : {}),
+      binaryFound: true,
+      error: d?.connected
+        ? undefined
+        : (d?.lastError ?? (running ? undefined : "The background service is stopped")),
+    });
+  }
+
+  /**
+   * The app is quitting and the person chose to take the device offline (or signed out):
+   * stop the service and keep it stopped until the app starts it again.
+   */
+  async stopService(): Promise<void> {
+    if (!this.serviceMode) return;
+    this.stopServicePoll();
+    await this.service.stop();
+    this.serviceMode = false;
+    this.emit({ running: false, connected: false, pid: undefined, error: undefined });
+  }
+
+  /** Sign-out: remove the service and the desktop's saved pairing (never a CLI pairing). */
+  async removeService(): Promise<void> {
+    this.stopServicePoll();
+    const report = await this.service.status();
+    if (report?.paired && report.managedBy === "desktop") {
+      await this.service.uninstall();
+    }
+    this.serviceMode = false;
+  }
+
+  /** Whether the background service runs a pairing with `wsUrl`'s server (for adoption checks). */
+  async serviceServes(wsUrl: string): Promise<boolean> {
+    const report = await this.service.status();
+    return Boolean(report?.paired && sameServerUrl(report.server, wsUrl));
   }
 
   async start(
@@ -151,8 +377,9 @@ export class DaemonManager {
     }
 
     if (this.child) {
-      await this.stop();
+      await this.stopChild();
     }
+    this.lastStart = opts;
 
     const binaryPath = this.findDaemonBinary();
     if (!binaryPath) {
@@ -181,6 +408,10 @@ export class DaemonManager {
     } else {
       delete env.TON618_NODE_ID;
     }
+    // A device token means this is the computer's device run in-app (fallback): report it.
+    if (nodeToken) {
+      env.TON618_NODE_KIND = env.TON618_NODE_KIND || "device";
+    }
 
     const args = ["--server", targetUrl, "--name", hostName];
     if (opts.workspaceId?.trim()) {
@@ -195,6 +426,7 @@ export class DaemonManager {
       });
 
       this.child = child;
+      this.childStartedAt = Date.now();
       this.activeNodeToken = nodeToken;
       this.emit({
         running: true,
@@ -242,7 +474,8 @@ export class DaemonManager {
       });
 
       child.on("exit", (code, signal) => {
-        if (this.child === child) {
+        const wasCurrent = this.child === child;
+        if (wasCurrent) {
           this.child = null;
           this.activeNodeToken = undefined;
         }
@@ -259,6 +492,10 @@ export class DaemonManager {
           pid: undefined,
           error,
         });
+        // TON-143: an exit nobody asked for is restarted with backoff.
+        if (wasCurrent && !this.stopping) {
+          this.scheduleRestart();
+        }
       });
 
       return this.getStatus();
@@ -275,7 +512,42 @@ export class DaemonManager {
     }
   }
 
+  private scheduleRestart(): void {
+    if (this.restartTimer || !this.lastStart) return;
+    if (Date.now() - this.childStartedAt > RESTART_RESET_AFTER_MS) {
+      this.restartAttempts = 0;
+    }
+    const delay = Math.min(RESTART_BASE_MS * 2 ** this.restartAttempts, RESTART_MAX_MS);
+    this.restartAttempts += 1;
+    const opts = this.lastStart;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.stopping || this.child || !this.lastStart) return;
+      console.warn(`[ton618:daemon] restarting ton618-daemon (attempt ${this.restartAttempts})`);
+      void this.start(opts);
+    }, delay);
+    this.restartTimer.unref?.();
+  }
+
+  private clearRestart(): void {
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.restartAttempts = 0;
+  }
+
+  /**
+   * Stop what this app runs in-process. The background service (remote mode) is left running:
+   * the device stays online after the app quits unless stopService() is called.
+   */
   async stop(): Promise<DaemonStatus> {
+    this.stopServicePoll();
+    this.serviceMode = false;
+    this.lastStart = null;
+    this.clearRestart();
+    return this.stopChild();
+  }
+
+  private async stopChild(): Promise<DaemonStatus> {
     const child = this.child;
     this.activeNodeToken = undefined;
     if (!child) {

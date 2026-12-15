@@ -226,6 +226,12 @@ export interface PairedDevice {
   lastSeenAt?: string;
   createdAt: string;
   revokedAt?: string;
+  /**
+   * How the device is kept online (TON-143): `service` (launchd/systemd unit installed by
+   * `ton618-daemon pair`), `desktop` (the desktop app runs it), `terminal` (a foreground run
+   * that stops with its terminal). Absent for older daemons.
+   */
+  runsAs?: "service" | "desktop" | "terminal";
 }
 
 export interface DevicePairing {
