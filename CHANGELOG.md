@@ -3,6 +3,53 @@
 All notable changes to ton618 are listed here. Versions follow [semver](https://semver.org/); the
 desktop app, the `ton` CLI and `ton618-server` ship in lockstep.
 
+## v0.2.1 (2026-12-15)
+
+Devices that stay online, a desktop app that ships its own daemon and server, and a large
+security and tenancy pass.
+
+### Devices
+- **The device daemon stays running.** `ton618-daemon pair` installs a background service (a
+  LaunchAgent on macOS, a systemd user unit on Linux) and returns once the computer is connected.
+  It survives closing the terminal, crashes, logout and reboot, restarts itself on a new binary
+  once no agent is running, and has `status`, `start`, `stop`, `restart`, `uninstall` and `logs`
+  (#112).
+- **Desktop keeps its computer online.** The desktop app runs its device through the same
+  service (adopting one the CLI installed), asks "Keep online / Take offline" when you quit, and
+  restarts its in-app daemon if it crashes. Signing in no longer adds the computer by itself
+  (#112).
+- **Packaged apps include ton618-daemon and ton618-server.** v0.2.0 desktop builds were missing
+  them (#112).
+- **Desktop-first Add a device**, one setup state everywhere, and "Found on <device> · Connect"
+  for CLI subscriptions: only Magpie is used automatically (#107, #110, #113).
+- Personal devices run only for their owner; pairing codes are bound to the person at the
+  computer (#95). An offline device shows when it was last seen and how to bring it back (#112).
+
+### Desktop
+- **Electron 45**, a narrow preload with sender checks on every IPC call, a CSP, Electron fuses,
+  and signed-only auto-update (#103).
+
+### Captains, threads and models
+- **Flows:** every request to a captain runs as an Actions run with issue statuses (#74).
+- Faithful conversation carry-over between turns (#109); running chats always show they are
+  running (#105); rewind puts the prompt back and never replays a steer (#93).
+- A model is never launched on a route that can't serve it (#110).
+- View-only thread sharing with editors (#84); Add project in every project picker (#104).
+
+### Security and tenancy
+- Every by-id route is scoped to the caller's workspace; requests never run on another tenant's
+  node, target or gh login; API keys act with the member's role (#79, #82, #83, #91).
+- Sign-out revokes sessions, a Sessions list, session rotation (#96); OAuth round trips are bound
+  to the browser that started them (#86); provider and MCP secrets are write-only and sealed
+  (#88); realtime sockets follow access (#98); inputs to git, ssh and docker are validated (#97).
+- Lark: turns run as the linked sender, bind links prove the Lark person (#94, #99).
+- Billing: credits are never granted without a verified payment, and self-hosted servers never
+  show "Out of credits" (#81, #85).
+
+### Operations
+- Prod SSH only through the Cloudflare tunnel (#80), nightly backups with a restore drill and
+  unattended security updates (#100, #101).
+
 ## v0.2.0 (2026-12-14)
 
 The launch release: a new look, a public site and docs, a hosted instance, and the Official models
