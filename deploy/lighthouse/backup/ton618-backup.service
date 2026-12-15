@@ -1,0 +1,14 @@
+[Unit]
+Description=ton618 backup: pg_dump of every ton618 database + secret.key, blobs and host config
+Documentation=file:///usr/local/sbin/ton618-backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ton618-backup
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=30min

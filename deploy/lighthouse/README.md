@@ -56,7 +56,8 @@ It needs `go`, `git`, `rsync`, `cloudflared`, the SSH key `~/.ssh/id_ed25519_ton
 2. uploads it with a `git archive` of the ref;
 3. runs `remote.sh setup` on the host (idempotent): a 4 GB swapfile, Node and Bun under
    `/usr/local`, the `ton618` system user, `/var/lib/ton618`, Postgres, the systemd units
-   from `systemd/`, and the SSH hardening from `ssh/`;
+   from `systemd/`, the SSH hardening from `ssh/`, the nightly backup from `backup/` and
+   unattended security updates (`apt/`);
 4. runs `remote.sh release`: `bun install`, `next build` for docs and site (on the host, about
    3 minutes; the swap covers the build peak), switches `/opt/ton618/current` to
    `/opt/ton618/releases/<rev>`, restarts the three services and keeps the last 3 releases;
@@ -138,8 +139,79 @@ sudo journalctl -u ton618-server -f
 sudo docker exec -it ton618-postgres psql -U ton618 ton618
 ```
 
-Back up the database with
-`sudo docker exec ton618-postgres pg_dump -U ton618 ton618 | gzip > ton618-$(date +%F).sql.gz`.
+## Backups (TON-113)
+
+`ton618-backup.timer` runs `/usr/local/sbin/ton618-backup` (from `backup/`) every night at
+19:30 UTC (03:30 Asia/Shanghai). Each run writes one tar, root 0600, into
+`/var/backups/ton618` (0700) and keeps the newest 14:
+
+| In the tar | What |
+|---|---|
+| `db/ton618.pgdump`, `db/ton618_telemetry.pgdump` | `pg_dump -Fc` of every ton618 database in `ton618-postgres` |
+| `files.tar.gz` | `/var/lib/ton618` (`secret.key`, `local-secret`, `blobs/`; not `worktrees/`), `/etc/ton618` (env files, Postgres password, gateway keys, `backup.pass`), `/etc/cloudflared` (tunnel config and credentials) |
+| `INFO` | time, release, Postgres version, sizes and the row count of every table, read from the same snapshot as the dump |
+| `SHA256SUMS` | checksums of the above |
+
+`secret.key` seals the stored connector and BYOK secrets: a dump without it restores accounts
+but not their secrets, so the two always travel together. The tar holds every secret of the
+host, so treat each copy like `/etc/ton618`. Blobs are in it while they are small; if
+`du -sh /var/lib/ton618/blobs` grows past a few GB, move blobs to R2 (`TON618_R2_*`) instead.
+
+A failed run exits non-zero and leaves nothing behind, so the unit shows up in
+`systemctl --failed` and `journalctl -u ton618-backup -p err`.
+
+```sh
+sudo ton618-backup                 # back up now
+sudo ton618-backup list
+sudo ton618-backup drill           # restore the newest backup into throwaway restore_drill_*
+                                   # databases in the same Postgres, compare every table's row
+                                   # count with INFO, drop them; exits non-zero on any mismatch
+systemctl list-timers ton618-backup.timer
+journalctl -u ton618-backup -n 20
+```
+
+Run the drill after changing the backup or upgrading Postgres. Restore for real (the server is
+stopped so nothing writes in between):
+
+```sh
+F=/var/backups/ton618/ton618-<stamp>.tar
+W=$(sudo mktemp -d) && sudo tar -xf "$F" -C "$W" && sudo sh -c "cd $W && sha256sum -c SHA256SUMS"
+sudo systemctl stop ton618-server ton618-gateway
+sudo docker exec ton618-postgres psql -U ton618 -d postgres -c 'drop database ton618 with (force)' -c 'create database ton618'
+sudo sh -c "docker exec -i ton618-postgres pg_restore -U ton618 -d ton618 --no-owner --exit-on-error < $W/db/ton618.pgdump"
+# same for ton618_telemetry if wanted
+sudo tar -xzf "$W/files.tar.gz" -C / var/lib/ton618/secret.key var/lib/ton618/local-secret   # only on a new host
+sudo systemctl start ton618-gateway ton618-server && sudo rm -rf "$W"
+```
+
+On a rebuilt host, restore `/etc/ton618` and `/etc/cloudflared` from `files.tar.gz` before
+`deploy.sh` (setup keeps existing secrets and only generates missing ones), then the database
+as above.
+
+**Off-host copy: not set up yet.** The backups live on the same disk as the database, so they
+cover a bad migration or an operator mistake, not the loss of the host or the account. An
+off-host copy needs a place to put it (for example a Cloudflare R2 bucket with a token scoped
+to it), and it must be encrypted before it leaves the host, with the key kept off-host too.
+
+## Security updates (TON-112)
+
+`remote.sh setup` (or `remote.sh updates`) configures unattended-upgrades:
+
+- `/etc/apt/apt.conf.d/50unattended-upgrades` allows `${distro_codename}-security` (the Tencent
+  image ships it commented out, so the host went months without security fixes). `-updates`
+  stays off, as in Ubuntu's stock file. The original is kept as
+  `/root/50unattended-upgrades.bak-ton112`.
+- `Automatic-Reboot "true"` at 20:30 UTC (04:30 Asia/Shanghai; `Automatic-Reboot-Time` is in
+  host local time, and setup computes it from the time zone), only when an update needs it.
+  A reboot is about a minute of downtime; every service, Docker Postgres, cloudflared and the
+  SSH firewall start at boot.
+- `apt-daily-upgrade.timer` runs at 20:00 UTC (`apt/apt-daily-upgrade.timer.conf`), after the
+  19:30 UTC backup.
+
+Docker, cloudflared and Node come from their own sources and are not covered. Check now and then:
+`apt list --upgradable 2>/dev/null | grep -c -- -security` should be about 0, and
+`/var/log/unattended-upgrades/unattended-upgrades.log` should list `noble-security` among the
+allowed origins.
 
 ## Official gateway and magpie (TON-66)
 
