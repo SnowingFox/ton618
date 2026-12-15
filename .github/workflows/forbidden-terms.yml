@@ -1,0 +1,42 @@
+name: forbidden-terms
+
+# Fails a push or pull request whose files or commit messages contain a term that must never be
+# published. The pattern (a case-insensitive extended regex) lives in the FORBIDDEN_TERMS
+# repository secret so this public file does not name it.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan files and commit messages
+        env:
+          PATTERN: ${{ secrets.FORBIDDEN_TERMS }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$PATTERN" ]; then
+            echo "FORBIDDEN_TERMS is not set (forks do not receive secrets); skipping."
+            exit 0
+          fi
+          status=0
+          if git grep -I -i -l -E -e "$PATTERN" -- . ; then
+            echo "::error::A file contains a forbidden term."
+            status=1
+          fi
+          range=HEAD
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            range="$BASE..HEAD"
+          fi
+          if git log --format='%H %an %ae%n%B' "$range" | grep -i -q -E -e "$PATTERN"; then
+            echo "::error::A commit message or author in $range contains a forbidden term."
+            status=1
+          fi
+          exit $status
