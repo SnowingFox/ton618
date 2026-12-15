@@ -305,6 +305,22 @@ export function TranscriptList({
     );
   }, [captureAnchor]);
 
+  const anchorRafRef = React.useRef(0);
+  const scheduleCenterAnchor = React.useCallback(() => {
+    if (anchorRafRef.current) return;
+    anchorRafRef.current = window.requestAnimationFrame(() => {
+      anchorRafRef.current = 0;
+      if (!pinnedRef.current) captureCenterAnchor();
+    });
+  }, [captureCenterAnchor]);
+  React.useEffect(
+    () => () => {
+      window.cancelAnimationFrame(anchorRafRef.current);
+      anchorRafRef.current = 0;
+    },
+    [],
+  );
+
   const triggerLoadEarlier = React.useCallback(() => {
     if (!hasMoreTurns || loadingEarlier || !onLoadEarlier) return;
     pinnedRef.current = false;
@@ -370,7 +386,9 @@ export function TranscriptList({
     });
     pinnedRef.current = nextPinned;
     updatePinned(nextPinned);
-    captureCenterAnchor();
+    // The anchor only matters while unpinned (pinned restores to the bottom), and the hit
+    // test forces layout: skip it while pinned, and take at most one per frame (TON-46).
+    if (!nextPinned) scheduleCenterAnchor();
     if (
       landedRef.current &&
       !nextPinned &&
@@ -383,7 +401,7 @@ export function TranscriptList({
     }
   }, [
     updatePinned,
-    captureCenterAnchor,
+    scheduleCenterAnchor,
     hasMoreTurns,
     loadingEarlier,
     onLoadEarlier,

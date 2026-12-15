@@ -189,6 +189,15 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
     return () => window.clearTimeout(timer)
   }, [listOpen, listMounted])
 
+  // The expanded panel's rows mount on open and stay through the 160ms close transition.
+  const [panelRowsMounted, setPanelRowsMounted] = React.useState(expanded)
+  if (expanded && !panelRowsMounted) setPanelRowsMounted(true)
+  React.useEffect(() => {
+    if (expanded || !panelRowsMounted) return
+    const timer = window.setTimeout(() => setPanelRowsMounted(false), 220)
+    return () => window.clearTimeout(timer)
+  }, [expanded, panelRowsMounted])
+
   // A bare run's (hidden) header already counts, so it opens on "Running 2 commands"
   // rather than flashing the lone command's name first.
   const header = resolveGroupHeader(group, { live, previewShowing: listOpen })
@@ -266,11 +275,18 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
             open={expanded}
             onOpenChange={setOpen}
           >
-            <div className="flex flex-col gap-0.5 border-l border-border-1/75 pl-3">
-              {group.items.map((step, index) => (
-                <React.Fragment key={step.id}>{renderItem(step, index)}</React.Fragment>
-              ))}
-            </div>
+            {/* The rows are only built while the panel can show (opening, open or closing):
+                a closed panel renders nothing, but the element tree for every row of every
+                group was still built on each render of the turn (TON-147). */}
+            {panelRowsMounted ? (
+              <div className="flex flex-col gap-0.5 border-l border-border-1/75 pl-3">
+                {group.items.map((step, index) => (
+                  <React.Fragment key={step.id}>{renderItem(step, index)}</React.Fragment>
+                ))}
+              </div>
+            ) : (
+              <span hidden />
+            )}
           </CollapsibleStep>
         </div>
       </div>

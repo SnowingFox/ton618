@@ -416,6 +416,7 @@ function ThreadPageContent({
   const threadPRsQuery = useThreadPRs(threadId, {
     enabled: Boolean(threadId && thread?.targetId),
   });
+  const threadPRsRef = React.useRef<PullRequestInfo[]>([]);
   const threadPRs = React.useMemo<PullRequestInfo[]>(() => {
     const repoPRs = threadPRsQuery.data?.pullRequests;
     const branchPr = threadPRsQuery.data?.branchPr;
@@ -437,6 +438,11 @@ function ThreadPageContent({
         out.push(pr);
       }
     }
+    // Same PRs as last time: keep the array, so the entity resolver below doesn't rebuild its
+    // maps and re-render every message on each stream event (TON-44).
+    const prev = threadPRsRef.current;
+    if (prev.length === out.length && prev.every((pr, i) => pr === out[i])) return prev;
+    threadPRsRef.current = out;
     return out;
   }, [threadPRsQuery.data, stream]);
 

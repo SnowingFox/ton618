@@ -94,6 +94,39 @@ const LANGUAGE_ALIASES: Record<string, SupportedLang> = {
   "c++": "cpp",
 }
 
+/**
+ * Runs highlight jobs one at a time, each in its own task (TON-147). Opening a long thought
+ * mounted dozens of code blocks whose effects each highlighted synchronously in the same task,
+ * a 300 ms freeze. Code shows as plain text until its turn, as it already did while the
+ * highlighter loaded, so the final look is unchanged.
+ */
+const highlightQueue: Array<() => void> = []
+let highlightQueueRunning = false
+
+function scheduleHighlight(job: () => void): void {
+  highlightQueue.push(job)
+  if (highlightQueueRunning) return
+  highlightQueueRunning = true
+  const runNext = () => {
+    const next = highlightQueue.shift()
+    if (!next) {
+      highlightQueueRunning = false
+      return
+    }
+    try {
+      next()
+    } finally {
+      setTimeout(runNext, 0)
+    }
+  }
+  setTimeout(runNext, 0)
+}
+
+/** Resolves on a later task once earlier highlight jobs have run. */
+function highlightTurn(): Promise<void> {
+  return new Promise((resolve) => scheduleHighlight(resolve))
+}
+
 const highlightCache = new Map<string, string>()
 const CACHE_MAX_SIZE = 200
 let highlighterPromise: Promise<HighlighterCore> | null = null
@@ -154,6 +187,9 @@ export async function tokenizeCodeLines(
       await hl.loadLanguage(...mod.default)
       loadedLangs.add(supported)
     }
+    await highlightTurn()
+    const again = tokenLinesCache.get(cacheKey)
+    if (again) return again
     const rawLines = hl.codeToTokensWithThemes(code, {
       lang: supported,
       themes: {
@@ -222,6 +258,13 @@ export function CodeBlock({
           const mod = await LANG_LOADERS[supported]()
           await hl.loadLanguage(...mod.default)
           loadedLangs.add(supported)
+        }
+        await highlightTurn()
+        if (cancelled) return
+        const done = highlightCache.get(cacheKey)
+        if (done) {
+          setHighlighted(done)
+          return
         }
         const html = hl.codeToHtml(code, {
           lang: supported,
