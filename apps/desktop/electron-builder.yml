@@ -12,6 +12,17 @@ files:
 asar: true
 asarUnpack:
   - resources/**
+# TON-143: the Go binaries the app runs (ton618-daemon for this computer's device, and
+# ton618-server for local mode), built per OS/arch by scripts/build-bins.sh. They land in
+# <app>/Contents/Resources/bin (process.resourcesPath/bin), where daemon-manager.ts and
+# server-manager.ts look first. A missing directory fails the build instead of shipping an
+# app without them.
+extraResources:
+  - from: bin/${os}-${arch}
+    to: bin
+    filter:
+      - ton618-daemon
+      - ton618-server
 # Electron fuses (TON-115), flipped in the binary at package time, before signing.
 # - runAsNode off: ELECTRON_RUN_AS_NODE cannot turn the app into a plain Node interpreter
 #   (it would bypass the app's code and inherit its TCC/keychain trust).

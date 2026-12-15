@@ -3,8 +3,9 @@
 //
 //	ton618-daemon [flags]          desktop app edge node (daemon mode)
 //	ton618-daemon machine          inside a cloud machine container (env-driven)
-//	ton618-daemon pair --server …  pair a computer or pool host by approval code
-//	ton618-daemon run              run with the saved pairing
+//	ton618-daemon pair --server …  pair a computer or pool host, install the background service
+//	ton618-daemon status|start|stop|restart|uninstall|logs   manage that service
+//	ton618-daemon run              run with the saved pairing in this terminal
 //	ton618-daemon credential get   git credential helper (machine mode)
 package main
 
@@ -90,6 +91,7 @@ func runDaemonMode(args []string) int {
 		Token:         daemonToken(*token, *serverURL),
 		Kind:          *kindFlag,
 		Version:       version,
+		RunsAs:        envOrDefault("TON618_RUNS_AS", "desktop"),
 		Metrics:       node.NewHostMetrics("", ""),
 	})
 

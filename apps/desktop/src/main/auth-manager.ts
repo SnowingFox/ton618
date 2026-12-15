@@ -37,6 +37,12 @@ export interface StoredConnectionConfig {
   nodeId?: string;
   sessionCiphertext?: string;
   nodeTokenCiphertext?: string;
+  /**
+   * TON-143 / audit R3: whether this computer may be added as a device of the signed-in account.
+   * Undefined until the person answers once ("Add this Mac"); sign-in alone never adds it.
+   * Saved per server: switching servers asks again.
+   */
+  addComputer?: boolean;
 }
 
 export interface SafeStorageLike {
@@ -53,6 +59,10 @@ export interface DaemonControllerLike {
     options?: { nodeId?: string; workspaceId?: string },
   ): Promise<DaemonStatus>;
   stop(): Promise<DaemonStatus>;
+  /** TON-143: adopt a background service the CLI installed for this server. */
+  adoptExisting?(wsUrl: string): Promise<{ nodeId: string } | null>;
+  /** TON-143: sign-out removes the desktop's own background service and pairing. */
+  removeService?(): Promise<void>;
 }
 
 export interface AuthManagerOptions {
@@ -309,6 +319,12 @@ export class AuthManager extends EventEmitter {
         : {}),
       ...(sessionCiphertext ? { sessionCiphertext } : {}),
       ...(nodeTokenCiphertext ? { nodeTokenCiphertext } : {}),
+      // A computer enrolled before TON-143 was added on purpose (it has a node token).
+      ...(typeof parsed?.addComputer === "boolean"
+        ? { addComputer: parsed.addComputer }
+        : nodeTokenCiphertext
+          ? { addComputer: true }
+          : {}),
     };
 
     this.sessionToken = this.decryptSecret(sessionCiphertext);
@@ -414,7 +430,28 @@ export class AuthManager extends EventEmitter {
       ...(this.state.mode === "remote"
         ? { relayOnline: daemonStatus.connected }
         : {}),
+      ...(this.enrollPending() ? { enrollPending: true } : {}),
     };
+  }
+
+  /**
+   * TON-143 / audit R3: signed in to a server, but the person has not yet said whether this
+   * computer should be one of their devices. The app asks once ("Add this Mac").
+   */
+  enrollPending(): boolean {
+    return (
+      this.state.mode === "remote" &&
+      Boolean(this.sessionToken) &&
+      this.state.addComputer === undefined &&
+      !this.nodeToken
+    );
+  }
+
+  /** The person answered "not now": stop asking until they add it from Devices. */
+  declineEnroll(): void {
+    this.state.addComputer = false;
+    this.save();
+    this.emit("auth-changed");
   }
 
   async setConnection(input: {
@@ -452,6 +489,7 @@ export class AuthManager extends EventEmitter {
       delete this.state.nodeTokenCiphertext;
       delete this.state.userId;
       delete this.state.nodeId;
+      delete this.state.addComputer;
     }
 
     this.state.mode = input.mode;
@@ -592,10 +630,13 @@ export class AuthManager extends EventEmitter {
         await this.onModeTransition?.("remote");
       }
 
+      // TON-143 / audit R3: signing in never adds this computer by itself. It is added when the
+      // person said so before (or says so now via "Add this Mac"), or when the CLI already made
+      // it a device of this server (adopted, no second device).
       try {
-        await this.enrollRelayInternal(false);
+        await this.startSavedRelayOrEnroll();
       } catch (err) {
-        console.warn("[ton618:auth] automatic relay enrollment failed:", err);
+        console.warn("[ton618:auth] relay start failed:", err);
       }
 
       this.emit("auth-changed");
@@ -609,8 +650,37 @@ export class AuthManager extends EventEmitter {
     }
   }
 
+  /** "Add this Mac": the person asked for it, so remember the answer and add it. */
   async enrollRelay(): Promise<EnrollRelayResult> {
+    if (this.state.addComputer !== true) {
+      this.state.addComputer = true;
+      this.save();
+    }
+    const adopted = await this.adoptCliService();
+    if (adopted) {
+      this.emit("auth-changed");
+      return { ok: true, nodeId: adopted };
+    }
     return this.enrollRelayInternal(true);
+  }
+
+  /**
+   * TON-143: the CLI already runs this computer as a device of this server: use it instead of
+   * enrolling a second one. Returns its node id.
+   */
+  private async adoptCliService(): Promise<string | null> {
+    const remote = normalizeHttpUrl(this.state.remoteUrl);
+    if (!remote || !this.daemonManager.adoptExisting) return null;
+    try {
+      const adopted = await this.daemonManager.adoptExisting(`${deriveWsBaseUrl(remote)}/ws/nodes`);
+      if (!adopted) return null;
+      this.state.nodeId = adopted.nodeId;
+      this.save();
+      return adopted.nodeId;
+    } catch (err) {
+      console.warn("[ton618:auth] adopting the CLI service failed:", err);
+      return null;
+    }
   }
 
   private async enrollRelayInternal(
@@ -707,6 +777,16 @@ export class AuthManager extends EventEmitter {
     const remote = normalizeHttpUrl(this.state.remoteUrl);
     if (!remote) return;
 
+    // The CLI service for this server wins: one daemon, one device per computer.
+    if (await this.adoptCliService()) {
+      if (this.state.addComputer === undefined) {
+        this.state.addComputer = true;
+        this.save();
+      }
+      return;
+    }
+    if (this.state.addComputer !== true) return; // asked once in the app (enrollPending)
+
     if (this.nodeToken) {
       const wsUrl = `${deriveWsBaseUrl(remote)}/ws/nodes`;
       await this.daemonManager.connectRemote(wsUrl, this.nodeToken, {
@@ -715,7 +795,7 @@ export class AuthManager extends EventEmitter {
       return;
     }
 
-    await this.enrollRelay();
+    await this.enrollRelayInternal(true);
   }
 
   /**
@@ -766,9 +846,13 @@ export class AuthManager extends EventEmitter {
     delete this.state.nodeTokenCiphertext;
     delete this.state.userId;
     delete this.state.nodeId;
+    delete this.state.addComputer;
     this.save();
 
     await this.daemonManager.stop();
+    await this.daemonManager.removeService?.().catch((err: unknown) => {
+      console.warn("[ton618:auth] removing the background service failed:", err);
+    });
     this.emit("auth-changed");
     return error ? { revoked, error } : { revoked };
   }

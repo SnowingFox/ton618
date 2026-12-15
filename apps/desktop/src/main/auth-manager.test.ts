@@ -224,8 +224,20 @@ describe("AuthManager", () => {
     assert.equal(good.ok, true);
     assert.equal(mgr.isSignedIn(), true);
     assert.equal(mgr.getSessionToken(), "ton_ss_secret_session");
-    assert.equal(mgr.getNodeToken(), "ton_nt_secret_node");
     assert.equal(authChangedCount, 1);
+
+    // TON-143 / audit R3: signing in never adds this computer by itself; the app asks once.
+    assert.equal(mgr.getNodeToken(), undefined);
+    assert.equal(connectCalls.length, 0);
+    assert.equal(requests.some((r) => r.url.endsWith("/api/devices/enroll")), false);
+    assert.equal(mgr.getConnection().enrollPending, true);
+
+    // "Add this Mac" adds it and stops asking.
+    const enrolled = await mgr.enrollRelay();
+    assert.deepEqual(enrolled, { ok: true, nodeId: "device-abc" });
+    assert.equal(mgr.getConnection().enrollPending, undefined);
+    assert.equal(mgr.getNodeToken(), "ton_nt_secret_node");
+    assert.equal(authChangedCount, 2);
     assert.equal(connectCalls.length, 1);
     assert.equal(connectCalls[0]?.wsUrl, "wss://ton618.ai-skills.sh/ws/nodes");
     assert.equal(connectCalls[0]?.nodeToken, "ton_nt_secret_node");
@@ -243,7 +255,7 @@ describe("AuthManager", () => {
     assert.equal(mgr.getSessionToken(), undefined);
     assert.equal(mgr.getNodeToken(), undefined);
     assert.equal(stopCount(), 1);
-    assert.equal(authChangedCount, 2);
+    assert.equal(authChangedCount, 3);
     assert.equal(
       requests.some(
         (r) =>
@@ -297,6 +309,102 @@ describe("AuthManager", () => {
       // Local credentials are cleared either way.
       assert.equal(mgr.isSignedIn(), false, c.name);
       assert.equal(mgr.getSessionToken(), undefined, c.name);
+    }
+  });
+});
+
+describe("AuthManager device enrollment (TON-143)", () => {
+  it("adopts the CLI service for this server instead of enrolling a second device", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-adopt-"));
+    try {
+      const { daemon, connectCalls } = createFakeDaemon();
+      const adoptCalls: string[] = [];
+      daemon.adoptExisting = async (wsUrl) => {
+        adoptCalls.push(wsUrl);
+        return { nodeId: "device-from-cli" };
+      };
+      const enrollRequests: string[] = [];
+      const fakeFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/desktop/exchange")) {
+          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u1" } }), { status: 200 });
+        }
+        if (url.endsWith("/api/devices/enroll")) enrollRequests.push(url);
+        return new Response("not found", { status: 404 });
+      }) as typeof globalThis.fetch;
+      const opened: string[] = [];
+      const mgr = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        openExternal: async (u) => {
+          opened.push(u);
+        },
+        fetchImpl: fakeFetch,
+      });
+      await mgr.startBrowserSignIn();
+      const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
+      const res = await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+      assert.equal(res.ok, true);
+      assert.deepEqual(adoptCalls, ["wss://ton618.ai-skills.sh/ws/nodes"]);
+      assert.equal(enrollRequests.length, 0);
+      assert.equal(connectCalls.length, 0);
+      const conn = mgr.getConnection();
+      assert.equal(conn.nodeId, "device-from-cli");
+      assert.equal(conn.enrollPending, undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("declining stops asking, and sign-out removes the desktop's service", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-decline-"));
+    try {
+      const { daemon } = createFakeDaemon();
+      let removed = 0;
+      daemon.removeService = async () => {
+        removed += 1;
+      };
+      const fakeFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/desktop/exchange")) {
+          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u1" } }), { status: 200 });
+        }
+        if (url.endsWith("/api/auth/logout")) {
+          return new Response(JSON.stringify({ revoked: true }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof globalThis.fetch;
+      const opened: string[] = [];
+      const mgr = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        openExternal: async (u) => {
+          opened.push(u);
+        },
+        fetchImpl: fakeFetch,
+      });
+      await mgr.startBrowserSignIn();
+      const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
+      await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+      assert.equal(mgr.getConnection().enrollPending, true);
+      mgr.declineEnroll();
+      assert.equal(mgr.getConnection().enrollPending, undefined);
+
+      // The answer survives a restart.
+      const again = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        fetchImpl: fakeFetch,
+      });
+      assert.equal(again.getConnection().enrollPending, undefined);
+
+      await again.signOut();
+      assert.equal(removed, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -314,6 +314,10 @@ export function registerIpcHandlers({
     async (): Promise<DesktopEnrollRelayResult> => authManager.enrollRelay(),
   );
 
+  trustedHandle(IPC_CHANNELS.AUTH_DECLINE_ENROLL, async (): Promise<void> => {
+    authManager.declineEnroll();
+  });
+
   return () => {
     unsubDaemonStatus();
     authManager.off("auth-changed", handleAuthChanged);
@@ -335,5 +339,6 @@ export function registerIpcHandlers({
     ipcMain.removeHandler(IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN);
     ipcMain.removeHandler(IPC_CHANNELS.AUTH_SIGN_OUT);
     ipcMain.removeHandler(IPC_CHANNELS.AUTH_ENROLL_RELAY);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_DECLINE_ENROLL);
   };
 }
