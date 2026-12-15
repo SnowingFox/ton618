@@ -19,6 +19,8 @@ import type {
   ToolCallDiff,
   ToolCallStatus,
   ToolCategory,
+  ToolDisplay,
+  ToolKind,
 } from "./blocks";
 import type { QuotaStatus, QuotaWindow } from "./models";
 import type {
@@ -78,6 +80,8 @@ export interface ToolCallStartedEvent {
   callId: string;
   toolName: string;
   category?: ToolCategory;
+  toolKind?: ToolKind;
+  display?: ToolDisplay;
   input: Record<string, unknown>;
   startedAt?: string;
 }

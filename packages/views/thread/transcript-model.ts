@@ -2287,8 +2287,18 @@ export interface PeerToolCall {
   message?: string;
 }
 
+/** Server tool kinds that are agent-to-agent or background-task actions. */
+const PEER_KIND_BY_TOOL_KIND: Partial<Record<NonNullable<ToolCallBlock["toolKind"]>, PeerToolKind>> = {
+  peer_message: "send_message",
+  peer_list: "list_agents",
+  task_stop: "stop_task",
+  task_output: "task_output",
+};
+
 export function describePeerToolCall(block: ToolCallBlock): PeerToolCall | undefined {
-  const kind = getPeerToolKind(block.toolName);
+  // The server's tool table names the action for every harness; the name table below is
+  // the fallback for blocks from older servers.
+  const kind = block.toolKind ? PEER_KIND_BY_TOOL_KIND[block.toolKind] : getPeerToolKind(block.toolName);
   if (!kind) return undefined;
   const input = normalizeToolInput(block.input);
   const targetRef =

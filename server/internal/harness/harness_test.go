@@ -103,7 +103,7 @@ func TestNormalizeToolCategoryAndRouteEnv(t *testing.T) {
 		"Cat":                protocol.ToolCategoryRead,
 		"Grep":               protocol.ToolCategorySearch,
 		"Glob":               protocol.ToolCategorySearch,
-		"LS":                 protocol.ToolCategorySearch,
+		"LS":                 protocol.ToolCategoryRead,
 		"Search":             protocol.ToolCategorySearch,
 		"Find":               protocol.ToolCategorySearch,
 		"Edit":               protocol.ToolCategoryEdit,
