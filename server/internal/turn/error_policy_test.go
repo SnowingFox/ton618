@@ -600,7 +600,7 @@ func TestCoordinatorAutoRecoversMissingProviderSession(t *testing.T) {
 		HarnessSessionID: "dead-session-0cf404e2",
 		MessageCount:     1,
 	}
-	// Seed a prior completed turn so buildHistorySummary carries forward context on retry.
+	// Seed a prior completed turn so the retry carries the conversation forward (TON-141).
 	store.turns["prev-turn"] = protocol.TurnRecord{
 		ID:          "prev-turn",
 		ThreadID:    "th-stale",
@@ -664,8 +664,14 @@ func TestCoordinatorAutoRecoversMissingProviderSession(t *testing.T) {
 	if calls[1].ProviderSessionID != "" {
 		t.Fatalf("attempt 2 ProviderSessionID = %q, want empty fresh session", calls[1].ProviderSessionID)
 	}
-	if !strings.Contains(calls[1].SystemInstructions, "Prior Conversation") {
-		t.Fatalf("expected attempt 2 system instructions to include prior conversation summary, got %q", calls[1].SystemInstructions)
+	if !strings.HasPrefix(calls[1].Prompt, "## Prior conversation (carried over)") ||
+		!strings.Contains(calls[1].Prompt, "deploy the changes") ||
+		!strings.Contains(calls[1].Prompt, "All unit tests passed and build is ready.") ||
+		!strings.HasSuffix(calls[1].Prompt, "is it live?") {
+		t.Fatalf("expected attempt 2 to carry the prior conversation before the message, got %q", calls[1].Prompt)
+	}
+	if calls[0].Prompt != "is it live?" {
+		t.Fatalf("attempt 1 resumes natively and carries nothing, got %q", calls[0].Prompt)
 	}
 	gotTurn := store.turns[rec.ID]
 	if gotTurn.Status != protocol.TurnStatusCompleted {
