@@ -11,6 +11,7 @@ import { FloatingJobsIndicator } from "../jobs/jobs-indicator";
 import { useNavigation } from "../navigation";
 import { UpdateNotification } from "../updates/update-notification";
 import { LinkedAccountNoticesHost } from "../settings/connectors/linked-account-notices-host";
+import { AddThisComputerPromptHost } from "../machines/add-this-computer-prompt";
 import { ShellMobileContext } from "./mobile-context";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { MainSidebar } from "./sidebar";
@@ -219,6 +220,9 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <LinkedAccountNoticesHost />
+        </SectionErrorBoundary>
+        <SectionErrorBoundary>
+          <AddThisComputerPromptHost />
         </SectionErrorBoundary>
         </div>
       </ShellMobileContext.Provider>

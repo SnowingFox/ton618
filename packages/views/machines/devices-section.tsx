@@ -50,8 +50,9 @@ import { formatRelativeTimeAgo } from "../common/format";
 import { deviceOfflineHint } from "./device-offline-hint";
 import {
   DEVICE_TERMINAL_DOCS_URL,
-  deviceSetupState,
+  deviceRowView,
   resolveThisComputerView,
+  type DeviceRowView,
 } from "./add-device-model";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
@@ -487,13 +488,36 @@ export function PairedDevicesList(): React.JSX.Element {
   );
 }
 
+/** The one way back for an offline device: open the desktop app there, or start the service. */
+function DeviceFix({ fix }: { fix: NonNullable<DeviceRowView["fix"]> }): React.JSX.Element {
+  if (fix.kind === "open_app") {
+    return <span className="text-muted-foreground-1">{fix.label}</span>;
+  }
+  return (
+    <SetupStateAction
+      title="Copy the command to run on that computer"
+      onClick={() =>
+        void copyText(fix.command).then((ok) => {
+          if (ok) toast.success("Copied ton618-daemon start");
+        })
+      }
+      className="font-mono text-[11.5px] font-normal"
+    >
+      {fix.command}
+    </SetupStateAction>
+  );
+}
+
 function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const update = useUpdateDevice();
   const canShare = useCanShareDevices();
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const status = deviceSetupState(device);
-  const offlineHint = deviceOfflineHint(device);
+  const view = deviceRowView(
+    device,
+    deviceOfflineHint(device),
+    device.lastSeenAt ? formatRelativeTimeAgo(device.lastSeenAt) : undefined,
+  );
 
   return (
     <div data-slot="device-row" className="flex items-center gap-3 px-4 py-3">
@@ -505,22 +529,18 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
           <span className="truncate text-label font-medium text-foreground">{device.name}</span>
           <SetupState
             size="caption"
-            state={status.state}
-            label={status.label}
-            detail={
-              device.online
-                ? device.kind === "pool"
-                  ? "Hosts cloud machines"
-                  : undefined
-                : offlineHint
-                  ? offlineHint.detail
-                  : device.lastSeenAt
-                    ? `seen ${formatRelativeTimeAgo(device.lastSeenAt)}`
-                    : undefined
+            state={view.state}
+            label={view.label}
+            detail={view.detail}
+            title={
+              view.fragile
+                ? "Runs in a terminal: it stops when that terminal closes, on logout or reboot. Pair it again to install the background service."
+                : undefined
             }
-            className="shrink-0 max-sm:hidden"
+            action={view.fix ? <DeviceFix fix={view.fix} /> : undefined}
+            className="min-w-0 max-sm:hidden"
           />
-          <SetupStateDot state={status.state} className="sm:hidden" />
+          <SetupStateDot state={view.state} className="sm:hidden" />
         </div>
         <div className="truncate font-mono text-micro text-muted-foreground-2">
           {device.hostname} · {device.os}/{device.arch}
