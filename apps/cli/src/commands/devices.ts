@@ -27,13 +27,15 @@ import {
 
 export type DevicesCommandOptions = MachinesCommandOptions & {
   shared?: boolean;
+  /** setup-key: print the command for a host of cloud machines (`--pool`, admins). */
+  pool?: boolean;
   /** list: only cloud machines (`--machines`) or only paired devices (`--paired`). */
   machines?: boolean;
   paired?: boolean;
 };
 
 const USAGE =
-  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|pairings|approve|reject|revoke|rm> [...args]';
+  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args]';
 
 /** Subcommands that are cloud machine lifecycle operations (handled by the machines runner). */
 const MACHINE_SUBCOMMANDS = new Set([
@@ -113,6 +115,27 @@ export const formatDevicesOverviewText = (
   if (machines) parts.push(formatMachineListText(machines, colorize, now, 'Cloud machines'));
   if (devices) parts.push(formatDeviceListText(devices, colorize, now, 'Paired devices'));
   return parts.join('\n\n');
+};
+
+/** The public one-line installer for `ton618-daemon` (apps/site/public/install.sh). */
+export const INSTALL_COMMAND = 'curl -fsSL https://ton618.ai-skills.sh/install.sh | sh';
+
+export const formatPairCommand = (serverUrl: string, key: string, pool = false): string =>
+  `ton618-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}${pool ? ' --pool' : ''}`;
+
+export const formatSetupKeyText = (
+  command: string,
+  expiresAt: string,
+  colorize: boolean,
+  now: Date
+): string => {
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  return [
+    bold('On the computer you are adding:'),
+    `  ${INSTALL_COMMAND}`,
+    `  ${command}`,
+    `Single use, expires ${formatUntil(expiresAt, now)}. It connects with no approval code.`,
+  ].join('\n');
 };
 
 export const formatPairingListText = (
@@ -342,6 +365,20 @@ export const runDevicesCommand = async (
     { feature: 'device pairing', noun: 'device', ref, listCommand: 'ton devices list' },
     async () => {
       switch (subcommand) {
+        case 'setup-key':
+        case 'pair-command': {
+          // Headless computers (TON-146): the web dialog leads with the desktop app, so the
+          // terminal path mints its single-use key here.
+          const key = await client.createDeviceSetupKey(options.shared === true || options.pool === true ? 'shared' : 'personal');
+          const command = formatPairCommand(key.serverUrl, key.key, options.pool === true);
+          if (json) {
+            writeJson(runtime, { ...key, command, installCommand: INSTALL_COMMAND });
+            return 0;
+          }
+          writeLine(runtime, formatSetupKeyText(command, key.expiresAt, colorize, now));
+          return 0;
+        }
+
         case 'pairings':
         case 'pending': {
           const pairings = await client.listDevicePairings();
@@ -431,7 +468,8 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
     .option('--hours <n>', 'Keep-awake hours 1-4 (keep-awake, default 4)')
     .option('--limit <n>', 'Max events (events, default 50)')
-    .option('--shared', 'Share the device with the workspace (approve; default personal)')
+    .option('--shared', 'Share the device with the workspace (approve, setup-key; default personal)')
+    .option('--pool', 'Command for a host of cloud machines (setup-key; admins, always shared)')
     .option('-y, --yes', 'Skip delete/revoke confirmation (required with --ai)');
 
 /**

@@ -1,18 +1,22 @@
 import * as React from "react";
-import { Check, Copy, Laptop, MoreHorizontal, Server, Trash2 } from "lucide-react";
+import { Laptop, MoreHorizontal, Server, Trash2 } from "lucide-react";
 import {
+  DESKTOP_RELEASES_URL,
+  detectDesktopArch,
+  detectDesktopPlatform,
+  resolveDesktopDownload,
   useApprovePairing,
   useAuthMe,
-  useCreateDeviceSetupKey,
   useDevicePairings,
   useDevices,
-  useMachinesConfig,
   usePlatform,
   useRejectPairing,
   useRevokeDevice,
   useUpdateDevice,
+  type DesktopArch,
+  type DesktopDownload,
+  type DesktopOS,
   type DevicePairing,
-  type DeviceSetupKey,
   type PairedDevice,
   type PlatformDesktopConnection,
 } from "@ton618/core";
@@ -32,14 +36,22 @@ import {
   Label,
   SegmentedControl,
   SegmentedControlItem,
+  SetupRow,
+  SetupState,
+  SetupStateAction,
+  SetupStateDot,
   Skeleton,
-  cn,
+  Ton618AppIcon,
+  buttonVariants,
   copyText,
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
-import { Disclosure } from "../common/disclosure";
-import { resolvePairCommand } from "../devboxes/devbox-utils";
+import {
+  DEVICE_TERMINAL_DOCS_URL,
+  deviceSetupState,
+  resolveThisComputerView,
+} from "./add-device-model";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
 
@@ -479,6 +491,7 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const canShare = useCanShareDevices();
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const status = deviceSetupState(device);
 
   return (
     <div data-slot="device-row" className="flex items-center gap-3 px-4 py-3">
@@ -488,23 +501,25 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-label font-medium text-foreground">{device.name}</span>
-          <span
-            aria-label={device.online ? "Online" : "Offline"}
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              device.online ? "bg-success" : "bg-muted-foreground-3",
-            )}
+          <SetupState
+            size="caption"
+            state={status.state}
+            label={status.label}
+            detail={
+              device.online
+                ? device.kind === "pool"
+                  ? "Hosts cloud machines"
+                  : undefined
+                : device.lastSeenAt
+                  ? `seen ${formatRelativeTimeAgo(device.lastSeenAt)}`
+                  : undefined
+            }
+            className="shrink-0 max-sm:hidden"
           />
-          <span className="shrink-0 text-caption text-muted-foreground-2 max-sm:hidden">
-            {device.kind === "pool" ? "Hosts cloud machines" : "Device"} ·{" "}
-            {device.online ? "Online" : "Offline"}
-          </span>
+          <SetupStateDot state={status.state} className="sm:hidden" />
         </div>
         <div className="truncate font-mono text-micro text-muted-foreground-2">
           {device.hostname} · {device.os}/{device.arch}
-          {!device.online && device.lastSeenAt
-            ? ` · seen ${formatRelativeTimeAgo(device.lastSeenAt)}`
-            : ""}
         </div>
       </div>
       <div title={ACCESS_HELP}>
@@ -603,83 +618,6 @@ function DeviceRowSkeleton(): React.JSX.Element {
   );
 }
 
-function CopyCommandBox({ command }: { command: string }): React.JSX.Element {
-  const [copied, setCopied] = React.useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        void copyText(command).then((ok) => {
-          if (ok) {
-            setCopied(true);
-            toast.success("Copied command");
-            window.setTimeout(() => setCopied(false), 1600);
-          }
-        })
-      }
-      className="group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg bg-secondary/65 px-3 py-2.5 text-left transition-colors hover:bg-secondary"
-    >
-      <span
-        aria-hidden="true"
-        className="shrink-0 font-mono text-[12px] text-muted-foreground-3 select-none"
-      >
-        $
-      </span>
-      <code
-        title={command}
-        className="mask-fade-r min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap text-foreground no-scrollbar"
-      >
-        {command}
-      </code>
-      <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground-2 transition-colors group-hover:text-foreground">
-        {copied ? (
-          <>
-            <Check className="size-3.5 text-success" />
-            <span>Copied</span>
-          </>
-        ) : (
-          <Copy className="size-3.5" />
-        )}
-      </span>
-    </button>
-  );
-}
-
-/** Same footprint as CopyCommandBox while its command loads. */
-function CopyCommandSkeleton(): React.JSX.Element {
-  return (
-    <div
-      aria-hidden="true"
-      className="flex w-full items-center gap-2.5 rounded-lg bg-secondary/65 px-3 py-2.5"
-    >
-      <span className="shrink-0 font-mono text-[12px] text-muted-foreground-3 select-none">$</span>
-      <Skeleton className="h-[18px] w-3/4 rounded-[3px]" />
-    </div>
-  );
-}
-
-function Step({
-  n,
-  title,
-  children,
-}: {
-  n: number;
-  title: string;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex items-center gap-2 text-caption font-medium text-foreground">
-        <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
-          {n}
-        </span>
-        <span>{title}</span>
-      </div>
-      <div className="flex min-w-0 flex-col gap-1 pl-6">{children}</div>
-    </div>
-  );
-}
-
 /** Whether the caller may share devices (admins, owners, the local owner). */
 export function useCanShareDevices(): boolean {
   const me = useAuthMe();
@@ -696,14 +634,94 @@ const SCOPE_HINT: Record<Access, string> = {
   shared: "Everyone in the workspace can use it.",
 };
 
-/** The install line shown before `pair` (served by the site; see apps/site/public/install.sh). */
-export const INSTALL_COMMAND = "curl -fsSL https://ton618.ai-skills.sh/install.sh | sh";
+
+/** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
+function useDesktopDownload(): DesktopDownload {
+  const [platform, setPlatform] = React.useState<{ os: DesktopOS; arch: DesktopArch }>(() =>
+    typeof navigator === "undefined"
+      ? { os: "macos", arch: "arm64" }
+      : detectDesktopPlatform(navigator.userAgent, navigator.maxTouchPoints),
+  );
+  React.useEffect(() => {
+    let live = true;
+    void detectDesktopArch().then((arch) => {
+      if (live && arch) setPlatform((prev) => (prev.arch === arch ? prev : { ...prev, arch }));
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return React.useMemo(() => resolveDesktopDownload(platform.os, platform.arch), [platform]);
+}
+
+/** Pixel down-arrow in the mark's 1-bit style (same glyph as the site's download button). */
+function DownloadGlyph(): React.JSX.Element {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 8 8" className="size-3" fill="currentColor" shapeRendering="crispEdges">
+      <rect x="3" y="0" width="2" height="4" />
+      <rect x="1" y="3" width="6" height="1" />
+      <rect x="2" y="4" width="4" height="1" />
+      <rect x="3" y="5" width="2" height="1" />
+      <rect x="0" y="7" width="8" height="1" />
+    </svg>
+  );
+}
 
 /**
- * "This Mac" in the desktop app: one click registers this computer with the signed-in account
- * (Remote mode). In Local mode this computer already is the server's own Local Machine.
+ * The web's way to add a computer (TON-146 R3): the desktop app. Logo, one download button for
+ * this OS and CPU, and one line on what happens next. Signing in to the app adds the computer.
  */
-function ThisComputerCard({
+export function DesktopDownloadCard(): React.JSX.Element {
+  const download = useDesktopDownload();
+  return (
+    <div
+      data-slot="desktop-download"
+      className="flex flex-col gap-4 rounded-lg border-[0.5px] border-border-2 px-4 py-4"
+    >
+      <div className="flex items-center gap-3">
+        <Ton618AppIcon size={40} />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-label font-medium text-foreground">TON 618 Desktop</span>
+          <span className="text-caption text-muted-foreground-2">
+            Sign in once. This computer is added and stays connected.
+          </span>
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <a
+          href={download.url}
+          data-slot="desktop-download-button"
+          className={buttonVariants({ size: "sm", className: "gap-2" })}
+        >
+          <DownloadGlyph />
+          <span>{download.label}</span>
+        </a>
+        <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
+          <span className="tabular-nums">{download.note}</span>
+          {download.alternates.map((alt) => (
+            <React.Fragment key={alt.url}>
+              <span aria-hidden="true" className="text-muted-foreground-3">
+                ·
+              </span>
+              <a
+                href={alt.url}
+                className="text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
+              >
+                {alt.label}
+              </a>
+            </React.Fragment>
+          ))}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "This Mac" inside the desktop app: one click registers this computer with the signed-in
+ * account (Remote mode) at the chosen scope. In Local mode it already is the Local Machine.
+ */
+function ThisComputerRow({
   access,
   onAdded,
 }: {
@@ -714,10 +732,11 @@ function ThisComputerCard({
   const desktopAuth = platform.desktopAuth;
   const devicesQuery = useDevices();
   const update = useUpdateDevice();
-  const [conn, setConn] = React.useState<PlatformDesktopConnection | null>(null);
+  const [conn, setConn] = React.useState<PlatformDesktopConnection | null | undefined>(undefined);
   const [busy, setBusy] = React.useState(false);
-  const label = platform.os === "macos" ? "This Mac" : "This computer";
-  const addLabel = platform.os === "macos" ? "Add this Mac" : "Add this computer";
+  const isMac = platform.os === "macos";
+  const title = isMac ? "This Mac" : "This computer";
+  const computer = isMac ? "this Mac" : "this computer";
 
   const refresh = React.useCallback(async () => {
     if (!desktopAuth) return;
@@ -736,20 +755,26 @@ function ThisComputerCard({
   const device = conn?.nodeId
     ? (devicesQuery.data ?? []).find((d) => d.nodeId === conn.nodeId && !d.revokedAt)
     : undefined;
-  const added = conn?.mode === "local" || Boolean(device);
+  const view = resolveThisComputerView(conn, device, { busy, computer });
 
   const add = async () => {
     setBusy(true);
     try {
       const res = await desktopAuth.enrollRelay();
       if (!res.ok || !res.nodeId) {
-        toast.error(res.error || `Couldn't add ${label === "This Mac" ? "this Mac" : "this computer"}`);
+        toast.error(res.error || `Couldn't add ${computer}`);
         return;
       }
       if (access === "shared") {
-        await update.mutateAsync({ nodeId: res.nodeId, patch: { access } }).catch(() => undefined);
+        try {
+          await update.mutateAsync({ nodeId: res.nodeId, patch: { access } });
+        } catch (err) {
+          toast.error(
+            `Added ${computer} as Personal. ${err instanceof Error ? err.message : "Couldn't share it."}`,
+          );
+        }
       }
-      toast.success(label === "This Mac" ? "Added this Mac" : "Added this computer");
+      toast.success(`Added ${computer}`);
       await refresh();
       onAdded();
     } finally {
@@ -757,62 +782,84 @@ function ThisComputerCard({
     }
   };
 
-  let detail: string;
-  let action: React.ReactNode = null;
-  if (!conn) {
-    detail = "";
-  } else if (conn.mode === "local") {
-    detail = "Added as Local Machine";
-  } else if (!conn.signedIn) {
-    detail = "Sign in to add it";
-    action = (
-      <Button size="xs" onClick={() => void desktopAuth.startBrowserSignIn()}>
-        Sign in
-      </Button>
-    );
-  } else if (device) {
-    detail = `Added · ${device.access === "shared" ? "Shared" : "Personal"}`;
-  } else {
-    detail = "Runs threads on this computer";
-    action = (
-      <Button size="xs" disabled={busy} onClick={() => void add()}>
-        {busy ? "Adding…" : addLabel}
-      </Button>
-    );
-  }
-
   return (
     <div
       data-slot="this-computer"
-      className="flex items-center gap-3 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5"
+      className="overflow-hidden rounded-lg border-[0.5px] border-border-2"
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
-        <Laptop className="size-3.5" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-caption font-medium text-foreground">{label}</span>
-        {conn ? (
-          <span className="flex items-center gap-1 truncate text-micro text-muted-foreground-2">
-            {added && <Check className="size-3 shrink-0 text-success" />}
-            {detail}
-          </span>
-        ) : (
-          <div className="flex items-center">
-            <LineStrut className="text-micro" />
-            <Skeleton className="h-3 w-32 rounded-[3px]" />
-          </div>
-        )}
-      </div>
-      {action}
+      <SetupRow
+        icon={<Laptop />}
+        title={title}
+        state={view.state}
+        stateLabel={view.label}
+        stateDetail={view.detail}
+        dimIcon={view.state === "found" || view.state === "signed_out"}
+        action={
+          view.action === "add" ? (
+            <Button size="xs" onClick={() => void add()}>
+              {isMac ? "Add this Mac" : "Add this computer"}
+            </Button>
+          ) : view.action === "sign_in" ? (
+            <Button size="xs" variant="outline" onClick={() => void desktopAuth.startBrowserSignIn()}>
+              Sign in
+            </Button>
+          ) : null
+        }
+      />
     </div>
   );
 }
 
 /**
- * Add a device: one flow for every computer. Pick the scope once; on the desktop app add this
- * computer in one click; for any other computer install the daemon and run one command that
- * carries a single-use setup key (no approval code). Hosting cloud machines (pool nodes) is
- * a quiet admin-only option.
+ * Watches the device list while the dialog is open: a computer that signs in to the desktop app
+ * (or pairs) shows up as "Connected <name>", and gets the scope picked here.
+ */
+function useNewDeviceWatcher(open: boolean, access: Access): PairedDevice | null {
+  const devicesQuery = useDevices({ enabled: open });
+  const update = useUpdateDevice();
+  const updateRef = React.useRef(update.mutate);
+  updateRef.current = update.mutate;
+  const known = React.useRef<Set<string> | null>(null);
+  const [fresh, setFresh] = React.useState<PairedDevice | null>(null);
+  const devices = devicesQuery.data;
+
+  React.useEffect(() => {
+    if (!open) {
+      known.current = null;
+      setFresh(null);
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || !devices) return;
+    const live = devices.filter((d) => !d.revokedAt);
+    const ids = new Set(live.map((d) => d.nodeId));
+    if (known.current === null) {
+      known.current = ids;
+      return;
+    }
+    const added = live.find((d) => !known.current?.has(d.nodeId));
+    known.current = ids;
+    if (!added) return;
+    setFresh(added);
+    if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
+      updateRef.current(
+        { nodeId: added.nodeId, patch: { access: "shared" } },
+        { onError: (err) => toast.error(err.message) },
+      );
+    }
+  }, [open, devices, access]);
+
+  if (!fresh) return null;
+  const current = devices?.find((d) => d.nodeId === fresh.nodeId);
+  return current ?? fresh;
+}
+
+/**
+ * Add a device (TON-146): desktop first. On the web, download TON 618 Desktop (logo, one button
+ * for this OS and CPU); signing in to it adds the computer. In the desktop app, add this
+ * computer in one click. Terminal setup for headless servers and cloud-machine hosts lives in
+ * the docs only; a code started without a key is approved from the Devices page.
  */
 export function AddDeviceDialog({
   open,
@@ -823,53 +870,14 @@ export function AddDeviceDialog({
 }): React.JSX.Element {
   const platform = usePlatform();
   const canShare = useCanShareDevices();
-  const machinesConfig = useMachinesConfig();
-  const devicesQuery = useDevices({ enabled: open });
-  const mint = useCreateDeviceSetupKey();
   const [access, setAccess] = React.useState<Access>("personal");
-  const [setupKey, setSetupKey] = React.useState<DeviceSetupKey | null>(null);
-  const [connected, setConnected] = React.useState<string | null>(null);
-  const [codeOpen, setCodeOpen] = React.useState(false);
-  const knownDevices = React.useRef<Set<string> | null>(null);
-  const mintRef = React.useRef(mint.mutate);
-  mintRef.current = mint.mutate;
+  const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
+  const fresh = useNewDeviceWatcher(open, access);
+  const [linkCopied, setLinkCopied] = React.useState(false);
 
-  // A fresh key whenever the dialog opens or the scope changes.
   React.useEffect(() => {
-    if (!open) {
-      setSetupKey(null);
-      setConnected(null);
-      knownDevices.current = null;
-      return;
-    }
-    setSetupKey(null);
-    mintRef.current(access, {
-      onSuccess: setSetupKey,
-      onError: (err) => toast.error(err.message),
-    });
-  }, [open, access]);
-
-  // A device that shows up while the dialog is open used the key: say so, mint the next one.
-  const devices = devicesQuery.data;
-  React.useEffect(() => {
-    if (!open || !devices) return;
-    const ids = new Set(devices.filter((d) => !d.revokedAt).map((d) => d.nodeId));
-    if (knownDevices.current === null) {
-      knownDevices.current = ids;
-      return;
-    }
-    const fresh = devices.find((d) => !d.revokedAt && !knownDevices.current?.has(d.nodeId));
-    knownDevices.current = ids;
-    if (fresh) {
-      setConnected(fresh.name);
-      mintRef.current(access, { onSuccess: setSetupKey });
-    }
-  }, [open, devices, access]);
-
-  const serverUrl = setupKey?.serverUrl || platform.apiBaseUrl;
-  const pairCommand = setupKey ? resolvePairCommand(serverUrl, false, setupKey.key) : null;
-  const poolCommand = setupKey ? resolvePairCommand(serverUrl, true, setupKey.key) : null;
-  const showPool = canShare && Boolean(machinesConfig.data?.enabled);
+    if (!open) setLinkCopied(false);
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -901,72 +909,62 @@ export function AddDeviceDialog({
             </span>
           </div>
 
-          {platform.isDesktop && platform.desktopAuth && (
-            <ThisComputerCard access={access} onAdded={() => onOpenChange(false)} />
+          {desktop ? (
+            <>
+              <ThisComputerRow access={access} onAdded={() => onOpenChange(false)} />
+              <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
+                <span className="min-w-0 text-muted-foreground-2">
+                  Another computer: install TON 618 Desktop there and sign in.
+                </span>
+                <SetupStateAction
+                  className="shrink-0 text-caption"
+                  onClick={() =>
+                    void copyText(DESKTOP_RELEASES_URL).then((ok) => {
+                      if (ok) setLinkCopied(true);
+                    })
+                  }
+                >
+                  {linkCopied ? "Link copied" : "Copy link"}
+                </SetupStateAction>
+              </div>
+            </>
+          ) : (
+            <DesktopDownloadCard />
           )}
 
-          <div className="flex min-w-0 flex-col gap-3">
-            {platform.isDesktop && platform.desktopAuth && (
-              <span className="text-micro font-medium text-muted-foreground-2">
-                Another computer
-              </span>
-            )}
-            <Step n={1} title="Install">
-              <CopyCommandBox command={INSTALL_COMMAND} />
-            </Step>
-            <Step n={2} title="Connect">
-              {pairCommand ? <CopyCommandBox command={pairCommand} /> : <CopyCommandSkeleton />}
-              <span
-                data-slot="pair-status"
-                className="flex items-center gap-1 text-micro text-muted-foreground-2"
-              >
-                {connected ? (
-                  <>
-                    <Check className="size-3 shrink-0 text-success" />
-                    <span className="truncate">Connected {connected}.</span>
-                  </>
-                ) : (
-                  <span>Connects on its own. Keep it running.</span>
-                )}
-              </span>
-            </Step>
-          </div>
-
-          <div className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
-            <span>Started without a key?</span>
-            <button
-              type="button"
-              data-slot="approve-code"
-              className="font-medium text-foreground underline-offset-2 hover:underline"
-              onClick={() => setCodeOpen(true)}
-            >
-              Approve its code
-            </button>
-          </div>
-
-          {showPool && (
-            <Disclosure label="Host cloud machines">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-micro text-muted-foreground-2">
-                  A Docker server that runs the workspace's cloud machines. Always shared.
-                </span>
-                {poolCommand ? (
-                  <CopyCommandBox command={poolCommand} />
-                ) : (
-                  <CopyCommandSkeleton />
-                )}
-              </div>
-            </Disclosure>
+          {!desktop && (
+            <SetupState
+              data-slot="device-watch"
+              size="micro"
+              live
+              state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
+              label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to sign in"}
+              detail={
+                fresh
+                  ? fresh.access === "shared" || access === "shared"
+                    ? "Shared"
+                    : "Personal"
+                  : undefined
+              }
+            />
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="items-center sm:justify-between">
+          <a
+            href={DEVICE_TERMINAL_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+            data-slot="terminal-docs"
+            className="text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline max-sm:order-last max-sm:self-center"
+          >
+            Headless server? Set it up from a terminal
+          </a>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </DialogFooter>
       </DialogContent>
-      <ApproveCodeDialog open={codeOpen} onClose={() => setCodeOpen(false)} />
     </Dialog>
   );
 }
