@@ -1,17 +1,17 @@
 import { resolve } from "node:path";
-import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // Runtime deps (electron-updater, fix-path, ...) stay in node_modules inside app.asar.
+    build: { externalizeDeps: true },
   },
   preload: {
-    // Bundle `@electron-toolkit/preload` into the preload output so renderer
-    // windows running with `sandbox: true` can execute a single self-contained
-    // CJS preload bundle without external `require(...)` failures.
-    plugins: [externalizeDepsPlugin({ exclude: ["@electron-toolkit/preload"] })],
+    // The app window runs with `sandbox: true`: its preload can only `require("electron")`, so
+    // everything else is bundled into one self-contained CJS file.
+    build: { externalizeDeps: false },
   },
   renderer: {
     server: {
