@@ -42,10 +42,11 @@ type PeerHub struct {
 	onCrewWake    func(botID, message string, source *protocol.MessageSource)
 	onPeerDropped func(orphanedThreadIDs []string)
 
-	mu      sync.RWMutex
-	peers   map[string]*peerConn // sockPath -> peerConn
-	threads map[string]*peerConn // threadID -> owning peerConn
-	closed  bool
+	mu         sync.RWMutex
+	peers      map[string]*peerConn // sockPath -> peerConn
+	threads    map[string]*peerConn // threadID -> owning peerConn
+	tokenCache map[string]peerTokenEntry
+	closed     bool
 }
 
 // PeerHubConfig configures a PeerHub.
@@ -406,6 +407,59 @@ func (h *PeerHub) GetContextUsage(ctx context.Context, threadID string) (*protoc
 		return nil, err
 	}
 	return &out, nil
+}
+
+// LookupTurnToken asks the draining peers whether one of them minted the turn token with this
+// sha256 hex hash (prod runs without a shared kv, so a draining turn's token lives only in the
+// process that runs the turn). Positive answers are cached briefly; the turn's own process
+// revokes the token when the turn ends, so the cache never outlives that by more than
+// peerTokenCacheTTL.
+func (h *PeerHub) LookupTurnToken(ctx context.Context, hash string) (json.RawMessage, time.Time, bool) {
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		return nil, time.Time{}, false
+	}
+	now := time.Now()
+	h.mu.RLock()
+	if c, ok := h.tokenCache[hash]; ok && now.Before(c.until) {
+		h.mu.RUnlock()
+		return c.principal, c.expires, true
+	}
+	peers := make([]*peerConn, 0, len(h.peers))
+	for _, pc := range h.peers {
+		peers = append(peers, pc)
+	}
+	h.mu.RUnlock()
+	for _, pc := range peers {
+		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		var out peerTurnToken
+		err := doPeerJSON(lctx, pc.client, http.MethodGet, "/turn-tokens/"+url.PathEscape(hash), nil, &out)
+		cancel()
+		if err != nil || len(out.Principal) == 0 || !now.Before(out.ExpiresAt) {
+			continue
+		}
+		h.mu.Lock()
+		if h.tokenCache == nil {
+			h.tokenCache = make(map[string]peerTokenEntry)
+		}
+		for k, c := range h.tokenCache {
+			if !now.Before(c.until) {
+				delete(h.tokenCache, k)
+			}
+		}
+		h.tokenCache[hash] = peerTokenEntry{principal: out.Principal, expires: out.ExpiresAt, until: now.Add(peerTokenCacheTTL)}
+		h.mu.Unlock()
+		return out.Principal, out.ExpiresAt, true
+	}
+	return nil, time.Time{}, false
+}
+
+const peerTokenCacheTTL = 15 * time.Second
+
+type peerTokenEntry struct {
+	principal json.RawMessage
+	expires   time.Time
+	until     time.Time
 }
 
 func newUnixHTTPClient(sockPath string, timeout time.Duration) *http.Client {

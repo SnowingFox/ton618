@@ -60,11 +60,47 @@ It needs `go`, `git`, `rsync`, `cloudflared`, the SSH key `~/.ssh/id_ed25519_ton
    unattended security updates (`apt/`);
 4. runs `remote.sh release`: `bun install`, `next build` for docs and site (on the host, about
    3 minutes; the swap covers the build peak), switches `/opt/ton618/current` to
-   `/opt/ton618/releases/<rev>`, restarts the three services and keeps the last 3 releases;
+   `/opt/ton618/releases/<rev>`, hands `ton618-server` and `ton618-gateway` over to the new
+   binaries without cutting anything ([Zero-downtime deploys](#zero-downtime-deploys-ton-145)),
+   restarts site + docs and keeps the last 3 releases;
 5. waits for the three local health checks.
 
-The deployed commit is in `/opt/ton618/REVISION`. To roll back, run `deploy.sh <older-ref>`.
-For the server alone, `/opt/ton618/bin/ton618-server.prev` is the previous binary.
+The deployed commit is in `/opt/ton618/REVISION` (and `revision` in `/api/health`). To roll
+back, run `deploy.sh <older-ref>`. For the server alone, `/opt/ton618/bin/ton618-server.prev`
+is the previous binary.
+
+### Zero-downtime deploys (TON-145)
+
+A deploy never cancels a running agent turn or cuts a model stream.
+
+- **ton618-server** (`Type=notify`, `NotifyAccess=all`, `KillMode=process`,
+  `ExecReload=kill -USR2`): `remote.sh` puts the new binary at `/opt/ton618/bin/ton618-server`
+  and runs `systemctl reload ton618-server`. The running server starts that binary with its
+  listening socket (the hot-reload handoff `make reload` uses locally). The new process
+  reports `READY=1` + `MAINPID=<itself>` and serves every new request. The old one stays in
+  the cgroup and keeps running its turns until they finish, at most `TON618_DRAIN_TIMEOUT`
+  (default 30m). Turns still running then end as "Interrupted by a server update": resumable,
+  and the next message (or Retry) continues the same session. Paired devices get `node.drain`
+  and open a session to the new process at once; the old one keeps only the sockets its turns
+  use. The deploy checks that `/api/health` reports the new `pid` and `revision`.
+- **Hard restart** only on a first start, when the unit or `/etc/ton618/env` changed (a
+  reload keeps the old environment; checksums in `/opt/ton618/state`), or when the service is
+  down. It first waits for the main process's running turns (`TON618_DEPLOY_IDLE_WAIT`,
+  default 600 s). Generations that are already draining survive a stop or restart
+  (`KillMode=process`).
+- If the new binary does not take over within 90 s, the deploy fails, the old process keeps
+  serving and the previous binary is put back at the path.
+- If the new process crashes while the old one drains, the old one starts a replacement.
+- **ton618-gateway**: a changed binary gets SIGUSR2 (same handoff: the old process finishes the
+  Official streams it serves, cap `TON618_GATEWAY_DRAIN_TIMEOUT`, 30m); unchanged, only
+  `systemctl reload` (SIGHUP: routes). It restarts only when its unit or `gateway.env` (keys)
+  changed. `magpie` and `ton618-supply-net` restart only when their unit, rules or version
+  changed.
+- site + docs are restarted (stateless; a page load during the ~2 s restart may 502).
+
+Check a drain: `curl -s 127.0.0.1:8000/api/health` (`drainingPeers`, `drainingTurns`),
+`systemctl status ton618-server` (the draining process is listed in the cgroup) and
+`journalctl -u ton618-server | grep drain`.
 
 ## Configuration
 

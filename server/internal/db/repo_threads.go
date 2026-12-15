@@ -731,7 +731,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		UPDATE turns
 		SET status = 'cancelled',
 			error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
-			error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
+			error_message = COALESCE(NULLIF(error_message, ''), 'Interrupted by a server update. Send a message or Retry to continue.'),
 			completed_at = COALESCE(completed_at, $1)
 		WHERE status IN ('running', 'queued')` + filterClause("thread_id", 2)
 	if scoped {

@@ -5,7 +5,9 @@
 #
 # Cross-compiles ton618-server for linux/amd64 here, uploads it with a `git archive` of the
 # ref, then on the host: provisions what is missing (remote.sh setup), builds apps/site and
-# apps/docs, switches /opt/ton618/current and restarts the three services.
+# apps/docs, switches /opt/ton618/current, hands ton618-server and ton618-gateway over to the
+# new binaries without cutting running turns or model streams (TON-145; README: Deploys) and
+# restarts site + docs.
 #
 # Env: TON618_DEPLOY_HOST (ubuntu@170.106.106.170), TON618_DEPLOY_KEY (~/.ssh/id_ed25519_ton618_deploy)
 # SSH goes through the Cloudflare tunnel (public :22 is closed): this needs the ~/.ssh/config
@@ -35,7 +37,8 @@ tmpsrc="$STAGE/src"
 mkdir -p "$tmpsrc" && tar -xzf "$STAGE/source.tar.gz" -C "$tmpsrc" server
 for cmd in ton618-server ton618-gateway; do
   [ -d "$tmpsrc/server/cmd/$cmd" ] || continue
-  (cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+  (cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+    -ldflags="-s -w -X github.com/SnowingFox/ton618/server/internal/api.ServerRevision=$REV" \
     -o "$STAGE/$cmd" "./cmd/$cmd")
 done
 rm -rf "$tmpsrc"

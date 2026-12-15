@@ -2,6 +2,7 @@ package hotreload
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -392,5 +393,45 @@ func TestSpawnAndHandoffTransfersListenerFD(t *testing.T) {
 	n, _ := resp.Body.Read(buf)
 	if got := string(buf[:n]); got != "pong-from-child" {
 		t.Fatalf("expected pong-from-child, got %q", got)
+	}
+}
+
+// TestPeerHubLooksUpDrainingTurnTokens (TON-145): the active generation resolves a turn token
+// a draining generation minted, through the drain socket, and stops once that peer forgets it.
+func TestPeerHubLooksUpDrainingTurnTokens(t *testing.T) {
+	dir, err := os.MkdirTemp("", "t618tk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	ctrl := &fakeTurnController{activeTurns: map[string]string{"thread-1": "turn-1"}}
+	drainSrv, err := StartDrainServer(filepath.Join(dir, "p-4343.sock"), ctrl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drainSrv.Close()
+	expires := time.Now().Add(time.Hour)
+	var mu sync.Mutex
+	known := map[string]bool{"hash-live": true}
+	drainSrv.SetTurnTokenLookup(func(hash string) (json.RawMessage, time.Time, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !known[hash] {
+			return nil, time.Time{}, false
+		}
+		return json.RawMessage(`{"kind":"turn","workspaceId":"ws","threadId":"thread-1","turnId":"turn-1"}`), expires, true
+	})
+
+	hub := NewPeerHub(PeerHubConfig{Dir: dir})
+	defer hub.Close()
+	hub.DiscoverAndAttach(context.Background())
+
+	raw, exp, ok := hub.LookupTurnToken(context.Background(), "hash-live")
+	if !ok || !strings.Contains(string(raw), `"turnId":"turn-1"`) || !exp.Equal(expires.UTC()) && exp.Sub(expires).Abs() > time.Second {
+		t.Fatalf("lookup = %s %v %v", raw, exp, ok)
+	}
+	if _, _, ok := hub.LookupTurnToken(context.Background(), "hash-unknown"); ok {
+		t.Fatal("unknown token resolved")
 	}
 }

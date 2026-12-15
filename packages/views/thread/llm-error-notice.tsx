@@ -2,6 +2,10 @@ import * as React from "react";
 import { AlertCircle, CloudOff } from "lucide-react";
 import { ErrorModelChip } from "./route-error-notice";
 
+/** A server update (restart, crash, drain cap) ended the turn, not the user (TON-145). */
+export const SERVER_RESTARTED_CODE = "server_restarted";
+export const SERVER_RESTARTED_LABEL = "Interrupted by a server update";
+
 const LLM_GATEWAY_ERROR_CODES = new Set([
   "user_gateway_error",
   "gateway_connection_error",
@@ -72,7 +76,7 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   process_exit_error: "Agent process exited unexpectedly",
   process_exited_unexpectedly: "Agent process exited unexpectedly",
   stream_read_error: "Lost connection to agent",
-  server_restarted: "Server restarted",
+  server_restarted: "Interrupted by a server update",
   context_length_exceeded: "Context limit reached",
   prompt_too_long: "Context limit reached",
   content_policy_violation: "Response blocked by policy",

@@ -1,336 +1,52 @@
 package hotreload
 
 import (
-	"bufio"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/handoff"
 )
 
-const (
-	EnvInheritedListenerFD        = "TON618_INHERITED_LISTENER_FD"
-	EnvInheritedMachineListenerFD = "TON618_INHERITED_MACHINE_LISTENER_FD"
-	EnvInheritedMachineAddr       = "TON618_INHERITED_MACHINE_ADDR"
-	EnvReadyFD                    = "TON618_READY_FD"
-	EnvReloadBin                  = "TON618_RELOAD_BIN"
-	EnvHotReloadDir               = "TON618_HOTRELOAD_DIR"
+// The listener handoff itself lives in internal/handoff (stdlib only, shared with
+// ton618-gateway, TON-145). These names keep the server's existing call sites.
 
-	readySentinel = "READY"
+const (
+	EnvInheritedListenerFD        = handoff.EnvInheritedListenerFD
+	EnvInheritedMachineListenerFD = handoff.EnvInheritedMachineListenerFD
+	EnvInheritedMachineAddr       = handoff.EnvInheritedMachineAddr
+	EnvReadyFD                    = handoff.EnvReadyFD
+	EnvReloadBin                  = handoff.EnvReloadBin
+	EnvHotReloadDir               = handoff.EnvHotReloadDir
 )
 
 // ReloadResult summarizes a completed hot-reload handoff.
-type ReloadResult struct {
-	OldPID        int `json:"oldPid"`
-	NewPID        int `json:"newPid"`
-	DrainingTurns int `json:"drainingTurns"`
-}
+type ReloadResult = handoff.ReloadResult
 
-// DirFor returns a short per-instance Unix socket directory under os.TempDir()
-// (kept well below macOS's 104-byte sun_path limit) scoped by addr + dbURL.
-func DirFor(addr, dbURL string) string {
-	if override := strings.TrimSpace(os.Getenv(EnvHotReloadDir)); override != "" {
-		return override
-	}
-	sum := sha256.Sum256([]byte(strings.TrimSpace(addr) + "|" + strings.TrimSpace(dbURL)))
-	tag := hex.EncodeToString(sum[:4])
-	return filepath.Join(os.TempDir(), fmt.Sprintf("t618-%d-%s", os.Getuid(), tag))
-}
+// Child is a spawned server generation (see handoff.Child).
+type Child = handoff.Child
 
-// PeerSocketPath returns the Unix domain socket path for a draining server PID.
-func PeerSocketPath(dir string, pid int) string {
-	return filepath.Join(dir, fmt.Sprintf("p-%d.sock", pid))
-}
+func DirFor(addr, dbURL string) string          { return handoff.DirFor(addr, dbURL) }
+func PeerSocketPath(dir string, pid int) string { return handoff.PeerSocketPath(dir, pid) }
+func ActivePIDPath(dir string) string           { return handoff.ActivePIDPath(dir) }
+func EnsureDir(dir string) error                { return handoff.EnsureDir(dir) }
+func WriteActivePID(dir string, pid int) error  { return handoff.WriteActivePID(dir, pid) }
+func ResolveExecutable() string                 { return handoff.ResolveExecutable() }
+func SignalReady()                              { handoff.SignalReady() }
 
-// ActivePIDPath returns the file tracking the currently active server PID.
-func ActivePIDPath(dir string) string {
-	return filepath.Join(dir, "active.pid")
-}
+func AcquireListener(addr string) (net.Listener, bool, error) { return handoff.AcquireListener(addr) }
 
-// EnsureDir creates the hot-reload socket directory with 0700 permissions.
-func EnsureDir(dir string) error {
-	return os.MkdirAll(dir, 0o700)
-}
-
-// WriteActivePID atomically writes pid to <dir>/active.pid.
-func WriteActivePID(dir string, pid int) error {
-	if err := EnsureDir(dir); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%d.tmp", ActivePIDPath(dir), pid)
-	if err := os.WriteFile(tmp, []byte(fmt.Sprintf("%d\n", pid)), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, ActivePIDPath(dir))
-}
-
-// ResolveExecutable captures the absolute path of the current binary at startup
-// (before any in-place `mv` replacement can happen on disk).
-func ResolveExecutable() string {
-	if override := strings.TrimSpace(os.Getenv(EnvReloadBin)); override != "" {
-		if abs, err := filepath.Abs(override); err == nil {
-			return abs
-		}
-		return override
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	exe = strings.TrimSuffix(exe, " (deleted)")
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
-		return strings.TrimSuffix(resolved, " (deleted)")
-	}
-	return exe
-}
-
-// AcquireListener returns an inherited TCP listener if TON618_INHERITED_LISTENER_FD is set,
-// or opens a fresh TCP listener on addr. The bool indicates whether the listener was inherited.
-func AcquireListener(addr string) (net.Listener, bool, error) {
-	if rawFD := strings.TrimSpace(os.Getenv(EnvInheritedListenerFD)); rawFD != "" {
-		fd, err := strconv.Atoi(rawFD)
-		if err != nil || fd < 3 {
-			return nil, false, fmt.Errorf("invalid %s=%q", EnvInheritedListenerFD, rawFD)
-		}
-		f := os.NewFile(uintptr(fd), "ton618-inherited-listener")
-		if f == nil {
-			return nil, false, fmt.Errorf("failed to wrap inherited listener fd %d", fd)
-		}
-		ln, err := net.FileListener(f)
-		_ = f.Close()
-		if err != nil {
-			return nil, false, fmt.Errorf("net.FileListener(fd=%d): %w", fd, err)
-		}
-		return ln, true, nil
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, false, err
-	}
-	return ln, false, nil
-}
-
-// AcquireMachineListener returns the inherited machine-facing TCP listener and its bound
-// address if the parent server handed one off across a hot reload. Returns (nil, "", false, nil)
-// on a normal cold start.
 func AcquireMachineListener() (net.Listener, string, bool, error) {
-	rawFD := strings.TrimSpace(os.Getenv(EnvInheritedMachineListenerFD))
-	if rawFD == "" {
-		return nil, "", false, nil
-	}
-	fd, err := strconv.Atoi(rawFD)
-	if err != nil || fd < 3 {
-		return nil, "", false, fmt.Errorf("invalid %s=%q", EnvInheritedMachineListenerFD, rawFD)
-	}
-	f := os.NewFile(uintptr(fd), "ton618-inherited-machine-listener")
-	if f == nil {
-		return nil, "", false, fmt.Errorf("failed to wrap inherited machine listener fd %d", fd)
-	}
-	ln, err := net.FileListener(f)
-	_ = f.Close()
-	if err != nil {
-		return nil, "", false, fmt.Errorf("net.FileListener(machine fd=%d): %w", fd, err)
-	}
-	addr := strings.TrimSpace(os.Getenv(EnvInheritedMachineAddr))
-	if addr == "" && ln.Addr() != nil {
-		addr = ln.Addr().String()
-	}
-	return ln, addr, true, nil
+	return handoff.AcquireMachineListener()
 }
 
-// SignalReady notifies the parent process (if any) via TON618_READY_FD that the new server
-// has booted and is actively accepting traffic on the handed-off listener.
-func SignalReady() {
-	rawFD := strings.TrimSpace(os.Getenv(EnvReadyFD))
-	if rawFD == "" {
-		return
-	}
-	fd, err := strconv.Atoi(rawFD)
-	if err != nil || fd < 3 {
-		return
-	}
-	f := os.NewFile(uintptr(fd), "ton618-ready-pipe")
-	if f == nil {
-		return
-	}
-	_, _ = f.WriteString(readySentinel + "\n")
-	_ = f.Close()
+func SpawnAndHandoff(execPath string, args []string, ln net.Listener, extraEnv map[string]string, readyTimeout time.Duration) (int, error) {
+	return handoff.SpawnAndHandoff(execPath, args, ln, extraEnv, readyTimeout)
 }
 
-type fileListener interface {
-	File() (*os.File, error)
+func SpawnAndHandoffWithMachine(execPath string, args []string, ln, machineLn net.Listener, machineAddr string, extraEnv map[string]string, readyTimeout time.Duration) (int, error) {
+	return handoff.SpawnAndHandoffWithMachine(execPath, args, ln, machineLn, machineAddr, extraEnv, readyTimeout)
 }
 
-// SpawnAndHandoff spawns execPath with a duplicated copy of ln (FD 3) and a readiness pipe (FD 4),
-// then waits up to readyTimeout for the child to call SignalReady(). If the child fails to boot or
-// times out, it is terminated and an error is returned while the caller's listener remains intact.
-func SpawnAndHandoff(
-	execPath string,
-	args []string,
-	ln net.Listener,
-	extraEnv map[string]string,
-	readyTimeout time.Duration,
-) (int, error) {
-	return SpawnAndHandoffWithMachine(execPath, args, ln, nil, "", extraEnv, readyTimeout)
-}
-
-// SpawnAndHandoffWithMachine is SpawnAndHandoff plus optional handoff of the machine-facing
-// listener (FD 5) so hot reloads preserve the exact machine listener port for running and
-// sleeping cloud machine containers.
-func SpawnAndHandoffWithMachine(
-	execPath string,
-	args []string,
-	ln net.Listener,
-	machineLn net.Listener,
-	machineAddr string,
-	extraEnv map[string]string,
-	readyTimeout time.Duration,
-) (int, error) {
-	if strings.TrimSpace(execPath) == "" {
-		return 0, errors.New("reload executable path is empty")
-	}
-	info, err := os.Stat(execPath)
-	if err != nil {
-		return 0, fmt.Errorf("reload binary %q not accessible: %w", execPath, err)
-	}
-	if info.IsDir() {
-		return 0, fmt.Errorf("reload binary %q is a directory", execPath)
-	}
-
-	fl, ok := ln.(fileListener)
-	if !ok {
-		return 0, fmt.Errorf("listener %T does not support File() handoff", ln)
-	}
-	lnFile, err := fl.File()
-	if err != nil {
-		return 0, fmt.Errorf("dup listener fd: %w", err)
-	}
-	defer func() { _ = lnFile.Close() }()
-
-	readyR, readyW, err := os.Pipe()
-	if err != nil {
-		return 0, fmt.Errorf("create ready pipe: %w", err)
-	}
-	defer func() { _ = readyR.Close() }()
-
-	extraFiles := []*os.File{lnFile, readyW} // FD 3 = main listener, FD 4 = readyW
-	childExtra := make(map[string]string, len(extraEnv)+2)
-	for k, v := range extraEnv {
-		childExtra[k] = v
-	}
-	var machineLnFile *os.File
-	if machineLn != nil {
-		if mfl, ok := machineLn.(fileListener); ok {
-			if mf, err := mfl.File(); err == nil {
-				machineLnFile = mf
-				defer func() { _ = machineLnFile.Close() }()
-				extraFiles = append(extraFiles, machineLnFile) // FD 5 = machine listener
-				childExtra[EnvInheritedMachineListenerFD] = "5"
-				addr := strings.TrimSpace(machineAddr)
-				if addr == "" && machineLn.Addr() != nil {
-					addr = machineLn.Addr().String()
-				}
-				childExtra[EnvInheritedMachineAddr] = addr
-			}
-		}
-	}
-
-	if readyTimeout <= 0 {
-		readyTimeout = 20 * time.Second
-	}
-
-	cmd := exec.Command(execPath, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.ExtraFiles = extraFiles
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Env = buildChildEnv(os.Environ(), childExtra, machineLnFile != nil)
-
-	if err := cmd.Start(); err != nil {
-		_ = readyW.Close()
-		return 0, fmt.Errorf("start reloaded server %q: %w", execPath, err)
-	}
-	// Close parent's write end so readyR sees EOF immediately if the child crashes early.
-	_ = readyW.Close()
-
-	childPID := cmd.Process.Pid
-
-	readyCh := make(chan error, 1)
-	go func() {
-		scanner := bufio.NewScanner(readyR)
-		if scanner.Scan() && strings.TrimSpace(scanner.Text()) == readySentinel {
-			readyCh <- nil
-			return
-		}
-		if scanErr := scanner.Err(); scanErr != nil {
-			readyCh <- fmt.Errorf("read child ready signal: %w", scanErr)
-			return
-		}
-		readyCh <- errors.New("reloaded server exited before signaling ready")
-	}()
-
-	timer := time.NewTimer(readyTimeout)
-	defer timer.Stop()
-
-	select {
-	case err := <-readyCh:
-		if err == nil {
-			// Detach from child process; it now owns its own lifecycle.
-			_ = cmd.Process.Release()
-			return childPID, nil
-		}
-		killChildGroup(childPID)
-		if waitErr := cmd.Wait(); waitErr != nil {
-			return 0, fmt.Errorf("reloaded server exited before ready: %w", waitErr)
-		}
-		return 0, err
-	case <-timer.C:
-		killChildGroup(childPID)
-		_ = cmd.Wait()
-		return 0, fmt.Errorf("timed out after %s waiting for reloaded server (pid=%d) to become ready", readyTimeout, childPID)
-	}
-}
-
-func killChildGroup(pid int) {
-	if pid <= 0 {
-		return
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	time.AfterFunc(2*time.Second, func() {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-	})
-}
-
-func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []string {
-	merged := make(map[string]string, len(base)+len(extra)+2)
-	for _, kv := range base {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		merged[k] = v
-	}
-	if !hasMachineLn {
-		delete(merged, EnvInheritedMachineListenerFD)
-		delete(merged, EnvInheritedMachineAddr)
-	}
-	for k, v := range extra {
-		merged[k] = v
-	}
-	merged[EnvInheritedListenerFD] = "3"
-	merged[EnvReadyFD] = "4"
-
-	out := make([]string, 0, len(merged))
-	for k, v := range merged {
-		out = append(out, k+"="+v)
-	}
-	return out
+func SpawnChild(execPath string, args []string, ln, machineLn net.Listener, machineAddr string, extraEnv map[string]string, readyTimeout time.Duration) (*Child, error) {
+	return handoff.SpawnChild(execPath, args, ln, machineLn, machineAddr, extraEnv, readyTimeout)
 }

@@ -44,6 +44,10 @@ import (
 
 var ServerVersion = "0.2.1"
 
+// ServerRevision is the git revision the binary was built from (deploy.sh sets it with
+// -ldflags -X); /api/health reports it so a deploy can tell the new binary is serving.
+var ServerRevision = ""
+
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
 	cfg          config.Config

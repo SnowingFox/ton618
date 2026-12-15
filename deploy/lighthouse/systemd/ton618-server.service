@@ -4,7 +4,23 @@ After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
-Type=simple
+# Zero-downtime deploys (TON-145). `systemctl reload` sends SIGUSR2: the server starts the
+# binary at ExecStart's path (the deploy put the new one there) with the listening socket.
+# The new process reports READY=1 + MAINPID=<itself> (sd_notify, NotifyAccess=all), and the
+# old one keeps running in this cgroup until its agent turns finish (cap
+# TON618_DRAIN_TIMEOUT, default 30m; turns still running then end as "Interrupted by a server
+# update", resumable). KillMode=process: a later stop/restart signals only the main process,
+# never a draining one (a draining process ends its remaining turns on SIGTERM). A hard
+# restart is only for a first install, a changed unit/env, or a broken process.
+Type=notify
+NotifyAccess=all
+ExecReload=/bin/kill -USR2 $MAINPID
+# After a reload the main process is not systemd's own child, and systemd would SIGKILL it
+# right after SIGTERM; this waits for its graceful shutdown (turns end resumable) instead.
+ExecStop=/bin/sh -c 'kill -TERM $$MAINPID 2>/dev/null; while kill -0 $$MAINPID 2>/dev/null; do sleep 0.5; done'
+KillMode=process
+TimeoutStartSec=60
+TimeoutStopSec=60
 User=ton618
 Group=ton618
 WorkingDirectory=/var/lib/ton618
@@ -24,6 +40,9 @@ Environment=TON618_LOCAL_SECRET_FILE=/var/lib/ton618/local-secret
 Environment=TON618_MACHINE_ADDR_FILE=/var/lib/ton618/machine-addr.json
 Environment=TON618_BLOB_DIR=/var/lib/ton618/blobs
 Environment=TON618_WORKTREE_ROOT=/var/lib/ton618/worktrees
+# Handoff sockets of draining server generations: a stable path, so a server that starts after
+# a hard restart still finds (and keeps streaming) turns an older generation is draining.
+Environment=TON618_HOTRELOAD_DIR=/var/lib/ton618/hotreload
 ExecStart=/opt/ton618/bin/ton618-server
 Restart=always
 RestartSec=3

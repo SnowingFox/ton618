@@ -108,6 +108,39 @@ type DrainServer struct {
 	mu     sync.RWMutex
 	subs   map[chan []byte]struct{}
 	closed bool
+
+	// tokenLookup answers GET /turn-tokens/{hash} for turn tokens this process minted, so the
+	// active generation accepts them while this one drains (TON-145).
+	tokenLookup func(hash string) (json.RawMessage, time.Time, bool)
+}
+
+// SetTurnTokenLookup installs the lookup for turn tokens this process minted (by sha256 hex).
+func (d *DrainServer) SetTurnTokenLookup(fn func(hash string) (principal json.RawMessage, expires time.Time, ok bool)) {
+	d.mu.Lock()
+	d.tokenLookup = fn
+	d.mu.Unlock()
+}
+
+// peerTurnToken is the GET /turn-tokens/{hash} reply.
+type peerTurnToken struct {
+	Principal json.RawMessage `json:"principal"`
+	ExpiresAt time.Time       `json:"expiresAt"`
+}
+
+func (d *DrainServer) handleTurnToken(w http.ResponseWriter, r *http.Request) {
+	d.mu.RLock()
+	fn := d.tokenLookup
+	d.mu.RUnlock()
+	if fn == nil {
+		writePeerErr(w, http.StatusNotFound, "not_found", "unknown turn token")
+		return
+	}
+	p, expires, ok := fn(chi.URLParam(r, "hash"))
+	if !ok {
+		writePeerErr(w, http.StatusNotFound, "not_found", "unknown turn token")
+		return
+	}
+	writePeerJSON(w, http.StatusOK, peerTurnToken{Principal: p, ExpiresAt: expires})
 }
 
 // StartDrainServer creates and starts a DrainServer listening on sockPath.
@@ -152,6 +185,7 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 	r.Post("/threads/{id}/tasks/{taskId}/stop", d.handleStopTask)
 	r.Post("/threads/{id}/btw", d.handleAskBtw)
 	r.Get("/threads/{id}/context", d.handleGetContext)
+	r.Get("/turn-tokens/{hash}", d.handleTurnToken)
 
 	d.httpSrv = &http.Server{
 		Handler:           r,
