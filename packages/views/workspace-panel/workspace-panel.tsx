@@ -67,6 +67,7 @@ import { SubagentSideView } from "../thread/subagent-side-view";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
+import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
@@ -167,9 +168,15 @@ function FlowTabLabel({ flowIdOrCode }: { flowIdOrCode: string }): React.JSX.Ele
     if (query.error) return <span className="whitespace-nowrap text-muted-foreground-3">Flow</span>;
     return <IssueTabLabelSkeleton />;
   }
+  return <FlowTabLabelLoaded flow={flow} />;
+}
+
+function FlowTabLabelLoaded({ flow }: { flow: Flow }): React.JSX.Element {
+  // Same rule as the run list (TON-151): a step in progress whose crew thread works right now.
+  const working = useWorkingSteps(flow).size > 0 && flow.state === "active";
   return (
     <span className="flex items-center gap-1.5" title={`${flow.code} ${flow.title}`}>
-      {flow.steps.some((s) => s.status === "in_progress" && s.thread?.status === "running") ? (
+      {working ? (
         <DotGridLoader size={10} label="Working" className="shrink-0 text-foreground/75" />
       ) : (
         <Workflow className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
@@ -774,6 +781,7 @@ export function WorkspacePanel({
                 onOpenBotFile={(path) => openBotFile(threadId, path, defaults)}
                 onOpenSubagent={(taskId) => openSubagent(threadId, taskId, defaults)}
                 onOpenIssue={handleOpenIssue}
+                onOpenIssueTab={handleOpenIssue}
                 onOpenWorkspaceFile={onOpenWorkspaceFile}
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
@@ -830,6 +838,7 @@ export function WorkspacePanel({
               initialFlow={activeFlowId ?? flowFocus.code}
               initialStep={activeFlowId ? undefined : flowFocus.step}
               onOpenThread={onNavigateThread}
+              onOpenIssue={handleOpenIssue}
             />
           )}
 

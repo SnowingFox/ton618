@@ -5,6 +5,7 @@ import { Skeleton } from "@ton618/ui";
 import { useCaptainPRIndex } from "./flow-hover";
 import { FlowRuns } from "./flow-runs";
 import { useCaptainFlows } from "./flows-tab";
+import type { IssueTabRef } from "./workspace-panel-store";
 
 /** Runs shown on Overview; the rest are one click away in the Flows tab. */
 const OVERVIEW_RUNS = 1;
@@ -18,12 +19,15 @@ export function FlowsSummaryRow({
   captainName = "the captain",
   onOpen,
   onOpenThread,
+  onOpenIssue,
 }: {
   captainId: string;
   captainName?: string;
   /** Open the Flows tab (optionally on one request and step). */
   onOpen: (flowCode?: string, stepKey?: string) => void;
   onOpenThread?: (threadId: string) => void;
+  /** Open a step's issue in its own panel tab (from the step hover). */
+  onOpenIssue?: (issue: IssueTabRef) => void;
   onJumpToRequest?: (flow: Flow) => void;
 }) {
   const { query, active, saveOrder } = useCaptainFlows(captainId, "active");
@@ -59,6 +63,7 @@ export function FlowsSummaryRow({
             prIndex={prIndex}
             onReorder={saveOrder}
             onOpenThread={onOpenThread}
+            onOpenIssue={onOpenIssue}
             limit={OVERVIEW_RUNS}
             onOpenStep={(code, key) => onOpen(code, key)}
           />
