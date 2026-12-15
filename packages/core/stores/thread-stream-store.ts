@@ -1543,8 +1543,10 @@ function reduceThreadEventInner(
     case "plan_proposed": {
       const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
       let blocksById = closed.blocksById;
+      // A plan the agent carried on with by itself is a record, not a review request.
+      const proceeding = event.status === "proceeding";
 
-      if (prev.pendingPlan && prev.pendingPlan.planId !== event.planId) {
+      if (!proceeding && prev.pendingPlan && prev.pendingPlan.planId !== event.planId) {
         const oldPlanBlock = blocksById[prev.pendingPlan.id];
         if (oldPlanBlock && oldPlanBlock.kind === "plan") {
           blocksById = {
@@ -1572,7 +1574,7 @@ function reduceThreadEventInner(
         title: event.title,
         overview: event.overview,
         markdown: event.markdown,
-        status: "proposed",
+        status: proceeding ? "proceeding" : "proposed",
         createdAt: existing?.createdAt ?? ts,
         updatedAt: ts,
       };
@@ -1594,14 +1596,16 @@ function reduceThreadEventInner(
           ...prev.planBlockIdByPlanId,
           [event.planId]: id,
         },
-        pendingPlan: block,
-        status: deriveThreadStatus(
-          prev.pendingApprovals,
-          prev.pendingQuestions,
-          block,
-          prev.activeTurnId,
-          "awaiting_plan",
-        ),
+        pendingPlan: proceeding ? prev.pendingPlan : block,
+        status: proceeding
+          ? prev.status
+          : deriveThreadStatus(
+              prev.pendingApprovals,
+              prev.pendingQuestions,
+              block,
+              prev.activeTurnId,
+              "awaiting_plan",
+            ),
       };
     }
 

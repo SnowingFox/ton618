@@ -103,6 +103,9 @@ const (
 	PlanChangesRequested PlanStatus = "changes_requested"
 	PlanEditedApproved   PlanStatus = "edited_and_approved"
 	PlanSuperseded       PlanStatus = "superseded"
+	// PlanProceeding: the agent left plan mode on its own and carried on with the plan (crew
+	// threads under a captain); it was never offered for review, so it has no Build button.
+	PlanProceeding PlanStatus = "proceeding"
 )
 
 // PlanDecision matches @ton618/core/protocol PlanDecision.

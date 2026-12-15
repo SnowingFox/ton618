@@ -59,6 +59,9 @@ type TurnRequest struct {
 	Prompt             string
 	Attachments        []protocol.TurnAttachment
 	Mode               string // "normal" | "plan"
+	// AutoProceedPlans: a plan the agent proposes after entering plan mode on its own is not
+	// held for review; the agent carries on (crew threads, where no person is watching).
+	AutoProceedPlans bool
 	Model              string
 	RouteKind          protocol.ModelRouteKind
 	RouteMeta          RouteMeta

@@ -29,6 +29,7 @@ import {
 import { ResolvedApprovalPill } from "./approval-card";
 import { ResolvedPlanPill } from "./plan-tray";
 import { ResolvedQuestionPill } from "./question-tray";
+import { presentToolCall } from "./tool-presentation";
 import {
   describePeerToolCall,
   findTaskByRef,
@@ -419,9 +420,22 @@ export function CompactToolStepRow({
   block: ToolCallBlock;
   /** Needed to resolve SendMessage targets to subagent titles. */
   threadId?: string;
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   if (threadId && describePeerToolCall(block)) {
     return <PeerToolStepRow threadId={threadId} block={block} />;
+  }
+  const presentation = presentToolCall(block);
+  if (presentation?.kind === "hidden") return null;
+  if (presentation?.kind === "quiet") {
+    return (
+      <CollapsibleStep
+        action={presentation.action}
+        details={presentation.detail}
+        loading={block.status === "running"}
+        tone="tertiary"
+        collapsible={false}
+      />
+    );
   }
   if (block.category === "shell") {
     const input = normalizeToolInput(block.input);
