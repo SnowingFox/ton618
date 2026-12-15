@@ -184,8 +184,9 @@ type managedTurn struct {
 	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
 	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
 	shutdown atomic.Bool
-	// nodeID is the node (paired device, machine) the turn runs on; "" for the embedded node.
-	nodeID string
+	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
+	// embedded node: a draining server generation keeps that node's socket (TON-145).
+	runNode string
 	// planDecided is set when the user decided this turn's plan while the turn was still live
 	// (parked on background subagents, a pending steer or the idle grace). DecidePlan stops the
 	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
@@ -739,8 +740,8 @@ func (c *Coordinator) ActiveNodeIDs() map[string]bool {
 	defer c.mu.RUnlock()
 	out := make(map[string]bool, len(c.active))
 	for _, m := range c.active {
-		if m != nil && m.nodeID != "" {
-			out[m.nodeID] = true
+		if m != nil && m.runNode != "" {
+			out[m.runNode] = true
 		}
 	}
 	return out
@@ -1005,7 +1006,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	placeholder.turnID = turnRecord.ID
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
-	placeholder.nodeID = tgtCfg.NodeID
+	placeholder.runNode = tgtCfg.NodeID
 	c.mu.Unlock()
 	c.cfgMu.RLock()
 	onStart := c.onTurnStarted
@@ -1191,6 +1192,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.targetName = tgtCfg.Name
 	if tgtCfg.MachineID == "" {
 		l.m.nodeID = tgtCfg.NodeID
+	}
+	if tgtCfg.NodeID != "" {
+		l.m.runNode = tgtCfg.NodeID // a woken cloud machine's node is known only now
 	}
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are

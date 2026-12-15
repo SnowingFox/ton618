@@ -81,6 +81,10 @@ func TestNodeDrainHandsDaemonToNextGeneration(t *testing.T) {
 	sw.set(newHub)
 	oldHub.BeginDrain(map[string]bool{"device-d": true}, 50*time.Millisecond)
 	waitFor(t, "registration with the new generation", 5*time.Second, func() bool { _, ok := newHub.GetNode("device-d"); return ok })
+	// The draining generation's stream still counts as work (no idle self-upgrade under it).
+	if n := client.ActiveWork(); n < 1 {
+		t.Fatalf("ActiveWork while the old generation's stream runs = %d, want >= 1", n)
+	}
 
 	// The old generation's stream still delivers every line to the end.
 	var last string
