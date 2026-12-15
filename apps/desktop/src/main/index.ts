@@ -25,6 +25,8 @@ import { broadcastTabsToRenderers, registerBrowserIpc } from "./browser/ipc";
 import { BrowserManager } from "./browser/manager";
 import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
+import { isTrustedSender, registerAppWebContents, setAppRendererEntry } from "./ipc-guard";
+import { buildAppCsp, findDeepLinkArg, parseTon618DeepLink } from "./security";
 import { ServerManager } from "./server-manager";
 import { setupAutoUpdater, type AutoUpdaterHandle } from "./updater";
 import {
@@ -82,15 +84,16 @@ let authManager: AuthManager | null = null;
 let pendingDeepLinkUrl: string | null = null;
 
 function extractDeepLinkFromArgv(argv: readonly string[]): string | null {
-  for (const arg of argv) {
-    if (typeof arg === "string" && arg.startsWith("ton618://")) {
-      return arg;
-    }
-  }
-  return null;
+  return findDeepLinkArg(argv);
 }
 
 function handleIncomingDeepLink(rawUrl: string): void {
+  // Only `ton618://auth/callback?code=…&nonce=…` is accepted (see security.ts); anything else
+  // from the OS is dropped before it reaches the auth manager.
+  if (!parseTon618DeepLink(rawUrl)) {
+    console.warn("[ton618:security] ignored malformed ton618:// deep link");
+    return;
+  }
   if (!authManager) {
     pendingDeepLinkUrl = rawUrl;
     return;
@@ -150,6 +153,62 @@ browserHostBridge = new BrowserHostBridge({
   log: (message) => console.log(`[ton618:browser-host] ${message}`),
 });
 let cleanupBrowserIpc: (() => void) | null = null;
+
+// The app renderer document: the bundled file in builds, the Vite server in `electron-vite dev`.
+const RENDERER_ENTRY_FILE = join(__dirname, "../renderer/index.html");
+const DEV_RENDERER_URL =
+  is.dev && process.env["ELECTRON_RENDERER_URL"] ? process.env["ELECTRON_RENDERER_URL"] : undefined;
+const RENDERER_URL = DEV_RENDERER_URL ?? pathToFileURL(RENDERER_ENTRY_FILE).toString();
+setAppRendererEntry({ url: RENDERER_URL });
+
+/** Content-Security-Policy for the app renderer (never applied to browser tabs). */
+function currentAppCsp(): string {
+  const apiBaseUrls = [serverManager.apiBaseUrl];
+  if (authManager) {
+    apiBaseUrls.push(authManager.activeApiBaseUrl(serverManager.apiBaseUrl));
+  }
+  return buildAppCsp({ apiBaseUrls, devServerUrl: DEV_RENDERER_URL });
+}
+
+/**
+ * Lock down the app's default session (TON-115): CSP on the app document, no permission
+ * prompts (the app needs none), and a refusal for anything that tries to attach a <webview>.
+ * The built-in browser runs in its own `persist:ton618-browser` session (browser/manager.ts).
+ */
+function hardenDefaultSession(): void {
+  const ses = session.defaultSession;
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    // Only the app's own main-frame document gets the policy; the renderer cannot override it.
+    if (details.resourceType === "mainFrame" && isAppDocumentUrl(details.url)) {
+      const headers = { ...(details.responseHeaders ?? {}) };
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === "content-security-policy") delete headers[key];
+      }
+      headers["Content-Security-Policy"] = [currentAppCsp()];
+      callback({ responseHeaders: headers });
+      return;
+    }
+    callback({});
+  });
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    // Clipboard writes for the Copy buttons; nothing else (camera, mic, geolocation, ...).
+    callback(permission === "clipboard-sanitized-write");
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => permission === "clipboard-sanitized-write");
+}
+
+function isAppDocumentUrl(url: string): boolean {
+  try {
+    const target = new URL(url);
+    const entry = new URL(RENDERER_URL);
+    if (entry.protocol === "file:") {
+      return target.protocol === "file:" && target.pathname === entry.pathname;
+    }
+    return target.origin === entry.origin;
+  } catch {
+    return false;
+  }
+}
 
 function getWindowStatePath(): string {
   return windowStateFilePath(app.getPath("userData"));
@@ -405,10 +464,17 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      nodeIntegrationInWorker: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
     },
   });
 
   mainWindow = win;
+  registerAppWebContents(win.webContents);
 
   win.on("resize", scheduleWindowStateSave);
   win.on("move", scheduleWindowStateSave);
@@ -438,12 +504,7 @@ function createMainWindow(): BrowserWindow {
     return { action: "deny" };
   });
 
-  const rendererEntry = join(__dirname, "../renderer/index.html");
-  const rendererUrl =
-    is.dev && process.env["ELECTRON_RENDERER_URL"]
-      ? process.env["ELECTRON_RENDERER_URL"]
-      : pathToFileURL(rendererEntry).toString();
-  const parsedRendererUrl = new URL(rendererUrl);
+  const parsedRendererUrl = new URL(RENDERER_URL);
 
   win.webContents.on("will-navigate", (event, targetUrl) => {
     try {
@@ -465,10 +526,15 @@ function createMainWindow(): BrowserWindow {
     void openExternalSafely(targetUrl);
   });
 
-  if (is.dev && process.env["ELECTRON_RENDERER_URL"]) {
-    void win.loadURL(process.env["ELECTRON_RENDERER_URL"]);
+  // A redirect is a navigation the renderer did not choose: keep the window on the app.
+  win.webContents.on("will-redirect", (event, targetUrl) => {
+    if (!isAppDocumentUrl(targetUrl)) event.preventDefault();
+  });
+
+  if (DEV_RENDERER_URL) {
+    void win.loadURL(DEV_RENDERER_URL);
   } else {
-    void win.loadFile(rendererEntry);
+    void win.loadFile(RENDERER_ENTRY_FILE);
   }
 
   return win;
@@ -485,8 +551,12 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  // Register ton618:// protocol handler for browser-based desktop sign-in callbacks.
-  if (process.defaultApp) {
+  // Register ton618:// protocol handler for browser-based desktop sign-in callbacks. A scratch
+  // profile (TON618_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
+  // installed app.
+  if (userDataOverride) {
+    // Leave the OS registration alone.
+  } else if (process.defaultApp) {
     if (process.argv.length >= 2) {
       app.setAsDefaultProtocolClient("ton618", process.execPath, [
         resolve(process.argv[1]!),
@@ -512,6 +582,15 @@ if (!gotSingleInstanceLock) {
   });
 
   app.setName("TON 618");
+
+  // Every webContents the app creates (app window, browser tabs): no <webview> tags, and no
+  // window.open() that is not handled by a more specific handler (they set their own).
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-attach-webview", (event) => {
+      event.preventDefault();
+    });
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  });
 
   app.whenReady().then(async () => {
     electronApp.setAppUserModelId("dev.ton618.desktop");
@@ -541,6 +620,8 @@ if (!gotSingleInstanceLock) {
         }
       },
     });
+
+    hardenDefaultSession();
 
     // Strip Origin header on WebSocket upgrades so localhost / file:// renderer
     // origins connect cleanly to ton618-server. Inject the appropriate auth token:
@@ -587,6 +668,7 @@ if (!gotSingleInstanceLock) {
     let serverWasManagedBeforeInstall = false;
     updaterHandle = setupAutoUpdater({
       getWindows: () => BrowserWindow.getAllWindows(),
+      isTrustedSender: (event) => isTrustedSender(event as Electron.IpcMainInvokeEvent),
       onBeforeInstall: async () => {
         saveMainWindowState();
         serverWasManagedBeforeInstall = serverManager.isManaged();
