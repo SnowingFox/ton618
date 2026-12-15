@@ -29,6 +29,7 @@ import {
 import { signInErrorMessage } from "./github-model";
 import { SIGNIN_DOCS_URL, providerSignInError, signInLayout } from "./signin-model";
 import { MockSignInPanel } from "../devtool/mock-signin-panel";
+import { LocalDevSkip } from "./local-dev-skip";
 
 function resolveSignInError(code: string | null | undefined): string | null {
   if (!code) return null;
@@ -456,6 +457,7 @@ export function SignInPage(): React.JSX.Element {
               </p>
             </div>
           )}
+          {!desktopHandoffUrl && <LocalDevSkip />}
           {!desktopHandoffUrl && <MockSignInPanel />}
         </div>
       </main>

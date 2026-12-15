@@ -921,6 +921,7 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 				Title:    firstNonEmpty(p.Update.Title, ExtractPlanTitle(md)),
 				Overview: ExtractPlanOverview(md),
 				Markdown: md,
+				Status:   planStatusFor(t.req),
 			})
 		}
 

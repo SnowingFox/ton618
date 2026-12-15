@@ -2023,7 +2023,7 @@ function ThreadPageContent({
                   "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left transition-colors outline-none",
                   hasSecondaryTabs
                     ? isThreadTabActive
-                      ? "border-[0.5px] border-border-1 bg-card text-caption font-medium text-foreground shadow-plate"
+                      ? "border-[0.5px] border-border-1 bg-card text-caption text-foreground shadow-plate"
                       : "border-[0.5px] border-transparent text-caption text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                     : "-ml-1.5 text-label hover:bg-secondary",
                 )}
@@ -2102,9 +2102,14 @@ function ThreadPageContent({
                 >
                   {thread?.title || (isLoading ? "Loading…" : "Thread")}
                 </span>
-                {isThreadTabActive && (
-                  <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
-                )}
+                {/* Always rendered (fades only) so switching tabs never changes this tab's width. */}
+                <Pencil
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity",
+                    isThreadTabActive && "group-hover/title:opacity-100",
+                  )}
+                />
               </button>
 
               {/* Files browser tab */}
@@ -2132,7 +2137,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingFilesTab
-                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      ? "border-border-1 bg-card text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2197,14 +2202,14 @@ function ThreadPageContent({
                         }
                       }}
                       className={cn(
-                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          ? "border-border-1 bg-card text-foreground shadow-plate"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
                       {fileIconForName(fileName, "size-3.5")}
-                      <span className="min-w-0 truncate">{fileName}</span>
+                      <span className="min-w-0 flex-1 truncate">{fileName}</span>
                       <button
                         type="button"
                         aria-label={`Close ${fileName}`}
@@ -2253,7 +2258,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingChangesTab
-                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      ? "border-border-1 bg-card text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2320,9 +2325,9 @@ function ThreadPageContent({
                         }
                       }}
                       className={cn(
-                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          ? "border-border-1 bg-card text-foreground shadow-plate"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
@@ -2332,7 +2337,7 @@ function ThreadPageContent({
                           browserTab.loading && "animate-pulse",
                         )}
                       />
-                      <span className="min-w-0 truncate">{label}</span>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
                       <button
                         type="button"
                         aria-label={`Close browser tab ${label}`}

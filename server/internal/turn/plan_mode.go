@@ -67,6 +67,15 @@ func (c *Coordinator) maybeCaptureImplicitPlan(ctx context.Context, norm *Normal
 	return err == nil
 }
 
+// autoProceedPlans: a plan the agent proposes after entering plan mode on its own goes ahead
+// without review in threads no person is watching turn by turn: crew under a captain, captains,
+// and integration threads. A plan the user asked for (plan mode on) is always held for review.
+func autoProceedPlans(thread protocol.Thread) bool {
+	return thread.IsCaptain ||
+		strings.TrimSpace(thread.CaptainID) != "" ||
+		strings.TrimSpace(thread.IntegrationBotID) != ""
+}
+
 // looksLikePlan reports whether a final message is substantive enough to present as a plan:
 // at least minImplicitPlanChars long, or structured with markdown headings or lists.
 func looksLikePlan(markdown string) bool {
@@ -132,7 +141,7 @@ func (c *Coordinator) DecidePlan(
 	if plan.Status != string(protocol.PlanProposed) {
 		return fmt.Errorf("%w: %s is %s", ErrPlanAlreadyDecided, planID, plan.Status)
 	}
-	if err := c.endPlanningTurn(ctx, threadID, plan.TurnID); err != nil {
+	if err := c.endPlanningTurn(ctx, threadID, plan.TurnID, planID); err != nil {
 		return err
 	}
 
@@ -240,7 +249,7 @@ func (c *Coordinator) findPlanBlock(ctx context.Context, threadID, planID string
 // (planTurnID) is still live, it is stopped, background subagents included (the plan is its
 // result; whatever it was still waiting on is moot), and DecidePlan waits for it to finish. Any
 // other live turn on the thread is left alone: ErrTurnAlreadyActive.
-func (c *Coordinator) endPlanningTurn(ctx context.Context, threadID, planTurnID string) error {
+func (c *Coordinator) endPlanningTurn(ctx context.Context, threadID, planTurnID, planID string) error {
 	// The planning turn may live on a draining peer process (hot reload).
 	if p := c.peerProxy(); p != nil {
 		if peerTurn := p.ActiveTurnID(threadID); peerTurn != "" {
@@ -262,7 +271,9 @@ func (c *Coordinator) endPlanningTurn(ctx context.Context, threadID, planTurnID 
 	if !live {
 		return nil
 	}
-	if m.turnID == "" || m.turnID != planTurnID || !m.planMode || m.shutdown.Load() {
+	held, _ := m.heldPlanID.Load().(string)
+	holdsPlan := m.planMode || (planID != "" && held == planID)
+	if m.turnID == "" || m.turnID != planTurnID || !holdsPlan || m.shutdown.Load() {
 		// Another turn is running (or this one is a normal-mode turn still doing work, or the
 		// server is shutting down): don't end it on the user's behalf.
 		return ErrTurnAlreadyActive

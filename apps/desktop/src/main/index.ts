@@ -150,6 +150,14 @@ browserHostBridge = new BrowserHostBridge({
   wsBaseUrl: serverManager.wsBaseUrl,
   executor: browserManager,
   appVersion: app.getVersion(),
+  // TON-135: the server ties the browser to whoever the host socket authenticates as. In local
+  // mode that is the local owner, by its secret (loopback servers only, like every other
+  // request this app makes).
+  authorization: () => {
+    if (!isLocalServerRequest(serverManager.apiBaseUrl)) return undefined;
+    const secret = readLocalSecret();
+    return secret ? `Bearer ${secret}` : undefined;
+  },
   log: (message) => console.log(`[ton618:browser-host] ${message}`),
 });
 let cleanupBrowserIpc: (() => void) | null = null;
