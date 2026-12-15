@@ -180,7 +180,7 @@ export function IssueCommentComposer({
               {cand.kind === "captain" && cand.bot ? (
                 <BotAvatar bot={cand.bot} size={15} />
               ) : (
-                <ThreadChip code={cand.threadCode} title={cand.label} size={15} />
+                <ThreadChip id={cand.id.startsWith("crew:") ? cand.id.slice(5) : undefined} code={cand.threadCode} title={cand.label} size={15} />
               )}
               {cand.kind === "crew" && cand.sublabel && (
                 <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">

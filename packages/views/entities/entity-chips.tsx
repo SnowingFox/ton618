@@ -7,7 +7,6 @@ import {
   GitPullRequest,
   Laptop,
   Layers,
-  MessageSquare,
   Server,
 } from "lucide-react";
 import {
@@ -15,6 +14,7 @@ import {
   useProjects,
   useTargets,
   useThread,
+  useThreadLiveStatus,
   type BackgroundTask,
   type CaptainAvatar as CaptainAvatarValue,
   type ExecutionTarget,
@@ -41,6 +41,7 @@ import {
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { FleetStatusGlyph } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
+import { ThreadGlyph } from "./thread-glyph";
 import {
   formatPRReviewDecision,
   prChecksMeta,
@@ -1218,6 +1219,7 @@ export function ThreadEntityChip({
 
   const threadId = getThreadId(thread);
   const isCaptain = getThreadIsCaptain(thread);
+  const liveStatus = useThreadLiveStatus(threadId, thread.status);
   const href = isCaptain ? `/bots/${threadId}` : `/threads/${threadId}`;
   const displayCode = codeLabel?.trim() || thread.code?.trim();
   // A title without a TH code is still a named reference, even inside prose.
@@ -1249,7 +1251,7 @@ export function ThreadEntityChip({
             data-slot="thread-entity-chip"
             data-variant={treatment}
             data-thread-id={threadId}
-            data-thread-status={thread.status}
+            data-thread-status={liveStatus}
             aria-label={treatment === "icon" ? [displayCode, displayName].filter(Boolean).join(" ") || "Open thread" : undefined}
             onClick={handleNavigate}
             className={cn(
@@ -1264,9 +1266,11 @@ export function ThreadEntityChip({
         {children ?? (
           <>
             {!hideIcon && (
-              <MessageSquare aria-hidden="true" strokeWidth={1.75} className={cn(
-                "shrink-0 text-muted-foreground-2", treatment === "icon" ? "size-3.5" : "size-3",
-              )} />
+              <ThreadGlyph
+                threadId={threadId}
+                status={thread.status}
+                size={treatment === "icon" ? 14 : 12}
+              />
             )}
             {treatment === "inline" ? (
               <span data-chip-label className="min-w-0 self-baseline truncate tabular-nums">{displayCode}</span>

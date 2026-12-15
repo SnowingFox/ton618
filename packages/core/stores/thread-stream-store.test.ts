@@ -1070,6 +1070,48 @@ describe("optimistic turns & merged steers", () => {
     assert.equal(st.turnsById["optimistic-2"], undefined);
   });
 
+  it("a thread the server runs with no live stream events still shows running, then recovers (TON-138)", () => {
+    // The turn runs on a draining old server after a hot reload: the client never saw
+    // turn_started, only the detail (liveActive + activeTurnId) a hello-triggered refetch brings.
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-draining";
+    const base = makeBaseDetail({ thread: { ...makeBaseDetail().thread, id: tid } });
+    store.hydrate(tid, base);
+    assert.equal(useThreadStreamStore.getState().threads[tid]!.activeTurnId, null);
+
+    const liveTurn = {
+      id: "turn-on-peer",
+      threadId: tid,
+      userMessage: "[crew update] done",
+      harness: "claude-code" as const,
+      modelKey: "claude-opus-5-5",
+      routeId: "",
+      status: "running" as const,
+      startedAt: "2026-12-15T03:40:03Z",
+    };
+    store.hydrate(tid, {
+      ...base,
+      thread: { ...base.thread, status: "idle" },
+      turns: [liveTurn],
+      latestSeq: 5,
+      liveActive: true,
+      activeTurnId: "turn-on-peer",
+    });
+    let st = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(st.activeTurnId, "turn-on-peer");
+    assert.equal(st.status, "running");
+
+    // The peer finishes: its turn_completed is relayed and the UI settles.
+    store.applyEvent(tid, 6, "2026-12-15T03:46:52Z", {
+      type: "turn_completed",
+      turnId: "turn-on-peer",
+      completedAt: "2026-12-15T03:46:52Z",
+    });
+    st = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(st.activeTurnId, null);
+    assert.equal(st.turnsById["turn-on-peer"]?.status, "completed");
+  });
+
   it("restores live turn status during hydrate when server confirms liveActive", () => {
     const store = useThreadStreamStore.getState();
     const tid = "thr-live-cancelled-db";

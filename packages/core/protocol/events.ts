@@ -386,6 +386,12 @@ export type WSServerMessage =
       type: "hello";
       threadId: string;
       latestSeq: number;
+      /**
+       * The turn this server (or a draining older one) is running on the thread right now;
+       * absent when none. Sent on every (re)subscribe, so a client that missed `turn_started`
+       * (e.g. across a hot reload) still learns a turn is live (TON-138).
+       */
+      activeTurnId?: string;
       serverTime?: string;
     }
   | {
