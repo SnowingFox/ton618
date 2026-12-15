@@ -123,6 +123,7 @@ type drainingPeer struct {
 }
 
 func (p *drainingPeer) ActiveTurnID(string) string { return "peer-turn" }
+func (p *drainingPeer) DrainingTurnCount() int     { return 1 }
 func (p *drainingPeer) SteerTurn(_ context.Context, _ string, _ string, atts []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
 	for _, a := range atts {
 		if a.Kind == "image" && !strings.HasPrefix(a.DataURL, "data:") {

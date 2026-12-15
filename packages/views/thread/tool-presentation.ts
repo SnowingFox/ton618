@@ -40,6 +40,7 @@ const FALLBACK: Record<string, { kind: ToolKind; display: ToolDisplay }> = {
   enterplanmode: { kind: "plan_enter", display: "quiet" },
   skill: { kind: "skill", display: "quiet" },
   contextcompaction: { kind: "compaction", display: "quiet" },
+  ton618carryover: { kind: "carryover", display: "quiet" },
   imageview: { kind: "image_view", display: "quiet" },
   schedulewakeup: { kind: "schedule", display: "quiet" },
 };
@@ -61,6 +62,8 @@ function quietLine(kind: ToolKind | undefined, block: ToolCallBlock): ToolPresen
       return { kind: "quiet", action: running ? "Loading skill" : "Used skill", detail: text(input.skill) ?? text(input.name) };
     case "compaction":
       return { kind: "quiet", action: running ? "Compacting context" : "Compacted context" };
+    case "carryover":
+      return carryoverLine(input, running);
     case "image_view":
       return {
         kind: "quiet",
@@ -77,6 +80,34 @@ function quietLine(kind: ToolKind | undefined, block: ToolCallBlock): ToolPresen
       // A quiet tool this client doesn't know yet: its name, never its raw output.
       return { kind: "quiet", action: block.toolName };
   }
+}
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function turnsLabel(n: number): string {
+  return n === 1 ? "1 earlier turn" : `${n} earlier turns`;
+}
+
+/**
+ * The quiet line ton618 writes when a turn starts a new native session and the conversation
+ * comes along (TON-141): "Carried over 42 earlier turns · 30 summarized", or "Moved session
+ * from MacBook" when the harness's own session file moved with the thread.
+ */
+function carryoverLine(input: Record<string, unknown>, running: boolean): ToolPresentation {
+  const mode = text(input.mode);
+  if (mode === "session_moved") {
+    const from = text(input.from);
+    return { kind: "quiet", action: running ? "Moving session" : "Moved session", detail: from ? `from ${from}` : undefined };
+  }
+  const turns = count(input.turns);
+  const action = running ? "Carrying over conversation" : turns ? `Carried over ${turnsLabel(turns)}` : "Carried over conversation";
+  const summarized = count(input.summarized);
+  const omitted = count(input.omitted);
+  if (mode === "compacted" && summarized) return { kind: "quiet", action, detail: `${summarized} summarized` };
+  if (mode === "trimmed" && omitted) return { kind: "quiet", action, detail: `${omitted} oldest left out` };
+  return { kind: "quiet", action };
 }
 
 export function presentToolCall(block: ToolCallBlock): ToolPresentation | undefined {
