@@ -247,12 +247,19 @@ export class DaemonManager {
    * this computer already is a device there, so the desktop must not add a second one or run a
    * second daemon. Starts the service if it was stopped. Returns its node id, or null.
    */
-  async adoptExisting(wsUrl: string): Promise<{ nodeId: string } | null> {
+  async adoptExisting(
+    wsUrl: string,
+    canAdopt?: (nodeId: string) => Promise<boolean>,
+  ): Promise<{ nodeId: string } | null> {
     if (!this.serviceAllowed()) return null;
     const report = await this.service.status();
     if (!report?.paired || !report.nodeId || report.managedBy === "desktop") return null;
     if (!sameServerUrl(report.server, this.resolveTargetWsUrl(wsUrl))) return null;
-    if (!report.serviceStatus.running || !report.serviceStatus.enabled || !report.serviceStatus.installed) {
+    // Only a device of the signed-in person (someone else may have paired this computer).
+    if (canAdopt && !(await canAdopt(report.nodeId))) return null;
+    // A service someone stopped on purpose (`ton618-daemon stop`) stays stopped; only one that
+    // was never installed as a service is started here.
+    if (!report.serviceStatus.installed) {
       await this.service.start();
     }
     await this.stopChild();
@@ -333,7 +340,10 @@ export class DaemonManager {
    * stop the service and keep it stopped until the app starts it again.
    */
   async stopService(): Promise<void> {
-    if (!this.serviceMode) return;
+    if (!this.serviceMode) {
+      const report = await this.service.status();
+      if (!(report?.paired && report.managedBy === "desktop" && report.serviceStatus.installed)) return;
+    }
     this.stopServicePoll();
     await this.service.stop();
     this.serviceMode = false;

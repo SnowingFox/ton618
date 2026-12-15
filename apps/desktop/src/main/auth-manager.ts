@@ -60,9 +60,14 @@ export interface DaemonControllerLike {
   ): Promise<DaemonStatus>;
   stop(): Promise<DaemonStatus>;
   /** TON-143: adopt a background service the CLI installed for this server. */
-  adoptExisting?(wsUrl: string): Promise<{ nodeId: string } | null>;
+  adoptExisting?(
+    wsUrl: string,
+    canAdopt?: (nodeId: string) => Promise<boolean>,
+  ): Promise<{ nodeId: string } | null>;
   /** TON-143: sign-out removes the desktop's own background service and pairing. */
   removeService?(): Promise<void>;
+  /** TON-143: leaving remote mode stops the desktop's own background service. */
+  stopService?(): Promise<void>;
 }
 
 export interface AuthManagerOptions {
@@ -497,6 +502,12 @@ export class AuthManager extends EventEmitter {
     this.save();
 
     if (modeChanged || remoteUrlChanged) {
+      // The desktop's own service must not keep serving the old server (TON-143).
+      if (remoteUrlChanged) {
+        await this.daemonManager.removeService?.().catch(() => undefined);
+      } else if (input.mode === "local") {
+        await this.daemonManager.stopService?.().catch(() => undefined);
+      }
       await this.daemonManager.stop();
       await this.onModeTransition?.(input.mode);
       if (input.mode === "remote" && this.sessionToken) {
@@ -671,8 +682,25 @@ export class AuthManager extends EventEmitter {
   private async adoptCliService(): Promise<string | null> {
     const remote = normalizeHttpUrl(this.state.remoteUrl);
     if (!remote || !this.daemonManager.adoptExisting) return null;
+    const token = this.sessionToken;
+    // The CLI's device must be one the signed-in person can see (their own, or a shared one).
+    const canAdopt = async (nodeId: string): Promise<boolean> => {
+      if (!token) return false;
+      try {
+        const res = await this.fetchImpl(`${remote}/api/devices`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return false;
+        const devices = (await res.json()) as Array<{ nodeId?: unknown; ownerUserId?: unknown; access?: unknown }>;
+        const dev = Array.isArray(devices) ? devices.find((d) => d.nodeId === nodeId) : undefined;
+        if (!dev) return false;
+        return dev.access === "shared" || !this.state.userId || dev.ownerUserId === this.state.userId;
+      } catch {
+        return false;
+      }
+    };
     try {
-      const adopted = await this.daemonManager.adoptExisting(`${deriveWsBaseUrl(remote)}/ws/nodes`);
+      const adopted = await this.daemonManager.adoptExisting(`${deriveWsBaseUrl(remote)}/ws/nodes`, canAdopt);
       if (!adopted) return null;
       this.state.nodeId = adopted.nodeId;
       this.save();

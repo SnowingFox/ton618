@@ -319,15 +319,25 @@ describe("AuthManager device enrollment (TON-143)", () => {
     try {
       const { daemon, connectCalls } = createFakeDaemon();
       const adoptCalls: string[] = [];
-      daemon.adoptExisting = async (wsUrl) => {
+      const adoptable: boolean[] = [];
+      daemon.adoptExisting = async (wsUrl, canAdopt) => {
         adoptCalls.push(wsUrl);
-        return { nodeId: "device-from-cli" };
+        // The CLI paired this computer as someone else's device first, then as the user's own.
+        adoptable.push(Boolean(await canAdopt?.("device-of-someone-else")));
+        return (await canAdopt?.("device-from-cli")) ? { nodeId: "device-from-cli" } : null;
       };
       const enrollRequests: string[] = [];
       const fakeFetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/api/auth/desktop/exchange")) {
           return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u1" } }), { status: 200 });
+        }
+        if (url.endsWith("/api/devices")) {
+          // Personal devices of other people are not listed to the caller (server rule).
+          return new Response(
+            JSON.stringify([{ nodeId: "device-from-cli", ownerUserId: "u1", access: "personal" }]),
+            { status: 200 },
+          );
         }
         if (url.endsWith("/api/devices/enroll")) enrollRequests.push(url);
         return new Response("not found", { status: 404 });
@@ -347,6 +357,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
       const res = await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
       assert.equal(res.ok, true);
       assert.deepEqual(adoptCalls, ["wss://ton618.ai-skills.sh/ws/nodes"]);
+      assert.deepEqual(adoptable, [false]);
       assert.equal(enrollRequests.length, 0);
       assert.equal(connectCalls.length, 0);
       const conn = mgr.getConnection();

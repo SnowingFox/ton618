@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   dialog,
   Menu,
+  powerMonitor,
   nativeImage,
   nativeTheme,
   safeStorage,
@@ -620,6 +621,12 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     electronApp.setAppUserModelId("dev.ton618.desktop");
+
+    // Logout, restart and shutdown quit the app without the "Keep online?" prompt (it would
+    // block them); the device stays online (TON-143).
+    powerMonitor.on("shutdown", () => {
+      quitAnswered = true;
+    });
 
     // TON-143: the app opens at login so its local server and daemon come back after a
     // restart. A device added in remote mode does not need this: it runs as a background
