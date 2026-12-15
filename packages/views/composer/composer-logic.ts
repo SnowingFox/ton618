@@ -447,8 +447,9 @@ export type ComposerPrimaryControl = "stop" | "send";
 
 /**
  * While streaming with no sendable input, show only Stop; once the user enters
- * sendable text (or attaches files outside `/side`), swap directly to Send so
- * both buttons never appear side by side.
+ * sendable text (or attaches files outside `/side`), the primary control becomes
+ * Send (a steer that never interrupts). The running state itself never leaves:
+ * see `shouldShowComposerRunningIndicator`.
  */
 export function resolveComposerPrimaryControl(params: {
   isStreaming: boolean;
@@ -466,6 +467,18 @@ export function resolveComposerPrimaryControl(params: {
     hasInput = trimmed.length > 0 || params.hasAttachments;
   }
   return params.isStreaming && !hasInput ? "stop" : "send";
+}
+
+/**
+ * A turn is running and the primary control is Send (the user is typing a steer): the pixel
+ * loader sits beside Send, so the composer always shows the turn is live (TON-138: with text
+ * typed it used to look idle). Clearing the input brings Stop back.
+ */
+export function shouldShowComposerRunningIndicator(params: {
+  isStreaming: boolean;
+  primaryControl: ComposerPrimaryControl;
+}): boolean {
+  return params.isStreaming && params.primaryControl === "send";
 }
 
 /**

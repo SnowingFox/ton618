@@ -54,7 +54,8 @@ function isUnauthorizedError(error: unknown): boolean {
   return e.status === 401 || e.code === "unauthorized";
 }
 
-function createDefaultQueryClient(): QueryClient {
+/** The app's query client with its defaults (tests and embedders pass one to CoreProvider). */
+export function createDefaultQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -142,8 +143,19 @@ export function CoreProvider({
     if (!autoConnectWorkspaceEvents || !sessionReady) {
       return;
     }
+    let wasReconnecting = false;
     const unsubStatus = workspaceWs.onStatusChange((status) => {
       setWorkspaceWsStatus(status);
+      if (status === "reconnecting") {
+        wasReconnecting = true;
+      } else if (status === "connected" && wasReconnecting) {
+        wasReconnecting = false;
+        // Back after a drop (a hot reload closes every socket): thread status events sent
+        // meanwhile are gone, so refresh what thread glyphs and rows read (TON-138).
+        void queryClient.invalidateQueries({ queryKey: ["threads", "list"] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
+      }
     });
     const unsubEvents = workspaceWs.onEvent((event) => {
       applyWorkspaceEventToQueryClient(queryClient, event);

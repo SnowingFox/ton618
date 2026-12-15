@@ -15,6 +15,7 @@ import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
+import { ThreadGlyph } from "../entities/thread-glyph";
 import {
   MENTION_CATEGORIES,
   type MentionCategoryId,
@@ -73,6 +74,15 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
         <span className="inline-flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">
           {fileIconForName(String(meta.name ?? entity.label))}
         </span>
+      );
+    case "threads":
+      return (
+        <ThreadGlyph
+          threadId={entity.key.startsWith("threads:") ? entity.key.slice("threads:".length) : undefined}
+          status={typeof meta.status === "string" ? meta.status : undefined}
+          size={16}
+          className="text-muted-foreground-1"
+        />
       );
     case "devices": {
       const Icon = meta.cloud ? Cloud : Laptop;

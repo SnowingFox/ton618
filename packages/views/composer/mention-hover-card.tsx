@@ -5,6 +5,7 @@ import { cn } from "@ton618/ui";
 import { ThreadPreview } from "../entities/entity-chips";
 import { useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
+import { ThreadGlyph } from "../entities/thread-glyph";
 
 const KIND_LABEL: Record<string, string> = {
   thread: "Thread",
@@ -127,7 +128,11 @@ export function MentionHoverCard({
       className="z-50 flex flex-col gap-1 rounded-lg border-[0.5px] border-border-2/80 bg-popover px-3 py-2 text-popover-foreground flat-overlay"
     >
       <div className="flex items-center gap-1.5 text-micro text-muted-foreground-2">
-        <KindIcon kind={attachment.kind} />
+        {attachment.kind === "thread" ? (
+          <ThreadGlyph threadId={threadId} status={status} />
+        ) : (
+          <KindIcon kind={attachment.kind} />
+        )}
         <span>{KIND_LABEL[attachment.kind] ?? "Mention"}</span>
       </div>
       <div className="truncate text-label font-medium text-foreground">{resolved?.title || attachment.name}</div>

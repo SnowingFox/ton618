@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageSquare } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -28,6 +28,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { ThreadEntityChip } from "../entities";
+import { THREAD_ROW_TITLE_LINE, ThreadGlyph } from "../entities/thread-glyph";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -101,7 +102,7 @@ function prStateClass(pr: PullRequestInfo): string {
   }
 }
 
-/** Running threads use the dot grid. Keep a single status mark per row. */
+/** Running threads show the dot grid in their leading glyph. Keep a single status mark per row. */
 function ThreadStatusDot({ status }: { status: Thread["status"] }) {
   const needs = isThreadAwaitingOwner(status) || status === "error";
   return (
@@ -146,11 +147,7 @@ function CrewThreadRow({
       }}
       className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <MessageSquare
-        aria-hidden="true"
-        strokeWidth={1.75}
-        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
-      />
+      <ThreadGlyph threadId={member.id} status={member.status} line={THREAD_ROW_TITLE_LINE} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(
@@ -200,8 +197,9 @@ function CrewThreadRow({
           )}
         </span>
       </span>
+      {/* One status mark per row: while working the leading glyph is the loader (TON-138) */}
       <span className="flex h-[18px] w-7 shrink-0 items-center justify-end gap-1.5">
-        {running ? <DotGridLoader size={10} label="Working" className="text-foreground/70" /> : <ThreadStatusDot status={member.status} />}
+        {!running && <ThreadStatusDot status={member.status} />}
       </span>
     </ThreadEntityChip>
   );
@@ -271,7 +269,7 @@ function StackLayerRow({
       </span>
       {layer.threadCode && (
         <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
-          <MessageSquare aria-hidden="true" strokeWidth={1.75} className="mr-1 inline size-3" />{layer.threadCode}
+          <ThreadGlyph threadId={layer.threadId} size={12} className="mr-1 align-[-2px]" />{layer.threadCode}
         </span>
       )}
       <span
@@ -334,7 +332,7 @@ function NeedsYouThreadRow({
       }}
       className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
     >
-      <MessageSquare strokeWidth={1.75} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
+      <ThreadGlyph threadId={member.id} status={member.status} line={THREAD_ROW_TITLE_LINE} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-semibold text-foreground">
           {member.title || "Untitled thread"}

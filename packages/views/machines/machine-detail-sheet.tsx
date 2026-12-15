@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   Coffee,
   History,
-  MessageSquare,
   Moon,
   RotateCcw,
   Save,
@@ -41,6 +40,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTimeAgo, getThreadStatusMeta } from "../common/format";
 import { AppLink } from "../navigation";
+import { ThreadGlyph } from "../entities/thread-glyph";
 import { KEEP_AWAKE_HOURS, MachineTimer, useMachineActions } from "./machine-card";
 import {
   describeLifecyclePolicy,
@@ -437,7 +437,7 @@ function ThreadsSection({ machine }: { machine: MachineView }): React.JSX.Elemen
                 to={`/threads/${thread.id}`}
                 className="flex items-center gap-2 px-3 py-2 text-caption transition-colors hover:bg-row-hover"
               >
-                <MessageSquare className="size-3.5 shrink-0 text-muted-foreground-2" />
+                <ThreadGlyph threadId={thread.id} status={thread.status} />
                 <span className="min-w-0 flex-1 truncate text-foreground">
                   {thread.title || "Untitled thread"}
                 </span>
@@ -451,7 +451,7 @@ function ThreadsSection({ machine }: { machine: MachineView }): React.JSX.Elemen
               to={`/threads/${id}`}
               className="flex items-center gap-2 px-3 py-2 text-caption transition-colors hover:bg-row-hover"
             >
-              <MessageSquare className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <ThreadGlyph threadId={id} />
               <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground-1">
                 {id}
               </span>
