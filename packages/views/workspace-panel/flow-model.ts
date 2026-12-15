@@ -1,4 +1,4 @@
-import type { Flow, FlowStep, FlowStepStatus } from "@ton618/core";
+import { isThreadStatusWorking, type Flow, type FlowStep, type FlowStepStatus, type FlowStepThreadRef } from "@ton618/core";
 
 /* -------------------------------------------------------------------------- */
 /* Status (issue statuses)                                                    */
@@ -18,9 +18,45 @@ export function isStepFinished(step: Pick<FlowStep, "status">): boolean {
   return step.status === "done" || step.status === "cancelled";
 }
 
-/** A step whose crew thread is running right now (live motion is reserved for these). */
-export function isStepLive(step: Pick<FlowStep, "status" | "thread">): boolean {
-  return step.status === "in_progress" && step.thread?.status === "running";
+/** Every thread a step reaches (its own thread, then its issue's assignee), each once. */
+export function stepThreads(step: Pick<FlowStep, "thread" | "issue">): FlowStepThreadRef[] {
+  const out: FlowStepThreadRef[] = [];
+  for (const t of [step.thread, step.issue?.assignee]) {
+    if (t?.id && !out.some((o) => o.id === t.id)) out.push(t);
+  }
+  return out;
+}
+
+/**
+ * The crew thread working on a step: its own thread, else the thread its issue is assigned to.
+ * The flow's captain is never a step's crew: it runs for many reasons, so its activity says
+ * nothing about this step.
+ */
+export function stepCrew(step: Pick<FlowStep, "thread" | "issue">, captainId?: string): FlowStepThreadRef | undefined {
+  return stepThreads(step).find((t) => t.id !== captainId);
+}
+
+/**
+ * A step being worked on right now, which shows the loader (TON-151): it is in progress and its
+ * crew thread is working. `crewStatus` is the crew thread's live status (the TON-138 caches);
+ * without it, the status the flow carried is used. An in-progress step with no crew thread has
+ * only its status to go on, so it counts as working.
+ */
+export function isStepWorking(
+  step: Pick<FlowStep, "status" | "thread" | "issue">,
+  crewStatus?: string,
+  captainId?: string,
+): boolean {
+  if (step.status !== "in_progress") return false;
+  const crew = stepCrew(step, captainId);
+  if (!crew) return true;
+  return isThreadStatusWorking(crewStatus ?? crew.status);
+}
+
+/** The one reference a job card shows under its title: crew thread, else issue, else PR. */
+export function stepRef(step: Pick<FlowStep, "thread" | "issue" | "prs">): string {
+  const pr = step.prs?.find((p) => p.number)?.number;
+  return step.thread?.code || step.issue?.code || (pr ? `#${pr}` : "");
 }
 
 /** Short state word for a step (waiting todo steps say so). */

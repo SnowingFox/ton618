@@ -1,4 +1,4 @@
-import { useCallback, useContext, useSyncExternalStore } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import type { CaptainCard, FleetSummary, FleetThreadStatus } from "../protocol/fleet";
 import type { Thread, ThreadDetail, ThreadStatus } from "../protocol/targets";
@@ -91,6 +91,58 @@ export function useThreadLiveStatus(
   );
   const live = useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
   return live ?? fallback;
+}
+
+/**
+ * Live statuses of several threads, keyed by id (non-hook form of `useThreadLiveStatuses`).
+ * Threads that no cache knows are left out.
+ */
+export function readThreadLiveStatuses(
+  client: QueryClient | undefined,
+  threadIds: readonly string[],
+): Map<string, ThreadStatus> {
+  const out = new Map<string, ThreadStatus>();
+  if (!client) return out;
+  for (const id of threadIds) {
+    if (!id || out.has(id)) continue;
+    const status = readThreadLiveStatus(client, id);
+    if (status) out.set(id, status);
+  }
+  return out;
+}
+
+/**
+ * Live statuses of several threads with one cache subscription (TON-151: the crew threads on a
+ * flow's steps, so a whole run row reads them at once). Threads that no cache knows are left out,
+ * so callers fall back to the status they carry. Re-renders only when one of the statuses changes.
+ */
+export function useThreadLiveStatuses(
+  threadIds: readonly string[],
+): ReadonlyMap<string, ThreadStatus> {
+  const client = useContext(QueryClientContext);
+  const key = threadIds.join("\n");
+  const subscribe = useCallback(
+    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
+    [client],
+  );
+  // A string snapshot compares by value, so unrelated cache traffic never re-renders the caller.
+  const read = useCallback(() => {
+    if (!client || !key) return "";
+    let snapshot = "";
+    for (const [id, status] of readThreadLiveStatuses(client, key.split("\n"))) {
+      snapshot += `${id}\t${status}\n`;
+    }
+    return snapshot;
+  }, [client, key]);
+  const snapshot = useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+  return useMemo(() => {
+    const statuses = new Map<string, ThreadStatus>();
+    for (const line of snapshot.split("\n")) {
+      const tab = line.indexOf("\t");
+      if (tab > 0) statuses.set(line.slice(0, tab), line.slice(tab + 1) as ThreadStatus);
+    }
+    return statuses;
+  }, [snapshot]);
 }
 
 /**

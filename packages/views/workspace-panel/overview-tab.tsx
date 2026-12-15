@@ -41,7 +41,7 @@ import type { PullRequestSort } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { collectThreadPullRequests, orderThreadIssues } from "./thread-context-model";
 import { ThreadContextSection } from "./thread-context-section";
-import type { WorkspacePanelTab } from "./workspace-panel-store";
+import type { IssueTabRef, WorkspacePanelTab } from "./workspace-panel-store";
 
 export { RecruitPopover, SpawnCrewPopover } from "./crew-popovers";
 
@@ -66,6 +66,8 @@ export interface OverviewTabProps {
   onOpenSubagent: (taskId: string) => void;
   /** Opens an issue as its own panel tab (captain Overview rows). */
   onOpenIssue?: (issue: Issue) => void;
+  /** Opens an issue tab from a bare ref (a flow step's issue: id and code only). */
+  onOpenIssueTab?: (issue: IssueTabRef) => void;
   onOpenWorkspaceFile?: (path: string) => void;
   onOpenWorkspaceChanges?: () => void;
   onOpenWorkspaceFiles?: () => void;
@@ -115,6 +117,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         thread={props.thread}
         stream={props.stream}
         onOpenIssue={props.onOpenIssue ?? (() => undefined)}
+        onOpenIssueTab={props.onOpenIssueTab}
         onOpenSubagent={props.onOpenSubagent}
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}

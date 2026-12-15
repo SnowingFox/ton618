@@ -26,23 +26,25 @@ import {
   type FlowStep,
   type PullRequestInfo,
 } from "@ton618/core";
-import { DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, formatDuration, toast } from "@ton618/ui";
+import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, formatDuration, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
 import {
   flowElapsedMs,
   isStepFinished,
-  isStepLive,
   layoutRun,
   stageMoveAfter,
   stepElapsedMs,
+  stepRef,
   withRunGhosts,
   type RunCell,
   type RunGhost,
   type RunLayout,
 } from "./flow-model";
 import { FlowHoverBody, StepHoverBody } from "./flow-hover";
+import { useWorkingSteps } from "./flow-live";
+import type { IssueTabRef } from "./workspace-panel-store";
 
 const META = "font-mono text-[11px] leading-4 tabular-nums text-muted-foreground-2";
 
@@ -50,7 +52,7 @@ const META = "font-mono text-[11px] leading-4 tabular-nums text-muted-foreground
 /* Geometry                                                                   */
 /* -------------------------------------------------------------------------- */
 
-interface Geo {
+export interface Geo {
   nodeW: number;
   nodeH: number;
   colGap: number;
@@ -59,6 +61,11 @@ interface Geo {
   padY: number;
   /** Per-stage width: finished stages fold to a glyph when the run would not fit. */
   stageW: number[];
+  /**
+   * Two-line jobs: a title of up to two lines over a meta line (the crew's ref, or the loader and
+   * the running time). Runs with nothing under any title keep one-line jobs.
+   */
+  tall: boolean;
 }
 
 const pitchOf = (g: Geo) => g.nodeH + g.rowGap;
@@ -66,14 +73,17 @@ const colX = (g: Geo, stage: number) => g.padX + g.stageW.slice(0, stage).reduce
 const colW = (g: Geo, stage: number) => g.stageW[stage] ?? g.nodeW;
 const rowY = (g: Geo, pos: number) => g.padY + pos * pitchOf(g);
 const FOLDED_W = 30;
+/** One-line job height; tall jobs fit two title lines and the meta line. */
+const NODE_H = 30;
+const TALL_NODE_H = 60;
 
 /**
  * Fit the run's stages into the width available. Jobs stay readable (≥132px); when that is
  * still too wide, stages whose jobs are all finished fold to a square glyph so the live part
  * of the plan keeps its room. Beyond that the run scrolls sideways.
  */
-function fitGeo(avail: number, layout: RunLayout): Geo {
-  const g = { nodeH: 30, rowGap: 8, colGap: 22, padX: 4, padY: 4, minW: 132, maxW: 216 };
+export function fitGeo(avail: number, layout: RunLayout, tall: boolean): Geo {
+  const g = { nodeH: tall ? TALL_NODE_H : NODE_H, rowGap: tall ? 10 : 8, colGap: 22, padX: 4, padY: 4, minW: 132, maxW: 216 };
   const n = Math.max(1, layout.stageCount);
   const room = avail - 2 * g.padX - (n - 1) * g.colGap;
   let nodeW = Math.max(g.minW, Math.min(g.maxW, Math.floor(room / n)));
@@ -86,7 +96,7 @@ function fitGeo(avail: number, layout: RunLayout): Geo {
       stageW = done.map((d) => (d ? FOLDED_W : nodeW));
     }
   }
-  return { nodeW, nodeH: g.nodeH, colGap: g.colGap, rowGap: g.rowGap, padX: g.padX, padY: g.padY, stageW };
+  return { nodeW, nodeH: g.nodeH, colGap: g.colGap, rowGap: g.rowGap, padX: g.padX, padY: g.padY, stageW, tall };
 }
 
 /** One connector hop: out of a node, a rounded elbow in the channel, into the next node. */
@@ -116,22 +126,20 @@ export function useWidth<T extends HTMLElement>(): [(el: T | null) => void, numb
 /* Job card                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** A slow sweep along the card's bottom edge while its crew thread is running. */
-function RunningStripe() {
-  return (
-    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] overflow-hidden">
-      <span
-        className="ton-progress-indeterminate block h-full w-1/3 bg-warning-fg/70"
-        style={{ animationDuration: "2.8s", animationTimingFunction: "cubic-bezier(.45,0,.55,1)" }}
-      />
-    </span>
-  );
+/**
+ * The shared pixel loader (TON-138) beside a working job's running time (TON-151): small and
+ * muted, under the title, so the status glyph keeps saying "in progress".
+ */
+function WorkingMark() {
+  return <DotGridLoader size={9} label="Working" className="shrink-0 text-muted-foreground-2" />;
 }
 
-function JobCard({
+/** One job of the pipeline (exported for tests). */
+export function JobCard({
   step,
   geo,
   now,
+  working,
   selected = false,
   overlay = false,
   folded = false,
@@ -139,6 +147,8 @@ function JobCard({
   step: FlowStep;
   geo: Geo;
   now: number;
+  /** In progress with its crew thread working right now: the loader and a ticking time. */
+  working: boolean;
   selected?: boolean;
   overlay?: boolean;
   /** A finished stage folded to its glyph; the hover tells the rest. */
@@ -158,47 +168,96 @@ function JobCard({
     );
   }
   const waiting = step.status === "todo" && !!step.waiting;
-  const live = isStepLive(step);
   const finished = isStepFinished(step);
   const tone = waiting ? "text-muted-foreground-2" : finished ? "text-muted-foreground-1" : "text-foreground";
+  const ms = working && step.startedAt ? stepElapsedMs(step, now) : 0;
+  const ref = stepRef(step);
+  const border =
+    step.status === "needs_you"
+      ? selected
+        ? "border-destructive ring-[3px] ring-destructive/15"
+        : "border-destructive/45"
+      : selected
+        ? "border-foreground/45 ring-[3px] ring-foreground/[0.08]"
+        : "border-border-2";
+  const glyph = (
+    <span key={step.status} className={cn("inline-flex shrink-0", waiting && "opacity-60")}>
+      <IssueStatusGlyph status={step.status} size={geo.tall ? 14 : 13} />
+    </span>
+  );
+  if (!geo.tall) {
+    return (
+      <div
+        data-working={working || undefined}
+        className={cn(
+          "relative flex h-full w-full items-center gap-2 overflow-hidden rounded-md border-[0.5px] bg-card pl-2 pr-2.5",
+          border,
+          overlay && "border-foreground/40",
+        )}
+      >
+        {glyph}
+        <span className={cn("min-w-0 flex-1 truncate text-caption", tone)}>{step.title}</span>
+        {working && (
+          <span className={cn(META, "inline-flex shrink-0 items-center gap-1.5")}>
+            <WorkingMark />
+            {geo.nodeW >= 184 && ms > 0 && <DurationRoll ms={ms} align="end" />}
+          </span>
+        )}
+      </div>
+    );
+  }
+  // The owner's reference (TON-151): glyph on the left, the title on up to two lines, and under
+  // it the loader with the running time while the crew works, else the crew's ref.
+  const meta = !finished && (working || ref);
   return (
     <div
+      data-working={working || undefined}
       className={cn(
-        "relative flex h-full w-full items-center gap-2 overflow-hidden rounded-md border-[0.5px] bg-card pl-2 pr-2.5",
-        step.status === "needs_you"
-          ? selected
-            ? "border-destructive ring-[3px] ring-destructive/15"
-            : "border-destructive/45"
-          : selected
-            ? "border-foreground/45 ring-[3px] ring-foreground/[0.08]"
-            : "border-border-2",
+        "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-lg border-[0.5px] bg-card pl-3 pr-2.5",
+        border,
         overlay && "border-foreground/40",
       )}
     >
-      <span key={step.status} className={cn("inline-flex shrink-0", waiting && "opacity-60")}>
-        <IssueStatusGlyph status={step.status} size={13} />
-      </span>
-      <span className={cn("min-w-0 flex-1 truncate text-caption", tone)}>{step.title}</span>
-      {live && geo.nodeW >= 184 && step.startedAt && (
-        <span className={cn(META, "shrink-0")}>
-          <DurationRoll ms={stepElapsedMs(step, now)} align="end" />
+      {glyph}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={cn(
+            "text-[12.5px] leading-[16px] [overflow-wrap:anywhere]",
+            meta ? "line-clamp-2" : "line-clamp-3",
+            finished || waiting ? "" : "font-medium",
+            tone,
+          )}
+        >
+          {step.title}
         </span>
-      )}
-      {live && <RunningStripe />}
+        {meta && (
+          <span data-slot="job-meta" className={cn(META, "flex min-w-0 items-center gap-1.5")}>
+            {working ? (
+              <>
+                <WorkingMark />
+                {ms > 0 ? <DurationRoll ms={ms} /> : ref && <span className="min-w-0 truncate">{ref}</span>}
+              </>
+            ) : (
+              <span className="min-w-0 truncate">{ref}</span>
+            )}
+          </span>
+        )}
+      </span>
     </div>
   );
 }
 
-function GhostCard({ ghost, captain }: { ghost: RunGhost; captain: string }) {
+function GhostCard({ ghost, captain, tall }: { ghost: RunGhost; captain: string; tall: boolean }) {
   return (
     <div
       title={ghost.live ? "Drop to propose" : `Proposed · ${captain} applies`}
       className={cn(
-        "flex h-full w-full items-center gap-2 overflow-hidden rounded-md border border-dashed px-3",
+        "flex h-full w-full items-center gap-2 overflow-hidden border border-dashed px-3",
+        tall ? "rounded-lg" : "rounded-md",
         ghost.live ? "border-foreground/45 bg-foreground/[0.03]" : "border-foreground/25",
       )}
     >
-      <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{ghost.title}</span>
+      <span className={cn("min-w-0 flex-1 text-caption text-muted-foreground-1", tall ? "line-clamp-2" : "truncate")}>{ghost.title}</span>
     </div>
   );
 }
@@ -212,12 +271,14 @@ interface GraphHandle {
   base: RunLayout;
   geo: Geo;
   flow: Flow;
+  working: ReadonlySet<string>;
 }
 
 interface ActiveJob {
   flowId: string;
   step: FlowStep;
   geo: Geo;
+  working: boolean;
 }
 
 const jobId = (flowId: string, key: string) => `job:${flowId}:${key}`;
@@ -260,7 +321,7 @@ function usePlanDnd() {
     if (!h || !step) return;
     const pe = e.activatorEvent as PointerEvent;
     origin.current = { x: pe.clientX ?? 0, y: pe.clientY ?? 0 };
-    setActive({ flowId: id.flowId, step, geo: h.geo });
+    setActive({ flowId: id.flowId, step, geo: h.geo, working: h.working.has(step.key) });
   };
 
   const onDragMove = (e: DragMoveEvent) => {
@@ -359,11 +420,13 @@ function JobNode({
   x,
   y,
   now,
+  working,
   selected,
   proposed,
   onSelect,
   prIndex,
   onOpenThread,
+  onOpenIssue,
   draggable,
   w,
 }: {
@@ -374,17 +437,25 @@ function JobNode({
   y: number;
   w: number;
   now: number;
+  working: boolean;
   selected: boolean;
   proposed: boolean;
   onSelect: (key: string) => void;
   prIndex: Map<string, PullRequestInfo>;
   onOpenThread?: (threadId: string) => void;
+  onOpenIssue?: (issue: IssueTabRef) => void;
   draggable: boolean;
 }) {
   const drag = useDraggable({ id: jobId(flow.id, step.key), disabled: !draggable || isStepFinished(step) });
   const [open, setOpen] = React.useState(false);
   return (
-    <div className="absolute" style={{ left: x, top: y, width: w, height: geo.nodeH }} data-step={step.key}>
+    <div
+      className="absolute"
+      style={{ left: x, top: y, width: w, height: geo.nodeH }}
+      data-step={step.key}
+      data-status={step.status}
+      data-working={working || undefined}
+    >
       <PreviewCard open={open && !drag.isDragging} onOpenChange={setOpen}>
         <PreviewCardTrigger
           delay={320}
@@ -404,7 +475,8 @@ function JobNode({
                 drag.listeners?.onKeyDown?.(e);
               }}
               className={cn(
-                "size-full rounded-md outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring/40",
+                "size-full outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring/40",
+                geo.tall && w >= geo.nodeW ? "rounded-lg" : "rounded-md",
                 draggable && !isStepFinished(step) ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
                 step.status === "todo" && step.waiting && "opacity-70",
                 (drag.isDragging || proposed) && "opacity-35",
@@ -412,10 +484,31 @@ function JobNode({
             />
           }
         >
-          <JobCard step={step} geo={geo} now={now} selected={selected} folded={w < geo.nodeW} />
+          <JobCard step={step} geo={geo} now={now} working={working} selected={selected} folded={w < geo.nodeW} />
         </PreviewCardTrigger>
         <PreviewCardContent side="bottom" align="start" sideOffset={6} className="w-[320px] overflow-hidden p-0">
-          <StepHoverBody flow={flow} step={step} prIndex={prIndex} onNavigateThread={onOpenThread} />
+          <StepHoverBody
+            flow={flow}
+            step={step}
+            working={working}
+            prIndex={prIndex}
+            onNavigateThread={
+              onOpenThread
+                ? (id) => {
+                    setOpen(false);
+                    onOpenThread(id);
+                  }
+                : undefined
+            }
+            onOpenIssue={
+              onOpenIssue
+                ? (issue) => {
+                    setOpen(false);
+                    onOpenIssue(issue);
+                  }
+                : undefined
+            }
+          />
         </PreviewCardContent>
       </PreviewCard>
     </div>
@@ -428,29 +521,34 @@ function PipelineGraph({
   layout,
   geo,
   now,
+  working,
   selectedKey,
   onSelect,
   dnd,
   captain,
   prIndex,
   onOpenThread,
+  onOpenIssue,
 }: {
   flow: Flow;
   base: RunLayout;
   layout: RunLayout;
   geo: Geo;
   now: number;
+  /** Keys of the steps being worked on right now. */
+  working: ReadonlySet<string>;
   selectedKey?: string;
   onSelect: (key: string) => void;
   dnd: PlanDnd;
   captain: string;
   prIndex: Map<string, PullRequestInfo>;
   onOpenThread?: (threadId: string) => void;
+  onOpenIssue?: (issue: IssueTabRef) => void;
 }) {
   const ref = React.useRef<HTMLDivElement | null>(null);
   const { register } = dnd;
   React.useLayoutEffect(() => {
-    register(flow.id, { el: ref.current, base, geo, flow });
+    register(flow.id, { el: ref.current, base, geo, flow, working });
   });
   React.useEffect(() => () => register(flow.id, null), [flow.id, register]);
 
@@ -497,7 +595,7 @@ function PipelineGraph({
       id: chain.id,
       d,
       moving: moving === chain.from || moving === chain.to || proposedKeys.has(chain.from) || proposedKeys.has(chain.to),
-      live: Boolean(to && isStepLive(to)),
+      live: Boolean(to && working.has(to.key)),
     });
   }
 
@@ -535,11 +633,13 @@ function PipelineGraph({
               x={x}
               y={y}
               now={now}
+              working={working.has(c.step.key)}
               selected={selectedKey === c.step.key}
               proposed={proposedKeys.has(c.step.key)}
               onSelect={onSelect}
               prIndex={prIndex}
               onOpenThread={onOpenThread}
+              onOpenIssue={onOpenIssue}
               draggable={flow.state === "active"}
               w={colW(geo, c.stage)}
             />
@@ -548,7 +648,7 @@ function PipelineGraph({
         if (c.kind === "ghost" && c.ghost) {
           return (
             <div key={c.id} className="pointer-events-none absolute" style={{ left: x, top: y, width: colW(geo, c.stage), height: geo.nodeH }}>
-              <GhostCard ghost={c.ghost} captain={captain} />
+              <GhostCard ghost={c.ghost} captain={captain} tall={geo.tall} />
             </div>
           );
         }
@@ -641,6 +741,15 @@ function NeedsYouCount({ n }: { n: number }) {
   );
 }
 
+/**
+ * Two-line jobs when any job has something to say under its title (its crew's ref, or the loader
+ * and the running time): the owner's reference look (TON-151). Plans with nothing linked keep
+ * the compact one-line jobs.
+ */
+export function wantsTallJobs(flow: Flow, working: ReadonlySet<string>): boolean {
+  return flow.steps.some((s) => !isStepFinished(s) && (working.has(s.key) || stepRef(s) !== ""));
+}
+
 function RunRow({
   flow,
   dnd,
@@ -652,6 +761,7 @@ function RunRow({
   captain,
   prIndex,
   onOpenThread,
+  onOpenIssue,
   handleProps,
   dragging,
 }: {
@@ -665,20 +775,27 @@ function RunRow({
   captain: string;
   prIndex: Map<string, PullRequestInfo>;
   onOpenThread?: (threadId: string) => void;
+  onOpenIssue?: (issue: IssueTabRef) => void;
   handleProps?: Record<string, unknown>;
   dragging?: boolean;
 }) {
   const base = React.useMemo(() => layoutRun(flow.steps), [flow.steps]);
   const layout = withRunGhosts(base, dnd.liveGhost(flow.id));
-  const geo = fitGeo(graphW, layout);
+  const working = useWorkingSteps(flow);
+  const geo = fitGeo(graphW, layout, wantsTallJobs(flow, working));
   const finished = flow.state !== "active";
   const status = runStatus(flow);
   const ms = flowElapsedMs(flow, now);
   const proposals = flow.proposals ?? [];
   const [hover, setHover] = React.useState(false);
   const p = flow.progress;
+  const live = !finished && working.size > 0;
   return (
-    <div className={cn("group/run relative transition-colors", dragging && "rounded-xl bg-card ring-[0.5px] ring-border-2")} data-run={flow.code}>
+    <div
+      className={cn("group/run relative transition-colors", dragging && "rounded-xl bg-card ring-[0.5px] ring-border-2")}
+      data-run={flow.code}
+      data-working={live || undefined}
+    >
       <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5", stacked ? "flex-col" : "items-start")}>
         <div className={cn("flex min-w-0 gap-2.5", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
           <button
@@ -711,11 +828,12 @@ function RunRow({
                   {p.done + (p.cancelled ?? 0)}/{p.total}
                 </span>
                 <span>·</span>
+                {live && <WorkingMark />}
                 {finished ? <span className="tabular-nums">{formatDuration(ms)}</span> : <DurationRoll ms={ms} />}
               </div>
             </PreviewCardTrigger>
             <PreviewCardContent side="bottom" align="start" sideOffset={6} className="w-[320px] overflow-hidden p-0">
-              <FlowHoverBody flow={flow} prIndex={prIndex} />
+              <FlowHoverBody flow={flow} prIndex={prIndex} working={working.size} />
             </PreviewCardContent>
           </PreviewCard>
         </div>
@@ -732,12 +850,14 @@ function RunRow({
             layout={layout}
             geo={geo}
             now={now}
+            working={working}
             selectedKey={openKey}
             onSelect={(k) => onOpen(openKey === k ? undefined : k)}
             dnd={dnd}
             captain={captain}
             prIndex={prIndex}
             onOpenThread={onOpenThread}
+            onOpenIssue={onOpenIssue}
           />
           {!finished && proposals.length > 0 && (
             <ul className="mt-3 flex flex-col items-start gap-1.5">
@@ -783,6 +903,8 @@ export interface FlowRunsProps {
   prIndex: Map<string, PullRequestInfo>;
   onReorder: (codes: string[]) => void;
   onOpenThread?: (threadId: string) => void;
+  /** Open a step's issue (its own panel tab), from the step hover. */
+  onOpenIssue?: (issue: IssueTabRef) => void;
   /** Overview: show at most this many runs and no finished tail. */
   limit?: number;
   /** Overview: clicking a job opens the Flows tab on it instead of selecting it here. */
@@ -793,9 +915,19 @@ export interface FlowRunsProps {
  * Every request as one row: who asked and how far it is on the left, its plan as an Actions
  * pipeline on the right, and the crew's proposals under it. Drag a run to set priority; drag
  * a job into another stage to propose the move (only the captain changes the plan). Hover a
- * run or a job for the details.
+ * run or a job for the details: a job's hover lists its issue, crew threads and PRs.
  */
-export function FlowRuns({ captainName, active, finished, prIndex, onReorder, onOpenThread, limit, onOpenStep }: FlowRunsProps): React.JSX.Element {
+export function FlowRuns({
+  captainName,
+  active,
+  finished,
+  prIndex,
+  onReorder,
+  onOpenThread,
+  onOpenIssue,
+  limit,
+  onOpenStep,
+}: FlowRunsProps): React.JSX.Element {
   const dnd = usePlanDnd();
   const now = useNow(1000);
   const [rootRef, rootW] = useWidth<HTMLDivElement>();
@@ -840,6 +972,7 @@ export function FlowRuns({ captainName, active, finished, prIndex, onReorder, on
       captain={captainName}
       prIndex={prIndex}
       onOpenThread={onOpenThread}
+      onOpenIssue={onOpenIssue}
       handleProps={handle?.handleProps}
       dragging={handle?.dragging}
     />
@@ -883,7 +1016,7 @@ export function FlowRuns({ captainName, active, finished, prIndex, onReorder, on
       <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" }}>
         {dnd.active ? (
           <div className="cursor-grabbing" style={{ width: dnd.active.geo.nodeW, height: dnd.active.geo.nodeH }}>
-            <JobCard step={dnd.active.step} geo={dnd.active.geo} now={now} overlay />
+            <JobCard step={dnd.active.step} geo={dnd.active.geo} now={now} working={dnd.active.working} overlay />
           </div>
         ) : null}
       </DragOverlay>
