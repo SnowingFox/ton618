@@ -196,9 +196,21 @@ describe("AuthManager", () => {
     const nonce = opened.searchParams.get("desktop_nonce");
     assert.ok(nonce && /^[0-9a-f]{48}$/.test(nonce));
 
+    // Malformed callbacks are refused before any network call (TON-115).
+    const requestsBefore = requests.length;
+    for (const junk of [
+      `ton618://auth/callback?code=goodcode&nonce=${nonce}&next=https://evil.example`,
+      `ton618://auth/callback?code=good%20code&nonce=${nonce}`,
+      `ton618://auth/callback?code=goodcode&nonce=${nonce}#x`,
+    ]) {
+      const res = await mgr.handleDeepLink(junk);
+      assert.equal(res.ok, false, junk);
+    }
+    assert.equal(requests.length, requestsBefore);
+
     // Wrong nonce must fail WITHOUT wiping pending nonce.
     const bad = await mgr.handleDeepLink(
-      `ton618://auth/callback?code=abc&nonce=${"0".repeat(48)}`,
+      `ton618://auth/callback?code=abcdefgh&nonce=${"0".repeat(48)}`,
     );
     assert.equal(bad.handled, true);
     assert.equal(bad.ok, false);
@@ -275,7 +287,7 @@ describe("AuthManager", () => {
       });
       await mgr.startBrowserSignIn();
       const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
-      await mgr.handleDeepLink(`ton618://auth/callback?code=c&nonce=${nonce}`);
+      await mgr.handleDeepLink(`ton618://auth/callback?code=code1234&nonce=${nonce}`);
       assert.equal(mgr.isSignedIn(), true, c.name);
 
       const res = await mgr.signOut();

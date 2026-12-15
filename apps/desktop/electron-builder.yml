@@ -9,8 +9,25 @@ files:
   - "!electron.vite.config.*"
   - "!{tsconfig.json,tsconfig.*.json,dev-app-update.yml,README.md}"
   - "!dist/**"
+asar: true
 asarUnpack:
   - resources/**
+# Electron fuses (TON-115), flipped in the binary at package time, before signing.
+# - runAsNode off: ELECTRON_RUN_AS_NODE cannot turn the app into a plain Node interpreter
+#   (it would bypass the app's code and inherit its TCC/keychain trust).
+# - NODE_OPTIONS / NODE_EXTRA_CA_CERTS and --inspect* ignored: no code injection or debugger
+#   attach through the environment or command line. The app never forks Node children.
+# - onlyLoadAppFromAsar + embedded ASAR integrity: the app only runs the hashed app.asar.
+#   Integrity is enforced on macOS and Windows; Electron does not check it on Linux.
+# grantFileProtocolExtraPrivileges stays at its default: the renderer is loaded from file://
+# and its ES module scripts need it. Turning it off requires serving the renderer from a custom
+# protocol first (follow-up; that moves the origin and its localStorage).
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 beforePack: ./scripts/mac-update-floor.cjs
 protocols:
   - name: TON 618
