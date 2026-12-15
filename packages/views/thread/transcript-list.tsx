@@ -1,5 +1,4 @@
 import * as React from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown } from "lucide-react";
 import type {
   ChatBlock,
@@ -19,8 +18,20 @@ import {
   selectWaitingHint,
   type ThreadTaskEntry,
 } from "./transcript-model";
+import {
+  EARLIER_RETRY_MS,
+  FOCUS_SCROLL_TAIL_MS,
+  FOCUS_SETTLE_MS,
+  REVEAL_TURN_EVENT,
+  earlierThresholdPx,
+  initialWindowStartId,
+  nextEarlierAction,
+  resolveWindowStart,
+  revealedWindowStart,
+  type RevealTurnDetail,
+} from "./transcript-paging";
 import { TranscriptSkeleton } from "./transcript-skeleton";
-import { TurnView } from "./turn-view";
+import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import {
   resolveSetupAnchor,
@@ -35,47 +46,90 @@ function sameBlocks(a: readonly ChatBlock[] | undefined, b: readonly ChatBlock[]
   return true;
 }
 
+function findTurnRow(scroller: HTMLElement, turnId: string): HTMLElement | null {
+  const id = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(turnId) : turnId;
+  return scroller.querySelector<HTMLElement>(`[data-transcript-turn="${id}"]`);
+}
+
 /**
- * Rough height estimate for one turn before DOM measurement. A realistic estimate
- * lets the virtualizer start near the bottom on thread switch without mounting
- * and Markdown-parsing skipped earlier turns or visibly bouncing across frames.
+ * One turn of the transcript as plain DOM: once rendered it stays mounted and painted.
+ *
+ * No `content-visibility` here: Chrome paints a skipped turn one frame after a scroll lands on
+ * it, so a scrollbar drag, Home or End showed empty frames (measured, TON-152). Long outputs
+ * and diffs inside a turn keep their own chunked containment (TON-147).
+ *
+ * `contain: layout` keeps a growing (streaming) turn from invalidating every other loaded turn:
+ * with 190 turns loaded, pre-paint per streamed delta went from 90 ms to 6 ms per 1,500 deltas.
+ * It clips nothing (unlike paint containment), and a turn has no fixed or sticky descendants.
  */
-function estimateTurnHeight(
-  turn: TurnRecord | undefined,
-  blocks: readonly ChatBlock[],
-): number {
-  if (!turn) return 220;
-  let px = 84;
-  if (turn.userMessage) {
-    px += Math.min(340, Math.ceil(turn.userMessage.length / 55) * 22 + 28);
+const TURN_ROW_STYLE: React.CSSProperties = { contain: "layout" };
+
+const TranscriptTurnRow = React.memo(function TranscriptTurnRow(
+  props: TurnViewProps,
+): React.JSX.Element {
+  return (
+    <div data-slot="transcript-turn" data-transcript-turn={props.turn.id} style={TURN_ROW_STYLE}>
+      <TurnView {...props} />
+    </div>
+  );
+});
+
+interface PrependAnchorProps {
+  /** First rendered turn: when it changes, turns were added (or removed) above. */
+  firstTurnId: string | undefined;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  /** Called after the scroll position was corrected (so the scroll it causes is ignored). */
+  onCorrected: () => void;
+  children: React.ReactNode;
+}
+
+interface PrependAnchorSnapshot {
+  turnId: string;
+  top: number;
+}
+
+/**
+ * Keeps the reading position when a page is added above. Right before React changes the DOM it
+ * notes the first turn on screen and where it sits; right after (before paint) it scrolls so
+ * that turn sits there again. Taken at commit time, not when the page was asked for, so a scroll
+ * made while a page loads is never undone. The browser's own scroll anchoring usually already
+ * did the same; this covers what it skips (a scroller sitting at offset 0).
+ */
+class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
+  override getSnapshotBeforeUpdate(prevProps: PrependAnchorProps): PrependAnchorSnapshot | null {
+    if (!prevProps.firstTurnId || prevProps.firstTurnId === this.props.firstTurnId) return null;
+    const el = this.props.scrollRef.current;
+    if (!el) return null;
+    const elTop = el.getBoundingClientRect().top;
+    const rows = el.querySelectorAll<HTMLElement>("[data-transcript-turn]");
+    for (let i = 0; i < rows.length; i += 1) {
+      const rect = rows[i]!.getBoundingClientRect();
+      if (rect.bottom > elTop + 1) {
+        return { turnId: rows[i]!.dataset.transcriptTurn!, top: rect.top - elTop };
+      }
+    }
+    return null;
   }
-  if (turn.attachments && turn.attachments.length > 0) {
-    px += 72;
-  }
-  let hasWork = false;
-  let subagentCount = 0;
-  let lastTextLen = 0;
-  for (const blk of blocks) {
-    if (blk.kind === "task" && blk.task.kind === "subagent") {
-      subagentCount += 1;
-    } else if (blk.kind === "text") {
-      lastTextLen = blk.content.length;
-    } else if (blk.kind === "steer") {
-      px += 68;
-    } else if (blk.kind === "error") {
-      px += 74;
-    } else if (blk.kind === "diff") {
-      px += 52;
-    } else {
-      hasWork = true;
+
+  override componentDidUpdate(
+    _prevProps: PrependAnchorProps,
+    _prevState: unknown,
+    snapshot: PrependAnchorSnapshot | null,
+  ): void {
+    const el = this.props.scrollRef.current;
+    if (!snapshot || !el) return;
+    const node = findTurnRow(el, snapshot.turnId);
+    if (!node) return;
+    const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - snapshot.top;
+    if (Math.abs(delta) > 0.5) {
+      el.scrollTop += delta;
+      this.props.onCorrected();
     }
   }
-  if (hasWork) px += 44;
-  if (subagentCount > 0) px += 32 + subagentCount * 68;
-  if (lastTextLen > 0) {
-    px += Math.min(900, Math.ceil(lastTextLen / 65) * 22 + 24);
+
+  override render(): React.ReactNode {
+    return this.props.children;
   }
-  return Math.max(120, px);
 }
 
 export interface TranscriptListProps {
@@ -99,13 +153,16 @@ export interface TranscriptListProps {
   >;
   /** Background tasks of the thread (the page settles stale turns); computed here if absent. */
   tasks?: readonly ThreadTaskEntry[];
-  /** Whether older turns exist on the server before the current window. */
+  /** Whether older turns exist on the server before the loaded ones. */
   hasMoreTurns?: boolean;
   /** Whether an earlier-turns page fetch is currently in flight. */
   loadingEarlier?: boolean;
   /** Total turns in the thread (used to show remaining count in the top header). */
   totalTurns?: number;
-  /** Callback to fetch and prepend the next page of earlier turns. */
+  /**
+   * Fetches and prepends the next page of earlier turns. Resolving to `false` means no page
+   * came back (an error, or not possible yet); scrolling asks again after a short wait.
+   */
   onLoadEarlier?: () => void | Promise<unknown>;
   /** The repository is still being cloned / prepared: the active turn waits for it. */
   waitingForRepo?: string;
@@ -119,8 +176,6 @@ export interface TranscriptListProps {
   setupThread?: Pick<Thread, "id" | "projectId" | "title">;
   className?: string;
 }
-
-const AUTO_LOAD_TOP_THRESHOLD_PX = 220;
 
 export function TranscriptList({
   threadId,
@@ -144,6 +199,7 @@ export function TranscriptList({
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
   const activeTurnId =
     activeTurnIdProp === undefined ? (stream?.activeTurnId ?? null) : activeTurnIdProp;
   const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
@@ -157,9 +213,10 @@ export function TranscriptList({
     }
     return list;
   }, [stream]);
+  const turnIds = React.useMemo(() => turns.map((t) => t.id), [turns]);
 
   // Per-turn block arrays keep their identity while their blocks are unchanged,
-  // so memoized TurnViews for settled turns skip re-rendering on each event.
+  // so memoized rows for settled turns skip re-rendering on each event.
   const blocksCacheRef = React.useRef<Map<string, ChatBlock[]>>(new Map());
   const blocksByTurn = React.useMemo(() => {
     const map = new Map<string, ChatBlock[]>();
@@ -189,10 +246,7 @@ export function TranscriptList({
     () => tasksProp ?? collectThreadTasks(stream),
     [tasksProp, stream],
   );
-  const hint = React.useMemo(
-    () => selectWaitingHint(turns.map((t) => t.id), tasks),
-    [turns, tasks],
-  );
+  const hint = React.useMemo(() => selectWaitingHint(turnIds, tasks), [turnIds, tasks]);
   const hintSubagents = hint?.subagents ?? 0;
   const hintShells = hint?.shells ?? 0;
   const hintTurnId = hint?.turnId;
@@ -203,35 +257,23 @@ export function TranscriptList({
     [hintTurnId, hintSubagents, hintShells],
   );
 
-  // Estimate initial scroll offset near the bottom so virtualizer immediately
-  // renders only the trailing turns on mount instead of mounting top-of-thread turns.
-  const initialEstimatedOffset = React.useMemo(() => {
-    let sum = 0;
-    for (const t of turns) {
-      sum += estimateTurnHeight(t, blocksByTurn.get(t.id) ?? EMPTY_BLOCKS);
-    }
-    return Math.max(0, sum - 600);
-    // Intentionally computed once per mounted TranscriptList (keyed by threadId).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // ---- Pages -------------------------------------------------------------------------------
+  // The first rendered turn, by id: a thread opens on its latest page, and each earlier page is
+  // added above when the user scrolls near the top. Rendered turns are never removed, so what
+  // the user has seen stays in the DOM (TON-152). The component is keyed by thread.
+  const [windowStartId, setWindowStartId] = React.useState<string | null>(() =>
+    initialWindowStartId(turnIds),
+  );
+  // Rendered from `windowStart` down. Turns fetched or loaded above it wait there (the "Load
+  // earlier turns" row) until a page is revealed: nothing appears above without anchoring.
+  const windowStart = resolveWindowStart(turnIds, windowStartId);
+  const visibleTurns = windowStart > 0 ? turns.slice(windowStart) : turns;
+  const windowStartRef = React.useRef(windowStart);
+  windowStartRef.current = windowStart;
+  const turnIdsRef = React.useRef(turnIds);
+  turnIdsRef.current = turnIds;
 
-  const virtualizer = useVirtualizer({
-    count: turns.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => {
-      const turn = turns[index];
-      return estimateTurnHeight(
-        turn,
-        turn ? (blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS) : EMPTY_BLOCKS,
-      );
-    },
-    initialOffset: initialEstimatedOffset,
-    overscan: 3,
-    getItemKey: (index) => turns[index]?.id ?? index,
-  });
-
-  // Hide the scroll viewport for the 1–2 frames while initial virtualizer
-  // measurements settle at the bottom, preventing any visible jump/twitch on switch.
+  // Shown until the first layout settles at the bottom (one or two frames).
   const [landed, setLanded] = React.useState(() => turns.length === 0);
   const landedRef = React.useRef(landed);
   landedRef.current = landed;
@@ -246,6 +288,13 @@ export function TranscriptList({
     if (!landed && !pinnedToBottom) return;
     onPinnedChange?.(pinnedToBottom);
   }, [landed, pinnedToBottom, onPinnedChange]);
+
+  const pinnedRef = React.useRef(true);
+  pinnedRef.current = pinnedToBottom;
+  const restoringRef = React.useRef(false);
+  const widthRestoreRafRef = React.useRef(0);
+  const lastPinnedHeightRef = React.useRef(0);
+  const lastScrollTopRef = React.useRef(0);
 
   const scrollToBottom = React.useCallback(
     (behavior: ScrollBehavior = "smooth") => {
@@ -267,25 +316,143 @@ export function TranscriptList({
     return undefined;
   }, [scrollToBottom, scrollToBottomRef]);
 
+  const firstVisibleId = visibleTurns[0]?.id;
+  const onAnchorCorrected = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (el) lastScrollTopRef.current = el.scrollTop;
+    restoringRef.current = true;
+    window.requestAnimationFrame(() => {
+      restoringRef.current = false;
+    });
+  }, []);
+
+  // Keep the window on the same first turn by id; a start that went away (rewound) moves to
+  // the latest page, and a thread that started empty starts at its first turn.
+  const normalizedStartId = turns.length > 0 ? (turnIds[windowStart] ?? null) : null;
+  React.useLayoutEffect(() => {
+    if (normalizedStartId !== windowStartId) setWindowStartId(normalizedStartId);
+  }, [normalizedStartId, windowStartId]);
+
+  // ---- Earlier pages ------------------------------------------------------------------------
+  const loadingEarlierRef = React.useRef(loadingEarlier);
+  loadingEarlierRef.current = loadingEarlier;
+  const hasMoreTurnsRef = React.useRef(hasMoreTurns);
+  hasMoreTurnsRef.current = hasMoreTurns;
+  const onLoadEarlierRef = React.useRef(onLoadEarlier);
+  onLoadEarlierRef.current = onLoadEarlier;
+  const earlierRetryAtRef = React.useRef(0);
+  const fetchInFlightRef = React.useRef(false);
+  /** A jump to a turn is scrolling there: adding pages above would move its target. */
+  const focusUntilRef = React.useRef(0);
+
+  /** Set by the "Load earlier turns" button: render the fetched page wherever the user is. */
+  const revealOnArrivalRef = React.useRef(false);
+
+  const revealEarlierPage = React.useCallback((targetIdx?: number) => {
+    const ids = turnIdsRef.current;
+    const start = windowStartRef.current;
+    if (start <= 0) return;
+    const next = revealedWindowStart(ids, start, targetIdx);
+    if (next.start >= start) return;
+    setWindowStartId(next.id ?? ids[0] ?? null);
+  }, []);
+
+  // After a failed fetch the button stays at the top and one retry is scheduled (the user may
+  // not scroll again while sitting at the top); it only fetches if they are still there.
+  const retryTimerRef = React.useRef(0);
+  const maybeLoadEarlierRef = React.useRef<() => void>(() => undefined);
+  React.useEffect(() => () => window.clearTimeout(retryTimerRef.current), []);
+  const fetchEarlierPage = React.useCallback(() => {
+    const load = onLoadEarlierRef.current;
+    if (!load || fetchInFlightRef.current) return;
+    fetchInFlightRef.current = true;
+    const failed = () => {
+      earlierRetryAtRef.current = Date.now() + EARLIER_RETRY_MS;
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = window.setTimeout(() => maybeLoadEarlierRef.current(), EARLIER_RETRY_MS);
+    };
+    void Promise.resolve(load())
+      .then((loaded) => {
+        if (loaded === false) failed();
+      }, failed)
+      .finally(() => {
+        fetchInFlightRef.current = false;
+      });
+  }, []);
+
+  /**
+   * Whether the user is within reach of the earlier turns: near the top while reading, or on a
+   * transcript too short to scroll (there would be no scroll to ask for them). Never while a
+   * jump to a turn scrolls there.
+   */
+  const wantsEarlier = React.useCallback((el: HTMLElement): boolean => {
+    if (!landedRef.current || Date.now() < focusUntilRef.current) return false;
+    if (pinnedRef.current && el.scrollHeight > el.clientHeight + 1) return false;
+    return el.scrollTop <= earlierThresholdPx(el.clientHeight);
+  }, []);
+
+  /** Render or fetch the previous page once the user is within reach of the top. */
+  const maybeLoadEarlier = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || !wantsEarlier(el)) return;
+    const action = nextEarlierAction({
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+      windowStart: windowStartRef.current,
+      hasMoreTurns: hasMoreTurnsRef.current,
+      canFetch: Boolean(onLoadEarlierRef.current),
+      fetchInFlight: fetchInFlightRef.current || loadingEarlierRef.current,
+      now: Date.now(),
+      retryAt: earlierRetryAtRef.current,
+    });
+    if (action === "reveal") revealEarlierPage();
+    else if (action === "fetch") fetchEarlierPage();
+  }, [wantsEarlier, revealEarlierPage, fetchEarlierPage]);
+  maybeLoadEarlierRef.current = maybeLoadEarlier;
+
+  // A fetched page lands above the rendered turns. When the user is still within reach of the
+  // top (or asked for it with the button) it is rendered before the frame paints, so the
+  // loader row is followed by the page itself, never by a flash of the button. Once per page:
+  // further pages chain through the effect below, one per frame.
+  const firstLoadedId = turnIds[0];
+  const prevFirstLoadedIdRef = React.useRef(firstLoadedId);
+  React.useLayoutEffect(() => {
+    if (prevFirstLoadedIdRef.current === firstLoadedId) return;
+    prevFirstLoadedIdRef.current = firstLoadedId;
+    const el = scrollRef.current;
+    const asked = revealOnArrivalRef.current;
+    revealOnArrivalRef.current = false;
+    if (!el || windowStartRef.current <= 0) return;
+    if (asked || wantsEarlier(el)) revealEarlierPage();
+  }, [firstLoadedId, wantsEarlier, revealEarlierPage]);
+
+  // A page that came in or rendered without pushing the user out of reach of the top chains the
+  // next one: a fling or a drag to the top keeps loading until there is room above.
+  React.useEffect(() => {
+    if (loadingEarlier || !landed) return;
+    const raf = window.requestAnimationFrame(() => maybeLoadEarlier());
+    return () => window.cancelAnimationFrame(raf);
+  }, [landed, firstVisibleId, turns.length, loadingEarlier, hasMoreTurns, maybeLoadEarlier]);
+
+  // A jump to an older turn (link, flow request): render every page down to it.
+  React.useEffect(() => {
+    const onReveal = (e: Event) => {
+      const detail = (e as CustomEvent<RevealTurnDetail>).detail;
+      if (!detail || detail.threadId !== threadId) return;
+      const idx = turnIdsRef.current.indexOf(detail.turnId);
+      if (idx < 0) return;
+      focusUntilRef.current = Date.now() + FOCUS_SETTLE_MS;
+      pinnedRef.current = false;
+      updatePinned(false);
+      if (idx < windowStartRef.current) revealEarlierPage(idx);
+    };
+    window.addEventListener(REVEAL_TURN_EVENT, onReveal);
+    return () => window.removeEventListener(REVEAL_TURN_EVENT, onReveal);
+  }, [threadId, revealEarlierPage, updatePinned]);
+
   // Scroll anchor: keeps what the user was looking at (or just clicked) in
   // place when the column width changes, e.g. when the side view opens.
   const anchorRef = React.useRef<{ node: Element; offset: number } | null>(null);
-  const pinnedRef = React.useRef(true);
-  pinnedRef.current = pinnedToBottom;
-  const restoringRef = React.useRef(false);
-  const widthRestoreRafRef = React.useRef(0);
-
-  // Zero-jump scroll preservation across earlier-turn prepends.
-  const prependSnapshotRef = React.useRef<{
-    prevFirstTurnId: string;
-    prevScrollHeight: number;
-    prevScrollTop: number;
-    anchorTurnId?: string;
-    anchorTop?: number;
-  } | null>(null);
-  const prevFirstTurnIdRef = React.useRef<string | undefined>(turns[0]?.id);
-  const prevTurnsLenForPrependRef = React.useRef<number>(turns.length);
-  const prevScrollHeightRef = React.useRef<number>(0);
 
   const captureAnchor = React.useCallback((node: Element | null) => {
     const el = scrollRef.current;
@@ -321,43 +488,10 @@ export function TranscriptList({
     [],
   );
 
-  const triggerLoadEarlier = React.useCallback(() => {
-    if (!hasMoreTurns || loadingEarlier || !onLoadEarlier) return;
-    pinnedRef.current = false;
-    updatePinned(false);
-    const el = scrollRef.current;
-    const firstTurnId = turns[0]?.id;
-    if (el && firstTurnId) {
-      let anchorTurnId: string | undefined;
-      let anchorTop: number | undefined;
-      const elRect = el.getBoundingClientRect();
-      const nodes = el.querySelectorAll<HTMLElement>("[data-turn-id]");
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i]!;
-        const rect = node.getBoundingClientRect();
-        if (rect.bottom > elRect.top + 4) {
-          anchorTurnId = node.dataset.turnId;
-          anchorTop = rect.top - elRect.top;
-          break;
-        }
-      }
-      prependSnapshotRef.current = {
-        prevFirstTurnId: firstTurnId,
-        prevScrollHeight: el.scrollHeight,
-        prevScrollTop: el.scrollTop,
-        anchorTurnId,
-        anchorTop,
-      };
-    }
-    void onLoadEarlier();
-  }, [hasMoreTurns, loadingEarlier, onLoadEarlier, turns, updatePinned]);
-
   // Only a scroll the user caused (wheel, touch, keys, scrollbar drag) may unpin.
-  // Measurement and image-load scrolls must not, or a thread opens far from the end.
+  // Layout and image-load scrolls must not, or a thread opens far from the end.
   const userScrollUntilRef = React.useRef(0);
   const userScrollUpUntilRef = React.useRef(0);
-  const lastScrollTopRef = React.useRef(0);
-  const lastPinnedHeightRef = React.useRef(0);
   const markUserScroll = React.useCallback((windowMs: number, upward = false) => {
     const until = Date.now() + windowMs;
     userScrollUntilRef.current = Math.max(userScrollUntilRef.current, until);
@@ -371,11 +505,19 @@ export function TranscriptList({
     if (!el) return;
     const prevTop = lastScrollTopRef.current;
     lastScrollTopRef.current = el.scrollTop;
-    prevScrollHeightRef.current = el.scrollHeight;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (restoringRef.current || !landedRef.current) return;
     const now = Date.now();
     const userScrolling = now < userScrollUntilRef.current;
+    if (now < focusUntilRef.current && !userScrolling) {
+      // A jump to a turn is scrolling there (smoothly, possibly across the whole thread): it
+      // never re-pins, even when it starts next to the end, and the hold lasts while it moves.
+      focusUntilRef.current = Math.max(focusUntilRef.current, now + FOCUS_SCROLL_TAIL_MS);
+      pinnedRef.current = false;
+      updatePinned(false);
+      scheduleCenterAnchor();
+      return;
+    }
     const userScrollingUp =
       now < userScrollUpUntilRef.current || (userScrolling && el.scrollTop < prevTop - 1);
     const nextPinned = nextPinnedState({
@@ -388,25 +530,11 @@ export function TranscriptList({
     updatePinned(nextPinned);
     // The anchor only matters while unpinned (pinned restores to the bottom), and the hit
     // test forces layout: skip it while pinned, and take at most one per frame (TON-46).
-    if (!nextPinned) scheduleCenterAnchor();
-    if (
-      landedRef.current &&
-      !nextPinned &&
-      hasMoreTurns &&
-      !loadingEarlier &&
-      onLoadEarlier &&
-      el.scrollTop < AUTO_LOAD_TOP_THRESHOLD_PX
-    ) {
-      triggerLoadEarlier();
+    if (!nextPinned) {
+      scheduleCenterAnchor();
+      maybeLoadEarlier();
     }
-  }, [
-    updatePinned,
-    scheduleCenterAnchor,
-    hasMoreTurns,
-    loadingEarlier,
-    onLoadEarlier,
-    triggerLoadEarlier,
-  ]);
+  }, [updatePinned, scheduleCenterAnchor, maybeLoadEarlier]);
 
   React.useEffect(() => {
     const el = scrollRef.current;
@@ -428,7 +556,7 @@ export function TranscriptList({
     const observer = new ResizeObserver(() => {
       if (el.clientWidth === lastWidth) return;
       lastWidth = el.clientWidth;
-      // Turn rows re-measure a frame later; restore after both settle
+      // Text reflows over the next frames (images, code blocks); restore after both settle
       window.cancelAnimationFrame(widthRestoreRafRef.current);
       restoringRef.current = true;
       restore();
@@ -449,168 +577,50 @@ export function TranscriptList({
     };
   }, [threadId]);
 
-  // Synchronously adjust scrollTop before paint whenever earlier turns are prepended
-  // at index 0 so the user's reading position never jumps a pixel.
-  const firstTurnId = turns[0]?.id;
-  const prevPrependThreadIdRef = React.useRef<string>(threadId);
-  React.useLayoutEffect(() => {
-    const el = scrollRef.current;
-    const sameThread = prevPrependThreadIdRef.current === threadId;
-    prevPrependThreadIdRef.current = threadId;
-
-    const prevFirst = prevFirstTurnIdRef.current;
-    const prevLen = prevTurnsLenForPrependRef.current;
-    prevFirstTurnIdRef.current = firstTurnId;
-    prevTurnsLenForPrependRef.current = turns.length;
-
-    if (!sameThread) {
-      prependSnapshotRef.current = null;
-      if (el) prevScrollHeightRef.current = el.scrollHeight;
-      return;
-    }
-
-    const snap = prependSnapshotRef.current;
-    const prependedAtHead =
-      Boolean(firstTurnId && prevFirst && firstTurnId !== prevFirst && turns.length > prevLen);
-
-    if (el && prependedAtHead && !pinnedRef.current) {
-      restoringRef.current = true;
-      let adjusted = false;
-      if (snap?.anchorTurnId && snap.anchorTop !== undefined) {
-        const anchorNode = el.querySelector<HTMLElement>(
-          `[data-turn-id="${CSS.escape ? CSS.escape(snap.anchorTurnId) : snap.anchorTurnId}"]`,
-        );
-        if (anchorNode) {
-          const elRect = el.getBoundingClientRect();
-          const newTop = anchorNode.getBoundingClientRect().top - elRect.top;
-          const delta = newTop - snap.anchorTop;
-          if (Math.abs(delta) > 0.5) {
-            el.scrollTop += delta;
-          }
-          adjusted = true;
-        } else {
-          // Anchor shifted out of the virtualized window: scroll directly to its new index
-          // and re-apply its prior viewport top offset cleanly.
-          const newIdx = turns.findIndex((t) => t.id === snap.anchorTurnId);
-          if (newIdx >= 0) {
-            virtualizer.scrollToIndex(newIdx, { align: "start" });
-            if (snap.anchorTop > 0) {
-              el.scrollTop = Math.max(0, el.scrollTop - snap.anchorTop);
-            }
-            adjusted = true;
-          }
-        }
-      }
-      if (!adjusted) {
-        const prevHeight = snap?.prevScrollHeight ?? prevScrollHeightRef.current;
-        const delta = el.scrollHeight - prevHeight;
-        if (delta > 0) {
-          el.scrollTop += delta;
-        }
-      }
-      lastScrollTopRef.current = el.scrollTop;
-      prevScrollHeightRef.current = el.scrollHeight;
-      prependSnapshotRef.current = null;
-      window.requestAnimationFrame(() => {
-        restoringRef.current = false;
-      });
-    } else if (el) {
-      prevScrollHeightRef.current = el.scrollHeight;
-      if (!loadingEarlier) {
-        prependSnapshotRef.current = null;
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, firstTurnId, turns.length, loadingEarlier]);
-
-  // Switching threads (or a cold open): pin, cancel any leftover width-restore frames,
-  // and jump straight to the latest message before paint.
-  const landedForThreadRef = React.useRef<string | null>(null);
+  // Opening the thread (the list is keyed by thread): pin and land on the latest message
+  // before paint, then follow the bottom for a few frames while images and code settle.
   const hasTurns = turns.length > 0;
-  React.useLayoutEffect(() => {
-    window.cancelAnimationFrame(widthRestoreRafRef.current);
-    widthRestoreRafRef.current = 0;
-    restoringRef.current = false;
-    prependSnapshotRef.current = null;
-    updatePinned(true);
-    pinnedRef.current = true;
-    userScrollUntilRef.current = 0;
-    userScrollUpUntilRef.current = 0;
-    lastPinnedHeightRef.current = 0;
-    if (landedForThreadRef.current !== threadId) {
-      if (hasTurns) {
-        landedRef.current = false;
-        setLanded(false);
-      } else {
-        landedRef.current = true;
-        setLanded(true);
-      }
-    }
-    const el = scrollRef.current;
-    if (el) {
-      if (turns.length > 0) {
-        virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-      }
-      el.scrollTop = el.scrollHeight;
-      lastScrollTopRef.current = el.scrollTop;
-      lastPinnedHeightRef.current = el.scrollHeight;
-      prevScrollHeightRef.current = el.scrollHeight;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, updatePinned]);
-
-  // Keep landing on the bottom inside useLayoutEffect until initial virtualizer
-  // row measurements settle, avoiding any opacity-100 -> opacity-0 -> opacity-100 blink.
+  const landedForThreadRef = React.useRef(false);
   React.useLayoutEffect(() => {
     if (!hasTurns) {
       landedRef.current = true;
       setLanded(true);
       return;
     }
-    if (landedForThreadRef.current === threadId) {
-      landedRef.current = true;
-      setLanded(true);
-      return;
-    }
-    landedForThreadRef.current = threadId;
-    landedRef.current = false;
-    setLanded(false);
+    if (landedForThreadRef.current) return;
+    landedForThreadRef.current = true;
+    pinnedRef.current = true;
+    updatePinned(true);
     const initialEl = scrollRef.current;
-    if (initialEl && pinnedRef.current) {
-      if (turns.length > 0) {
-        virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-      }
+    if (initialEl) {
       initialEl.scrollTop = initialEl.scrollHeight;
       lastScrollTopRef.current = initialEl.scrollTop;
       lastPinnedHeightRef.current = initialEl.scrollHeight;
-      prevScrollHeightRef.current = initialEl.scrollHeight;
     }
     let raf = 0;
     let frames = 0;
     let lastHeight = -1;
     let stableFrames = 0;
-    // Hard safety cap so content is always visible within ~90ms even if images keep resizing.
-    const revealTimer = window.setTimeout(() => {
+    const reveal = () => {
       landedRef.current = true;
       setLanded(true);
-    }, 90);
+    };
+    // Hard safety cap so content is always visible within ~90ms even if images keep resizing.
+    const revealTimer = window.setTimeout(reveal, 90);
     const settle = () => {
       const el = scrollRef.current;
       if (!el || !pinnedRef.current || Date.now() < userScrollUntilRef.current) {
-        landedRef.current = true;
-        setLanded(true);
+        reveal();
         return;
       }
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
       lastPinnedHeightRef.current = el.scrollHeight;
-      prevScrollHeightRef.current = el.scrollHeight;
       stableFrames = el.scrollHeight === lastHeight ? stableFrames + 1 : 0;
       lastHeight = el.scrollHeight;
       frames += 1;
       if (stableFrames >= 2 || frames >= 12) {
-        landedRef.current = true;
-        setLanded(true);
+        reveal();
         return;
       }
       raf = window.requestAnimationFrame(settle);
@@ -620,7 +630,8 @@ export function TranscriptList({
       window.clearTimeout(revealTimer);
       window.cancelAnimationFrame(raf);
     };
-  }, [threadId, hasTurns]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasTurns]);
 
   // Stick to bottom as new events stream in, only when content actually grew
   // (never yank the viewport on height-neutral subagent ticks or mid-user-scroll).
@@ -645,9 +656,8 @@ export function TranscriptList({
     return () => window.cancelAnimationFrame(raf);
   }, [pinnedToBottom, lastSeq, turns.length, waitingHint]);
 
-  // Content can grow OR shrink after rows measure/settle (images loading, markdown
-  // collapsing, diagrams rendering); keep pinned cleanly on any height change via a single rAF.
-  const contentRef = React.useRef<HTMLDivElement>(null);
+  // Content can grow OR shrink after it lays out (images loading, markdown collapsing,
+  // diagrams rendering); keep pinned cleanly on any height change via a single rAF.
   React.useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
@@ -666,7 +676,6 @@ export function TranscriptList({
         el.scrollTop = el.scrollHeight;
         lastScrollTopRef.current = el.scrollTop;
         lastPinnedHeightRef.current = el.scrollHeight;
-        prevScrollHeightRef.current = el.scrollHeight;
       });
     });
     observer.observe(content);
@@ -679,10 +688,14 @@ export function TranscriptList({
     };
   }, [threadId]);
 
+  // Earlier turns: those loaded but not rendered yet, plus those still on the server.
   const remainingEarlierCount =
-    totalTurns !== undefined && totalTurns > turns.length
-      ? totalTurns - turns.length
-      : null;
+    totalTurns !== undefined && totalTurns > visibleTurns.length
+      ? totalTurns - visibleTurns.length
+      : windowStart > 0
+        ? windowStart
+        : null;
+  const hasEarlier = windowStart > 0 || hasMoreTurns;
 
   // Setup belongs to a turn (shown under its message) or stands alone at the end of the
   // thread (a new thread getting ready before its first message, or a failed prepare).
@@ -703,6 +716,21 @@ export function TranscriptList({
         <SetupEnvironmentLine view={setupView} thread={setupThread} />
       </div>
     ) : null;
+
+  const handleLoadEarlierClick = React.useCallback(() => {
+    pinnedRef.current = false;
+    updatePinned(false);
+    if (windowStartRef.current > 0) {
+      revealEarlierPage();
+    } else if (hasMoreTurnsRef.current) {
+      earlierRetryAtRef.current = 0;
+      revealOnArrivalRef.current = true;
+      fetchEarlierPage();
+    }
+  }, [updatePinned, revealEarlierPage, fetchEarlierPage]);
+
+  const lastIndex = turns.length - 1;
+  const threadBusy = activeTurnId !== null;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
@@ -748,7 +776,7 @@ export function TranscriptList({
             )
           ) : (
             <>
-              {hasMoreTurns && (
+              {hasEarlier && (
                 <div
                   data-slot="transcript-load-earlier"
                   className="mb-3 flex h-8 items-center justify-center"
@@ -761,7 +789,7 @@ export function TranscriptList({
                   ) : (
                     <button
                       type="button"
-                      onClick={triggerLoadEarlier}
+                      onClick={handleLoadEarlierClick}
                       className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-2/80 bg-transparent px-2.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary/70 hover:text-foreground"
                     >
                       <span>Load earlier turns</span>
@@ -774,54 +802,40 @@ export function TranscriptList({
                   )}
                 </div>
               )}
-              <div
-                style={{
-                  height: `${virtualizer.getTotalSize()}px`,
-                  position: "relative",
-                  width: "100%",
-                }}
+              <PrependScrollAnchor
+                firstTurnId={firstVisibleId}
+                scrollRef={scrollRef}
+                onCorrected={onAnchorCorrected}
               >
-                {virtualizer.getVirtualItems().map((vRow) => {
-                  const turn = turns[vRow.index];
-                  if (!turn) return null;
-                  const turnBlocks = blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS;
-                  const isLatest = vRow.index === turns.length - 1;
-
-                  return (
-                    <div
-                      key={vRow.key}
-                      data-index={vRow.index}
-                      data-turn-id={turn.id}
-                      ref={virtualizer.measureElement}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        transform: `translateY(${vRow.start}px)`,
-                      }}
-                    >
-                      <TurnView
-                        threadId={threadId}
-                        targetId={targetId}
-                        isCloud={isCloud}
-                        cwd={cwd}
-                        turn={turn}
-                        blocks={turnBlocks}
-                        isActiveTurn={turn.id === activeTurnId}
-                        threadBusy={activeTurnId !== null}
-                        onOpenDiff={onOpenDiff}
-                        onOpenFile={onOpenFile}
-                        isLatestTurn={isLatest}
-                        waitingHint={isLatest ? waitingHint : null}
-                        waitingForRepo={isLatest ? waitingForRepo : undefined}
-                        setupView={turn.id === setupTurnId ? setupView : undefined}
-                        setupThread={turn.id === setupTurnId ? setupThread : undefined}
-                      />
-                    </div>
-                  );
-                })}
+              {/* A block (not flex) column: a growing streaming turn never re-runs flex layout over every loaded row */}
+              <div data-slot="transcript-turns">
+              {visibleTurns.map((turn, i) => {
+                const index = windowStart + i;
+                const isLatest = index === lastIndex;
+                const isSetupTurn = turn.id === setupTurnId;
+                return (
+                  <TranscriptTurnRow
+                    key={turn.id}
+                    threadId={threadId}
+                    targetId={targetId}
+                    isCloud={isCloud}
+                    cwd={cwd}
+                    turn={turn}
+                    blocks={blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS}
+                    isActiveTurn={turn.id === activeTurnId}
+                    threadBusy={threadBusy}
+                    onOpenDiff={onOpenDiff}
+                    onOpenFile={onOpenFile}
+                    isLatestTurn={isLatest}
+                    waitingHint={isLatest ? waitingHint : null}
+                    waitingForRepo={isLatest ? waitingForRepo : undefined}
+                    setupView={isSetupTurn ? setupView : undefined}
+                    setupThread={isSetupTurn ? setupThread : undefined}
+                  />
+                );
+              })}
               </div>
+              </PrependScrollAnchor>
               {/* Setup no turn owns (a failed prepare after earlier turns): at the end, never on top */}
               {standaloneSetup}
             </>
@@ -829,7 +843,7 @@ export function TranscriptList({
         </div>
       </div>
 
-      {/* Same placeholder as the page's cold load, kept up while rows settle at the bottom */}
+      {/* Same placeholder as the page's cold load, kept up while the first layout settles */}
       {!landed && (
         <TranscriptSkeleton className="pointer-events-none absolute inset-0 z-[1] bg-panel" />
       )}
