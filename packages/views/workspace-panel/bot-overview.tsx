@@ -124,8 +124,8 @@ function ThreadStatusDot({ status }: { status: Thread["status"] }) {
 }
 
 /**
- * Bottom-right of a crew row: time worked and cost so far ("12m 4s · $3.20"). The time ticks
- * while the thread works; nothing spent yet shows nothing.
+ * Meta-line part of a crew row: time worked and cost so far ("· 12m 4s · $3.20"). The time
+ * ticks while the thread works; nothing spent yet shows nothing.
  */
 function CrewRowSpend({
   member,
@@ -136,27 +136,32 @@ function CrewRowSpend({
   usage: ThreadUsageSummary | undefined;
   running: boolean;
 }) {
-  const now = useNow(1000, running && Boolean(usage?.runningSince));
+  const ticking = running && Boolean(usage?.runningSince);
+  const now = useNow(1000, ticking);
   const spend = crewRowSpend(usage, running, now, member.totalCostUsd);
   if (spend.workedMs === undefined && spend.costUsd === undefined) return null;
   const cost = spend.costUsd !== undefined ? formatCompactCost(spend.costUsd) : undefined;
   return (
-    <span
-      data-slot="crew-spend"
-      title={[
-        spend.workedMs !== undefined ? `Worked ${formatDuration(spend.workedMs)}` : "",
-        cost ? `Cost ${cost}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")}
-      className="inline-flex items-baseline gap-1 whitespace-nowrap text-micro leading-4 text-muted-foreground-2 tabular-nums"
-    >
-      {spend.workedMs !== undefined && <DurationRoll ms={spend.workedMs} align="end" />}
-      {spend.workedMs !== undefined && cost && (
-        <span aria-hidden="true" className="text-muted-foreground-3">·</span>
-      )}
-      {cost && <span>{cost}</span>}
-    </span>
+    <>
+      <span aria-hidden="true" className="text-muted-foreground-3">·</span>
+      <span
+        data-slot="crew-spend"
+        title={[
+          spend.workedMs !== undefined ? `Worked ${formatDuration(spend.workedMs)}` : "",
+          cost ? `Cost ${cost}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        className="inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums"
+      >
+        {spend.workedMs !== undefined &&
+          (ticking ? <DurationRoll ms={spend.workedMs} /> : <span>{formatDuration(spend.workedMs)}</span>)}
+        {spend.workedMs !== undefined && cost && (
+          <span aria-hidden="true" className="text-muted-foreground-3">·</span>
+        )}
+        {cost && <span>{cost}</span>}
+      </span>
+    </>
   );
 }
 
@@ -209,13 +214,19 @@ function CrewThreadRow({
         }
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
-          className={cn(
-            "truncate text-label text-foreground/90 group-hover/crew:text-foreground",
-            isThreadAwaitingOwner(liveStatus ?? member.status) && "font-semibold text-foreground",
-          )}
-        >
-          {member.title || "Untitled thread"}
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-label text-foreground/90 group-hover/crew:text-foreground",
+              isThreadAwaitingOwner(liveStatus ?? member.status) && "font-semibold text-foreground",
+            )}
+          >
+            {member.title || "Untitled thread"}
+          </span>
+          {/* One status mark per row: while working the leading glyph is the loader (TON-138) */}
+          <span className="flex h-[18px] w-4 shrink-0 items-center justify-end">
+            {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
+          </span>
         </span>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
           {modelSlug && (
@@ -229,18 +240,13 @@ function CrewThreadRow({
                 />
                 <span className="truncate">{modelSlug}</span>
               </span>
-              <span className="text-muted-foreground-3">·</span>
+              {member.code && <span className="text-muted-foreground-3">·</span>}
             </>
           )}
           {member.code && (
-            <>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
-              <span className="text-muted-foreground-3">·</span>
-            </>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
           )}
-          <span className="shrink-0 tabular-nums" title={createdTitle}>
-            created {formatRelativeTimeAgo(member.createdAt)}
-          </span>
+          <CrewRowSpend member={member} usage={usage} running={running} />
           {prs.length > 0 && lead && (
             <>
               <span className="text-muted-foreground-3">·</span>
@@ -250,15 +256,16 @@ function CrewThreadRow({
               </span>
             </>
           )}
+          {/* When the thread was created, bottom-right like the issue rows' age */}
+          {member.createdAt && (
+            <span
+              title={createdTitle}
+              className="ml-auto shrink-0 whitespace-nowrap pl-2 text-micro text-muted-foreground-3 tabular-nums"
+            >
+              created {formatRelativeTimeAgo(member.createdAt)}
+            </span>
+          )}
         </span>
-      </span>
-      {/* Status mark on the title line (while working the leading glyph is the loader, TON-138);
-          time worked and cost under it, on the meta line. */}
-      <span className="flex shrink-0 flex-col items-end gap-0.5">
-        <span className="flex h-[18px] min-w-7 items-center justify-end">
-          {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
-        </span>
-        <CrewRowSpend member={member} usage={usage} running={running} />
       </span>
     </ThreadEntityChip>
   );
@@ -269,12 +276,14 @@ function CrewThreadRowSkeleton() {
     <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
       <Skeleton className="mt-0.5 size-3.5 rounded-[3px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
-        <Skeleton className="h-3 w-3/5 rounded-[3px]" />
-        <Skeleton className="h-2.5 w-1/2 rounded-[3px]" />
-      </div>
-      <div className="flex flex-col items-end gap-2 pt-1">
-        <Skeleton className="size-2 rounded-full" />
-        <Skeleton className="h-2.5 w-14 rounded-[3px]" />
+        <div className="flex items-center justify-between gap-2">
+          <Skeleton className="h-3 w-3/5 rounded-[3px]" />
+          <Skeleton className="size-2 rounded-full" />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <Skeleton className="h-2.5 w-1/2 rounded-[3px]" />
+          <Skeleton className="h-2.5 w-16 rounded-[3px]" />
+        </div>
       </div>
     </div>
   );
