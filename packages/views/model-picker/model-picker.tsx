@@ -38,7 +38,7 @@ import { useNavigation } from "../navigation";
 import {
   filterCompatibleModels,
   findModelEntry,
-  isModelOffered,
+  unpickableReason,
   modelEntryKey,
   modelNameKey,
 } from "./model-compat";
@@ -205,14 +205,12 @@ export function ModelPicker({
   const allModels = modelsQuery.data ?? [];
   const quotas = quotasQuery.data ?? [];
 
-  // Strict: only models whose harness list includes the current harness. No fallback. A
-  // subscription signed out on the user's computer isn't offered (unless it is the current pick).
+  // Strict: only models whose harness list includes the current harness. No fallback. Models
+  // this runtime can't run yet (a CLI subscription found but not connected, or signed out) are
+  // listed muted with the reason and can't be picked (TON-144).
   const harnessModels = React.useMemo(
-    () =>
-      filterCompatibleModels(allModels, harness).filter((m) =>
-        isModelOffered(m, { modelKey, routeId }),
-      ),
-    [allModels, harness, modelKey, routeId],
+    () => filterCompatibleModels(allModels, harness),
+    [allModels, harness],
   );
 
   const activeModel = React.useMemo(
@@ -596,6 +594,7 @@ export function ModelPicker({
   };
 
   const selectEntry = (entry: ModelCatalogEntry, closeAfter: boolean) => {
+    if (unpickableReason(entry)) return;
     if (modelEntryKey(entry) !== activeKey) onSelectModel(entry);
     const efforts = entry.efforts ?? [];
     const nextEffort = clampEffort(efforts, effort);
@@ -668,7 +667,8 @@ export function ModelPicker({
     const { entry } = row;
     const key = modelEntryKey(entry);
     const selected = key === activeKey;
-    const meta = row.showMeta ? getModelRouteMeta(entry) : "";
+    const blocked = unpickableReason(entry);
+    const meta = blocked ?? (row.showMeta ? getModelRouteMeta(entry) : "");
     const price =
       entry.pricing?.inputPer1M !== undefined && entry.pricing?.outputPer1M !== undefined
         ? `${formatUsdPer1M(entry.pricing.inputPer1M)} / ${formatUsdPer1M(entry.pricing.outputPer1M)}`
@@ -679,12 +679,15 @@ export function ModelPicker({
         role="option"
         tabIndex={-1}
         aria-selected={selected}
+        aria-disabled={blocked ? true : undefined}
+        data-unavailable={blocked ? "" : undefined}
         data-nav={row.rowId}
         data-entry-key={key}
         data-selected={mobileMode && selected ? "" : undefined}
         data-highlighted={!mobileMode && highlightedRowId === row.rowId ? "" : undefined}
-        className={mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS}
+        className={cn(mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS, blocked && "cursor-default text-muted-foreground-2")}
         onClick={() => {
+          if (blocked) return;
           if (mobileMode) {
             setHighlightedRowId(row.rowId);
             selectEntry(entry, false);
@@ -697,7 +700,7 @@ export function ModelPicker({
         <ProviderLogo
           provider={resolveModelBrandLogo(entry)}
           size={14}
-          className="shrink-0"
+          className={cn("shrink-0", blocked && "opacity-50")}
         />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="min-w-0 truncate">{entry.name}</span>

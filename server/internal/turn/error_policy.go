@@ -30,6 +30,42 @@ const (
 	ManagedGatewayErrorMessage = "Couldn't connect to the AI gateway. Please try again."
 )
 
+// ErrorCodeDeviceOffline: the device the turn ran on went offline mid-turn (TON-144).
+const ErrorCodeDeviceOffline = "device_offline"
+
+// DeviceOfflineMessage is the thread copy for a turn whose device dropped mid-turn.
+func DeviceOfflineMessage(device string) string {
+	return DeviceLabel(device) + " went offline during this turn, so the agent stopped. Send again once it's back online."
+}
+
+func isProcessExitCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "process_exit_error", "process_exited_unexpectedly", "stream_read_error", "wait_error":
+		return true
+	}
+	return false
+}
+
+// claudeUnrecognizedModelPrefix is a warning Claude Code prints on stderr when it runs a model
+// name it doesn't know (any gateway model id). It is telemetry, not an error: never the reason.
+const claudeUnrecognizedModelPrefix = "[claude-code:unrecognized_model]"
+
+// stripCLIWarnings drops known non-error stderr lines from a raw failure message.
+func stripCLIWarnings(msg string) string {
+	if !strings.Contains(msg, claudeUnrecognizedModelPrefix) {
+		return msg
+	}
+	lines := strings.Split(msg, "\n")
+	kept := lines[:0]
+	for _, ln := range lines {
+		if strings.HasPrefix(strings.TrimSpace(ln), claudeUnrecognizedModelPrefix) {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
 type turnFailureInput struct {
 	Harness           protocol.HarnessID
 	RouteKind         protocol.ModelRouteKind
@@ -58,14 +94,22 @@ func (c *Coordinator) classifyErrorForTurn(
 	rawCode, rawMessage string,
 ) turnFailureResult {
 	var isCloudMachine, usedPlatformRelay, webSignIn bool
-	var targetName string
+	var targetName, nodeID string
 	if m != nil {
 		c.mu.RLock()
 		isCloudMachine = m.isCloudMachine
 		usedPlatformRelay = m.usedPlatformRelay
 		targetName = m.targetName
 		webSignIn = m.webSignIn
+		nodeID = m.nodeID
 		c.mu.RUnlock()
+	}
+	// The device dropped mid-turn (its daemon stopped, the computer slept): the agent process
+	// died with it, and whatever it last printed (a stray CLI warning) is not the reason.
+	if nodeID != "" && isProcessExitCode(rawCode) && c.nodes != nil {
+		if _, online := c.nodes.GetNode(nodeID); !online {
+			return turnFailureResult{Code: ErrorCodeDeviceOffline, Message: DeviceOfflineMessage(targetName), Sanitized: true}
+		}
 	}
 
 	routeMeta := turnReq.RouteMeta
@@ -117,7 +161,17 @@ func (c *Coordinator) classifyErrorForTurn(
 //       clean source label and the FULL raw error message passed through verbatim.
 func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 	code := strings.TrimSpace(in.Code)
-	msg := strings.TrimSpace(in.Message)
+	rawMsg := strings.TrimSpace(in.Message)
+	msg := stripCLIWarnings(rawMsg)
+	if msg == "" && rawMsg != "" {
+		// Only Claude Code's unknown-model warning: the process ended without saying why. The
+		// thread's model name isn't one Claude Code serves without a gateway behind it.
+		return turnFailureResult{
+			Code:      ErrorCodeRouteMismatch,
+			Message:   "The agent stopped without an error. Its model may not be available on " + harnessLabel(in.Harness) + " here. Pick a model to continue.",
+			Sanitized: true,
+		}
+	}
 
 	// Never let "success" escape as an error code.
 	if strings.EqualFold(code, "success") {
@@ -316,6 +370,16 @@ func isOfficialBillingErrorText(msg string) bool {
 		strings.Contains(low, "status code 402") ||
 		strings.Contains(low, "http 402") ||
 		strings.Contains(low, "payment required")
+}
+
+func harnessLabel(h protocol.HarnessID) string {
+	switch h {
+	case protocol.HarnessCodex:
+		return "Codex"
+	case protocol.HarnessOpenCode:
+		return "OpenCode"
+	}
+	return "Claude Code"
 }
 
 func isGenericHarnessErrorCode(code string) bool {

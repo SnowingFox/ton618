@@ -32,8 +32,10 @@ import { ModelPicker } from "../model-picker/model-picker";
 import {
   filterCompatibleModels,
   findModelEntry,
+  isModelCompatible,
   isModelSelectable,
   pickCompatibleModel,
+  unpickableReason,
 } from "../model-picker/model-compat";
 import type { ComposerAttachmentItem } from "./attachments";
 import { useAttachmentIntake } from "./attachment-intake";
@@ -400,8 +402,13 @@ export function ComposerCard({
     onHarnessChange(next);
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
-    if (current && isModelSelectable(current, next)) return;
-    const pick = pickCompatibleModel(models, next, { modelKey, routeId }, favorites);
+    if (current && isModelCompatible(current, next)) return;
+    const pick = pickCompatibleModel(
+      models.filter((m) => !unpickableReason(m)),
+      next,
+      { modelKey, routeId },
+      favorites,
+    );
     if (pick) applyModel(pick);
   });
   const stableSelectModel = useStableCallback(onSelectModel);
@@ -409,20 +416,21 @@ export function ComposerCard({
   const stableFastModeChange = useStableCallback(onFastModeChange);
   const stableCompact = useStableCallback(() => onCompact?.());
 
-  // Safety net: a missing, removed, or harness-incompatible model (e.g. a
-  // stale/deleted route or DeepSeek on Codex) is swapped for the best compatible one.
+  // Safety net for a new thread only: a missing, removed, harness-incompatible or not-yet-usable
+  // model (a stale route, DeepSeek on Codex, a CLI subscription found but not connected or signed
+  // out) is swapped for the best compatible one. An existing thread keeps its model whatever the
+  // catalog says right now (TON-144): the catalog shifts when a device goes on or offline, and
+  // rewriting the thread then silently moved it between routes. Its next turn says what to fix.
   const lastAutoFix = React.useRef<string | null>(null);
-  // A new thread also moves off a subscription that is signed out on this computer (TON-130); a
-  // thread already on it keeps its model and its turn says how to sign in.
   React.useEffect(() => {
+    if (resolvedThreadId) return;
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
-    const signedOutDefault = Boolean(current?.signedOut) && !resolvedThreadId;
-    if (current && isModelSelectable(current, harness) && !signedOutDefault) return;
+    if (current && isModelSelectable(current, harness)) return;
     const signature = `${harness}|${modelKey}|${routeId}`;
     if (lastAutoFix.current === signature) return;
     lastAutoFix.current = signature;
-    const pool = signedOutDefault ? models.filter((m) => !m.signedOut) : models;
+    const pool = models.filter((m) => !unpickableReason(m));
     const pick = pickCompatibleModel(pool, harness, { modelKey, routeId }, favorites);
     if (pick && (pick.key !== modelKey || pick.routeId !== routeId)) applyModel(pick);
   }, [models, harness, modelKey, routeId, favorites, applyModel, resolvedThreadId]);
@@ -739,7 +747,8 @@ export function ComposerCard({
     // once the catalog loads, require a compatible model in the catalog before starting a new turn.
     if (!models || models.length === 0) return Boolean(modelKey.trim());
     const current = findModelEntry(models, modelKey, routeId);
-    return Boolean(current && isModelSelectable(current, harness));
+    // A thread on a route that needs a click still sends: its turn explains the fix.
+    return Boolean(current && isModelCompatible(current, harness));
   }, [models, modelKey, routeId, harness]);
 
   const requiresModel = submitAction.type === "submit";
