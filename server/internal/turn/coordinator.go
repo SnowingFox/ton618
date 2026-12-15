@@ -2576,6 +2576,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			SteerID:     steerID,
 			Text:        trimmed,
 			Attachments: harnessAtts,
+			FromPerson:  sentByPerson(source),
 		})
 		if err != nil {
 			if isClosedInputErr(err) {
@@ -2624,6 +2625,12 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		TurnID:  m.turnID,
 		Status:  "delivered",
 	}, nil
+}
+
+// sentByPerson: the owner (nil source) or a person reaching a bot through Lark or GitHub, as
+// opposed to another agent thread or a server notice.
+func sentByPerson(source *protocol.MessageSource) bool {
+	return source == nil || source.Kind == protocol.MessageSourceConnector
 }
 
 // CancelSteer withdraws a previously queued steer message before the harness consumes it
