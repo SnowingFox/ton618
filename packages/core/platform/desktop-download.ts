@@ -13,7 +13,7 @@
  */
 import { DEFAULT_RELEASE_REPO } from "./version";
 
-export const DESKTOP_RELEASE = "0.2.0";
+export const DESKTOP_RELEASE = "0.2.1";
 
 const RELEASES_URL = `https://github.com/${DEFAULT_RELEASE_REPO}/releases`;
 export const DESKTOP_RELEASES_URL = `${RELEASES_URL}/latest`;

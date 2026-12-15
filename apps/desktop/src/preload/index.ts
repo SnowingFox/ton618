@@ -52,7 +52,7 @@ function fetchRuntimeConfig(): DesktopRuntimeConfig {
     apiBaseUrl: "http://127.0.0.1:8618",
     wsBaseUrl: "ws://127.0.0.1:8618",
     platform: normalizePlatformOS(process.platform),
-    appVersion: "0.2.0",
+    appVersion: "0.2.1",
     isPackaged: false,
     serverManaged: false,
     daemonStatus: {
