@@ -85,6 +85,11 @@ export const defaultRunGh: RunGh = async (args, cwd) => {
 };
 
 export type TonCommandRuntime = {
+  /**
+   * Whether calls to the resolved server carry a credential (flag, $TON618_TOKEN, a saved login
+   * for that server, or the local secret on this computer). Used to explain a 401.
+   */
+  hasCredential?: (options?: GlobalCliOptions) => boolean;
   cwd: string;
   env: Record<string, string | undefined>;
   stdout: (chunk: string) => void;
@@ -217,6 +222,40 @@ export const readLocalSecret = (
   }
 };
 
+/**
+ * Whether two API URLs name the same server: same scheme, host and port, ignoring a trailing
+ * slash, letter case and default ports. Unparseable URLs only match themselves.
+ */
+export const sameApiUrl = (a: string, b: string): boolean => {
+  const norm = (raw: string): string => {
+    const trimmed = raw.trim().replace(/\/+$/, '');
+    try {
+      const u = new URL(trimmed);
+      return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`.toLowerCase();
+    } catch {
+      return trimmed.toLowerCase();
+    }
+  };
+  return norm(a) === norm(b);
+};
+
+/**
+ * Why a call to `apiUrl` carries no credentials, for the 401 message: the saved login belongs to
+ * another server, or there is none ("" when a token was sent).
+ */
+export const missingCredentialHint = (
+  apiUrl: string,
+  config: TonConfigFile,
+  sentToken: boolean
+): string => {
+  if (sentToken) return '';
+  const savedFor = config.token?.trim() ? config.apiUrl?.trim() || DEFAULT_API_URL : '';
+  if (savedFor && !sameApiUrl(savedFor, apiUrl)) {
+    return `Your saved login (~/.ton618/config.json) is for ${savedFor}, not ${apiUrl}. Inside a ton618 turn use the turn's $TON618_TOKEN; otherwise run \`ton login --server ${apiUrl}\`.`;
+  }
+  return `Not signed in to ${apiUrl}. Run \`ton login --server ${apiUrl}\`, or pass --token / $TON618_TOKEN.`;
+};
+
 /** Whether `apiUrl` points at this computer (never send the local secret elsewhere). */
 export const isLocalApiUrl = (apiUrl: string): boolean => {
   try {
@@ -257,13 +296,17 @@ export const createTonCommandRuntime = (
     });
 
   const resolveToken = (options?: GlobalCliOptions): string | undefined => {
-    const raw =
-      options?.token?.trim() ||
-      env.TON618_TOKEN?.trim() ||
-      readConfig().token?.trim();
-    if (raw) return raw;
+    const explicit = options?.token?.trim() || env.TON618_TOKEN?.trim();
+    if (explicit) return explicit;
+    // `ton login` saved a token for one server (config.apiUrl). It is sent only to that server:
+    // an agent turn pointed at another server ($TON618_API_URL, e.g. the local one while the
+    // config holds a cloud sign-in) would otherwise send a foreign token and get a 401 (TON-140).
+    const apiUrl = resolveApiUrl(options);
+    const config = readConfig();
+    const saved = config.token?.trim();
+    if (saved && sameApiUrl(config.apiUrl ?? DEFAULT_API_URL, apiUrl)) return saved;
     // On the server's own computer, the local owner secret (written by ton618-server).
-    return isLocalApiUrl(resolveApiUrl(options))
+    return isLocalApiUrl(apiUrl)
       ? (overrides.readLocalSecret ?? (() => readLocalSecret(env)))()
       : undefined;
   };
@@ -314,6 +357,7 @@ export const createTonCommandRuntime = (
     });
 
   return {
+    hasCredential: (options?: GlobalCliOptions) => Boolean(resolveToken(options)),
     cwd,
     env,
     stdout: overrides.stdout ?? ((chunk: string) => {

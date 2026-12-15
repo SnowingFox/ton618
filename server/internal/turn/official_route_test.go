@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -236,5 +237,89 @@ func TestDockerTargetGetsRoutelessCLIToken(t *testing.T) {
 	defer issuer.mu.Unlock()
 	if len(issuer.routes) != 1 || issuer.routes[0] != "" || len(issuer.revoked) != 1 || issuer.revoked[0] != tok {
 		t.Fatalf("issued routes %v revoked %v", issuer.routes, issuer.revoked)
+	}
+}
+
+// identityResolver is stubNodeResolver plus the daemon identities node.NodeHub reports.
+type identityResolver struct {
+	stubNodeResolver
+	kind string
+}
+
+func (r identityResolver) Identity(id string) (node.NodeIdentity, bool) {
+	return node.NodeIdentity{NodeID: id, Kind: r.kind, WorkspaceID: "default"}, r.kind != ""
+}
+
+// TON-140 regression: a captain on a paired device of a jwt server (prod TH-2) ran its `ton` CLI
+// with TON618_API_URL = the server and no TON618_TOKEN, so every call reached the server with no
+// credentials and got 401. Every turn on a jwt server, and every turn on a paired device or
+// pool host, now gets a routeless turn token for the CLI (revoked when the turn ends); a local
+// server's turns on its own computer keep the local owner secret.
+func TestDeviceAndJWTTurnsGetCLIToken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		strict bool   // jwt server (SetStrictNodeTenancy)
+		kind   string // daemon identity of the target's node
+		want   bool
+	}{
+		{"jwt server, paired device", true, "device", true},
+		{"jwt server, shared daemon", true, "daemon", true},
+		{"local server, paired device", false, "device", true},
+		{"local server, pool host", false, "pool", true},
+		{"local server, desktop daemon", false, "daemon", false},
+	} {
+		mem := newMemStore()
+		mem.targets["dev"] = protocol.ExecutionTarget{ID: "dev", NodeID: "device-1", Name: "Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: "/w"}
+		mem.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "default", TargetID: "dev", Title: "ton618", Harness: protocol.HarnessClaudeCode,
+			ModelKey: "codex/gpt-6.3-astra", RouteID: "magpie", Status: protocol.ThreadStatusIdle, IsCaptain: true, Cwd: "/w", CreatedByUserID: "owner"}
+		// The device's row: the owner's personal device (strict tenancy checks it).
+		store := &nodeRowStore{memStore: mem, nodes: map[string]protocol.NodeInfo{
+			"device-1": {ID: "device-1", WorkspaceID: "default", Kind: tc.kind, OwnerUserID: "owner"},
+		}}
+		var mu sync.Mutex
+		var captured harness.TurnRequest
+		reg := harness.NewRegistry(nil)
+		reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			mu.Lock()
+			captured = req
+			mu.Unlock()
+			return &harness.TurnOutcome{FinalText: "ok"}, nil
+		}})
+		resolver := func(context.Context, string, string, string) turn.RouteInfo {
+			return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: "magpie", BaseURL: "http://127.0.0.1:3425"}}
+		}
+		nodes := identityResolver{stubNodeResolver: stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, kind: tc.kind}
+		coord := turn.NewCoordinator(store, nodes, reg, nil, resolver)
+		coord.SetCaptainConfig("https://ton618.example", nil)
+		coord.SetStrictNodeTenancy(tc.strict)
+		issuer := &recordingIssuer{}
+		coord.SetTurnTokenIssuer(issuer)
+		res, err := coord.StartTurn(context.Background(), "cap", turn.StartTurnInput{Message: "ton fleet"})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if err := coord.WaitThreadIdle(context.Background(), "cap"); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		env := captured.ExtraEnv
+		mu.Unlock()
+		tok := "ton_tt_" + res.ID
+		if tc.want {
+			if env["TON618_TOKEN"] != tok || env["TON618_API_URL"] != "https://ton618.example" {
+				t.Errorf("%s: env TON618_TOKEN=%q TON618_API_URL=%q, want the turn token for the server", tc.name, env["TON618_TOKEN"], env["TON618_API_URL"])
+			}
+			if captured.RouteMeta.APIKey == tok || captured.RouteMeta.BaseURL != "http://127.0.0.1:3425" {
+				t.Errorf("%s: a CLI token must not reroute the model: %+v", tc.name, captured.RouteMeta)
+			}
+			issuer.mu.Lock()
+			if len(issuer.routes) != 1 || issuer.routes[0] != "" || len(issuer.revoked) != 1 || issuer.revoked[0] != tok {
+				t.Errorf("%s: issued %v revoked %v, want one routeless token revoked at turn end", tc.name, issuer.routes, issuer.revoked)
+			}
+			issuer.mu.Unlock()
+		} else if env["TON618_TOKEN"] != "" || len(issuer.issued) != 0 {
+			t.Errorf("%s: got a turn token %q; the local secret serves the server's own computer", tc.name, env["TON618_TOKEN"])
+		}
+		coord.Shutdown(context.Background())
 	}
 }

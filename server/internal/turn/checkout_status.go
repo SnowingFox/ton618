@@ -132,6 +132,20 @@ func (r *checkoutReporter) fail(message, fix string) {
 	})
 }
 
+// failContinued is fail for a turn that runs anyway without the checkout (a captain in its home,
+// TON-140): the same one-line error and fix, marked so the thread shows it as a note on the turn
+// instead of a turn that never started.
+func (r *checkoutReporter) failContinued(message, fix string) {
+	if r == nil {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
+		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
+		st.Error, st.Fix, st.Continued = message, fix, true
+		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
+	})
+}
+
 func (r *checkoutReporter) updateStepsLocked(st *protocol.ThreadCheckoutStatus, phase, step string, pct *int, now time.Time) {
 	repo := strings.TrimSpace(st.Repo)
 	if repo == "" {

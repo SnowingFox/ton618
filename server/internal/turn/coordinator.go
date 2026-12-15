@@ -1231,7 +1231,20 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if effectiveCwd == "" {
 		effectiveCwd = strings.TrimSpace(thread.Cwd)
 	}
-	if thread.ProjectID != "" {
+	// A captain (and an integration thread speaking for one) runs in its bot home, not in its
+	// project: the project is checked out beside it and the captain is told where (TON-140).
+	var botCheckout projectCheckoutInfo
+	if persona, ok := c.botProjectPersona(ctx, thread); ok {
+		var stop bool
+		botCheckout, stop = c.ensureBotProjectCheckout(ctx, l, persona, execTarget, tgtCfg, res)
+		if stop {
+			return
+		}
+		systemInstructions = botCheckout.instructions
+		if effectiveCwd == "" {
+			effectiveCwd = strings.TrimSpace(thread.BotHome)
+		}
+	} else if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
 			// A cloud project (TON-74: no target, no device path) is always checked out on the
@@ -1490,6 +1503,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
 	}
+	// A captain's project checkout, only once it exists (TON-140): its tools can cd there.
+	if p := strings.TrimSpace(botCheckout.path); p != "" {
+		extraEnv["TON618_PROJECT_DIR"] = p
+	}
 	if !thread.IsCaptain {
 		if is, ok := c.store.(IssueStore); ok {
 			issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
@@ -1554,13 +1571,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.mu.Unlock()
 	}
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
-	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther) {
+	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
 		// model route: the turn-token API allowlist, no gateway access. A turn acting for someone
 		// other than the thread's owner (a Lark message, TON-134; another member, TON-107) gets
 		// one on every target, so the CLI reads as that person and never as whoever is signed in
-		// on the machine (the local owner's secret).
+		// on the machine (the local owner's secret). So does every turn on a multi-tenant server
+		// and every turn on a paired device (TON-140): there is no local owner secret for them,
+		// and whatever login the device's CLI has is not this server's.
 		if tok, err := issueTurnTok("", ""); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 		}
@@ -1584,9 +1603,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// An integration thread runs as its captain (same files and preamble) in its own session.
 		var bot botTurn
 		if isIntegration {
-			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, botCheckout)
 		} else {
-			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message)
+			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, botCheckout)
 		}
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
