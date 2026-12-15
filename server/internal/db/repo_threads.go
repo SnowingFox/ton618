@@ -2086,7 +2086,8 @@ type UsagePriceFunc func(modelKey string, c protocol.UsageCounters) (float64, bo
 // ThreadUsageSummaries aggregates turn_usage across every turn of each thread in ids,
 // grouped by model, including turns of archived threads. Rows whose recorded cost is zero
 // (harnesses that report tokens but no cost, e.g. Codex) are priced with price when given.
-// Threads with no usage rows are absent from the map.
+// WorkedMs sums the finished turns' durations and RunningSince is the running turn's start.
+// Threads with none of these are absent from the map.
 func (d *DB) ThreadUsageSummaries(ctx context.Context, ids []string, price UsagePriceFunc) (map[string]*protocol.ThreadUsageSummary, error) {
 	out := make(map[string]*protocol.ThreadUsageSummary, len(ids))
 	if len(ids) == 0 {
@@ -2157,6 +2158,51 @@ func (d *DB) ThreadUsageSummaries(ctx context.Context, ids []string, price Usage
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	// Time worked: the finished turns' recorded durations (a cancelled turn without one counts
+	// from its start to completion), plus when the running turn started so clients can tick it.
+	// Threads that worked but logged no usage still get a summary.
+	worked, err := d.pool.Query(ctx, `
+		SELECT thread_id,
+			COALESCE(SUM(COALESCE(duration_ms,
+				CASE WHEN completed_at IS NOT NULL
+					THEN (EXTRACT(EPOCH FROM (completed_at - started_at)) * 1000)::BIGINT END))
+				FILTER (WHERE status IN ('completed', 'failed', 'cancelled')), 0),
+			MAX(started_at) FILTER (WHERE status = 'running')
+		FROM turns
+		WHERE thread_id = ANY($1)
+		GROUP BY thread_id
+	`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("summarize crew time worked: %w", err)
+	}
+	defer worked.Close()
+	for worked.Next() {
+		var threadID string
+		var ms int64
+		var runningSince *time.Time
+		if err := worked.Scan(&threadID, &ms, &runningSince); err != nil {
+			return nil, fmt.Errorf("scan crew time worked: %w", err)
+		}
+		if ms <= 0 && runningSince == nil {
+			continue
+		}
+		sum := out[threadID]
+		if sum == nil {
+			sum = &protocol.ThreadUsageSummary{}
+			out[threadID] = sum
+		}
+		if ms > 0 {
+			sum.WorkedMs = ms
+		}
+		if runningSince != nil {
+			sum.RunningSince = runningSince.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if err := worked.Err(); err != nil {
 		return nil, err
 	}
 	return out, nil

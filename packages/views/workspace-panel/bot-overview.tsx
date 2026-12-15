@@ -4,6 +4,7 @@ import {
   useBotPRs,
   useBotStack,
   useCaptainCrew,
+  useCaptainCrewUsage,
   useIssues,
   useThreadLiveStatus,
   usePrefetchThreadOnHover,
@@ -15,9 +16,11 @@ import {
   type PullRequestInfo,
   type Thread,
   type ThreadStreamState,
+  type ThreadUsageSummary,
 } from "@ton618/core";
 import {
   DotGridLoader,
+  DurationRoll,
   Skeleton,
   SubagentStatusIndicator,
   TextShimmer,
@@ -27,7 +30,10 @@ import {
   type SubagentTaskStatus,
   ModelLogo,
 } from "@ton618/ui";
-import { formatRelativeTime } from "../common/format";
+import { formatRelativeTime, formatRelativeTimeAgo } from "../common/format";
+import { useNow } from "../machines/use-live-ui";
+import { formatCompactCost } from "../thread/thread-metrics";
+import { crewRowSpend } from "./crew-activity-model";
 import { ThreadEntityChip } from "../entities";
 import { THREAD_ROW_TITLE_LINE, ThreadGlyph } from "../entities/thread-glyph";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
@@ -117,14 +123,53 @@ function ThreadStatusDot({ status }: { status: Thread["status"] }) {
   );
 }
 
+/**
+ * Bottom-right of a crew row: time worked and cost so far ("12m 4s · $3.20"). The time ticks
+ * while the thread works; nothing spent yet shows nothing.
+ */
+function CrewRowSpend({
+  member,
+  usage,
+  running,
+}: {
+  member: Thread;
+  usage: ThreadUsageSummary | undefined;
+  running: boolean;
+}) {
+  const now = useNow(1000, running && Boolean(usage?.runningSince));
+  const spend = crewRowSpend(usage, running, now, member.totalCostUsd);
+  if (spend.workedMs === undefined && spend.costUsd === undefined) return null;
+  const cost = spend.costUsd !== undefined ? formatCompactCost(spend.costUsd) : undefined;
+  return (
+    <span
+      data-slot="crew-spend"
+      title={[
+        spend.workedMs !== undefined ? `Worked ${formatDuration(spend.workedMs)}` : "",
+        cost ? `Cost ${cost}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      className="inline-flex items-baseline gap-1 whitespace-nowrap text-micro leading-4 text-muted-foreground-2 tabular-nums"
+    >
+      {spend.workedMs !== undefined && <DurationRoll ms={spend.workedMs} align="end" />}
+      {spend.workedMs !== undefined && cost && (
+        <span aria-hidden="true" className="text-muted-foreground-3">·</span>
+      )}
+      {cost && <span>{cost}</span>}
+    </span>
+  );
+}
+
 function CrewThreadRow({
   member,
+  usage,
   isCloud,
   prs,
   onNavigate,
   onPrefetch,
 }: {
   member: Thread;
+  usage?: ThreadUsageSummary;
   isCloud: boolean;
   prs: readonly PullRequestInfo[];
   onNavigate?: (threadId: string) => void;
@@ -132,6 +177,7 @@ function CrewThreadRow({
 }) {
   const liveStatus = useThreadLiveStatus(member.id, member.status);
   const running = liveStatus === "running";
+  const createdTitle = member.createdAt ? `Created ${new Date(member.createdAt).toLocaleString()}` : undefined;
   const EnvIcon = isCloud ? Cloud : Laptop;
   const lead = prs[0];
   const modelSlug = shortModelLabel(member.modelKey);
@@ -151,7 +197,7 @@ function CrewThreadRow({
     >
       <ThreadGlyph
         threadId={member.id}
-        status={status}
+        status={member.status}
         line={THREAD_ROW_TITLE_LINE}
         title={isCloud ? "Cloud machine" : "Local"}
         restIcon={
@@ -192,7 +238,9 @@ function CrewThreadRow({
               <span className="text-muted-foreground-3">·</span>
             </>
           )}
-          <span className="shrink-0 tabular-nums">{formatRelativeTime(member.lastActivityAt)}</span>
+          <span className="shrink-0 tabular-nums" title={createdTitle}>
+            created {formatRelativeTimeAgo(member.createdAt)}
+          </span>
           {prs.length > 0 && lead && (
             <>
               <span className="text-muted-foreground-3">·</span>
@@ -204,9 +252,13 @@ function CrewThreadRow({
           )}
         </span>
       </span>
-      {/* One status mark per row: while working the leading glyph is the loader (TON-138) */}
-      <span className="flex h-[18px] w-7 shrink-0 items-center justify-end gap-1.5">
-        {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
+      {/* Status mark on the title line (while working the leading glyph is the loader, TON-138);
+          time worked and cost under it, on the meta line. */}
+      <span className="flex shrink-0 flex-col items-end gap-0.5">
+        <span className="flex h-[18px] min-w-7 items-center justify-end">
+          {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
+        </span>
+        <CrewRowSpend member={member} usage={usage} running={running} />
       </span>
     </ThreadEntityChip>
   );
@@ -220,7 +272,10 @@ function CrewThreadRowSkeleton() {
         <Skeleton className="h-3 w-3/5 rounded-[3px]" />
         <Skeleton className="h-2.5 w-1/2 rounded-[3px]" />
       </div>
-      <Skeleton className="mt-1 size-2 rounded-full" />
+      <div className="flex flex-col items-end gap-2 pt-1">
+        <Skeleton className="size-2 rounded-full" />
+        <Skeleton className="h-2.5 w-14 rounded-[3px]" />
+      </div>
     </div>
   );
 }
@@ -472,6 +527,8 @@ export function BotOverview({
 
   const issuesQuery = useIssues({ captainId: botId, limit: 250 });
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
+  // Time worked and cost per crew thread (same query as the captain's usage popover).
+  const crewUsageQuery = useCaptainCrewUsage(botId, { refetchInterval: 10_000 });
   const prsQuery = useBotPRs(botId);
   const stackQuery = useBotStack(botId);
   const targetsQuery = useTargets();
@@ -480,6 +537,13 @@ export function BotOverview({
   const bot = useBotIdentity(botId, thread, true);
   const crewList = React.useMemo(() => crewQuery.data ?? [], [crewQuery.data]);
   const crewLookup = React.useMemo(() => new Map(crewList.map((t) => [t.id, t])), [crewList]);
+  const crewUsage = React.useMemo(() => {
+    const map = new Map<string, ThreadUsageSummary>();
+    for (const t of crewUsageQuery.data ?? []) {
+      if (t.usageSummary) map.set(t.id, t.usageSummary);
+    }
+    return map;
+  }, [crewUsageQuery.data]);
   const partitionedThreads = React.useMemo(
     () => partitionOverviewThreads(crewList),
     [crewList],
@@ -679,6 +743,7 @@ export function BotOverview({
                   <CrewThreadRow
                     key={member.id}
                     member={member}
+                    usage={crewUsage.get(member.id)}
                     isCloud={cloudTargetIds.has(member.targetId)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
@@ -690,6 +755,7 @@ export function BotOverview({
                   <CrewThreadRow
                     key={member.id}
                     member={member}
+                    usage={crewUsage.get(member.id)}
                     isCloud={cloudTargetIds.has(member.targetId)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}

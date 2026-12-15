@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -385,5 +386,59 @@ func TestThreadUsageSummariesCrewTotalsAndPricing(t *testing.T) {
 	}
 	if len(ar.ByModel) != 2 || math.Abs(ar.ByModel[0].CostUSD-wantCodexCost) > 1e-9 {
 		t.Fatalf("archived byModel = %+v", ar.ByModel)
+	}
+}
+
+func TestThreadUsageSummariesTimeWorked(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+
+	thr, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Cwd:         "/tmp/crew-worked-test",
+		Title:       "worked crew",
+		Harness:     protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thr.ID) })
+
+	turn := func(status protocol.TurnStatus, durationMS *int64) {
+		rec, err := store.CreateTurn(ctx, protocol.TurnRecord{
+			ThreadID: thr.ID, UserMessage: "go", Harness: protocol.HarnessClaudeCode,
+		})
+		if err != nil {
+			t.Fatalf("CreateTurn: %v", err)
+		}
+		if status == protocol.TurnStatusRunning {
+			if _, err := store.UpdateTurnStatus(ctx, rec.ID, status, "", "", nil); err != nil {
+				t.Fatalf("UpdateTurnStatus: %v", err)
+			}
+			return
+		}
+		if _, err := store.UpdateTurnStatus(ctx, rec.ID, status, "", "", durationMS); err != nil {
+			t.Fatalf("UpdateTurnStatus: %v", err)
+		}
+	}
+	ms := func(v int64) *int64 { return &v }
+	turn(protocol.TurnStatusCompleted, ms(90_000))
+	turn(protocol.TurnStatusFailed, ms(30_000))
+	turn(protocol.TurnStatusRunning, nil) // still working: not counted yet
+
+	summaries, err := store.ThreadUsageSummaries(ctx, []string{thr.ID}, nil)
+	if err != nil {
+		t.Fatalf("ThreadUsageSummaries: %v", err)
+	}
+	s := summaries[thr.ID]
+	if s == nil {
+		t.Fatal("a thread that worked but logged no usage still gets a summary")
+	}
+	if s.WorkedMs != 120_000 || s.TotalTokens != 0 {
+		t.Fatalf("summary = %+v, want 120000ms worked and no tokens", s)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, s.RunningSince); err != nil {
+		t.Fatalf("runningSince = %q, want the running turn's start: %v", s.RunningSince, err)
 	}
 }

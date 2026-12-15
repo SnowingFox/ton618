@@ -724,6 +724,10 @@ export interface ThreadUsageSummary {
   totalCostUsd: number;
   turnCount: number;
   byModel?: ThreadModelUsageSummary[];
+  /** Time the thread's finished turns spent working (crew usage list only). */
+  workedMs?: number;
+  /** When the thread's running turn started (ISO), if one is running. */
+  runningSince?: string;
 }
 
 export interface ThreadDetail {

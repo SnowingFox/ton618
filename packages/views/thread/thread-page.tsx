@@ -42,6 +42,7 @@ import {
   useThreadAccess,
   useUpdateThread,
   useWorkspaceMembers,
+  useWorkingThreadCount,
   type ApprovalBlock,
   type Issue,
   type ModelCatalogEntry,
@@ -85,6 +86,7 @@ import {
   getSideChatStore,
   getWorkspacePanelStore,
   sendSideChatQuestion,
+  useThreadWorkspacePanelState,
   sideChatUploadAttachments,
   type PendingNeedsYou,
 } from "../workspace-panel";
@@ -105,6 +107,7 @@ import {
 } from "./browser-workspace";
 import { ComposerChangesPill } from "./changes-pill";
 import { IntegrationNeedsYouPill, useIntegrationNeedsYou } from "./integration-needs-you";
+import { CrewWorkingPill } from "./crew-working-pill";
 import {
   WorkspaceFileTabView,
   WorkspaceFilesBrowser,
@@ -405,6 +408,8 @@ function ThreadPageContent({
   );
   const crewQuery = useCaptainCrew(isBot ? threadId : undefined, {
     enabled: Boolean(isBot && threadId),
+    // Keeps the "N crew working" pill current while the Overview (which polls faster) is closed.
+    refetchInterval: 10_000,
   });
   const crewUsageQuery = useCaptainCrewUsage(isBot ? threadId : undefined, {
     enabled: Boolean(isBot && threadId),
@@ -1950,8 +1955,26 @@ function ThreadPageContent({
     getWorkspacePanelStore().openTab(threadId, "integrations", panelDefaults);
     openWorkspacePanel();
   };
+  // Captain chat with the Overview out of view (panel closed or on another tab): one pill says
+  // how many crew are working and opens the Overview.
+  const panelTab = useThreadWorkspacePanelState(isBot ? threadId : undefined, panelDefaults).activeTab;
+  const overviewInView = effectiveWorkspacePanelOpen && panelTab === "overview";
+  const workingCrew = useWorkingThreadCount(isBot ? crewQuery.data : undefined);
+  const crewPillPresence = usePresence(
+    isBot && !overviewInView && workingCrew > 0 && !switchingThread ? workingCrew : null,
+    presenceExitMs,
+  );
+  const openCrewOverview = () => {
+    if (!threadId) return;
+    getWorkspacePanelStore().openTab(threadId, "overview", panelDefaults);
+    openWorkspacePanel();
+  };
   const showOtherPills = Boolean(
-    hasMinimizedPill || jumpPresence.value || activityPillPresence.value || integrationNotice,
+    hasMinimizedPill ||
+      jumpPresence.value ||
+      activityPillPresence.value ||
+      integrationNotice ||
+      crewPillPresence.value,
   );
   const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
@@ -2608,6 +2631,14 @@ function ThreadPageContent({
                               onTabChange={handleActivityTabChange}
                             />
                           </ErrorBoundary>
+
+                          {crewPillPresence.value !== null && (
+                            <CrewWorkingPill
+                              count={crewPillPresence.value}
+                              leaving={crewPillPresence.leaving}
+                              onOpen={openCrewOverview}
+                            />
+                          )}
 
                           {integrationNotice && (
                             <IntegrationNeedsYouPill

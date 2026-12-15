@@ -1512,6 +1512,11 @@ type ThreadUsageSummary struct {
 	TotalCostUSD     float64                   `json:"totalCostUsd"`
 	TurnCount        int                       `json:"turnCount"`
 	ByModel          []ThreadModelUsageSummary `json:"byModel,omitempty"`
+	// WorkedMs is the time the thread's finished turns spent working (sum of turn durations),
+	// set by the crew usage list; a turn still running is not included.
+	WorkedMs int64 `json:"workedMs,omitempty"`
+	// RunningSince is when the thread's running turn started (RFC 3339), if one is running.
+	RunningSince string `json:"runningSince,omitempty"`
 }
 
 // ThreadDetail matches @ton618/core/protocol ThreadDetail.
