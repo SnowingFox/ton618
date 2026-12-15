@@ -136,6 +136,8 @@ type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.Targe
 // in an older hot-reloaded server process so restarts never interrupt active turns.
 type PeerProxy interface {
 	ActiveTurnID(threadID string) string
+	// DrainingTurnCount is how many live turns older server generations still run.
+	DrainingTurnCount() int
 	SteerTurn(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error)
 	CancelSteer(ctx context.Context, threadID, steerID string) error
 	CancelTurn(ctx context.Context, threadID string) error
@@ -595,6 +597,13 @@ func (c *Coordinator) SetPeerProxy(p PeerProxy) {
 	c.cfgMu.Lock()
 	c.peers = p
 	c.cfgMu.Unlock()
+}
+
+// HasDrainingTurns reports whether older server generations (hot reload) still run live turns.
+// Their turns are real work: stale-turn reconciliation must not cancel them while they drain.
+func (c *Coordinator) HasDrainingTurns() bool {
+	p := c.peerProxy()
+	return p != nil && p.DrainingTurnCount() > 0
 }
 
 func (c *Coordinator) peerProxy() PeerProxy {

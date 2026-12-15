@@ -82,6 +82,14 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 		return nil, err
 	}
 
+	if s.coordinator != nil {
+		for i := range allThreads {
+			if allThreads[i].Status == protocol.ThreadStatusIdle && s.coordinator.IsTurnActive(allThreads[i].ID) {
+				allThreads[i].Status = protocol.ThreadStatusRunning
+			}
+		}
+	}
+
 	targets, _ := s.db.ListTargets(ctx, workspaceID)
 	targetNames := make(map[string]string, len(targets))
 	for _, tgt := range targets {
@@ -155,7 +163,9 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 	}
 
 	// Safety reconcile any thread stuck in `running` without a live turn in this coordinator.
-	if s.coordinator != nil {
+	// While older generations still drain live turns (hot reload), their turns may be mid-handoff:
+	// never cancel them as stale.
+	if s.coordinator != nil && !s.coordinator.HasDrainingTurns() {
 		for i := range allThreads {
 			if allThreads[i].Status == protocol.ThreadStatusRunning && !s.coordinator.IsTurnActive(allThreads[i].ID) {
 				if err := s.coordinator.ReconcileStaleRunningThread(ctx, allThreads[i].ID); err == nil {
@@ -694,6 +704,13 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "list crew failed")
 		return
+	}
+	if s.coordinator != nil {
+		for i := range crew {
+			if crew[i].Status == protocol.ThreadStatusIdle && s.coordinator.IsTurnActive(crew[i].ID) {
+				crew[i].Status = protocol.ThreadStatusRunning
+			}
+		}
 	}
 	if strings.EqualFold(r.URL.Query().Get("usage"), "true") && s.db != nil && len(crew) > 0 {
 		ids := make([]string, 0, len(crew))

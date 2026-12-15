@@ -53,6 +53,22 @@ describe("readThreadLiveStatus", () => {
     assert.equal(readThreadLiveStatus(client3, "other"), undefined);
   });
 
+  it("a live turn whose saved status says idle still counts as running (hot-reload drain)", () => {
+    const client = new QueryClient();
+    client.setQueryData<FleetSummary>(queryKeys.fleet.summary(), {
+      threads: [{ threadId: "thr-1", status: "idle", liveActive: true }],
+      captains: [],
+    } as unknown as FleetSummary);
+    assert.equal(readThreadLiveStatus(client, "thr-1"), "running");
+
+    const client2 = new QueryClient();
+    client2.setQueryData<ThreadDetail>(queryKeys.threads.detail("thr-1"), {
+      thread: thread("idle"),
+      liveActive: true,
+    } as unknown as ThreadDetail);
+    assert.equal(readThreadLiveStatus(client2, "thr-1"), "running");
+  });
+
   it("only running animates", () => {
     assert.equal(isThreadStatusWorking("running"), true);
     for (const s of ["idle", "awaiting_approval", "awaiting_plan", "error", "archived", undefined]) {

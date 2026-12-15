@@ -5,6 +5,7 @@ import {
   useBotStack,
   useCaptainCrew,
   useIssues,
+  useThreadLiveStatus,
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
@@ -129,7 +130,8 @@ function CrewThreadRow({
   onNavigate?: (threadId: string) => void;
   onPrefetch?: PrefetchThreadOnHover;
 }) {
-  const running = member.status === "running";
+  const liveStatus = useThreadLiveStatus(member.id, member.status);
+  const running = liveStatus === "running";
   const EnvIcon = isCloud ? Cloud : Laptop;
   const lead = prs[0];
   const modelSlug = shortModelLabel(member.modelKey);
@@ -149,7 +151,7 @@ function CrewThreadRow({
     >
       <ThreadGlyph
         threadId={member.id}
-        status={member.status}
+        status={status}
         line={THREAD_ROW_TITLE_LINE}
         title={isCloud ? "Cloud machine" : "Local"}
         restIcon={
@@ -164,7 +166,7 @@ function CrewThreadRow({
         <span
           className={cn(
             "truncate text-label text-foreground/90 group-hover/crew:text-foreground",
-            isThreadAwaitingOwner(member.status) && "font-semibold text-foreground",
+            isThreadAwaitingOwner(liveStatus ?? member.status) && "font-semibold text-foreground",
           )}
         >
           {member.title || "Untitled thread"}
@@ -204,7 +206,7 @@ function CrewThreadRow({
       </span>
       {/* One status mark per row: while working the leading glyph is the loader (TON-138) */}
       <span className="flex h-[18px] w-7 shrink-0 items-center justify-end gap-1.5">
-        {!running && <ThreadStatusDot status={member.status} />}
+        {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
       </span>
     </ThreadEntityChip>
   );
@@ -321,10 +323,12 @@ function NeedsYouThreadRow({
   onPrefetch?: PrefetchThreadOnHover;
 }) {
   const EnvIcon = isCloud ? Cloud : Laptop;
+  const liveStatus = useThreadLiveStatus(member.id, member.status);
+  const status = liveStatus ?? member.status;
   const label =
-    member.status === "awaiting_approval"
+    status === "awaiting_approval"
       ? "Needs approval"
-      : member.status === "awaiting_plan"
+      : status === "awaiting_plan"
         ? "Plan ready for review"
         : "Waiting for your answer";
   return (
