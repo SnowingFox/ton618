@@ -25,6 +25,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"pid":     os.Getpid(),
 		"time":    time.Now().UTC().Format(time.RFC3339Nano),
 	}
+	if ServerRevision != "" {
+		payload["revision"] = ServerRevision
+	}
 	if s.healthMetaFn != nil {
 		for k, v := range s.healthMetaFn() {
 			payload[k] = v

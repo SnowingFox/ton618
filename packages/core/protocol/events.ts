@@ -262,7 +262,11 @@ export interface TurnFailedEvent {
 export interface TurnCancelledEvent {
   type: "turn_cancelled";
   turnId: string;
+  /** "cancelled" (the user stopped it) or "server_restarted" (a server update ended it). */
   reason?: string;
+  /** Set when the server, not the user, ended the turn: "server_restarted" (TON-145). */
+  code?: string;
+  message?: string;
   completedAt?: string;
 }
 

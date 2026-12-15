@@ -181,8 +181,12 @@ type managedTurn struct {
 	startedAt  time.Time
 	done       chan struct{}
 	// shutdown is set when the server (not the user) is ending the turn, so still-running
-	// subagents are recorded as interrupted/resumable instead of stopped.
+	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
+	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
 	shutdown atomic.Bool
+	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
+	// embedded node: a draining server generation keeps that node's socket (TON-145).
+	runNode string
 	// planDecided is set when the user decided this turn's plan while the turn was still live
 	// (parked on background subagents, a pending steer or the idle grace). DecidePlan stops the
 	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
@@ -720,6 +724,29 @@ func (c *Coordinator) ActiveTurns() map[string]string {
 	return out
 }
 
+// ServerRestartedCode marks a turn the server ended (a restart, a crash, a drain that hit its
+// cap) rather than the user. The UI shows "Interrupted by a server update" with Retry, and the
+// next message resumes the same native harness session (TON-145).
+const (
+	ServerRestartedCode    = "server_restarted"
+	ServerRestartedMessage = "Interrupted by a server update. Send a message or Retry to continue."
+)
+
+// ActiveNodeIDs returns the distinct non-empty node ids (paired devices, machines) that turns
+// in this coordinator currently run on. A draining server generation keeps those node
+// sockets and releases the rest to the new generation.
+func (c *Coordinator) ActiveNodeIDs() map[string]bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make(map[string]bool, len(c.active))
+	for _, m := range c.active {
+		if m != nil && m.runNode != "" {
+			out[m.runNode] = true
+		}
+	}
+	return out
+}
+
 // WaitAllIdle blocks until every turn running in this coordinator finishes naturally or ctx expires.
 func (c *Coordinator) WaitAllIdle(ctx context.Context) error {
 	for {
@@ -979,6 +1006,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	placeholder.turnID = turnRecord.ID
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
+	placeholder.runNode = tgtCfg.NodeID
 	c.mu.Unlock()
 	c.cfgMu.RLock()
 	onStart := c.onTurnStarted
@@ -1100,9 +1128,13 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
 	if code == "" {
-		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
+		cCode, cMsg, reason := "", "", "cancelled"
+		if l.m.shutdown.Load() {
+			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, cCode, cMsg, &durMS)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
-			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: "cancelled", CompletedAt: completedAt,
+			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
 	} else {
@@ -1160,6 +1192,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.targetName = tgtCfg.Name
 	if tgtCfg.MachineID == "" {
 		l.m.nodeID = tgtCfg.NodeID
+	}
+	if tgtCfg.NodeID != "" {
+		l.m.runNode = tgtCfg.NodeID // a woken cloud machine's node is known only now
 	}
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
@@ -2088,16 +2123,22 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.Cancelled:
 		finalStatus = "cancelled"
+		code, msg, reason := "", "", "cancelled"
 		if m.shutdown.Load() {
+			// The server ended it (shutdown, drain cap), not the user: resumable, the next
+			// message continues the same native session.
 			m.normalizer.InterruptOpenTasks(ctx)
+			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {
 			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, code, msg, &durMS)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
 			TurnID:      turnRecord.ID,
-			Reason:      "cancelled",
+			Reason:      reason,
+			Code:        code,
+			Message:     msg,
 			CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
