@@ -425,18 +425,30 @@ func setupSection(t *testing.T, preamble string) string {
 }
 
 // The Skills bot wandered into another project on its machine: the setup block names its project,
-// the checkout on its own machine and the rule against inferring the project from disk.
+// the checkout on its own machine and the rule against inferring the project from disk. The path
+// is named only once the turn has the checkout (TON-140, R6: never promise a path that isn't
+// there); before that, or when it failed, the bot hears that instead.
 func TestBuildBotPreambleSetupOnCloudMachine(t *testing.T) {
 	bot := setupBot()
 	proj := protocol.Project{ID: "p-skills", Name: "skills", TargetID: "local-target", Cwd: "/Users/me/dev/skills", DefaultBranch: "main"}
 	tgt := protocol.ExecutionTarget{ID: "tgt-m1", Name: "Skills box", Kind: protocol.TargetKindLocal, MachineID: "m-123"}
 	setup := ResolveBotSetup(bot, &proj, tgt)
 	setup.RepoURL = "https://github.com/acme/skills"
+	if setup.CheckoutPath != "" {
+		t.Fatalf("no checkout is promised before the turn ensured it: %q", setup.CheckoutPath)
+	}
+	failed := setup
+	projectCheckoutInfo{known: true, err: "Couldn't clone acme/skills: permission denied"}.applyTo(&failed)
+	if got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Setup: failed})); !strings.Contains(got,
+		"It is not checked out where you run (Couldn't clone acme/skills: permission denied)") || strings.Contains(got, "/workspace/skills") {
+		t.Errorf("a failed checkout must say so and promise no path:\n%s", got)
+	}
+	projectCheckoutInfo{known: true, path: "/workspace/skills"}.applyTo(&setup)
 
 	got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Home: "/workspace/.ton618/bots/skills", Setup: setup}))
 	for _, want := range []string{
 		"- Bot: Skills (`bot-skills`), harness claude-code, model `claude-opus-5-5`, route `magpie`.",
-		"- Project: skills (`p-skills`), repo https://github.com/acme/skills, default branch `main`. Its checkout where you run: `/workspace/skills`.",
+		"- Project: skills (`p-skills`), repo https://github.com/acme/skills, default branch `main`. Its checkout where you run: `/workspace/skills` (`$TON618_PROJECT_DIR`)",
 		"- You run on: cloud machine \"Skills box\" (machine `m-123`).",
 		"- Crew you start get, unless you pass flags: project skills, run where you run, model `claude-opus-5-5` on route `magpie` (yours), PRs as drafts (`ton prs create --draft`).",
 		"- maxConcurrentCrew: 3 live crew threads. The server enforces it: starting one more fails with HTTP 429 `crew_limit`.",
@@ -471,7 +483,7 @@ func TestResolveBotSetupLocalTargetAndCrewOverrides(t *testing.T) {
 	s.CrewWhereName = "crew box"
 	got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Setup: s}))
 	for _, want := range []string{
-		"Its checkout where you run: `/Users/me/dev/skills`.",
+		"Its checkout where you run: `/Users/me/dev/skills` (`$TON618_PROJECT_DIR`)",
 		"- You run on: local target \"Local\" (`local-target`).",
 		"run on cloud machine \"crew box\" (machine `m-crew`), model `gpt-5.5` on route `byok`, harness codex, PRs ready for review.",
 		"- maxConcurrentCrew: 32 live crew threads.",

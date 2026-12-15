@@ -52,11 +52,13 @@ func (c *Coordinator) prepareIntegrationTurn(
 	turnIndex int,
 	fleet *protocol.FleetSummary,
 	apiURL string,
+	checkout projectCheckoutInfo,
 ) botTurn {
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
 	in := BotPreambleInput{Bot: persona, Cwd: cwd, Fleet: fleet, APIURL: apiURL, HasConnectors: true}
 	in.Setup = c.loadBotSetup(ctx, persona)
+	checkout.applyTo(&in.Setup)
 
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider

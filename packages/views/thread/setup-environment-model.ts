@@ -50,6 +50,11 @@ export interface SetupEnvironmentView {
   errorReason?: string;
   /** Single inline fix action when phase === "error". */
   fix?: { kind: CheckoutFix; label: string };
+  /**
+   * phase === "error" only: the turn ran anyway without the checkout (a captain in its home,
+   * TON-140), so the line is a quiet note on that turn and never stands in for its work.
+   */
+  continued?: boolean;
   /** ISO timestamp when setup began. */
   startedAt?: string;
   /** ISO timestamp of the last update (when setup finished, once ready or failed). */
@@ -344,6 +349,7 @@ export function setupEnvironmentView(
       error,
       errorReason: reason,
       fix: { kind, label: FIX_LABELS[kind] },
+      ...(status.continued ? { continued: true } : {}),
       startedAt: status.startedAt,
       updatedAt: status.updatedAt,
       elapsedMs,
@@ -461,7 +467,10 @@ function parseMs(value: string | undefined): number | undefined {
  *   setup that went fine has nothing to say there.
  */
 export function resolveSetupAnchor(
-  view: Pick<SetupEnvironmentView, "phase" | "startedAt" | "updatedAt" | "elapsedMs"> | null | undefined,
+  view:
+    | Pick<SetupEnvironmentView, "phase" | "startedAt" | "updatedAt" | "elapsedMs" | "continued">
+    | null
+    | undefined,
   turns: readonly Pick<TurnRecord, "id" | "status" | "errorCode" | "startedAt" | "completedAt">[],
   activeTurnId?: string | null,
 ): SetupAnchor {
@@ -474,14 +483,15 @@ export function resolveSetupAnchor(
   if (view.phase === "running") {
     return latest && latestLive ? { kind: "turn", turnId: latest.id } : { kind: "standalone" };
   }
-  if (view.phase === "error") {
+  if (view.phase === "error" && !view.continued) {
     if (latest && (latestLive || (latest.status === "failed" && latest.errorCode === "checkout_failed"))) {
       return { kind: "turn", turnId: latest.id };
     }
     return { kind: "standalone" };
   }
 
-  // Ready: fold into the turn that was running while setup ran.
+  // Ready (and a failure the turn ran on without, TON-140): the turn that was running while
+  // setup ran.
   const elapsed = view.elapsedMs ?? 0;
   const finishedMs =
     parseMs(view.updatedAt) ??

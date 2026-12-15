@@ -178,6 +178,7 @@ func (c *Coordinator) prepareBotTurn(
 	fleet *protocol.FleetSummary,
 	apiURL string,
 	userMessage string,
+	checkout projectCheckoutInfo,
 ) botTurn {
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
@@ -189,6 +190,7 @@ func (c *Coordinator) prepareBotTurn(
 		HasConnectors: c.botHasConnectors(ctx, thread, userMessage),
 	}
 	in.Setup = c.loadBotSetup(ctx, thread)
+	checkout.applyTo(&in.Setup)
 
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider
