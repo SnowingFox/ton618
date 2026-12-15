@@ -8,6 +8,7 @@ import {
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
+  type Flow,
   type Issue,
   type PrefetchThreadOnHover,
   type PullRequestInfo,
@@ -75,6 +76,10 @@ export interface BotOverviewProps {
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
   onOpenTab?: (tab: "integrations" | "flows") => void;
+  /** Opens the Flows tab on one request (and step). */
+  onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
+  /** Scrolls to the owner's message a flow answers. */
+  onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
 
@@ -433,6 +438,8 @@ export function BotOverview({
   onOpenSubagent,
   onNavigateThread,
   onOpenTab,
+  onOpenFlow,
+  onJumpToRequest,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -542,8 +549,14 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
-      {/* One line into the Flows tab: what was asked and how it is going lives there */}
-      <FlowsSummaryRow captainId={botId} onOpen={() => onOpenTab?.("flows")} />
+      {/* Flows: every request as a small card and a window onto the selected plan */}
+      <FlowsSummaryRow
+        captainId={botId}
+        captainName={bot?.name}
+        onOpen={(code, step) => (onOpenFlow ? onOpenFlow(code, step) : onOpenTab?.("flows"))}
+        onOpenThread={onNavigateThread}
+        onJumpToRequest={onJumpToRequest}
+      />
 
       {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
       {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
