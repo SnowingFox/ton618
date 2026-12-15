@@ -92,7 +92,7 @@ type Hub struct {
 
 	mu               sync.RWMutex
 	threadAuth       ThreadAuthorizer
-	threadDeviceAuth ThreadAuthorizer // TON-120: commands that run on the thread's device
+	threadDeviceAuth ThreadAuthorizer      // TON-120: commands that run on the thread's device
 	threadWrite      ThreadWriteAuthorizer // TON-116: thread commands need write access
 	eventScoper      EventScoper
 	recheckEvery     time.Duration
