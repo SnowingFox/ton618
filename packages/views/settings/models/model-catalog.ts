@@ -175,6 +175,13 @@ export interface SubscriptionView {
   windows: QuotaWindow[];
   sources: QuotaStatus["source"][];
   updatedAt?: string;
+  /**
+   * TON-146 R1: signed in on a device but not connected by this user yet ("Found on <device>",
+   * one Connect click). Only set when the server reports `connected: false`.
+   */
+  found?: boolean;
+  /** Nodes whose CLI reported a sign-in, for "Found on <device>". */
+  foundNodeIds?: string[];
 }
 
 const SUBSCRIPTION_ALIASES: Record<string, string> = {
@@ -237,10 +244,14 @@ export function mergeSubscriptions(
   disconnectedKeys?: ReadonlySet<string>,
 ): SubscriptionView[] {
   const byKey = new Map<string, SubscriptionView>();
+  // undefined = the server didn't say (older build), so a signed-in CLI reads as Connected.
+  const connectedByKey = new Map<string, boolean | undefined>();
   for (const quota of quotas) {
     const raw = quota.provider.toLowerCase();
     const key = SUBSCRIPTION_ALIASES[raw] ?? raw;
-    if (disconnectedKeys?.has(key)) {
+    // A server that reports `connected` already decided (TON-144: Disconnect = back to Found);
+    // only older servers need the opt-out record to hide the quota.
+    if (disconnectedKeys?.has(key) && quota.connected === undefined) {
       continue;
     }
     const meta = SUBSCRIPTION_META[key] ?? {
@@ -277,14 +288,30 @@ export function mergeSubscriptions(
     if (!view.updatedAt || quota.updatedAt > view.updatedAt) {
       view.updatedAt = quota.updatedAt;
     }
+    connectedByKey.set(key, mergeConnected(connectedByKey.get(key), quota.connected));
+    if (
+      quota.connected === false &&
+      (quota.authState === "subscription" || quota.authState === "api_key") &&
+      quota.nodeId
+    ) {
+      const ids = view.foundNodeIds ?? [];
+      if (!ids.includes(quota.nodeId)) view.foundNodeIds = [...ids, quota.nodeId];
+    }
     byKey.set(key, view);
+  }
+
+  // Signed in somewhere, but no quota says this user connected it: Found, not Connected.
+  for (const [key, view] of byKey) {
+    const signedIn = view.authState === "subscription" || view.authState === "api_key";
+    if (signedIn && connectedByKey.get(key) === false) view.found = true;
+    if (!view.found) delete view.foundNodeIds;
   }
 
   // Ensure explicitly disconnected subscriptions remain visible so users can reconnect in one click.
   if (disconnectedKeys) {
     for (const key of disconnectedKeys) {
       if (key === "magpie" || key === "official") continue;
-      if (!byKey.has(key)) {
+      if (!byKey.has(key) && !connectedByKey.has(key)) {
         const meta = SUBSCRIPTION_META[key] ?? {
           label: providerLabel(key),
           logo: key,
@@ -328,9 +355,30 @@ export function mergeSubscriptions(
   });
 }
 
+/** Any quota saying "connected" wins; otherwise any explicit false; otherwise unknown. */
+function mergeConnected(prev: boolean | undefined, next: boolean | undefined): boolean | undefined {
+  if (prev === true || next === true) return true;
+  if (prev === false || next === false) return false;
+  return undefined;
+}
+
+/** The one setup state of a subscription row (TON-146 R2). */
+export function subscriptionSetupState(
+  view: SubscriptionView,
+): "connected" | "found" | "signed_out" | "off" | "missing" {
+  if (view.disconnected) return "off";
+  if (view.found) return "found";
+  if (view.authState === "subscription" || view.authState === "api_key") return "connected";
+  if (view.authState === "signed_out") return "signed_out";
+  return "missing";
+}
+
 export function describeSubscription(view: SubscriptionView): string {
   if (view.disconnected) {
     return "Disconnected";
+  }
+  if (view.found) {
+    return view.accountLabel ? `Found · ${view.accountLabel}` : "Found";
   }
   const parts: string[] = [];
   switch (view.authState) {

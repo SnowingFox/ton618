@@ -37,6 +37,7 @@ import {
   useImportMCPServers,
   useImportWorkspaceSkills,
   useLogout,
+  DESKTOP_RELEASES_URL,
   usePlatform,
   useThemeStore,
   type BillingPlan,
@@ -70,6 +71,8 @@ import {
   SelectTrigger,
   SelectValue,
   SelectionIndicator,
+  SetupRow,
+  SetupState,
   Skeleton,
   Switch,
   buttonVariants,
@@ -79,6 +82,7 @@ import {
 import { BillingIntervalToggle } from "../billing/billing-shared";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
 import { ClaudeWebSignIn, CodexWebSignIn } from "../settings/models/web-sign-in";
+import { resolveOnboardingSources } from "./onboarding-sources-model";
 import {
   BARE_PANEL_CLASS,
   BareRouteBackdrop,
@@ -88,7 +92,7 @@ import {
 
 const TOTAL_STEPS = 6;
 const DRAFT_STORAGE_KEY = "ton618.onboardingDraft";
-const DESKTOP_DOWNLOAD_URL = "https://github.com/SnowingFox/ton618/releases";
+const DESKTOP_DOWNLOAD_URL = DESKTOP_RELEASES_URL;
 
 interface OnboardingDraft {
   workspaceKind: "personal" | "team";
@@ -321,6 +325,9 @@ export function OnboardingPage(): React.JSX.Element {
     relayOnline: false,
     enrollingRelay: false,
   });
+  // TON-146 R1: CLI logins found here are used only after Connect (per user).
+  const [connectedSources, setConnectedSources] = React.useState<ReadonlySet<string>>(new Set());
+  const [connectingSources, setConnectingSources] = React.useState<ReadonlySet<string>>(new Set());
   const [byokOpen, setByokOpen] = React.useState(false);
   const [byokPresetId, setByokPresetId] = React.useState<string>("anthropic");
   const [byokApiKey, setByokApiKey] = React.useState("");
@@ -480,19 +487,37 @@ export function OnboardingPage(): React.JSX.Element {
     try {
       const res = await platform.desktopAuth.enrollRelay();
       if (res.ok) {
-        toast.success("Connected local Magpie relay");
+        toast.success(platform.os === "macos" ? "Added this Mac" : "Added this computer");
         setProbeState((prev) => ({
           ...prev,
           relayOnline: true,
           enrollingRelay: false,
         }));
       } else {
-        toast.error(res.error || "Could not connect local relay");
+        toast.error(res.error || "Couldn't add this computer");
         setProbeState((prev) => ({ ...prev, enrollingRelay: false }));
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to enroll relay");
       setProbeState((prev) => ({ ...prev, enrollingRelay: false }));
+    }
+  };
+
+  const handleConnectSource = async (id: "claude" | "codex", name: string) => {
+    setConnectingSources((prev) => new Set(prev).add(id));
+    try {
+      await api.reconnectProvider(id);
+      setConnectedSources((prev) => new Set(prev).add(id));
+      void queryClient.invalidateQueries();
+      toast.success(`Connected ${name}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Couldn't connect ${name}`);
+    } finally {
+      setConnectingSources((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -664,62 +689,35 @@ export function OnboardingPage(): React.JSX.Element {
     return map;
   }, [billingPlans.data]);
 
-  // Step 3 rows sorted so detected desktop items float to the top
-  const subscriptionRows = React.useMemo(() => {
-    const p = probeState.result;
-    const isDesktop = platform.isDesktop;
-
-    const magpieDetected = Boolean(isDesktop && p?.magpie.reachable);
-    const claudeDetected = Boolean(
-      isDesktop &&
-        (p?.claudeCode.login === "subscription" || p?.claudeCode.login === "api-key"),
-    );
-    const codexDetected = Boolean(
-      isDesktop &&
-        (p?.codex.login === "subscription" || p?.codex.login === "api-key"),
-    );
-
-    const rows = [
-      {
-        id: "magpie" as const,
-        name: "Local Magpie",
-        detected: magpieDetected,
-        subtitle: !isDesktop
-          ? "127.0.0.1:3425 · local gateway relay"
-          : magpieDetected
-            ? `Magpie running locally${p?.magpie.modelCount ? ` · ${p.magpie.modelCount} models` : ""}`
-            : "Not detected on 127.0.0.1:3425",
-        logo: <MagpieLogo className="size-4 text-foreground" />,
-      },
+  // Step 3 on the web: Codex and Claude sign in on the web (Magpie and CLI logins need the
+  // desktop app, under "Other ways").
+  const subscriptionRows = React.useMemo(
+    () => [
       {
         id: "claude" as const,
         name: "Claude Code",
-        detected: claudeDetected,
-        subtitle: !isDesktop
-          ? "Claude Pro / Max subscription"
-          : claudeDetected
-            ? `Signed in on this computer${p?.claudeCode.plan ? ` · ${p.claudeCode.plan}` : ""}`
-            : "Not signed in — run `claude login` locally",
+        subtitle: "Claude Pro / Max subscription",
         logo: <ClaudeCodeLogo mono className="size-4 text-foreground" />,
       },
       {
         id: "codex" as const,
         name: "Codex",
-        detected: codexDetected,
-        subtitle: !isDesktop
-          ? "ChatGPT Plus / Pro subscription"
-          : codexDetected
-            ? `Signed in on this computer${p?.codex.plan ? ` · ${p.codex.plan}` : ""}`
-            : "Not signed in — run `codex login` locally",
+        subtitle: "ChatGPT Plus / Pro subscription",
         logo: <CodexLogo className="size-4 text-foreground" />,
       },
-    ];
+    ],
+    [],
+  );
 
-    if (isDesktop) {
-      rows.sort((a, b) => Number(b.detected) - Number(a.detected));
-    }
-    return rows;
-  }, [platform.isDesktop, probeState.result]);
+  const desktopSources = React.useMemo(
+    () =>
+      resolveOnboardingSources(probeState.result, {
+        computerAdded: probeState.relayOnline,
+        connected: connectedSources,
+        connecting: connectingSources,
+      }),
+    [probeState.result, probeState.relayOnline, connectedSources, connectingSources],
+  );
 
   // Step 4 grouped candidates by source
   const groupedImportSources = React.useMemo(() => {
@@ -1079,43 +1077,35 @@ export function OnboardingPage(): React.JSX.Element {
                           <Skeleton className="h-5 w-20 rounded-full" />
                         </div>
                       ))
-                    : subscriptionRows
-                        // On the web the local Magpie relay needs the desktop app: it moves
-                        // under "Other ways"; Codex and Claude sign in right here.
-                        .filter((row) => platform.isDesktop || row.id !== "magpie")
-                        .map((row) => (
-                        <div key={row.id} className="flex flex-col">
-                        <div
-                          className="flex items-center justify-between gap-3 px-4 py-3"
-                        >
-                          <div className="flex min-w-0 items-center gap-3">
-                            <IconTile>{row.logo}</IconTile>
-                            <div className="flex min-w-0 flex-col gap-0.5">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span className="truncate text-label font-medium text-foreground">
-                                  {row.name}
-                                </span>
-                                {row.detected && (
-                                  <Pill tone="outline" size="sm">
-                                    <Check />
-                                    <span>Detected</span>
-                                  </Pill>
-                                )}
-                              </div>
-                              <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:line-clamp-1">
-                                {row.subtitle}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="shrink-0">
-                            {!platform.isDesktop ? null : row.id === "magpie" && row.detected ? (
-                              probeState.relayOnline ? (
-                                <Pill tone="success">
-                                  <Check />
-                                  <span>Connected</span>
-                                </Pill>
+                    : platform.isDesktop
+                      ? desktopSources.map((row) => (
+                          <SetupRow
+                            key={row.id}
+                            icon={
+                              row.id === "magpie" ? (
+                                <MagpieLogo className="size-4 text-foreground" />
+                              ) : row.id === "claude" ? (
+                                <ClaudeCodeLogo mono className="size-4 text-foreground" />
                               ) : (
+                                <CodexLogo className="size-4 text-foreground" />
+                              )
+                            }
+                            title={row.name}
+                            state={row.state}
+                            stateLabel={row.label}
+                            stateDetail={row.detail}
+                            action={
+                              row.action === "connect" ? (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  onClick={() =>
+                                    void handleConnectSource(row.id as "claude" | "codex", row.name)
+                                  }
+                                >
+                                  Connect
+                                </Button>
+                              ) : row.action === "add_computer" ? (
                                 <Button
                                   type="button"
                                   variant="outline"
@@ -1124,28 +1114,34 @@ export function OnboardingPage(): React.JSX.Element {
                                   onClick={() => void handleEnrollRelay()}
                                 >
                                   {probeState.enrollingRelay ? (
-                                    <DotGridLoader size={10} label="Connecting" />
+                                    <DotGridLoader size={10} label="Adding" />
                                   ) : null}
-                                  <span>Connect relay</span>
+                                  <span>{platform.os === "macos" ? "Add this Mac" : "Add this computer"}</span>
                                 </Button>
-                              )
-                            ) : row.detected ? (
-                              <Pill tone="neutral">
-                                <Check />
-                                <span>Ready</span>
-                              </Pill>
-                            ) : (
-                              <Pill tone="outline">Not found</Pill>
-                            )}
+                              ) : null
+                            }
+                          />
+                        ))
+                      : subscriptionRows.map((row) => (
+                          <div key={row.id} className="flex flex-col">
+                            <div className="flex items-center justify-between gap-3 px-4 py-3">
+                              <div className="flex min-w-0 items-center gap-3">
+                                <IconTile>{row.logo}</IconTile>
+                                <div className="flex min-w-0 flex-col gap-0.5">
+                                  <span className="truncate text-label font-medium text-foreground">
+                                    {row.name}
+                                  </span>
+                                  <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:line-clamp-1">
+                                    {row.subtitle}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="px-4 pb-3.5 pl-[60px]">
+                              {row.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
+                            </div>
                           </div>
-                        </div>
-                        {!platform.isDesktop && row.id !== "magpie" && (
-                          <div className="px-4 pb-3.5 pl-[60px]">
-                            {row.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
-                          </div>
-                        )}
-                        </div>
-                      ))}
+                        ))}
                 </div>
 
                 {!platform.isDesktop && (
@@ -1682,15 +1678,16 @@ export function OnboardingPage(): React.JSX.Element {
                   {platform.isDesktop && (
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="text-label font-medium text-foreground">Desktop app</span>
-                        <span className="truncate text-caption text-muted-foreground-2">
-                          Local execution and model relay ready on this device
+                        <span className="text-label font-medium text-foreground">
+                          {platform.os === "macos" ? "This Mac" : "This computer"}
                         </span>
+                        <SetupState
+                          size="micro"
+                          state={probeState.relayOnline ? "connected" : "found"}
+                          label={probeState.relayOnline ? "Added" : "Not added yet"}
+                          detail={probeState.relayOnline ? "threads can run here" : undefined}
+                        />
                       </div>
-                      <Pill tone="neutral">
-                        <Check />
-                        <span>Relay ready</span>
-                      </Pill>
                     </div>
                   )}
                 </div>

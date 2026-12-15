@@ -1,12 +1,34 @@
 import { describe, expect, test } from "bun:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CoreProvider, type PlatformAdapter } from "@ton618/core";
 import { isDeviceTarget } from "../devboxes/devbox-utils";
-import { INSTALL_COMMAND, normalizePairCode } from "./devices-section";
+import {
+  DEVICE_TERMINAL_DOCS_URL,
+  deviceSetupState,
+  resolveThisComputerView,
+} from "./add-device-model";
+import { DesktopDownloadCard, normalizePairCode } from "./devices-section";
+
+const WEB: PlatformAdapter = {
+  isDesktop: false,
+  os: "macos",
+  apiBaseUrl: "http://127.0.0.1:8618",
+  wsBaseUrl: "ws://127.0.0.1:8618",
+  openExternal: () => undefined,
+};
+
+function renderCard(platform: PlatformAdapter): string {
+  return renderToStaticMarkup(
+    React.createElement(CoreProvider, {
+      platform,
+      autoConnectWorkspaceEvents: false,
+      children: React.createElement(DesktopDownloadCard),
+    }),
+  );
+}
 
 describe("Add a device", () => {
-  test("the install line is the public one-liner", () => {
-    expect(INSTALL_COMMAND).toBe("curl -fsSL https://ton618.ai-skills.sh/install.sh | sh");
-  });
-
   test("pair codes match case-insensitively, with or without the dash", () => {
     expect(normalizePairCode("abcd-2345")).toBe("ABCD2345");
     expect(normalizePairCode("ABCD2345")).toBe("ABCD2345");
@@ -20,5 +42,51 @@ describe("Add a device", () => {
     expect(
       isDeviceTarget({ id: "tgt-device-1a2b3c4d", nodeId: "device-1a2b3c4d", machineId: "m1" }),
     ).toBe(false);
+  });
+
+  test("the web card is the desktop download, never a terminal command", () => {
+    const html = renderCard(WEB);
+    expect(html).toContain('data-slot="desktop-download"');
+    expect(html).toContain("TON 618 Desktop");
+    // Bun's navigator is not a desktop browser, so the card falls back to the releases page.
+    expect(html).toContain("Download TON 618 Desktop");
+    expect(html).toContain("https://github.com/SnowingFox/ton618/releases");
+    expect(html).not.toContain("install.sh");
+    expect(html).not.toContain("ton618-daemon");
+  });
+
+  test("terminal setup is a docs link only", () => {
+    expect(DEVICE_TERMINAL_DOCS_URL).toBe(
+      "https://docs-ton618.ai-skills.sh/docs/workspace/devices#add-a-device",
+    );
+  });
+
+  test("This Mac: one state and at most one action", () => {
+    expect(resolveThisComputerView(undefined, undefined).state).toBe("detecting");
+    expect(
+      resolveThisComputerView({ mode: "local", remoteUrl: "", signedIn: false }, undefined),
+    ).toMatchObject({ state: "connected", action: null });
+    expect(
+      resolveThisComputerView({ mode: "remote", remoteUrl: "x", signedIn: false }, undefined),
+    ).toMatchObject({ state: "signed_out", action: "sign_in" });
+    expect(
+      resolveThisComputerView({ mode: "remote", remoteUrl: "x", signedIn: true }, undefined),
+    ).toMatchObject({ state: "found", action: "add" });
+    expect(
+      resolveThisComputerView(
+        { mode: "remote", remoteUrl: "x", signedIn: true, nodeId: "n1" },
+        { access: "shared", online: true },
+      ),
+    ).toMatchObject({ state: "connected", label: "Added", detail: "Shared", action: null });
+    expect(
+      resolveThisComputerView({ mode: "remote", remoteUrl: "x", signedIn: true }, undefined, {
+        busy: true,
+      }).state,
+    ).toBe("working");
+  });
+
+  test("device rows read Online / Offline", () => {
+    expect(deviceSetupState({ online: true })).toEqual({ state: "connected", label: "Online" });
+    expect(deviceSetupState({ online: false })).toEqual({ state: "offline", label: "Offline" });
   });
 });

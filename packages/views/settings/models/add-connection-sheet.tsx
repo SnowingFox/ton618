@@ -35,6 +35,7 @@ import {
   Input,
   Label,
   ProviderLogo,
+  SetupState,
   Sheet,
   SheetContent,
   SheetTitle,
@@ -42,6 +43,7 @@ import {
   copyText,
   toast,
   ModelName,
+  type SetupStateKind,
 } from "@ton618/ui";
 import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
@@ -70,13 +72,24 @@ function hasWebSignIn(presetId: string): boolean {
 
 export type ConnectionStatusTone =
   | "connected"
+  | "found"
   | "disconnected"
   | "muted"
   | "busy"
   | "error";
 
+const TONE_TO_STATE: Record<ConnectionStatusTone, SetupStateKind> = {
+  connected: "connected",
+  found: "found",
+  disconnected: "off",
+  muted: "signed_out",
+  busy: "detecting",
+  error: "error",
+};
+
 /**
- * Restrained ElevenLabs-style soft tinted status pill (borderless).
+ * A connection's state, in the shared setup-state language (TON-146 R2): dot + short label,
+ * no tinted pill. Kept as a wrapper so every caller moved at once.
  */
 export function ConnectionStatusPill({
   tone,
@@ -85,38 +98,11 @@ export function ConnectionStatusPill({
 }: {
   tone: ConnectionStatusTone;
   label: string;
+  /** Kept for callers; sizing comes from SetupState. */
   className?: string;
 }): React.JSX.Element {
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap",
-        tone === "connected" &&
-          "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-        tone === "disconnected" && "bg-secondary text-muted-foreground-2",
-        tone === "muted" && "bg-secondary/80 text-muted-foreground-2",
-        tone === "busy" && "bg-secondary/80 text-muted-foreground-1",
-        tone === "error" && "bg-destructive-soft/75 text-destructive",
-        className,
-      )}
-    >
-      {tone === "busy" ? (
-        <DotGridLoader size={9} />
-      ) : (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            tone === "connected" && "bg-emerald-500",
-            tone === "disconnected" && "bg-muted-foreground-3",
-            tone === "muted" && "bg-muted-foreground-3",
-            tone === "error" && "bg-destructive",
-          )}
-        />
-      )}
-      <span>{label}</span>
-    </span>
-  );
+  void className;
+  return <SetupState state={TONE_TO_STATE[tone]} label={label} size="micro" className="shrink-0" />;
 }
 
 export interface AddConnectionSheetProps {
@@ -635,8 +621,10 @@ export function AddConnectionSheet({
     activeSubView?.disconnected ||
       (activeSubKey && disconnectedProviders?.has(activeSubKey)),
   );
+  const activeSubFound = !activeSubDisconnected && Boolean(activeSubView?.found);
   const activeSubConnected =
     !activeSubDisconnected &&
+    !activeSubFound &&
     (activeSubView?.authState === "subscription" ||
       activeSubView?.authState === "api_key");
 
@@ -819,8 +807,10 @@ export function AddConnectionSheet({
                                   preset.subscriptionKey,
                                 )),
                           );
+                          const isSubFound = !isSubDisconnected && Boolean(sub?.found);
                           const isSubConnected =
                             !isSubDisconnected &&
+                            !isSubFound &&
                             (sub?.authState === "subscription" ||
                               sub?.authState === "api_key");
 
@@ -831,9 +821,11 @@ export function AddConnectionSheet({
                           if (preset.mode === "subscription") {
                             if (isSubConnected) {
                               pill = { label: "Connected", tone: "connected" };
+                            } else if (isSubFound) {
+                              pill = { label: "Found", tone: "found" };
                             } else if (isSubDisconnected) {
                               pill = {
-                                label: "Disconnected",
+                                label: "Off",
                                 tone: "disconnected",
                               };
                             } else if (sub?.authState === "signed_out") {
@@ -842,11 +834,11 @@ export function AddConnectionSheet({
                           } else if (preset.id === "magpie") {
                             if (magpieDisconnected) {
                               pill = {
-                                label: "Disconnected",
+                                label: "Off",
                                 tone: "disconnected",
                               };
                             } else if (magpieConnected) {
-                              pill = { label: "Active", tone: "connected" };
+                              pill = { label: "Connected", tone: "connected" };
                             }
                           }
 
@@ -933,7 +925,7 @@ export function AddConnectionSheet({
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
               <div className="flex flex-col gap-3">
                 {/* A CLI session found on a paired device: compact row, like a web connection. */}
-                {!signInPending && (activeSubConnected || activeSubDisconnected) && (
+                {!signInPending && (activeSubConnected || activeSubDisconnected || activeSubFound) && (
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-3 py-2.5">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
@@ -945,17 +937,31 @@ export function AddConnectionSheet({
                             {selectedPreset.name} CLI
                           </span>
                           <ConnectionStatusPill
-                            tone={activeSubConnected ? "connected" : "disconnected"}
-                            label={activeSubConnected ? "Connected" : "Disconnected"}
+                            tone={
+                              activeSubConnected
+                                ? "connected"
+                                : activeSubFound
+                                  ? "found"
+                                  : "disconnected"
+                            }
+                            label={
+                              activeSubConnected
+                                ? "Connected"
+                                : activeSubFound
+                                  ? "Found"
+                                  : "Off"
+                            }
                           />
                         </span>
                         <span className="truncate text-[12.5px] text-muted-foreground-2">
-                          {activeSubConnected && activeSubView
-                            ? describeSubscription(activeSubView)
-                            : "Hidden until you reconnect"}
+                          {(activeSubConnected || activeSubFound) && activeSubView
+                            ? activeSubFound
+                              ? `Signed in on a device${activeSubView.accountLabel ? ` as ${activeSubView.accountLabel}` : ""}. Connect to use it for your threads.`
+                              : describeSubscription(activeSubView)
+                            : "Not used until you connect it"}
                         </span>
                       </div>
-                      {activeSubDisconnected ? (
+                      {activeSubDisconnected || activeSubFound ? (
                         <button
                           type="button"
                           disabled={subReconnecting}
@@ -964,12 +970,8 @@ export function AddConnectionSheet({
                           }
                           className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
                         >
-                          {subReconnecting ? (
-                            <DotGridLoader size={11} />
-                          ) : (
-                            <RefreshCw className="size-3.5" />
-                          )}
-                          <span>Reconnect</span>
+                          {subReconnecting ? <DotGridLoader size={11} /> : null}
+                          <span>Connect</span>
                         </button>
                       ) : (
                         <button
@@ -1149,7 +1151,7 @@ export function AddConnectionSheet({
                       }
                       label={
                         magpieDisconnected
-                          ? "Disconnected"
+                          ? "Off"
                           : magpieConnected
                             ? "Connected"
                             : "Offline"

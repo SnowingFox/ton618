@@ -228,10 +228,10 @@ export function GatewaySection(): React.JSX.Element {
                 gatewayQuery.isLoading
                   ? "Checking"
                   : officialActive
-                    ? "Active"
+                    ? "Connected"
                     : officialConfigured
                       ? "Unavailable"
-                      : "Not configured"
+                      : "Not set up"
               }
             />
           </div>
@@ -351,11 +351,11 @@ export function GatewaySection(): React.JSX.Element {
               }
               label={
                 magpieDisconnected
-                  ? "Disconnected"
+                  ? "Off"
                   : gatewayQuery.isLoading
                     ? "Checking"
                     : available
-                      ? "Active"
+                      ? "Connected"
                       : "Offline"
               }
             />
@@ -403,7 +403,7 @@ export function GatewaySection(): React.JSX.Element {
                 />
                 <span className="truncate text-foreground">
                   {magpieDisconnected
-                    ? "Disconnected"
+                    ? "Off"
                     : status?.magpieReachable
                       ? "Reachable"
                       : "Not reachable"}

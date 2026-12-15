@@ -26,7 +26,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   HarnessLogo,
+  SetupStateDot,
   Skeleton,
+  type SetupStateKind,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -49,21 +51,20 @@ import { LineStrut } from "../machines/machine-status";
 import { JobProgressRow } from "./job-progress";
 import { DEVICE_OFFLINE_MESSAGE, isDeviceOfflineError } from "../common/device-offline-notice";
 
+/** Target status in the shared setup-state language (TON-146 R2). */
+const TARGET_STATE: Record<ExecutionTarget["status"], SetupStateKind> = {
+  online: "connected",
+  offline: "offline",
+  probing: "detecting",
+  error: "error",
+  unknown: "offline",
+};
+
 function StatusDot({ status }: { status: ExecutionTarget["status"] }) {
   return (
-    <span
-      aria-label={status}
-      className={cn(
-        "size-1.5 shrink-0 rounded-full",
-        status === "online"
-          ? "bg-success"
-          : status === "error"
-            ? "bg-destructive"
-            : status === "probing"
-              ? "animate-pulse bg-muted-foreground-2"
-              : "bg-muted-foreground-3",
-      )}
-    />
+    <span aria-label={status} className="inline-flex shrink-0">
+      <SetupStateDot state={TARGET_STATE[status] ?? "offline"} />
+    </span>
   );
 }
 
