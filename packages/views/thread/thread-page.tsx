@@ -60,6 +60,7 @@ import {
   usePresence,
   toast,
 } from "@ton618/ui";
+import { useFocusTurn } from "./use-focus-turn";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { needsAttention } from "../captains/fleet-shared";
@@ -220,6 +221,7 @@ function ThreadPageContent({
     hasMoreTurns,
     totalTurns,
   } = useLoadEarlierTurns(threadId);
+  useFocusTurn(threadId, loadEarlier);
   const targetsQuery = useTargets();
   const projectsQuery = useProjects();
 

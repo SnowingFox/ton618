@@ -4,6 +4,7 @@ import {
   useIssue,
   useIssues,
   useThreadPRs,
+  type Flow,
   type Issue,
   type PullRequestInfo,
   type Thread,
@@ -69,6 +70,9 @@ export interface OverviewTabProps {
   onOpenWorkspaceChanges?: () => void;
   onOpenWorkspaceFiles?: () => void;
   onNavigateThread?: (threadId: string) => void;
+  /** Captain Overview: open the Flows tab on one request (and step). */
+  onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
+  onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
 
@@ -114,6 +118,8 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenSubagent={props.onOpenSubagent}
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}
+        onOpenFlow={props.onOpenFlow}
+        onJumpToRequest={props.onJumpToRequest}
         className={props.className}
       />
     );

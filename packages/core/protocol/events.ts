@@ -582,6 +582,13 @@ export type WorkspaceEvent =
       issueId?: string;
       issue?: Issue;
       ts?: string;
+    }
+  | {
+      /** A captain flow was drawn, reshaped (or its derived status moved), or deleted. */
+      type: "flow.created" | "flow.updated" | "flow.deleted";
+      flowId?: string;
+      flow?: import("./flows").Flow;
+      ts?: string;
     };
 
 export type WorkspaceEventType = WorkspaceEvent["type"];

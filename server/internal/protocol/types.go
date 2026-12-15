@@ -576,6 +576,9 @@ type WorkspaceEvent struct {
 	// issue.created | issue.updated | issue.deleted
 	IssueID string `json:"issueId,omitempty"`
 	Issue   *Issue `json:"issue,omitempty"`
+	// flow.created | flow.updated | flow.deleted
+	FlowID string `json:"flowId,omitempty"`
+	Flow   *Flow  `json:"flow,omitempty"`
 	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
 	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
 	TS     string                  `json:"ts,omitempty"`

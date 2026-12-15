@@ -129,8 +129,7 @@ describe("IssueStatusGlyph and issue status helpers", () => {
     expect(needsYou).toContain('data-status="needs_you"');
     expect(needsYou).toContain("text-destructive");
     expect(needsYou).toContain('<circle cx="7" cy="7" r="6"');
-    expect(needsYou).toContain('d="M 7 3.8 V 7.2"');
-    expect(needsYou).toContain('<circle cx="7" cy="10" r="0.95"');
+    expect(needsYou).toContain('d="M 4.53 4.53 L 9.47 9.47"');
 
     const cancelled = renderToStaticMarkup(
       React.createElement(IssueStatusGlyph, { status: "cancelled" }),

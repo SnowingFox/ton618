@@ -71,18 +71,22 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ProjectID          string                    `json:"projectId"`
-		TargetID           string                    `json:"targetId"`
-		MachineID          string                    `json:"machineId"`
-		RunOn              string                    `json:"runOn"`           // "cloud" | "target" (lazy cloud machine when "cloud" & machineId == "")
-		MachineSize        string                    `json:"machineSize"`     // optional size for lazy cloud machine
-		MachineProvider    string                    `json:"machineProvider"` // optional provider for lazy cloud machine
-		Visibility         string                    `json:"visibility"`      // "workspace" | "private"
-		Cwd                string                    `json:"cwd"`
-		Branch             string                    `json:"branch"`
-		BaseBranch         string                    `json:"baseBranch"`
-		CreateWorktree     bool                      `json:"createWorktree"`
-		IssueID            string                    `json:"issueId"`
+		ProjectID       string `json:"projectId"`
+		TargetID        string `json:"targetId"`
+		MachineID       string `json:"machineId"`
+		RunOn           string `json:"runOn"`           // "cloud" | "target" (lazy cloud machine when "cloud" & machineId == "")
+		MachineSize     string `json:"machineSize"`     // optional size for lazy cloud machine
+		MachineProvider string `json:"machineProvider"` // optional provider for lazy cloud machine
+		Visibility      string `json:"visibility"`      // "workspace" | "private"
+		Cwd             string `json:"cwd"`
+		Branch          string `json:"branch"`
+		BaseBranch      string `json:"baseBranch"`
+		CreateWorktree  bool   `json:"createWorktree"`
+		IssueID         string `json:"issueId"`
+		// FlowID + FlowStep link the new (crew) thread to a step of its captain's flow; with
+		// IssueID the step also links that issue. A step key that does not exist yet is added.
+		FlowID             string                    `json:"flowId"`
+		FlowStep           string                    `json:"flowStep"`
 		Title              string                    `json:"title"`
 		Harness            protocol.HarnessID        `json:"harness"`
 		ModelKey           string                    `json:"modelKey"`
@@ -477,6 +481,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 				ThreadID: created.ID,
 			})
 		}
+	}
+
+	if flowRef := strings.TrimSpace(in.FlowID); flowRef != "" {
+		s.linkCrewToFlowStep(r, wsID, flowRef, in.FlowStep, created, linkedIssue)
 	}
 
 	if s.realtimeHub != nil {

@@ -277,17 +277,17 @@ export function IssueStatusIcon({
     case "needs_you":
       return (
         <svg {...common}>
+          {/* Multica's "blocked": the ring with a slash — waiting on you, nothing moves. */}
           <ProgressRing progress={0}>
             <line
-              x1={ICON_CX}
-              y1={3.8}
-              x2={ICON_CX}
-              y2={7.5}
+              x1={ICON_CX + ICON_FILL_R * Math.cos(Math.PI * 0.75)}
+              y1={ICON_CY - ICON_FILL_R * Math.sin(Math.PI * 0.75)}
+              x2={ICON_CX + ICON_FILL_R * Math.cos(-Math.PI * 0.25)}
+              y2={ICON_CY - ICON_FILL_R * Math.sin(-Math.PI * 0.25)}
               stroke="currentColor"
-              strokeWidth={1.6}
+              strokeWidth={1.5}
               strokeLinecap="round"
             />
-            <circle cx={ICON_CX} cy={9.9} r={0.9} fill="currentColor" />
           </ProgressRing>
         </svg>
       );

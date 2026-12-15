@@ -66,6 +66,10 @@ const workspaceEventEnvelopeSchema = z.object({
     "issue.created",
     "issue.updated",
     "issue.deleted",
+    // Captain flows (Overview flow graph).
+    "flow.created",
+    "flow.updated",
+    "flow.deleted",
   ]),
 });
 
