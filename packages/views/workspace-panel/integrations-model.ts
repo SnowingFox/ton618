@@ -1,12 +1,18 @@
 import type {
   ConversationMessage,
+  IntegrationActiveThread,
   IntegrationConversation,
+  IntegrationProviderSummary,
   BotIntegrations,
+  Issue,
   PullRequestInfo,
 } from "@ton618/core";
 
-/** Sub-views of a connection, in order: Progress first and selected by default (TON-90). */
-export const INTEGRATION_VIEWS = ["Progress", "Conversations"] as const;
+/**
+ * Sub-views of a connection, in order: Progress first and selected by default (TON-90), then
+ * what is finished, then the conversations themselves.
+ */
+export const INTEGRATION_VIEWS = ["Progress", "Finished", "Conversations"] as const;
 export type IntegrationView = (typeof INTEGRATION_VIEWS)[number];
 export const DEFAULT_INTEGRATION_VIEW: IntegrationView = INTEGRATION_VIEWS[0];
 
@@ -172,4 +178,93 @@ export function integrationNeedsYouNotice(
     };
   }
   return { text: `${label} · ${needing.length} conversations need you`, count: needing.length, label };
+}
+
+/** Rows per page in every Integrations list; "Show N more" adds the next page. */
+export const INTEGRATION_PAGE_SIZE = 20;
+
+/** The first `pages` pages of a list and how many rows are left after them. */
+export function pageOf<T>(
+  list: readonly T[],
+  pages: number,
+  size: number = INTEGRATION_PAGE_SIZE,
+): { items: T[]; remaining: number } {
+  const shown = Math.max(1, Math.floor(pages)) * Math.max(1, Math.floor(size));
+  return { items: list.slice(0, shown), remaining: Math.max(0, list.length - shown) };
+}
+
+/** One row of the Finished view: a done issue or a finished crew thread. */
+export type IntegrationFinishedItem =
+  | { kind: "issue"; id: string; at: string; issue: Issue; conversationName?: string }
+  | { kind: "thread"; id: string; at: string; thread: IntegrationActiveThread };
+
+function timeOf(iso: string | undefined): number {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * What a connection's conversations finished: their done issues (from `issues`, the captain's
+ * loaded issues) and the crew threads whose last turn completed, newest first.
+ */
+export function integrationFinished(
+  data: Pick<BotIntegrations, "conversations" | "finishedThreads">,
+  connectorId: string,
+  issues: readonly Issue[],
+): IntegrationFinishedItem[] {
+  const conversations = data.conversations.filter((c) => c.connectorId === connectorId);
+  const ids = new Set(conversations.map((c) => c.id));
+  const conversationByCode = new Map<string, string>();
+  for (const c of conversations) {
+    for (const code of c.issueCodes ?? []) {
+      if (!conversationByCode.has(code)) conversationByCode.set(code, c.name);
+    }
+  }
+  const items: IntegrationFinishedItem[] = [];
+  for (const issue of issues) {
+    if (issue.status !== "done" || !conversationByCode.has(issue.code)) continue;
+    items.push({
+      kind: "issue",
+      id: issue.id,
+      at: issue.updatedAt || issue.createdAt,
+      issue,
+      conversationName: conversationByCode.get(issue.code),
+    });
+  }
+  for (const thread of data.finishedThreads ?? []) {
+    if (!ids.has(thread.conversationId)) continue;
+    items.push({ kind: "thread", id: thread.id, at: thread.lastActivityAt ?? "", thread });
+  }
+  return items.sort((a, b) => timeOf(b.at) - timeOf(a.at) || a.id.localeCompare(b.id));
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The Finished view's counts. Totals come from the server; "this week" from the listed rows. */
+export function integrationFinishedStats(
+  items: readonly IntegrationFinishedItem[],
+  provider: Pick<IntegrationProviderSummary, "doneIssues" | "completedThreads">,
+  now: number = Date.now(),
+): { issuesDone: number; threadsFinished: number; thisWeek: number } {
+  let issues = 0;
+  let threads = 0;
+  let thisWeek = 0;
+  for (const item of items) {
+    if (item.kind === "issue") issues += 1;
+    else threads += 1;
+    if (now - timeOf(item.at) <= WEEK_MS && timeOf(item.at) > 0) thisWeek += 1;
+  }
+  return {
+    issuesDone: Math.max(provider.doneIssues ?? 0, issues),
+    threadsFinished: Math.max(provider.completedThreads ?? 0, threads),
+    thisWeek,
+  };
+}
+
+/** Progress lists open work only: done or cancelled issues move to Finished. Unloaded codes stay. */
+export function openIssueCodes(codes: readonly string[], byCode: ReadonlyMap<string, Pick<Issue, "status">>): string[] {
+  return codes.filter((code) => {
+    const status = byCode.get(code)?.status;
+    return status !== "done" && status !== "cancelled";
+  });
 }

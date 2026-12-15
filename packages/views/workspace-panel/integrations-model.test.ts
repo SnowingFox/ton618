@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { IntegrationConversation, IntegrationProviderSummary, PullRequestInfo } from "@ton618/core";
+import type {
+  IntegrationActiveThread,
+  IntegrationConversation,
+  IntegrationProviderSummary,
+  Issue,
+  PullRequestInfo,
+} from "@ton618/core";
 import {
   conversationMetaLine,
   integrationProgress,
@@ -12,7 +18,12 @@ import {
   messageAuthor,
   conversationSubtitle,
   DEFAULT_INTEGRATION_VIEW,
+  INTEGRATION_PAGE_SIZE,
   INTEGRATION_VIEWS,
+  integrationFinished,
+  integrationFinishedStats,
+  openIssueCodes,
+  pageOf,
 } from "./integrations-model";
 
 function conv(overrides: Partial<IntegrationConversation> & { id: string }): IntegrationConversation {
@@ -97,8 +108,8 @@ describe("summary and row copy", () => {
     expect(messageAuthor({ direction: "in", senderKind: "external", senderName: "Alice" }, "ton618")).toBe("Alice");
   });
 
-  test("Progress comes first and is the default view", () => {
-    expect(INTEGRATION_VIEWS).toEqual(["Progress", "Conversations"]);
+  test("Progress comes first and is the default view; Finished sits before Conversations", () => {
+    expect(INTEGRATION_VIEWS).toEqual(["Progress", "Finished", "Conversations"]);
     expect(DEFAULT_INTEGRATION_VIEW).toBe("Progress");
   });
 
@@ -132,5 +143,86 @@ describe("main-chat needs-you notice", () => {
       conv({ id: "b", status: "needs_you" }),
     ]);
     expect(many).toEqual({ text: "Lark · 2 conversations need you", count: 2, label: "Lark" });
+  });
+});
+
+function issue(code: string, status: Issue["status"], updatedAt: string): Issue {
+  return {
+    id: `id-${code}`,
+    workspaceId: "w",
+    code,
+    number: Number(code.split("-")[1] ?? 0),
+    title: `Issue ${code}`,
+    status,
+    priority: "none",
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt,
+  } as unknown as Issue;
+}
+
+function finishedThread(id: string, conversationId: string, lastActivityAt: string): IntegrationActiveThread {
+  return {
+    id,
+    title: `Thread ${id}`,
+    status: "idle",
+    lastActivityAt,
+    conversationId,
+    conversationName: conversationId,
+    conversationKind: "dm",
+  };
+}
+
+describe("Finished view", () => {
+  const data = {
+    conversations: [
+      conv({ id: "dm", name: "Alice", issueCodes: ["TON-1", "TON-2", "TON-3"] }),
+      conv({ id: "other", connectorId: "c2", issueCodes: ["TON-9"] }),
+    ],
+    finishedThreads: [
+      finishedThread("t-new", "dm", "2026-12-15T09:00:00Z"),
+      finishedThread("t-foreign", "other", "2026-12-15T10:00:00Z"),
+      finishedThread("t-old", "dm", "2026-12-01T09:00:00Z"),
+    ],
+  };
+  const issues = [
+    issue("TON-1", "done", "2026-12-14T12:00:00Z"),
+    issue("TON-2", "in_progress", "2026-12-15T11:00:00Z"),
+    issue("TON-3", "cancelled", "2026-12-15T11:00:00Z"),
+    issue("TON-9", "done", "2026-12-15T11:00:00Z"),
+    issue("TON-7", "done", "2026-12-15T11:00:00Z"),
+  ];
+
+  test("done issues and finished threads of this connection, newest first", () => {
+    const items = integrationFinished(data, "c1", issues);
+    expect(items.map((i) => i.id)).toEqual(["t-new", "id-TON-1", "t-old"]);
+    const first = items[1];
+    expect(first?.kind === "issue" && first.conversationName).toBe("Alice");
+  });
+
+  test("counts: server totals, at least what is listed; this week from the rows", () => {
+    const items = integrationFinished(data, "c1", issues);
+    const now = Date.parse("2026-12-15T12:00:00Z");
+    expect(integrationFinishedStats(items, { doneIssues: 4, completedThreads: 1 }, now)).toEqual({
+      issuesDone: 4,
+      threadsFinished: 2,
+      thisWeek: 2,
+    });
+    expect(integrationFinishedStats([], {}, now)).toEqual({ issuesDone: 0, threadsFinished: 0, thisWeek: 0 });
+  });
+
+  test("Progress keeps open and unloaded issues only", () => {
+    const byCode = new Map(issues.map((i) => [i.code, i]));
+    expect(openIssueCodes(["TON-1", "TON-2", "TON-3", "TON-404"], byCode)).toEqual(["TON-2", "TON-404"]);
+  });
+});
+
+describe("paging", () => {
+  test("pages of 20 with the remainder", () => {
+    const list = Array.from({ length: 45 }, (_, i) => i);
+    expect(pageOf(list, 1).items).toHaveLength(INTEGRATION_PAGE_SIZE);
+    expect(pageOf(list, 1).remaining).toBe(25);
+    expect(pageOf(list, 2).remaining).toBe(5);
+    expect(pageOf(list, 3)).toEqual({ items: list, remaining: 0 });
+    expect(pageOf(list, 0, 10).items).toHaveLength(10);
   });
 });

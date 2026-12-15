@@ -40,10 +40,11 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 
 func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread, viewerUserID string) (protocol.BotIntegrations, error) {
 	out := protocol.BotIntegrations{
-		BotID:         bot.ID,
-		Providers:     []protocol.IntegrationProviderSummary{},
-		Conversations: []protocol.IntegrationConversation{},
-		ActiveThreads: []protocol.IntegrationActiveThread{},
+		BotID:           bot.ID,
+		Providers:       []protocol.IntegrationProviderSummary{},
+		Conversations:   []protocol.IntegrationConversation{},
+		ActiveThreads:   []protocol.IntegrationActiveThread{},
+		FinishedThreads: []protocol.IntegrationActiveThread{},
 	}
 	conns, err := s.db.ListConnectors(ctx, bot.WorkspaceID)
 	if err != nil {
@@ -65,12 +66,13 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread, 
 		return out, err
 	}
 	convs = s.backfillConversationProfiles(ctx, connByID, convs)
-	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs, viewerUserID)
+	rows, work, err := s.integrationRows(ctx, bot, connByID, convs, viewerUserID)
 	if err != nil {
 		return out, err
 	}
 	out.Conversations = rows
-	out.ActiveThreads = activeThreads
+	out.ActiveThreads = work.active
+	out.FinishedThreads = work.finished
 	for _, c := range mine {
 		botName := strings.TrimSpace(c.Name)
 		if c.Lark != nil && strings.TrimSpace(c.Lark.BotName) != "" {
@@ -200,32 +202,39 @@ func startOfDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
+// integrationWork is the threads the conversations started: running or waiting on the owner
+// (active), and crew whose last turn completed (finished).
+type integrationWork struct {
+	active   []protocol.IntegrationActiveThread
+	finished []protocol.IntegrationActiveThread
+}
+
 // integrationRows turns conversations into Integrations view rows (thread state, last message,
-// crew and issue counts), most recently active first, and collects active threads for Overview.
+// crew and issue counts), most recently active first, and collects active and finished threads.
 func (s *Server) integrationRows(
 	ctx context.Context,
 	bot protocol.Thread,
 	connByID map[string]protocol.Connector,
 	convs []protocol.ExternalConversation,
 	viewerUserID string,
-) ([]protocol.IntegrationConversation, []protocol.IntegrationActiveThread, error) {
+) ([]protocol.IntegrationConversation, integrationWork, error) {
 	ids := make([]string, 0, len(convs))
 	for _, c := range convs {
 		ids = append(ids, c.ID)
 	}
 	last, err := s.db.LastConversationMessages(ctx, ids)
 	if err != nil {
-		return nil, nil, err
+		return nil, integrationWork{}, err
 	}
 	issues, err := s.db.ConversationIssueIDs(ctx, ids)
 	if err != nil {
-		return nil, nil, err
+		return nil, integrationWork{}, err
 	}
 	// Integration threads share their captain's visibility and creator, and the caller can see the
 	// captain (checked by every caller), so all of them are listed.
 	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, AllVisibility: true, Limit: 500})
 	if err != nil {
-		return nil, nil, err
+		return nil, integrationWork{}, err
 	}
 	byID := make(map[string]protocol.Thread, len(threads))
 	for _, t := range threads {
@@ -235,7 +244,7 @@ func (s *Server) integrationRows(
 	// else's private crew.
 	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, ViewerUserID: viewerUserID, Limit: 500})
 	if err != nil {
-		return nil, nil, err
+		return nil, integrationWork{}, err
 	}
 	crewByOrigin := map[string][]protocol.Thread{}
 	var turns []string
@@ -249,12 +258,13 @@ func (s *Server) integrationRows(
 	}
 	completed, err := s.db.CompletedConversationTurns(ctx, turns)
 	if err != nil {
-		return nil, nil, err
+		return nil, integrationWork{}, err
 	}
 	linked := s.linkedUserNames(ctx, connByID)
 	today := startOfDay(time.Now())
 	out := make([]protocol.IntegrationConversation, 0, len(convs))
 	activeThreads := make([]protocol.IntegrationActiveThread, 0)
+	finishedThreads := make([]protocol.IntegrationActiveThread, 0)
 	for _, c := range convs {
 		cloud := "Feishu"
 		if conn, ok := connByID[c.ConnectorID]; ok {
@@ -316,6 +326,18 @@ func (s *Server) integrationRows(
 				crewNeeds = true
 			} else if st == protocol.ThreadStatusIdle && completed[t.LastTurnID] {
 				row.CompletedCrewCount++
+				finishedThreads = append(finishedThreads, protocol.IntegrationActiveThread{
+					ID:                    t.ID,
+					Code:                  t.Code,
+					Title:                 firstNonBlank(t.Title, t.Code, "Crew thread"),
+					Status:                st,
+					ModelKey:              t.ModelKey,
+					LastActivityAt:        t.LastActivityAt,
+					ConversationID:        c.ID,
+					ConversationName:      row.Name,
+					ConversationAvatarURL: c.AvatarURL,
+					ConversationKind:      row.Kind,
+				})
 			}
 			if st == protocol.ThreadStatusRunning || threadNeedsAttention(st) {
 				activeThreads = append(activeThreads, protocol.IntegrationActiveThread{
@@ -361,7 +383,10 @@ func (s *Server) integrationRows(
 		}
 		return activeThreads[i].LastActivityAt > activeThreads[j].LastActivityAt
 	})
-	return out, activeThreads, nil
+	sort.SliceStable(finishedThreads, func(i, j int) bool {
+		return finishedThreads[i].LastActivityAt > finishedThreads[j].LastActivityAt
+	})
+	return out, integrationWork{active: activeThreads, finished: finishedThreads}, nil
 }
 
 // integrationStatus: paused wins, then needs you (the thread or its crew wait on the owner), then

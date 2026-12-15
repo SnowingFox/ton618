@@ -22,6 +22,7 @@ import {
   useIssues,
   useUpdateConversation,
   type BotIntegrations,
+  type IntegrationActiveThread,
   type IntegrationConversation,
   type IntegrationProviderSummary,
   type Issue,
@@ -48,14 +49,20 @@ import { LarkConnectDialog } from "../settings/connectors/lark-connect-dialog";
 import {
   DEFAULT_INTEGRATION_VIEW,
   INTEGRATION_FILTERS,
+  INTEGRATION_PAGE_SIZE,
   INTEGRATION_VIEWS,
   conversationActivityAt,
   conversationPullRequests,
   conversationSubtitle,
   countIntegrationFilters,
   filterIntegrationConversations,
+  integrationFinished,
+  integrationFinishedStats,
   integrationProgress,
+  openIssueCodes,
+  pageOf,
   type IntegrationFilter,
+  type IntegrationFinishedItem,
   type IntegrationView,
 } from "./integrations-model";
 import { CollapsibleGroup, IssueStatusIcon, SectionHeader } from "./issue-primitives";
@@ -210,7 +217,7 @@ function Connection(props: ConnectionProps) {
             type="button"
             aria-pressed={view === v}
             onClick={() => setView(v)}
-            className={cn(ACTION, view === v && "bg-secondary text-foreground")}
+            className={cn(ACTION, "justify-center", VIEW_WIDTH[v], view === v && "bg-secondary text-foreground")}
           >
             {v}
           </button>
@@ -235,6 +242,8 @@ function Connection(props: ConnectionProps) {
       </div>
       {view === "Progress" ? (
         <Progress {...props} />
+      ) : view === "Finished" ? (
+        <Finished {...props} />
       ) : visible.length === 0 ? (
         <p className="px-1.5 py-2 text-caption text-muted-foreground-2">
           No matches.{" "}
@@ -247,8 +256,8 @@ function Connection(props: ConnectionProps) {
           </button>
         </p>
       ) : (
-        <div data-slot="integration-conversations" className="flex flex-col">
-          {visible.map((c) => (
+        <Paged key={filter} list={visible} slot="integration-conversations">
+          {(c) => (
             <ConversationRow
               key={c.id}
               conversation={c}
@@ -257,10 +266,51 @@ function Connection(props: ConnectionProps) {
               canManage={data.canManage === true}
               onNavigateThread={onNavigateThread}
             />
-          ))}
-        </div>
+          )}
+        </Paged>
       )}
     </>
+  );
+}
+
+/** Each view button keeps one width whether selected or not, so the row never shifts. */
+const VIEW_WIDTH: Record<IntegrationView, string> = {
+  Progress: "w-[4.75rem]",
+  Finished: "w-[4.5rem]",
+  Conversations: "w-[6.75rem]",
+};
+
+/** "Show 20 more" under a long list; the same quiet button the Overview uses. */
+function ShowMore({ remaining, onMore }: { remaining: number; onMore: () => void }) {
+  if (remaining <= 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={onMore}
+      className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+    >
+      Show {Math.min(remaining, INTEGRATION_PAGE_SIZE)} more
+    </button>
+  );
+}
+
+/** A list shown a page at a time (INTEGRATION_PAGE_SIZE rows), with "Show N more" after it. */
+function Paged<T>({
+  list,
+  slot,
+  children,
+}: {
+  list: readonly T[];
+  slot?: string;
+  children: (item: T) => React.ReactNode;
+}) {
+  const [pages, setPages] = React.useState(1);
+  const { items, remaining } = pageOf(list, pages);
+  return (
+    <div data-slot={slot} className="flex flex-col">
+      {items.map(children)}
+      <ShowMore remaining={remaining} onMore={() => setPages((p) => p + 1)} />
+    </div>
   );
 }
 
@@ -280,6 +330,7 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
   const work = integrationProgress(data, provider.connectorId);
   const related = conversationPullRequests(prs.data?.pullRequests ?? [], work.issueCodes, work.threadIds);
   const byCode = new Map(issues.data?.map((i) => [i.code, i]));
+  const openCodes = openIssueCodes(work.issueCodes, byCode);
   return (
     <div data-slot="integration-progress" className="flex flex-col gap-3">
       {(["Needs you", "Working"] as const).map((label) => {
@@ -287,30 +338,22 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
         if (!rows.length && label === "Needs you") return null;
         return (
           <WorkSection key={label} label={label} count={rows.length}>
-            {rows.map((t) => (
-              <ThreadEntityChip
-                key={t.id}
-                thread={t}
-                variant="reference"
-                onNavigateThread={onNavigateThread}
-                className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1.5"
-              >
-                {/* The glyph is the row's live state: dot loader while working (TON-138) */}
-                <ThreadGlyph threadId={t.id} status={t.status} line={THREAD_ROW_TITLE_LINE} />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-label text-foreground">{t.title}</span>
-                  <span className="truncate text-caption text-muted-foreground-2">
-                    <span className="font-mono text-[11px]">{t.code}</span>
-                    {!t.isIntegrationThread && ` · ${t.conversationName}`}
-                  </span>
-                </span>
-                {label === "Needs you" && (
-                  <span className="flex h-[18px] shrink-0 items-center">
-                    <IssueStatusIcon status="needs_you" size={13} />
-                  </span>
-                )}
-              </ThreadEntityChip>
-            ))}
+            <Paged list={rows}>
+              {(t) => (
+                <WorkThreadRow
+                  key={t.id}
+                  thread={t}
+                  onNavigateThread={onNavigateThread}
+                  trailing={
+                    label === "Needs you" ? (
+                      <span className="flex h-[18px] shrink-0 items-center">
+                        <IssueStatusIcon status="needs_you" size={13} />
+                      </span>
+                    ) : undefined
+                  }
+                />
+              )}
+            </Paged>
             {label === "Working" && (
               <p className="px-1.5 py-1.5 text-caption text-muted-foreground-2 tabular-nums">
                 {provider.completedThreads
@@ -323,29 +366,34 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
           </WorkSection>
         );
       })}
-      <WorkSection label="Issues" count={work.issueCodes.length}>
+      <WorkSection label="Issues" count={issues.isLoading ? null : openCodes.length}>
         {issues.isLoading ? (
-          work.issueCodes.map((code) => <Skeleton key={code} className="mx-1.5 my-2 h-3.5 w-3/4" />)
+          work.issueCodes.slice(0, INTEGRATION_PAGE_SIZE).map((code) => (
+            <Skeleton key={code} className="mx-1.5 my-2 h-3.5 w-3/4" />
+          ))
         ) : issues.error ? (
           <Retry what="issues" retry={() => void issues.refetch()} />
         ) : (
           <>
-            {work.issueCodes.map((code) => {
-              const issue = byCode.get(code);
-              // Older issues can fall outside the captain’s most recent page. Tabs resolve codes too.
-              return issue ? (
-                <IssueLine key={code} issue={issue} onOpenIssue={onOpenIssue} />
-              ) : (
-                <button
-                  key={code}
-                  type="button"
-                  className="block w-full cursor-pointer rounded-md px-1.5 py-1.5 text-left font-mono text-caption hover:bg-secondary/50"
-                  onClick={() => onOpenIssue(code)}
-                >
-                  {code}
-                </button>
-              );
-            })}
+            {/* Done and cancelled issues live in Finished; Progress is what is still open. */}
+            <Paged list={openCodes}>
+              {(code) => {
+                const issue = byCode.get(code);
+                // Older issues can fall outside the captain’s most recent page. Tabs resolve codes too.
+                return issue ? (
+                  <IssueLine key={code} issue={issue} onOpenIssue={onOpenIssue} />
+                ) : (
+                  <button
+                    key={code}
+                    type="button"
+                    className="block w-full cursor-pointer rounded-md px-1.5 py-1.5 text-left font-mono text-caption hover:bg-secondary/50"
+                    onClick={() => onOpenIssue(code)}
+                  >
+                    {code}
+                  </button>
+                );
+              }}
+            </Paged>
             <p className="px-1.5 py-1.5 text-caption text-muted-foreground-2 tabular-nums">
               {work.issueCodes.length
                 ? `${provider.openIssues ?? 0} open · ${provider.doneIssues ?? 0} done`
@@ -364,6 +412,174 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
             <PRStacksSection hideHeader collapsible={false} pullRequests={related} defaultLimit={4} />
           </WorkSection>
         )
+      )}
+    </div>
+  );
+}
+
+/** A thread a conversation started: live glyph, title, code and (for crew) the conversation. */
+function WorkThreadRow({
+  thread: t,
+  onNavigateThread,
+  trailing,
+}: {
+  thread: IntegrationActiveThread;
+  onNavigateThread?: (threadId: string) => void;
+  trailing?: React.ReactNode;
+}) {
+  return (
+    <ThreadEntityChip
+      thread={t}
+      variant="reference"
+      onNavigateThread={onNavigateThread}
+      className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1.5"
+    >
+      {/* The glyph is the row's live state: dot loader while working (TON-138) */}
+      <ThreadGlyph threadId={t.id} status={t.status} line={THREAD_ROW_TITLE_LINE} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-label text-foreground">{t.title}</span>
+        <span className="truncate text-caption text-muted-foreground-2">
+          <span className="font-mono text-[11px]">{t.code}</span>
+          {!t.isIntegrationThread && ` · ${t.conversationName}`}
+        </span>
+      </span>
+      {trailing}
+    </ThreadEntityChip>
+  );
+}
+
+/** Small count tiles above the Finished list, in the Usage page's tile style. Zeros read "—". */
+function FinishedStats({
+  stats,
+  loading,
+}: {
+  stats: { issuesDone: number; threadsFinished: number; thisWeek: number };
+  loading: boolean;
+}) {
+  const tiles = [
+    { label: "Issues done", value: stats.issuesDone },
+    { label: "Threads finished", value: stats.threadsFinished },
+    { label: "This week", value: stats.thisWeek },
+  ];
+  return (
+    <div
+      data-slot="integration-finished-stats"
+      className="grid grid-cols-3 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card"
+    >
+      {tiles.map((tile) => (
+        <div key={tile.label} className="flex min-w-0 flex-col gap-0.5 bg-card px-3 py-2.5">
+          <span className="truncate text-micro text-muted-foreground-2">{tile.label}</span>
+          {loading ? (
+            <Skeleton className="my-[3px] h-[18px] w-8 rounded-[3px]" />
+          ) : (
+            <span
+              className={cn(
+                "h-6 truncate text-title-sm font-semibold tracking-[-0.02em] tabular-nums",
+                tile.value > 0 ? "text-foreground" : "text-muted-foreground-3",
+              )}
+            >
+              {tile.value > 0 ? tile.value.toLocaleString() : "—"}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One finished row: a done issue or a finished crew thread, with when it finished. */
+function FinishedRow({
+  item,
+  onOpenIssue,
+  onNavigateThread,
+}: {
+  item: IntegrationFinishedItem;
+  onOpenIssue: (issue: Issue) => void;
+  onNavigateThread?: (threadId: string) => void;
+}) {
+  const age = (
+    <span
+      className="flex h-[18px] w-9 shrink-0 items-center justify-end text-micro text-muted-foreground-3 tabular-nums"
+      title={item.at ? new Date(item.at).toLocaleString() : undefined}
+    >
+      {formatRelativeTime(item.at)}
+    </span>
+  );
+  if (item.kind === "thread") {
+    return <WorkThreadRow thread={item.thread} onNavigateThread={onNavigateThread} trailing={age} />;
+  }
+  const { issue } = item;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenIssue(issue)}
+      className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary/50"
+    >
+      <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
+        <IssueStatusIcon status={issue.status} size={13} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-label text-foreground">{issue.title}</span>
+        <span className="truncate text-caption text-muted-foreground-2">
+          <span className="font-mono text-[11px]">{issue.code}</span>
+          {item.conversationName && ` · ${item.conversationName}`}
+        </span>
+      </span>
+      {age}
+    </button>
+  );
+}
+
+function FinishedRowSkeleton() {
+  return (
+    <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
+      <Skeleton className="mt-0.5 size-3.5 rounded-full" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
+        <Skeleton className="h-3 w-3/5 rounded-[3px]" />
+        <Skeleton className="h-2.5 w-2/5 rounded-[3px]" />
+      </div>
+      <Skeleton className="mt-1 h-2.5 w-6 rounded-[3px]" />
+    </div>
+  );
+}
+
+/** Done issues and finished crew threads of this connection, newest first, with counts on top. */
+function Finished({ botId, provider, data, onNavigateThread, onOpenIssue }: ConnectionProps) {
+  const issues = useIssues({ captainId: botId, limit: 250 });
+  const items = React.useMemo(
+    () => integrationFinished(data, provider.connectorId, issues.data ?? []),
+    [data, provider.connectorId, issues.data],
+  );
+  const stats = integrationFinishedStats(items, provider);
+  return (
+    <div data-slot="integration-finished" className="flex flex-col gap-3">
+      <FinishedStats stats={stats} loading={issues.isLoading} />
+      {issues.isLoading ? (
+        <div className="flex flex-col">
+          {Array.from({ length: 3 }, (_, i) => (
+            <FinishedRowSkeleton key={i} />
+          ))}
+        </div>
+      ) : (
+        <>
+          {issues.error && <Retry what="issues" retry={() => void issues.refetch()} />}
+          {items.length === 0 ? (
+            <p className="px-1.5 py-2 text-caption text-muted-foreground-2">
+              Nothing finished yet. Done issues and finished threads from these chats show up here.
+            </p>
+          ) : (
+            <Paged list={items} slot="integration-finished-list">
+              {(item) => (
+                <FinishedRow
+                  key={`${item.kind}:${item.id}`}
+                  item={item}
+                  onOpenIssue={onOpenIssue}
+                  onNavigateThread={onNavigateThread}
+                />
+              )}
+            </Paged>
+          )}
+        </>
       )}
     </div>
   );
@@ -631,8 +847,9 @@ function IntegrationsTabSkeleton() {
         <Skeleton className="h-3 w-28" />
       </div>
       <div className="flex gap-1">
-        <Skeleton className="h-7 w-16 rounded-md" />
-        <Skeleton className="h-7 w-24 rounded-md" />
+        <Skeleton className="h-7 w-[4.75rem] rounded-md" />
+        <Skeleton className="h-7 w-[4.5rem] rounded-md" />
+        <Skeleton className="h-7 w-[6.75rem] rounded-md" />
       </div>
       {Array.from({ length: 3 }, (_, i) => (
         <ConversationRowSkeleton key={i} />

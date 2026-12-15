@@ -286,6 +286,9 @@ type BotIntegrations struct {
 	Providers     []IntegrationProviderSummary `json:"providers"`
 	Conversations []IntegrationConversation    `json:"conversations"`
 	ActiveThreads []IntegrationActiveThread    `json:"activeThreads,omitempty"`
+	// FinishedThreads are crew threads the conversations started whose last turn completed,
+	// most recently active first (the Finished view).
+	FinishedThreads []IntegrationActiveThread `json:"finishedThreads,omitempty"`
 	// CanManage: the caller may mute or pause conversations (workspace owners/admins and the
 	// captain's owner, TON-133).
 	CanManage bool `json:"canManage,omitempty"`

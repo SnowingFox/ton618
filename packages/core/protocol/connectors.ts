@@ -213,6 +213,8 @@ export interface BotIntegrations {
   providers: IntegrationProviderSummary[];
   conversations: IntegrationConversation[];
   activeThreads?: IntegrationActiveThread[];
+  /** Crew threads the conversations started whose last turn completed, newest first. */
+  finishedThreads?: IntegrationActiveThread[];
   /** The caller may mute or pause conversations (owners/admins and the captain's owner). */
   canManage?: boolean;
 }

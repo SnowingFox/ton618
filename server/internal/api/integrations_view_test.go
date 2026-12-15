@@ -418,6 +418,11 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 	if len(got.ActiveThreads) != 2 {
 		t.Fatalf("expected 2 active threads (integration + running crew), got %d: %+v", len(got.ActiveThreads), got.ActiveThreads)
 	}
+	// The Finished view lists the crew whose last turn completed, tied to its conversation.
+	if len(got.FinishedThreads) != 1 || got.FinishedThreads[0].ID != crewDone.ID ||
+		got.FinishedThreads[0].ConversationID != conv.ID || got.FinishedThreads[0].Title != "Add backfill test" {
+		t.Fatalf("finished threads: %+v", got.FinishedThreads)
+	}
 	if got.Providers[0].WorkingThreads != 2 || got.Providers[0].CompletedThreads != 1 || got.Providers[0].OpenIssues != 1 || got.Providers[0].DoneIssues != 1 {
 		t.Fatalf("unexpected provider totals: %+v", got.Providers[0])
 	}
