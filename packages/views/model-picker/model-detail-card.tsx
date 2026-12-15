@@ -24,7 +24,7 @@ import {
   getModelRouteMeta,
   resolveModelBrandLogo,
 } from "../common/format";
-import { modelEntryKey } from "./model-compat";
+import { modelEntryKey, unpickableReason } from "./model-compat";
 import { resolveQuotaRows } from "./model-quota";
 
 export interface ModelDetailCardProps {
@@ -296,6 +296,8 @@ export function ModelDetailCard({
                   {alternateRoutes.map((route) => {
                     const active = modelEntryKey(route) === identity;
                     const meta = getModelRouteMeta(route);
+                    // A found-but-not-connected subscription is shown, muted, not switchable (TON-144).
+                    const blocked = active ? undefined : unpickableReason(route);
                     return (
                       <Tooltip key={modelEntryKey(route)}>
                         <TooltipTrigger
@@ -303,21 +305,26 @@ export function ModelDetailCard({
                             <button
                               type="button"
                               aria-pressed={active}
+                              aria-disabled={blocked ? true : undefined}
                               onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => onSelectRoute(route)}
+                              onClick={() => {
+                                if (!blocked) onSelectRoute(route);
+                              }}
                               className={cn(
                                 "flex min-w-0 flex-auto cursor-pointer items-center justify-center truncate rounded-[5px] px-2 text-micro font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
                                 touch ? "h-8" : "h-6",
                                 active
                                   ? "bg-card text-foreground shadow-plate"
-                                  : "text-muted-foreground-1 hover:text-foreground",
+                                  : blocked
+                                    ? "cursor-default text-muted-foreground-3"
+                                    : "text-muted-foreground-1 hover:text-foreground",
                               )}
                             />
                           }
                         >
                           {meta}
                         </TooltipTrigger>
-                        <TooltipContent side="top">{route.routeLabel}</TooltipContent>
+                        <TooltipContent side="top">{blocked ?? route.routeLabel}</TooltipContent>
                       </Tooltip>
                     );
                   })}

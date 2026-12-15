@@ -529,17 +529,7 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(matched) == 0 && len(res.Models) > 0 {
 				for _, mid := range res.Models {
-					matched = append(matched, protocol.ModelCatalogEntry{
-						ID:              existing.ID + ":" + mid,
-						Key:             mid,
-						Name:            mid,
-						Provider:        existing.Kind,
-						RouteID:         existing.ID,
-						RouteKind:       protocol.RouteKindBYOK,
-						RouteLabel:      existing.Name,
-						Harnesses:       protocol.AllHarnesses(),
-						ProviderModelID: mid,
-					})
+					matched = append(matched, provider.BYOKModelEntry(existing, mid))
 				}
 			}
 			s.broadcastProvidersUpdated(wsID, existing.Scope, existing.OwnerUserID, existing.ID)
@@ -699,6 +689,23 @@ func (s *Server) handleDisconnectProvider(w http.ResponseWriter, r *http.Request
 	broadcastScope := "personal"
 	broadcastOwner := uid
 
+	// A CLI subscription (Claude Code, Codex, OpenCode): Disconnect drops the caller's own
+	// Connect; the login on the device stays found (TON-144).
+	if key := subscriptionKeyForAction(ctx, s, rawID); key != "" {
+		if err := s.setSubscriptionConnected(ctx, wsID, uid, key, false); err != nil {
+			writeConnectError(w, err)
+			return
+		}
+		s.afterSubscriptionConnectChange(wsID, uid, key)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"providerId":   key,
+			"disconnected": true,
+			"connected":    false,
+		})
+		return
+	}
+
 	handledDirect := false
 	if s.db != nil {
 		if existing, err := s.db.GetProviderConfig(ctx, rawID); err == nil {
@@ -789,9 +796,19 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 	targetKey := provider.NormalizeProviderKey(rawID)
 	broadcastScope := "personal"
 	broadcastOwner := uid
+	connectedSub := false
 
-	handledDirect := false
-	if s.db != nil {
+	// Connect a CLI subscription found on a device: personal to the caller (TON-144).
+	if key := subscriptionKeyForAction(ctx, s, rawID); key != "" {
+		if err := s.setSubscriptionConnected(ctx, wsID, uid, key, true); err != nil {
+			writeConnectError(w, err)
+			return
+		}
+		targetKey, resultID, connectedSub = key, key, true
+	}
+
+	handledDirect := connectedSub
+	if s.db != nil && !connectedSub {
 		if existing, err := s.db.GetProviderConfig(ctx, rawID); err == nil {
 			if !s.canAccessProvider(principal, existing) {
 				writeError(w, http.StatusNotFound, "not_found", "provider not found")
@@ -899,14 +916,54 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 
 	s.broadcastProvidersUpdated(wsID, broadcastScope, broadcastOwner, resultID)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"ok":           true,
 		"providerId":   resultID,
 		"disconnected": false,
 		"providers":    providers,
 		"models":       matchedModels,
 		"modelCount":   len(matchedModels),
-	})
+	}
+	if connectedSub {
+		payload["connected"] = true
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+// subscriptionKeyForAction returns the CLI subscription a connect/disconnect id names ("claude",
+// "codex", "opencode", "subscription:codex", or the caller's own connection row), else "".
+func subscriptionKeyForAction(ctx context.Context, s *Server, rawID string) string {
+	if key := provider.NormalizeProviderKey(rawID); cliSubscriptionKey(key) {
+		return key
+	}
+	if s.db != nil && strings.HasPrefix(rawID, "discovered:") {
+		if cfg, err := s.db.GetProviderConfig(ctx, rawID); err == nil && cfg.Discovered {
+			if key := provider.NormalizeProviderKey(cfg.Kind); cliSubscriptionKey(key) {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+func writeConnectError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNoUserForConnect) {
+		writeError(w, http.StatusBadRequest, "validation_error", "Sign in to connect a subscription.")
+		return
+	}
+	handleDBError(w, err, "failed to update the connection")
+}
+
+// afterSubscriptionConnectChange drops cached catalogs and tells the caller's clients.
+func (s *Server) afterSubscriptionConnectChange(workspaceID, userID, key string) {
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
+	}
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
+	s.broadcastProvidersUpdated(workspaceID, "personal", userID, key)
 }
 
 func (s *Server) broadcastProvidersUpdated(workspaceID, scope, ownerUserID, providerID string) {
@@ -956,7 +1013,9 @@ func (s *Server) disconnectedProviderKeys(ctx context.Context, workspaceID, user
 		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID); err == nil {
 			for _, cfg := range cfgs {
 				if cfg.Discovered && !cfg.Enabled {
-					if key := provider.NormalizeProviderKey(cfg.Kind); key != "" {
+					// CLI subscriptions are found or connected, never "disconnected" (TON-144):
+					// an old opt-out row for one must not hide what was found.
+					if key := provider.NormalizeProviderKey(cfg.Kind); key != "" && !cliSubscriptionKey(key) {
 						disabled[key] = true
 					}
 				}
@@ -968,7 +1027,11 @@ func (s *Server) disconnectedProviderKeys(ctx context.Context, workspaceID, user
 	prefix := workspaceID + "|" + userID + "|"
 	for k, v := range s.disconnectedProviders {
 		if v && strings.HasPrefix(k, prefix) {
-			if key := provider.NormalizeProviderKey(strings.TrimPrefix(k, prefix)); key != "" {
+			rest := strings.TrimPrefix(k, prefix)
+			if strings.Contains(rest, "|") {
+				continue // "connected|<key>": an explicit Connect, not an opt-out
+			}
+			if key := provider.NormalizeProviderKey(rest); key != "" && !cliSubscriptionKey(key) {
 				disabled[key] = true
 			}
 		}
@@ -1054,9 +1117,10 @@ func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID 
 	if len(quotas) == 0 {
 		return []protocol.QuotaStatus{}
 	}
+	connected := s.connectedSubscriptionKeys(ctx, workspaceID, userID)
 	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
 	if len(disabled) == 0 {
-		return quotas
+		return markQuotaConnections(quotas, connected)
 	}
 	out := make([]protocol.QuotaStatus, 0, len(quotas))
 	for _, q := range quotas {
@@ -1068,7 +1132,7 @@ func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID 
 		}
 		out = append(out, q)
 	}
-	return out
+	return markQuotaConnections(out, connected)
 }
 
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {

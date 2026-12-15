@@ -352,6 +352,11 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 
 	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
 	if isDiscoveredRouteID(routeID) && disabled[provider.NormalizeProviderKey(routeID)] {
+		if provider.NormalizeProviderKey(routeID) == "magpie" {
+			// Magpie is off for this user: an unreachable Magpie route, so preflight says so
+			// instead of launching the Magpie model id on the harness's own login (TON-144).
+			return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: "magpie", ProviderModelID: modelKey}}
+		}
 		return turn.RouteInfo{}
 	}
 
@@ -393,6 +398,11 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 					meta.BaseURL = s.officialGatewayBaseURL()
 					return turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: meta}
 				}
+				if provider.SubscriptionRouteProvider(m.RouteID) != "" {
+					// The CLI's own login on the device (OAuth or an API key it holds): never a
+					// saved provider, so never "missing API key" (TON-144).
+					return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: meta}
+				}
 				if m.RouteKind == protocol.RouteKindBYOK {
 					if s.db != nil {
 						if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
@@ -420,6 +430,11 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 				},
 			}
 		}
+	}
+	if routeID == "magpie" {
+		// No reachable Magpie for this user (device offline, gateway stopped): an empty Magpie
+		// route, which preflight turns into magpie_unavailable. Never a subscription (TON-144).
+		return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: "magpie", ProviderModelID: modelKey}}
 	}
 
 	if routeID == provider.OfficialRouteID {
@@ -1154,17 +1169,8 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 				if strings.TrimSpace(mid) == "" {
 					continue
 				}
-				filteredModels = append(filteredModels, protocol.ModelCatalogEntry{
-					ID:              cfg.ID + ":" + mid,
-					Key:             mid,
-					Name:            mid,
-					Provider:        cfg.Kind,
-					RouteID:         cfg.ID,
-					RouteKind:       protocol.RouteKindBYOK,
-					RouteLabel:      cfg.Name,
-					Harnesses:       protocol.AllHarnesses(),
-					ProviderModelID: mid,
-				})
+				// One row builder for both paths (TON-148): efforts, context, harnesses by kind.
+				filteredModels = append(filteredModels, provider.BYOKModelEntry(cfg, strings.TrimSpace(mid)))
 			}
 		}
 		disc.Models = filteredModels
@@ -1176,6 +1182,11 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	if disc != nil {
 		disc = s.officialForCaller(ctx, disc, workspaceID, userID)
 		disc = s.webSignInForCaller(ctx, disc, userID)
+		// Only Magpie is automatic: a CLI subscription found on a device runs only once this
+		// user connected it (TON-144).
+		cp := *disc
+		cp.Models = markFoundSubscriptions(disc.Models, s.connectedSubscriptionKeys(ctx, workspaceID, userID))
+		disc = &cp
 	}
 
 	s.discoveryMu.Lock()
@@ -1261,6 +1272,7 @@ func (s *Server) invalidateDiscoveryCache() {
 // sign-in when there is one, and otherwise come back disabled with a Connect action, so the
 // picker is never empty.
 func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, models []protocol.ModelCatalogEntry, disabled map[string]bool) []protocol.ModelCatalogEntry {
+	const notConnectedCode = provider.UnavailableNotConnected
 	present := map[string]bool{}
 	for _, m := range models {
 		if strings.HasPrefix(m.RouteID, "subscription:") {
@@ -1275,6 +1287,7 @@ func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, mod
 		for _, e := range entries {
 			if !connected {
 				e.Unavailable, e.UnavailableReason, e.Connect = true, reason, provider
+				e.UnavailableCode = notConnectedCode
 			}
 			models = append(models, e)
 		}

@@ -63,11 +63,6 @@ func (b *BYOKSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string)
 		}
 		enabledCount++
 
-		routeKind := cfg.RouteKind
-		if routeKind == "" {
-			routeKind = protocol.RouteKindBYOK
-		}
-		harnesses := harnessesForBYOKKind(cfg.Kind)
 		seen := make(map[string]bool)
 
 		for _, mid := range cfg.Models {
@@ -78,20 +73,7 @@ func (b *BYOKSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string)
 			seen[mid] = true
 			modelKeys = append(modelKeys, mid)
 
-			models = append(models, protocol.ModelCatalogEntry{
-				ID:              "byok:" + cfg.ID + ":" + mid,
-				Key:             mid,
-				Name:            mid,
-				Provider:        cfg.Kind,
-				RouteID:         cfg.ID,
-				RouteKind:       routeKind,
-				RouteLabel:      cfg.Name,
-				Harnesses:       harnesses,
-				ContextWindow:   200000,
-				Efforts:         []protocol.EffortLevel{protocol.EffortLow, protocol.EffortMedium, protocol.EffortHigh},
-				Badge:           "BYOK",
-				ProviderModelID: mid,
-			})
+			models = append(models, BYOKModelEntry(cfg, mid))
 		}
 	}
 
@@ -122,4 +104,73 @@ func harnessesForBYOKKind(kind string) []protocol.HarnessID {
 	default:
 		return []protocol.HarnessID{protocol.HarnessOpenCode, protocol.HarnessCodex, protocol.HarnessClaudeCode}
 	}
+}
+
+// BYOKModelEntry is the one catalog row for model mid on a saved provider (BYOK, custom
+// OpenAI-compatible relays such as llmbox or super-relay) (TON-148). Both the aggregator's
+// BYOK source and the per-caller catalog use it, so a relay model always carries its reasoning
+// efforts and context window: from the Official catalog by model family ("gpt-6.3-astra",
+// "openai/gpt-6.3-astra", "llmbox/gemini-4-neon" all match), else low/medium/high and 200K.
+// Harnesses follow the provider kind.
+func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatalogEntry {
+	routeKind := cfg.RouteKind
+	if routeKind == "" {
+		routeKind = protocol.RouteKindBYOK
+	}
+	e := protocol.ModelCatalogEntry{
+		ID:              "byok:" + cfg.ID + ":" + mid,
+		Key:             mid,
+		Name:            mid,
+		Provider:        cfg.Kind,
+		RouteID:         cfg.ID,
+		RouteKind:       routeKind,
+		RouteLabel:      cfg.Name,
+		Harnesses:       harnessesForBYOKKind(cfg.Kind),
+		ContextWindow:   200000,
+		Efforts:         []protocol.EffortLevel{protocol.EffortLow, protocol.EffortMedium, protocol.EffortHigh},
+		Badge:           "BYOK",
+		ProviderModelID: mid,
+	}
+	if fam, ok := LookupModelFamily(mid); ok {
+		if fam.ContextWindow > 0 {
+			e.ContextWindow = fam.ContextWindow
+		}
+		if fam.MaxOutput > 0 {
+			v := fam.MaxOutput
+			e.MaxOutputTokens = &v
+		}
+		if len(fam.Efforts) > 0 {
+			e.Efforts = append([]protocol.EffortLevel(nil), fam.Efforts...)
+		}
+		e.SupportsFast = fam.SupportsFast
+		if fam.Maker != "" {
+			e.Maker = fam.Maker
+		}
+	}
+	return e
+}
+
+// LookupModelFamily finds the Official catalog model a provider's model id names, ignoring any
+// provider prefix and an "@<context>" suffix: "gpt-6.3-astra", "openai/gpt-6.3-astra" and
+// "llmbox/gpt-6.3-astra@272k" all resolve to openai/gpt-6.3-astra.
+func LookupModelFamily(mid string) (OfficialCatalogModel, bool) {
+	id := strings.ToLower(strings.TrimSpace(mid))
+	id = strings.SplitN(id, "@", 2)[0]
+	id = strings.TrimSuffix(strings.TrimSuffix(id, "[1m]"), "-latest")
+	if m, ok := LookupOfficialModel(id); ok {
+		return m, true
+	}
+	base := id
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	if base == "" {
+		return OfficialCatalogModel{}, false
+	}
+	for _, m := range officialCatalog {
+		if strings.HasSuffix(m.ID, "/"+base) {
+			return m, true
+		}
+	}
+	return OfficialCatalogModel{}, false
 }

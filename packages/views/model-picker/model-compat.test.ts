@@ -7,6 +7,7 @@ import {
   isModelOffered,
   isModelSelectable,
   pickCompatibleModel,
+  unpickableReason,
 } from "./model-compat";
 
 function entry(
@@ -295,5 +296,41 @@ describe("signed-out subscriptions (TON-130)", () => {
         routeId: "subscription:codex",
       })?.routeId,
     ).toBe("subscription:codex");
+  });
+});
+
+describe("TON-144 found subscriptions", () => {
+  const found = {
+    key: "gpt-6.3-astra",
+    routeId: "subscription:codex",
+    name: "GPT-6.3 Astra",
+    harnesses: ["codex", "opencode"],
+    unavailable: true,
+    unavailableCode: "not_connected",
+    unavailableReason: "Connect OpenAI Codex in Settings > Models",
+  } as unknown as ModelCatalogEntry;
+  const official = {
+    key: "official/openai/gpt-6.3-astra",
+    routeId: "official",
+    name: "GPT-6.3 Astra",
+    harnesses: ["claude-code", "codex", "opencode"],
+    unavailable: true,
+    unavailableCode: "official_unavailable",
+  } as unknown as ModelCatalogEntry;
+
+  test("lists a found subscription with its reason but doesn't let it be picked", () => {
+    expect(unpickableReason(found)).toBe("Not connected");
+    expect(isModelCompatible(found, "codex")).toBe(true);
+    expect(isModelSelectable(found, "codex")).toBe(false);
+  });
+
+  test("keeps run-time-checked routes selectable", () => {
+    expect(unpickableReason(official)).toBeUndefined();
+    expect(isModelSelectable(official, "claude-code")).toBe(true);
+  });
+
+  test("never auto-picks a found subscription as a default", () => {
+    const pick = pickCompatibleModel([found, official], "codex", null);
+    expect(pick?.routeId).toBe("official");
   });
 });

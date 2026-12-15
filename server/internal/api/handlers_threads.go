@@ -313,6 +313,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
 	}
+	// The model must run on its route with this harness (TON-144); crew are created here too.
+	if !s.refuseIncompatibleModel(w, r, harnessOrDefault(harnessID, s.cfg.DefaultHarness), routeID, modelKey) {
+		return
+	}
 	// A turn token's captain was pinned by turnThreadCreate (its own thread, its captain, or the
 	// captain an integration thread answers for); a chat-started turn may act for someone who
 	// can't open that captain in the app, and still starts its crew (TON-134).
@@ -966,6 +970,11 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
 	}
+	// A changed harness, model or route must still fit together (TON-144).
+	if (in.Harness != nil || in.ModelKey != nil || in.RouteID != nil) &&
+		!s.refuseIncompatibleModel(w, r, existing.Harness, existing.RouteID, existing.ModelKey) {
+		return
+	}
 	demotedCaptain := false
 	if in.IsCaptain != nil {
 		demotedCaptain = existing.IsCaptain && !*in.IsCaptain
@@ -1193,6 +1202,22 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	wsID, callerUserID := s.machineWorkspace(r)
 	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
 		return
+	}
+	// Per-send overrides apply onto the thread: the result must still fit together (TON-144).
+	if in.Harness != "" || strings.TrimSpace(in.ModelKey) != "" || strings.TrimSpace(in.RouteID) != "" {
+		h, mk, rid := thread.Harness, thread.ModelKey, thread.RouteID
+		if in.Harness != "" {
+			h = in.Harness
+		}
+		if v := strings.TrimSpace(in.ModelKey); v != "" {
+			mk = v
+		}
+		if v := strings.TrimSpace(in.RouteID); v != "" {
+			rid = v
+		}
+		if !s.refuseIncompatibleModel(w, r, h, rid, mk) {
+			return
+		}
 	}
 	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
 		Message:        in.Message,
