@@ -221,6 +221,7 @@ export interface Ton618DesktopAPI {
     startBrowserSignIn(): Promise<void>;
     signOut(): Promise<DesktopSignOutResult>;
     enrollRelay(): Promise<DesktopEnrollRelayResult>;
+    declineEnroll(): Promise<void>;
     onAuthChanged(
       listener: (payload: DesktopAuthChangedPayload) => void,
     ): () => void;
@@ -263,6 +264,7 @@ export const IPC_CHANNELS = {
   AUTH_START_BROWSER_SIGNIN: "ton618:auth:start-browser-signin",
   AUTH_SIGN_OUT: "ton618:auth:sign-out",
   AUTH_ENROLL_RELAY: "ton618:auth:enroll-relay",
+  AUTH_DECLINE_ENROLL: "ton618:auth:decline-enroll",
   AUTH_CHANGED: "ton618:auth-changed",
 } as const;
 

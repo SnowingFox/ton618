@@ -78,8 +78,13 @@ ton devices create --name api --project ton618 --size medium
 # Delete without a prompt (scripts and agents).
 ton devices delete 3f2a --yes --ai
 
-# On the device: prints a pairing code.
+# On the device: prints a pairing code, then installs the background service.
 ton618-daemon pair --server http://host:8618
+
+# On the device: check, stop or remove the background service.
+ton618-daemon status
+ton618-daemon stop
+ton618-daemon uninstall
 
 # Approve it here by code.
 ton devices approve K7QX-2M9P --name gpu-box --shared

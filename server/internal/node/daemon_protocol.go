@@ -78,6 +78,8 @@ type RegisterPayload struct {
 	MachineID  string `json:"machineId,omitempty"`
 	Generation int64  `json:"generation,omitempty"`
 	Version    string `json:"version,omitempty"`
+	// RunsAs is how the daemon is kept running (TON-143): service | desktop | terminal.
+	RunsAs string `json:"runsAs,omitempty"`
 }
 
 // MetricsPayload is a periodic resource sample from a daemon (machine mode: cgroup v2 of the

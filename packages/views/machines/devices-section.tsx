@@ -47,6 +47,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { deviceOfflineHint } from "./device-offline-hint";
 import {
   DEVICE_TERMINAL_DOCS_URL,
   deviceSetupState,
@@ -492,6 +493,7 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const status = deviceSetupState(device);
+  const offlineHint = deviceOfflineHint(device);
 
   return (
     <div data-slot="device-row" className="flex items-center gap-3 px-4 py-3">
@@ -510,9 +512,11 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
                 ? device.kind === "pool"
                   ? "Hosts cloud machines"
                   : undefined
-                : device.lastSeenAt
-                  ? `seen ${formatRelativeTimeAgo(device.lastSeenAt)}`
-                  : undefined
+                : offlineHint
+                  ? offlineHint.detail
+                  : device.lastSeenAt
+                    ? `seen ${formatRelativeTimeAgo(device.lastSeenAt)}`
+                    : undefined
             }
             className="shrink-0 max-sm:hidden"
           />

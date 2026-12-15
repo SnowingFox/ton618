@@ -56,6 +56,15 @@ type DaemonConfig struct {
 	// OnConnected runs (in its own goroutine) after every successful registration (W14: the
 	// machine daemon refreshes the git commit identity).
 	OnConnected func(ctx context.Context)
+	// OnDisconnected runs (synchronously, keep it short) every time a session ends or a dial
+	// fails, with the reason, before the reconnect backoff (TON-143: the state file).
+	OnDisconnected func(err error)
+	// RunsAs tells the server how this daemon is kept running: service (launchd/systemd unit
+	// installed by the CLI), desktop (owned by the desktop app) or terminal (a foreground run).
+	RunsAs string
+	// RetryAfter, when set and returning > 0, replaces the reconnect backoff for that error
+	// (TON-143: a revoked token waits minutes, not seconds, between attempts).
+	RetryAfter func(err error) time.Duration
 }
 
 // MaxDetachedStreamBuffer caps the output kept per stream while it is detached from the server.
@@ -157,9 +166,18 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 		if time.Since(start) > 10*time.Second {
 			backoff = time.Second
 		}
-		c.cfg.Logger.Printf("disconnected from %s (%v); reconnecting in %s", c.cfg.ServerWSURL, err, backoff)
+		wait := backoff
+		if c.cfg.RetryAfter != nil {
+			if d := c.cfg.RetryAfter(err); d > 0 {
+				wait = d
+			}
+		}
+		c.cfg.Logger.Printf("disconnected from %s (%v); reconnecting in %s", c.cfg.ServerWSURL, err, wait)
+		if c.cfg.OnDisconnected != nil {
+			c.cfg.OnDisconnected(err)
+		}
 
-		timer := time.NewTimer(backoff)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -210,6 +228,7 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		MachineID:    c.cfg.MachineID,
 		Generation:   c.cfg.Generation,
 		Version:      c.cfg.Version,
+		RunsAs:       c.cfg.RunsAs,
 	}, "")
 	if err != nil {
 		return err
@@ -602,6 +621,27 @@ func (c *DaemonClient) DetachedStreams() (streams int, bufferedBytes int) {
 		bufferedBytes += held
 	}
 	return len(c.detached), bufferedBytes
+}
+
+// ActiveWork counts what would be lost if the daemon stopped now: streamed processes (attached
+// or detached) and in-flight HTTP proxies. Zero means idle (TON-143: restart on upgrade only then).
+func (c *DaemonClient) ActiveWork() int {
+	n := 0
+	c.sessMu.Lock()
+	sess := c.sess
+	c.sessMu.Unlock()
+	if sess != nil {
+		sess.streamMu.Lock()
+		n += len(sess.streams)
+		sess.streamMu.Unlock()
+		sess.proxyMu.Lock()
+		n += len(sess.proxyCancels)
+		sess.proxyMu.Unlock()
+	}
+	c.detachedMu.Lock()
+	n += len(c.detached)
+	c.detachedMu.Unlock()
+	return n
 }
 
 func (c *DaemonClient) killDetached() {

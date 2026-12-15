@@ -123,6 +123,7 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
           startBrowserSignIn: () => desktop.desktopAuth.startBrowserSignIn(),
           signOut: () => desktop.desktopAuth.signOut(),
           enrollRelay: () => desktop.desktopAuth.enrollRelay(),
+          declineEnroll: () => desktop.desktopAuth.declineEnroll(),
         }
       : undefined;
 
