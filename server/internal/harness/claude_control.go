@@ -340,6 +340,10 @@ func AskClaudeSideQuestion(ctx context.Context, execTarget target.ExecutionTarge
 			return "", err
 		}
 		stdin = append(frame, '\n')
+	} else if len(prompt) > maxPromptArgBytes {
+		// `claude -p` reads its prompt from stdin when none is given (a carried-over
+		// conversation can exceed the 128 KiB argument limit).
+		stdin = []byte(prompt)
 	} else {
 		args = append(args, prompt)
 	}

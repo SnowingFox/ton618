@@ -188,6 +188,9 @@ type managedTurn struct {
 	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
 	// cancelled: the plan was its result and the next turn takes over.
 	planDecided atomic.Bool
+	// carried: the turn's prompt already carries the prior conversation (TON-141), so a
+	// stale-session retry doesn't add it twice.
+	carried atomic.Bool
 	// planMode: the turn runs in plan mode (read-only). Only such a turn is ended early when its
 	// plan is decided; a normal-mode turn that proposed a plan is still doing work.
 	planMode bool
@@ -324,6 +327,7 @@ type Coordinator struct {
 	senderDeviceCheck  SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore        SkillsStore
 	blobs              blobstore.Store
+	contextSummarizer  ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
@@ -1607,15 +1611,6 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 
-	// When a thread moved to a new runtime (e.g. Local Machine → Cloud Machine) or switched
-	// harness, its native session ID was cleared. Carry forward a concise summary of earlier
-	// turns so the conversation continues without losing context.
-	if strings.TrimSpace(thread.HarnessSessionID) == "" && thread.MessageCount > 0 {
-		if hist := strings.TrimSpace(c.buildHistorySummary(ctx, thread.ID)); hist != "" {
-			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n## Prior Conversation (continued on a new runtime)\n" + hist)
-		}
-	}
-
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
 	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
 	turnRecord := l.turnRecord
@@ -1651,6 +1646,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		ExtraEnv:           extraEnv,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
+
+	// Conversation continuity (TON-141). The harness's own session holds the full
+	// conversation; prefer it. When the thread moved to another machine on the same harness,
+	// move its session file over so the harness resumes natively. When there is no session to
+	// resume (another agent or model, a lost file), carry the transcript into the new session.
+	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, norm)
+	turnReq.Prompt = carry.prefix + turnReq.Prompt
+	turnReq.ResumeFallback = carry.fallback
+	l.m.carried.Store(carry.carried)
 
 	if ctx.Err() != nil {
 		c.failLaunch(l, "", nil)
@@ -1978,12 +1982,11 @@ func (c *Coordinator) finishTurn(
 			retryReq.ProviderSessionID = ""
 			retryReq.ResumeSessionAt = ""
 			retryReq.ForkSession = false
-			if !strings.Contains(retryReq.SystemInstructions, "## Prior Conversation") {
-				if hist := strings.TrimSpace(c.buildHistorySummary(ctx, thread.ID)); hist != "" {
-					retryReq.SystemInstructions = strings.TrimSpace(
-						retryReq.SystemInstructions + "\n\n## Prior Conversation (continued in a new session)\n" + hist,
-					)
-				}
+			retryReq.ResumeFallback = nil
+			// The session file is gone: carry the conversation into the fresh session
+			// (unless this turn already carried it over) (TON-141).
+			if !m.carried.Load() {
+				retryReq.Prompt = c.carryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
 			}
 			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
 				c.mu.Lock()
@@ -2014,6 +2017,7 @@ func (c *Coordinator) finishTurn(
 	}
 	if outcome.SessionID != "" {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
+		c.recordSessionOrigin(ctx, thread, turnReq, outcome.SessionID, turnRecord.ID)
 	}
 	if outcome.UserMessageID != "" || outcome.AssistantMessageID != "" {
 		_ = c.store.UpdateTurnHarnessIDs(ctx, turnRecord.ID, outcome.UserMessageID, outcome.AssistantMessageID)
@@ -2971,7 +2975,10 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 			return protocol.BtwAnswer{}, errors.New("execution target unavailable")
 		}
 		if thread.HarnessSessionID == "" {
-			turnReq.SystemInstructions = c.buildHistorySummary(btwCtx, threadID)
+			// No session to fork: answer from the carried-over conversation (TON-141). No
+			// summarization here: a side question must answer quickly; a stored summary is
+			// reused when there is one.
+			turnReq.SystemInstructions = c.buildCarryover(btwCtx, thread, "", turnReq.RouteMeta.ContextWindow, carryoverReasonSideChat, nil).Section
 		}
 		hydratedAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, execTarget, attachments)
 		if hydErr != nil {
@@ -3079,39 +3086,6 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		PermissionMode:    thread.PermissionMode,
 		ExtraEnv:          extraEnv,
 	}
-}
-
-func (c *Coordinator) buildHistorySummary(ctx context.Context, threadID string) string {
-	turns, err := c.store.ListTurns(ctx, threadID)
-	if err != nil || len(turns) == 0 {
-		return ""
-	}
-	blocks, _ := c.store.ListBlocks(ctx, threadID)
-	textByTurn := make(map[string][]string)
-	for _, b := range blocks {
-		if b.Kind == protocol.BlockKindText && strings.TrimSpace(b.Content) != "" {
-			textByTurn[b.TurnID] = append(textByTurn[b.TurnID], strings.TrimSpace(b.Content))
-		}
-	}
-	var sb strings.Builder
-	start := 0
-	if len(turns) > 8 {
-		start = len(turns) - 8
-	}
-	for _, tr := range turns[start:] {
-		sb.WriteString("User: ")
-		sb.WriteString(strings.TrimSpace(tr.UserMessage))
-		sb.WriteString("\n")
-		if ans := strings.Join(textByTurn[tr.ID], "\n"); ans != "" {
-			if len(ans) > 800 {
-				ans = ans[:800] + "..."
-			}
-			sb.WriteString("Assistant: ")
-			sb.WriteString(ans)
-			sb.WriteString("\n")
-		}
-	}
-	return sb.String()
 }
 
 // resolveEditAttachments hydrates attachment stubs (existing images/files kept from

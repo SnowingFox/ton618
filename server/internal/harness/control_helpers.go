@@ -136,13 +136,20 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		prompt = "<conversation_context>\n" + instr + "\n</conversation_context>\n\n" + prompt
 	}
-	args = append(args, prompt)
+	var stdin []byte
+	if len(prompt) > maxPromptArgBytes {
+		args = append(args, "-")
+		stdin = []byte(prompt)
+	} else {
+		args = append(args, prompt)
+	}
 
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
 		Command: "codex",
 		Args:    args,
 		Cwd:     req.Cwd,
 		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Stdin:   stdin,
 		Timeout: 110 * time.Second,
 	})
 	if err != nil {
@@ -356,15 +363,11 @@ func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTar
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" && strings.TrimSpace(req.ProviderSessionID) == "" {
 		prompt = "<conversation_context>\n" + instr + "\n</conversation_context>\n\n" + prompt
 	}
-	args = append(args, prompt)
-
-	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "opencode",
-		Args:    args,
-		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessOpenCode, req),
-		Timeout: 110 * time.Second,
-	})
+	er := openCodeRunRequest(args, prompt)
+	er.Cwd = req.Cwd
+	er.Env = BuildRouteEnv(protocol.HarnessOpenCode, req)
+	er.Timeout = 110 * time.Second
+	res, err := execTarget.ExecOnce(ctx, er)
 	if err != nil {
 		return "", fmt.Errorf("opencode btw run: %w", err)
 	}

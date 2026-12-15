@@ -1,0 +1,50 @@
+package protocol
+
+// CarryoverToolName is the tool_call a turn shows when ton618 carried the thread's
+// conversation into it (TON-141): the thread had no native session the harness could resume
+// (another machine, model or agent, or a lost session file), so its earlier turns came along
+// as context, or the native session file moved with the thread. It renders as one quiet line
+// ("Carried over 42 earlier turns", "Moved session from MacBook"), like "Compacted context".
+const CarryoverToolName = "ton618_carryover"
+
+// Carryover modes (tool_call input "mode").
+const (
+	// CarryoverModeTranscript: every earlier turn fit and came along in full.
+	CarryoverModeTranscript = "transcript"
+	// CarryoverModeCompacted: older turns came along as a summary, the newest in full.
+	CarryoverModeCompacted = "compacted"
+	// CarryoverModeTrimmed: the summary could not be made, so the oldest turns were left out.
+	CarryoverModeTrimmed = "trimmed"
+	// CarryoverModeSessionMoved: the native session file moved to the new machine; the
+	// harness resumed it as if nothing happened.
+	CarryoverModeSessionMoved = "session_moved"
+)
+
+// ThreadContextSummary is a stored compaction of a thread's earliest turns, reused by later
+// carry-overs until more turns need summarizing (TON-141).
+type ThreadContextSummary struct {
+	ThreadID string `json:"threadId"`
+	// ThroughTurnIndex: the summary covers turns 1..ThroughTurnIndex.
+	ThroughTurnIndex int `json:"throughTurnIndex"`
+	// ThroughTurnID guards against a rewind: when that turn is gone the summary is stale.
+	ThroughTurnID string `json:"throughTurnId"`
+	Summary       string `json:"summary"`
+	// Model that wrote the summary, and the rough token size of the turns it replaced.
+	Model        string `json:"model,omitempty"`
+	SourceTokens int    `json:"sourceTokens,omitempty"`
+	CreatedAt    string `json:"createdAt,omitempty"`
+}
+
+// SessionOrigin records where a thread's native harness session file lives, so a runtime
+// switch on the same harness can move that file instead of starting over (TON-141).
+type SessionOrigin struct {
+	Harness   HarnessID `json:"harness"`
+	SessionID string    `json:"sessionId"`
+	TargetID  string    `json:"targetId"`
+	Cwd       string    `json:"cwd,omitempty"`
+	// ConfigDir: the CLAUDE_CONFIG_DIR / CODEX_HOME the session ran with ("" = the default).
+	ConfigDir string `json:"configDir,omitempty"`
+	// LastTurnID: the newest turn the session holds. A move is only safe while it is still the
+	// thread's newest finished turn (no turns ran elsewhere since).
+	LastTurnID string `json:"lastTurnId,omitempty"`
+}

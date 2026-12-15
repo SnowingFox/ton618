@@ -39,6 +39,8 @@ export type ToolKind =
   | "todo"
   | "skill"
   | "compaction"
+  /** ton618 carried the conversation into a new native session, or moved the session file (TON-141). */
+  | "carryover"
   | "image_view"
   | "schedule"
   | "other";
