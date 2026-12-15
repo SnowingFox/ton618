@@ -127,10 +127,10 @@ func waitFor(t *testing.T, cond func() bool) {
 
 func TestCallWithoutHostIsUnavailable(t *testing.T) {
 	hub := NewHub(nil, Options{})
-	if hub.Connected() {
+	if hub.Connected(Owner{}) {
 		t.Fatal("expected no host")
 	}
-	_, err := hub.Call(context.Background(), "tabs", "", nil, 0)
+	_, err := hub.Call(context.Background(), Owner{}, "tabs", "", nil, 0)
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable, got %v", err)
 	}
@@ -143,15 +143,15 @@ func TestCallRoundTripAndTabsEvents(t *testing.T) {
 
 	initial := []protocol.BrowserTab{{TabID: "t1", URL: "https://example.com/", Title: "Example", CreatedAt: "2026-12-10T00:00:00Z"}}
 	host := dialHost(t, srv, initial)
-	waitFor(t, hub.Connected)
+	waitFor(t, func() bool { return hub.Connected(Owner{}) })
 
-	if st := hub.Status(); !st.Connected || st.Host == nil || st.Host.Name != "test-desktop" || len(st.Tabs) != 1 {
+	if st := hub.Status(Owner{}); !st.Connected || st.Host == nil || st.Host.Name != "test-desktop" || len(st.Tabs) != 1 {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 
 	done := make(chan json.RawMessage, 1)
 	go func() {
-		res, err := hub.Call(context.Background(), "snapshot", "t1", map[string]any{"x": 1}, 0)
+		res, err := hub.Call(context.Background(), Owner{}, "snapshot", "t1", map[string]any{"x": 1}, 0)
 		if err != nil {
 			t.Errorf("call: %v", err)
 		}
@@ -176,7 +176,7 @@ func TestCallRoundTripAndTabsEvents(t *testing.T) {
 		{TabID: "t1", URL: "https://example.com/", Title: "Example", CreatedAt: "2026-12-10T00:00:00Z"},
 		{TabID: "t2", ThreadID: "th-1", URL: "about:blank", CreatedAt: "2026-12-10T00:00:01Z"},
 	}})
-	waitFor(t, func() bool { return len(hub.CachedTabs()) == 2 })
+	waitFor(t, func() bool { return len(hub.CachedTabs(Owner{})) == 2 })
 	waitFor(t, func() bool {
 		evs := bc.snapshot()
 		last := evs[len(evs)-1]
@@ -185,8 +185,8 @@ func TestCallRoundTripAndTabsEvents(t *testing.T) {
 
 	// Disconnect: in-flight calls fail, cache clears, offline event fires.
 	_ = host.conn.Close()
-	waitFor(t, func() bool { return !hub.Connected() })
-	if len(hub.CachedTabs()) != 0 {
+	waitFor(t, func() bool { return !hub.Connected(Owner{}) })
+	if len(hub.CachedTabs(Owner{})) != 0 {
 		t.Fatal("expected tab cache cleared on disconnect")
 	}
 	evs := bc.snapshot()
@@ -199,7 +199,7 @@ func TestHostErrorAndTimeout(t *testing.T) {
 	hub := NewHub(nil, Options{})
 	srv := newTestServer(t, hub)
 	host := dialHost(t, srv, nil)
-	waitFor(t, hub.Connected)
+	waitFor(t, func() bool { return hub.Connected(Owner{}) })
 
 	host.serve(func(req hostRequest) map[string]any {
 		switch req.Op {
@@ -212,19 +212,19 @@ func TestHostErrorAndTimeout(t *testing.T) {
 		return map[string]any{"ok": true, "result": "ok"}
 	})
 
-	_, err := hub.Call(context.Background(), "click", "t1", map[string]any{"ref": "e9"}, 0)
+	_, err := hub.Call(context.Background(), Owner{}, "click", "t1", map[string]any{"ref": "e9"}, 0)
 	var hostErr *HostError
 	if !errors.As(err, &hostErr) || hostErr.Code != "ref_not_found" {
 		t.Fatalf("expected ref_not_found host error, got %v", err)
 	}
 
-	_, err = hub.Call(context.Background(), "slow", "t1", nil, 100*time.Millisecond)
+	_, err = hub.Call(context.Background(), Owner{}, "slow", "t1", nil, 100*time.Millisecond)
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("expected ErrTimeout, got %v", err)
 	}
 
 	// The late answer to the timed-out request is dropped; the connection keeps working.
-	res, err := hub.Call(context.Background(), "read", "t1", nil, 0)
+	res, err := hub.Call(context.Background(), Owner{}, "read", "t1", nil, 0)
 	if err != nil || string(res) != `"ok"` {
 		t.Fatalf("expected ok after timeout, got %s %v", res, err)
 	}
@@ -234,11 +234,11 @@ func TestDisconnectFailsInFlightCall(t *testing.T) {
 	hub := NewHub(nil, Options{})
 	srv := newTestServer(t, hub)
 	host := dialHost(t, srv, nil)
-	waitFor(t, hub.Connected)
+	waitFor(t, func() bool { return hub.Connected(Owner{}) })
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := hub.Call(context.Background(), "wait", "t1", nil, 10*time.Second)
+		_, err := hub.Call(context.Background(), Owner{}, "wait", "t1", nil, 10*time.Second)
 		errCh <- err
 	}()
 	_ = host.next()
@@ -258,7 +258,7 @@ func TestLatestHostWins(t *testing.T) {
 	srv := newTestServer(t, hub)
 
 	first := dialHost(t, srv, nil)
-	waitFor(t, hub.Connected)
+	waitFor(t, func() bool { return hub.Connected(Owner{}) })
 	second := dialHost(t, srv, []protocol.BrowserTab{{TabID: "from-second"}})
 
 	// The first host is closed with CloseReplaced.
@@ -272,17 +272,17 @@ func TestLatestHostWins(t *testing.T) {
 	second.serve(func(req hostRequest) map[string]any {
 		return map[string]any{"ok": true, "result": "second"}
 	})
-	res, err := hub.Call(context.Background(), "tabs", "", nil, 0)
+	res, err := hub.Call(context.Background(), Owner{}, "tabs", "", nil, 0)
 	if err != nil || string(res) != `"second"` {
 		t.Fatalf("expected the second host to answer, got %s %v", res, err)
 	}
-	if tabs := hub.CachedTabs(); len(tabs) != 1 || tabs[0].TabID != "from-second" {
+	if tabs := hub.CachedTabs(Owner{}); len(tabs) != 1 || tabs[0].TabID != "from-second" {
 		t.Fatalf("expected second host's tabs, got %+v", tabs)
 	}
 
 	// The replaced host's disconnect must not clear the current host.
 	time.Sleep(50 * time.Millisecond)
-	if !hub.Connected() {
+	if !hub.Connected(Owner{}) {
 		t.Fatal("current host dropped when the replaced one disconnected")
 	}
 }
@@ -344,7 +344,7 @@ func TestHelloRequired(t *testing.T) {
 	if _, _, err := conn.ReadMessage(); err == nil {
 		t.Fatal("expected the connection to close without a hello")
 	}
-	if hub.Connected() {
+	if hub.Connected(Owner{}) {
 		t.Fatal("host registered without hello")
 	}
 }

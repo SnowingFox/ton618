@@ -258,6 +258,10 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
 	}
+	if s.browserHost != nil {
+		// TON-135: a browser host belongs to the person who connected it.
+		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
+	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
 		s.realtimeHub.SetThreadDeviceAuthorizer(s.authorizeThreadDeviceWS)
@@ -568,6 +572,9 @@ func (s *Server) Router() http.Handler {
 	// W4: remember the TCP peer before RealIP trusts forwarding headers (loopback checks).
 	r.Use(auth.CapturePeer)
 	r.Use(middleware.RealIP)
+	// INF-5: HSTS, nosniff, Referrer-Policy, no framing; report-only CSP on HTML. Outside the
+	// recoverer, so a panic's 500 carries them too.
+	r.Use(securityHeaders(strings.HasPrefix(strings.ToLower(s.cfg.PublicURL), "https://")))
 	r.Use(middleware.Recoverer)
 	r.Use(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins))
 
