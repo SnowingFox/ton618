@@ -10,6 +10,7 @@ import {
 } from "./spinner-verbs"
 import { TextRoll } from "./text-roll"
 import {
+  WORK_VERB_COLUMN,
   WorkGroup,
   WorkGroupLiveActivityRow,
   formatCompactTokens,
@@ -287,6 +288,49 @@ describe("WorkGroup anti-twitch latch & unified TextRoll", () => {
         c.showPhaseSeconds ? "true" : "false"
       )
     }
+  })
+
+  test("the live verb column: Working and Thinking share one width so their timers line up", () => {
+    expect(WORK_VERB_COLUMN).toEqual(["Working", "Thinking"])
+
+    const header = renderToStaticMarkup(
+      React.createElement(WorkGroup, {
+        isActive: true,
+        startedAtMs: Date.now() - 38_000,
+        hasFinalAnswer: false,
+        stepCount: 0,
+        children: null,
+      })
+    )
+    // The header verb sits in a grid cell sized by both words (invisible sizers + the live word)
+    const verb = header.match(/data-slot="work-group-verb"[^>]*>([^]*?)<\/span><\/span>/)?.[0] ?? ""
+    expect(verb).toContain("inline-grid")
+    for (const word of WORK_VERB_COLUMN) expect(verb).toContain(`>${word}</span>`)
+    expect(verb.match(/invisible/g)).toHaveLength(WORK_VERB_COLUMN.length)
+
+    // The live thinking word reserves the same column; tool lines don't (they fill the row)
+    const thinking = WorkGroupLiveActivityRow({
+      activity: { kind: "thinking", label: "" },
+      thinkingLabel: "Thinking",
+      showPhaseSeconds: true,
+      phaseElapsedMs: 11_000,
+    })
+    const tool = WorkGroupLiveActivityRow({
+      activity: { kind: "tool", label: "Running bun test" },
+      thinkingLabel: "",
+      showPhaseSeconds: false,
+      phaseElapsedMs: 0,
+    })
+    const rollOf = (el: React.ReactElement) =>
+      (React.Children.toArray((el.props as { children: React.ReactNode }).children)[0] as React.ReactElement)
+        .props as { minWidthText?: readonly string[] }
+    expect(rollOf(thinking).minWidthText).toEqual(WORK_VERB_COLUMN)
+    expect(rollOf(tool).minWidthText).toBeUndefined()
+
+    const roll = renderToStaticMarkup(
+      React.createElement(TextRoll, { text: "Thinking", minWidthText: WORK_VERB_COLUMN })
+    )
+    expect(roll.match(/invisible col-start-1 row-start-1/g)).toHaveLength(2)
   })
 
   test("WorkGroup renders fixed header/row heights, layout containment, and zero render warnings", () => {
