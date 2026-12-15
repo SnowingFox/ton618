@@ -253,6 +253,14 @@ export function stepWorkGroupLatch(
   }
 }
 
+/**
+ * The live header verb and the default thinking verb share one column width, so the live line's
+ * "for 11s" starts exactly under the header's "for 38s" instead of a hair to the right ("Working"
+ * and "Thinking" differ by about 2px, which reads as crooked). Longer rotating verbs simply run
+ * past the column; the header never moves when they change.
+ */
+export const WORK_VERB_COLUMN = ["Working", "Thinking"] as const
+
 export interface WorkGroupLiveActivityRowProps {
   activity: WorkGroupActivity
   thinkingLabel: string
@@ -288,6 +296,7 @@ export function WorkGroupLiveActivityRow({
         shimmerTone="secondary"
         minHoldMs={1200}
         fadeRight={!isThinking}
+        minWidthText={isThinking ? WORK_VERB_COLUMN : undefined}
         className={
           isThinking
             ? cn(
@@ -521,13 +530,27 @@ export function WorkGroup({
             className="inline-flex h-[22px] min-w-0 items-baseline gap-1 overflow-hidden truncate py-0.5 leading-[18px]"
           >
             {isActive ? (
-              <TextShimmer
-                tone="secondary"
-                active={!showLiveLine}
-                className="font-medium"
+              <span
+                data-slot="work-group-verb"
+                className="inline-grid shrink-0 items-baseline font-medium"
               >
-                Working
-              </TextShimmer>
+                {WORK_VERB_COLUMN.map((word) => (
+                  <span
+                    key={word}
+                    aria-hidden="true"
+                    className="invisible col-start-1 row-start-1 whitespace-nowrap"
+                  >
+                    {word}
+                  </span>
+                ))}
+                <TextShimmer
+                  tone="secondary"
+                  active={!showLiveLine}
+                  className="col-start-1 row-start-1"
+                >
+                  Working
+                </TextShimmer>
+              </span>
             ) : (
               <span className="font-medium text-muted-foreground-2 transition-colors group-hover/step:text-muted-foreground-1">
                 Worked

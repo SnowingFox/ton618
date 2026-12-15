@@ -14,6 +14,12 @@ export interface TextRollProps {
   shimmerTone?: TextShimmerTone
   /** Apply right-edge horizontal clipping fade mask. Default: true. */
   fadeRight?: boolean
+  /**
+   * Words the label is at least as wide as (invisible, in the same grid cell), so text after
+   * the roll can line up with another line's column (e.g. "Thinking for 11s" under
+   * "Working for 38s").
+   */
+  minWidthText?: readonly string[]
   className?: string
 }
 
@@ -42,6 +48,7 @@ export function TextRoll({
   shimmer = false,
   shimmerTone = "secondary",
   fadeRight = true,
+  minWidthText,
   className,
 }: TextRollProps): React.JSX.Element {
   const [displayed, setDisplayed] = React.useState(text)
@@ -171,6 +178,15 @@ export function TextRoll({
         className
       )}
     >
+      {minWidthText?.map((word) => (
+        <span
+          key={`min-${word}`}
+          aria-hidden="true"
+          className="invisible col-start-1 row-start-1 h-5 whitespace-nowrap"
+        >
+          {word}
+        </span>
+      ))}
       {exiting !== null && (
         <span
           key={`exit-${generation}`}
