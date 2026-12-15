@@ -122,6 +122,8 @@ export interface PlanProposedEvent {
   title?: string;
   overview?: string;
   markdown: string;
+  /** "proceeding": the agent went ahead without review; absent: waiting for review. */
+  status?: "proceeding";
 }
 
 export interface PlanDecidedEvent {

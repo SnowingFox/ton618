@@ -1088,6 +1088,7 @@ func (t *codexAppServerTurn) handleItemCompleted(params json.RawMessage) {
 				Title:    ExtractPlanTitle(md),
 				Overview: ExtractPlanOverview(md),
 				Markdown: md,
+				Status:   planStatusFor(t.req),
 			})
 		}
 		return

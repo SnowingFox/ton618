@@ -54,7 +54,9 @@ export type PlanStatus =
   | "approved"
   | "changes_requested"
   | "edited_and_approved"
-  | "superseded";
+  | "superseded"
+  /** The agent entered plan mode on its own and carried on with the plan (no review). */
+  | "proceeding";
 
 export type PlanDecision = "approve" | "request_changes" | "edit_and_approve";
 

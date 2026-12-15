@@ -22,6 +22,7 @@ import {
   type ToolCategory,
 } from "@ton618/core";
 import { formatShortShellCommand } from "@ton618/ui/components/glass/step-grouping";
+import { presentToolCall } from "./tool-presentation";
 
 /** Mirrors `WorkGroupActivity` from @ton618/ui (kept structural to stay React-free). */
 export interface LiveActivity {
@@ -1242,6 +1243,8 @@ export function partitionTurnBlocks(
     }
     const block = raw;
     if (block.kind === "tool_call") {
+      // Harness plumbing and calls with their own card (plan, question) are not steps.
+      if (presentToolCall(block)?.kind === "hidden") continue;
       if (taskKeys.has(block.callId) || coveredCallIds.has(block.callId)) {
         if (isSubagentToolCall(block)) subagentToolCalls[block.callId] = block;
         continue;
