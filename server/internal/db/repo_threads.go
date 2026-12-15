@@ -1305,6 +1305,7 @@ func decodeThreadEvent(seq int64, threadID, turnID, eventType string, createdAt 
 	if ev.TurnID == "" && turnID != "" {
 		ev.TurnID = turnID
 	}
+	protocol.StampToolEvent(&ev)
 	return protocol.ThreadEventRecord{
 		ThreadID: threadID,
 		TurnID:   turnID,
@@ -1398,6 +1399,7 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 	b.Seq = seq
 	b.CreatedAt = formatTS(createdAt)
 	b.UpdatedAt = formatTS(updatedAt)
+	protocol.StampToolBlock(&b)
 	return b
 }
 

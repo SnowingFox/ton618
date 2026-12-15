@@ -51,3 +51,22 @@ describe("presentToolCall", () => {
     expect(steps.map((b) => (b.kind === "tool_call" ? b.toolName : b.kind))).toEqual(["EnterPlanMode"]);
   });
 });
+
+describe("server-stamped tool kinds", () => {
+  test("display/toolKind from the server win over the tool name", () => {
+    const codexPlan = { ...tool("someNewPlanTool"), toolKind: "plan_enter", display: "quiet" } as ToolCallBlock;
+    expect(presentToolCall(codexPlan)).toEqual({ kind: "quiet", action: "Entered plan mode", detail: "read-only" });
+    const hidden = { ...tool("whatever"), toolKind: "todo", display: "hidden" } as ToolCallBlock;
+    expect(presentToolCall(hidden)?.kind).toBe("hidden");
+  });
+
+  test("a quiet kind this client doesn't know shows its name, never the raw output", () => {
+    const b = { ...tool("FutureTool", {}, "completed", "long text written for the model"), toolKind: "other", display: "quiet" } as ToolCallBlock;
+    expect(presentToolCall(b)).toEqual({ kind: "quiet", action: "FutureTool" });
+  });
+
+  test("line and card kinds use the regular views", () => {
+    const shell = { ...tool("commandExecution", { command: "ls" }), category: "shell", toolKind: "shell", display: "card" } as ToolCallBlock;
+    expect(presentToolCall(shell)).toBeUndefined();
+  });
+});

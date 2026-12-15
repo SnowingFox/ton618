@@ -1398,6 +1398,8 @@ function reduceThreadEventInner(
         callId: event.callId,
         toolName: event.toolName,
         category: event.category ?? inferToolCategory(event.toolName),
+        ...(event.toolKind ? { toolKind: event.toolKind } : {}),
+        ...(event.display ? { display: event.display } : {}),
         status: "running",
         input: event.input ?? {},
         startedAt: event.startedAt ?? ts,

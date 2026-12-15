@@ -323,6 +323,7 @@ func (n *Normalizer) assignBlockIDLocked(ev protocol.StreamEvent) protocol.Strea
 			ev.BlockID = n.activeThinkingBlockID
 		}
 	case "tool_call_started", "tool_call_delta", "tool_call_completed":
+		harness.StampToolEvent(&ev)
 		if ev.BlockID == "" && ev.CallID != "" {
 			if existing, ok := n.toolBlockByCallID[ev.CallID]; ok {
 				ev.BlockID = existing
@@ -550,6 +551,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CallID:    ev.CallID,
 			ToolName:  ev.ToolName,
 			Category:  cat,
+			ToolKind:  ev.ToolKind,
+			Display:   ev.Display,
 			Status:    string(protocol.ToolCallRunning),
 			Input:     input,
 			StartedAt: startedAt,
