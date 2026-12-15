@@ -69,17 +69,17 @@ func TestCheckCatalogHarnessList(t *testing.T) {
 	}
 }
 
-// TON-148: a custom relay's models (llmbox, super-relay) carry efforts and context from their
+// TON-148: a custom relay's models (team-relay, super-relay) carry efforts and context from their
 // model family, whatever prefix the relay uses, so the picker shows the slider and the context.
 func TestBYOKModelEntryUsesModelFamily(t *testing.T) {
-	cfg := protocol.ProviderConfig{ID: "p-llmbox", Name: "llmbox", Kind: "custom", Enabled: true}
+	cfg := protocol.ProviderConfig{ID: "p-team-relay", Name: "team-relay", Kind: "custom", Enabled: true}
 	for _, tc := range []struct {
 		mid     string
 		ctx     int
 		efforts int
 	}{
 		{"gpt-6.3-astra", 1_050_000, 4},
-		{"llmbox/gemini-4-neon", 1_050_000, 3},
+		{"team-relay/gemini-4-neon", 1_050_000, 3},
 		{"openai/gpt-6.2-sol@272k", 1_050_000, 4},
 		{"claude-opus-5-5", 1_000_000, 5},
 		{"some-house-model", 200_000, 3},

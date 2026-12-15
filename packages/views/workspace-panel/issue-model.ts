@@ -331,7 +331,7 @@ export function partitionOverviewSubagents<T>(
   return { active, completed, ordered: [...active, ...completed] };
 }
 
-/** Infer a monochrome ProviderLogo id from a thread's modelKey (e.g. `ttadk-llmbox/deepseek-v4.1-flash`). */
+/** Infer a monochrome ProviderLogo id from a thread's modelKey (e.g. `team-relay/deepseek-v4.1-flash`). */
 export function guessModelBrandLogo(modelKey: string | undefined): string {
   if (!modelKey) return "custom";
   const m = modelKey.toLowerCase();

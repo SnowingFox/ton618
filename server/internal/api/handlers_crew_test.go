@@ -63,7 +63,7 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		t.Helper()
 		b, err := srv.db.CreateThread(ctx, protocol.Thread{
 			WorkspaceID: db.DefaultWorkspaceID, ProjectID: skills.ID, TargetID: botMachine.TargetID, Title: name,
-			Harness: protocol.HarnessClaudeCode, ModelKey: "ttadk-llmbox/deepseek-v4.1-flash", RouteID: "magpie",
+			Harness: protocol.HarnessClaudeCode, ModelKey: "team-relay/deepseek-v4.1-flash", RouteID: "magpie",
 			Effort: protocol.EffortLow, Status: protocol.ThreadStatusIdle, IsCaptain: true, BotConfig: cfg,
 		})
 		if err != nil {
@@ -123,7 +123,7 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		harness                       protocol.HarnessID
 		effort                        protocol.EffortLevel
 	}
-	sameAsBot := want{botMachine.TargetID, skills.ID, "ttadk-llmbox/deepseek-v4.1-flash", "magpie", protocol.HarnessClaudeCode, protocol.EffortLow}
+	sameAsBot := want{botMachine.TargetID, skills.ID, "team-relay/deepseek-v4.1-flash", "magpie", protocol.HarnessClaudeCode, protocol.EffortLow}
 	cases := []struct {
 		name string
 		bot  protocol.Thread
@@ -133,10 +133,10 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		{"no crew config inherits the bot", plainBot, map[string]any{"title": "crew"}, sameAsBot},
 		{"empty crew runtime/model inherits the bot", emptyCfgBot, map[string]any{"title": "crew"}, sameAsBot},
 		{"another project keeps the bot's runtime and model", plainBot, map[string]any{"title": "crew", "projectId": other.ID},
-			want{botMachine.TargetID, other.ID, "ttadk-llmbox/deepseek-v4.1-flash", "magpie", protocol.HarnessClaudeCode, protocol.EffortLow}},
+			want{botMachine.TargetID, other.ID, "team-relay/deepseek-v4.1-flash", "magpie", protocol.HarnessClaudeCode, protocol.EffortLow}},
 		{"explicit flags win", plainBot, map[string]any{"title": "crew", "harness": "codex", "modelKey": "gpt-x", "routeId": "openai", "effort": "max"},
 			want{botMachine.TargetID, skills.ID, "gpt-x", "openai", protocol.HarnessCodex, protocol.EffortMax}},
-		{"explicit model of the bot takes the bot's route", plainBot, map[string]any{"title": "crew", "modelKey": "ttadk-llmbox/deepseek-v4.1-flash"}, sameAsBot},
+		{"explicit model of the bot takes the bot's route", plainBot, map[string]any{"title": "crew", "modelKey": "team-relay/deepseek-v4.1-flash"}, sameAsBot},
 		{"crew config wins over the bot", cfgBot, map[string]any{"title": "crew"},
 			want{crewMachine.TargetID, skills.ID, "crew-model", "crew-route", protocol.HarnessCodex, protocol.EffortMedium}},
 		{"bot's model never crosses to another crew harness", harnessOnlyBot, map[string]any{"title": "crew"},

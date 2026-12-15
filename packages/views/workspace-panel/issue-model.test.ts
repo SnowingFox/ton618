@@ -469,13 +469,13 @@ describe("overview active-first sorting & model label helpers", () => {
 
   test("guessModelBrandLogo and shortModelLabel clean route prefixes and infer provider logos", () => {
     expect(guessModelBrandLogo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
-    expect(guessModelBrandLogo("ttadk-llmbox/deepseek-v4.1-flash")).toBe("deepseek");
+    expect(guessModelBrandLogo("team-relay/deepseek-v4.1-flash")).toBe("deepseek");
     expect(guessModelBrandLogo("openai/gpt-5.3-codex")).toBe("openai");
     expect(guessModelBrandLogo("google/gemini-3-pro")).toBe("google");
     expect(guessModelBrandLogo(undefined)).toBe("custom");
 
     expect(shortModelLabel("claude-sonnet-5-5")).toBe("sonnet-5-5");
-    expect(shortModelLabel("ttadk-llmbox/deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
+    expect(shortModelLabel("team-relay/deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
     expect(shortModelLabel("anthropic/claude-opus-4-6-20260401")).toBe("opus-4-6");
   });
 });

@@ -107,10 +107,10 @@ func harnessesForBYOKKind(kind string) []protocol.HarnessID {
 }
 
 // BYOKModelEntry is the one catalog row for model mid on a saved provider (BYOK, custom
-// OpenAI-compatible relays such as llmbox or super-relay) (TON-148). Both the aggregator's
+// OpenAI-compatible relays such as a team gateway or super-relay) (TON-148). Both the aggregator's
 // BYOK source and the per-caller catalog use it, so a relay model always carries its reasoning
 // efforts and context window: from the Official catalog by model family ("gpt-6.3-astra",
-// "openai/gpt-6.3-astra", "llmbox/gemini-4-neon" all match), else low/medium/high and 200K.
+// "openai/gpt-6.3-astra", "team-relay/gemini-4-neon" all match), else low/medium/high and 200K.
 // Harnesses follow the provider kind.
 func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatalogEntry {
 	routeKind := cfg.RouteKind
@@ -152,7 +152,7 @@ func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatal
 
 // LookupModelFamily finds the Official catalog model a provider's model id names, ignoring any
 // provider prefix and an "@<context>" suffix: "gpt-6.3-astra", "openai/gpt-6.3-astra" and
-// "llmbox/gpt-6.3-astra@272k" all resolve to openai/gpt-6.3-astra.
+// "team-relay/gpt-6.3-astra@272k" all resolve to openai/gpt-6.3-astra.
 func LookupModelFamily(mid string) (OfficialCatalogModel, bool) {
 	id := strings.ToLower(strings.TrimSpace(mid))
 	id = strings.SplitN(id, "@", 2)[0]
