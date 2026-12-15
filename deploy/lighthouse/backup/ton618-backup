@@ -21,6 +21,8 @@
 #
 # Restore: deploy/lighthouse/README.md (Backups). Every failure exits non-zero, so the unit fails
 # (systemctl --failed, journalctl -u ton618-backup) and no partial backup is left behind.
+# pipefail: in "producer | grep" checks, grep reads all its input (-c, never -q), so an early
+# exit cannot SIGPIPE the producer into a false failure.
 set -euo pipefail
 
 BACKUPS=/var/backups/ton618
@@ -154,7 +156,7 @@ cmd_backup() {
   # 1 = a file changed while it was read (a blob being written); anything else is fatal.
   [ "$rc" -le 1 ] || die "tar of ${paths[*]} (exit $rc)"
   [ "$rc" -eq 0 ] || log "warning: a file changed while it was archived"
-  tar -tzf "$WORK/files.tar.gz" | grep -qx var/lib/ton618/secret.key || die "secret.key is not in the archive"
+  tar -tzf "$WORK/files.tar.gz" | grep -cx var/lib/ton618/secret.key >/dev/null || die "secret.key is not in the archive"
   echo "files $(du -h "$WORK/files.tar.gz" | cut -f1) (blobs $(du -sh /var/lib/ton618/blobs | cut -f1))" >>"$WORK/INFO"
   cat "$WORK"/rows-* >>"$WORK/INFO" && rm -f "$WORK"/rows-*
 
@@ -177,7 +179,7 @@ cmd_drill() {
   WORK="$(mktemp -d "$BACKUPS/.drill.XXXXXX")"
   tar -xf "$tarball" -C "$WORK"
   (cd "$WORK" && sha256sum -c --quiet SHA256SUMS) || die "checksums do not match"
-  tar -tzf "$WORK/files.tar.gz" | grep -qx var/lib/ton618/secret.key || die "secret.key is not in the backup"
+  tar -tzf "$WORK/files.tar.gz" | grep -cx var/lib/ton618/secret.key >/dev/null || die "secret.key is not in the backup"
   log "checksums ok, secret.key present"
 
   for dump in "$WORK"/db/*.pgdump; do
