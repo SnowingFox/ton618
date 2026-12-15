@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -17,7 +18,29 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []protocol.BackgroundJob{})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.jobs.List())
+	// Jobs run on targets; list only those on targets the caller may use (TON-104).
+	all := s.jobs.List()
+	out := make([]protocol.BackgroundJob, 0, len(all))
+	allowed := map[string]bool{}
+	for _, j := range all {
+		tid := strings.TrimSpace(j.TargetID)
+		ok, seen := allowed[tid]
+		if !seen {
+			ok = false
+			if tid != "" && s.db != nil {
+				if tgt, err := s.db.GetTarget(r.Context(), tid); err == nil {
+					ok = s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt)
+				}
+			} else if s.db == nil {
+				ok = true
+			}
+			allowed[tid] = ok
+		}
+		if ok {
+			out = append(out, j)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleInstallTargetHarness(w http.ResponseWriter, r *http.Request) {

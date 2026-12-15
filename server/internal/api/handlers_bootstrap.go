@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -132,7 +133,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		User:          user,
 		Workspace:     ws,
 		Nodes:         nodes,
-		Targets:       targets,
+		Targets:       s.visibleTargets(ctx, auth.FromContext(ctx), targets),
 		Projects:      projects,
 		Providers:     providers,
 		Models:        models,

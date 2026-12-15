@@ -1,5 +1,6 @@
 import type { NextConfig } from "next"
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants"
+import { securityHeaders } from "@ton618/ui/lib/security-headers"
 
 /**
  * One domain for the landing pages and the product (ton618.ai-skills.sh):
@@ -38,9 +39,34 @@ export default function config(phase: string): NextConfig {
     devIndicators: false,
     // Inlined for client and server code (lib/site.ts reads it).
     env: { DOCS_URL: docsUrl },
+    // No `x-powered-by: Next.js` (review INF-12).
+    poweredByHeader: false,
     experimental: {
       // Long-running API calls (uploads, turn starts) through the dev proxy.
       proxyTimeout: 10 * 60 * 1000,
+    },
+    // Browser caching (TON-93). Next already serves the content-hashed /_next/static/* (JS, CSS,
+    // fonts) as "public, max-age=31536000, immutable"; this rule must leave /_next/ alone, since
+    // a headers() entry would replace that. Every other response here keeps its URL across
+    // deploys (the landing pages, the app shell, /icon.svg), so browsers revalidate it against
+    // Next's ETag instead of trusting Next's default "s-maxage=31536000". That default let
+    // Cloudflare keep a year-old document at the edge (e.g. /favicon.svg); no-cache keeps the
+    // edge out of it. /api, /ws and /gateway set their own headers in ton618-server.
+    //
+    // Security headers (review INF-5, packages/ui/lib/security-headers.mjs) go on every response
+    // Next serves, /_next/ included: they don't touch caching. /api, /ws and /gateway get the
+    // same set from ton618-server (they never reach Next in production).
+    async headers() {
+      return [
+        {
+          source: "/((?!_next/|api/|ws/|gateway/).*)",
+          headers: [{ key: "Cache-Control", value: "no-cache" }],
+        },
+        {
+          source: "/:path*",
+          headers: securityHeaders({ dev }),
+        },
+      ]
     },
     async redirects() {
       return [

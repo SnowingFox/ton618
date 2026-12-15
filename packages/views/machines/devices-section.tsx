@@ -2,14 +2,19 @@ import * as React from "react";
 import { Check, Copy, Laptop, MoreHorizontal, Server, Trash2 } from "lucide-react";
 import {
   useApprovePairing,
+  useAuthMe,
+  useCreateDeviceSetupKey,
   useDevicePairings,
   useDevices,
+  useMachinesConfig,
   usePlatform,
   useRejectPairing,
   useRevokeDevice,
   useUpdateDevice,
   type DevicePairing,
+  type DeviceSetupKey,
   type PairedDevice,
+  type PlatformDesktopConnection,
 } from "@ton618/core";
 import {
   Button,
@@ -33,6 +38,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { Disclosure } from "../common/disclosure";
 import { resolvePairCommand } from "../devboxes/devbox-utils";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
@@ -43,11 +49,14 @@ function AccessToggle({
   value,
   onChange,
   disabled,
+  sharedDisabled,
   size = "sm",
 }: {
   value: Access;
   onChange: (next: Access) => void;
   disabled?: boolean;
+  /** Members can't share devices (the server refuses); admins can. */
+  sharedDisabled?: boolean;
   size?: "sm" | "md";
 }): React.JSX.Element {
   return (
@@ -62,7 +71,12 @@ function AccessToggle({
           key={opt.id}
           size={size === "sm" ? "sm" : "default"}
           active={value === opt.id}
-          disabled={disabled}
+          disabled={disabled || (opt.id === "shared" && sharedDisabled && value !== "shared")}
+          title={
+            opt.id === "shared" && sharedDisabled && value !== "shared"
+              ? "Only admins can share devices"
+              : undefined
+          }
           onClick={() => value !== opt.id && onChange(opt.id)}
         >
           {opt.label}
@@ -72,14 +86,36 @@ function AccessToggle({
   );
 }
 
-const ACCESS_HELP =
-  "Personal: only you can run threads on it. Shared: everyone in the workspace can.";
+const ACCESS_HELP = "Personal: only you. Shared: everyone in the workspace.";
 
-/** Pending pairing requests; each needs an explicit Approve with a name and access. */
-export function PairingRequestsBanner(): React.JSX.Element | null {
+/**
+ * Pending pairing requests (a daemon started without a setup key); each needs an explicit
+ * Approve with a name and scope. `focusCode` (from `/devices?pair=CODE`) opens that request, or
+ * the type-the-code dialog when it is not listed ("" from `/devices?approve=code`).
+ */
+export function PairingRequestsBanner({
+  focusCode,
+}: {
+  focusCode?: string | null;
+} = {}): React.JSX.Element | null {
+  // TON-121: on a multi-tenant server pending requests are not listed (the code on the device
+  // is the proof of presence); `/devices?pair=CODE` still pre-fills the code dialog.
+  const [codeEntry, setCodeEntry] = React.useState<string | null>(null);
   const pairingsQuery = useDevicePairings();
   const pending = (pairingsQuery.data ?? []).filter((p) => p.status === "pending");
   const [approving, setApproving] = React.useState<DevicePairing | null>(null);
+  const focused = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    // focusCode "" (`?approve=code`) opens an empty code dialog; null means nothing to open.
+    if (focusCode == null || pairingsQuery.isLoading) return;
+    const want = normalizePairCode(focusCode);
+    const key = want || "<empty>";
+    if (focused.current === key) return;
+    focused.current = key;
+    const match = want ? pending.find((p) => normalizePairCode(p.code) === want) : undefined;
+    if (match) setApproving(match);
+    else setCodeEntry(focusCode);
+  }, [focusCode, pending, pairingsQuery.isLoading]);
   const reject = useRejectPairing();
   // Requests are rare: hold space only if the last visit had some.
   const skeletonRows = useSkeletonCount(
@@ -90,22 +126,28 @@ export function PairingRequestsBanner(): React.JSX.Element | null {
     0,
   );
 
+  const codeDialog = (
+    <ApproveCodeDialog
+      open={codeEntry !== null}
+      initialCode={codeEntry ?? ""}
+      onClose={() => setCodeEntry(null)}
+    />
+  );
   if (pairingsQuery.isLoading) {
     return skeletonRows > 0 ? <PairingRequestsSkeleton rows={skeletonRows} /> : null;
   }
-  if (pending.length === 0) return null;
+  if (pending.length === 0) return codeDialog;
 
   return (
     <section data-slot="pairing-requests" className={PAIRING_FRAME}>
       <div className="flex flex-col gap-0.5">
         <h2 className="text-label font-medium text-foreground">
           {pending.length === 1
-            ? "A device is asking to connect"
-            : `${pending.length} devices are asking to connect`}
+            ? "A device wants to connect"
+            : `${pending.length} devices want to connect`}
         </h2>
         <p className="text-caption text-muted-foreground-2">
-          Only approve a code shown on a machine you are setting up right now.
-          Never approve a code someone sent you.
+          Approve only a code on a computer you're setting up now.
         </p>
       </div>
       <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-lg border-[0.5px] border-card-hairline bg-card">
@@ -120,7 +162,7 @@ export function PairingRequestsBanner(): React.JSX.Element | null {
               </span>
               <span className="truncate font-mono text-micro text-muted-foreground-2">
                 {pairing.hostname} · {pairing.os}/{pairing.arch}
-                {pairing.kind === "pool" ? " · pool node" : ""}
+                {pairing.kind === "pool" ? " · hosts cloud machines" : ""}
               </span>
             </div>
             <Button
@@ -143,8 +185,125 @@ export function PairingRequestsBanner(): React.JSX.Element | null {
         ))}
       </div>
       <ApprovePairingDialog pairing={approving} onClose={() => setApproving(null)} />
+      {codeDialog}
     </section>
   );
+}
+
+/**
+ * Approve a device by typing the code it shows (TON-121). The code is what proves you are at
+ * the computer being added: anyone who types it adds that computer to their own account, so
+ * the dialog never offers a list of other people's requests to pick from.
+ */
+export function ApproveCodeDialog({
+  open,
+  initialCode = "",
+  onClose,
+}: {
+  open: boolean;
+  initialCode?: string;
+  onClose: () => void;
+}): React.JSX.Element {
+  const approve = useApprovePairing();
+  const canShare = useCanShareDevices();
+  const [code, setCode] = React.useState("");
+  const [name, setName] = React.useState("");
+  const [access, setAccess] = React.useState<Access>("personal");
+
+  React.useEffect(() => {
+    if (open) {
+      setCode(initialCode);
+      setName("");
+      setAccess("personal");
+    }
+  }, [open, initialCode]);
+
+  const normalized = normalizePairCode(code);
+  const valid = normalized.length === 8;
+  const handleApprove = () => {
+    if (!valid) return;
+    const formatted = `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+    approve.mutate(
+      { id: formatted, input: { name: name.trim(), access } },
+      {
+        onSuccess: (res) => {
+          toast.success(`Paired ${res?.device?.name || formatted}`);
+          onClose();
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Approve a device</DialogTitle>
+          <DialogDescription>
+            Type the code shown on the computer you're adding.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleApprove();
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pair-code" className="text-caption text-muted-foreground-1">
+              Code
+            </Label>
+            <Input
+              id="pair-code"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="ABCD-2345"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="font-mono uppercase tracking-[0.12em]"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pair-code-name" className="text-caption text-muted-foreground-1">
+              Device name
+            </Label>
+            <Input
+              id="pair-code-name"
+              placeholder="Its hostname"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-caption text-muted-foreground-1">Scope</span>
+            <AccessToggle
+              value={access}
+              onChange={setAccess}
+              size="md"
+              sharedDisabled={!canShare}
+            />
+            <span className="text-micro text-muted-foreground-2">{SCOPE_HINT[access]}</span>
+          </div>
+        </form>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={!valid || approve.isPending} onClick={handleApprove}>
+            {approve.isPending ? "Approving…" : "Approve"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** `abcd2345`, `ABCD-2345` → `ABCD2345` (codes are case-insensitive, the dash optional). */
+export function normalizePairCode(code: string | null | undefined): string {
+  return (code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
 const PAIRING_FRAME =
@@ -193,6 +352,7 @@ function ApprovePairingDialog({
   onClose: () => void;
 }): React.JSX.Element {
   const approve = useApprovePairing();
+  const canShare = useCanShareDevices();
   const [name, setName] = React.useState("");
   const [access, setAccess] = React.useState<Access>("personal");
   const [confirmed, setConfirmed] = React.useState(false);
@@ -223,11 +383,9 @@ function ApprovePairingDialog({
     <Dialog open={pairing !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Approve pairing {pairing?.code}</DialogTitle>
+          <DialogTitle>Approve {pairing?.code}</DialogTitle>
           <DialogDescription>
-            {pairing
-              ? `${pairing.hostname} (${pairing.os}/${pairing.arch}) will run threads as an always-on devbox.`
-              : ""}
+            {pairing ? `${pairing.hostname} · ${pairing.os}/${pairing.arch}` : ""}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -238,9 +396,20 @@ function ApprovePairingDialog({
             <Input id="pair-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-muted-foreground-1">Access</span>
-            <AccessToggle value={access} onChange={setAccess} size="md" />
-            <span className="text-micro text-muted-foreground-2">{ACCESS_HELP}</span>
+            <span className="text-caption text-muted-foreground-1">Scope</span>
+            {pairing?.kind === "pool" ? (
+              <span className="text-caption text-foreground">Shared · hosts cloud machines</span>
+            ) : (
+              <>
+                <AccessToggle
+                  value={access}
+                  onChange={setAccess}
+                  size="md"
+                  sharedDisabled={!canShare}
+                />
+                <span className="text-micro text-muted-foreground-2">{SCOPE_HINT[access]}</span>
+              </>
+            )}
           </div>
           <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
             <input
@@ -249,7 +418,7 @@ function ApprovePairingDialog({
               onChange={(e) => setConfirmed(e.target.checked)}
               className="mt-0.5 accent-[var(--color-primary)]"
             />
-            <span>This code is on a machine I am setting up right now.</span>
+            <span>I see this code on a computer I'm setting up.</span>
           </label>
         </div>
         <DialogFooter>
@@ -307,6 +476,7 @@ export function PairedDevicesList(): React.JSX.Element {
 
 function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const update = useUpdateDevice();
+  const canShare = useCanShareDevices();
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
 
@@ -326,7 +496,7 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
             )}
           />
           <span className="shrink-0 text-caption text-muted-foreground-2 max-sm:hidden">
-            {device.kind === "pool" ? "Pool node" : "Device"} ·{" "}
+            {device.kind === "pool" ? "Hosts cloud machines" : "Device"} ·{" "}
             {device.online ? "Online" : "Offline"}
           </span>
         </div>
@@ -340,7 +510,8 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
       <div title={ACCESS_HELP}>
         <AccessToggle
           value={device.access}
-          disabled={update.isPending}
+          disabled={update.isPending || device.kind === "pool"}
+          sharedDisabled={!canShare}
           onChange={(access) =>
             update.mutate(
               { nodeId: device.nodeId, patch: { access } },
@@ -454,7 +625,10 @@ function CopyCommandBox({ command }: { command: string }): React.JSX.Element {
       >
         $
       </span>
-      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap text-foreground no-scrollbar">
+      <code
+        title={command}
+        className="mask-fade-r min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap text-foreground no-scrollbar"
+      >
         {command}
       </code>
       <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground-2 transition-colors group-hover:text-foreground">
@@ -471,7 +645,175 @@ function CopyCommandBox({ command }: { command: string }): React.JSX.Element {
   );
 }
 
-/** Focused, restrained guide modal opened from "+ Add device" in Your devices. */
+/** Same footprint as CopyCommandBox while its command loads. */
+function CopyCommandSkeleton(): React.JSX.Element {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex w-full items-center gap-2.5 rounded-lg bg-secondary/65 px-3 py-2.5"
+    >
+      <span className="shrink-0 font-mono text-[12px] text-muted-foreground-3 select-none">$</span>
+      <Skeleton className="h-[18px] w-3/4 rounded-[3px]" />
+    </div>
+  );
+}
+
+function Step({
+  n,
+  title,
+  children,
+}: {
+  n: number;
+  title: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex items-center gap-2 text-caption font-medium text-foreground">
+        <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
+          {n}
+        </span>
+        <span>{title}</span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1 pl-6">{children}</div>
+    </div>
+  );
+}
+
+/** Whether the caller may share devices (admins, owners, the local owner). */
+export function useCanShareDevices(): boolean {
+  const me = useAuthMe();
+  const data = me.data;
+  if (!data) return false;
+  if (data.kind === "local_owner") return true;
+  const wsId = data.activeWorkspaceId || data.workspaceId;
+  const role = data.workspaces?.find((w) => w.id === wsId)?.role ?? data.role;
+  return role === "owner" || role === "admin";
+}
+
+const SCOPE_HINT: Record<Access, string> = {
+  personal: "Only you can use it.",
+  shared: "Everyone in the workspace can use it.",
+};
+
+/** The install line shown before `pair` (served by the site; see apps/site/public/install.sh). */
+export const INSTALL_COMMAND = "curl -fsSL https://ton618.ai-skills.sh/install.sh | sh";
+
+/**
+ * "This Mac" in the desktop app: one click registers this computer with the signed-in account
+ * (Remote mode). In Local mode this computer already is the server's own Local Machine.
+ */
+function ThisComputerCard({
+  access,
+  onAdded,
+}: {
+  access: Access;
+  onAdded: () => void;
+}): React.JSX.Element | null {
+  const platform = usePlatform();
+  const desktopAuth = platform.desktopAuth;
+  const devicesQuery = useDevices();
+  const update = useUpdateDevice();
+  const [conn, setConn] = React.useState<PlatformDesktopConnection | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const label = platform.os === "macos" ? "This Mac" : "This computer";
+  const addLabel = platform.os === "macos" ? "Add this Mac" : "Add this computer";
+
+  const refresh = React.useCallback(async () => {
+    if (!desktopAuth) return;
+    try {
+      setConn(await desktopAuth.getConnection());
+    } catch {
+      setConn(null);
+    }
+  }, [desktopAuth]);
+  React.useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  if (!desktopAuth) return null;
+
+  const device = conn?.nodeId
+    ? (devicesQuery.data ?? []).find((d) => d.nodeId === conn.nodeId && !d.revokedAt)
+    : undefined;
+  const added = conn?.mode === "local" || Boolean(device);
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      const res = await desktopAuth.enrollRelay();
+      if (!res.ok || !res.nodeId) {
+        toast.error(res.error || `Couldn't add ${label === "This Mac" ? "this Mac" : "this computer"}`);
+        return;
+      }
+      if (access === "shared") {
+        await update.mutateAsync({ nodeId: res.nodeId, patch: { access } }).catch(() => undefined);
+      }
+      toast.success(label === "This Mac" ? "Added this Mac" : "Added this computer");
+      await refresh();
+      onAdded();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let detail: string;
+  let action: React.ReactNode = null;
+  if (!conn) {
+    detail = "";
+  } else if (conn.mode === "local") {
+    detail = "Added as Local Machine";
+  } else if (!conn.signedIn) {
+    detail = "Sign in to add it";
+    action = (
+      <Button size="xs" onClick={() => void desktopAuth.startBrowserSignIn()}>
+        Sign in
+      </Button>
+    );
+  } else if (device) {
+    detail = `Added · ${device.access === "shared" ? "Shared" : "Personal"}`;
+  } else {
+    detail = "Runs threads on this computer";
+    action = (
+      <Button size="xs" disabled={busy} onClick={() => void add()}>
+        {busy ? "Adding…" : addLabel}
+      </Button>
+    );
+  }
+
+  return (
+    <div
+      data-slot="this-computer"
+      className="flex items-center gap-3 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5"
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
+        <Laptop className="size-3.5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-caption font-medium text-foreground">{label}</span>
+        {conn ? (
+          <span className="flex items-center gap-1 truncate text-micro text-muted-foreground-2">
+            {added && <Check className="size-3 shrink-0 text-success" />}
+            {detail}
+          </span>
+        ) : (
+          <div className="flex items-center">
+            <LineStrut className="text-micro" />
+            <Skeleton className="h-3 w-32 rounded-[3px]" />
+          </div>
+        )}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+/**
+ * Add a device: one flow for every computer. Pick the scope once; on the desktop app add this
+ * computer in one click; for any other computer install the daemon and run one command that
+ * carries a single-use setup key (no approval code). Hosting cloud machines (pool nodes) is
+ * a quiet admin-only option.
+ */
 export function AddDeviceDialog({
   open,
   onOpenChange,
@@ -480,83 +822,142 @@ export function AddDeviceDialog({
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
   const platform = usePlatform();
-  const [mode, setMode] = React.useState<"device" | "pool">("device");
-  const command = resolvePairCommand(platform.apiBaseUrl, mode === "pool");
+  const canShare = useCanShareDevices();
+  const machinesConfig = useMachinesConfig();
+  const devicesQuery = useDevices({ enabled: open });
+  const mint = useCreateDeviceSetupKey();
+  const [access, setAccess] = React.useState<Access>("personal");
+  const [setupKey, setSetupKey] = React.useState<DeviceSetupKey | null>(null);
+  const [connected, setConnected] = React.useState<string | null>(null);
+  const [codeOpen, setCodeOpen] = React.useState(false);
+  const knownDevices = React.useRef<Set<string> | null>(null);
+  const mintRef = React.useRef(mint.mutate);
+  mintRef.current = mint.mutate;
+
+  // A fresh key whenever the dialog opens or the scope changes.
+  React.useEffect(() => {
+    if (!open) {
+      setSetupKey(null);
+      setConnected(null);
+      knownDevices.current = null;
+      return;
+    }
+    setSetupKey(null);
+    mintRef.current(access, {
+      onSuccess: setSetupKey,
+      onError: (err) => toast.error(err.message),
+    });
+  }, [open, access]);
+
+  // A device that shows up while the dialog is open used the key: say so, mint the next one.
+  const devices = devicesQuery.data;
+  React.useEffect(() => {
+    if (!open || !devices) return;
+    const ids = new Set(devices.filter((d) => !d.revokedAt).map((d) => d.nodeId));
+    if (knownDevices.current === null) {
+      knownDevices.current = ids;
+      return;
+    }
+    const fresh = devices.find((d) => !d.revokedAt && !knownDevices.current?.has(d.nodeId));
+    knownDevices.current = ids;
+    if (fresh) {
+      setConnected(fresh.name);
+      mintRef.current(access, { onSuccess: setSetupKey });
+    }
+  }, [open, devices, access]);
+
+  const serverUrl = setupKey?.serverUrl || platform.apiBaseUrl;
+  const pairCommand = setupKey ? resolvePairCommand(serverUrl, false, setupKey.key) : null;
+  const poolCommand = setupKey ? resolvePairCommand(serverUrl, true, setupKey.key) : null;
+  const showPool = canShare && Boolean(machinesConfig.data?.enabled);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle>Add a device</DialogTitle>
-          <DialogDescription>
-            Connect another Mac, Linux workstation, or self-hosted server to run threads with your local environment.
-          </DialogDescription>
+          <DialogDescription>Run threads on your own computer.</DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4 pt-1">
-          {/* Mode selector */}
-          <div className="flex flex-col gap-1.5">
-            <div
-              role="radiogroup"
-              aria-label="Device mode"
-              className="grid grid-cols-2 rounded-lg bg-secondary/65 p-1"
-            >
-              {(
-                [
-                  { id: "device", label: "Personal device" },
-                  { id: "pool", label: "Shared VPS pool" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === opt.id}
-                  onClick={() => setMode(opt.id)}
-                  className={cn(
-                    "h-7 cursor-pointer rounded-md text-caption font-medium transition-colors",
-                    mode === opt.id
-                      ? "bg-card text-foreground shadow-plate"
-                      : "text-muted-foreground-2 hover:text-foreground",
-                  )}
+        <div className="flex min-w-0 flex-col gap-4 pt-1">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="text-caption text-muted-foreground-1">Scope</span>
+            <SegmentedControl aria-label="Scope">
+              {(["personal", "shared"] as const).map((id) => (
+                <SegmentedControlItem
+                  key={id}
+                  size="sm"
+                  active={access === id}
+                  disabled={id === "shared" && !canShare}
+                  title={id === "shared" && !canShare ? "Only admins can share devices" : undefined}
+                  onClick={() => access !== id && setAccess(id)}
                 >
-                  {opt.label}
-                </button>
+                  {id === "personal" ? "Personal" : "Shared"}
+                </SegmentedControlItem>
               ))}
-            </div>
-            <p className="text-micro text-muted-foreground-2">
-              {mode === "device"
-                ? "Runs threads directly on your laptop or workstation."
-                : "Registers a self-hosted server that can host threads for your workspace."}
-            </p>
+            </SegmentedControl>
+            <span className="min-w-0 truncate text-micro text-muted-foreground-2">
+              {SCOPE_HINT[access]}
+            </span>
           </div>
 
-          {/* Step 1 */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2 text-caption font-medium text-foreground">
-              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
-                1
+          {platform.isDesktop && platform.desktopAuth && (
+            <ThisComputerCard access={access} onAdded={() => onOpenChange(false)} />
+          )}
+
+          <div className="flex min-w-0 flex-col gap-3">
+            {platform.isDesktop && platform.desktopAuth && (
+              <span className="text-micro font-medium text-muted-foreground-2">
+                Another computer
               </span>
-              <span>Run on the device you want to connect</span>
-            </div>
-            <CopyCommandBox command={command} />
-          </div>
-
-          {/* Step 2 */}
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 text-caption font-medium text-foreground">
-              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
-                2
+            )}
+            <Step n={1} title="Install">
+              <CopyCommandBox command={INSTALL_COMMAND} />
+            </Step>
+            <Step n={2} title="Connect">
+              {pairCommand ? <CopyCommandBox command={pairCommand} /> : <CopyCommandSkeleton />}
+              <span
+                data-slot="pair-status"
+                className="flex items-center gap-1 text-micro text-muted-foreground-2"
+              >
+                {connected ? (
+                  <>
+                    <Check className="size-3 shrink-0 text-success" />
+                    <span className="truncate">Connected {connected}.</span>
+                  </>
+                ) : (
+                  <span>Connects on its own. Keep it running.</span>
+                )}
               </span>
-              <span>Approve the verification code</span>
-            </div>
-            <p className="pl-6 text-micro leading-relaxed text-muted-foreground-2">
-              The command prints a 6-character code. An approval banner appears automatically on this page—confirm the code matches to finish connecting.
-            </p>
+            </Step>
           </div>
 
-          {/* Live incoming requests appear right here if the user runs it while modal is open */}
-          <PairingRequestsBanner />
+          <div className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+            <span>Started without a key?</span>
+            <button
+              type="button"
+              data-slot="approve-code"
+              className="font-medium text-foreground underline-offset-2 hover:underline"
+              onClick={() => setCodeOpen(true)}
+            >
+              Approve its code
+            </button>
+          </div>
+
+          {showPool && (
+            <Disclosure label="Host cloud machines">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-micro text-muted-foreground-2">
+                  A Docker server that runs the workspace's cloud machines. Always shared.
+                </span>
+                {poolCommand ? (
+                  <CopyCommandBox command={poolCommand} />
+                ) : (
+                  <CopyCommandSkeleton />
+                )}
+              </div>
+            </Disclosure>
+          )}
         </div>
 
         <DialogFooter>
@@ -565,6 +966,7 @@ export function AddDeviceDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ApproveCodeDialog open={codeOpen} onClose={() => setCodeOpen(false)} />
     </Dialog>
   );
 }

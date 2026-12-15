@@ -76,9 +76,13 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.AuthMode = "local"
+	cfg.Stripe = config.StripeConfig{}
+	cfg.BillingInstantTopUp = false
+	cfg.OfficialGateway.OwnerUserID = "u-operator"
 	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Billing: ledger, Ledger: ledger, Grants: broker, GrantStore: gstore})
 	router := srv.Router()
 
+	operator := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-operator", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
 	admin := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-admin", Role: auth.RoleAdmin, Scopes: []auth.Scope{auth.ScopeAll}}
 	member := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-member", Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}}
 	do := func(p *auth.Principal, method, path string, body any) *httptest.ResponseRecorder {
@@ -107,7 +111,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("account: %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingInterval,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingEnforced,billingInterval,checkout,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
 		t.Fatalf("BillingAccount keys: %s", got)
 	}
 	var acct billing.AccountView
@@ -116,24 +120,91 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		t.Fatalf("account: %+v", acct)
 	}
 
-	// Admin-only mutations
-	if rec = do(member, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 5_000_000}); rec.Code != http.StatusForbidden {
-		t.Fatalf("member top-up: %d", rec.Code)
+	if !strings.Contains(rec.Body.String(), `"checkout":"unavailable"`) || strings.Contains(rec.Body.String(), `"operator"`) {
+		t.Fatalf("account checkout/operator for a workspace admin without Stripe: %s", rec.Body)
 	}
-	if rec = do(admin, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 0}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("zero top-up: %d", rec.Code)
+
+	// The legacy self-serve grant routes are gone.
+	for _, path := range []string{"/api/billing/topup", "/api/billing/plan"} {
+		if rec = do(admin, http.MethodPost, path, map[string]any{"amountMicros": 5_000_000, "planId": "max"}); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("legacy %s: %d %s", path, rec.Code, rec.Body)
+		}
 	}
-	rec = do(admin, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 5_000_000, "note": "seed"})
+
+	// Manual grants are operator-only: a workspace admin (every sign-up owns one) is refused.
+	for _, p := range []*auth.Principal{member, admin} {
+		if rec = do(p, http.MethodPost, "/api/admin/billing/topup", map[string]any{"amountMicros": 5_000_000}); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s operator top-up: %d %s", p.UserID, rec.Code, rec.Body)
+		}
+		if rec = do(p, http.MethodPost, "/api/admin/billing/plan", map[string]any{"planId": "max"}); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s operator plan: %d %s", p.UserID, rec.Code, rec.Body)
+		}
+	}
+	for _, amt := range []int64{0, -5_000_000, billing.MaxTopUpMicros + 1} {
+		if rec = do(operator, http.MethodPost, "/api/admin/billing/topup", map[string]any{"amountMicros": amt}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("operator top-up %d: %d %s", amt, rec.Code, rec.Body)
+		}
+	}
+	if rec = do(operator, http.MethodPost, "/api/admin/billing/topup", map[string]any{"amountMicros": 5_000_000, "workspaceId": "ws-does-not-exist"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("operator top-up unknown workspace: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(operator, http.MethodPost, "/api/admin/billing/topup", map[string]any{"amountMicros": 5_000_000, "note": "seed", "workspaceId": wsID})
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.BalanceMicros != 5_000_000 || acct.OutOfCredits {
-		t.Fatalf("top-up: %d %s", rec.Code, rec.Body)
+		t.Fatalf("operator top-up: %d %s", rec.Code, rec.Body)
 	}
-	if rec = do(admin, http.MethodPost, "/api/billing/plan", map[string]any{"planId": "platinum"}); rec.Code != http.StatusBadRequest {
+	if !strings.Contains(rec.Body.String(), `"operator":true`) {
+		t.Fatalf("operator flag missing: %s", rec.Body)
+	}
+	if rec = do(operator, http.MethodPost, "/api/admin/billing/plan", map[string]any{"planId": "platinum"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown plan: %d %s", rec.Code, rec.Body)
 	}
-	rec = do(admin, http.MethodPost, "/api/billing/plan", map[string]any{"planId": "pro"})
+	rec = do(operator, http.MethodPost, "/api/admin/billing/plan", map[string]any{"planId": "pro"})
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.PlanID != "pro" || acct.Plan.MemoryCapGB != 512 {
 		t.Fatalf("plan change: %d %s", rec.Code, rec.Body)
 	}
+
+	// Without Stripe, self-serve checkout grants nothing: 503 billing_unavailable, ledger unchanged.
+	assertUnchanged := func(when string) {
+		t.Helper()
+		got, err := ledger.GetAccount(ctx, wsID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BalanceMicros != 5_000_000 || got.PlanID != "pro" || got.OutOfCreditsPolicy != "block" {
+			t.Fatalf("%s changed the account: %+v", when, got)
+		}
+	}
+	for _, tc := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/billing/checkout/credits", map[string]any{"amountMicros": 500_000_000}},
+		{"/api/billing/checkout/credits", map[string]any{"amountMicros": billing.MaxTopUpMicros}},
+		{"/api/billing/checkout/plan", map[string]any{"planId": "max"}},
+		{"/api/billing/checkout/plan", map[string]any{"planId": "enterprise"}},
+	} {
+		rec = do(admin, http.MethodPost, tc.path, tc.body)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"billing_unavailable"`) {
+			t.Fatalf("no-Stripe %s %v: %d %s", tc.path, tc.body, rec.Code, rec.Body)
+		}
+		assertUnchanged(tc.path)
+	}
+
+	// Overdraft lifts the out-of-credits stop on credit nobody collects: operator only.
+	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin overdraft: %d %s", rec.Code, rec.Body)
+	}
+	assertUnchanged("admin overdraft")
+	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "block"}); rec.Code != http.StatusOK {
+		t.Fatalf("admin block policy: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(operator, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "allow_overdraft"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"outOfCreditsPolicy":"allow_overdraft"`) {
+		t.Fatalf("operator overdraft: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(admin, http.MethodPatch, "/api/billing/policy", map[string]any{"outOfCreditsPolicy": "block"}); rec.Code != http.StatusOK {
+		t.Fatalf("admin turns overdraft off: %d %s", rec.Code, rec.Body)
+	}
+	assertUnchanged("policy round trip")
 
 	// Usage + ledger
 	if err := ledger.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: wsID, ModelKey: "opus", InputTokens: 10, OutputTokens: 2, CostMicros: 700, IdempotencyKey: "api-" + wsID}); err != nil {
@@ -252,7 +323,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	// in jwt mode, which the auth middleware refuses (401).
 	local := NewServer(Dependencies{Config: cfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
 	rec = httptest.NewRecorder()
-	local.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
+	local.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/admin/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("anonymous local top-up: %d %s", rec.Code, rec.Body)
 	}
@@ -260,7 +331,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	jwtCfg.AuthMode = "jwt"
 	remote := NewServer(Dependencies{Config: jwtCfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
 	rec = httptest.NewRecorder()
-	remote.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
+	remote.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/admin/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous jwt top-up: %d", rec.Code)
 	}

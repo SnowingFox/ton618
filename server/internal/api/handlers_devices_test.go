@@ -148,10 +148,10 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	if len(started.Code) != 9 || started.Code[4] != '-' || strings.ContainsAny(started.Code, "IO01L") {
 		t.Fatalf("code %q is not ABCD-2345 from the unambiguous alphabet", started.Code)
 	}
-	if started.ApproveURL != "https://ton.example/machines?pair="+started.Code || started.PollSecret == "" {
+	if started.ApproveURL != "https://ton.example/devices?pair="+started.Code || started.PollSecret == "" {
 		t.Fatalf("start response = %+v", started)
 	}
-	if exp, err := time.Parse(time.RFC3339, started.ExpiresAt); err != nil || time.Until(exp) < 9*time.Minute || time.Until(exp) > 11*time.Minute {
+	if exp, err := time.Parse(time.RFC3339, started.ExpiresAt); err != nil || time.Until(exp) < 4*time.Minute || time.Until(exp) > 6*time.Minute {
 		t.Fatalf("expiresAt = %s (%v)", started.ExpiresAt, err)
 	}
 	row, _ := store.GetDevicePairing(context.Background(), started.PairingID)
@@ -194,7 +194,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	}](t, rec)
 	nodeID := approved.Pairing.NodeID
 	cleanupPairing(t, store, started.PairingID, nodeID)
-	if !strings.HasPrefix(nodeID, "pool-") || len(nodeID) != len("pool-")+8 {
+	if !strings.HasPrefix(nodeID, "pool-") || len(nodeID) != len("pool-")+32 { // 128-bit ids (TON-114)
 		t.Fatalf("node id = %q", nodeID)
 	}
 	if approved.Device.Name != "Pool A" || approved.Device.Kind != "pool" || approved.Device.Access != "shared" || approved.Device.Online {
@@ -358,7 +358,7 @@ func TestPairingCodeFormat(t *testing.T) {
 	if len(seen) < 190 {
 		t.Fatalf("codes are not random enough: %d unique of 200", len(seen))
 	}
-	if id, _ := newDeviceNodeID("device"); !strings.HasPrefix(id, "device-") || len(id) != 15 {
+	if id, _ := newDeviceNodeID("device"); !strings.HasPrefix(id, "device-") || len(id) != len("device-")+32 {
 		t.Fatalf("device node id %q", id)
 	}
 }
@@ -437,7 +437,9 @@ func TestHandleNodeFrameDispatch(t *testing.T) {
 	if req.Connector != "github" || req.Resource != "repo:acme/widgets" || req.Action != "write" || req.WorkspaceID != "ws1" || req.Purpose != "git-credential" {
 		t.Fatalf("broker request = %+v", req)
 	}
-	if len(req.Principals) != 3 || req.Principals[0].Type != "thread" || req.Principals[1] != (grantsPrincipal("machine", "m1")) || req.Principals[2] != grantsPrincipal("workspace", "ws1") {
+	// "t1" is not a thread the server knows runs on m1, so it is dropped (TON-123): the daemon
+	// can't name another thread to act for it.
+	if len(req.Principals) != 2 || req.Principals[0] != (grantsPrincipal("machine", "m1")) || req.Principals[1] != grantsPrincipal("workspace", "ws1") {
 		t.Fatalf("principals = %+v", req.Principals)
 	}
 

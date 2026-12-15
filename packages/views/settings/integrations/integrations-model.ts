@@ -49,6 +49,10 @@ export function gitHubErrorMessage(code: string): string {
       return "You're no longer a member of this workspace.";
     case "installations_failed":
       return "GitHub didn't list your installations. Try Refresh.";
+    case "browser_mismatch":
+      return "That GitHub link was opened in a different browser than the one that started it, so nothing was connected. Start again here.";
+    case "session_mismatch":
+      return "That GitHub link was started by a different TON 618 account than the one signed in, so nothing was connected. Start again here.";
     default:
       return `GitHub couldn't be connected (${code.replace(/_/g, " ")}).`;
   }

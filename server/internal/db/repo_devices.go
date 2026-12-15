@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // Pairing statuses (device_pairings.status).
@@ -103,6 +105,18 @@ func (d *DB) GetDevicePairingByCode(ctx context.Context, workspaceID, code strin
 		WHERE workspace_id = $1 AND REPLACE(code, '-', '') = $2`, workspaceID, norm))
 }
 
+// FindDevicePairingByCode returns a pairing by its code in any workspace (codes are unique
+// across the table). Callers decide whether the caller may act on it.
+func (d *DB) FindDevicePairingByCode(ctx context.Context, code string) (DevicePairing, error) {
+	norm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+	if norm == "" {
+		return DevicePairing{}, ErrNotFound
+	}
+	return scanPairing(d.pool.QueryRow(ctx, `
+		SELECT `+pairingColumns+` FROM device_pairings
+		WHERE REPLACE(code, '-', '') = $1`, norm))
+}
+
 // ExpireDevicePairings marks pending pairings past expires_at as expired and returns them.
 func (d *DB) ExpireDevicePairings(ctx context.Context, now time.Time) ([]DevicePairing, error) {
 	rows, err := d.pool.Query(ctx, `
@@ -144,15 +158,18 @@ func collectPairings(rows pgx.Rows) ([]DevicePairing, error) {
 }
 
 // DecideDevicePairing moves a pending, unexpired pairing to approved (with nodeID) or
-// rejected. Anything else returns ErrPairingNotPending (or ErrNotFound).
-func (d *DB) DecideDevicePairing(ctx context.Context, id, status, nodeID, decidedBy string, now time.Time) (DevicePairing, error) {
+// rejected. Anything else returns ErrPairingNotPending (or ErrNotFound). workspaceID, when
+// set, moves the pairing into the workspace the device was approved into (a keyless pairing
+// starts in the server's own workspace), so a token re-minted at claim time is for it.
+func (d *DB) DecideDevicePairing(ctx context.Context, id, status, nodeID, decidedBy, workspaceID string, now time.Time) (DevicePairing, error) {
 	if status != PairingApproved && status != PairingRejected {
 		return DevicePairing{}, fmt.Errorf("invalid pairing decision %q", status)
 	}
 	row := d.pool.QueryRow(ctx, `
-		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW()
+		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW(),
+			workspace_id = COALESCE(NULLIF($6, ''), workspace_id)
 		WHERE id = $1 AND status = 'pending' AND expires_at > $5
-		RETURNING `+pairingColumns, id, status, nodeID, decidedBy, now.UTC())
+		RETURNING `+pairingColumns, id, status, nodeID, decidedBy, now.UTC(), strings.TrimSpace(workspaceID))
 	p, err := scanPairing(row)
 	if errors.Is(err, ErrNotFound) {
 		if _, getErr := d.GetDevicePairing(ctx, id); getErr != nil {
@@ -358,4 +375,36 @@ func (d *DB) NodeKinds(ctx context.Context, ids []string) (map[string]string, er
 		out[id] = kind
 	}
 	return out, rows.Err()
+}
+
+// DeviceTargetID is the execution target of a paired or enrolled device (kind device).
+func DeviceTargetID(nodeID string) string { return "tgt-" + nodeID }
+
+// EnsureDeviceTarget creates (or re-points and renames) the local execution target of a
+// device node so threads and projects can run on it. Pool nodes get none.
+func (d *DB) EnsureDeviceTarget(ctx context.Context, n PairedDeviceRow) (protocol.ExecutionTarget, error) {
+	if n.Kind != "device" {
+		return protocol.ExecutionTarget{}, fmt.Errorf("ensure device target: %s is a %s node", n.NodeID, n.Kind)
+	}
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO execution_targets (id, workspace_id, node_id, name, kind, status, default_cwd,
+			harnesses, env, error, is_default, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, 'local', 'unknown', '', '[]'::jsonb, '{}'::jsonb, '', FALSE, NOW(), NOW())
+		ON CONFLICT (id) DO UPDATE SET
+			workspace_id = EXCLUDED.workspace_id, node_id = EXCLUDED.node_id, name = EXCLUDED.name,
+			updated_at = NOW()`,
+		DeviceTargetID(n.NodeID), n.WorkspaceID, n.NodeID, n.Name); err != nil {
+		return protocol.ExecutionTarget{}, fmt.Errorf("ensure device target: %w", err)
+	}
+	return d.GetTarget(ctx, DeviceTargetID(n.NodeID))
+}
+
+// RenameDeviceTarget keeps a device target's name in step with its device (no-op when absent).
+func (d *DB) RenameDeviceTarget(ctx context.Context, nodeID, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `UPDATE execution_targets SET name = $2, updated_at = NOW() WHERE id = $1`,
+		DeviceTargetID(nodeID), name)
+	return err
 }

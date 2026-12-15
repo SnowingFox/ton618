@@ -668,7 +668,7 @@ func (s *daemonSession) handleExecOnce(f Frame) {
 		s.sendError(f.ID, "invalid exec_once payload: "+err.Error())
 		return
 	}
-	tgt, err := s.client.factory.Build(req.Target)
+	tgt, err := s.client.factory.Build(req.Target.config())
 	if err != nil {
 		s.sendError(f.ID, err.Error())
 		return
@@ -692,7 +692,7 @@ func (s *daemonSession) handleExecStreamStart(f Frame) {
 		s.sendError(f.ID, "invalid exec_stream.start payload: "+err.Error())
 		return
 	}
-	tgt, err := s.client.factory.Build(req.Target)
+	tgt, err := s.client.factory.Build(req.Target.config())
 	if err != nil {
 		s.sendError(f.ID, err.Error())
 		return

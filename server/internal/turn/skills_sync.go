@@ -61,13 +61,13 @@ func (c *Coordinator) syncSkillsToMachine(ctx context.Context, execTarget target
 			dir := path.Dir(clean)
 			mkdirLine := ""
 			if dir != "." && dir != "" {
-				mkdirLine = fmt.Sprintf("  mkdir -p \"$_root/%s/%s\"\n", slug, dir)
+				mkdirLine = "  mkdir -p -- \"$_root/\"" + target.ShellQuote(slug+"/"+dir) + "\n"
 			}
 			sb.WriteString(fmt.Sprintf(
 				"for _root in \"$HOME/.claude/skills\" \"$HOME/.codex/skills\" \"$HOME/.agents/skills\"; do\n%s"+
-					"  printf '%%s' '%s' | base64 -d > \"$_root/%s/%s\"\n"+
+					"  printf '%%s' '%s' | base64 -d > \"$_root/\"%s\n"+
 					"done\n",
-				mkdirLine, fb64, slug, clean,
+				mkdirLine, fb64, target.ShellQuote(slug+"/"+clean),
 			))
 		}
 		count++

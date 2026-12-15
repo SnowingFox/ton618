@@ -14,6 +14,7 @@ import {
   type PlanStatus,
 } from "@ton618/core";
 import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
+import { showPlanDecisionError } from "./plan-decision";
 import {
   hasLeadingPlanToken,
   stripLeadingPlanToken,
@@ -52,6 +53,12 @@ function getPlanStatusBadge(status: PlanStatus): {
     case "changes_requested":
       return {
         label: "Changes Requested",
+        variant: "secondary",
+        className: "bg-secondary text-muted-foreground-1",
+      };
+    case "proceeding":
+      return {
+        label: "Proceeding",
         variant: "secondary",
         className: "bg-secondary text-muted-foreground-1",
       };
@@ -117,7 +124,7 @@ export function PlanCard({
             wasEdited ? "Plan updated & approved" : "Plan approved — implementing",
           );
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };
@@ -143,7 +150,7 @@ export function PlanCard({
           setFeedback("");
           toast.success("Requested changes to plan");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };

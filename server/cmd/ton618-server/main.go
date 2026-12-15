@@ -47,7 +47,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
-	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -56,6 +55,9 @@ func main() {
 	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
 	execPath := hotreload.ResolveExecutable()
 	cfg := config.Load()
+	if len(os.Args) > 1 && (os.Args[1] == "seal-secrets" || os.Args[1] == "unseal-secrets") {
+		os.Exit(runSecretsCommand(os.Args[1], cfg, logger))
+	}
 	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
 	if cfg.DevAuth {
@@ -211,9 +213,18 @@ func main() {
 			Status: string(info.Status),
 			Node:   &cp,
 		})
+		// TON-130 F5: a device that comes online gets its harnesses probed (paired or reconnected).
+		if apiServer != nil {
+			apiServer.ProbeDeviceOnConnect(info)
+		}
 	})
 
 	nodeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/nodes
+	// TON-114 / TON-119: multi-tenant servers never pick a node for a request that names none.
+	// Without this, "the default node" is the first connected daemon of ANY workspace (someone's
+	// paired device): the grants gh_cli source, the GitHub bot connector, environment repo
+	// inspection and /api/github/* would run `gh` (and hand out its token) on that device.
+	nodeHub.SetNoDefaultNode(cfg.AuthMode == "jwt")
 
 	if cfg.EmbeddedLocalNode {
 		embedded := node.NewEmbeddedLocalNode(
@@ -304,15 +315,66 @@ func main() {
 		Broadcast:        realtimeHub.BroadcastWorkspaceEvent,
 		Telemetry:        w5Telemetry,
 		StripeConfigured: cfg.Stripe.Enabled(),
+		NotEnforced:      !cfg.BillingEnforced,
 	})
+	if !cfg.BillingEnforced {
+		logger.Printf("billing: credits not enforced (self-hosted; TON618_BILLING=on to enforce)")
+	}
 	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
 		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
 	}
+	// Self-serve checkout never grants credits or plans without a payment, except on a
+	// developer's own loopback server with TON618_BILLING_INSTANT_TOPUP=1 (fail closed).
+	switch {
+	case cfg.Stripe.Enabled():
+		logger.Printf("billing: Stripe Checkout enabled; credits and plans land via the signed webhook")
+	case cfg.BillingInstantTopUp && cfg.BillingInstantTopUpError() != nil:
+		logger.Printf("WARNING: TON618_BILLING_INSTANT_TOPUP ignored (%v); it only runs on a loopback development server. Billing checkout is unavailable (503) until Stripe is configured", cfg.BillingInstantTopUpError())
+	case cfg.BillingInstantTopUpEnabled():
+		logger.Printf("DEVELOPMENT BILLING (TON618_BILLING_INSTANT_TOPUP): checkout grants credits and plans without payment on this loopback server")
+	default:
+		logger.Printf("billing: no payment provider (Stripe) configured; self-serve checkout returns 503 billing_unavailable")
+	}
+	if cfg.AuthMode == "jwt" && cfg.BillingOperatorUserID() == "" {
+		logger.Printf("billing: TON618_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
+	}
 	var secretBox *grants.SecretBox
+	// csrfSecret keys the session-bound CSRF tokens. It is derived from the persistent secret
+	// key (TON618_SECRET_KEY or the generated key file), so a deploy or restart does not
+	// invalidate the CSRF token of every open browser tab (TON-118, review A5).
+	var csrfSecret []byte
 	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
 		logger.Printf("warning: connector secret storage disabled: %v", err)
-	} else if secretBox, err = grants.NewSecretBox(key); err != nil {
-		logger.Printf("warning: connector secret storage disabled: %v", err)
+	} else {
+		if strings.TrimSpace(cfg.SecretKey) == "" {
+			csrfSecret = auth.DeriveCSRFSecret(key)
+		}
+		if secretBox, err = grants.NewSecretBox(key); err != nil {
+			logger.Printf("warning: connector secret storage disabled: %v", err)
+		}
+	}
+	if secretBox != nil {
+		store.SetSecretSealer(secretBox)
+		// TON-108: move provider keys/headers and MCP env/headers written as plaintext (older
+		// rows, or rows an older binary wrote after a rollback) into sealed storage.
+		if np, nm, err := store.SealSecretsAtRest(bootCtx); err != nil {
+			logger.Printf("warning: sealing stored provider/MCP secrets: %v", err)
+		} else if np+nm > 0 {
+			logger.Printf("sealed stored secrets at rest: %d provider config(s), %d MCP server(s)", np, nm)
+		}
+		// TON-21: Lark AppSecrets in connectors.config, the same way.
+		if nc, err := store.SealConnectorSecrets(bootCtx); err != nil {
+			logger.Printf("warning: sealing stored connector secrets: %v", err)
+		} else if nc > 0 {
+			logger.Printf("sealed stored secrets at rest: %d Lark connector(s)", nc)
+		}
+	}
+	// TON-133 L6: the legacy "allowed without linking" list is gone; its people link like
+	// everyone else (a one-time link on their next message).
+	if nc, ne, err := store.DropLegacyLarkAllowedUsers(bootCtx); err != nil {
+		logger.Printf("warning: dropping legacy Lark allowed users: %v", err)
+	} else if nc > 0 {
+		logger.Printf("lark: dropped %d legacy allowed-without-linking entr(ies) on %d connector(s); they link their account on their next message", ne, nc)
 	}
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
@@ -329,9 +391,13 @@ func main() {
 	githubPlatform := githubapp.New(githubapp.Options{
 		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
 		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
-		App: envGitHubApp,
+		App: envGitHubApp, MultiTenant: cfg.AuthMode == "jwt",
 	})
-	githubConnector := grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, ""))
+	hostGH := grants.HostNodeResolver(nodeHub, "")
+	if cfg.AuthMode == "jwt" {
+		hostGH = grants.NoHostGitHubResolver // TON-119: never another tenant's gh login/token
+	}
+	githubConnector := grants.NewGitHubConnector(hostGH)
 	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})
 	credentialBroker.RegisterConnector(githubConnector)
 
@@ -343,7 +409,7 @@ func main() {
 		logger.Printf("warning: %s", kvWarn)
 	}
 	defer kvStore.Close()
-	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret})
+	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret, CSRFSecret: csrfSecret})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 
 	gatewayRelay := gateway.NewRelay(gateway.Config{
@@ -543,6 +609,9 @@ func main() {
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
 	coordinatorRef.Store(coordinator)
 	coordinator.SetBlobStore(blobStore)
+	// TON-114: a thread only ever runs on a node of its own workspace (and a personal device
+	// only for its owner's threads), whatever target row it points at.
+	coordinator.SetStrictNodeTenancy(cfg.AuthMode == "jwt")
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
@@ -623,13 +692,8 @@ func main() {
 		Store:       store,
 		Sender:      coordinator,
 		Broadcaster: realtimeHub,
-		GH: &connectors.TargetGH{Resolve: func() (target.ExecutionTarget, error) {
-			rt, err := node.ResolveNode(nodeHub, "")
-			if err != nil {
-				return nil, err
-			}
-			return rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal})
-		}},
+		// TON-114 / TON-119: no host gh in jwt mode (it would be some tenant's device).
+		GH:          connectors.HostGH(nodeHub, cfg.AuthMode == "jwt"),
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.
@@ -685,6 +749,11 @@ func main() {
 		},
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
+	// A chat-started turn that can't run (a model the sender can't use, an offline machine)
+	// gets a short reply in the chat; the reason goes to the connector notice (TON-133 L10).
+	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
+		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
+	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
@@ -955,4 +1024,53 @@ func dockerProviderScope(cfg config.Config) string {
 	}
 	sum := sha256.Sum256([]byte(key))
 	return "srv-" + hex.EncodeToString(sum[:6])
+}
+
+// runSecretsCommand runs `ton618-server seal-secrets` or `unseal-secrets` (TON-108) against
+// DATABASE_URL with the server's secret key, without starting the server. seal-secrets applies
+// pending migrations and seals plaintext provider/MCP secrets (what a normal start does);
+// unseal-secrets writes sealed values back as plaintext before a rollback to a binary that
+// predates sealing. Both are idempotent.
+func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile)
+	if err != nil {
+		logger.Printf("%s: secret key: %v", cmd, err)
+		return 1
+	}
+	box, err := grants.NewSecretBox(key)
+	if err != nil {
+		logger.Printf("%s: %v", cmd, err)
+		return 1
+	}
+	store, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Printf("%s: %v", cmd, err)
+		return 1
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		logger.Printf("%s: migrate: %v", cmd, err)
+		return 1
+	}
+	store.SetSecretSealer(box)
+	var np, nm, nc int
+	if cmd == "seal-secrets" {
+		np, nm, err = store.SealSecretsAtRest(ctx)
+		if err == nil {
+			nc, err = store.SealConnectorSecrets(ctx)
+		}
+	} else {
+		np, nm, err = store.UnsealSecretsAtRest(ctx)
+		if err == nil {
+			nc, err = store.UnsealConnectorSecrets(ctx)
+		}
+	}
+	if err != nil {
+		logger.Printf("%s: %v (%d provider config(s), %d MCP server(s), %d Lark connector(s) done before the error)", cmd, err, np, nm, nc)
+		return 1
+	}
+	logger.Printf("%s: %d provider config(s), %d MCP server(s), %d Lark connector(s)", cmd, np, nm, nc)
+	return 0
 }

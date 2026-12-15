@@ -2,6 +2,7 @@
  * IPC between the renderer's browser tab UI and the BrowserManager.
  */
 import { BrowserWindow, ipcMain } from "electron";
+import { trustedHandle, trustedOn } from "../ipc-guard";
 import {
   IPC_CHANNELS,
   type BrowserViewPlacement,
@@ -50,9 +51,9 @@ async function guard<T>(fn: () => T | Promise<T>): Promise<T> {
 }
 
 export function registerBrowserIpc(manager: BrowserManager, bridge: BrowserHostBridge): () => void {
-  ipcMain.handle(IPC_CHANNELS.BROWSER_LIST_TABS, async (): Promise<DesktopBrowserTab[]> => manager.list());
+  trustedHandle(IPC_CHANNELS.BROWSER_LIST_TABS, async (): Promise<DesktopBrowserTab[]> => manager.list());
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_OPEN_TAB, (_event, input: unknown): Promise<DesktopBrowserTab> =>
+  trustedHandle(IPC_CHANNELS.BROWSER_OPEN_TAB, (_event, input: unknown): Promise<DesktopBrowserTab> =>
     guard(async () => {
       const i = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
       // The address bar does not wait for the page; progress arrives through tab events.
@@ -61,23 +62,23 @@ export function registerBrowserIpc(manager: BrowserManager, bridge: BrowserHostB
     }),
   );
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_NAVIGATE, (_event, tabId: unknown, url: unknown) =>
+  trustedHandle(IPC_CHANNELS.BROWSER_NAVIGATE, (_event, tabId: unknown, url: unknown) =>
     guard(() => manager.navigate(str(tabId), str(url))),
   );
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_NAV, (_event, tabId: unknown, action: unknown) =>
+  trustedHandle(IPC_CHANNELS.BROWSER_NAV, (_event, tabId: unknown, action: unknown) =>
     guard(() => manager.nav(str(tabId), str(action))),
   );
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_CLOSE_TAB, (_event, tabId: unknown) =>
+  trustedHandle(IPC_CHANNELS.BROWSER_CLOSE_TAB, (_event, tabId: unknown) =>
     guard(() => {
       manager.close(str(tabId));
     }),
   );
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_HOST_STATUS, async (): Promise<DesktopBrowserHostStatus> => bridge.status());
+  trustedHandle(IPC_CHANNELS.BROWSER_HOST_STATUS, async (): Promise<DesktopBrowserHostStatus> => bridge.status());
 
-  ipcMain.on(IPC_CHANNELS.BROWSER_PLACE, (event, payload: unknown) => {
+  trustedOn(IPC_CHANNELS.BROWSER_PLACE, (event, payload: unknown) => {
     const placement = parsePlacement(payload);
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!placement || !win) return;

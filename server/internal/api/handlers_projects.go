@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -46,6 +49,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	// TON-126: instructions, a setup script and the default harness/model/route steer and run in
+	// every member's turns in this project, so only admins set them (as on PATCH). Members can
+	// still add projects without them.
+	if (strings.TrimSpace(in.Instructions) != "" || strings.TrimSpace(in.SetupScript) != "" ||
+		strings.TrimSpace(in.DefaultModelKey) != "" || strings.TrimSpace(in.DefaultRouteID) != "") &&
+		!s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 
 	var issuePrefix string
 	if strings.TrimSpace(in.IssuePrefix) != "" {
@@ -62,6 +73,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	repoURL := strings.TrimSpace(in.RepoURL)
 	defaultBranch := strings.TrimSpace(in.DefaultBranch)
 	targetID := strings.TrimSpace(in.TargetID)
+	// TON-127: these reach `git clone`, `git worktree add` and the target shell later.
+	if err := validateProjectGitInput(repoURL, defaultBranch, cwd); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
 	// Cloud-first (TON-74): a GitHub repository with no device ("cloud", or no target at all
@@ -119,7 +135,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var execTarget target.ExecutionTarget
 	if !cloud {
 		tgtCfg, err := s.db.GetTarget(ctx, targetID)
-		if err != nil || (targetID != db.DefaultLocalTargetID && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != wsID) {
+		// TON-114: canAccessTarget keeps the Local Machine exemption in local mode only; in jwt
+		// mode it is the server host and belongs to the server's own workspace.
+		if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
 			return
 		}
@@ -201,28 +219,33 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
-func shellExpandHomeExpr(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "~" {
-		return `"$HOME"`
-	}
-	if strings.HasPrefix(p, "~/") {
-		rest := strings.TrimPrefix(p, "~/")
-		if rest == "" {
-			return `"$HOME"`
+// shellExpandHomeExpr is target.ShellPathExpr: one safe sh word, "~/" expanded on the target.
+func shellExpandHomeExpr(p string) string { return target.ShellPathExpr(p) }
+
+// validateProjectGitInput checks a project's repository URL (https://, ssh:// or git@host:path
+// only), default branch (git ref rules) and directory (absolute or ~/) before anything is stored
+// or cloned.
+func validateProjectGitInput(repoURL, defaultBranch, cwd string) error {
+	if repoURL != "" {
+		if err := target.ValidateRepoURL(repoURL); err != nil {
+			return err
 		}
-		return `"$HOME/"` + target.ShellQuote(rest)
 	}
-	return target.ShellQuote(p)
+	if defaultBranch != "" && target.ValidateBranchName(defaultBranch) != nil {
+		return errors.New("defaultBranch is not a valid branch name")
+	}
+	if err := target.ValidateTargetPath(cwd); err != nil {
+		return fmt.Errorf("cwd: %w", err)
+	}
+	return nil
 }
 
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetProject(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "project not found")
+	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	before := existing
 
 	var in struct {
 		Name            *string             `json:"name"`
@@ -265,9 +288,17 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Cwd != nil {
 		existing.Cwd = strings.TrimSpace(*in.Cwd)
+		if err := target.ValidateTargetPath(existing.Cwd); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "cwd: "+err.Error())
+			return
+		}
 	}
 	if in.DefaultBranch != nil {
 		existing.DefaultBranch = strings.TrimSpace(*in.DefaultBranch)
+		if existing.DefaultBranch != "" && target.ValidateBranchName(existing.DefaultBranch) != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "defaultBranch is not a valid branch name")
+			return
+		}
 	}
 	if in.DefaultHarness != nil {
 		existing.DefaultHarness = *in.DefaultHarness
@@ -301,6 +332,17 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
 	}
+	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	// Where the project runs and reads files from: another workspace's target or a teammate's
+	// personal device is 404 for everyone, admins included (only a device's owner binds to it).
+	// Changing only the path re-checks the current target too (TON-126: cwd "~" on a device).
+	if (existing.TargetID != before.TargetID || existing.Cwd != before.Cwd) && existing.TargetID != "" &&
+		!s.callerMayAccessTarget(r, existing.TargetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
 
 	updated, err := s.db.UpdateProject(r.Context(), existing)
 	if err != nil {
@@ -318,6 +360,20 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcastProjectsUpdated(updated.WorkspaceID)
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// projectSharedConfigChanged reports whether a project PATCH changes what runs in, or steers,
+// every member's agents in that project (TON-126): instructions, setup script and the default
+// harness, model and route. Name, description, color, default branch, issue prefix, archive and
+// sidebar order stay open to members, and so do the target and path, which follow the device
+// rule instead (any target the caller may use; a personal device only for its owner). Unchanged
+// values pass, so a settings form that sends every field still saves for members.
+func projectSharedConfigChanged(before, after protocol.Project) bool {
+	return before.Instructions != after.Instructions ||
+		before.SetupScript != after.SetupScript ||
+		before.DefaultHarness != after.DefaultHarness ||
+		before.DefaultModelKey != after.DefaultModelKey ||
+		before.DefaultRouteID != after.DefaultRouteID
 }
 
 // moveProjectTo places projectID at 1-based position (clamped) among the workspace's active
@@ -355,12 +411,15 @@ func (s *Server) broadcastProjectsUpdated(workspaceID string) {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetProject(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "project not found")
+	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	// Deleting a project removes its issues, environment and project MCP servers for everyone.
+	if !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	id := existing.ID
 	if err := s.db.DeleteProject(r.Context(), id); err != nil {
 		handleDBError(w, err, "project not found")
 		return

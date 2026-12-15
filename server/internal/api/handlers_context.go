@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -60,9 +61,8 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	ctx := r.Context()
 
-	thread, err := s.db.GetThread(ctx, threadID)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
+	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 
@@ -72,7 +72,9 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Claude Code: try live active turn in-band control_request first, else short-lived --resume --no-session-persistence probe.
-	if thread.Harness == protocol.HarnessClaudeCode && s.coordinator != nil {
+	// The probe runs Claude on the thread's device, so a teammate of a personal device's owner
+	// only gets the estimate (TON-120).
+	if thread.Harness == protocol.HarnessClaudeCode && s.coordinator != nil && s.threadDeviceUsableBy(ctx, auth.FromContext(ctx), thread) {
 		if active := s.coordinator.ActiveHarnessTurn(threadID); active != nil {
 			if prov, ok := active.(harness.ContextUsageProvider); ok {
 				if usage, err := prov.GetContextUsage(ctx); err == nil && usage != nil {

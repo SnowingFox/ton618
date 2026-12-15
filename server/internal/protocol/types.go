@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // HarnessID identifies a supported CLI coding harness.
 type HarnessID string
@@ -39,6 +42,50 @@ const (
 	ToolCategoryWeb      ToolCategory = "web"
 	ToolCategorySubagent ToolCategory = "subagent"
 	ToolCategoryOther    ToolCategory = "other"
+)
+
+// ToolKind says what a tool call does, whatever the harness calls the tool (Claude `Bash`,
+// Codex `commandExecution`, OpenCode `bash` are all "shell"). Set by harness.DescribeTool.
+type ToolKind string
+
+const (
+	ToolKindRead        ToolKind = "read"
+	ToolKindList        ToolKind = "list"
+	ToolKindSearch      ToolKind = "search"
+	ToolKindEdit        ToolKind = "edit"
+	ToolKindShell       ToolKind = "shell"
+	ToolKindWebFetch    ToolKind = "web_fetch"
+	ToolKindWebSearch   ToolKind = "web_search"
+	ToolKindSubagent    ToolKind = "subagent"
+	ToolKindMCP         ToolKind = "mcp"
+	ToolKindPeerMessage ToolKind = "peer_message"
+	ToolKindPeerList    ToolKind = "peer_list"
+	ToolKindTaskStop    ToolKind = "task_stop"
+	ToolKindTaskOutput  ToolKind = "task_output"
+	ToolKindPlanEnter   ToolKind = "plan_enter"
+	ToolKindPlanExit    ToolKind = "plan_exit"
+	ToolKindQuestion    ToolKind = "question"
+	ToolKindToolSearch  ToolKind = "tool_search"
+	ToolKindTodo        ToolKind = "todo"
+	ToolKindSkill       ToolKind = "skill"
+	ToolKindCompaction  ToolKind = "compaction"
+	ToolKindImageView   ToolKind = "image_view"
+	ToolKindSchedule    ToolKind = "schedule"
+	ToolKindOther       ToolKind = "other"
+)
+
+// ToolDisplay says how the transcript shows a tool call.
+type ToolDisplay string
+
+const (
+	// ToolDisplayCard: a rich card (shell command, file edit, subagent).
+	ToolDisplayCard ToolDisplay = "card"
+	// ToolDisplayLine: one step line ("Read coordinator.go"); output on expand.
+	ToolDisplayLine ToolDisplay = "line"
+	// ToolDisplayQuiet: one muted line, never the raw output the CLI wrote for the model.
+	ToolDisplayQuiet ToolDisplay = "quiet"
+	// ToolDisplayHidden: not a step (harness plumbing, or a call with its own card).
+	ToolDisplayHidden ToolDisplay = "hidden"
 )
 
 // DiffFileStatus describes the change type of a file in a diff.
@@ -100,6 +147,9 @@ const (
 	PlanChangesRequested PlanStatus = "changes_requested"
 	PlanEditedApproved   PlanStatus = "edited_and_approved"
 	PlanSuperseded       PlanStatus = "superseded"
+	// PlanProceeding: the agent left plan mode on its own and carried on with the plan (crew
+	// threads under a captain); it was never offered for review, so it has no Build button.
+	PlanProceeding PlanStatus = "proceeding"
 )
 
 // PlanDecision matches @ton618/core/protocol PlanDecision.
@@ -253,6 +303,8 @@ type ChatBlock struct {
 	CallID      string          `json:"callId,omitempty"`
 	ToolName    string          `json:"toolName,omitempty"`
 	Category    ToolCategory    `json:"category,omitempty"`
+	ToolKind    ToolKind        `json:"toolKind,omitempty"`
+	Display     ToolDisplay     `json:"display,omitempty"`
 	Status      string          `json:"status,omitempty"`
 	Input       map[string]any  `json:"input,omitempty"`
 	Output      any             `json:"output,omitempty"`
@@ -327,6 +379,8 @@ type StreamEvent struct {
 	CallID      string          `json:"callId,omitempty"`
 	ToolName    string          `json:"toolName,omitempty"`
 	Category    ToolCategory    `json:"category,omitempty"`
+	ToolKind    ToolKind        `json:"toolKind,omitempty"`
+	Display     ToolDisplay     `json:"display,omitempty"`
 	Input       map[string]any  `json:"input,omitempty"`
 	InputDelta  string          `json:"inputDelta,omitempty"`
 	OutputDelta string          `json:"outputDelta,omitempty"`
@@ -489,6 +543,9 @@ type WorkspaceEvent struct {
 	// (and optionally one user, e.g. for private thread updates).
 	WorkspaceID string `json:"-"`
 	OnlyUserID  string `json:"-"`
+	// OnlyUserIDs restricts delivery to these users (with OnlyUserID): the creator and editors
+	// of a private thread (see ScopeToThread).
+	OnlyUserIDs []string `json:"-"`
 
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
@@ -522,7 +579,9 @@ type WorkspaceEvent struct {
 	// flow.created | flow.updated | flow.deleted
 	FlowID string `json:"flowId,omitempty"`
 	Flow   *Flow  `json:"flow,omitempty"`
-	TS     string `json:"ts,omitempty"`
+	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
+	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
+	TS     string                  `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -577,6 +636,9 @@ type ModelCatalogEntry struct {
 	Unavailable       bool   `json:"unavailable,omitempty"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
 	Connect           string `json:"connect,omitempty"`
+	// SignedOut: a subscription whose CLI is installed but signed out on the caller's computer,
+	// with no web sign-in. Pickers don't offer it (it stays resolvable for a thread already on it).
+	SignedOut bool `json:"signedOut,omitempty"`
 	// PriceNote describes long-context pricing ("Above 272K context: $16.00 in / $60.00 out").
 	PriceNote string `json:"priceNote,omitempty"`
 }
@@ -1237,15 +1299,51 @@ type CaptainAvatar struct {
 	Background string `json:"background,omitempty"`
 }
 
+// ThreadAudience is who may see th besides workspace-wide viewers (TON-116): nil for a workspace
+// thread (every member of its workspace), else its creator and editors. A private thread without
+// a creator has an empty, non-nil audience: its events reach no one.
+func ThreadAudience(th Thread) []string {
+	if th.Visibility != "private" {
+		return nil
+	}
+	out := make([]string, 0, 1+len(th.EditorUserIDs))
+	if creator := strings.TrimSpace(th.CreatedByUserID); creator != "" {
+		out = append(out, creator)
+		for _, id := range th.EditorUserIDs {
+			if id = strings.TrimSpace(id); id != "" && id != creator {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// ScopeToThread restricts ev to the users who may see th (ThreadAudience). It returns false when
+// th is private and nobody may see it, so the event must not be sent at all.
+func (ev *WorkspaceEvent) ScopeToThread(th Thread) bool {
+	aud := ThreadAudience(th)
+	if aud == nil {
+		return true
+	}
+	if len(aud) == 0 {
+		return false
+	}
+	ev.OnlyUserIDs = aud
+	return true
+}
+
 // Thread matches @ton618/core/protocol Thread.
 type Thread struct {
-	ID               string       `json:"id"`
-	Code             string       `json:"code,omitempty"`
-	WorkspaceID      string       `json:"workspaceId,omitempty"`
-	ProjectID        string       `json:"projectId,omitempty"`
-	TargetID         string       `json:"targetId"`
-	CreatedByUserID  string       `json:"createdByUserId,omitempty"`
-	Visibility       string       `json:"visibility,omitempty"` // "workspace" | "private"
+	ID              string `json:"id"`
+	Code            string `json:"code,omitempty"`
+	WorkspaceID     string `json:"workspaceId,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	TargetID        string `json:"targetId"`
+	CreatedByUserID string `json:"createdByUserId,omitempty"`
+	Visibility      string `json:"visibility,omitempty"` // "workspace" | "private"
+	// EditorUserIDs are the workspace members the creator gave edit access (TON-116): only the
+	// creator and editors may change the thread; everyone else who can see it is read-only.
+	EditorUserIDs    []string     `json:"editorUserIds,omitempty"`
 	Cwd              string       `json:"cwd"`
 	Branch           string       `json:"branch,omitempty"`
 	WorktreePath     string       `json:"worktreePath,omitempty"`
@@ -1699,6 +1797,11 @@ type RewindTurnResult struct {
 	RemovedTurnIDs []string `json:"removedTurnIds"`
 	FilesRestored  bool     `json:"filesRestored"`
 	UserMessage    string   `json:"userMessage"`
+	// Attachments of the rewound message, ready to go back in the composer: uploaded files keep
+	// their blobId (images point at /api/attachments/{blobId}, which outlives the removed turn).
+	Attachments []TurnAttachment `json:"attachments,omitempty"`
+	// PlanMode is set when the rewound message was sent in plan mode.
+	PlanMode bool `json:"planMode,omitempty"`
 }
 
 // BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.

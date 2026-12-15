@@ -12,7 +12,8 @@ import type {
   ConnectorReplyResult,
   ConversationFile,
   LarkBindInfo,
-  LarkBindResult,
+  LarkBindVerify,
+  ConnectorLinkedAccount,
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
@@ -180,6 +181,7 @@ import type {
   WhoAmI,
   AuthMe,
   AuthProviders,
+  AuthSession,
   DevAuthLoginInput,
   DevAuthLoginResult,
   DevPersonasResponse,
@@ -218,7 +220,7 @@ import type {
   IntegrationSummary,
   SyncGitHubIntegrationResult,
 } from "../protocol/integrations";
-import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
+import { getActiveWorkspaceId, getCsrfToken, useWorkspaceStore } from "../stores/workspace-store";
 import { notifyApiRequestListeners } from "./request-listeners";
 
 export interface HealthResponse {
@@ -273,6 +275,9 @@ export interface ProbeProviderInput {
   baseUrl?: string;
   wireApi?: ProviderWireApi;
   apiKey?: string;
+  /** With providerId: check without the provider's saved key. */
+  clearApiKey?: boolean;
+  /** Saved values come back masked; send them unchanged to keep them. */
   headers?: Record<string, string>;
 }
 
@@ -472,7 +477,10 @@ export interface CreateThreadInput {
 
 export interface UpdateThreadInput {
   title?: string;
+  /** General access; the creator and workspace owners/admins only. */
   visibility?: "workspace" | "private";
+  /** Replaces the thread's editors (workspace member ids); the creator and owners/admins only. */
+  editorUserIds?: string[];
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;
@@ -607,6 +615,15 @@ export interface ApprovePairingInput {
 export interface UpdateDeviceInput {
   name?: string;
   access?: PairedDevice["access"];
+}
+
+/** `POST /api/devices/setup-keys`: a single-use key for `ton618-daemon pair --key`. */
+export interface DeviceSetupKey {
+  key: string;
+  access: PairedDevice["access"];
+  expiresAt: string;
+  /** URL devices reach the server at (its public URL, else the request origin). */
+  serverUrl: string;
 }
 
 /** POST /api/environments/{id}/prebuilds (`test` builds don't become current). */
@@ -788,6 +805,11 @@ export interface CheckoutPlanInput {
   returnUrl?: string;
 }
 
+/**
+ * Legacy author hint for POST /api/issues/{id}/comments. Current servers ignore it and attribute
+ * the comment to the authenticated caller (TON-125): a turn token or the acting-thread header
+ * makes it the agent thread's, anything else the signed-in person's. Only older servers read it.
+ */
 export interface IssueCommentAuthor {
   kind?: string;
   id?: string;
@@ -806,6 +828,50 @@ export interface Ton618ApiClientOptions {
   fetch?: typeof globalThis.fetch;
   headers?: Record<string, string>;
   getAuthToken?: () => string | null | undefined;
+}
+
+/**
+ * Only inline `data:` URLs carry image bytes. A `blob:` URL (the composer's local preview) or a
+ * server attachment URL (`/api/attachments/{id}`, `/api/threads/{id}/attachments/{attId}`, also
+ * absolute) is a reference the server must resolve, never base64 (TON-87).
+ */
+export function isInlineAttachmentData(dataUrl: string | undefined | null): boolean {
+  return typeof dataUrl === "string" && dataUrl.trim().startsWith("data:");
+}
+
+const ATTACHMENT_URL_RE =
+  /\/api\/(?:attachments\/([^/?#]+)|threads\/[^/?#]+\/attachments\/[^/?#]+)(?:[?#].*)?$/;
+
+/** The uploaded blob id an `/api/attachments/{id}` URL carries, if any. */
+export function blobIdFromAttachmentUrl(dataUrl: string | undefined | null): string | undefined {
+  if (typeof dataUrl !== "string") return undefined;
+  const m = ATTACHMENT_URL_RE.exec(dataUrl.trim());
+  if (!m || !m[1] || m[1] === "upload") return undefined;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
+}
+
+/**
+ * Wire form of outgoing attachments: uploaded attachments travel as `blobId` only, and a
+ * `blob:` or `/api/...` URL is never sent as `dataUrl` (the server would try to decode it as
+ * base64). A compact `/api/threads/{id}/attachments/{attId}` URL is dropped and the attachment
+ * keeps its `id`, which the server resolves within the thread. Inline `data:` URLs (CLI, older
+ * clients, offline fallback) pass through unchanged.
+ */
+export function toWireAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): TurnAttachment[] | undefined {
+  if (!attachments) return undefined;
+  return attachments.map((att) => {
+    const dataUrl = att.dataUrl;
+    if (dataUrl === undefined || isInlineAttachmentData(dataUrl)) return att;
+    const { dataUrl: _dropped, ...rest } = att;
+    const blobId = att.blobId || blobIdFromAttachmentUrl(dataUrl);
+    return blobId ? { ...rest, blobId } : rest;
+  });
 }
 
 export class Ton618ApiError extends Error {
@@ -830,6 +896,8 @@ interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
+  /** Internal: this is the one retry after a csrf_rejected (never retried again). */
+  csrfRetried?: boolean;
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -1003,6 +1071,18 @@ export class Ton618ApiClient {
       } catch {
         // Response body was not JSON; keep default message.
       }
+      // The session's CSRF token is stale (a deploy that changed the CSRF key, or a rotated
+      // session): fetch a fresh one from /api/auth/me and retry the mutation once (TON-118).
+      if (
+        response.status === 403 &&
+        code === "csrf_rejected" &&
+        method !== "GET" &&
+        method !== "HEAD" &&
+        !options.csrfRetried &&
+        (await this.refreshCsrfToken(options.signal))
+      ) {
+        return this.request<T>(path, { ...options, csrfRetried: true });
+      }
       throw new Ton618ApiError(message, {
         status: response.status,
         code,
@@ -1019,6 +1099,23 @@ export class Ton618ApiClient {
       return undefined as T;
     }
     return JSON.parse(text) as T;
+  }
+
+  /**
+   * Re-read the session's CSRF token from /api/auth/me into the workspace store. True when a
+   * different token was stored (worth retrying a refused mutation with it).
+   */
+  private async refreshCsrfToken(signal?: AbortSignal): Promise<boolean> {
+    const before = getCsrfToken();
+    try {
+      const me = await this.request<AuthMe>("/api/auth/me", { signal });
+      const next = me?.csrfToken?.trim();
+      if (!next || next === before) return false;
+      useWorkspaceStore.getState().setCsrfToken(next);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Health & Bootstrap
@@ -1494,7 +1591,9 @@ export class Ton618ApiClient {
   createThread(input: CreateThreadInput): Promise<Thread> {
     return this.request<Thread>("/api/threads", {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
@@ -1828,7 +1927,9 @@ export class Ton618ApiClient {
   async sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
     const res = await this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
     if (!isSteeredTurnResponse(res)) {
       this.resolveAttachmentDataUrls([res], undefined);
@@ -1843,7 +1944,9 @@ export class Ton618ApiClient {
   tellThread(threadId: string, input: TellThreadInput): Promise<SendTurnResult> {
     return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/messages`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
@@ -1856,7 +1959,9 @@ export class Ton618ApiClient {
       `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/edit`,
       {
         method: "POST",
-        body: input,
+        body: input.attachments
+          ? { ...input, attachments: toWireAttachments(input.attachments) }
+          : input,
       },
     );
     this.resolveAttachmentDataUrls([res], undefined);
@@ -1887,7 +1992,9 @@ export class Ton618ApiClient {
       `/api/threads/${enc(threadId)}/steer`,
       {
         method: "POST",
-        body: attachments?.length ? { text, attachments } : { text },
+        body: attachments?.length
+          ? { text, attachments: toWireAttachments(attachments) }
+          : { text },
       },
     );
   }
@@ -1916,7 +2023,9 @@ export class Ton618ApiClient {
   askBtw(threadId: string, input: BtwQuestionInput): Promise<BtwAnswer> {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
@@ -2144,6 +2253,14 @@ export class Ton618ApiClient {
     return asArray<PairedDevice>(data);
   }
 
+  /** Mint a single-use setup key: `pair --key` then connects with this scope, no approval step. */
+  createDeviceSetupKey(access: PairedDevice["access"]): Promise<DeviceSetupKey> {
+    return this.request<DeviceSetupKey>("/api/devices/setup-keys", {
+      method: "POST",
+      body: { access },
+    });
+  }
+
   async listDevicePairings(signal?: AbortSignal): Promise<DevicePairing[]> {
     const data = await this.request<unknown>("/api/devices/pairings", {
       signal,
@@ -2276,9 +2393,28 @@ export class Ton618ApiClient {
     return this.request<AuthProviders>("/api/auth/providers", { signal });
   }
 
-  /** End the browser session. */
-  logout(): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  /** End the caller's session (cookie or session bearer token). `revoked` says one was ended. */
+  logout(): Promise<{ ok: boolean; revoked?: boolean }> {
+    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST" });
+  }
+
+  /** Where the caller is signed in (browsers, desktop app, CLI), most recently used first. */
+  async listAuthSessions(signal?: AbortSignal): Promise<AuthSession[]> {
+    const data = await this.request<unknown>("/api/auth/sessions", { signal });
+    return asArray<AuthSession>(data);
+  }
+
+  /** End one of the caller's sessions. */
+  revokeAuthSession(id: string): Promise<void> {
+    return this.request<void>(`/api/auth/sessions/${enc(id)}`, { method: "DELETE" });
+  }
+
+  /** End every session of the caller except the current one. */
+  revokeOtherAuthSessions(): Promise<{ revoked: number }> {
+    return this.request<{ revoked: number }>("/api/auth/sessions/revoke-others", {
+      method: "POST",
+      body: {},
+    });
   }
 
   // Developer mock sign-in (TON618_DEV_AUTH servers only; 404 elsewhere)
@@ -3209,14 +3345,14 @@ export class Ton618ApiClient {
   }
 
   topUp(input: TopUpInput): Promise<BillingAccount> {
-    return this.request<BillingAccount>("/api/billing/topup", {
+    return this.request<BillingAccount>("/api/admin/billing/topup", {
       method: "POST",
       body: input,
     });
   }
 
   changePlan(input: ChangePlanInput): Promise<BillingAccount> {
-    return this.request<BillingAccount>("/api/billing/plan", {
+    return this.request<BillingAccount>("/api/admin/billing/plan", {
       method: "POST",
       body: input,
     });
@@ -3553,10 +3689,32 @@ export class Ton618ApiClient {
     return this.request<LarkBindInfo>(`/api/connectors/lark/bind/${enc(token)}`, { signal });
   }
 
-  /** Link the Lark user behind `token` to the signed-in account. */
-  confirmLarkBind(token: string): Promise<LarkBindResult> {
-    return this.request<LarkBindResult>(`/api/connectors/lark/bind/${enc(token)}`, {
+  /** Start (or resume) the Feishu/Lark check of a binding link. */
+  startLarkBindVerify(token: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify`, { method: "POST" });
+  }
+
+  /** Poll the check; it links once Feishu/Lark confirms the account the link was sent to. */
+  pollLarkBindVerify(token: string, id: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify/${enc(id)}`, {
       method: "POST",
     });
+  }
+
+  /** Link the Lark account the check approved to the signed-in user. */
+  confirmLarkBindVerify(token: string, id: string): Promise<LarkBindVerify> {
+    return this.request<LarkBindVerify>(`/api/connectors/lark/bind/${enc(token)}/verify/${enc(id)}/confirm`, {
+      method: "POST",
+    });
+  }
+
+  /** Chat accounts linked to the signed-in user in the current workspace. */
+  async listMyLinkedAccounts(signal?: AbortSignal): Promise<ConnectorLinkedAccount[]> {
+    const data = await this.request<unknown>("/api/connectors/lark/linked-accounts", { signal });
+    return asArray<ConnectorLinkedAccount>(data);
+  }
+
+  unlinkMyLinkedAccount(id: string): Promise<void> {
+    return this.request<void>(`/api/connectors/lark/linked-accounts/${enc(id)}`, { method: "DELETE" });
   }
 }

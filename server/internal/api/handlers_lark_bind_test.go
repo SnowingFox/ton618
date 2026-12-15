@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -16,7 +17,7 @@ import (
 	"github.com/google/uuid"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
-	"github.com/SnowingFox/ton618/server/internal/auth"
+	auth2 "github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -46,6 +47,7 @@ func (s *recordingSender) count() int {
 // confirm as a member (the held message reaches the bot as that user), refuse a reused link, and
 // list/unlink linked senders. Also checks /issue from chat files an issue in the bot's project.
 func TestLarkBindLinkFlow(t *testing.T) {
+	lowerBindVerifyInterval(t)
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	lark := &apiFakeLark{}
@@ -117,6 +119,8 @@ func TestLarkBindLinkFlow(t *testing.T) {
 		t.Fatal("firstMessageAt not set")
 	}
 
+	auth := &fakeLarkUserAuth{}
+	srv.larkUserAuth = auth
 	token := "tok-" + suffix
 	pending, _ := json.Marshal(connectors.LarkPending{MessageID: "om_held", ChatID: "oc_dm", ChatType: "p2p", SenderOpen: "ou_ada", Text: "deploy status?"})
 	if err := store.CreateConnectorBindToken(ctx, connectors.HashBindToken(token), db.ConnectorBindToken{
@@ -132,33 +136,85 @@ func TestLarkBindLinkFlow(t *testing.T) {
 			rdr = bytes.NewBufferString(body)
 		}
 		req := httptest.NewRequest(method, path, rdr)
-		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{Kind: auth.PrincipalUser, UserID: u.ID, WorkspaceID: u.WorkspaceID, Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}}))
+		req = req.WithContext(auth2.WithPrincipal(req.Context(), auth2.Principal{Kind: auth2.PrincipalUser, UserID: u.ID, WorkspaceID: u.WorkspaceID, Role: auth2.RoleMember, Scopes: []auth2.Scope{auth2.ScopeAll}}))
 		router.ServeHTTP(rec, req)
 		return rec
 	}
 
+	// A member sees the link's state, never the held message or the sender (TON-132).
 	rec := as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
 	var info LarkBindInfo
 	_ = json.Unmarshal(rec.Body.Bytes(), &info)
-	if rec.Code != http.StatusOK || info.Status != "pending" || !info.Member || info.Message != "deploy status?" || info.Cloud != "Feishu" || info.BotID != bot.ID || info.SenderID != "ou_ada" || info.SenderWhere != "direct message" {
+	if rec.Code != http.StatusOK || info.Status != "pending" || !info.Member || info.Cloud != "Feishu" || info.Verify != nil {
 		t.Fatalf("bind info: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, leak := range []string{"deploy status?", "ou_ada", bot.ID, "Bind Bot", "Default"} {
+		if strings.Contains(rec.Body.String(), leak) {
+			t.Fatalf("pending bind info leaks %q: %s", leak, rec.Body.String())
+		}
 	}
 	if rec := as(member, http.MethodGet, "/api/connectors/lark/bind/nope", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown token: %d", rec.Code)
 	}
 
 	rec = as(outsider, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
-	_ = json.Unmarshal(rec.Body.Bytes(), &info)
-	if info.Member {
-		t.Fatalf("outsider reported as member: %s", rec.Body.String())
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"pending","member":false}` {
+		t.Fatalf("outsider bind info: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := as(outsider, http.MethodPost, "/api/connectors/lark/bind/"+token, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not_a_member") {
-		t.Fatalf("outsider confirm: %d %s", rec.Code, rec.Body.String())
+	if rec := as(outsider, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify", ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not_a_member") {
+		t.Fatalf("outsider verify: %d %s", rec.Code, rec.Body.String())
+	}
+	// The old one-click confirm links nobody now.
+	if rec := as(member, http.MethodPost, "/api/connectors/lark/bind/"+token, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "lark_check_required") {
+		t.Fatalf("legacy confirm: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_ada"); err == nil {
+		t.Fatal("legacy confirm linked the sender")
 	}
 
-	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+token, "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"delivered":true`) {
-		t.Fatalf("confirm: %d %s", rec.Code, rec.Body.String())
+	// Start the Feishu check; a reload resumes the same one.
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify", "")
+	var v LarkBindVerifyView
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.Status != "pending" || v.ID == "" || v.VerifyURL == "" || v.UserCode != "ABCD-EFGH" {
+		t.Fatalf("start verify: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "dev_") {
+		t.Fatalf("device code reached the browser: %s", rec.Body.String())
+	}
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify", "")
+	var again LarkBindVerifyView
+	_ = json.Unmarshal(rec.Body.Bytes(), &again)
+	if again.ID != v.ID || auth.beginCount() != 1 {
+		t.Fatalf("verify not resumed: %s (begins %d)", rec.Body.String(), auth.beginCount())
+	}
+	rec = as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &info)
+	if info.Verify == nil || info.Verify.ID != v.ID {
+		t.Fatalf("bind info without the open check: %s", rec.Body.String())
+	}
+	// Someone else (even a member) can't poll this member's check.
+	other, err := store.CreateUser(ctx, protocol.User{Name: "Bo " + suffix, Email: "bo-" + suffix + "@example.com", Role: "member"})
+	if err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, other.ID) })
+	auth.approve("ou_ada", "Ada Lark")
+	if rec := as(other, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify/"+v.ID, ""); !strings.Contains(rec.Body.String(), `"status":"expired"`) {
+		t.Fatalf("other member polled the check: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Lark confirms ou_ada; the member confirms once more: linked, the held message reaches
+	// the bot as the member.
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify/"+v.ID, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	if v.Status != "approved" || v.LarkName != "Ada Lark" {
+		t.Fatalf("approved: %s", rec.Body.String())
+	}
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+token+"/verify/"+v.ID+"/confirm", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.Status != "linked" || !v.Delivered || v.BotID != bot.ID {
+		t.Fatalf("poll verify: %d %s", rec.Code, rec.Body.String())
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for sender.count() == 0 && time.Now().Before(deadline) {
@@ -173,16 +229,22 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	if got.UserID != member.ID || !strings.Contains(got.Message, "deploy status?") || !strings.Contains(got.Message, "message_id=om_held") {
 		t.Fatalf("delivered %+v", got)
 	}
-	if ci, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_ada"); err != nil || ci.UserID != member.ID {
+	if ci, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_ada"); err != nil || ci.UserID != member.ID || ci.ExternalName != "Ada Lark" {
 		t.Fatalf("identity not linked: %+v %v", ci, err)
-	}
-
-	if rec := as(member, http.MethodPost, "/api/connectors/lark/bind/"+token, ""); rec.Code != http.StatusGone {
-		t.Fatalf("reused link: %d %s", rec.Code, rec.Body.String())
 	}
 	// The used link no longer keeps the sender's message.
 	if bt, err := store.GetConnectorBindToken(ctx, connectors.HashBindToken(token)); err != nil || string(bt.Pending) != "{}" {
 		t.Fatalf("consumed link still holds its message: %s %v", bt.Pending, err)
+	}
+	rec = as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &info)
+	if info.Status != "linked" || info.BotID != bot.ID {
+		t.Fatalf("status after linking: %s", rec.Body.String())
+	}
+	// Anyone else sees only "used".
+	rec = as(other, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
+	if !strings.Contains(rec.Body.String(), `"status":"used"`) || strings.Contains(rec.Body.String(), bot.ID) {
+		t.Fatalf("other's view of a used link: %s", rec.Body.String())
 	}
 
 	// A paused connector delivers nothing, so the page must not say the bot is on it.
@@ -197,18 +259,19 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	if _, err := store.UpdateConnector(ctx, pc); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	if rec := as(member, http.MethodPost, "/api/connectors/lark/bind/"+paused, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"delivered":false`) {
+	auth.reset()
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+paused+"/verify", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	auth.approve("ou_bob", "")
+	_ = as(member, http.MethodPost, "/api/connectors/lark/bind/"+paused+"/verify/"+v.ID, "")
+	rec = as(member, http.MethodPost, "/api/connectors/lark/bind/"+paused+"/verify/"+v.ID+"/confirm", "")
+	if !strings.Contains(rec.Body.String(), `"status":"linked"`) || strings.Contains(rec.Body.String(), `"delivered":true`) {
 		t.Fatalf("paused confirm: %d %s", rec.Code, rec.Body.String())
 	}
 	pc.Enabled = true
 	_, _ = store.UpdateConnector(ctx, pc)
 	if ci, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_bob"); err == nil {
 		_ = store.UnlinkConnectorIdentity(ctx, conn.ID, ci.ID)
-	}
-	rec = as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
-	_ = json.Unmarshal(rec.Body.Bytes(), &info)
-	if info.Status != "linked" {
-		t.Fatalf("status after linking = %q", info.Status)
 	}
 
 	// Linked senders: listed (member's workspace = default) and unlinkable.
@@ -221,8 +284,21 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	if rec := as(outsider, http.MethodGet, "/api/connectors/"+conn.ID+"/identities", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider listed identities: %d", rec.Code)
 	}
-	if rec := as(member, http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID, ""); rec.Code != http.StatusNoContent {
-		t.Fatalf("unlink: %d %s", rec.Code, rec.Body.String())
+	// TON-90: a plain member can't remove someone else's link on a captain they don't own
+	// (their own they can, see TestLarkLinkedAccountsSelfService).
+	if rec := as(other, http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("member unlinked someone else on a captain they don't own: %d %s", rec.Code, rec.Body.String())
+	}
+	admin := member
+	asAdmin := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, nil)
+		req = req.WithContext(auth2.WithPrincipal(req.Context(), auth2.Principal{Kind: auth2.PrincipalUser, UserID: admin.ID, WorkspaceID: admin.WorkspaceID, Role: auth2.RoleAdmin, Scopes: []auth2.Scope{auth2.ScopeAll}}))
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := asAdmin(http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink as admin: %d %s", rec.Code, rec.Body.String())
 	}
 	if _, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_ada"); err == nil {
 		t.Fatal("identity still linked")
@@ -239,4 +315,61 @@ func TestLarkBindLinkFlow(t *testing.T) {
 		link != "https://ton.example/bots/"+bot.ID+"?issue="+iss.Code {
 		t.Fatalf("issue %+v link %q", iss, link)
 	}
+}
+
+// fakeLarkUserAuth stands in for Feishu's device flow: Begin opens a check, Poll stays pending
+// until approve() names the Lark account that approved it.
+type fakeLarkUserAuth struct {
+	mu       sync.Mutex
+	begins   int
+	openID   string
+	name     string
+	denied   bool
+	approved bool
+}
+
+func (f *fakeLarkUserAuth) Begin(context.Context, protocol.LarkConnectorConfig) (connectors.LarkUserAuthBegin, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.begins++
+	return connectors.LarkUserAuthBegin{
+		DeviceCode: fmt.Sprintf("dev_%d", f.begins), VerifyURL: "https://accounts.feishu.cn/oauth/v1/device/verify?flow_id=x&user_code=ABCD-EFGH",
+		UserCode: "ABCD-EFGH", ExpiresIn: 5 * time.Minute,
+	}, nil
+}
+
+func (f *fakeLarkUserAuth) Poll(context.Context, protocol.LarkConnectorConfig, string) (connectors.LarkUserAuthPoll, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.denied:
+		return connectors.LarkUserAuthPoll{Err: &connectors.LarkOAuthError{Code: "access_denied"}}, nil
+	case f.approved:
+		return connectors.LarkUserAuthPoll{OpenID: f.openID, Name: f.name}, nil
+	}
+	return connectors.LarkUserAuthPoll{Pending: true}, nil
+}
+
+func (f *fakeLarkUserAuth) approve(openID, name string) {
+	f.mu.Lock()
+	f.openID, f.name, f.approved = openID, name, true
+	f.mu.Unlock()
+}
+
+func (f *fakeLarkUserAuth) reset() {
+	f.mu.Lock()
+	f.openID, f.name, f.approved, f.denied = "", "", false, false
+	f.mu.Unlock()
+}
+
+func (f *fakeLarkUserAuth) beginCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.begins
+}
+
+func lowerBindVerifyInterval(t *testing.T) {
+	old := larkBindVerifyMinInterval
+	larkBindVerifyMinInterval = 0
+	t.Cleanup(func() { larkBindVerifyMinInterval = old })
 }

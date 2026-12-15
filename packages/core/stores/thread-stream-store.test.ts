@@ -334,6 +334,29 @@ describe("useThreadStreamStore", () => {
     assert.equal(state.status, "running");
   });
 
+  it("records a plan the agent carried on with as proceeding, without a review request", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "plan_proposed",
+      turnId: TURN_ID,
+      planId: "plan_crew",
+      title: "Crew plan",
+      markdown: "1. Do A",
+      status: "proceeding",
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const plan = state.blocksById[state.planBlockIdByPlanId.plan_crew!] as PlanBlock;
+    assert.equal(plan.status, "proceeding");
+    assert.equal(state.pendingPlan, null);
+    assert.notEqual(state.status, "awaiting_plan");
+  });
+
   it("handles approval denial propagating to linked running tool call and question answers", () => {
     const store = useThreadStreamStore.getState();
 

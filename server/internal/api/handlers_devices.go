@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,9 +29,14 @@ import (
 //
 //  1. The daemon calls POST /devices/pair/start (unauthenticated, rate-limited per IP) and
 //     shows the code; it keeps the pollSecret (only its sha256 is stored).
-//  2. A signed-in user approves the code (POST /devices/pairings/{id|code}/approve). The
-//     server picks node id `device-<8hex>` / `pool-<8hex>`, registers the node row and mints a
-//     node token through auth.Authenticator.
+//  2. A signed-in user approves the code (POST /devices/pairings/{code}/approve). TON-121: the
+//     code is the proof that the approver is looking at the computer being added. It is shown
+//     only by the daemon and never listed to other users, and an approval must name it (a
+//     pairing id alone is refused). A keyless pairing belongs to no workspace until then: the
+//     user who types its code adds the device to their own workspace as theirs. Single use,
+//     5 minutes, wrong guesses rate-limited per user. The server picks node id
+//     `device-<32hex>` / `pool-<32hex>`, registers the node row and mints a node token through
+//     auth.Authenticator.
 //  3. The daemon's next POST /devices/pair/poll claims the pairing (exactly once, CAS in the
 //     DB) and receives the token. Later polls see status "claimed" and no token.
 //
@@ -39,9 +45,10 @@ import (
 // revokes the lost token and mints a fresh one, so nothing secret is ever written to the DB.
 
 const (
-	pairingTTL          = 10 * time.Minute
-	pairStartPerMinute  = 10 // per client IP
-	maxPendingPairings  = 200
+	pairingTTL          = 5 * time.Minute
+	pairStartPerMinute  = 10                        // keyless pair/start per client IP
+	approveFailsPerMin  = 10                        // wrong codes per approving user (and per client IP) before a minute's pause
+	maxPendingPairings  = 1000                      // keyless, server-wide; each client IP holds at most 10/min × 5 min
 	pairingCodeLetters  = "ABCDEFGHJKMNPQRSTUVWXYZ" // no I, L, O
 	pairingCodeDigits   = "23456789"                // no 0, 1
 	deviceAccessShared  = "shared"
@@ -59,11 +66,12 @@ type pairingState struct {
 	mu     sync.Mutex
 	tokens map[string]pendingToken // pairing id → token
 	starts map[string][]time.Time  // client ip → recent pair/start times
+	fails  map[string][]time.Time  // approving user → recent wrong codes
 	now    func() time.Time
 }
 
 func newPairingState() *pairingState {
-	return &pairingState{tokens: map[string]pendingToken{}, starts: map[string][]time.Time{}, now: time.Now}
+	return &pairingState{tokens: map[string]pendingToken{}, starts: map[string][]time.Time{}, fails: map[string][]time.Time{}, now: time.Now}
 }
 
 func (p *pairingState) sweepLocked(now time.Time) {
@@ -72,19 +80,36 @@ func (p *pairingState) sweepLocked(now time.Time) {
 			delete(p.tokens, id)
 		}
 	}
-	for ip, times := range p.starts {
-		kept := times[:0]
-		for _, at := range times {
-			if now.Sub(at) < time.Minute {
-				kept = append(kept, at)
+	for _, m := range []map[string][]time.Time{p.starts, p.fails} {
+		for key, times := range m {
+			kept := times[:0]
+			for _, at := range times {
+				if now.Sub(at) < time.Minute {
+					kept = append(kept, at)
+				}
+			}
+			if len(kept) == 0 {
+				delete(m, key)
+			} else {
+				m[key] = kept
 			}
 		}
-		if len(kept) == 0 {
-			delete(p.starts, ip)
-		} else {
-			p.starts[ip] = kept
-		}
 	}
+}
+
+// approveBlocked reports whether user has typed too many wrong codes in the last minute.
+func (p *pairingState) approveBlocked(user string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sweepLocked(p.now())
+	return len(p.fails[user]) >= approveFailsPerMin
+}
+
+// approveFailed records a wrong code from user.
+func (p *pairingState) approveFailed(user string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fails[user] = append(p.fails[user], p.now())
 }
 
 // allowStart records a pair/start from ip and reports whether it is within the rate limit.
@@ -152,9 +177,11 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newDeviceNodeID returns `device-<8hex>` or `pool-<8hex>`.
+// newDeviceNodeID returns `device-<32hex>` or `pool-<32hex>`: 128 random bits (TON-114), so
+// a node id that leaks (target ids, pairing events) cannot be guessed for another device.
+// Devices paired before keep their old `device-<8hex>` ids.
 func newDeviceNodeID(kind string) (string, error) {
-	buf := make([]byte, 4)
+	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
@@ -181,14 +208,23 @@ func normalizeAccess(access string) (string, bool) {
 	return "", false
 }
 
-// clientIP is the TCP peer of r for rate limits: auth.PeerAddr, captured before chi's RealIP
-// rewrites RemoteAddr from client-controlled X-Forwarded-For / X-Real-IP headers (which would
-// let a caller pick a fresh "IP" per request).
+// clientIP is the client address of r for rate limits: the TCP peer (auth.PeerAddr, captured
+// before chi's RealIP rewrites RemoteAddr from client-controlled X-Forwarded-For / X-Real-IP
+// headers, which would let a caller pick a fresh "IP" per request). Behind the Cloudflare
+// tunnel every request's peer is the local cloudflared, so one bucket would hold every user
+// (TON-121): when the peer is loopback, CF-Connecting-IP (set by cloudflared from the edge;
+// Cloudflare overwrites any client-sent value) names the real client. A non-loopback peer's
+// header is ignored, so a direct caller cannot pick its own bucket.
 func clientIP(r *http.Request) string {
 	addr := auth.PeerAddr(r)
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return addr
+		host = addr
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
+		if cf := net.ParseIP(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); cf != nil {
+			return "cf:" + cf.String()
+		}
 	}
 	return host
 }
@@ -233,6 +269,11 @@ func (s *Server) broadcastPairing(p db.DevicePairing) {
 	if s.realtimeHub == nil {
 		return
 	}
+	// A keyless pairing (and its code) belongs to no tenant on a multi-tenant server: its code
+	// is the only proof of presence, so it is never pushed to anyone (TON-121).
+	if s.cfg.AuthMode == "jwt" && p.WorkspaceID == s.workspaceID {
+		return
+	}
 	cp := p
 	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
 		WorkspaceID: p.WorkspaceID,
@@ -251,24 +292,37 @@ func (s *Server) approveURL(r *http.Request, code string) string {
 		}
 		base = scheme + "://" + r.Host
 	}
-	return base + "/machines?pair=" + url.QueryEscape(code)
+	// The link opens the approve dialog without the code: the approver types the code the
+	// device shows (TON-121), so a shared or leaked link alone approves nothing. In local mode
+	// (one human, pairings listed) the code is kept so the link opens that request.
+	if s.cfg.AuthMode == "jwt" {
+		return base + "/devices?approve=code"
+	}
+	return base + "/devices?pair=" + url.QueryEscape(code)
 }
 
 // POST /api/devices/pair/start (unauthenticated)
 func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
-	if !s.pairing.allowStart(clientIP(r)) {
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pairing requests; try again in a minute")
-		return
-	}
 	var in struct {
 		Hostname string `json:"hostname"`
 		OS       string `json:"os"`
 		Arch     string `json:"arch"`
 		Name     string `json:"name"`
 		Kind     string `json:"kind"`
+		SetupKey string `json:"setupKey"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	// Rate limits are per real client (CF-Connecting-IP behind the tunnel). A setup key has its
+	// own bucket, so anonymous keyless starts never block someone adding a device with a key.
+	bucket := clientIP(r)
+	if strings.TrimSpace(in.SetupKey) != "" {
+		bucket = "key:" + bucket
+	}
+	if !s.pairing.allowStart(bucket) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pairing requests; try again in a minute")
 		return
 	}
 	kind, ok := normalizePairKind(in.Kind)
@@ -286,7 +340,38 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	for _, p := range expired {
 		s.broadcastPairing(p)
 	}
-	if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
+	// A setup key (minted in the Add a device dialog) carries who is adding the device, to
+	// which workspace and with what scope: the pairing is approved on the spot. A keyless
+	// pairing is parked in the server's own workspace (the row needs one) but belongs to no
+	// tenant: it is never listed to anyone in jwt mode and is approved only by its code.
+	var key *setupKeyGrant
+	pairWS := s.workspaceID
+	if raw := strings.TrimSpace(in.SetupKey); raw != "" {
+		grant, err := s.consumeSetupKey(ctx, raw)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
+			return
+		}
+		// The grant is re-checked against the minter's membership now (TON-105): a key minted
+		// by someone removed since, or demoted from admin, does not add their device.
+		role, err := s.db.GetWorkspaceMemberRole(ctx, grant.WorkspaceID, grant.UserID)
+		if err != nil && !(errors.Is(err, db.ErrNotFound) && s.cfg.AuthMode != "jwt" && grant.UserID == s.userID) {
+			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key's owner is no longer a member of the workspace; copy a fresh command from Add a device")
+			return
+		}
+		if err == nil && !auth.Role(role).AtLeast(auth.RoleAdmin) {
+			grant.Admin = false
+			if grant.Access == deviceAccessShared {
+				grant.Access = deviceAccessPrivate
+			}
+		}
+		if kind == "pool" && !grant.Admin {
+			writeError(w, http.StatusForbidden, "forbidden", "only admins can add hosts for cloud machines")
+			return
+		}
+		key = &grant
+		pairWS = grant.WorkspaceID
+	} else if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pending pairings")
 		return
 	}
@@ -305,7 +390,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		}
 		created, err = s.db.CreateDevicePairing(ctx, db.DevicePairing{
 			ID:             uuid.NewString(),
-			WorkspaceID:    s.workspaceID,
+			WorkspaceID:    pairWS,
 			Code:           code,
 			PollSecretHash: sha256Hex(pollSecret),
 			Hostname:       clip(in.Hostname, 255),
@@ -323,6 +408,25 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		break
+	}
+	if key != nil {
+		access := key.Access
+		if kind == "pool" {
+			access = deviceAccessShared // pool hosts run everyone's machines
+		}
+		caller := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: key.WorkspaceID, UserID: key.UserID}
+		if _, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access); err != nil {
+			writePairingDecisionError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"pairingId":  created.ID,
+			"code":       created.Code,
+			"pollSecret": pollSecret,
+			"expiresAt":  created.ExpiresAt.UTC().Format(time.RFC3339),
+			"approved":   true,
+		})
+		return
 	}
 	s.broadcastPairing(created)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -382,7 +486,22 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.broadcastPairing(claimed)
-		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingApproved, "nodeId": claimed.NodeID, "token": token})
+		// The device shows who added it and where, so a person who sees a stranger's name
+		// knows at once that someone else typed their code (TON-121).
+		approvedBy, workspaceName := "", ""
+		if u, err := s.db.GetUser(ctx, claimed.ApprovedBy); err == nil {
+			approvedBy = strings.TrimSpace(u.Email)
+			if approvedBy == "" {
+				approvedBy = strings.TrimSpace(u.Name)
+			}
+		}
+		if ws, err := s.db.GetWorkspace(ctx, claimed.WorkspaceID); err == nil {
+			workspaceName = strings.TrimSpace(ws.Name)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": db.PairingApproved, "nodeId": claimed.NodeID, "token": token,
+			"approvedBy": approvedBy, "workspaceName": workspaceName,
+		})
 	case db.PairingClaimed:
 		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingClaimed, "nodeId": p.NodeID})
 	default:
@@ -402,16 +521,63 @@ func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, er
 	return s.auth.IssueNodeToken(ctx, p.WorkspaceID, p.NodeID, p.Kind, "", 0, 0)
 }
 
-// findPairing resolves a pairing by id or by code within workspaceID.
-func (s *Server) findPairing(ctx context.Context, workspaceID, idOrCode string) (db.DevicePairing, error) {
+// errPairingCodeRequired: an approval named a pairing by id instead of the code shown on the
+// device (TON-121: the code is what proves the approver sees the computer being added).
+var errPairingCodeRequired = errors.New("approve with the code shown on the device")
+
+// errPairingTooManyGuesses: the caller typed too many wrong codes in the last minute.
+var errPairingTooManyGuesses = errors.New("too many wrong codes; wait a minute and check the code on the device")
+
+// findPairingForDecision resolves the pairing an approve/reject names, for caller.
+//   - By code (what the daemon prints, case-insensitive, dash optional): a keyless pairing
+//     (parked in the server's workspace) or one in the caller's own workspace.
+//   - By id: only a pairing already in the caller's own workspace, and in jwt mode never a
+//     keyless one (ids appear in links and events; the code alone proves presence).
+//
+// Anything else is ErrNotFound, and a code miss counts toward the caller's guess limit.
+func (s *Server) findPairingForDecision(ctx context.Context, r *http.Request, caller auth.Principal, callerWS, idOrCode string) (db.DevicePairing, error) {
 	idOrCode = strings.TrimSpace(idOrCode)
-	if _, err := uuid.Parse(idOrCode); err == nil {
-		return s.db.GetDevicePairing(ctx, idOrCode)
+	who := strings.TrimSpace(caller.UserID)
+	if who == "" {
+		who = "ws:" + callerWS
 	}
-	return s.db.GetDevicePairingByCode(ctx, workspaceID, idOrCode)
+	// Wrong codes count per user and per real client address, so many throwaway accounts on
+	// one machine don't multiply the guesses.
+	ip := "ip:" + clientIP(r)
+	if s.pairing.approveBlocked(who) || s.pairing.approveBlocked(ip) {
+		return db.DevicePairing{}, errPairingTooManyGuesses
+	}
+	keyless := func(p db.DevicePairing) bool { return p.WorkspaceID == s.workspaceID }
+	ownWS := func(p db.DevicePairing) bool { return callerWS != "" && p.WorkspaceID == callerWS }
+	if _, err := uuid.Parse(idOrCode); err == nil {
+		p, err := s.db.GetDevicePairing(ctx, idOrCode)
+		if err != nil {
+			return db.DevicePairing{}, err
+		}
+		if ownWS(p) && !(s.cfg.AuthMode == "jwt" && keyless(p)) {
+			return p, nil
+		}
+		if keyless(p) {
+			return db.DevicePairing{}, errPairingCodeRequired
+		}
+		return db.DevicePairing{}, db.ErrNotFound
+	}
+	p, err := s.db.FindDevicePairingByCode(ctx, idOrCode)
+	if err == nil && (keyless(p) || ownWS(p)) {
+		return p, nil
+	}
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return db.DevicePairing{}, err
+	}
+	s.pairing.approveFailed(who)
+	s.pairing.approveFailed(ip)
+	return db.DevicePairing{}, db.ErrNotFound
 }
 
-// GET /api/devices/pairings → pending pairings
+// GET /api/devices/pairings → pending pairings the caller may decide. In jwt mode keyless
+// pairings are never listed (TON-121: anyone could otherwise approve a stranger's computer);
+// they are approved by typing the code the device shows. In local mode the one human owns
+// the server, so its own pending pairings are listed as before.
 func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireUser(w, r); !ok {
 		return
@@ -421,7 +587,12 @@ func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 	for _, p := range expired {
 		s.broadcastPairing(p)
 	}
-	list, err := s.db.ListPendingDevicePairings(r.Context(), s.callerWorkspaceID(r), now)
+	ws := s.callerWorkspaceID(r)
+	if s.cfg.AuthMode == "jwt" && (ws == "" || ws == s.workspaceID) {
+		writeJSON(w, http.StatusOK, []db.DevicePairing{})
+		return
+	}
+	list, err := s.db.ListPendingDevicePairings(r.Context(), ws, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -431,8 +602,12 @@ func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 
 func writePairingDecisionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errPairingCodeRequired):
+		writeError(w, http.StatusBadRequest, "pairing_code_required", "Type the code shown on the computer you're adding.")
+	case errors.Is(err, errPairingTooManyGuesses):
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many wrong codes. Wait a minute, then type the code shown on the device.")
 	case errors.Is(err, db.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "pairing not found")
+		writeError(w, http.StatusNotFound, "not_found", "No device is waiting with that code. Check the code on the device; codes expire after 5 minutes.")
 	case errors.Is(err, db.ErrPairingNotPending):
 		writeError(w, http.StatusConflict, "pairing_not_pending", "this pairing was already decided or has expired")
 	default:
@@ -461,14 +636,18 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
-	p, err := s.findPairing(ctx, wsID, chi.URLParam(r, "id"))
+	p, err := s.findPairingForDecision(ctx, r, caller, wsID, chi.URLParam(r, "id"))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
 	}
-	// Approve into the approving user's workspace (pair/start is unauthenticated so it starts in default workspace).
+	// Approve into the approving user's own workspace (a keyless pair/start has none).
 	targetWS := wsID
 	if targetWS == "" {
+		if s.cfg.AuthMode == "jwt" {
+			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
+			return
+		}
 		targetWS = p.WorkspaceID
 	}
 	if p.Kind == "pool" && access != deviceAccessShared {
@@ -479,31 +658,44 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "only admins can add shared devices and pool hosts")
 		return
 	}
+	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access)
+	if err != nil {
+		writePairingDecisionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+type approvedPairing struct {
+	Pairing db.DevicePairing `json:"pairing"`
+	Device  pairedDevice     `json:"device"`
+}
+
+// approvePairing approves pending pairing p into targetWS as caller: it mints the node token
+// (held in memory until the daemon's next poll), registers the device node and, for a device
+// (not a pool host), its execution target. Callers check permissions and the access first.
+func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string) (approvedPairing, error) {
 	now := time.Now().UTC()
 	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
-		writePairingDecisionError(w, db.ErrPairingNotPending)
-		return
+		return approvedPairing{}, db.ErrPairingNotPending
 	}
 
 	nodeID, err := newDeviceNodeID(p.Kind)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		return approvedPairing{}, err
 	}
 	token, err := s.auth.IssueNodeToken(ctx, targetWS, nodeID, p.Kind, "", 0, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "token_issue_failed", err.Error())
-		return
+		return approvedPairing{}, fmt.Errorf("issue node token: %w", err)
 	}
-	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingApproved, nodeID, caller.UserID, now)
+	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingApproved, nodeID, caller.UserID, targetWS, now)
 	if err != nil {
 		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
-		writePairingDecisionError(w, err)
-		return
+		return approvedPairing{}, err
 	}
 	s.pairing.putToken(decided.ID, nodeID, token, decided.ExpiresAt)
 
-	name := clip(in.Name, 255)
+	name := clip(requestedName, 255)
 	if name == "" {
 		name = decided.RequestedName
 	}
@@ -525,16 +717,49 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		OwnerUserID: caller.UserID,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		return approvedPairing{}, err
 	}
+	s.ensureDeviceTarget(ctx, device)
 	s.telemetry.Audit(telemetry.AuditEntry{
-		Time: now, WorkspaceID: decided.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
+		Time: now, WorkspaceID: targetWS, ActorKind: string(caller.Kind), ActorID: caller.UserID,
 		Action: "node.pair", Resource: "node:" + nodeID, Outcome: "allowed",
 		Detail: map[string]any{"kind": decided.Kind, "access": access, "hostname": decided.Hostname, "pairingId": decided.ID},
 	})
 	s.broadcastPairing(decided)
-	writeJSON(w, http.StatusOK, map[string]any{"pairing": decided, "device": s.pairedDeviceJSON(device)})
+	return approvedPairing{Pairing: decided, Device: s.pairedDeviceJSON(device)}, nil
+}
+
+// ensureDeviceTarget gives a device node its execution target (best effort: the device is
+// paired either way, and the next approve/enroll/rename retries).
+func (s *Server) ensureDeviceTarget(ctx context.Context, device db.PairedDeviceRow) {
+	if device.Kind != "device" || s.db == nil {
+		return
+	}
+	tgt, err := s.db.EnsureDeviceTarget(ctx, device)
+	if err != nil {
+		return
+	}
+	s.broadcastDeviceTarget(tgt, device)
+}
+
+// broadcastDeviceTarget tells clients a device target changed. A personal device's target
+// goes only to its owner.
+func (s *Server) broadcastDeviceTarget(tgt protocol.ExecutionTarget, device db.PairedDeviceRow) {
+	if s.realtimeHub == nil {
+		return
+	}
+	cp := tgt
+	ev := protocol.WorkspaceEvent{
+		WorkspaceID: tgt.WorkspaceID,
+		Type:        "target.status",
+		TargetID:    tgt.ID,
+		Status:      string(tgt.Status),
+		Target:      &cp,
+	}
+	if device.Access != deviceAccessShared {
+		ev.OnlyUserID = device.OwnerUserID
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(ev)
 }
 
 // POST /api/devices/pairings/{id}/reject
@@ -544,12 +769,12 @@ func (s *Server) handleRejectPairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	p, err := s.findPairing(ctx, s.callerWorkspaceID(r), chi.URLParam(r, "id"))
+	p, err := s.findPairingForDecision(ctx, r, caller, s.callerWorkspaceID(r), chi.URLParam(r, "id"))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
 	}
-	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingRejected, "", caller.UserID, time.Now().UTC())
+	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingRejected, "", caller.UserID, "", time.Now().UTC())
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
@@ -601,11 +826,30 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	return out
 }
 
-func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
-	return isWorkspaceAdmin(p) || n.Access == deviceAccessShared || n.OwnerUserID == p.UserID
+// personalDevice reports whether n is someone's personal device: usable, visible and
+// manageable only by the person who added it, workspace admins included (TON-89, TON-105).
+// Shared devices and pool hosts are the workspace's; a legacy device without an owner is
+// treated as the workspace's too.
+func personalDevice(n db.PairedDeviceRow) bool {
+	return n.Kind != "pool" && n.Access != deviceAccessShared && n.OwnerUserID != ""
 }
 
+// canSeeDevice: the workspace's devices are visible to every member; a personal device only
+// to its owner (sessions and API keys alike; an admin sees only their own).
+func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
+	return true
+}
+
+// canManageDevice: a personal device is renamed, shared or revoked by its owner only (an admin
+// cannot turn someone's computer into a shared one); the workspace's devices by admins (and
+// whoever added them).
 func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
 	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
 }
 
@@ -675,6 +919,7 @@ func (s *Server) handleEnrollDesktopDevice(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "enroll_failed", err.Error())
 		return
 	}
+	s.ensureDeviceTarget(ctx, dev)
 	_ = s.auth.RevokeNodeTokens(ctx, dev.NodeID)
 	token, err := s.auth.IssueNodeToken(ctx, dev.WorkspaceID, dev.NodeID, "device", "", 0, 0)
 	if err != nil {
@@ -757,6 +1002,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "device not found")
 		return
+	}
+	if updated.Kind == "device" {
+		// The device's target follows its name; access changes who sees it.
+		_ = s.db.RenameDeviceTarget(r.Context(), updated.NodeID, name)
+		s.ensureDeviceTarget(r.Context(), updated)
 	}
 	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
 }

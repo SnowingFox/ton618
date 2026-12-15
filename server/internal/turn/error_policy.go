@@ -36,8 +36,11 @@ type turnFailureInput struct {
 	RouteMeta         harness.RouteMeta
 	IsCloudMachine    bool
 	UsedPlatformRelay bool
-	Code              string
-	Message           string
+	// TargetName / WebSignIn: where the turn ran and whether it carried a web sign-in.
+	TargetName string
+	WebSignIn  bool
+	Code       string
+	Message    string
 }
 
 type turnFailureResult struct {
@@ -54,11 +57,14 @@ func (c *Coordinator) classifyErrorForTurn(
 	m *managedTurn,
 	rawCode, rawMessage string,
 ) turnFailureResult {
-	var isCloudMachine, usedPlatformRelay bool
+	var isCloudMachine, usedPlatformRelay, webSignIn bool
+	var targetName string
 	if m != nil {
 		c.mu.RLock()
 		isCloudMachine = m.isCloudMachine
 		usedPlatformRelay = m.usedPlatformRelay
+		targetName = m.targetName
+		webSignIn = m.webSignIn
 		c.mu.RUnlock()
 	}
 
@@ -83,6 +89,8 @@ func (c *Coordinator) classifyErrorForTurn(
 		RouteMeta:         routeMeta,
 		IsCloudMachine:    isCloudMachine,
 		UsedPlatformRelay: usedPlatformRelay,
+		TargetName:        targetName,
+		WebSignIn:         webSignIn,
 		Code:              rawCode,
 		Message:           rawMessage,
 	})
@@ -124,14 +132,17 @@ func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 		}
 	}
 
-	// 2. Preserve Ton618 billing / credit admission errors.
-	if isBillingErrorCode(code) {
+	// 2. Preserve Ton618 billing / credit admission errors, but only where ton618 bills: the
+	//    Official gateway, its platform relay and cloud machines. A user's own subscription or
+	//    key is never out of ton618 credits (TON-92); a credits error there is its provider's own
+	//    and falls through to the user-gateway pass-through below.
+	managedRoute := isManagedGatewayRoute(in.RouteKind, in.RouteMeta)
+	if isBillingErrorCode(code) && (managedRoute || in.IsCloudMachine || in.UsedPlatformRelay) {
 		return turnFailureResult{
 			Code:    code,
 			Message: msg,
 		}
 	}
-	managedRoute := isManagedGatewayRoute(in.RouteKind, in.RouteMeta)
 	if managedRoute && isOfficialBillingErrorText(msg) {
 		outCode := code
 		if outCode == "" || isGenericHarnessErrorCode(outCode) {
@@ -198,7 +209,7 @@ func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 	// 5. Route problems the user can fix (subscription not connected, key rejected, Official
 	//    gateway unconfigured) get a classified code and one actionable sentence; the raw error
 	//    is logged server-side (Sanitized).
-	if re := classifyRouteFailure(in.Harness, in.RouteKind, in.RouteMeta, code, msg); re != nil {
+	if re := classifyRouteFailure(in.Harness, in.RouteKind, in.RouteMeta, code, msg, routeFailureContext{TargetName: in.TargetName, WebSignIn: in.WebSignIn}); re != nil {
 		return turnFailureResult{Code: re.Code, Message: re.Message, Sanitized: re.Message != msg}
 	}
 

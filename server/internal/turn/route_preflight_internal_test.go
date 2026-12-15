@@ -18,35 +18,45 @@ func TestClassifyRouteFailure(t *testing.T) {
 		msg      string
 		wantCode string // "" = not a route failure
 		wantIn   string
+		rc       routeFailureContext
 	}{
-		{"claude not logged in", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
-			"claude_error", "Invalid API key · Please run /login", ErrorCodeSubscriptionNotConnected, "Claude subscription not connected"},
-		{"codex not logged in", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:codex"},
-			"codex_error", "Not logged in. Run `codex login` first.", ErrorCodeSubscriptionNotConnected, "Codex subscription not connected"},
-		{"subscription token expired", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
-			"gateway_auth_error", "API Error: 401 OAuth token has expired", ErrorCodeUpstreamAuth, "Reconnect it in Settings > Models"},
+		{"claude not logged in (CLI login)", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"claude_error", "Invalid API key · Please run /login", ErrorCodeSubscriptionNotConnected, "Claude is signed out on owner-mac. Run `claude auth login`", routeFailureContext{TargetName: "owner-mac"}},
+		{"codex not logged in (CLI login)", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:codex"},
+			"codex_error", "Not logged in. Run `codex login` first.", ErrorCodeSubscriptionNotConnected, "Codex is signed out on this computer.", routeFailureContext{TargetName: "Local Machine"}},
+		{"codex 401 on a signed-out CLI", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:codex"},
+			"codex_error", "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a69e5ff4a8eb8ace-NRT, request id: req_d953",
+			ErrorCodeSubscriptionNotConnected, "Codex is signed out on owner-mac. Run `codex login` on that computer, or sign in to Codex in Settings > Models.", routeFailureContext{TargetName: "owner-mac"}},
+		{"claude not logged in (web sign-in)", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"claude_error", "Invalid API key · Please run /login", ErrorCodeSubscriptionNotConnected, "Claude subscription not connected", routeFailureContext{WebSignIn: true}},
+		{"web sign-in token expired", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"gateway_auth_error", "API Error: 401 OAuth token has expired", ErrorCodeUpstreamAuth, "Reconnect it in Settings > Models", routeFailureContext{WebSignIn: true}},
 		{"official not configured", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model."},
+			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model.", routeFailureContext{}},
 		{"official maker missing", protocol.HarnessOpenCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Pick another model"},
+			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Pick another model", routeFailureContext{}},
 		{"official unreachable", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model."},
+			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model.", routeFailureContext{}},
 		{"byok key rejected", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter", Provider: "openrouter"},
-			"provider_error", "API Error: 401 invalid x-api-key", ErrorCodeUpstreamAuth, "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 invalid x-api-key"},
+			"provider_error", "API Error: 401 invalid x-api-key", ErrorCodeUpstreamAuth, "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 invalid x-api-key", routeFailureContext{}},
 		{"byok key missing", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "DeepSeek"},
-			"", "missing api key for provider", ErrorCodeMissingAPIKey, "No API key for DeepSeek"},
+			"", "missing api key for provider", ErrorCodeMissingAPIKey, "No API key for DeepSeek", routeFailureContext{}},
 		{"preclassified code passes", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{},
-			ErrorCodeSubscriptionNotConnected, "Codex subscription not connected.", ErrorCodeSubscriptionNotConnected, "Codex"},
+			ErrorCodeSubscriptionNotConnected, "Codex subscription not connected.", ErrorCodeSubscriptionNotConnected, "Codex", routeFailureContext{}},
 		{"official 5xx is not a route failure", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"llm_error", "API Error: 500 internal server error", "", ""},
+			"llm_error", "API Error: 500 internal server error", "", "", routeFailureContext{}},
 		{"rate limit is not a route failure", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
-			"rate_limited", "API Error: 429 rate limit", "", ""},
+			"rate_limited", "API Error: 429 rate limit", "", "", routeFailureContext{}},
 		{"magpie auth stays a gateway error", protocol.HarnessClaudeCode, protocol.RouteKindMagpie, harness.RouteMeta{RouteID: "magpie"},
-			"gateway_auth_error", "API Error: 401 invalid api key", "", ""},
+			"gateway_auth_error", "API Error: 401 invalid api key", "", "", routeFailureContext{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := classifyRouteFailure(tc.h, tc.kind, tc.meta, tc.code, tc.msg)
+			got := classifyRouteFailure(tc.h, tc.kind, tc.meta, tc.code, tc.msg, tc.rc)
+			if got != nil && tc.kind == protocol.RouteKindSubscription &&
+				(strings.Contains(got.Message, "api.openai.com") || strings.Contains(got.Message, "request id") || strings.Contains(got.Message, "Details:")) {
+				t.Fatalf("subscription copy leaks the raw provider error: %q", got.Message)
+			}
 			if got != nil && got.Code == ErrorCodeOfficialUnavailable &&
 				(strings.Contains(got.Message, "Settings") || strings.Contains(strings.ToLower(got.Message), "your own")) {
 				t.Fatalf("Official copy points at the user's own key or subscription: %q", got.Message)
@@ -120,7 +130,7 @@ func TestOfficialUnavailableCopyNeverPointsAtOwnCredentials(t *testing.T) {
 		}
 	}
 	got := classifyRouteFailure(protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-		"official_unavailable", "The Official gateway isn't set up on this server yet. Pick another model or add your own key in Settings > Models.")
+		"official_unavailable", "The Official gateway isn't set up on this server yet. Pick another model or add your own key in Settings > Models.", routeFailureContext{})
 	if got == nil || strings.Contains(got.Message, "own key") || strings.Contains(got.Message, "Settings") {
 		t.Fatalf("a persisted old message passed through: %+v", got)
 	}

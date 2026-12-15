@@ -76,3 +76,32 @@ func TestResolveNodeExplicitID(t *testing.T) {
 		t.Fatalf("unknown id must not fall back: %v", err)
 	}
 }
+
+// TestNoDefaultNodeNeverPicksAConnectedDaemon is the TON-114 / TON-119 root: on a jwt server a
+// request that names no node must not resolve to "the first connected daemon" (some tenant's
+// device) nor to the embedded host; named nodes still resolve.
+func TestNoDefaultNodeNeverPicksAConnectedDaemon(t *testing.T) {
+	hub := node.NewNodeHub("default", nil)
+	daemon := stubRuntime{info: protocol.NodeInfo{ID: "device-victim"}}
+	hub.RegisterRuntime(daemon)
+	if rt, ok := hub.DefaultNode(); !ok || rt.Info().ID != "device-victim" {
+		t.Fatalf("local-mode hub should still default to the only daemon, got %v %v", rt, ok)
+	}
+	hub.SetNoDefaultNode(true)
+	if rt, ok := hub.DefaultNode(); ok {
+		t.Fatalf("DefaultNode = %s with SetNoDefaultNode(true), want none", rt.Info().ID)
+	}
+	if _, err := node.ResolveNode(hub, ""); !errors.Is(err, node.ErrNodeUnavailable) {
+		t.Fatalf("ResolveNode(\"\") = %v, want ErrNodeUnavailable", err)
+	}
+	if _, err := node.ResolveTargetNode(hub, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}); !errors.Is(err, node.ErrNodeUnavailable) {
+		t.Fatalf("an ssh target without node resolved to a daemon: %v", err)
+	}
+	hub.RegisterEmbedded(stubRuntime{info: protocol.NodeInfo{ID: "local-node", Embedded: true}})
+	if _, ok := hub.DefaultNode(); ok {
+		t.Fatalf("the embedded host is no default node either in jwt mode")
+	}
+	if rt, err := node.ResolveNode(hub, "device-victim"); err != nil || rt.Info().ID != "device-victim" {
+		t.Fatalf("a named node must still resolve: %v %v", rt, err)
+	}
+}

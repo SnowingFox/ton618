@@ -150,6 +150,8 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	mergedText := input.Text
 	mergedAttachments := append([]protocol.TurnAttachment(nil), input.Attachments...)
 	mergedIDs := []string{steerID}
+	queuedAt := time.Now()
+	fromPerson := input.FromPerson
 
 	// If an earlier steer is still unconsumed in Claude's async queue, cancel it and fold
 	// both messages into ONE combined frame instead of feeding them one by one.
@@ -197,6 +199,10 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 					}
 					ids = append(ids, steerID)
 					mergedIDs = ids
+					if cur.fromPerson && (!fromPerson || cur.queuedAt.Before(queuedAt)) {
+						queuedAt = cur.queuedAt
+					}
+					fromPerson = fromPerson || cur.fromPerson
 					for _, oldID := range ids {
 						if oldID != steerID {
 							t.steerAlias[oldID] = steerID
@@ -220,6 +226,8 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 		mergedIDs:   mergedIDs,
 		text:        mergedText,
 		attachments: mergedAttachments,
+		queuedAt:    queuedAt,
+		fromPerson:  fromPerson,
 	}
 	t.lastPendingSteerID = steerID
 	t.steers = append(t.steers, input.Text)
@@ -242,6 +250,11 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 		t.stateMu.Unlock()
 		return SteerReceipt{}, err
 	}
+	// If the main agent is blocked on a long foreground command or subagent, move it to the
+	// background once a person's steer has waited a moment, so it is not held until it returns.
+	t.stateMu.Lock()
+	t.scheduleSteerNudgeLocked()
+	t.stateMu.Unlock()
 	return SteerReceipt{
 		SteerID: steerID,
 		Status:  "queued",

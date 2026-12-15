@@ -474,7 +474,7 @@ func TestResolveBotSetupLocalTargetAndCrewOverrides(t *testing.T) {
 		"Its checkout where you run: `/Users/me/dev/skills`.",
 		"- You run on: local target \"Local\" (`local-target`).",
 		"run on cloud machine \"crew box\" (machine `m-crew`), model `gpt-5.5` on route `byok`, harness codex, PRs ready for review.",
-		"- maxConcurrentCrew: 4 live crew threads.",
+		"- maxConcurrentCrew: 32 live crew threads.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("setup missing %q:\n%s", want, got)
@@ -499,7 +499,7 @@ func TestBuildBotPreambleSetupWithoutProject(t *testing.T) {
 	for _, want := range []string{
 		"- Project: none set. Ask your owner which project before starting crew.",
 		"- Work only in the project your owner names; never infer your project from what happens to be on disk.",
-		"- maxConcurrentCrew: 4 live crew threads.",
+		"- maxConcurrentCrew: 32 live crew threads.",
 		"crew_limit",
 	} {
 		if !strings.Contains(got, want) {

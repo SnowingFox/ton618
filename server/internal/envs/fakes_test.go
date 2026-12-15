@@ -89,7 +89,7 @@ func (f *fakeMachine) respond(cwd, script string) (string, int) {
 			}
 		}
 		return "STATE=missing\n", 0
-	case strings.HasPrefix(script, "export GIT_TERMINAL_PROMPT=0\nmkdir -p"): // clone
+	case strings.HasPrefix(script, "export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=") && strings.Contains(script, "\nmkdir -p"): // clone
 		fields := strings.Fields(script)
 		p := strings.Trim(fields[len(fields)-1], "'")
 		f.repos[p], f.heads[p] = "present", "h0"

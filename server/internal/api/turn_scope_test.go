@@ -92,7 +92,8 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		{"cancel a stranger", "POST", "/api/threads/" + stranger.ID + "/cancel", nil, 403},
 		{"send escalating mode", "POST", "/api/threads/" + crew.ID + "/turns", map[string]any{"message": "hi", "permissionMode": "bypassPermissions"}, 403},
 		{"mint api key", "POST", "/api/api-keys", map[string]any{"name": "x"}, 403},
-		{"top up", "POST", "/api/billing/topup", map[string]any{"amountMicros": 1}, 403},
+		{"top up", "POST", "/api/admin/billing/topup", map[string]any{"amountMicros": 1}, 403},
+		{"checkout credits", "POST", "/api/billing/checkout/credits", map[string]any{"amountMicros": 5_000_000}, 403},
 	} {
 		if rec := call(tc.method, tc.path, tc.body); rec.Code != tc.want {
 			t.Errorf("%s: %d want %d (%s)", tc.name, rec.Code, tc.want, rec.Body)

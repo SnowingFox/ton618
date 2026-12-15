@@ -7,6 +7,7 @@ import {
   History,
   ImagePlus,
   Pencil,
+  RotateCcw,
   X,
 } from "lucide-react";
 import {
@@ -14,8 +15,10 @@ import {
   useEditTurn,
   usePlatform,
   useRewindTurn,
+  type RewindTurnResult,
   type TurnAttachment,
   type ChatBlock,
+  type Thread,
   type TurnRecord,
 } from "@ton618/core";
 import {
@@ -66,6 +69,8 @@ import {
 } from "./llm-error-notice";
 import { RouteErrorNotice, isRouteError } from "./route-error-notice";
 import { queuedForCheckoutHint } from "./checkout-status-model";
+import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
+import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -121,6 +126,7 @@ function useMainAgentBusy(blocks: readonly ChatBlock[], active: boolean): boolea
   return streaming || (active && recentlyActive);
 }
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
+import { useThreadReadOnly } from "./thread-read-only";
 
 const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
 
@@ -371,6 +377,16 @@ export function AttachmentThumbnails({
   );
 }
 
+/** Quiet confirmation once a rewind put the message back in the composer. */
+export function rewoundToast(result: RewindTurnResult): void {
+  const restored = result.userMessage.trim() || (result.attachments?.length ?? 0) > 0;
+  const title = result.filesRestored ? "Rewound · files restored" : "Rewound";
+  toast.message(title, {
+    id: `rewound-${result.threadId}`,
+    description: restored ? "Your message is back in the composer" : undefined,
+  });
+}
+
 /** "Rewind to here" with a confirm popover (conversation only, or + files). */
 function RewindAction({
   threadId,
@@ -381,22 +397,17 @@ function RewindAction({
   turnId: string;
   disabled: boolean;
 }): React.JSX.Element {
-  const rewind = useRewindTurn();
-  const setDraft = useComposerStore((s) => s.setDraft);
+  // The prompt goes back in the composer and the toast shows from the hook's own callbacks:
+  // this row unmounts as soon as the transcript is trimmed (TON-128).
+  const rewind = useRewindTurn({
+    onRewound: rewoundToast,
+    onError: (err) => toast.error(`Couldn't rewind: ${err.message}`),
+  });
   const [open, setOpen] = React.useState(false);
 
   const run = (restoreFiles: boolean) => {
-    rewind.mutate(
-      { threadId, turnId, restoreFiles },
-      {
-        onSuccess: (result) => {
-          setOpen(false);
-          if (result.userMessage) setDraft(threadId, result.userMessage);
-          toast.success(result.filesRestored ? "Rewound · files restored" : "Rewound");
-        },
-        onError: (err) => toast.error(`Couldn't rewind: ${err.message}`),
-      },
-    );
+    setOpen(false);
+    rewind.mutate({ threadId, turnId, restoreFiles });
   };
 
   return (
@@ -501,20 +512,33 @@ export interface TurnViewProps {
   /** The thread's repository is still being cloned / prepared ("acme/web"): the active turn
    * waits for it, so it says so instead of "Working". */
   waitingForRepo?: string;
+  /**
+   * The thread's environment setup when it belongs to this turn (TON-88): while running it is
+   * the turn's status line, on failure its error line, and once ready a row folded into the
+   * turn's first "Worked for" group.
+   */
+  setupView?: SetupEnvironmentView | null;
+  /** Thread for the setup line's inline fix. */
+  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
 }
 
-/** A turn that never started because its repository couldn't be checked out: one quiet line
- * (the fix lives in the Setup environment block at the top of the transcript). */
-function CheckoutFailedLine({ message }: { message?: string }): React.JSX.Element {
+/** A turn that never started because its repository couldn't be checked out: one line in the
+ * error tone; the current one carries the fix (TON-88). */
+function CheckoutFailedLine({
+  message,
+  setupView,
+  setupThread,
+}: {
+  message?: string;
+  setupView?: SetupEnvironmentView | null;
+  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+}): React.JSX.Element {
+  if (setupView?.phase === "error") {
+    return <SetupEnvironmentLine view={setupView} thread={setupThread} />;
+  }
   return (
-    <div
-      data-slot="checkout-failed"
-      className="flex min-h-6 min-w-0 items-center gap-2 text-[13px] leading-[18px] text-muted-foreground-1"
-    >
-      <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-      <span className="min-w-0 truncate" title={message}>
-        {message || "Couldn't check out the repository"}
-      </span>
+    <div data-slot="checkout-failed">
+      <SetupErrorLine message={message || "Couldn't check out the repository"} />
     </div>
   );
 }
@@ -533,9 +557,12 @@ export const TurnView = React.memo(function TurnView({
   waitingHint,
   isLatestTurn = true,
   waitingForRepo,
+  setupView,
+  setupThread,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
+  const readOnly = useThreadReadOnly();
 
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -632,8 +659,9 @@ export const TurnView = React.memo(function TurnView({
     const trimmed = editDraft.trim();
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
-    // Reuse already-stored images/files by ID without re-uploading their base64 payload;
-    // only newly pasted/picked attachments carry `dataUrl`.
+    // Reuse already-stored images/files by ID (and blobId for uploads) without re-sending their
+    // bytes; only newly pasted/picked attachments carry `dataUrl`. The stored compact URL is a
+    // reference, never re-sent as image data (TON-87).
     const wireAttachments: TurnAttachment[] = editAttachments.map((att) => {
       if (
         originalAttachmentIdsRef.current.has(att.id) &&
@@ -646,6 +674,7 @@ export const TurnView = React.memo(function TurnView({
           mimeType: att.mimeType,
           size: att.size,
           path: att.path,
+          ...(att.blobId ? { blobId: att.blobId } : {}),
         };
       }
       return att;
@@ -673,6 +702,38 @@ export const TurnView = React.memo(function TurnView({
         },
         onError: (err) => toast.error(err.message),
       },
+    );
+  };
+
+  // Retry a failed turn (F14): the same message and attachments, sent again in its place with
+  // the composer's current model (so a model or connection fixed meanwhile is used). The
+  // server keeps the stored attachments when none are sent.
+  const canRetry =
+    turn.status === "failed" &&
+    isLatestTurn &&
+    !isActiveTurn &&
+    !threadBusy &&
+    !inboundMessage &&
+    turn.errorCode !== "checkout_failed" &&
+    (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
+  const retryTurn = () => {
+    if (editTurn.isPending) return;
+    editTurn.mutate(
+      {
+        threadId,
+        turnId: turn.id,
+        input: {
+          message: turn.userMessage,
+          harness: harness || turn.harness,
+          modelKey: modelKey || turn.modelKey,
+          routeId: routeId || turn.routeId,
+          effort: effort || turn.effort,
+          fastMode,
+          planMode: turn.planMode ?? false,
+          permissionMode,
+        },
+      },
+      { onError: (err) => toast.error(`Couldn't retry: ${err.message}`) },
     );
   };
 
@@ -748,6 +809,8 @@ export const TurnView = React.memo(function TurnView({
   );
   const blockKeysAtMount = useKeysAtMount(blocks.map((b) => b.id));
   const hasChronologicalSteers = segments.length > 1;
+  // The first work group of the first segment (setup's settled row folds into it)
+  const firstWorkChunkId = segments[0]?.chunks.find((c) => c.kind === "work")?.id;
   const hasAnyErrorBlock = React.useMemo(
     () => segments.some((seg) => seg.errorBlocks.length > 0),
     [segments],
@@ -801,10 +864,31 @@ export const TurnView = React.memo(function TurnView({
     (isActiveTurn || turn.status === "running" || turn.status === "queued")
       ? turn.machineStatus
       : undefined;
+  // The environment is still being set up for this turn: its one status line (TON-88).
+  const setupRunning = setupView?.phase === "running" && !machineStatus;
+  // A live turn whose setup just failed says so where its status line was (the turn
+  // record catches up with checkout_failed a moment later).
+  const setupFailedLive =
+    setupView?.phase === "error" &&
+    (isActiveTurn || turn.status === "running" || turn.status === "queued");
   const repoWaiting =
-    waitingForRepo !== undefined && isActiveTurn && !machineStatus && blocks.length === 0;
+    !setupRunning &&
+    !setupFailedLive &&
+    waitingForRepo !== undefined &&
+    isActiveTurn &&
+    !machineStatus &&
+    blocks.length === 0;
   const machineWaking =
-    Boolean(machineStatus && machineStatus.stage !== "failed") || repoWaiting;
+    Boolean(machineStatus && machineStatus.stage !== "failed") ||
+    repoWaiting ||
+    setupRunning ||
+    setupFailedLive;
+  // Once ready, setup folds into the turn's first "Worked for" group as a settled row
+  // (a turn without tool work shows nothing: a setup that went fine has nothing to say).
+  const setupReadyRow =
+    setupView?.phase === "ready" ? (
+      <SetupEnvironmentLine view={setupView} thread={setupThread} />
+    ) : null;
   // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".
   const retrying =
     turn.retrying && (isActiveTurn || turn.status === "running")
@@ -974,7 +1058,7 @@ export const TurnView = React.memo(function TurnView({
             <div className="flex max-w-[85%] min-w-0 flex-col items-end">
               <div
                 data-slot="user-message"
-                onDoubleClick={startEditingUser}
+                onDoubleClick={readOnly ? undefined : startEditingUser}
                 className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
               >
                 {turn.attachments && turn.attachments.length > 0 && (
@@ -1005,15 +1089,17 @@ export const TurnView = React.memo(function TurnView({
                     {timestampLabel}
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={startEditingUser}
-                  aria-label="Edit message"
-                  title="Edit message"
-                  className={MESSAGE_ACTION_CLASS}
-                >
-                  <Pencil className="size-[13px]" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={startEditingUser}
+                    aria-label="Edit message"
+                    title="Edit message"
+                    className={MESSAGE_ACTION_CLASS}
+                  >
+                    <Pencil className="size-[13px]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCopyPrompt}
@@ -1027,11 +1113,13 @@ export const TurnView = React.memo(function TurnView({
                     <Copy className="size-[13px]" />
                   )}
                 </button>
-                <RewindAction
-                  threadId={threadId}
-                  turnId={turn.id}
-                  disabled={threadBusy}
-                />
+                {!readOnly && (
+                  <RewindAction
+                    threadId={threadId}
+                    turnId={turn.id}
+                    disabled={threadBusy}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -1041,6 +1129,9 @@ export const TurnView = React.memo(function TurnView({
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
         {machineStatus && <MachineStatusLine status={machineStatus} />}
+        {(setupRunning || setupFailedLive) && setupView && (
+          <SetupEnvironmentLine view={setupView} thread={setupThread} />
+        )}
         {repoWaiting && (
           <div
             data-slot="turn-waiting-for-repo"
@@ -1164,6 +1255,12 @@ export const TurnView = React.memo(function TurnView({
                   chunkIdx < seg.chunks.length - 1 ||
                   showTrailingActiveWorkGroup;
 
+                // The turn's first "Worked for" group opens with the setup it waited on
+                const chunkSetupRow =
+                  setupReadyRow && segIdx === 0 && chunk.id === firstWorkChunkId
+                    ? setupReadyRow
+                    : null;
+
                 return (
                   <WorkGroup
                     key={chunk.id}
@@ -1173,12 +1270,13 @@ export const TurnView = React.memo(function TurnView({
                     outputTokens={isLastWorkGroupInTurn ? realOutputTokens : undefined}
                     estimatedTokens={isLastWorkGroupInTurn ? estimatedTokens : undefined}
                     hasFinalAnswer={chunkHasFollowing}
-                    stepCount={chunk.blocks.length}
+                    stepCount={chunk.blocks.length + (chunkSetupRow ? 1 : 0)}
                     aggregateSummary={chunkAggregateSummary}
                     lineStats={chunkLineStats}
                     currentActivity={chunkLiveActivity}
                     verbSeed={`${turn.id}:${chunk.id}`}
                   >
+                    {chunkSetupRow}
                     <TranscriptStepList
                       threadId={threadId}
                       cwd={cwd}
@@ -1209,6 +1307,11 @@ export const TurnView = React.memo(function TurnView({
                       planMode: turn.planMode && seg.chunks.length === 0,
                     },
                   );
+                  // Setup just finished and the agent hasn't done anything yet: "Working" opens to it
+                  const trailingSetupRow =
+                    setupReadyRow && segIdx === 0 && firstWorkChunkId === undefined
+                      ? setupReadyRow
+                      : null;
                   return (
                     <WorkGroup
                       key={trailingWorkId}
@@ -1217,11 +1320,11 @@ export const TurnView = React.memo(function TurnView({
                       outputTokens={isLastSegment ? realOutputTokens : undefined}
                       estimatedTokens={isLastSegment ? estimatedTokens : undefined}
                       hasFinalAnswer={false}
-                      stepCount={0}
+                      stepCount={trailingSetupRow ? 1 : 0}
                       currentActivity={trailingLiveActivity}
                       verbSeed={`${turn.id}:${trailingWorkId}`}
                     >
-                      {null}
+                      {trailingSetupRow}
                     </WorkGroup>
                   );
                 })()}
@@ -1299,7 +1402,14 @@ export const TurnView = React.memo(function TurnView({
               {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
               {seg.errorBlocks.map((block) =>
                 block.code === "checkout_failed" ? (
-                  <CheckoutFailedLine key={block.id} message={block.message} />
+                  setupFailedLive ? null : (
+                    <CheckoutFailedLine
+                      key={block.id}
+                      message={block.message}
+                      setupView={setupView}
+                      setupThread={setupThread}
+                    />
+                  )
                 ) : isBypassPermissionError(block.code, block.message) ? (
                   <BypassPermissionNotice
                     key={block.id}
@@ -1446,7 +1556,13 @@ export const TurnView = React.memo(function TurnView({
         {turn.status === "failed" &&
           !hasAnyErrorBlock &&
           (turn.errorCode === "checkout_failed" ? (
-            <CheckoutFailedLine message={turn.errorMessage} />
+            setupFailedLive ? null : (
+              <CheckoutFailedLine
+                message={turn.errorMessage}
+                setupView={setupView}
+                setupThread={setupThread}
+              />
+            )
           ) : isBypassPermissionError(turn.errorCode, turn.errorMessage) ? (
             <BypassPermissionNotice
               targetId={targetId}
@@ -1483,6 +1599,33 @@ export const TurnView = React.memo(function TurnView({
               </div>
             )
           ))}
+
+        {/* Failed turn: a quiet Retry under the error (F14) */}
+        {canRetry && (
+          <div
+            data-slot="turn-retry"
+            className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3"
+          >
+            <button
+              type="button"
+              onClick={retryTurn}
+              disabled={editTurn.isPending}
+              aria-label="Retry this message"
+              title="Send this message again"
+              className="-ml-1.5 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
+            >
+              <RotateCcw className="size-3" />
+              {editTurn.isPending ? (
+                <TextShimmer tone="tertiary" className="text-micro">
+                  Retrying
+                </TextShimmer>
+              ) : (
+                <span>Retry</span>
+              )}
+            </button>
+            {timestampLabel && <span>{timestampLabel}</span>}
+          </div>
+        )}
 
         {/* Quiet turn footer */}
         {isSettled && (fullAssistantText || timestampLabel) && (

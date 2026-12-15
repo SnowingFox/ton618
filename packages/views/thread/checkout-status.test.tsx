@@ -11,9 +11,12 @@ import {
   compactCheckoutPath,
   formatSettledSetupDuration,
   formatSetupStepDetail,
+  resolveSetupAnchor,
   setupEnvironmentView,
+  setupStepPhrase,
+  splitSetupError,
 } from "./setup-environment-model";
-import { SetupEnvironmentBlock } from "./setup-environment-block";
+import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import { TranscriptList } from "./transcript-list";
 import { defaultCloneDir } from "../projects/add-project-dialog";
@@ -40,8 +43,8 @@ describe("setupEnvironmentView", () => {
       phase: "running",
       rawPhase: "cloning",
       repo: "acme/web",
-      title: "Setup environment",
-      activeLabel: "Cloning acme/web…",
+      title: "Starting environment",
+      activeLabel: "Cloning acme/web",
       percent: 46,
       elapsedMs: 4200,
     });
@@ -100,7 +103,7 @@ describe("setupEnvironmentView", () => {
     expect(ready).toMatchObject({
       phase: "ready",
       rawPhase: "ready",
-      title: "Environment ready",
+      title: "Set up environment",
       repo: "acme/web",
       path: "~/.ton618/workbench/acme/web",
       elapsedMs: 3400,
@@ -213,8 +216,122 @@ describe("setupEnvironmentView", () => {
   });
 });
 
-describe("SetupEnvironmentBlock", () => {
-  test("running cloning block is expanded by default with polite live status and determinate progress", () => {
+describe("setup line helpers", () => {
+  test("steps read in the tense of their state, like Running / Ran", () => {
+    expect(setupStepPhrase({ label: "Clone acme/web", status: "running" })).toEqual({
+      action: "Cloning",
+      object: "acme/web",
+    });
+    expect(setupStepPhrase({ label: "Clone acme/web", status: "completed" })).toEqual({
+      action: "Cloned",
+      object: "acme/web",
+    });
+    expect(setupStepPhrase({ label: "Create worktree", status: "pending" })).toEqual({
+      action: "Create",
+      object: "worktree",
+    });
+    expect(setupStepPhrase({ label: "Boot sandbox", status: "completed" }).action).toBe("Booted");
+    expect(setupStepPhrase({ label: "Run setup", status: "completed" }).action).toBe("Ran");
+    // Already-conjugated or unknown labels stay readable
+    expect(setupStepPhrase({ label: "Installing dependencies", status: "completed" }).action).toBe(
+      "Installed",
+    );
+    expect(setupStepPhrase({ label: "Warm caches", status: "running" })).toEqual({
+      action: "Warm caches",
+    });
+  });
+
+  test("an error splits into its headline and a muted reason", () => {
+    expect(splitSetupError("Couldn't clone acme/web: permission denied")).toEqual({
+      title: "Couldn't clone acme/web",
+      reason: "permission denied",
+    });
+    expect(splitSetupError("Couldn't clone acme/web")).toEqual({ title: "Couldn't clone acme/web" });
+    expect(
+      setupEnvironmentView({ phase: "error", repo: "acme/web", error: "Couldn't reach acme/web: the device is offline" }),
+    ).toMatchObject({ title: "Couldn't reach acme/web", errorReason: "the device is offline" });
+  });
+});
+
+describe("resolveSetupAnchor: setup sits under the message it belongs to, never on top", () => {
+  const turn = (
+    id: string,
+    status: "queued" | "running" | "completed" | "failed",
+    startedMsAgo: number,
+    completedMsAgo?: number,
+    errorCode?: string,
+  ) => ({
+    id,
+    status,
+    errorCode,
+    startedAt: at(startedMsAgo),
+    completedAt: completedMsAgo !== undefined ? at(completedMsAgo) : undefined,
+  });
+  const running = setupEnvironmentView(
+    { phase: "cloning", repo: "acme/web", percent: 46, startedAt: at(13_000), updatedAt: at(0) },
+    { now },
+  );
+  const failed = setupEnvironmentView({
+    phase: "error",
+    repo: "acme/web",
+    error: "Couldn't clone acme/web: permission denied",
+    startedAt: at(5_000),
+    updatedAt: at(3_000),
+  });
+  const ready = setupEnvironmentView(
+    {
+      phase: "ready",
+      repo: "acme/web",
+      elapsedMs: 3_400,
+      startedAt: at(120_000),
+      updatedAt: at(116_600),
+    },
+    { now },
+  );
+
+  test("running: the live turn waiting on it, else its own line in an empty thread", () => {
+    expect(resolveSetupAnchor(running, [], null)).toEqual({ kind: "standalone" });
+    expect(resolveSetupAnchor(running, [turn("t1", "running", 10_000)], "t1")).toEqual({
+      kind: "turn",
+      turnId: "t1",
+    });
+    // A settled earlier turn doesn't own a setup that's running now
+    expect(
+      resolveSetupAnchor(running, [turn("t1", "completed", 600_000, 590_000)], null),
+    ).toEqual({ kind: "standalone" });
+  });
+
+  test("error: the turn that failed on its checkout, else on its own", () => {
+    expect(
+      resolveSetupAnchor(
+        failed,
+        [turn("t1", "failed", 5_000, 3_000, "checkout_failed")],
+        null,
+      ),
+    ).toEqual({ kind: "turn", turnId: "t1" });
+    expect(resolveSetupAnchor(failed, [], null)).toEqual({ kind: "standalone" });
+  });
+
+  test("ready: folds into the turn that ran while it set up; nothing when it ran before any turn", () => {
+    expect(
+      resolveSetupAnchor(ready, [turn("t1", "completed", 121_000, 100_000)], null),
+    ).toEqual({ kind: "turn", turnId: "t1" });
+    // Later turns don't claim it
+    expect(
+      resolveSetupAnchor(
+        ready,
+        [turn("t1", "completed", 121_000, 100_000), turn("t2", "completed", 30_000, 10_000)],
+        null,
+      ),
+    ).toEqual({ kind: "turn", turnId: "t1" });
+    // The thread got ready before its first message: a setup that went fine says nothing
+    expect(resolveSetupAnchor(ready, [turn("t1", "completed", 60_000, 50_000)], null)).toBeNull();
+    expect(resolveSetupAnchor(ready, [], null)).toBeNull();
+  });
+});
+
+describe("SetupEnvironmentLine", () => {
+  test("running: one line in the turn-status style, current step and percent said once", () => {
     const view = setupEnvironmentView(
       {
         phase: "cloning",
@@ -226,40 +343,65 @@ describe("SetupEnvironmentBlock", () => {
       },
       { now, branch: "feat/setup" },
     )!;
-    const html = renderToStaticMarkup(<SetupEnvironmentBlock view={view} />);
-    expect(html).toContain('data-slot="setup-environment-block"');
+    const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} />);
+    expect(html).toContain('data-slot="setup-environment"');
+    expect(html).toContain('data-phase="running"');
+    // The same step line and shimmer as "Working" / "Ran 1 command"
+    expect(html).toContain('data-slot="collapsible-step"');
+    expect(html).toContain("Starting environment");
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("Setup environment");
-    expect(html).toContain("Cloning acme/web…");
-    expect(html).toContain("46%");
-    expect(html).toContain("Clone acme/web");
-    expect(html).toContain("Receiving objects: 46%");
-    expect(html).toContain("Create worktree");
-    expect(html).toContain('aria-valuenow="46"');
+    expect(html).toContain("Starting environment: Cloning acme/web");
+    expect(html).toContain('aria-expanded="false"');
+    // Current step once, percent once (rolling digits), no card / bar / loader / icons
+    expect(html.match(/Cloning acme\/web/g)?.length).toBe(2); // visible + screen-reader copy
+    expect(html.match(/>%</g)?.length).toBe(1);
+    expect(html).not.toContain("progressbar");
+    expect(html).not.toContain("rounded-[10px]");
+    expect(html).not.toContain("border border-border-1");
+    expect(html).not.toContain("dot-grid");
+    expect(html).not.toContain("Setup environment");
   });
 
-  test("preparing block renders completed prior step + indeterminate active progress", () => {
+  test("running, expanded: steps are transcript rows under a hairline; command steps are command rows", () => {
     const view = setupEnvironmentView(
       {
         phase: "preparing",
         repo: "acme/web",
-        step: "Creating worktree",
-        elapsedMs: 6100,
+        step: "Installing dependencies",
         updatedAt: at(0),
+        steps: [
+          { id: "sandbox", label: "Boot sandbox", status: "completed", durationMs: 1200 },
+          { id: "clone", label: "Clone acme/web", status: "completed", durationMs: 2800 },
+          {
+            id: "setup",
+            label: "Run setup",
+            status: "running",
+            command: "bun install",
+            output: "Resolving dependencies...",
+          },
+          { id: "worktree", label: "Create worktree", status: "pending", detail: "feat/setup" },
+        ],
       },
-      { now, branch: "feat/setup" },
+      { now },
     )!;
-    const html = renderToStaticMarkup(<SetupEnvironmentBlock view={view} />);
-    expect(html).toContain("Creating worktree");
-    expect(html).toContain('data-step-status="completed"');
-    expect(html).toContain('data-step-status="running"');
-    expect(html).toContain("ton-progress-indeterminate");
-    expect(html).not.toContain("aria-valuenow");
+    const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} defaultOpen />);
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('data-slot="setup-step-list"');
+    expect(html).toContain("border-l border-border-1/75 pl-3");
+    expect(html).toContain("Booted");
+    expect(html).toContain("1.2s");
+    expect(html).toContain("Cloned");
+    expect(html).toContain("2.8s");
+    // The setup command is our command row
+    expect(html).toContain('data-slot="shell-tool-compact"');
+    expect(html).toContain("bun install");
+    expect(html).toContain('data-step-status="pending"');
+    // The header no longer repeats the current step once the list is open
+    expect(html).not.toContain('data-slot="setup-environment-current"');
   });
 
-  test("ready block auto-collapses into a single quiet line and can render expanded steps", () => {
+  test("ready: a settled row that opens to what ran", () => {
     const view = setupEnvironmentView(
       {
         phase: "ready",
@@ -279,77 +421,81 @@ describe("SetupEnvironmentBlock", () => {
       },
       { now },
     )!;
+    const collapsed = renderToStaticMarkup(<SetupEnvironmentLine view={view} />);
+    expect(collapsed).toContain('data-phase="ready"');
+    expect(collapsed).toContain("Set up environment");
+    expect(collapsed).toContain("3.4s");
+    expect(collapsed).toContain('aria-expanded="false"');
+    expect(collapsed).not.toContain("Environment ready");
 
-    const collapsedHtml = renderToStaticMarkup(<SetupEnvironmentBlock view={view} />);
-    expect(collapsedHtml).toContain('data-phase="ready"');
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).toContain("Environment ready");
-    expect(collapsedHtml).toContain("acme/web");
-    expect(collapsedHtml).toContain("3.4s");
-    expect(collapsedHtml).toContain('data-open="false"');
-
-    const expandedHtml = renderToStaticMarkup(<SetupEnvironmentBlock view={view} defaultOpen />);
-    expect(expandedHtml).toContain('aria-expanded="true"');
-    expect(expandedHtml).toContain('data-open="true"');
-    expect(expandedHtml).toContain("2.8s");
-    expect(expandedHtml).toContain("0.6s");
-    expect(expandedHtml).toContain("~/.ton618/workbench/acme/web");
+    const expanded = renderToStaticMarkup(<SetupEnvironmentLine view={view} defaultOpen />);
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain("Cloned");
+    expect(expanded).toContain("2.8s");
+    expect(expanded).toContain("Created");
+    expect(expanded).toContain("feat/setup");
+    expect(expanded).toContain("0.6s");
   });
 
-  test("error block stays expanded with concise error reason and exactly one inline fix button", () => {
+  test("error: a status line with a hint of the error tone and exactly one quiet inline fix", () => {
     const view = setupEnvironmentView({
       phase: "error",
       repo: "acme/web",
       error: "Couldn't clone acme/web: permission denied",
       fix: "connect_github",
     })!;
-    const html = renderToStaticMarkup(<SetupEnvironmentBlock view={view} onFix={() => undefined} />);
+    const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} onFix={() => undefined} />);
     expect(html).toContain('data-phase="error"');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain("Couldn&#x27;t clone acme/web: permission denied");
+    expect(html).toContain('data-slot="setup-error-line"');
+    // Restrained: only a small muted error-tone dot; the text itself is never red
+    expect(html).toContain('data-slot="setup-error-dot"');
+    expect(html).toContain("bg-destructive/60");
+    expect(html).not.toContain("text-destructive");
+    expect(html).not.toContain("font-medium text-foreground underline");
+    expect(html).toContain("Couldn&#x27;t clone acme/web");
+    expect(html).toContain("permission denied");
     expect((html.match(/data-slot="setup-fix-action"/g) ?? []).length).toBe(1);
     expect(html).toContain(">Connect GitHub<");
-    expect(html).not.toContain('role="progressbar"');
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("rounded-xl");
+  });
+
+  test("an earlier turn's checkout failure is the same line, without a fix", () => {
+    const html = renderToStaticMarkup(
+      <SetupErrorLine message="Couldn't clone acme/web: network error" />,
+    );
+    expect(html).toContain("Couldn&#x27;t clone acme/web");
+    expect(html).toContain("network error");
+    expect(html).not.toContain("setup-fix-action");
+    expect(html).not.toContain('role="status"');
   });
 });
 
-describe("TranscriptList with SetupEnvironmentBlock", () => {
-  test("replaces the empty-thread placeholder while setup is running", () => {
+describe("TranscriptList with the setup line", () => {
+  test("a new thread getting ready shows only the setup line, no hint or placeholder", () => {
     const view = setupEnvironmentView(
       { phase: "cloning", repo: "acme/web", step: "Receiving objects", percent: 46, updatedAt: at(0) },
       { now },
     )!;
     const html = renderToStaticMarkup(
-      <TranscriptList
-        threadId="t1"
-        stream={undefined}
-        setupEnvironment={<SetupEnvironmentBlock view={view} />}
-        setupPhase={view.phase}
-      />,
+      <TranscriptList threadId="t1" stream={undefined} setupView={view} />,
     );
     expect(html).toContain('data-slot="transcript-setup-environment"');
-    expect(html).toContain("Setup environment");
+    expect(html).toContain("Starting environment");
     expect(html).not.toContain("No messages in this thread yet");
-    expect(html).toContain('data-slot="transcript-setup-hint"');
+    expect(html).not.toContain("Send a prompt below");
   });
 
-  test("hides the empty-thread hint when a message is already queued", () => {
+  test("a setup that went fine before the first message leaves the plain empty thread", () => {
     const view = setupEnvironmentView(
-      { phase: "cloning", repo: "acme/web", percent: 21, updatedAt: at(0) },
+      { phase: "ready", repo: "acme/web", elapsedMs: 3400, updatedAt: at(0) },
       { now },
     )!;
     const html = renderToStaticMarkup(
-      <TranscriptList
-        threadId="t1"
-        stream={undefined}
-        setupEnvironment={<SetupEnvironmentBlock view={view} />}
-        setupPhase={view.phase}
-        hasQueuedMessages
-      />,
+      <TranscriptList threadId="t1" stream={undefined} setupView={view} />,
     );
-    expect(html).toContain("Setup environment");
-    expect(html).not.toContain("No messages in this thread yet");
-    expect(html).not.toContain('data-slot="transcript-setup-hint"');
+    expect(html).toContain("No messages in this thread yet");
+    expect(html).not.toContain('data-slot="transcript-setup-environment"');
   });
 
   test("plain empty thread without setup keeps the standard empty placeholder", () => {

@@ -1,64 +1,55 @@
 ---
 title: Devices & pairing
-description: Connect another computer or a Docker host to the server with an approval code, and choose who can use it.
+description: Add your own computer in one step, choose who can use it, and install the daemon with one line.
 icon: Laptop
 ---
 
-A **device** is a computer connected to the ton618 server through the edge daemon, `ton618-daemon`. Once paired, its folders, `~/.ssh/config`, agent CLIs and Magpie relay are available to the workspace as if it were the server's own computer. Devices are always on: no sleep, no lifecycle, no billing.
+A **device** is your own computer connected to ton618. Threads on it use its folders, `~/.ssh/config`, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Other devices** in the new-thread machine picker.
 
-There are two kinds:
+## Add a device
 
-| Kind | Use it for | Access |
-| --- | --- | --- |
-| **Device** | A laptop or workstation whose repositories agents should work in | Personal (default) or shared |
-| **Pool node** (`--pool`) | A Docker host that runs [cloud machines](/docs/workspace/machines#providers) | Always shared |
+Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker). It's one flow for every computer:
 
-The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only pair *other* computers.
-
-## Pair a device
-
-<Steps>
-<Step>
-
-### Start pairing on the device
+1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
+2. **This Mac.** In the desktop app, **Add this Mac** adds the computer you're on in one click. In Local mode it already is the server's own **Local Machine**.
+3. **Another computer.** Install the daemon, then run the connect command the dialog shows:
 
 ```bash
-cd server && go run ./cmd/ton618-daemon pair --server http://<host>:8618
-# a Docker host for cloud machines:
-go run ./cmd/ton618-daemon pair --server http://<host>:8618 --pool
+curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
+ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
 ```
 
-It prints a pairing code such as `K7QX-2M9P` and waits. Codes expire after 10 minutes.
+The `--key` is a single-use setup key from the dialog (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code. Keep the command running; later, `ton618-daemon run` reconnects with the saved pairing.
 
-</Step>
-<Step>
-
-### Approve it
-
-In **Machines → Your devices**, find the pending request and click **Approve**. Choose a name and the access, and confirm that *this code is on a machine I am setting up right now*. Or from a terminal:
+The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64) from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), checks its sha256 and puts it on your `PATH` (no sudo). The same script is on the release itself:
 
 ```bash
-ton devices pairings                                    # pending requests
-ton devices approve K7QX-2M9P --name gpu-box --shared
+curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install.sh | sh
 ```
 
-Only admins can approve shared devices and pool nodes.
+Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
 
-</Step>
-<Step>
+### Without a setup key: type the code
 
-### It connects
-
-The daemon saves its node token (`ton_nt_…`) to `~/.ton618/daemon.json` (mode `0600`) and connects over `/ws/nodes`. On later runs:
+`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open **Devices** > **Add a device** > **Approve its code** (or the link the daemon prints), type the code, then choose a name and the scope. From a terminal:
 
 ```bash
-go run ./cmd/ton618-daemon run
+ton devices approve K7QX-2M9P --name gpu-box
 ```
 
-</Step>
-</Steps>
+The code is the proof that you're at that computer: whoever types it adds the computer to their own workspace, so only type a code you see on a screen in front of you and never share it. Pending codes aren't listed for anyone to pick, a code works once and expires after 5 minutes, and repeated wrong codes are paused for a minute. When the device connects, the daemon prints who approved it; if that isn't you, stop the command and revoke the device.
 
-`pair` flags: `--server` (required), `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
+`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
+
+## Host cloud machines
+
+A **pool node** is a Docker server that runs the workspace's [cloud machines](/docs/workspace/machines#providers). It's always shared and doesn't run threads itself. Admins find its command under **Host cloud machines** in Add a device (shown when cloud machines are on); it's the same command with `--pool`:
+
+```bash
+ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_… --pool
+```
+
+The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
 
 ## Files on a device
 
@@ -74,10 +65,42 @@ Folders you chose for a project stay where they are, and a project already check
 
 ## Personal and shared
 
-- **Personal** devices are usable only by the person who paired them.
-- **Shared** devices are usable by everyone in the workspace.
+- **Personal** devices are usable only by the person who added them: nobody else, admins included, sees them in the device list or the machine picker, starts threads on them, or can rename, share or revoke them. That includes threads already on the device: a teammate can read a workspace thread that runs on your personal device, but can't send it messages, steer it, answer its questions or look at its git state. They see "This thread runs on a teammate's personal device" and can pick their own device instead. Chat messages to a bot on your personal device run only when you sent them.
+- **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
+- Removing someone from the workspace revokes the devices they added there.
 
-The desktop app pairs its own computer automatically when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)).
+Paired devices don't receive GitHub tokens from ton618: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
+
+The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it.
+
+## Device isolation model
+
+A device has **one isolation boundary: the operating-system user that runs `ton618-daemon`**. Every thread on the device runs agents, git and shell commands as that user, with that user's home directory. ton618 decides *who may start work* on a device; once a turn runs there, the device's file permissions decide *what it can read*.
+
+### What a turn can read
+
+| | Personal device | Shared device |
+| --- | --- | --- |
+| Who can start threads, read project files, browse folders, run git | Only the person who added it | Every member of the workspace |
+| What a running turn can read | Everything the daemon's user can read | Everything the daemon's user can read, **including other members' threads** |
+| Other members' worktrees (`~/.ton618/worktrees`) and clones (`~/.ton618/workbench`) | Only yours exist | Readable and writable by every turn |
+| `~/.ton618/daemon.json` (node token) | Readable by your own turns | Readable by every member's turns |
+| `~/.ssh` keys, `~/.ssh/config`, cloud CLI logins, `gh` / git credentials, browser profiles | Readable by your own turns | Readable by every member's turns |
+
+That means a **Shared** device is a computer you hand to everyone in the workspace with your login on it. Share only machines that are dedicated to the team: a build box or devbox whose user has no personal keys, with credentials scoped to the work you want shared (a deploy key, a bot account). Keep personal laptops **Personal**.
+
+### Guards ton618 enforces
+
+- **Who may use a device.** Only its owner can see a personal device's target, start or steer threads on it, browse its folders or run git there. Admins can't either. Teammates get *not found* or "runs on a teammate's personal device". A project on someone else's personal device is previewed through the GitHub App, never by reading files on their device.
+- **No command injection from settings.** Repository URLs must be `https://`, `ssh://` or `git@host:owner/repo`, with no credentials in the URL. `ext::`, `fd::`, `file://`, local paths and values starting with `-` are refused. Branch names follow `git check-ref-format` rules. SSH host, user, port, identity file and ProxyJump fields, Docker container, user and workdir, and environment variable names are allowlisted. Values are checked when you save them and again right before they reach `git`, `ssh` or `docker`. Commands put `--` before every value, and clones pin `GIT_ALLOW_PROTOCOL` so git refuses remote helpers even for a URL stored earlier.
+- **Paths stay where they belong.** New clones go under `~/.ton618/workbench/<owner>/<repo>` and new worktrees under `~/.ton618/worktrees`. A symlinked workbench, destination or repository folder that leads outside those roots is refused, not followed. Reading a project file never follows a symlink out of the project folder.
+- **Server secrets stay on the server.** Commands on a device never inherit the server's or daemon's own secrets: database URLs, `TON618_*` keys, tokens and passwords, Stripe keys, the node token. A turn gets only its own short-lived `TON618_TOKEN`, which can read the workspace but change only its own thread. Docker targets pass secret environment values by name, so they don't show in the host's process list.
+- **The daemon's own files.** `~/.ton618/daemon.json` and the daemon socket are mode `0600`. The server can read only `~/.ssh/config` and non-secret Magpie settings through the daemon's file API, never keys.
+- **SSH connections stay separate.** Two SSH targets that reach the same `user@host` with different keys never share a ControlMaster connection.
+
+### What ton618 does not isolate
+
+It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or a [cloud machine](/docs/workspace/machines) (one container per machine), or run a separate `ton618-daemon` under a separate OS user per person.
 
 ## Revoke
 

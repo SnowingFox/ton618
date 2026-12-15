@@ -141,6 +141,7 @@ func (c *Coordinator) ResumeTask(ctx context.Context, threadID, taskID, message 
 	}
 	res, err := c.SendOrSteer(ctx, threadID, StartTurnInput{
 		Message: ResumeTaskPrompt(title, task.AgentID, message),
+		UserID:  SenderFrom(ctx), // the resume note is the caller's text
 	})
 	if err != nil {
 		return ResumeResult{}, err

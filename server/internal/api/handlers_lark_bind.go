@@ -2,18 +2,23 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -22,9 +27,12 @@ import (
 // Lark account binding, linked senders, media and chat issues.
 //
 // A Lark user who messages a bot before their ton618 account is linked gets a one-time link to
-// /lark/bind?token=…. That page (behind sign-in) reads GET /api/connectors/lark/bind/{token} and
-// confirms with POST; the server links the sender to the signed-in user (who must be a member of
-// the connector's workspace) and delivers the held message.
+// /lark/bind?token=…. The link only names that sender; on its own it proves nothing about who
+// opens it (TON-131). The page (behind ton618 sign-in) reads GET /api/connectors/lark/bind/{token},
+// then the signed-in member confirms with Feishu/Lark for the bot's own app
+// (POST …/verify, then POST …/verify/{id} until done, see handlers_lark_bind_verify.go). Only
+// when Lark's open_id equals the sender is the sender linked to the member, and the held message
+// delivered.
 
 // --- identity store (connectors.LarkIdentityStore over *db.DB) ---
 
@@ -53,10 +61,20 @@ func (s larkIdentityStore) IssueBindToken(ctx context.Context, connectorID, exte
 	if recent {
 		return false, s.db.UpdateConnectorBindPending(ctx, connectorID, externalID, pending)
 	}
-	return true, s.db.CreateConnectorBindToken(ctx, tokenHash, db.ConnectorBindToken{
+	// A new link revokes the sender's older open links (TON-131).
+	return true, s.db.ReplaceConnectorBindToken(ctx, tokenHash, db.ConnectorBindToken{
 		ConnectorID: connectorID, ExternalID: externalID, ExternalName: externalName,
 		Pending: pending, ExpiresAt: expires,
 	})
+}
+
+// UnlinkSender removes a sender's link for /unlink (connectors.LarkSenderUnlinker).
+func (s larkIdentityStore) UnlinkSender(ctx context.Context, connectorID, externalID string) (string, error) {
+	userID, err := s.db.UnlinkConnectorSender(ctx, connectorID, externalID)
+	if errors.Is(err, db.ErrNotFound) {
+		return "", nil
+	}
+	return userID, err
 }
 
 func (s larkIdentityStore) RevokeBindToken(ctx context.Context, connectorID, tokenHash string) error {
@@ -136,26 +154,25 @@ func connectorCloud(c protocol.Connector) string {
 
 // --- binding page API ---
 
-// LarkBindInfo is GET /api/connectors/lark/bind/{token}.
+// LarkBindInfo is GET /api/connectors/lark/bind/{token}. What it holds depends on who asks
+// (TON-132):
+//   - not a member of the bot's workspace: only status and member=false;
+//   - a member: also the cloud, the expiry and their own open Feishu/Lark check;
+//   - the member the link was used by: also the bot and workspace.
+//
+// The held message and the sender's id never leave the server.
 type LarkBindInfo struct {
-	Status        string `json:"status"` // "pending" | "used" | "expired" | "linked"
-	ConnectorName string `json:"connectorName"`
-	BotID         string `json:"botId"`
-	BotName       string `json:"botName"`
-	Cloud         string `json:"cloud"` // "Feishu" | "Lark"
-	WorkspaceName string `json:"workspaceName"`
+	Status string `json:"status"` // "pending" | "used" | "expired" | "linked"
 	// Member is whether the signed-in user can link (is a member of the bot's workspace).
 	Member    bool   `json:"member"`
-	UserName  string `json:"userName"`
-	UserEmail string `json:"userEmail,omitempty"`
-	ExpiresAt string `json:"expiresAt"`
-	// Message is the held message, shown so the user knows what will be delivered.
-	Message string `json:"message,omitempty"`
-	// SenderID is the Lark open_id of the person who asked for the link and SenderWhere where they
-	// wrote ("direct message" | "group chat"), so a member can tell a link forwarded by someone
-	// else from their own.
-	SenderID    string `json:"senderId,omitempty"`
-	SenderWhere string `json:"senderWhere,omitempty"`
+	Cloud     string `json:"cloud,omitempty"` // "Feishu" | "Lark"
+	ExpiresAt string `json:"expiresAt,omitempty"`
+	// Verify is the Feishu/Lark check this user started for the link and that is still open.
+	Verify *LarkBindVerifyView `json:"verify,omitempty"`
+	// Only once the caller linked through this link:
+	BotID         string `json:"botId,omitempty"`
+	BotName       string `json:"botName,omitempty"`
+	WorkspaceName string `json:"workspaceName,omitempty"`
 }
 
 func (s *Server) loadBindToken(w http.ResponseWriter, r *http.Request) (db.ConnectorBindToken, protocol.Connector, bool) {
@@ -170,17 +187,51 @@ func (s *Server) loadBindToken(w http.ResponseWriter, r *http.Request) (db.Conne
 		return db.ConnectorBindToken{}, protocol.Connector{}, false
 	}
 	c, err := s.db.GetConnector(r.Context(), t.ConnectorID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "The bot this link belongs to was removed.")
+	if err != nil || c.Kind != protocol.ConnectorKindLark {
+		writeError(w, http.StatusNotFound, "not_found", "This link is not valid. Send the bot a new message to get a fresh one.")
 		return db.ConnectorBindToken{}, protocol.Connector{}, false
 	}
 	return t, c, true
 }
 
-// GET /api/connectors/lark/bind/{token}: what the binding page shows. Any signed-in user may read
-// it (the token is the secret); it is not scoped to the caller's current workspace.
-func (s *Server) handleGetLarkBind(w http.ResponseWriter, r *http.Request) {
+// bindCaller is the signed-in person on the binding page: a human with a session (never an API
+// key or a turn token).
+func (s *Server) bindCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
 	p, ok := s.requireHumanActor(w, r)
+	if !ok {
+		return "", false
+	}
+	if p.APIKeyID != "" {
+		writeError(w, http.StatusForbidden, "forbidden", "linking a chat account needs a signed-in session, not an API key")
+		return "", false
+	}
+	userID := s.callerUserID(r)
+	if userID == "" {
+		userID = p.UserID
+	}
+	if userID == "" {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "sign in first")
+		return "", false
+	}
+	return userID, true
+}
+
+func bindStatus(t db.ConnectorBindToken, userID string) string {
+	switch {
+	case t.ConsumedAt != nil && t.ConsumedBy == userID:
+		return "linked"
+	case t.ConsumedAt != nil:
+		return "used"
+	case t.Expired:
+		return "expired"
+	}
+	return "pending"
+}
+
+// GET /api/connectors/lark/bind/{token}: what the binding page shows (see LarkBindInfo). The
+// token is not scoped to the caller's current workspace; membership of the bot's workspace is.
+func (s *Server) handleGetLarkBind(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.bindCaller(w, r)
 	if !ok {
 		return
 	}
@@ -188,110 +239,42 @@ func (s *Server) handleGetLarkBind(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userID := s.callerUserID(r)
-	if userID == "" {
-		userID = p.UserID
+	member, err := s.db.IsWorkspaceMember(r.Context(), c.WorkspaceID, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to check membership")
+		return
 	}
-	info := LarkBindInfo{
-		Status:        "pending",
-		ConnectorName: c.Name,
-		BotID:         c.BotID,
-		BotName:       c.BotName,
-		Cloud:         connectorCloud(c),
-		ExpiresAt:     t.ExpiresAt.UTC().Format(time.RFC3339),
+	info := LarkBindInfo{Status: bindStatus(t, userID), Member: member}
+	if !member {
+		writeJSON(w, http.StatusOK, info)
+		return
 	}
-	var pending connectors.LarkPending
-	if json.Unmarshal(t.Pending, &pending) == nil {
-		info.Message = truncateForBind(pending.Text)
-		if pending.ChatType == "p2p" {
-			info.SenderWhere = "direct message"
-		} else if pending.ChatType != "" {
-			info.SenderWhere = "group chat"
+	info.Cloud = connectorCloud(c)
+	info.ExpiresAt = t.ExpiresAt.UTC().Format(time.RFC3339)
+	switch info.Status {
+	case "pending":
+		if v, ok := s.openBindVerify(r.Context(), connectors.HashBindToken(chi.URLParam(r, "token")), userID); ok {
+			info.Verify = &v
 		}
-	}
-	info.SenderID = t.ExternalID
-	if ws, err := s.db.GetWorkspace(r.Context(), c.WorkspaceID); err == nil {
-		info.WorkspaceName = ws.Name
-	}
-	if u, err := s.db.GetUser(r.Context(), userID); err == nil {
-		info.UserName, info.UserEmail = u.Name, u.Email
-	}
-	info.Member, _ = s.db.IsWorkspaceMember(r.Context(), c.WorkspaceID, userID)
-	switch {
-	case t.ConsumedAt != nil && t.ConsumedBy == userID:
-		info.Status = "linked"
-	case t.ConsumedAt != nil:
-		info.Status = "used"
-	case time.Now().After(t.ExpiresAt):
-		info.Status = "expired"
+	case "linked":
+		info.BotID, info.BotName = c.BotID, c.BotName
+		if ws, err := s.db.GetWorkspace(r.Context(), c.WorkspaceID); err == nil {
+			info.WorkspaceName = ws.Name
+		}
 	}
 	writeJSON(w, http.StatusOK, info)
 }
 
-// POST /api/connectors/lark/bind/{token}: link the Lark sender to the signed-in user and deliver
-// the message that triggered the link.
+// POST /api/connectors/lark/bind/{token}: the old one-click confirm. It linked whoever clicked
+// (TON-131), so it now refuses: the page confirms with Feishu/Lark first (POST …/verify).
 func (s *Server) handleConfirmLarkBind(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
-	if !ok {
+	if _, ok := s.bindCaller(w, r); !ok {
 		return
 	}
-	if p.APIKeyID != "" {
-		writeError(w, http.StatusForbidden, "forbidden", "linking a chat account needs a signed-in session, not an API key")
-		return
+	if _, c, ok := s.loadBindToken(w, r); ok {
+		writeError(w, http.StatusConflict, "lark_check_required",
+			"Confirm with "+connectorCloud(c)+" that this chat account is yours. Reload the page to continue.")
 	}
-	_, c, ok := s.loadBindToken(w, r)
-	if !ok {
-		return
-	}
-	userID := s.callerUserID(r)
-	if userID == "" {
-		userID = p.UserID
-	}
-	member, err := s.db.IsWorkspaceMember(r.Context(), c.WorkspaceID, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	if !member {
-		writeError(w, http.StatusForbidden, "not_a_member", "Your account is not a member of the workspace this bot belongs to. Ask a workspace admin to invite you, then open the link again.")
-		return
-	}
-	t, err := s.db.ConsumeConnectorBindToken(r.Context(), connectors.HashBindToken(chi.URLParam(r, "token")), userID)
-	if err != nil {
-		if errors.Is(err, db.ErrBindTokenUsed) {
-			writeError(w, http.StatusGone, "link_used", "This link was already used or has expired. Send the bot a new message to get a fresh one.")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	delivered := false
-	// A paused connector (or one whose bot is no longer a captain) delivers nothing: don't tell the
-	// person their message is being worked on. The link itself still counts.
-	if s.connectors != nil && c.Enabled && s.validateBot(r.Context(), c.WorkspaceID, c.BotID) == nil {
-		var pending connectors.LarkPending
-		if json.Unmarshal(t.Pending, &pending) == nil && pending.MessageID != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			go func() {
-				defer cancel()
-				_ = s.connectors.DeliverLinkedLark(ctx, c.ID, pending, userID)
-			}()
-			delivered = true
-		}
-	}
-	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: protocol.ConnectorsUpdatedEvent, WorkspaceID: c.WorkspaceID})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "delivered": delivered, "botId": c.BotID, "cloud": connectorCloud(c)})
-}
-
-func truncateForBind(s string) string {
-	s = strings.TrimSpace(s)
-	r := []rune(s)
-	if len(r) > 280 {
-		return string(r[:280]) + "…"
-	}
-	return s
 }
 
 // --- linked senders (connector management) ---
@@ -318,9 +301,16 @@ func (s *Server) handleListConnectorIdentities(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	// Managers see every link in full; everyone else sees names only, except for their own.
+	manager := s.canManageConnector(r.Context(), auth.FromContext(r.Context()), c.BotID)
+	me := s.callerUserID(r)
 	out := make([]ConnectorIdentityView, 0, len(list))
 	for _, ci := range list {
-		out = append(out, ConnectorIdentityView{ID: ci.ID, ExternalID: ci.ExternalID, UserID: ci.UserID, UserName: ci.UserName, UserEmail: ci.UserEmail, CreatedAt: ci.CreatedAt})
+		v := ConnectorIdentityView{ID: ci.ID, ExternalID: ci.ExternalID, UserID: ci.UserID, UserName: ci.UserName, UserEmail: ci.UserEmail, CreatedAt: ci.CreatedAt}
+		if !manager && ci.UserID != me {
+			v.ExternalID, v.UserEmail = "", ""
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -332,10 +322,32 @@ func (s *Server) handleDeleteConnectorIdentity(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
-	if err := s.db.UnlinkConnectorIdentity(r.Context(), c.ID, chi.URLParam(r, "identityId")); err != nil {
+	identityID := chi.URLParam(r, "identityId")
+	// Managers remove anyone's link; everyone else only their own (TON-131).
+	if !s.canManageConnector(r.Context(), auth.FromContext(r.Context()), c.BotID) {
+		uid := s.callerUserID(r)
+		if _, err := s.db.UnlinkOwnConnectorIdentity(r.Context(), c.WorkspaceID, uid, identityID, c.ID); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners and admins, or the captain's owner, can remove other people's links")
+				return
+			}
+			handleDBError(w, err, "linked account not found")
+			return
+		}
+		s.afterUnlink(c, uid, uid, "settings")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ci, err := s.db.GetConnectorIdentityByID(r.Context(), c.ID, identityID)
+	if err != nil {
 		handleDBError(w, err, "linked account not found")
 		return
 	}
+	if err := s.db.UnlinkConnectorIdentity(r.Context(), c.ID, identityID); err != nil {
+		handleDBError(w, err, "linked account not found")
+		return
+	}
+	s.afterUnlink(c, ci.UserID, s.callerUserID(r), "settings")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -383,31 +395,59 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
 		return
 	}
-	convID := chi.URLParam(r, "id")
-	conv, err := s.db.GetExternalConversation(r.Context(), convID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+	// The caller must see the captain (a turn token: answer this conversation), and the message
+	// must be one logged for this conversation: a file key plus another chat's message id never
+	// downloads through it (TON-133 L8).
+	conv, _, ok := s.loadConversationForCaller(w, r)
+	if !ok {
 		return
 	}
-	c, err := s.db.GetConnector(r.Context(), conv.ConnectorID)
-	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+	convID := conv.ID
+	messageID := strings.TrimSpace(r.URL.Query().Get("messageId"))
+	if messageID == "" {
+		messageID = strings.TrimSpace(conv.Meta.ReplyToMessageID)
+	}
+	if messageID == "" {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if logged, err := s.db.ConversationHasMessage(r.Context(), convID, "lark:"+messageID); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to check the message")
+		return
+	} else if !logged {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	key := chi.URLParam(r, "key")
+	// A Lark image_key / file_key names one uploaded file and never changes (TON-93), so the
+	// browser keeps the download for a year, and a revalidation gets a 304 before we ask Lark.
+	sum := sha256.Sum256([]byte("lark-file\x00" + key))
+	etag := strongETag(hex.EncodeToString(sum[:]))
+	setCacheHeaders(w, cacheImmutablePrivate, etag, time.Time{})
+	if requestNotModified(r, etag, time.Time{}) {
+		writeNotModified(w)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	res, err := s.connectors.LarkFile(ctx, convID, chi.URLParam(r, "key"), strings.TrimSpace(r.URL.Query().Get("messageId")))
+	res, err := s.connectors.LarkFile(ctx, convID, key, messageID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "download_failed", err.Error())
 		return
 	}
 	name := filepath.Base(strings.TrimSpace(res.FileName))
 	if name == "." || name == "/" || name == "" {
-		name = chi.URLParam(r, "key")
+		name = key
 	}
 	w.Header().Set("Content-Type", res.MimeType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if mt, _, err := mime.ParseMediaType(res.MimeType); err != nil || !allowedAttachmentImageMIME[strings.ToLower(mt)] {
+		// Whatever a Lark user sent (HTML, SVG, ...) never runs on our origin (TON-85).
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
 	w.Header().Set("X-File-Name", url.PathEscape(name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(res.Data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(res.Data)
 }

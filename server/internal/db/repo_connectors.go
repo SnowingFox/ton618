@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -17,7 +18,44 @@ import (
 const connectorColumns = `c.id, c.workspace_id, c.kind, c.name, c.bot_id, COALESCE(t.title, ''),
 	c.config, c.state, c.enabled, c.status, c.last_error, c.first_message_at, c.created_at, c.updated_at`
 
-func scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector, error) {
+// The Lark AppSecret is sealed at rest (TON-21): with a sealer configured, connectors.config
+// stores it as appSecretEnc (base64 of the sealed value, AAD "connector:<id>") and never as
+// appSecret. Rows written before sealing (or by an older binary) still carry the plaintext
+// appSecret; reads accept both, and SealConnectorSecrets moves them at startup.
+
+// larkStoredConfig is the stored shape of a Lark connector's config.
+type larkStoredConfig struct {
+	protocol.LarkConnectorConfig
+	AppSecretEnc string `json:"appSecretEnc,omitempty"`
+}
+
+func connectorSecretAAD(id string) []byte { return []byte("connector:" + id) }
+
+// openLarkSecret returns the AppSecret of a stored Lark config: the sealed value when there is
+// one, else the plaintext field. A sealed value this server can't open reads as no secret.
+func (d *DB) openLarkSecret(id string, stored larkStoredConfig) string {
+	if stored.AppSecretEnc == "" {
+		return stored.AppSecret
+	}
+	raw, err := base64.StdEncoding.DecodeString(stored.AppSecretEnc)
+	if err != nil {
+		logSecretOpenFailure("connector", id, ErrSecretsUnavailable)
+		return ""
+	}
+	s := d.secretSealer()
+	if s == nil {
+		logSecretOpenFailure("connector", id, ErrSecretsUnavailable)
+		return ""
+	}
+	plain, err := s.Open(raw, connectorSecretAAD(id))
+	if err != nil {
+		logSecretOpenFailure("connector", id, ErrSecretsUnavailable)
+		return ""
+	}
+	return string(plain)
+}
+
+func (d *DB) scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector, error) {
 	var c protocol.Connector
 	var kind string
 	var rawConfig, rawState []byte
@@ -35,8 +73,10 @@ func scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector
 	c.Kind = protocol.ConnectorKind(kind)
 	switch c.Kind {
 	case protocol.ConnectorKindLark:
-		cfg := protocol.LarkConnectorConfig{}
-		_ = json.Unmarshal(rawConfig, &cfg)
+		stored := larkStoredConfig{}
+		_ = json.Unmarshal(rawConfig, &stored)
+		cfg := stored.LarkConnectorConfig
+		cfg.AppSecret = d.openLarkSecret(c.ID, stored)
 		if cfg.AllowedUsers == nil {
 			cfg.AllowedUsers = []string{}
 		}
@@ -64,16 +104,24 @@ func scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector
 	return c, nil
 }
 
-func connectorConfigJSON(c protocol.Connector) ([]byte, error) {
+func (d *DB) connectorConfigJSON(c protocol.Connector) ([]byte, error) {
 	switch c.Kind {
 	case protocol.ConnectorKindLark:
-		cfg := protocol.LarkConnectorConfig{}
+		cfg := larkStoredConfig{}
 		if c.Lark != nil {
-			cfg = *c.Lark
+			cfg.LarkConnectorConfig = *c.Lark
 		}
 		cfg.AppSecretSet = false
 		if cfg.AllowedUsers == nil {
 			cfg.AllowedUsers = []string{}
+		}
+		if s := d.secretSealer(); s != nil && cfg.AppSecret != "" {
+			sealed, err := s.Seal([]byte(cfg.AppSecret), connectorSecretAAD(c.ID))
+			if err != nil {
+				return nil, fmt.Errorf("seal connector secret: %w", err)
+			}
+			cfg.AppSecretEnc = base64.StdEncoding.EncodeToString(sealed)
+			cfg.AppSecret = ""
 		}
 		return json.Marshal(cfg)
 	case protocol.ConnectorKindGitHub:
@@ -104,7 +152,7 @@ func (d *DB) CreateConnector(ctx context.Context, c protocol.Connector) (protoco
 	if c.Status == "" {
 		c.Status = protocol.ConnectorStatusStopped
 	}
-	cfg, err := connectorConfigJSON(c)
+	cfg, err := d.connectorConfigJSON(c)
 	if err != nil {
 		return protocol.Connector{}, err
 	}
@@ -123,7 +171,7 @@ func (d *DB) GetConnector(ctx context.Context, id string) (protocol.Connector, e
 	row := d.pool.QueryRow(ctx, `SELECT `+connectorColumns+`
 		FROM connectors c LEFT JOIN threads t ON t.id = c.bot_id
 		WHERE c.id = $1`, id)
-	c, err := scanConnector(row)
+	c, err := d.scanConnector(row)
 	if err != nil {
 		return protocol.Connector{}, mapNotFound(err)
 	}
@@ -145,7 +193,7 @@ func (d *DB) ListConnectors(ctx context.Context, workspaceID string) ([]protocol
 	defer rows.Close()
 	out := make([]protocol.Connector, 0)
 	for rows.Next() {
-		c, err := scanConnector(rows)
+		c, err := d.scanConnector(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan connector: %w", err)
 		}
@@ -166,7 +214,7 @@ func (d *DB) ListAllConnectors(ctx context.Context) ([]protocol.Connector, error
 	defer rows.Close()
 	out := make([]protocol.Connector, 0)
 	for rows.Next() {
-		c, err := scanConnector(rows)
+		c, err := d.scanConnector(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan connector: %w", err)
 		}
@@ -195,7 +243,7 @@ func (d *DB) ResetConnectorFirstMessage(ctx context.Context, id string) error {
 
 // UpdateConnector writes name, bot, config and enabled. Status, last error and state are left alone.
 func (d *DB) UpdateConnector(ctx context.Context, c protocol.Connector) (protocol.Connector, error) {
-	cfg, err := connectorConfigJSON(c)
+	cfg, err := d.connectorConfigJSON(c)
 	if err != nil {
 		return protocol.Connector{}, err
 	}
@@ -646,4 +694,132 @@ func (d *DB) CompletedConversationTurns(ctx context.Context, ids []string) (map[
 		completed[id] = true
 	}
 	return completed, rows.Err()
+}
+
+// ConversationHasMessage reports whether externalID (e.g. "lark:om_…") was logged for the
+// conversation, so a file download can only name messages that belong to it (TON-133 L8).
+func (d *DB) ConversationHasMessage(ctx context.Context, conversationID, externalID string) (bool, error) {
+	var ok bool
+	err := d.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM external_conversation_messages
+			WHERE conversation_id = $1 AND external_id = $2 AND $2 <> ''
+		)`, conversationID, externalID).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check conversation message: %w", err)
+	}
+	return ok, nil
+}
+
+// SealConnectorSecrets seals the plaintext AppSecret of Lark connectors written before sealing
+// was on (or by an older binary after a rollback), TON-21. Each row is rewritten only while it
+// still holds that plaintext, so a concurrent edit is never overwritten; running it again is a
+// no-op. Without a sealer it does nothing.
+func (d *DB) SealConnectorSecrets(ctx context.Context) (int, error) {
+	s := d.secretSealer()
+	if s == nil {
+		return 0, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, config->>'appSecret' FROM connectors
+		WHERE kind = 'lark' AND COALESCE(config->>'appSecret', '') <> ''`)
+	if err != nil {
+		return 0, fmt.Errorf("list plaintext connector secrets: %w", err)
+	}
+	type row struct{ id, secret string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.secret); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan connector secret: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range pending {
+		sealed, err := s.Seal([]byte(r.secret), connectorSecretAAD(r.id))
+		if err != nil {
+			return n, fmt.Errorf("seal connector %s: %w", r.id, err)
+		}
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE connectors
+			SET config = (config - 'appSecret') || jsonb_build_object('appSecretEnc', $2::text)
+			WHERE id = $1 AND config->>'appSecret' = $3`,
+			r.id, base64.StdEncoding.EncodeToString(sealed), r.secret)
+		if err != nil {
+			return n, fmt.Errorf("seal connector %s: %w", r.id, err)
+		}
+		n += int(ct.RowsAffected())
+	}
+	return n, nil
+}
+
+// UnsealConnectorSecrets writes sealed Lark AppSecrets back as plaintext, the escape hatch
+// before rolling back to a binary that predates sealing (ton618-server unseal-secrets).
+func (d *DB) UnsealConnectorSecrets(ctx context.Context) (int, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, config->>'appSecretEnc' FROM connectors
+		WHERE kind = 'lark' AND COALESCE(config->>'appSecretEnc', '') <> ''`)
+	if err != nil {
+		return 0, fmt.Errorf("list sealed connector secrets: %w", err)
+	}
+	type row struct{ id, enc string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.enc); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pending = append(pending, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range pending {
+		plain := d.openLarkSecret(r.id, larkStoredConfig{AppSecretEnc: r.enc})
+		if plain == "" {
+			return n, fmt.Errorf("open connector %s: %w", r.id, ErrSecretsUnavailable)
+		}
+		if _, err := d.pool.Exec(ctx, `
+			UPDATE connectors
+			SET config = (config - 'appSecretEnc') || jsonb_build_object('appSecret', $2::text)
+			WHERE id = $1 AND config->>'appSecretEnc' = $3`, r.id, plain, r.enc); err != nil {
+			return n, fmt.Errorf("unseal connector %s: %w", r.id, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
+// DropLegacyLarkAllowedUsers clears the legacy "allowed without linking" list of every Lark
+// connector (TON-133 L6). Those people talked to the bot as the captain's owner with no account
+// link and no access policy; from now on they get a one-time link like everyone else on their
+// next message. It returns the connectors changed and how many entries were dropped.
+func (d *DB) DropLegacyLarkAllowedUsers(ctx context.Context) (connectors, entries int, err error) {
+	err = d.pool.QueryRow(ctx, `
+		WITH changed AS (
+			UPDATE connectors c
+			SET config = jsonb_set(c.config, '{allowedUsers}', '[]'::jsonb)
+			FROM (
+				SELECT id, jsonb_array_length(config->'allowedUsers') AS n FROM connectors
+				WHERE kind = 'lark' AND jsonb_typeof(config->'allowedUsers') = 'array'
+					AND jsonb_array_length(config->'allowedUsers') > 0
+				FOR UPDATE
+			) old
+			WHERE c.id = old.id
+			RETURNING old.n
+		)
+		SELECT COUNT(*), COALESCE(SUM(n), 0) FROM changed`).Scan(&connectors, &entries)
+	if err != nil {
+		return 0, 0, fmt.Errorf("drop legacy lark allowed users: %w", err)
+	}
+	return connectors, entries, nil
 }

@@ -260,10 +260,10 @@ export function IssueListRow({
         onMouseEnter={warmCache}
         style={depth > 0 ? { paddingLeft: 6 + depth * 16 } : undefined}
         className={cn(
-          "group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors",
-          selected
-            ? "bg-secondary/45 ring-1 ring-ring/40"
-            : "hover:bg-secondary/50",
+          // Selection is a quiet background, like other lists; no border (TON-90). Keyboard focus
+          // inside the row gets the same tint, only while it is focus-visible.
+          "group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors has-[:focus-visible]:bg-secondary/60",
+          selected ? "bg-secondary/70" : "hover:bg-secondary/50",
         )}
       >
         <StatusButton issue={issue} />

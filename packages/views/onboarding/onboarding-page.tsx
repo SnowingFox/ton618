@@ -24,6 +24,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   useApi,
   useAuthMe,
+  canChangeWorkspaceConfig,
   useAuthProviders,
   useBillingPlans,
   useCheckoutPlan,
@@ -48,6 +49,7 @@ import {
   type ProviderWireApi,
   type ThemeMode,
 } from "@ton618/core";
+import { paidPlansAvailable as paidPlansAvailableFor } from "../billing/billing-checkout-model";
 import {
   Button,
   ClaudeCodeLogo,
@@ -269,6 +271,8 @@ export function OnboardingPage(): React.JSX.Element {
   const logout = useLogout();
   const completeOnboarding = useCompleteOnboarding();
   const checkoutPlan = useCheckoutPlan();
+  // TON-106: without a payment provider, paid plans can't be bought here (checkout is 503).
+  const paidPlansAvailable = paidPlansAvailableFor(providers.data);
   const createProvider = useCreateProvider();
   const discoverLocal = useDiscoverLocalSkillsAndMCP();
   const importSkills = useImportWorkspaceSkills();
@@ -328,8 +332,11 @@ export function OnboardingPage(): React.JSX.Element {
   const [discoveryAttempted, setDiscoveryAttempted] = React.useState(false);
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
   const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
+  // TON-126: sharing into the active workspace needs owner/admin there (an invited member
+  // onboards into the team they joined); everyone else imports to their personal library.
+  const canShareImport = canChangeWorkspaceConfig(authMe.data);
   const [importScope, setImportScope] = React.useState<"workspace" | "personal">(
-    workspaceKind === "team" ? "workspace" : "personal",
+    workspaceKind === "team" && canShareImport ? "workspace" : "personal",
   );
   const [importDone, setImportDone] = React.useState<{
     skills: number;
@@ -364,9 +371,9 @@ export function OnboardingPage(): React.JSX.Element {
   // Sync default import scope with workspace kind before user touches it
   React.useEffect(() => {
     if (!discoveryAttempted) {
-      setImportScope(workspaceKind === "team" ? "workspace" : "personal");
+      setImportScope(workspaceKind === "team" && canShareImport ? "workspace" : "personal");
     }
-  }, [workspaceKind, discoveryAttempted]);
+  }, [workspaceKind, discoveryAttempted, canShareImport]);
 
   // Step 3: Probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {
@@ -616,6 +623,7 @@ export function OnboardingPage(): React.JSX.Element {
   };
 
   const handleSelectPlan = async (planId: "lite" | "pro" | "max") => {
+    if (!paidPlansAvailable) return;
     setSubmittingPlan(planId);
     try {
       await completeOnboarding.mutateAsync(buildOnboardingPayload());
@@ -1382,6 +1390,7 @@ export function OnboardingPage(): React.JSX.Element {
                           <SegmentedControlItem
                             key={opt.id}
                             active={importScope === opt.id}
+                            disabled={opt.id === "workspace" && !canShareImport}
                             onClick={() => setImportScope(opt.id)}
                           >
                             {opt.label}
@@ -1770,12 +1779,14 @@ export function OnboardingPage(): React.JSX.Element {
 
                         <Button
                           type="button"
-                          variant={tier.popular ? "default" : "outline"}
+                          variant={tier.popular && paidPlansAvailable ? "default" : "outline"}
                           className="w-full"
-                          disabled={Boolean(submittingPlan)}
+                          disabled={Boolean(submittingPlan) || !paidPlansAvailable}
                           onClick={() => void handleSelectPlan(tier.id)}
                         >
-                          {isBusy ? (
+                          {!paidPlansAvailable ? (
+                            <span>Not available yet</span>
+                          ) : isBusy ? (
                             <>
                               <DotGridLoader size={12} label={`Starting ${tier.name}`} />
                               <span>Starting {tier.name}…</span>
@@ -1790,8 +1801,9 @@ export function OnboardingPage(): React.JSX.Element {
                 </div>
 
                 <p className="text-center text-caption text-muted-foreground-2">
-                  Cloud machines run on a plan or a credit balance. The Free plan keeps your
-                  subscriptions and keys on devices you connect.
+                  {paidPlansAvailable
+                    ? "Cloud machines run on a plan or a credit balance. The Free plan keeps your subscriptions and keys on devices you connect."
+                    : "Payments aren’t set up on this server yet, so paid plans aren’t available. Continue on Free with your own subscriptions and keys."}
                 </p>
               </div>
             )}

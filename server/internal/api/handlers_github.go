@@ -21,8 +21,12 @@ import (
 
 var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-func (s *Server) resolveHostLocalTarget(nodeID string) (target.ExecutionTarget, error) {
-	rt, ok := s.resolveNodeRuntime(nodeID)
+// resolveHostLocalTarget returns a local target on the node a user request names (?nodeId=),
+// for running the caller's own `gh`. TON-114: the node must be one the caller may use (their
+// workspace; a personal device only its owner's). Without a node id: the server's default
+// node in local mode, and no node at all in jwt mode, never another tenant's daemon.
+func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.ExecutionTarget, error) {
+	rt, ok := s.resolveCallerNode(r, nodeID)
 	if !ok {
 		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Integrations → GitHub instead")
 	}
@@ -30,6 +34,20 @@ func (s *Server) resolveHostLocalTarget(nodeID string) (target.ExecutionTarget, 
 		ID:   rt.Info().ID,
 		Kind: protocol.TargetKindLocal,
 	})
+}
+
+// serverHostLocalTarget is the server's own host (the embedded local node) for a `gh`
+// fallback that no request names a node for. Local mode only: in jwt mode the host is the
+// operator's machine and any other node belongs to some tenant (TON-114 / TON-119).
+func (s *Server) serverHostLocalTarget() (target.ExecutionTarget, error) {
+	if s.cfg.AuthMode == "jwt" {
+		return nil, fmt.Errorf("no host gh in multi-tenant mode")
+	}
+	rt, ok := s.resolveNodeRuntime("")
+	if !ok {
+		return nil, fmt.Errorf("no device is online")
+	}
+	return rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal})
 }
 
 func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +65,7 @@ func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, st)
 		return
 	}
-	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
+	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
 		// Cloud-first: with no device the answer is "connect the GitHub App", never a CLI.
 		writeJSON(w, http.StatusOK, protocol.GitHubStatus{Available: false, Source: "app", Error: "GitHub isn't connected"})
@@ -88,7 +106,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
+	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
 		writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to list your repositories.")
 		return
@@ -189,7 +207,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Request) {
 	owner := strings.TrimSpace(chi.URLParam(r, "owner"))
 	repo := strings.TrimSpace(chi.URLParam(r, "repo"))
-	if !ghSlugRe.MatchString(owner) || !ghSlugRe.MatchString(repo) {
+	if !ghSlugRe.MatchString(owner) || !ghSlugRe.MatchString(repo) || strings.Trim(owner, ".") == "" || strings.Trim(repo, ".") == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid repository owner or name")
 		return
 	}
@@ -207,7 +225,7 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
+	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
 		writeError(w, http.StatusConflict, "github_app_missing", "Add "+owner+"/"+repo+" to the ton618 GitHub App to list its branches.")
 		return

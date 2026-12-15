@@ -20,6 +20,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/netguard"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -74,9 +75,12 @@ type ModelGatewayConfig struct {
 	OnTurnAdmissionDenied func(threadID, turnID, code, message string)
 	// Client is the upstream HTTP client (default: no overall timeout; the request context
 	// bounds every call).
-	Client   *http.Client
-	PriceTTL time.Duration
-	Now      func() time.Time
+	Client *http.Client
+	// BYOKClient carries calls to members' BYOK base URLs (default: Client in local mode,
+	// a public-addresses-only client otherwise; tests override it).
+	BYOKClient *http.Client
+	PriceTTL   time.Duration
+	Now        func() time.Time
 }
 
 // ModelGateway serves the metered model gateway: /gateway/official/v1/* (API keys with the
@@ -97,6 +101,7 @@ type ModelGateway struct {
 	localMode             bool
 	onTurnAdmissionDenied func(threadID, turnID, code, message string)
 	client                *http.Client
+	byokClient            *http.Client // BYOK upstreams: public addresses only outside local mode (TON-20)
 	prices                *priceCatalog
 	now                   func() time.Time
 
@@ -146,6 +151,15 @@ func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 	}
 	if g.client == nil {
 		g.client = &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
+	}
+	g.byokClient = cfg.BYOKClient
+	if g.byokClient == nil {
+		g.byokClient = g.client
+	}
+	if !g.localMode && cfg.BYOKClient == nil {
+		// A member's BYOK base URL must not reach the server's loopback, private network or
+		// cloud metadata endpoint. Operator-configured upstreams keep the default client.
+		g.byokClient = &http.Client{Transport: netguard.NewTransport()}
 	}
 	if g.now == nil {
 		g.now = func() time.Time { return time.Now().UTC() }
@@ -636,7 +650,11 @@ func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
 			if len(c.body) > 0 && upReq.Header.Get("Content-Type") == "" {
 				upReq.Header.Set("Content-Type", "application/json")
 			}
-			resp, doErr := g.client.Do(upReq)
+			client := g.client
+			if c.byok && c.route != "magpie" {
+				client = g.byokClient
+			}
+			resp, doErr := client.Do(upReq)
 			switch {
 			case doErr == nil:
 				status, errMsg = g.copyResponse(mw, resp, c.reqID)

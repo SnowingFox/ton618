@@ -20,6 +20,8 @@ import {
   useProviders,
   useQuotas,
   useUpdateProvider,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type ProviderConfig,
   type QuotaWindow,
 } from "@ton618/core";
@@ -92,6 +94,12 @@ function formatSubscriptionHeading(sub: SubscriptionView): {
   title: string;
   subtitle: string;
 } {
+  if (!sub.disconnected && sub.authState === "signed_out") {
+    return {
+      title: sub.label,
+      subtitle: "CLI signed out on this computer",
+    };
+  }
   if (sub.disconnected) {
     return {
       title: sub.label,
@@ -220,15 +228,24 @@ export function ConnectionsSection({
     [subscriptions],
   );
 
+  const webConnections = useModelConnections();
+  const webSignedIn = React.useMemo(
+    () => new Set((webConnections.data ?? []).map((c) => c.provider as string)),
+    [webConnections.data],
+  );
+
+  // Connected, explicitly disconnected, and CLIs that are installed but signed out (TON-130:
+  // shown as "Signed out" with a quiet Sign in, unless a web sign-in already covers them).
   const activeOrDisconnectedSubs = React.useMemo(
     () =>
       subscriptions.filter(
         (s) =>
           Boolean(s.disconnected) ||
           s.authState === "subscription" ||
-          s.authState === "api_key",
+          s.authState === "api_key" ||
+          (s.authState === "signed_out" && !webSignedIn.has(s.key)),
       ),
-    [subscriptions],
+    [subscriptions, webSignedIn],
   );
 
   const customProviders = React.useMemo(
@@ -239,7 +256,6 @@ export function ConnectionsSection({
     [providersQuery.data],
   );
 
-  const webConnections = useModelConnections();
   const totalConnections =
     connectedSubs.length + customProviders.length + (webConnections.data?.length ?? 0);
   const isLoading = quotasQuery.isLoading && providersQuery.isLoading;
@@ -577,6 +593,7 @@ function SubscriptionConnectionRow({
   const connected =
     !disconnected &&
     (sub.authState === "subscription" || sub.authState === "api_key");
+  const signedOut = !disconnected && sub.authState === "signed_out";
   const { title, subtitle } = formatSubscriptionHeading(sub);
   const win5h = findQuotaWindow(sub.windows, "5h");
   const win7d = findQuotaWindow(sub.windows, "7d");
@@ -627,6 +644,13 @@ function SubscriptionConnectionRow({
                 <ConnectionStatusPill
                   tone="disconnected"
                   label="Disconnected"
+                  className="px-2 py-px text-[10.5px]"
+                />
+              )}
+              {signedOut && (
+                <ConnectionStatusPill
+                  tone="muted"
+                  label="Signed out"
                   className="px-2 py-px text-[10.5px]"
                 />
               )}
@@ -709,7 +733,7 @@ function SubscriptionConnectionRow({
                 onClick={onManage}
                 className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
               >
-                Connect
+                {signedOut ? "Sign in" : "Connect"}
               </button>
             )}
           </div>
@@ -803,7 +827,7 @@ function SubscriptionConnectionRow({
               onClick={onManage}
               className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-3 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
             >
-              Connect
+              {signedOut ? "Sign in" : "Connect"}
             </button>
           )}
         </div>
@@ -907,6 +931,9 @@ function ProviderConnectionRow({
     [provider.headers],
   );
   const models = provider.models ?? [];
+  // TON-126: a shared (workspace) connection is changed by admins only; members use it.
+  const { canChange } = useCanChangeWorkspaceConfig();
+  const locked = provider.scope === "workspace" && !canChange;
 
   return (
     <div>
@@ -952,7 +979,8 @@ function ProviderConnectionRow({
           <Switch
             size="sm"
             checked={provider.enabled}
-            disabled={toggling}
+            disabled={toggling || locked}
+            title={locked ? ADMIN_ONLY_HINT : undefined}
             aria-label={`${provider.enabled ? "Disable" : "Enable"} ${provider.name}`}
             onCheckedChange={(checked) => onToggleEnabled(Boolean(checked))}
           />
@@ -984,19 +1012,28 @@ function ProviderConnectionRow({
                 <Activity className="size-3.5 text-muted-foreground-2" />
                 <span>{probing ? "Checking…" : "Check connection"}</span>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onEdit}>
-                <Pencil className="size-3.5 text-muted-foreground-2" />
-                <span>Edit</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={deleting}
-                onClick={onDelete}
-              >
-                <Trash2 className="size-3.5" />
-                <span>Remove</span>
-              </DropdownMenuItem>
+              {locked ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <div className="px-2 py-1.5 text-caption text-muted-foreground-3">{ADMIN_ONLY_HINT}</div>
+                </>
+              ) : (
+                <>
+                  <DropdownMenuItem onClick={onEdit}>
+                    <Pencil className="size-3.5 text-muted-foreground-2" />
+                    <span>Edit</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={deleting}
+                    onClick={onDelete}
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>Remove</span>
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 

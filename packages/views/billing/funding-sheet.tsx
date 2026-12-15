@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  AlertTriangle,
   ArrowRight,
   Check,
   KeyRound,
@@ -47,11 +46,14 @@ import {
   PHONE_SHEET_HEADER,
   useIsPhone,
 } from "../settings/responsive";
+import { creditsNeeds, type CreditsNeed } from "./credits-model";
 import {
   BillingIntervalToggle,
+  BillingUnavailableNotice,
   FALLBACK_PLANS,
   PAID_QUICK_PLAN_IDS,
   applyCheckoutResult,
+  billingCheckoutAvailable,
   canManageBilling,
   effectiveMonthlyPriceMicros,
   formatCompactCount,
@@ -77,29 +79,24 @@ export interface UseFundingGateResult {
   checkFunding: (input: CheckFundingInput) => FundingNeed[];
 }
 
+/** Maps the credits model's needs onto the funding sheet's. */
+export function toFundingNeeds(needs: readonly CreditsNeed[]): FundingNeed[] {
+  return needs.map((n) => (n === "official" ? "llm" : "machine"));
+}
+
+/**
+ * Pre-send funding check. Only billed work can need funding (Official models, cloud
+ * machines), only on a server that enforces billing; subscriptions, own keys and local or
+ * self-hosted servers never do (TON-92).
+ */
 export function useFundingGate(): UseFundingGateResult {
   const accountQuery = useBillingAccount();
   const providersQuery = useAuthProviders();
   const account = accountQuery.data;
 
   const checkFunding = React.useCallback(
-    ({ runsOnCloud, usesOfficialModel }: CheckFundingInput): FundingNeed[] => {
-      if (!account) return [];
-      if (account.outOfCreditsPolicy === "allow_overdraft") return [];
-
-      const needs: FundingNeed[] = [];
-      if (
-        runsOnCloud &&
-        ((account.planId === "free" && account.balanceMicros <= 0) ||
-          account.outOfCredits)
-      ) {
-        needs.push("machine");
-      }
-      if (usesOfficialModel && account.outOfCredits) {
-        needs.push("llm");
-      }
-      return needs;
-    },
+    ({ runsOnCloud, usesOfficialModel }: CheckFundingInput): FundingNeed[] =>
+      toFundingNeeds(creditsNeeds(account, { runsOnCloud, usesOfficialModel })),
     [account],
   );
 
@@ -170,18 +167,27 @@ export function FundingSheet({
     meQuery.data,
     bootstrapQuery.data?.workspace,
   );
-  const showNonAdminNotice = !meQuery.isLoading && !canManage;
+  // No payment provider on this server (TON-106): no buy buttons, a calm notice instead.
+  const checkoutUnavailable =
+    Boolean(account) && !billingCheckoutAvailable(account);
+  const canBuy = canManage && !checkoutUnavailable;
+  const showNonAdminNotice =
+    !meQuery.isLoading && !canManage && !checkoutUnavailable;
 
   const needsLlm = needs.includes("llm");
   const needsMachine = needs.includes("machine") || needs.length === 0;
 
   const title = needsLlm
-    ? "Your workspace is out of credits"
+    ? "Add credits for Official models"
     : "Cloud machines need credits or a plan";
 
-  const subtitle = needsLlm
-    ? "Add credits or upgrade your plan to keep using cloud machines and the official model gateway. Local machines, SSH devboxes, personal subscriptions, and BYOK keys cost $0."
-    : "Choose a plan with included cloud machine minutes or add a credit balance to start cloud machines. Running locally on Desktop or an SSH devbox costs $0.";
+  const subtitle = checkoutUnavailable
+    ? needsLlm
+      ? "Official models and cloud machines run on workspace credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
+      : "Cloud machines run on a plan or a credit balance. Running locally on Desktop or an SSH devbox costs $0."
+    : needsLlm
+      ? "Official models are billed to your workspace's credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
+      : "Choose a plan with included cloud machine minutes or add a credit balance to start cloud machines. Running locally on Desktop or an SSH devbox costs $0.";
 
   const quickPlans = React.useMemo(() => {
     const source =
@@ -205,13 +211,13 @@ export function FundingSheet({
           : null
       : null;
   const canTopUp =
-    canManage &&
+    canBuy &&
     topUpAmount !== null &&
     topUpAmount >= MIN_TOPUP_MICROS &&
     !checkoutCredits.isPending;
 
   const handleChoosePlan = (plan: BillingPlan) => {
-    if (!canManage || checkoutPlan.isPending) return;
+    if (!canBuy || checkoutPlan.isPending) return;
     setPendingPlanId(plan.id);
     checkoutPlan.mutate(
       { planId: plan.id, interval, returnUrl },
@@ -284,6 +290,10 @@ export function FundingSheet({
             </div>
           )}
 
+          {checkoutUnavailable && <BillingUnavailableNotice />}
+
+          {!checkoutUnavailable && (
+            <>
           {/* Quick Plan Cards */}
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -311,7 +321,7 @@ export function FundingSheet({
                     key={plan.id}
                     selected={isCurrent}
                     disabled={
-                      !canManage || isCurrent || checkoutPlan.isPending
+                      !canBuy || isCurrent || checkoutPlan.isPending
                     }
                     onClick={() => handleChoosePlan(plan)}
                     className="group/plan flex min-w-0 flex-col gap-3 p-3 disabled:opacity-100"
@@ -460,6 +470,9 @@ export function FundingSheet({
             )}
           </form>
 
+            </>
+          )}
+
           {/* Escape hatches ($0 alternatives) */}
           {((needsMachine && onSwitchToLocal) || needsLlm) && (
             <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
@@ -529,7 +542,9 @@ export function FundingSheet({
             <span className="min-w-0 truncate">
               {account?.stripeConfigured
                 ? "Payments processed securely by Stripe."
-                : "Instant workspace billing is active."}
+                : account?.checkout === "instant"
+                  ? "Development server: credits apply without a payment."
+                  : "Local machines and your own keys always cost $0."}
             </span>
             {nav ? (
               <AppLink
@@ -545,204 +560,5 @@ export function FundingSheet({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// LowCreditsPill & LowCreditsBanner
-// ---------------------------------------------------------------------------
-
-interface LowCreditsState {
-  visible: boolean;
-  severity: "out" | "low";
-  shortLabel: string;
-  detailLabel: string;
-  needs: FundingNeed[];
-}
-
-function resolveLowCreditsState(
-  account: BillingAccount | undefined,
-): LowCreditsState {
-  if (!account || account.outOfCreditsPolicy === "allow_overdraft") {
-    return {
-      visible: false,
-      severity: "low",
-      shortLabel: "",
-      detailLabel: "",
-      needs: [],
-    };
-  }
-
-  if (account.outOfCredits) {
-    return {
-      visible: true,
-      severity: "out",
-      shortLabel: "Out of credits",
-      detailLabel:
-        "Workspace credits are exhausted. Add credits or upgrade to keep cloud runs going.",
-      needs: ["machine", "llm"],
-    };
-  }
-
-  const isPaid = account.planId !== "free";
-  if (isPaid && account.balanceMicros <= 0) {
-    const minutesShareLeft =
-      account.machineMinutesIncluded > 0
-        ? Math.max(
-            0,
-            account.machineMinutesIncluded - account.machineMinutesUsed,
-          ) / account.machineMinutesIncluded
-        : 1;
-    const modelShareLeft =
-      account.modelMicrosIncluded > 0
-        ? Math.max(0, account.modelMicrosIncluded - account.modelMicrosUsed) /
-          account.modelMicrosIncluded
-        : 1;
-    const lowMinutes =
-      account.machineMinutesIncluded > 0 && minutesShareLeft < 0.15;
-    const lowModels = account.modelMicrosIncluded > 0 && modelShareLeft < 0.15;
-
-    if (lowMinutes || lowModels) {
-      const pctLeft = Math.max(
-        0,
-        Math.round(Math.min(minutesShareLeft, modelShareLeft) * 100),
-      );
-      const needs: FundingNeed[] = [];
-      if (lowMinutes) needs.push("machine");
-      if (lowModels) needs.push("llm");
-      return {
-        visible: true,
-        severity: "low",
-        shortLabel: `Low credits · ${pctLeft}% left`,
-        detailLabel: `Less than 15% of your ${account.plan.name} plan allowance remains this period.`,
-        needs,
-      };
-    }
-  }
-
-  return {
-    visible: false,
-    severity: "low",
-    shortLabel: "",
-    detailLabel: "",
-    needs: [],
-  };
-}
-
-export function LowCreditsPill({
-  onClick,
-  to,
-  className,
-}: {
-  onClick?: () => void;
-  to?: string;
-  className?: string;
-}): React.JSX.Element | null {
-  const accountQuery = useBillingAccount();
-  const [sheetOpen, setSheetOpen] = React.useState(false);
-  const state = resolveLowCreditsState(accountQuery.data);
-
-  if (!state.visible) return null;
-
-  const pillClasses = cn(
-    "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-micro font-medium tabular-nums transition-colors",
-    state.severity === "out"
-      ? "border-destructive/30 bg-destructive-soft/50 text-destructive hover:bg-destructive-soft/80"
-      : "border-border-2 bg-secondary/80 text-foreground hover:bg-secondary",
-    className,
-  );
-
-  if (to && !onClick) {
-    return (
-      <AppLink to={to} className={pillClasses} title={state.detailLabel}>
-        <AlertTriangle className="size-3 shrink-0" />
-        <span className="truncate">{state.shortLabel}</span>
-      </AppLink>
-    );
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={onClick ?? (() => setSheetOpen(true))}
-        title={state.detailLabel}
-        className={pillClasses}
-      >
-        <AlertTriangle className="size-3 shrink-0" />
-        <span className="truncate">{state.shortLabel}</span>
-      </button>
-      {!onClick && (
-        <FundingSheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          needs={state.needs}
-        />
-      )}
-    </>
-  );
-}
-
-export function LowCreditsBanner({
-  onClick,
-  className,
-}: {
-  onClick?: () => void;
-  className?: string;
-}): React.JSX.Element | null {
-  const accountQuery = useBillingAccount();
-  const [sheetOpen, setSheetOpen] = React.useState(false);
-  const state = resolveLowCreditsState(accountQuery.data);
-
-  if (!state.visible) return null;
-
-  return (
-    <>
-      <div
-        role="status"
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-2.5 rounded-lg border-[0.5px] px-3.5 py-2 text-caption",
-          state.severity === "out"
-            ? "border-destructive/30 bg-destructive-soft/35 text-foreground"
-            : "border-border-2 bg-secondary/70 text-foreground",
-          className,
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <AlertTriangle
-            className={cn(
-              "size-3.5 shrink-0",
-              state.severity === "out"
-                ? "text-destructive"
-                : "text-muted-foreground-1",
-            )}
-          />
-          <span className="truncate">{state.detailLabel}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            size="xs"
-            variant={state.severity === "out" ? "default" : "outline"}
-            onClick={onClick ?? (() => setSheetOpen(true))}
-          >
-            Add credits
-          </Button>
-          <AppLink
-            to="/settings/billing"
-            className="text-micro font-medium text-muted-foreground-1 underline-offset-4 hover:text-foreground hover:underline"
-          >
-            Billing
-          </AppLink>
-        </div>
-      </div>
-      {!onClick && (
-        <FundingSheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          needs={state.needs}
-        />
-      )}
-    </>
   );
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
@@ -59,6 +60,20 @@ func (s *Server) githubReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// requireGitHubAppAdmin gates the server-wide GitHub App (register, replace, delete, check
+// installations): a workspace owner/admin in local mode; only the server operator in jwt mode,
+// where every sign-up owns a personal workspace (TON-117).
+func (s *Server) requireGitHubAppAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if s.cfg.AuthMode != "jwt" {
+		return s.requireBillingAdmin(w, r)
+	}
+	if s.isBillingOperator(r) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "operator_only", "Only the server operator can manage this server's GitHub App")
+	return false
+}
+
 // kvValues is the short-lived value store for flow state (memory when no kv is wired).
 func (s *Server) kvValues() kv.ValueStore {
 	if vs, ok := s.kv.(kv.ValueStore); ok {
@@ -77,7 +92,7 @@ type manifestState struct {
 
 // POST /api/github-app/manifest (admin) → ManifestForm.
 func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	if s.github.EnvManaged() {
@@ -109,7 +124,7 @@ func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request)
 
 // POST /api/github-app/conversions (admin) {code, state} → AppInfo.
 func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -137,6 +152,12 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	_ = s.kvValues().DeleteValue(ctx, key) // single use
 	var st manifestState
 	_ = json.Unmarshal(raw, &st)
+	if st.ActorID != "" && st.ActorID != actor {
+		// Only the admin who started the registration may finish it.
+		s.github.Audit(ws, kind, actor, "github_app.created", "denied", map[string]any{"reason": "different actor"})
+		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration was started by someone else; start again with `ton github-app create`.")
+		return
+	}
 	info, err := s.github.CompleteManifest(ctx, in.Code, actor, st.BaseURL)
 	if err != nil {
 		s.github.Audit(ws, kind, actor, "github_app.created", "error", map[string]any{"error": err.Error()})
@@ -188,7 +209,7 @@ func (s *Server) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/github-app (admin): forget the app locally; it stays on GitHub.
 func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	info, err := s.github.Delete(r.Context())
@@ -212,7 +233,7 @@ func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/github-app/installations/sync (admin): re-list installations with the app JWT.
 func (s *Server) handleSyncGitHubInstallations(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	list, err := s.github.SyncInstallations(r.Context(), s.requestWorkspaceID(r))
@@ -230,7 +251,7 @@ func (s *Server) handleSyncGitHubInstallations(w http.ResponseWriter, r *http.Re
 // POST /api/github-app/installations/{id}/token-check (admin): mint an installation token and
 // report its expiry, never the token.
 func (s *Server) handleGitHubInstallationTokenCheck(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -275,6 +296,8 @@ type oauthState struct {
 	RedirectURI  string `json:"redirectUri"`
 	DesktopNonce string `json:"desktopNonce,omitempty"`
 	Standalone   bool   `json:"standalone,omitempty"`
+	// BindHash: hash of the browser-binding cookie set by the login request (TON-117).
+	BindHash string `json:"bindHash"`
 }
 
 // AuthProviders is GET /api/auth/providers (public): what the sign-in page can offer.
@@ -284,20 +307,24 @@ type AuthProviders struct {
 	Email         bool   `json:"email"`
 	EmailProvider string `json:"emailProvider,omitempty"`
 	StripeEnabled bool   `json:"stripeEnabled"`
-	AppSlug       string `json:"appSlug,omitempty"`
-	InstallURL    string `json:"installUrl,omitempty"`
-	LocalMode     bool   `json:"localMode"`
+	// BillingCheckout is how self-serve checkout works here: stripe | instant (dev only) |
+	// unavailable (no payment provider; checkout is 503 billing_unavailable).
+	BillingCheckout string `json:"billingCheckout"`
+	AppSlug         string `json:"appSlug,omitempty"`
+	InstallURL      string `json:"installUrl,omitempty"`
+	LocalMode       bool   `json:"localMode"`
 	// DevAuth: developer mock sign-in (/api/dev/auth/*) is enabled on this server.
 	DevAuth bool `json:"devAuth"`
 }
 
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	out := AuthProviders{
-		LocalMode:     s.cfg.AuthMode != "jwt",
-		Google:        s.googleOAuth != nil && s.googleOAuth.Enabled(),
-		Email:         s.otpSvc != nil,
-		StripeEnabled: s.stripe != nil && s.stripe.Enabled(),
-		DevAuth:       s.devAuth,
+		LocalMode:       s.cfg.AuthMode != "jwt",
+		Google:          s.googleOAuth != nil && s.googleOAuth.Enabled(),
+		Email:           s.otpSvc != nil,
+		StripeEnabled:   s.stripe != nil && s.stripe.Enabled(),
+		BillingCheckout: s.checkoutMode(),
+		DevAuth:         s.devAuth,
 	}
 	// The mail provider is only worth naming when email sign-in is offered.
 	if out.Email && s.mailer != nil {
@@ -314,10 +341,18 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// safeReturn keeps the post-login redirect on this site.
+// safeReturn keeps the post-login redirect on this site: a path that starts with exactly one
+// "/". Any control character or whitespace is refused, not only CR/LF: browsers strip tab and
+// newlines from URLs (WHATWG), so "/\t/evil.example" would become "//evil.example", another
+// site (TON-118, review A4). Backslashes are refused too ("/\\evil.example" is "//evil.example"
+// to a browser).
 func safeReturn(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") || strings.ContainsAny(raw, "\r\n") {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') ||
+		strings.ContainsFunc(raw, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) {
+		return "/"
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
 		return "/"
 	}
 	return raw
@@ -377,6 +412,7 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		RedirectURI:  redirectURI,
 		DesktopNonce: desktopNonce,
 		Standalone:   standalone,
+		BindHash:     s.bindOAuthBrowser(w, r, state, oauthStateTTL),
 	})
 	if err := s.kvValues().SetValue(ctx, kvOAuthPrefix+state, raw, oauthStateTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -431,14 +467,26 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, code := q.Get("state"), q.Get("code")
-	raw, ok, err := s.kvValues().GetValue(ctx, kvOAuthPrefix+state)
-	if state == "" || code == "" || err != nil || !ok {
+	if state == "" || code == "" {
 		loginFailed(w, r, "invalid_state")
 		return
 	}
-	_ = s.kvValues().DeleteValue(ctx, kvOAuthPrefix+state)
+	raw, ok, err := s.takeFlowValue(ctx, kvOAuthPrefix+state) // single use
+	if err != nil || !ok {
+		loginFailed(w, r, "invalid_state")
+		return
+	}
 	var st oauthState
 	_ = json.Unmarshal(raw, &st)
+	// Only the browser that started this sign-in may finish it: a callback URL carried to
+	// another browser would sign that browser into someone else's account (login CSRF).
+	if !s.oauthBrowserMatches(w, r, state, st.BindHash) {
+		if s.github != nil {
+			s.github.Audit(s.workspaceID, "anonymous", "", "auth.github_login", "denied", map[string]any{"reason": "browser mismatch"})
+		}
+		loginFailed(w, r, "browser_mismatch")
+		return
+	}
 	var tok githubapp.UserToken
 	if st.Standalone {
 		tok, err = s.standaloneGitHubExchange(ctx, code, st.RedirectURI, st.Verifier)
@@ -690,24 +738,54 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 	return false
 }
 
-// POST /api/auth/logout: end the session (cookie) and clear it.
+// POST /api/auth/logout: end the caller's session and clear the cookie. The session is the
+// cookie (web) or a `Authorization: Bearer ton_ss_…` token (desktop app, `ton logout`); both
+// are revoked (TON-118: bearer logout used to answer 200 and leave the token alive). The JSON
+// says whether a session was actually ended: {"ok":true,"revoked":true}.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// /api/auth/logout is in publicAPIPaths so an expired session can still clear its cookie,
-	// so run the browser CSRF check here for cookie-bearing requests.
-	if auth.BearerToken(r) == "" && (auth.SessionToken(r) != "" || auth.MockSessionToken(r) != "") {
+	// so run the browser CSRF check here for cookie-bearing requests. A bearer token is not an
+	// ambient credential and needs no CSRF check.
+	bearer := auth.BearerToken(r)
+	if bearer == "" && (auth.SessionToken(r) != "" || auth.MockSessionToken(r) != "") {
 		if !s.checkCSRF(w, r, auth.Principal{Kind: auth.PrincipalUser}) {
 			return
 		}
 	}
-	if tok := auth.SessionToken(r); tok != "" && s.authSvc != nil {
-		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+	revoked, failed := false, false
+	revoke := func(tok string) {
+		if tok == "" || s.authSvc == nil {
+			return
+		}
+		if err := s.authSvc.RevokeSessionToken(r.Context(), tok); err != nil {
+			failed = true
+			return
+		}
+		revoked = true
 	}
-	if tok := auth.MockSessionToken(r); tok != "" && s.authSvc != nil {
-		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+	if strings.HasPrefix(bearer, auth.SessionPrefix) {
+		revoke(bearer)
+	}
+	revoke(auth.SessionToken(r))
+	if tok := auth.MockSessionToken(r); tok != "" {
+		revoke(tok)
 		clearMockSessionCookie(w)
 	}
+	// TON-124: the signed-out session's open sockets (browser tabs, desktop) close now; only
+	// sessions that are actually revoked by now are closed, whoever revoked them.
+	s.closeRevokedSessionSockets(r.Context(), auth.BearerToken(r), auth.SessionToken(r), auth.MockSessionToken(r))
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	// Attachments and images are kept in the browser for a year (TON-93, private immutable);
+	// signing out drops this origin's HTTP cache so they never outlive the session on a shared
+	// computer.
+	w.Header().Set("Clear-Site-Data", `"cache"`)
+	w.Header().Set("Cache-Control", cacheNoStore)
+	if failed {
+		// The client must not tell the user the session is gone when it is not.
+		writeError(w, http.StatusServiceUnavailable, "logout_failed", "could not end the session; try again")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "revoked": revoked})
 }
 
 // AuthMe is GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations.
@@ -855,6 +933,10 @@ func (s *Server) handleAdminSetUserRole(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
+	}
+	if target.Role != string(role) && s.authSvc != nil {
+		// TON-118: a role change rotates the user's browser sessions on their next request.
+		_ = s.authSvc.MarkSessionsForRotation(ctx, id)
 	}
 	kind, actor := s.requestActor(r)
 	if s.github != nil {

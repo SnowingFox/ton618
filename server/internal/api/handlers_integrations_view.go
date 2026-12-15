@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -27,7 +29,8 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}
-	out, err := s.buildBotIntegrations(r.Context(), bot)
+	out, err := s.buildBotIntegrations(r.Context(), bot, s.callerUserID(r))
+	out.CanManage = s.canManageConnector(r.Context(), auth.FromContext(r.Context()), bot.ID)
 	if err != nil {
 		handleDBError(w, err, "list integrations failed")
 		return
@@ -35,7 +38,7 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) (protocol.BotIntegrations, error) {
+func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread, viewerUserID string) (protocol.BotIntegrations, error) {
 	out := protocol.BotIntegrations{
 		BotID:         bot.ID,
 		Providers:     []protocol.IntegrationProviderSummary{},
@@ -62,7 +65,7 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 		return out, err
 	}
 	convs = s.backfillConversationProfiles(ctx, connByID, convs)
-	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs)
+	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs, viewerUserID)
 	if err != nil {
 		return out, err
 	}
@@ -79,6 +82,10 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 			BotName:     connectors.CleanLarkDisplayName(botName),
 			ConnectorID: c.ID,
 			Status:      c.Status,
+		}
+		if s.connectors != nil && c.Lark != nil && c.Lark.AppID != "" && s.connectors.ProfileScopesMissing(c.ID) {
+			p.MissingScopes = connectors.LarkProfileScopes
+			p.ScopesURL = connectors.LarkScopeGrantURL(c.Lark.Domain, c.Lark.AppID, connectors.LarkProfileScopes)
 		}
 		for _, row := range rows {
 			if row.ConnectorID != c.ID {
@@ -109,8 +116,10 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 	return out, nil
 }
 
-// Backfill legacy chats as the panel polls. A missing scope or unavailable profile must
-// never prevent reading the conversation. The manager caches misses as well as hits.
+// Backfill names and avatars from Lark as the panel polls (TON-90). Lark is the source of truth:
+// a name cached from the linked ton618 account before the bot could read contacts ("Local
+// Owner") is replaced as soon as Lark returns the real one. A missing scope or unavailable
+// profile never prevents reading the conversation; the manager caches hits and misses.
 func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[string]protocol.Connector, convs []protocol.ExternalConversation) []protocol.ExternalConversation {
 	if s.connectors == nil {
 		return convs
@@ -123,25 +132,60 @@ func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[str
 		if !ok || lookup.Err() != nil {
 			continue
 		}
-		name := connectors.CleanLarkDisplayName(conv.DisplayName)
-		if name != "" && conv.AvatarURL != "" {
-			continue
-		}
 		profile := s.connectors.ResolveLarkConversationProfile(lookup, c, *conv)
-		if name != "" {
-			profile.Name = name
-		}
-		if conv.AvatarURL != "" {
-			profile.AvatarURL = conv.AvatarURL
-		}
-		if profile.Name == name && profile.AvatarURL == conv.AvatarURL {
+		name := connectors.CleanLarkDisplayName(profile.Name)
+		avatar := strings.TrimSpace(profile.AvatarURL)
+		if (name == "" || name == conv.DisplayName) && (avatar == "" || avatar == conv.AvatarURL) {
 			continue
 		}
-		// Only update the profile cache. A GET must not rewrite thread state or user titles.
-		_ = s.db.UpdateConversationProfile(ctx, *conv, profile.Name, profile.AvatarURL)
-		conv.DisplayName, conv.AvatarURL = profile.Name, profile.AvatarURL
+		// Only the profile columns change. A GET must not rewrite thread state or user titles.
+		_ = s.db.UpdateConversationProfile(ctx, *conv, name, avatar)
+		if name != "" {
+			conv.DisplayName = name
+		}
+		if avatar != "" {
+			conv.AvatarURL = avatar
+		}
 	}
 	return convs
+}
+
+// linkedUserNames maps "connector|open_id" of DM senders to the name of the ton618 account they
+// linked, the secondary hint shown next to a person's Lark name.
+func (s *Server) linkedUserNames(ctx context.Context, conns map[string]protocol.Connector) map[string]string {
+	out := map[string]string{}
+	for id := range conns {
+		list, err := s.db.ListConnectorIdentities(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, ci := range list {
+			name := strings.TrimSpace(ci.UserName)
+			if name == "" && strings.Contains(ci.UserEmail, "@") {
+				name, _, _ = strings.Cut(ci.UserEmail, "@")
+			}
+			if name != "" {
+				out[id+"|"+ci.ExternalID] = name
+			}
+		}
+	}
+	return out
+}
+
+// larkChatOpenURL is the AppLink that opens a conversation's chat in the Feishu/Lark client.
+func larkChatOpenURL(c protocol.Connector, conv protocol.ExternalConversation) string {
+	chatID := strings.TrimSpace(conv.Meta.ChatID)
+	if chatID == "" && strings.HasPrefix(conv.ExternalKey, "lark:") {
+		chatID, _, _ = strings.Cut(strings.TrimPrefix(conv.ExternalKey, "lark:"), ":")
+	}
+	if !strings.HasPrefix(chatID, "oc_") {
+		return ""
+	}
+	host := "https://applink.feishu.cn"
+	if c.Lark != nil && c.Lark.Domain == "lark" {
+		host = "https://applink.larksuite.com"
+	}
+	return host + "/client/chat/open?openChatId=" + url.QueryEscape(chatID)
 }
 
 func larkCloudLabel(c protocol.Connector) string {
@@ -163,6 +207,7 @@ func (s *Server) integrationRows(
 	bot protocol.Thread,
 	connByID map[string]protocol.Connector,
 	convs []protocol.ExternalConversation,
+	viewerUserID string,
 ) ([]protocol.IntegrationConversation, []protocol.IntegrationActiveThread, error) {
 	ids := make([]string, 0, len(convs))
 	for _, c := range convs {
@@ -176,7 +221,9 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, nil, err
 	}
-	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, Limit: 500})
+	// Integration threads share their captain's visibility and creator, and the caller can see the
+	// captain (checked by every caller), so all of them are listed.
+	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, AllVisibility: true, Limit: 500})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -184,7 +231,9 @@ func (s *Server) integrationRows(
 	for _, t := range threads {
 		byID[t.ID] = t
 	}
-	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, Limit: 500})
+	// Crew started from a chat belong to whoever asked there (TON-134): never list someone
+	// else's private crew.
+	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, ViewerUserID: viewerUserID, Limit: 500})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,6 +251,7 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, nil, err
 	}
+	linked := s.linkedUserNames(ctx, connByID)
 	today := startOfDay(time.Now())
 	out := make([]protocol.IntegrationConversation, 0, len(convs))
 	activeThreads := make([]protocol.IntegrationActiveThread, 0)
@@ -212,6 +262,14 @@ func (s *Server) integrationRows(
 		}
 		row := protocol.IntegrationConversation{ExternalConversation: c, Kind: connectors.LarkConversationKind(c.Meta, c.ExternalKey)}
 		row.Name = integrationName(c, row.Kind, cloud)
+		if conn, ok := connByID[c.ConnectorID]; ok {
+			row.OpenURL = larkChatOpenURL(conn, c)
+		}
+		if row.Kind == protocol.IntegrationKindDM {
+			if hint := linked[c.ConnectorID+"|"+strings.TrimSpace(c.Meta.SenderOpenID)]; hint != "" && hint != row.Name {
+				row.LinkedUserName = hint
+			}
+		}
 		if m, ok := last[c.ID]; ok {
 			mm := sanitizeConversationMessage(m, row.Name, row.Kind, cloud)
 			row.LastMessage = &mm
@@ -399,7 +457,7 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 		cloud = larkCloudLabel(c)
 	}
 	backfilled := s.backfillConversationProfiles(ctx, connByID, []protocol.ExternalConversation{conv})
-	rows, _, err := s.integrationRows(ctx, bot, connByID, backfilled)
+	rows, _, err := s.integrationRows(ctx, bot, connByID, backfilled, s.callerUserID(r))
 	if err != nil || len(rows) == 0 {
 		handleDBError(w, err, "load conversation failed")
 		return
@@ -427,7 +485,7 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 			if previews, err := s.db.ListLatestThreadPreviews(ctx, th.WorkspaceID); err == nil {
 				detail.ThreadPreview = truncatePreview(previews[th.ID], 280)
 			}
-			if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, OriginThreadID: th.ID, Limit: 100}); err == nil {
+			if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, OriginThreadID: th.ID, ViewerUserID: s.callerUserID(r), Limit: 100}); err == nil {
 				detail.Crew = crew
 			}
 		}
@@ -442,7 +500,9 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, detail)
 }
 
-// PATCH /api/connectors/conversations/{id}: mute, pause, mark read.
+// PATCH /api/connectors/conversations/{id}: mute, pause, mark read. Anyone who sees the
+// captain may mark a conversation read; muting and pausing change what the captain does and
+// what the owner hears, so they need the right to manage its chat connections (TON-133 L7).
 func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Muted  *bool `json:"muted"`
@@ -453,8 +513,11 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	conv, _, ok := s.loadConversationForCaller(w, r)
+	conv, bot, ok := s.loadConversationForCaller(w, r)
 	if !ok {
+		return
+	}
+	if (in.Muted != nil || in.Paused != nil) && !s.requireConnectorManager(w, r, bot.ID) {
 		return
 	}
 	updated, err := s.db.UpdateConversationFlags(r.Context(), conv.ID, in.Muted, in.Paused, in.Read)
@@ -471,8 +534,13 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 }
 
 // loadConversationForCaller loads conversation {id} and its captain, 404 unless the caller may
-// see that captain.
+// see that captain (TON-133). A turn token instead must answer that conversation itself (or be
+// its captain's thread or crew, see turnMaySpeakIn), whoever the turn acts for.
 func (s *Server) loadConversationForCaller(w http.ResponseWriter, r *http.Request) (protocol.ExternalConversation, protocol.Thread, bool) {
+	notFound := func() (protocol.ExternalConversation, protocol.Thread, bool) {
+		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+		return protocol.ExternalConversation{}, protocol.Thread{}, false
+	}
 	conv, err := s.db.GetExternalConversation(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		handleDBError(w, err, "conversation not found")
@@ -480,8 +548,15 @@ func (s *Server) loadConversationForCaller(w http.ResponseWriter, r *http.Reques
 	}
 	c, err := s.db.GetConnector(r.Context(), conv.ConnectorID)
 	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-		return protocol.ExternalConversation{}, protocol.Thread{}, false
+		return notFound()
+	}
+	if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn {
+		bot, err := s.db.GetThread(r.Context(), c.BotID)
+		if err != nil || bot.WorkspaceID != c.WorkspaceID || !s.turnMaySpeakIn(r.Context(), p, conv) {
+			s.auditDenied(r, p, "turn token outside its own conversation")
+			return notFound()
+		}
+		return conv, bot, true
 	}
 	bot, ok := s.loadAccessibleThread(w, r, c.BotID)
 	if !ok {

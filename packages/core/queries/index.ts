@@ -2,6 +2,8 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type MutationOptions,
+  type QueryClient,
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
@@ -37,7 +39,10 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
+import type { Ton618ApiClient } from "../api/client";
 import { createHoverIntent, type HoverIntent } from "./hover-intent";
+import { useAuthMe } from "./github";
+import { threadAccess, type ThreadAccess } from "./thread-access";
 import type { ApprovalDecision } from "../protocol/blocks";
 import type {
   Connector,
@@ -120,6 +125,8 @@ import {
   hydrateThreadFromSnapshot,
   scheduleThreadSnapshot,
 } from "./thread-snapshots";
+import { useThreadInteractionStore } from "../stores/thread-interaction-store";
+import { applyRewindResult } from "./rewind";
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
 export * from "./machines";
@@ -134,6 +141,8 @@ export * from "./dev-auth";
 export * from "./integrations";
 export * from "./hover-intent";
 export * from "./thread-snapshots";
+export * from "./rewind";
+export * from "./thread-access";
 
 type QueryOptionOverrides<
   TData,
@@ -841,6 +850,8 @@ export interface UseThreadStreamResult {
   stream: ThreadStreamState | undefined;
   wsStatus: WSConnectionStatus;
   isLoading: boolean;
+  /** The thread detail is being (re)fetched: what the page holds may be out of date. */
+  isFetching: boolean;
   error: Error | null;
   send: (message: WSClientMessage) => boolean;
 }
@@ -1008,8 +1019,21 @@ export function useThreadStream(
           queryKey: queryKeys.threads.context(threadId),
         });
       } else if (eventType === "thread_rewound") {
-        // Rewound elsewhere: overwrite the persisted window with the trimmed one.
+        // Rewound (here or in another tab / browser): queued messages sent into the removed
+        // turns must never be sent again (TON-129). Overwrite the persisted window too.
+        const ev = msg.event;
+        useThreadInteractionStore
+          .getState()
+          .dropSteersForTurns(threadId, [ev.turnId, ...(ev.removedTurnIds ?? [])]);
         scheduleThreadSnapshot(threadId);
+      } else if (eventType === "steer_cancelled") {
+        // Withdrawn on the server (possibly from another tab): never send it from here.
+        const ev = msg.event;
+        if (ev.steerId) {
+          useThreadInteractionStore
+            .getState()
+            .dismissSteerIds(threadId, [ev.steerId], Date.now());
+        }
       }
     });
 
@@ -1036,6 +1060,7 @@ export function useThreadStream(
     stream,
     wsStatus: stream?.wsStatus ?? "idle",
     isLoading: threadQuery.isLoading,
+    isFetching: threadQuery.isFetching,
     error: threadQuery.error,
     send,
   };
@@ -1072,6 +1097,28 @@ export function useUpdateThread() {
       }
     },
   });
+}
+
+/**
+ * What the signed-in caller may do on `thread` (TON-116): edit, share, delete, archive. While the
+ * caller is loading everything is allowed (the server enforces the rules), so nothing flashes.
+ */
+export function useThreadAccess(thread: Thread | undefined): ThreadAccess {
+  const me = useAuthMe();
+  const loaded = Boolean(me.data);
+  const { kind, userId, role } = me.data ?? {};
+  const creator = thread?.createdByUserId;
+  const editorsKey = (thread?.editorUserIds ?? []).join(",");
+  return useMemo(
+    () =>
+      threadAccess(
+        thread ? { createdByUserId: creator, editorUserIds: editorsKey ? editorsKey.split(",") : [] } : undefined,
+        loaded && kind ? { kind, userId, role } : undefined,
+      ),
+    // `thread` itself changes identity on every stream event; only these fields matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [Boolean(thread), creator, editorsKey, loaded, kind, userId, role],
+  );
 }
 
 /** Point a thread at a branch: in place (`checkout`) or in an isolated worktree. */
@@ -1258,20 +1305,51 @@ export function useCancelSteer() {
   });
 }
 
-export function useRewindTurn() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<
-    RewindTurnResult,
-    Error,
-    { threadId: string; turnId: string; restoreFiles?: boolean }
-  >({
+export interface UseRewindTurnOptions {
+  /**
+   * Runs once the rewind succeeded and the removed message is back in the composer. It is
+   * part of the hook's own options, so it runs even when the message row that started the
+   * rewind has unmounted meanwhile; callbacks passed to `mutate()` would not (TON-128).
+   */
+  onRewound?: (result: RewindTurnResult) => void;
+  onError?: (error: Error) => void;
+}
+
+export interface RewindTurnVariables {
+  threadId: string;
+  turnId: string;
+  restoreFiles?: boolean;
+}
+
+/**
+ * Options of the rewind mutation (exported for tests). Everything that must happen after a
+ * rewind lives here, in the mutation's own callbacks: TanStack only runs callbacks passed to
+ * `mutate()` while the calling component is still mounted, and the message row that starts a
+ * rewind is removed from the transcript by the rewind itself (TON-128).
+ */
+export function rewindTurnMutationOptions(
+  api: Pick<Ton618ApiClient, "rewindTurn">,
+  queryClient: QueryClient,
+  getOptions: () => UseRewindTurnOptions | undefined,
+): MutationOptions<RewindTurnResult, Error, RewindTurnVariables> {
+  return {
     mutationFn: ({ threadId, turnId, restoreFiles }) =>
       api.rewindTurn(threadId, turnId, { restoreFiles }),
-    onSuccess: (_data, { threadId }) => {
-      // Server truncated turns/blocks; drop the local stream so it rehydrates.
+    onSuccess: (result, { threadId, turnId }) => {
+      const rewoundTurnId = result.turnId || turnId;
+      const removed = [rewoundTurnId, ...(result.removedTurnIds ?? [])];
+      // The prompt goes back in the composer and queued steers of the removed turns are
+      // forgotten first: nothing below may stop that (TON-128, TON-129).
+      applyRewindResult(threadId, {
+        ...result,
+        turnId: rewoundTurnId,
+        removedTurnIds: result.removedTurnIds ?? [],
+      });
+      // The server truncated turns/blocks: trim the local stream the same way (the WS
+      // `thread_rewound` event may already have done it) instead of clearing it, so the
+      // transcript never goes blank and the socket's status stays (TON-40), then refetch.
       discardThreadSnapshot(threadId);
-      useThreadStreamStore.getState().clearThread(threadId);
+      useThreadStreamStore.getState().removeTurns(threadId, removed);
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
       });
@@ -1279,8 +1357,20 @@ export function useRewindTurn() {
         queryKey: queryKeys.threads.context(threadId),
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      getOptions()?.onRewound?.(result);
     },
-  });
+    onError: (error) => getOptions()?.onError?.(error),
+  };
+}
+
+export function useRewindTurn(options?: UseRewindTurnOptions) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  return useMutation<RewindTurnResult, Error, RewindTurnVariables>(
+    rewindTurnMutationOptions(api, queryClient, () => optionsRef.current),
+  );
 }
 
 export function useCompactThread() {
@@ -1556,12 +1646,27 @@ export function useProbeQuotas() {
   });
 }
 
+/** Puts a just-created project in the cached list so pickers can show it as selected
+ * before the refetch lands (TON-139). */
+export function upsertProjectInList(
+  list: readonly Project[] | undefined,
+  project: Project,
+): Project[] | undefined {
+  if (!list) return undefined;
+  return list.some((p) => p.id === project.id)
+    ? list.map((p) => (p.id === project.id ? project : p))
+    : [...list, project];
+}
+
 export function useCreateProject() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<Project, Error, CreateProjectInput>({
     mutationFn: (input) => api.createProject(input),
-    onSuccess: () => {
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) =>
+        upsertProjectInList(list, project),
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },

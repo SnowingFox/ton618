@@ -317,21 +317,15 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 // streamUploadedAttachment streams a stored blob to w with XSS-safe headers.
 // Safe raster images are served inline; all other types (including SVG/HTML/DMG/PDF)
 // are forced to Content-Disposition: attachment with application/octet-stream + sandbox CSP.
+//
+// Caching (TON-93): an upload never changes under its id, so the browser keeps it for a year
+// (private: per-user, never in a shared cache). The strong ETag is the content sha256; a forced
+// reload that sends it gets a 304 before the blob is even opened.
 func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request, row protocol.UploadedAttachment) {
 	if s.blobs == nil {
 		writeError(w, http.StatusServiceUnavailable, "blobstore_unavailable", "attachment storage is not configured")
 		return
 	}
-	rc, err := s.blobs.Get(r.Context(), row.BlobKey)
-	if err != nil {
-		if errors.Is(err, blobstore.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment")
-		return
-	}
-	defer rc.Close()
 
 	mediaType := strings.ToLower(strings.TrimSpace(row.MimeType))
 	if parsed, _, err := mime.ParseMediaType(mediaType); err == nil && parsed != "" {
@@ -339,10 +333,6 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 	}
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
-	if row.SizeBytes >= 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
-	}
 	if allowedAttachmentImageMIME[mediaType] {
 		w.Header().Set("Content-Type", mediaType)
 	} else {
@@ -354,8 +344,52 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 			w.Header().Set("Content-Disposition", "attachment")
 		}
 	}
+	etag, modtime := uploadedAttachmentValidators(row)
+	setCacheHeaders(w, cacheImmutablePrivate, etag, modtime)
+	if requestNotModified(r, etag, modtime) {
+		writeNotModified(w)
+		return
+	}
+
+	rc, err := s.blobs.Get(r.Context(), row.BlobKey)
+	if err != nil {
+		if errors.Is(err, blobstore.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment")
+		return
+	}
+	defer rc.Close()
+
+	// A seekable blob (LocalFS) goes through ServeContent for Range and If-Range (resuming a
+	// large download); the preconditions above already answered conditional GETs.
+	if rs, ok := rc.(io.ReadSeeker); ok {
+		http.ServeContent(noStoreOnError{w}, r, "", modtime, rs)
+		return
+	}
+	if row.SizeBytes >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
+}
+
+// uploadedAttachmentValidators returns the strong ETag (content sha256, or a digest of the
+// immutable id for rows stored without one) and the upload time of an uploaded attachment.
+func uploadedAttachmentValidators(row protocol.UploadedAttachment) (string, time.Time) {
+	etag := ""
+	if digest := strings.ToLower(strings.TrimSpace(row.SHA256)); isSHA256Hex(digest) {
+		etag = strongETag(digest)
+	} else {
+		sum := sha256.Sum256([]byte("attachment\x00" + row.ID))
+		etag = strongETag(hex.EncodeToString(sum[:]))
+	}
+	var modtime time.Time
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.CreatedAt)); err == nil {
+		modtime = t
+	}
+	return etag, modtime
 }
 
 // handleGetUploadedAttachment streams an uploaded attachment after enforcing workspace,
@@ -451,6 +485,15 @@ func (s *Server) resolveUploadedAttachments(
 	if len(atts) == 0 {
 		return atts, 0, "", ""
 	}
+	// An image whose dataUrl is a server attachment URL instead of inline bytes (a client that
+	// re-sends a stored message, or one that dropped blobId) is recovered here: the blob id the
+	// URL carries, or the attachment the same thread stored, becomes its blobId. Anything that
+	// can't be resolved is refused with a clear message rather than reaching the base64 decoder
+	// (TON-87).
+	atts, status, code, msg := s.recoverAttachmentReferences(ctx, bindThreadID, atts)
+	if status != 0 {
+		return nil, status, code, msg
+	}
 	hasBlob := false
 	for _, a := range atts {
 		if strings.TrimSpace(a.BlobID) != "" {
@@ -540,6 +583,91 @@ func (s *Server) resolveUploadedAttachments(
 		}
 	}
 
+	return out, 0, "", ""
+}
+
+// attachmentRefIDs extracts the ids a server attachment URL carries: the uploaded blob id of
+// /api/attachments/{id}, or the thread and attachment ids of
+// /api/threads/{threadId}/attachments/{attId} (absolute URLs accepted). ok is false otherwise.
+func attachmentRefIDs(raw string) (blobID, threadID, attID string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "data:") || strings.HasPrefix(strings.ToLower(raw), "blob:") {
+		return "", "", "", false
+	}
+	p := raw
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		p = u.Path
+	}
+	idx := strings.Index(p, "/api/")
+	if idx < 0 {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(p[idx+len("/api/"):], "/"), "/")
+	unesc := func(v string) string {
+		if out, err := url.PathUnescape(v); err == nil {
+			return out
+		}
+		return v
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "attachments" && parts[1] != "" && parts[1] != "upload":
+		return unesc(parts[1]), "", "", true
+	case len(parts) == 4 && parts[0] == "threads" && parts[2] == "attachments" && parts[1] != "" && parts[3] != "":
+		return "", unesc(parts[1]), unesc(parts[3]), true
+	}
+	return "", "", "", false
+}
+
+// recoverAttachmentReferences gives image attachments that arrive as a URL reference (no
+// blobId, dataUrl = /api/... or blob:) a blobId when the server can resolve them, or keeps a
+// stored inline data URL from the same thread. Unresolvable references are refused with a
+// clear error. Resolution is scoped: a /api/threads/{id}/... URL is only honored for the thread
+// the message is sent to, and /api/attachments/{id} goes through the usual ownership checks.
+func (s *Server) recoverAttachmentReferences(
+	ctx context.Context,
+	threadID string,
+	atts []protocol.TurnAttachment,
+) ([]protocol.TurnAttachment, int, string, string) {
+	var out []protocol.TurnAttachment
+	for i, att := range atts {
+		if !strings.EqualFold(strings.TrimSpace(att.Kind), "image") ||
+			strings.TrimSpace(att.BlobID) != "" ||
+			!harness.IsAttachmentURL(att.DataURL) {
+			continue
+		}
+		if out == nil {
+			out = append([]protocol.TurnAttachment(nil), atts...)
+		}
+		label := strings.TrimSpace(att.Name)
+		if label == "" {
+			label = fmt.Sprintf("#%d", i+1)
+		}
+		notLoaded := fmt.Sprintf("invalid image attachment %s: %s", label, harness.ErrImageNotLoaded.Error())
+		blobID, urlThreadID, attID, ok := attachmentRefIDs(att.DataURL)
+		if !ok || s.db == nil {
+			return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+		}
+		if blobID != "" {
+			out[i].BlobID = blobID
+			continue
+		}
+		if threadID == "" || urlThreadID != threadID {
+			return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+		}
+		if row, err := s.db.GetThreadUploadedAttachment(ctx, threadID, attID); err == nil {
+			out[i].BlobID = row.ID
+			continue
+		}
+		if dataURL, _, err := s.db.GetThreadAttachmentDataURL(ctx, threadID, attID); err == nil &&
+			strings.HasPrefix(strings.TrimSpace(dataURL), "data:") {
+			out[i].DataURL = dataURL
+			continue
+		}
+		return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+	}
+	if out == nil {
+		return atts, 0, "", ""
+	}
 	return out, 0, "", ""
 }
 

@@ -14,7 +14,9 @@ The desktop app connects to the server's `/ws/browser-host`. `ton browser` calls
 
 <Screenshot src="browser.webp" alt="The desktop app's built-in browser: a tab the agent opened with ton browser open, next to its thread" />
 
-Without a connected desktop app, `ton browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`TON618_BROWSER_HOST_ALLOW_REMOTE=1` to lift that).
+The browser is personal: it carries your logins, so it belongs to the person whose desktop app connected it. `ton browser` from you, or from an agent turn acting for you, reaches only your own desktop browser, and nobody else in the workspace sees its tabs. A teammate without their own desktop app gets `browser_host_unavailable`, not yours.
+
+Without a connected desktop app, `ton browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`TON618_BROWSER_HOST_ALLOW_REMOTE=1` to lift that). The host must sign in: the local owner secret in local mode, or a signed-in session. API keys and agent tokens can't register one.
 
 ## Driving it
 

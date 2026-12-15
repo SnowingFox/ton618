@@ -1,6 +1,6 @@
 import * as React from "react";
-import { AlertCircle, ArrowUpRight } from "lucide-react";
-import { Button, ModelName } from "@ton618/ui";
+import { AlertCircle, ArrowUpRight, KeyRound } from "lucide-react";
+import { Button, ModelName, cn } from "@ton618/ui";
 import { formatModelDisplayName } from "./thread-metrics";
 import { useOptionalNavigation } from "../navigation";
 import { openModelPicker } from "../model-picker/model-picker";
@@ -15,6 +15,7 @@ export const ROUTE_ERROR_CODES = [
   "official_unavailable",
   "missing_api_key",
   "upstream_auth_failed",
+  "personal_route_not_yours",
 ] as const;
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
@@ -26,10 +27,19 @@ export interface RouteErrorCopy {
   detail?: string;
   /** A link (href) or, for Official, the composer's model picker (`pickModel`). */
   action: { label: string; href?: string; pickModel?: boolean };
+  /**
+   * Nothing is broken, the user just has to choose (e.g. another member's personal key):
+   * neutral styling instead of the destructive tint.
+   */
+  calm?: boolean;
 }
 
 /** Official is ton618's own gateway: its failures never point at the user's own key. */
 export const OFFICIAL_UNAVAILABLE_BODY = "Official models are temporarily unavailable. Pick another model.";
+
+/** A member's message on a thread whose model is another member's personal key (TON-107). */
+export const PERSONAL_ROUTE_NOT_YOURS_BODY =
+  "This thread's model uses another member's personal API key, which only runs their own messages. Pick a model of your own to continue.";
 
 export function isRouteError(code?: string): code is RouteErrorCode {
   return (ROUTE_ERROR_CODES as readonly string[]).includes(code?.trim().toLowerCase() ?? "");
@@ -56,6 +66,16 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
     case "subscription_not_connected": {
       const provider = subscriptionProvider(body);
       const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
+      // "Codex is signed out on owner-mac. Run `codex login` on that computer, or …" (TON-130):
+      // the CLI on the turn's computer is signed out and there is no web sign-in.
+      const signedOut = /^(.+? is signed out on [^.]+)\.\s*([\s\S]*)$/.exec(body);
+      if (provider && signedOut) {
+        return {
+          title: signedOut[1]!,
+          body: signedOut[2]?.trim() || `Sign in to ${name} to run this model.`,
+          action: { label: `Sign in to ${name}`, href: `/settings/models?connect=${provider}` },
+        };
+      }
       return {
         title: name ? `${name} subscription not connected` : "Subscription not connected",
         body: why || "Connect the subscription to run this model.",
@@ -70,6 +90,14 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         title: "Official models unavailable",
         body: OFFICIAL_UNAVAILABLE_BODY,
         action: { label: "Pick another model", pickModel: true },
+      };
+    case "personal_route_not_yours":
+      // Always our copy: the server's text may predate it, and the key's owner stays unnamed.
+      return {
+        title: "Pick your own model",
+        body: PERSONAL_ROUTE_NOT_YOURS_BODY,
+        action: { label: "Pick a model", pickModel: true },
+        calm: true,
       };
     case "missing_api_key":
       return {
@@ -111,16 +139,24 @@ export function RouteErrorNotice({
     <div
       data-slot="route-error-notice"
       data-code={code}
-      className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/30 px-3.5 py-2.5 text-caption"
+      data-tone={copy.calm ? "calm" : "error"}
+      className={cn(
+        "mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 px-3.5 py-2.5 text-caption",
+        copy.calm ? "bg-section/50" : "bg-destructive-soft/30",
+      )}
     >
-      <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+      {copy.calm ? (
+        <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+      ) : (
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex flex-col gap-0.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="font-medium text-destructive">{copy.title}</span>
+            <span className={cn("font-medium", copy.calm ? "text-foreground" : "text-destructive")}>{copy.title}</span>
             {model?.trim() && <ErrorModelChip model={model} />}
           </span>
-          <span className="text-foreground/85">{copy.body}</span>
+          <span className="text-foreground/85">{withInlineCode(copy.body)}</span>
           {copy.detail && (
             <span className="break-words font-mono text-micro text-muted-foreground-2">
               {copy.detail}
@@ -149,6 +185,21 @@ export function RouteErrorNotice({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Renders `backtick` spans (CLI commands in route copy) as inline code. */
+function withInlineCode(text: string): React.ReactNode {
+  const parts = text.split(/`([^`]+)`/);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <code key={i} className="rounded bg-secondary/80 px-1 py-px font-mono text-[0.92em]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
   );
 }
 

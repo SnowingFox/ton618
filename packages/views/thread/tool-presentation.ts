@@ -1,0 +1,87 @@
+import type { ToolCallBlock, ToolDisplay, ToolKind } from "@ton618/core";
+
+/**
+ * How a harness tool call shows in the transcript. The server's tool table (protocol
+ * DescribeTool) stamps every tool call with a harness-neutral `toolKind` and `display`, so
+ * Claude Code, Codex and OpenCode look the same for the same action. The name table here is
+ * only the fallback for blocks from a server older than that table.
+ *
+ * - `hidden`: the harness's own plumbing, or a call that already has its own card (plan,
+ *   question). Its raw tool result is never shown.
+ * - `quiet`: one muted line ("Entered plan mode", "Used skill my-lark"); never the raw output
+ *   the CLI wrote for the model.
+ * - undefined: the regular views (shell card, edit card, compact row).
+ */
+export type ToolPresentation =
+  | { kind: "hidden" }
+  | { kind: "quiet"; action: string; detail?: string };
+
+function inputOf(block: ToolCallBlock): Record<string, unknown> {
+  const raw = block.input;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  return {};
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** Tool names compared without case, `_` or `-` (Codex camelCase, OpenCode snake_case). */
+function key(name: string): string {
+  return name.trim().toLowerCase().replace(/[_-]/g, "");
+}
+
+/** Fallback for blocks without a server-stamped kind (older servers / stored events). */
+const FALLBACK: Record<string, { kind: ToolKind; display: ToolDisplay }> = {
+  exitplanmode: { kind: "plan_exit", display: "hidden" },
+  askuserquestion: { kind: "question", display: "hidden" },
+  toolsearch: { kind: "tool_search", display: "hidden" },
+  todowrite: { kind: "todo", display: "hidden" },
+  enterplanmode: { kind: "plan_enter", display: "quiet" },
+  skill: { kind: "skill", display: "quiet" },
+  contextcompaction: { kind: "compaction", display: "quiet" },
+  imageview: { kind: "image_view", display: "quiet" },
+  schedulewakeup: { kind: "schedule", display: "quiet" },
+};
+
+/** The block's harness-neutral kind and display (server-stamped, or the name fallback). */
+export function toolKindOf(block: ToolCallBlock): { kind?: ToolKind; display?: ToolDisplay } {
+  if (block.toolKind || block.display) return { kind: block.toolKind, display: block.display };
+  const fb = FALLBACK[key(block.toolName)];
+  return fb ? { kind: fb.kind, display: fb.display } : {};
+}
+
+function quietLine(kind: ToolKind | undefined, block: ToolCallBlock): ToolPresentation {
+  const running = block.status === "running";
+  const input = inputOf(block);
+  switch (kind) {
+    case "plan_enter":
+      return { kind: "quiet", action: running ? "Entering plan mode" : "Entered plan mode", detail: "read-only" };
+    case "skill":
+      return { kind: "quiet", action: running ? "Loading skill" : "Used skill", detail: text(input.skill) ?? text(input.name) };
+    case "compaction":
+      return { kind: "quiet", action: running ? "Compacting context" : "Compacted context" };
+    case "image_view":
+      return {
+        kind: "quiet",
+        action: running ? "Viewing image" : "Viewed image",
+        detail: text(input.path) ?? text(input.file_path),
+      };
+    case "schedule":
+      return {
+        kind: "quiet",
+        action: input.stop === true ? "Stopped the loop" : "Scheduled a check-in",
+        detail: text(input.reason),
+      };
+    default:
+      // A quiet tool this client doesn't know yet: its name, never its raw output.
+      return { kind: "quiet", action: block.toolName };
+  }
+}
+
+export function presentToolCall(block: ToolCallBlock): ToolPresentation | undefined {
+  const { kind, display } = toolKindOf(block);
+  if (display === "hidden") return { kind: "hidden" };
+  if (display === "quiet") return quietLine(kind, block);
+  return undefined;
+}

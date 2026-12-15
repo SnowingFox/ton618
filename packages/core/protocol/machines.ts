@@ -207,7 +207,8 @@ export interface MachinesConfig {
   enabled: boolean;
   sizes: MachineSize[];
   providers: MachineProviderInfo[];
-  policy: MachinePolicy;
+  /** Lifecycle policy; null when cloud machines are off on this server. */
+  policy: MachinePolicy | null;
   defaultProvider: MachineProviderId;
 }
 

@@ -36,6 +36,7 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "official_unavailable",
   "missing_api_key",
   "upstream_auth_failed",
+  "personal_route_not_yours",
 ]);
 
 /**
@@ -83,13 +84,14 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   gateway_auth_error: "Authentication failed",
   provider_error: "Model request failed",
   llm_error: "Model request failed",
-  out_of_credits: "Out of credits",
-  model_out_of_credits: "Out of credits",
-  insufficient_credits: "Out of credits",
+  out_of_credits: "Credits used up",
+  model_out_of_credits: "Official models need credits",
+  insufficient_credits: "Credits used up",
   subscription_not_connected: "Subscription not connected",
   official_unavailable: "Official models unavailable",
   missing_api_key: "API key missing",
   upstream_auth_failed: "Sign-in rejected",
+  personal_route_not_yours: "Pick your own model",
 };
 
 /**

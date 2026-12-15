@@ -118,7 +118,8 @@ func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool 
 func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.FromContext(r.Context())
-		if p.Kind == auth.PrincipalAnonymous {
+		resolved := p.Kind == auth.PrincipalAnonymous
+		if resolved {
 			// A `?token=` (browsers cannot set headers on a WebSocket) is resolved like an
 			// Authorization header, so the local secret gets the same listener checks.
 			ar := r
@@ -182,6 +183,9 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 		if viewOnly {
 			ctx = realtime.WithViewOnly(ctx)
 		}
+		// TON-124: the socket re-checks this credential and membership while it stays open,
+		// and closes when the key or session is revoked.
+		ctx = s.wsAccess(ctx, r, p, resolved)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

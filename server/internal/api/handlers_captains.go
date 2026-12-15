@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -50,14 +51,14 @@ func truncatePreview(s string, maxLen int) string {
 	return strings.TrimSpace(string(runes[:maxLen])) + "..."
 }
 
-// BuildFleetSummary computes a live FleetSummary across all non-archived workspace threads,
-// active background tasks, and Captain cards.
-func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error) {
-	return s.BuildFleetSummaryForViewer(ctx, workspaceID, "")
+// BuildFleetSummary is the coordinator's fleet snapshot for a captain or integration turn
+// (turn.FleetSnapshotProvider), built for the person the turn acts for (TON-134).
+func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error) {
+	return s.BuildFleetSummaryForViewer(ctx, workspaceID, viewerUserID)
 }
 
-// BuildFleetSummaryForViewer computes a live FleetSummary filtered so private threads owned
-// by other users are excluded for viewerUserID.
+// BuildFleetSummaryForViewer computes a live FleetSummary for viewerUserID: other users'
+// private threads are left out, and with an empty viewer every private thread is.
 func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error) {
 	if s.db == nil {
 		return &protocol.FleetSummary{
@@ -260,8 +261,8 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 	return summary, nil
 }
 
-func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread) protocol.CaptainCard {
-	summary, err := s.BuildFleetSummary(ctx, captain.WorkspaceID)
+func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, viewerUserID string) protocol.CaptainCard {
+	summary, err := s.BuildFleetSummaryForViewer(ctx, captain.WorkspaceID, viewerUserID)
 	if err == nil && summary != nil {
 		for _, c := range summary.Captains {
 			if c.ID == captain.ID {
@@ -347,6 +348,19 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = mt
 	}
+	// The bot runs on this target: never on another workspace's target or someone else's device.
+	// (An omitted target falls back to the built-in Local Machine below, as before.)
+	if targetID != "" && !s.callerMayAccessTarget(r, targetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	if !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+		return
+	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
 	harnessID := in.Harness
@@ -374,6 +388,12 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
+	}
+	// TON-114: also the fallback (Local Machine) and the project's target: in jwt mode the
+	// built-in Local Machine belongs to the server's own workspace only.
+	if !s.callerMayAccessTarget(r, targetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
 	}
 	if harnessID == "" {
 		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -455,21 +475,16 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, s.buildCaptainCard(ctx, created))
+	writeJSON(w, http.StatusCreated, s.buildCaptainCard(ctx, created, s.callerUserID(r)))
 }
 
 func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	ctx := r.Context()
-	existing, err := s.db.GetThread(ctx, id)
-	if err != nil {
-		handleDBError(w, err, "captain not found")
+	existing, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
-	if !existing.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "captain not found")
-		return
-	}
+	id := existing.ID
 
 	var in struct {
 		Title              *string                 `json:"title"`
@@ -493,6 +508,19 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	// TON-116: a bot's settings are its content — the creator and editors change them. Owners
+	// and admins may still archive (moderation), as on PATCH /threads/{id}.
+	p := writerPrincipal(r)
+	onlyArchive := in.Archived != nil && in.Title == nil && in.Name == nil && in.CaptainDescription == nil &&
+		in.Description == nil && in.CaptainAvatar == nil && in.Avatar == nil && in.TargetID == nil &&
+		in.MachineID == nil && in.ProjectID == nil && in.Harness == nil && in.ModelKey == nil &&
+		in.RouteID == nil && in.Effort == nil && in.PermissionMode == nil && in.Pinned == nil &&
+		in.BotConfig == nil && in.IsCaptain == nil
+	if !s.canWriteThread(ctx, p, existing) && !(onlyArchive && isWorkspaceAdmin(p)) {
+		s.auditDenied(r, auth.FromContext(ctx), "read-only bot "+existing.ID)
+		writeReadOnly(w)
 		return
 	}
 
@@ -524,7 +552,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ws := s.callerWorkspaceID(r)
-			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
+			if (tgt.WorkspaceID != "" && tgt.WorkspaceID != ws) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt) {
 				writeError(w, http.StatusNotFound, "not_found", "target not found")
 				return
 			}
@@ -542,6 +570,10 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if in.ProjectID != nil {
+		if !s.projectAccessibleBy(r, *in.ProjectID) {
+			writeError(w, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
 		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
 	}
 	if in.Title != nil {
@@ -587,6 +619,15 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		existing.Pinned = *in.Pinned
 	}
 	if in.BotConfig != nil {
+		// Only a changed crew target is checked: a form that sends the whole config back keeps
+		// saving when the bot's owner picked their own device earlier.
+		prevCrew := ""
+		if existing.BotConfig != nil {
+			prevCrew = strings.TrimSpace(existing.BotConfig.CrewTargetID)
+		}
+		if strings.TrimSpace(in.BotConfig.CrewTargetID) != prevCrew && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+			return
+		}
 		existing.BotConfig = in.BotConfig
 	}
 	demoted := false
@@ -628,7 +669,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			Thread:   &cp,
 		})
 	}
-	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated))
+	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated, s.callerUserID(r)))
 }
 
 func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
@@ -656,9 +697,11 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, crew)
 }
 
+// handleRecruitCaptainCrew puts an existing thread in a captain's crew. The captain's agent then
+// drives that thread, so the caller needs write access to both (TON-116).
 func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
-	captain, ok := s.loadAccessibleThread(w, r, captainID)
+	captain, ok := s.loadWritableThread(w, r, captainID)
 	if !ok {
 		return
 	}
@@ -683,7 +726,7 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
 	}
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 
@@ -708,7 +751,7 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
 	threadID := strings.TrimSpace(chi.URLParam(r, "threadId"))
 
-	existing, ok := s.loadAccessibleThread(w, r, threadID)
+	existing, ok := s.loadWritableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -752,4 +795,20 @@ func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+// botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use
+// (another workspace's, or a teammate's personal device: TON-126). Crew threads would otherwise
+// be spawned there by the bot, outside the per-thread target checks. Machines are checked when
+// a crew thread starts on them (machineTargetForThread).
+func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
+	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
+		return true
+	}
+	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
+	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
+		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
+		return false
+	}
+	return true
 }

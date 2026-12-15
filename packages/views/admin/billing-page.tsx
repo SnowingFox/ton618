@@ -61,6 +61,7 @@ import {
   type AdminColumn,
 } from "./admin-shared";
 import { ChartLegend, SERIES_COLOR, StackedColumns, type ChartSeries, type ColumnBucket } from "./charts";
+import { billingEnforced, creditsExhausted } from "../billing/credits-model";
 
 // ---------------------------------------------------------------------------
 // Plan
@@ -89,7 +90,8 @@ function PlanCard({
 }: {
   account: BillingAccount | undefined;
   loading: boolean;
-  onChangePlan: () => void;
+  /** Operator only (manual grant, no payment); omitted for everyone else. */
+  onChangePlan?: () => void;
 }): React.JSX.Element {
   const plan = account?.plan;
   return (
@@ -108,9 +110,11 @@ function PlanCard({
             </>
           )}
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={loading || !plan} onClick={onChangePlan}>
-          Change plan
-        </Button>
+        {onChangePlan && (
+          <Button type="button" variant="outline" size="sm" disabled={loading || !plan} onClick={onChangePlan}>
+            Change plan
+          </Button>
+        )}
       </div>
       <dl className="grid grid-cols-3 gap-x-4 gap-y-2 @xl:grid-cols-5">
         {(plan ? planFacts(plan) : planFacts(PLACEHOLDER_PLAN)).map((fact) => (
@@ -249,18 +253,23 @@ function CreditSourcesCard({
 }: {
   account: BillingAccount | undefined;
   loading: boolean;
-  onAddBalance: () => void;
+  /** Operator only (manual grant, no payment); omitted for everyone else. */
+  onAddBalance?: () => void;
 }): React.JSX.Element {
   const sources = account ? creditSources(account) : null;
   return (
     <AdminCard
       title="Credit sources"
       aside={
-        account?.outOfCredits ? (
-          <span className="text-destructive">Out of credits</span>
-        ) : account ? (
-          account.outOfCreditsPolicy === "allow_overdraft" ? "Overdraft allowed" : "Stops when credits run out"
-        ) : undefined
+        !account ? undefined : !billingEnforced(account) ? (
+          "Not billed on this server"
+        ) : creditsExhausted(account) ? (
+          <span className="text-foreground">Credits used up</span>
+        ) : account.outOfCreditsPolicy === "allow_overdraft" ? (
+          "Overdraft allowed"
+        ) : (
+          "Official models and cloud machines pause when credits run out"
+        )
       }
     >
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
@@ -294,6 +303,8 @@ function CreditSourcesCard({
                   <Skeleton className="h-3 w-24" />
                 ) : src.total ? (
                   `${src.used} of ${src.total} used`
+                ) : !onAddBalance ? (
+                  "Available balance"
                 ) : (
                   <button
                     type="button"
@@ -779,6 +790,9 @@ export function AdminBillingPage(): React.JSX.Element {
   const account = accountQuery.data;
   const [planOpen, setPlanOpen] = React.useState(false);
   const [topUpOpen, setTopUpOpen] = React.useState(false);
+  // Manual grants (no payment) are for the server operator only (TON-106); workspace admins
+  // buy through Settings → Billing.
+  const operator = Boolean(account?.operator);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -786,17 +800,19 @@ export function AdminBillingPage(): React.JSX.Element {
         title="Billing"
         description="Plan, credit sources, usage and billing activity for this workspace."
         actions={
-          <Button type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>
-            <Plus className="size-3.5" />
-            Add balance
-          </Button>
+          operator ? (
+            <Button type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>
+              <Plus className="size-3.5" />
+              Add balance
+            </Button>
+          ) : undefined
         }
       />
       {accountQuery.isError && <span className="-mt-3 text-micro text-destructive">{accountQuery.error.message}</span>}
 
       <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
-        <PlanCard account={account} loading={accountQuery.isLoading} onChangePlan={() => setPlanOpen(true)} />
-        <CreditSourcesCard account={account} loading={accountQuery.isLoading} onAddBalance={() => setTopUpOpen(true)} />
+        <PlanCard account={account} loading={accountQuery.isLoading} onChangePlan={operator ? () => setPlanOpen(true) : undefined} />
+        <CreditSourcesCard account={account} loading={accountQuery.isLoading} onAddBalance={operator ? () => setTopUpOpen(true) : undefined} />
       </div>
 
       <UsageReportSection account={account} />

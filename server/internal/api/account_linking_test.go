@@ -57,7 +57,7 @@ func (f *githubAuthFixture) googleSignIn(t *testing.T, g *fakeGoogle, u auth.Goo
 	authURL, _ := url.Parse(rec.Header().Get("Location"))
 	code := "g-" + u.Sub
 	g.users[code] = u
-	rec = f.do("GET", "/api/auth/google/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "")
+	rec = f.do("GET", "/api/auth/google/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "", oauthBindCookies(t, rec)...)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("google callback: %d %s", rec.Code, rec.Body)
 	}
@@ -246,7 +246,7 @@ func TestDesktopSignInThroughGitHub(t *testing.T) {
 	code := "code-" + login
 	f.site.users[code] = githubapp.GitHubUser{ID: 9_900_000 + int64(tag[2]), Login: login}
 	f.site.verifier[code] = authURL.Query().Get("code_challenge")
-	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "")
+	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "", oauthBindCookies(t, rec)...)
 	deep, _ := url.Parse(rec.Header().Get("Location"))
 	if rec.Code != http.StatusFound || deep == nil || deep.Scheme != "ton618" || deep.Query().Get("nonce") != "nonce-"+tag {
 		t.Fatalf("desktop callback: %d %s", rec.Code, rec.Header().Get("Location"))

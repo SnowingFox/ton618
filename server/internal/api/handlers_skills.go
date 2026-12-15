@@ -112,9 +112,11 @@ func (s *Server) handleImportWorkspaceSkills(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	scope := "workspace"
-	if in.Scope == "personal" {
-		scope = "personal"
+	// TON-126: workspace skills are synced into every member's turns, so only admins import
+	// them. A member's import without a scope lands in their personal library.
+	scope, ok := s.importScopeForCaller(w, r, in.Scope)
+	if !ok {
+		return
 	}
 	imported := make([]protocol.WorkspaceSkill, 0, len(in.Skills))
 	for _, sk := range in.Skills {
@@ -150,7 +152,6 @@ func (s *Server) handleImportWorkspaceSkills(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleUpdateWorkspaceSkill(w http.ResponseWriter, r *http.Request) {
 	ws := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
-	p := auth.FromContext(r.Context())
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	cur, err := s.db.GetWorkspaceSkill(r.Context(), id)
 	if err != nil || cur.WorkspaceID != ws {
@@ -161,8 +162,7 @@ func (s *Server) handleUpdateWorkspaceSkill(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "not_found", "skill not found")
 		return
 	}
-	if cur.Scope == "workspace" && p.Kind == auth.PrincipalUser && !p.Role.AtLeast(auth.RoleAdmin) {
-		writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can edit shared workspace skills")
+	if cur.Scope != "personal" && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -175,6 +175,24 @@ func (s *Server) handleUpdateWorkspaceSkill(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if in.Scope != nil {
+		next := strings.TrimSpace(*in.Scope)
+		if next != "personal" && next != "workspace" {
+			writeError(w, http.StatusBadRequest, "validation_error", "scope must be personal or workspace")
+			return
+		}
+		// Sharing a personal skill with the workspace puts it in every member's turns (TON-126).
+		if next != cur.Scope && !s.requireWorkspaceConfigAdmin(w, r) {
+			return
+		}
+		// A shared skill has no owner, so making it personal would orphan it (nobody could see or
+		// remove it): delete it, or import it again as personal.
+		if next == "personal" && cur.Scope != "personal" {
+			writeError(w, http.StatusBadRequest, "validation_error", "a shared skill can't become personal; remove it or import your own copy")
+			return
+		}
+		in.Scope = &next
+	}
 	updated, err := s.db.UpdateWorkspaceSkill(r.Context(), id, in.Enabled, in.Scope, in.Description, in.Content)
 	if err != nil {
 		handleDBError(w, err, "skill not found")
@@ -186,7 +204,6 @@ func (s *Server) handleUpdateWorkspaceSkill(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleDeleteWorkspaceSkill(w http.ResponseWriter, r *http.Request) {
 	ws := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
-	p := auth.FromContext(r.Context())
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	cur, err := s.db.GetWorkspaceSkill(r.Context(), id)
 	if err != nil || cur.WorkspaceID != ws {
@@ -197,8 +214,7 @@ func (s *Server) handleDeleteWorkspaceSkill(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "not_found", "skill not found")
 		return
 	}
-	if cur.Scope == "workspace" && p.Kind == auth.PrincipalUser && !p.Role.AtLeast(auth.RoleAdmin) {
-		writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can delete shared workspace skills")
+	if cur.Scope != "personal" && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	if err := s.db.DeleteWorkspaceSkill(r.Context(), id); err != nil {
@@ -219,9 +235,10 @@ func (s *Server) handleImportMCPServers(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	scope := "workspace"
-	if in.Scope == "personal" || in.Scope == "user" {
-		scope = "personal"
+	// TON-126: same rule as POST /mcp-servers (a shared server's command runs in every member's turns).
+	scope, ok := s.importScopeForCaller(w, r, in.Scope)
+	if !ok {
+		return
 	}
 	existing, _ := s.db.ListMCPServersForUser(r.Context(), ws, uid, "")
 	seen := make(map[string]bool, len(existing))
@@ -268,6 +285,28 @@ func (s *Server) handleImportMCPServers(w http.ResponseWriter, r *http.Request) 
 		"imported": len(imported),
 		"servers":  imported,
 	})
+}
+
+// importScopeForCaller picks the scope of a skills or MCP import: "personal" (or "user") is the
+// caller's own library; "workspace" needs an admin (403 otherwise). An empty scope keeps the old
+// default, workspace, for admins and becomes personal for everyone else.
+func (s *Server) importScopeForCaller(w http.ResponseWriter, r *http.Request, rawScope string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(rawScope)) {
+	case "personal", "user":
+		return "personal", true
+	case "":
+		if s.canChangeWorkspaceConfig(auth.FromContext(r.Context())) {
+			return "workspace", true
+		}
+		return "personal", true
+	case "workspace":
+		if !s.requireWorkspaceConfigAdmin(w, r) {
+			return "", false
+		}
+		return "workspace", true
+	}
+	writeError(w, http.StatusBadRequest, "validation_error", "scope must be personal or workspace")
+	return "", false
 }
 
 // POST /api/skills/discover-local scans ~/.claude/skills, ~/.codex/skills, ~/.agents/skills

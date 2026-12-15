@@ -437,6 +437,8 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// Header map key set directly so an empty sender (the system) is forwarded as such.
+	req.Header[PeerSenderHeader] = []string{turn.SenderFrom(ctx)}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -450,6 +452,8 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&errBody)
 		switch errBody.Code {
+		case "turn_owner_only":
+			return turn.ErrTurnOwnerOnly
 		case "no_active_turn":
 			return turn.ErrNoActiveTurn
 		case "steer_not_found":

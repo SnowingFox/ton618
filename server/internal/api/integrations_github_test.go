@@ -279,7 +279,7 @@ func newIntegrationFixtureWith(t *testing.T, wrap func(*integrationFixture) http
 }
 
 // do sends a browser request from the web app (Origin http://localhost:5178) with a session.
-func (f *integrationFixture) do(method, path, body, cookie string) *httptest.ResponseRecorder {
+func (f *integrationFixture) do(method, path, body, cookie string, extra ...*http.Cookie) *httptest.ResponseRecorder {
 	var rd io.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
@@ -294,15 +294,50 @@ func (f *integrationFixture) do(method, path, body, cookie string) *httptest.Res
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
 	}
+	for _, c := range extra {
+		req.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	return rec
 }
 
-// connect starts the OAuth round trip for a session and returns the state and PKCE challenge.
-func (f *integrationFixture) connect(cookie string) (state, challenge string) {
+// browser is one person's browser: their ton618 session plus the cookies the server set on it
+// during a round trip (the OAuth binding cookie).
+type browser struct {
+	session string
+	jar     []*http.Cookie
+}
+
+func (b *browser) keep(rec *httptest.ResponseRecorder) {
+	for _, c := range rec.Result().Cookies() {
+		if !strings.HasPrefix(c.Name, oauthBindCookiePrefix) {
+			continue
+		}
+		kept := b.jar[:0]
+		for _, old := range b.jar {
+			if old.Name != c.Name {
+				kept = append(kept, old)
+			}
+		}
+		b.jar = kept
+		if c.MaxAge >= 0 && c.Value != "" {
+			b.jar = append(b.jar, &http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
+}
+
+// get is a top-level navigation in b (follows nothing).
+func (f *integrationFixture) get(b *browser, path string) *httptest.ResponseRecorder {
+	rec := f.do("GET", path, "", b.session, b.jar...)
+	b.keep(rec)
+	return rec
+}
+
+// startConnect calls POST connect from the app and returns the handoff URL it answered.
+func (f *integrationFixture) startConnect(session, body string) (handoff *url.URL, intent string) {
 	f.t.Helper()
-	rec := f.do("POST", "/api/integrations/github/connect", `{}`, cookie)
+	rec := f.do("POST", "/api/integrations/github/connect", body, session)
 	if rec.Code != 200 {
 		f.t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 	}
@@ -312,26 +347,53 @@ func (f *integrationFixture) connect(cookie string) (state, challenge string) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	u, err := url.Parse(out.URL)
-	if err != nil || out.Intent != "connect" || u.Path != "/login/oauth/authorize" {
-		f.t.Fatalf("connect url: %+v", out)
+	if err != nil || u.Path != "/api/integrations/github/handoff" || u.Query().Get("state") == "" {
+		f.t.Fatalf("connect must answer the handoff URL: %+v", out)
+	}
+	return u, out.Intent
+}
+
+// handoff opens a handoff URL in b and returns GitHub's page it continues to.
+func (f *integrationFixture) handoff(b *browser, u *url.URL) *url.URL {
+	f.t.Helper()
+	rec := f.get(b, u.RequestURI())
+	gh, err := url.Parse(rec.Header().Get("Location"))
+	if rec.Code != http.StatusFound || err != nil || gh.Query().Get("state") != u.Query().Get("state") {
+		f.t.Fatalf("handoff: %d %s %s", rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	return gh
+}
+
+// connect starts the OAuth round trip for a session in that person's browser (connect, then
+// the handoff page) and returns the state, the PKCE challenge and the browser.
+func (f *integrationFixture) connect(cookie string) (state, challenge string, b *browser) {
+	f.t.Helper()
+	handoff, intent := f.startConnect(cookie, `{}`)
+	if intent != "connect" {
+		f.t.Fatalf("intent = %q", intent)
+	}
+	b = &browser{session: cookie}
+	u := f.handoff(b, handoff)
+	if u.Path != "/login/oauth/authorize" {
+		f.t.Fatalf("handoff target: %s", u)
 	}
 	q := u.Query()
 	if q.Get("client_id") != "Iv1.env" || q.Get("code_challenge_method") != "S256" || q.Get("state") == "" ||
 		q.Get("redirect_uri") != "http://localhost:5178/api/auth/github/callback" {
 		f.t.Fatalf("authorize query: %s", u.RawQuery)
 	}
-	return q.Get("state"), q.Get("code_challenge")
+	return q.Get("state"), q.Get("code_challenge"), b
 }
 
-// authorize: GitHub sends login's browser back with a code for that user.
-func (f *integrationFixture) authorize(login, state, challenge, extra string) *httptest.ResponseRecorder {
+// authorize: GitHub sends browser b back with a code for GitHub user login.
+func (f *integrationFixture) authorize(b *browser, login, state, challenge, extra string) *httptest.ResponseRecorder {
 	code := "code-" + login + "-" + uuid.NewString()[:4]
 	f.gh.mu.Lock()
 	f.gh.codes[code] = login
 	f.gh.challenges[code] = challenge
 	f.gh.mu.Unlock()
 	// The OAuth return lands on the app's registered sign-in callback, which hands it over.
-	return f.do("GET", "/api/auth/github/callback?code="+code+"&state="+url.QueryEscape(state)+extra, "", "")
+	return f.get(b, "/api/auth/github/callback?code="+code+"&state="+url.QueryEscape(state)+extra)
 }
 
 func (f *integrationFixture) linked(ws string) []int64 {
@@ -364,21 +426,21 @@ func TestIntegrationsGitHubStateMismatchRejected(t *testing.T) {
 		t.Fatalf("anonymous connect: %d", rec.Code)
 	}
 
-	state, challenge := f.connect(f.alice)
+	state, challenge, ab := f.connect(f.alice)
 	// A forged state never links anything.
-	if rec := f.authorize("alice-gh", "forged-state", challenge, ""); rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=") {
+	if rec := f.authorize(ab, "alice-gh", "forged-state", challenge, ""); rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=") {
 		t.Fatalf("forged state: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	if rec := f.do("GET", "/api/integrations/github/callback?code=x&state=forged", "", ""); rec.Header().Get("Location") != "/settings/integrations/github?error=invalid_state" {
 		t.Fatalf("forged integration state: %s", rec.Header().Get("Location"))
 	}
 	// A wrong PKCE verifier (stolen code replayed elsewhere) fails the exchange.
-	rec = f.authorize("alice-gh", state, "not-the-challenge", "")
+	rec = f.authorize(ab, "alice-gh", state, "not-the-challenge", "")
 	if loc := rec.Header().Get("Location"); !strings.HasSuffix(loc, "/settings/integrations/github?error=exchange_failed") {
 		t.Fatalf("bad verifier: %s", loc)
 	}
 	// The state is single use, even after a failure.
-	if rec := f.authorize("alice-gh", state, challenge, ""); !strings.Contains(rec.Header().Get("Location"), "error=") {
+	if rec := f.authorize(ab, "alice-gh", state, challenge, ""); !strings.Contains(rec.Header().Get("Location"), "error=") {
 		t.Fatalf("reused state: %s", rec.Header().Get("Location"))
 	}
 	if got := f.linked(f.wsA); len(got) != 0 {
@@ -391,9 +453,9 @@ func TestIntegrationsGitHubStateMismatchRejected(t *testing.T) {
 
 func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
 	f := newIntegrationFixture(t)
-	state, challenge := f.connect(f.alice)
+	state, challenge, ab := f.connect(f.alice)
 	// The query names an installation alice can't see: it must not be linked.
-	rec := f.authorize("alice-gh", state, challenge, fmt.Sprintf("&installation_id=%d&setup_action=install", f.instHidden))
+	rec := f.authorize(ab, "alice-gh", state, challenge, fmt.Sprintf("&installation_id=%d&setup_action=install", f.instHidden))
 	loc := rec.Header().Get("Location")
 	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:5178/settings/integrations/github?") || !strings.Contains(loc, "error=installation_not_visible") {
 		t.Fatalf("callback: %d %s", rec.Code, loc)
@@ -413,15 +475,14 @@ func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
 		t.Fatalf("list: %s", rec.Body)
 	}
 	// Now connected, connect opens the app's install page (state carried through).
-	rec = f.do("POST", "/api/integrations/github/connect", `{}`, f.alice)
-	var out struct{ URL, Intent string }
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out.Intent != "install" || !strings.Contains(out.URL, "/apps/ton618-env/installations/new?state=") {
-		t.Fatalf("install url: %+v", out)
+	handoff, intent := f.startConnect(f.alice, `{}`)
+	installURL := f.handoff(ab, handoff)
+	if intent != "install" || !strings.HasSuffix(installURL.Path, "/apps/ton618-env/installations/new") {
+		t.Fatalf("install url: %s %s", intent, installURL)
 	}
 	// The install round trip (setup URL) links again through alice's token only.
-	installState := strings.SplitN(out.URL, "state=", 2)[1]
-	rec = f.do("GET", fmt.Sprintf("/api/integrations/github/callback?installation_id=%d&setup_action=install&state=%s", f.instAlice, installState), "", "")
+	installState := installURL.Query().Get("state")
+	rec = f.get(ab, fmt.Sprintf("/api/integrations/github/callback?installation_id=%d&setup_action=install&state=%s", f.instAlice, installState))
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "connected=1") || !strings.Contains(loc, "installed=1") {
 		t.Fatalf("setup callback: %s", loc)
 	}
@@ -448,8 +509,8 @@ func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
 
 func TestIntegrationsGitHubCrossWorkspaceReposDenied(t *testing.T) {
 	f := newIntegrationFixture(t)
-	state, challenge := f.connect(f.alice)
-	f.authorize("alice-gh", state, challenge, "")
+	state, challenge, ab := f.connect(f.alice)
+	f.authorize(ab, "alice-gh", state, challenge, "")
 	if got := f.linked(f.wsA); len(got) != 1 {
 		t.Fatalf("alice linked %v", got)
 	}
@@ -477,8 +538,8 @@ func TestIntegrationsGitHubCrossWorkspaceReposDenied(t *testing.T) {
 		t.Fatalf("alice's link must survive: %v", got)
 	}
 	// Carol connects her own account: only her installation joins her workspace.
-	state, challenge = f.connect(f.carol)
-	f.authorize("carol-gh", state, challenge, "")
+	state, challenge, cb := f.connect(f.carol)
+	f.authorize(cb, "carol-gh", state, challenge, "")
 	if got := f.linked(f.wsB); len(got) != 1 || got[0] != f.instCarol {
 		t.Fatalf("carol linked %v", got)
 	}
@@ -489,8 +550,8 @@ func TestIntegrationsGitHubCrossWorkspaceReposDenied(t *testing.T) {
 
 func TestIntegrationsGitHubUnlinkNeedsAdmin(t *testing.T) {
 	f := newIntegrationFixture(t)
-	state, challenge := f.connect(f.alice)
-	f.authorize("alice-gh", state, challenge, "")
+	state, challenge, ab := f.connect(f.alice)
+	f.authorize(ab, "alice-gh", state, challenge, "")
 	path := fmt.Sprintf("/api/integrations/github/installations/%d", f.instAlice)
 	if rec := f.do("DELETE", path, "", f.bob); rec.Code != 403 {
 		t.Fatalf("member unlink: %d %s", rec.Code, rec.Body)
@@ -514,8 +575,8 @@ func TestIntegrationsGitHubUnlinkNeedsAdmin(t *testing.T) {
 
 func TestIntegrationsGitHubWebhook(t *testing.T) {
 	f := newIntegrationFixture(t)
-	state, challenge := f.connect(f.alice)
-	f.authorize("alice-gh", state, challenge, "")
+	state, challenge, ab := f.connect(f.alice)
+	f.authorize(ab, "alice-gh", state, challenge, "")
 	send := func(event, body, secret string) int {
 		req := httptest.NewRequest("POST", "/api/webhooks/github", strings.NewReader(body))
 		req.Header.Set("X-GitHub-Event", event)
@@ -556,21 +617,20 @@ func TestIntegrationsGitHubWebhook(t *testing.T) {
 func TestIntegrationsGitHubInstallAfterAuthorizeAndEnvApp(t *testing.T) {
 	f := newIntegrationFixture(t)
 	// Not connected yet, asked to install: authorize first, then GitHub's install page.
-	rec := f.do("POST", "/api/integrations/github/connect", `{"intent":"install","returnTo":"/onboarding?step=5"}`, f.alice)
-	var out struct{ URL, Intent string }
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	u, _ := url.Parse(out.URL)
-	if rec.Code != 200 || out.Intent != "connect" || u == nil || u.Path != "/login/oauth/authorize" {
-		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
+	handoff, intent := f.startConnect(f.alice, `{"intent":"install","returnTo":"/onboarding?step=5"}`)
+	ab := &browser{session: f.alice}
+	u := f.handoff(ab, handoff)
+	if intent != "connect" || u.Path != "/login/oauth/authorize" {
+		t.Fatalf("connect: %s %s", intent, u)
 	}
-	rec = f.authorize("alice-gh", u.Query().Get("state"), u.Query().Get("code_challenge"), "")
+	rec := f.authorize(ab, "alice-gh", u.Query().Get("state"), u.Query().Get("code_challenge"), "")
 	next := rec.Header().Get("Location")
 	if rec.Code != http.StatusFound || !strings.Contains(next, "/apps/ton618-env/installations/new?state=") {
 		t.Fatalf("continue to install: %d %s", rec.Code, next)
 	}
-	// Back from the install page: the flow returns where it started.
+	// Back from the install page in the same browser: the flow returns where it started.
 	installState := strings.SplitN(next, "state=", 2)[1]
-	rec = f.do("GET", fmt.Sprintf("/api/integrations/github/callback?installation_id=%d&setup_action=install&state=%s", f.instAlice, installState), "", "")
+	rec = f.get(ab, fmt.Sprintf("/api/integrations/github/callback?installation_id=%d&setup_action=install&state=%s", f.instAlice, installState))
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "http://localhost:5178/onboarding?") || !strings.Contains(loc, "step=5") || !strings.Contains(loc, "installed=1") {
 		t.Fatalf("return: %s", loc)
 	}

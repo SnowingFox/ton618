@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -12,7 +13,7 @@ import {
   WorkspaceWSClient,
   type WSConnectionStatus,
 } from "../api/ws-client";
-import { applyWorkspaceEventToQueryClient } from "../queries/keys";
+import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -25,6 +26,7 @@ import {
   setCoreStorageAdapter,
 } from "./storage";
 import type { PlatformAdapter, StorageAdapter } from "./types";
+import type { WorkspaceEvent } from "../protocol/events";
 
 export interface CoreContextValue {
   platform: PlatformAdapter;
@@ -45,12 +47,19 @@ export interface CoreProviderProps {
   children: ReactNode;
 }
 
+/** The server said "no session" (TON-130 F10): retrying only repeats the 401. */
+function isUnauthorizedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { status?: number; code?: string };
+  return e.status === 401 || e.code === "unauthorized";
+}
+
 function createDefaultQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 10_000,
-        retry: 1,
+        retry: (failureCount, error) => failureCount < 1 && !isUnauthorizedError(error),
         refetchOnWindowFocus: false,
       },
       mutations: {
@@ -112,8 +121,25 @@ export function CoreProvider({
     [platform.snapshotCache, queryClient, platform.apiBaseUrl],
   );
 
+  // The events socket needs a session: connect once `auth/me` answers (local mode answers for the
+  // local owner), and close it again when that answer is a 401 or is dropped (sign-out). Before,
+  // a signed-out /signin page kept retrying the socket against 401s (TON-130 F10).
+  const [sessionReady, setSessionReady] = useState(false);
   useEffect(() => {
-    if (!autoConnectWorkspaceEvents) {
+    if (!autoConnectWorkspaceEvents) return;
+    const key = queryKeys.auth.me();
+    const read = () => {
+      const state = queryClient.getQueryState(key);
+      setSessionReady(Boolean(state?.data) && !isUnauthorizedError(state?.error));
+    };
+    read();
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === JSON.stringify(key)) read();
+    });
+  }, [autoConnectWorkspaceEvents, queryClient]);
+
+  useEffect(() => {
+    if (!autoConnectWorkspaceEvents || !sessionReady) {
       return;
     }
     const unsubStatus = workspaceWs.onStatusChange((status) => {
@@ -130,7 +156,7 @@ export function CoreProvider({
       unsubEvents();
       workspaceWs.close();
     };
-  }, [autoConnectWorkspaceEvents, queryClient, workspaceWs]);
+  }, [autoConnectWorkspaceEvents, sessionReady, queryClient, workspaceWs]);
 
   useEffect(() => {
     if (!autoConnectWorkspaceEvents) {
@@ -193,4 +219,12 @@ export function useStorage(): StorageAdapter {
 
 export function useWorkspaceWsStatus(): WSConnectionStatus {
   return useCore().workspaceWsStatus;
+}
+
+/** Calls `listener` for every workspace event this client receives (unsubscribes on unmount). */
+export function useWorkspaceEvent(listener: (event: WorkspaceEvent) => void): void {
+  const { workspaceWs } = useCore();
+  const ref = useRef(listener);
+  ref.current = listener;
+  useEffect(() => workspaceWs.onEvent((event) => ref.current(event)), [workspaceWs]);
 }

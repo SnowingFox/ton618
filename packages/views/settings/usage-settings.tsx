@@ -22,6 +22,7 @@ import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/fo
 import { describeSubscription, mergeSubscriptions } from "./models/model-catalog";
 import { QuotaWindows } from "./quota-windows";
 import { SettingsPageHeader, StatusDot } from "./settings-page-header";
+import { UsageCreditsNotice } from "../billing/credits-notice";
 import { BudgetCard } from "./usage/budget-card";
 import { DateRangePicker } from "./usage/date-range-picker";
 import {
@@ -131,6 +132,8 @@ export function UsageSettings(): React.JSX.Element {
         title="Usage"
         description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
       />
+
+      <UsageCreditsNotice />
 
       <UsageSummarySections />
 

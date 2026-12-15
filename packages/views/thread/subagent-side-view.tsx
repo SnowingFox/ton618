@@ -99,6 +99,7 @@ import {
   type ThreadTaskEntry,
 } from "./transcript-model";
 import { TranscriptStepList } from "./transcript-steps";
+import { useThreadReadOnly } from "./thread-read-only";
 
 export interface SubagentSideViewProps {
   threadId: string;
@@ -261,6 +262,7 @@ function SubagentOverview({
   onOpenTask: (taskId: string) => void;
 }): React.JSX.Element {
   const { stop, pending } = useStopSubagent(threadId);
+  const readOnly = useThreadReadOnly();
   const topLevel = React.useMemo(
     () => entries.filter((entry) => !entry.parentBlockId),
     [entries],
@@ -402,7 +404,7 @@ function SubagentOverview({
                   )}
                 </span>
               </div>
-              {running && !isSynthesized && (
+              {running && !isSynthesized && !readOnly && (
                 <button
                   type="button"
                   aria-label={`Stop ${name}`}
@@ -522,6 +524,7 @@ function SubagentConversation({
 }): React.JSX.Element {
   const platform = usePlatform();
   const { stop, pending: stopPending } = useStopSubagent(threadId);
+  const readOnly = useThreadReadOnly();
   const resumeTask = useResumeTask();
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
@@ -819,7 +822,7 @@ function SubagentConversation({
             </span>
           ) : null}
           <span className="flex-1" />
-          {actions.canStop && (
+          {actions.canStop && !readOnly && (
             <button
               type="button"
               onClick={() => stop(task.taskId)}
@@ -831,7 +834,7 @@ function SubagentConversation({
               <span>{stopPending ? "Stopping…" : "Stop"}</span>
             </button>
           )}
-          {actions.canResume && (
+          {actions.canResume && !readOnly && (
             <button
               type="button"
               onClick={handleResume}

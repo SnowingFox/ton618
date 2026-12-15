@@ -114,11 +114,8 @@ func (r *checkoutReporter) cancelled() {
 			ThreadID:    r.thread.ID,
 			Checkout:    nil,
 		}
-		if r.thread.Visibility == "private" {
-			ev.OnlyUserID = r.thread.CreatedByUserID
-			if ev.OnlyUserID == "" {
-				return
-			}
+		if !ev.ScopeToThread(r.thread) {
+			return
 		}
 		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
@@ -324,11 +321,8 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 			ThreadID:    r.thread.ID,
 			Checkout:    &snap,
 		}
-		if r.thread.Visibility == "private" {
-			ev.OnlyUserID = r.thread.CreatedByUserID
-			if ev.OnlyUserID == "" {
-				return
-			}
+		if !ev.ScopeToThread(r.thread) {
+			return
 		}
 		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
@@ -529,8 +523,9 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 }
 
 // queueWhilePreparing queues a message on the thread's turn while that turn is still preparing
-// (machine wake, clone, worktree). ok is false when there is no such turn.
-func (c *Coordinator) queueWhilePreparing(threadID, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource) (protocol.SteerReceipt, bool) {
+// (machine wake, clone, worktree). ok is false when there is no such turn, or when it acts as
+// another user than sender (TON-107: its prompt would carry this message with their keys).
+func (c *Coordinator) queueWhilePreparing(threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource) (protocol.SteerReceipt, bool) {
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return protocol.SteerReceipt{}, false
 	}
@@ -541,7 +536,7 @@ func (c *Coordinator) queueWhilePreparing(threadID, text string, attachments []p
 		turnID = m.turnID
 	}
 	c.mu.RUnlock()
-	if m == nil || turnID == "" {
+	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
 		return protocol.SteerReceipt{}, false
 	}
 	id, ok := m.queuePending(strings.TrimSpace(text), attachments, source)
@@ -622,8 +617,8 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	if !needRepo {
 		return
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)

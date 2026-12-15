@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -51,6 +52,11 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 
 	// Profile & Onboarding
 	api.Post("/auth/onboarding/complete", s.handleCompleteOnboarding)
+
+	// Your sessions: list, end one, end all others (TON-118)
+	api.Get("/auth/sessions", s.handleListSessions)
+	api.Delete("/auth/sessions/{id}", s.handleRevokeSession)
+	api.Post("/auth/sessions/revoke-others", s.handleRevokeOtherSessions)
 
 	// Workspaces, Members & Invitations
 	api.Get("/workspaces", s.handleListWorkspaces)
@@ -146,6 +152,11 @@ func (s *Server) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "email sign-in is not available")
 		return
 	}
+	// Public, and it sets the session cookie: refuse cross-site form posts, which would sign
+	// the visitor into the attacker's account (login CSRF, TON-117).
+	if !s.publicBrowserPostOK(w, r) {
+		return
+	}
 	var in struct {
 		Email        string `json:"email"`
 		Code         string `json:"code"`
@@ -222,6 +233,8 @@ type googleOAuthState struct {
 	Return       string `json:"return"`
 	RedirectURI  string `json:"redirectUri"`
 	DesktopNonce string `json:"desktopNonce,omitempty"`
+	// BindHash: hash of the browser-binding cookie set by the login request (TON-117).
+	BindHash string `json:"bindHash"`
 }
 
 func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +251,7 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		Return:       safeReturn(r.URL.Query().Get("return")),
 		RedirectURI:  redirectURI,
 		DesktopNonce: strings.TrimSpace(r.URL.Query().Get("desktop_nonce")),
+		BindHash:     s.bindOAuthBrowser(w, r, state, oauthStateTTL),
 	}
 	raw, _ := json.Marshal(st)
 	if err := s.kvValues().SetValue(ctx, kvGoogleOAuthPrefix+state, raw, oauthStateTTL); err != nil {
@@ -263,14 +277,22 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, code := q.Get("state"), q.Get("code")
-	raw, ok, err := s.kvValues().GetValue(ctx, kvGoogleOAuthPrefix+state)
-	if state == "" || code == "" || err != nil || !ok {
+	if state == "" || code == "" {
 		loginFailed(w, r, "invalid_state")
 		return
 	}
-	_ = s.kvValues().DeleteValue(ctx, kvGoogleOAuthPrefix+state)
+	raw, ok, err := s.takeFlowValue(ctx, kvGoogleOAuthPrefix+state) // single use
+	if err != nil || !ok {
+		loginFailed(w, r, "invalid_state")
+		return
+	}
 	var st googleOAuthState
 	_ = json.Unmarshal(raw, &st)
+	// Only the browser that started this sign-in may finish it (login CSRF, TON-117).
+	if !s.oauthBrowserMatches(w, r, state, st.BindHash) {
+		loginFailed(w, r, "browser_mismatch")
+		return
+	}
 
 	gu, err := s.googleOAuth.ExchangeAndFetchUser(ctx, code, st.RedirectURI, st.Verifier)
 	if err != nil {
@@ -500,11 +522,15 @@ func (s *Server) handleDesktopAuthExchange(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var rec desktopAuthCodeRecord
-	if json.Unmarshal(raw, &rec) != nil || rec.Nonce != nonce {
+	if json.Unmarshal(raw, &rec) != nil || subtle.ConstantTimeCompare([]byte(rec.Nonce), []byte(nonce)) != 1 {
 		writeError(w, http.StatusUnauthorized, "invalid_nonce", "desktop sign-in nonce mismatch")
 		return
 	}
-	_ = s.kvValues().DeleteValue(r.Context(), key)
+	// Redeem atomically: of concurrent exchanges with the right nonce, only one gets a session.
+	if _, ok, err := s.takeFlowValue(r.Context(), key); err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_code", "desktop sign-in code is invalid or expired")
+		return
+	}
 
 	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "ton618-desktop", "desktop")
 	if err != nil {
@@ -528,9 +554,17 @@ type cliAuthCodeRecord struct {
 	State       string `json:"state"`
 }
 
-// POST /api/auth/cli/approve { state, callbackUrl } (human session required) -> { redirectUrl }
+// POST /api/auth/cli/approve { state, callbackUrl } -> { redirectUrl }. Only an interactive
+// signed-in session (or the local owner) may approve a `ton login`: an API key, whatever its
+// scopes, never turns itself into a full session that would outlive the key (TON-18, TON-117). The new CLI session is pinned to a
+// workspace the person is still a member of: the active one, else their own default (TON-118,
+// review A8: a removed member's stale session must not mint a session for the old team).
 func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
+	p, ok := s.requireInteractiveHuman(w, r)
+	if !ok {
+		return
+	}
+	wsID, ok := s.memberWorkspaceOrFallback(w, r, p)
 	if !ok {
 		return
 	}
@@ -553,7 +587,7 @@ func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := randomHex(24)
-	raw, _ := json.Marshal(cliAuthCodeRecord{UserID: p.UserID, WorkspaceID: p.WorkspaceID, State: state})
+	raw, _ := json.Marshal(cliAuthCodeRecord{UserID: p.UserID, WorkspaceID: wsID, State: state})
 	if err := s.kvValues().SetValue(r.Context(), kvCLICodePrefix+code, raw, cliCodeTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -586,11 +620,15 @@ func (s *Server) handleCLIAuthExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rec cliAuthCodeRecord
-	if json.Unmarshal(raw, &rec) != nil || rec.State != strings.TrimSpace(in.State) {
+	if json.Unmarshal(raw, &rec) != nil || rec.State == "" || subtle.ConstantTimeCompare([]byte(rec.State), []byte(strings.TrimSpace(in.State))) != 1 {
 		writeError(w, http.StatusUnauthorized, "invalid_state", "CLI state mismatch")
 		return
 	}
-	_ = s.kvValues().DeleteValue(r.Context(), key)
+	// Redeem atomically: of concurrent exchanges, only one gets a session.
+	if _, ok, err := s.takeFlowValue(r.Context(), key); err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_code", "CLI sign-in code is invalid or expired")
+		return
+	}
 
 	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "ton618-cli", "cli")
 	if err != nil {
@@ -620,8 +658,13 @@ func validateLoopbackCallback(raw string) (*url.URL, error) {
 
 // --- Onboarding Completion ---
 
+// POST /api/auth/onboarding/complete: the signed-in person finishes onboarding. Their profile
+// and preferences always apply. The workspace settings and invitations in the payload apply
+// only to a workspace the caller is still an owner or admin of (TON-18; TON-118 review A3: a
+// removed member's session used to rename the team and invite itself back). API keys are
+// refused.
 func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
+	p, ok := s.requireInteractiveHuman(w, r)
 	if !ok || s.db == nil {
 		return
 	}
@@ -641,8 +684,21 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	wsID := s.callerWorkspaceID(r)
+	activeWS, ok := s.memberWorkspaceOrFallback(w, r, p)
+	if !ok {
+		return
+	}
+	wsID := activeWS
 	uid := p.UserID
+	if p.Kind != auth.PrincipalLocalOwner {
+		// The role is re-read from workspace_members here, not taken from the principal: a
+		// member finishing onboarding inside someone else's team changes only their own profile
+		// and preferences, never the workspace or its invitations (TON-105, TON-18).
+		role, err := s.memberRole(ctx, activeWS, uid)
+		if err != nil || !auth.Role(role).AtLeast(auth.RoleAdmin) {
+			wsID = ""
+		}
+	}
 
 	if name := strings.TrimSpace(in.DisplayName); name != "" || in.AvatarURL != "" {
 		var namePtr, avatarPtr *string
@@ -721,7 +777,7 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "user not found")
 		return
 	}
-	ws, _ := s.db.GetWorkspace(ctx, wsID)
+	ws, _ := s.db.GetWorkspace(ctx, activeWS)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"user":      user,

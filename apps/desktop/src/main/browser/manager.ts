@@ -60,12 +60,21 @@ class Tab implements CdpTab {
     readonly threadId: string | undefined,
     ses: Session,
   ) {
+    // Agent-driven pages: own session, no preload (so no access to app IPC), no Node, full
+    // Chromium sandbox and web security (TON-115).
     this.view = new WebContentsView({
       webPreferences: {
         session: ses,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        navigateOnDragDrop: false,
+        safeDialogs: true,
         backgroundThrottling: false,
         spellcheck: false,
       },
@@ -224,6 +233,22 @@ export class BrowserManager {
       callback(permission === "fullscreen" || permission === "clipboard-sanitized-write");
     });
     ses.setPermissionCheckHandler((_wc, permission) => permission === "fullscreen" || permission === "clipboard-sanitized-write");
+    // No device pickers (USB, HID, serial, Bluetooth) for agent pages.
+    ses.setDevicePermissionHandler(() => false);
+    ses.on("select-hid-device", (event, _details, callback) => {
+      event.preventDefault();
+      callback("");
+    });
+    ses.on("select-serial-port", (event, _ports, _wc, callback) => {
+      event.preventDefault();
+      callback("");
+    });
+    ses.on("select-usb-device", (event, _details, callback) => {
+      event.preventDefault();
+      callback();
+    });
+    // Agent pages never get a preload, whatever registers one on this session later.
+    for (const script of ses.getPreloadScripts()) ses.unregisterPreloadScript(script.id);
     ses.on("will-download", (event, item, wc) => {
       event.preventDefault();
       const tab = [...this.tabs.values()].find((t) => !t.destroyed && t.webContents === wc);

@@ -187,8 +187,8 @@ func TestThreadPagingAndAttachmentEndpoints(t *testing.T) {
 	if nosniff := rec.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q, want nosniff", nosniff)
 	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=86400, immutable" {
-		t.Fatalf("Cache-Control = %q, want private, max-age=86400, immutable", cc)
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q, want private, max-age=31536000, immutable", cc)
 	}
 	if !bytes.Equal(rec.Body.Bytes(), pngBytes) {
 		t.Fatalf("decoded png bytes mismatch: got %d bytes, want %d bytes", rec.Body.Len(), len(pngBytes))

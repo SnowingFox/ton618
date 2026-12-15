@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,6 +296,84 @@ func TestRewindTurnTruncatesSetsResumeCheckpointAndForksNextTurn(t *testing.T) {
 	}
 }
 
+func TestRewoundAttachmentsAreComposerReady(t *testing.T) {
+	size := int64(42)
+	in := []protocol.TurnAttachment{
+		{ID: "img-up", Kind: "image", Name: "shot.png", MimeType: "image/png", BlobID: "blob 1", DataURL: "/api/threads/thr/attachments/img-up"},
+		{ID: "file-up", Kind: "file", Name: "log.txt", BlobID: "blob-2", DataURL: "data:text/plain;base64,aGk=", Size: &size},
+		{ID: "img-inline", Kind: "image", Name: "old.png", MimeType: "image/png", DataURL: "data:image/png;base64,iVBORw0KGgo="},
+		{ID: "skill:review", Kind: "skill", Name: "review"},
+		{ID: "issue:TON-1", Kind: "issue", Name: "TON-1", Ref: "TON-1"},
+	}
+	out := turn.RewoundAttachments(in)
+	if len(out) != 4 {
+		t.Fatalf("want 4 attachments (skill dropped), got %+v", out)
+	}
+	// The turn row is gone after a rewind: an uploaded image points at its blob, never at the
+	// removed turn's attachment URL.
+	if out[0].DataURL != "/api/attachments/blob%201" || out[0].BlobID != "blob 1" {
+		t.Fatalf("uploaded image: %+v", out[0])
+	}
+	if out[1].DataURL != "" || out[1].BlobID != "blob-2" {
+		t.Fatalf("uploaded file keeps only its blobId: %+v", out[1])
+	}
+	if out[2].DataURL != in[2].DataURL {
+		t.Fatalf("inline image keeps its bytes: %+v", out[2])
+	}
+	if out[3].Kind != "issue" {
+		t.Fatalf("mention kept: %+v", out[3])
+	}
+	if turn.RewoundAttachments(nil) != nil {
+		t.Fatalf("no attachments -> nil")
+	}
+}
+
+func TestRewindReturnsPromptAttachmentsAndPlanMode(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-rwa"] = protocol.Thread{
+		ID:          "thr-rwa",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Rewind attachments",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+			cb.OnSessionID("sess")
+			return &harness.TurnOutcome{SessionID: "sess", FinalText: "ok"}, nil
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+
+	planMode := true
+	t1, err := coord.StartTurn(context.Background(), "thr-rwa", turn.StartTurnInput{
+		Message:  "Design the rewind flow",
+		PlanMode: &planMode,
+		Attachments: []protocol.TurnAttachment{
+			{ID: "img-1", Kind: "image", Name: "shot.png", MimeType: "image/png", DataURL: "data:image/png;base64,iVBORw0KGgo="},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-rwa")
+
+	res, err := coord.RewindTurn(context.Background(), "thr-rwa", t1.ID, false)
+	if err != nil {
+		t.Fatalf("RewindTurn: %v", err)
+	}
+	if res.UserMessage != "Design the rewind flow" || !res.PlanMode {
+		t.Fatalf("want message + planMode back, got %+v", res)
+	}
+	if len(res.Attachments) != 1 || res.Attachments[0].ID != "img-1" || res.Attachments[0].DataURL == "" {
+		t.Fatalf("want the image back for the composer, got %+v", res.Attachments)
+	}
+}
+
 func TestAutoTitleRulesAndCleanGeneratedTitle(t *testing.T) {
 	// CleanGeneratedTitle rules: <= 6 words, no quotes, no trailing punctuation, preserves language.
 	cases := map[string]string{
@@ -395,4 +474,81 @@ func TestAutoTitleRulesAndCleanGeneratedTitle(t *testing.T) {
 		t.Fatalf("expected workspace thread.updated broadcast with auto title")
 	}
 	_ = strings.TrimSpace("")
+}
+
+// TON-130 F4: a title generator that answers with stream JSON never becomes the thread title,
+// and the thread keeps its default title so a later pass can retry.
+func TestAutoTitleRejectsJSONOutput(t *testing.T) {
+	for _, in := range []string{
+		`{"type": "system", "subtype": "init", "session_id": "abc"}`,
+		"{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"result\",\"result\":\"x\"}",
+		`["a","b"]`,
+	} {
+		if got := turn.CleanGeneratedTitle(in); got != "" {
+			t.Fatalf("CleanGeneratedTitle(%q) = %q, want rejected", in, got)
+		}
+	}
+	if !turn.LooksLikeJSONOutput("note\n{\"type\":\"assistant\"}") || turn.LooksLikeJSONOutput("Fix {braces} in parser") {
+		t.Fatal("LooksLikeJSONOutput misclassifies")
+	}
+
+	store := newMemStore()
+	store.threads["thr-json"] = protocol.Thread{
+		ID: "thr-json", WorkspaceID: "default", TargetID: "local-target",
+		Title: "New Thread", TitleSource: "default", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, _ harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	var calls atomic.Int32
+	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
+		calls.Add(1)
+		return `{"type": "system", "subtype": "init", "session_id": "abc"}`, nil
+	})
+	if _, err := coord.StartTurn(context.Background(), "thr-json", turn.StartTurnInput{Message: "Why does auth token refresh fail?"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-json")
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	thr, _ := store.GetThread(context.Background(), "thr-json")
+	if thr.TitleSource != "default" || strings.Contains(thr.Title, "{") {
+		t.Fatalf("JSON title applied or thread locked: title=%q source=%q", thr.Title, thr.TitleSource)
+	}
+}
+
+// TON-130 F9: a first turn generates its title once, even when generation outlasts the turn.
+func TestAutoTitleRunsOncePerFirstTurn(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-once"] = protocol.Thread{
+		ID: "thr-once", WorkspaceID: "default", TargetID: "local-target",
+		Title: "New Thread", TitleSource: "default", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, _ harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	var calls atomic.Int32
+	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
+		calls.Add(1)
+		time.Sleep(300 * time.Millisecond) // slower than the turn: the post-turn pass sees it in flight
+		return "Debug token refresh", nil
+	})
+	if _, err := coord.StartTurn(context.Background(), "thr-once", turn.StartTurnInput{Message: "Why does auth token refresh fail?"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-once")
+	time.Sleep(700 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("title generated %d times for one first turn, want 1", n)
+	}
+	if thr, _ := store.GetThread(context.Background(), "thr-once"); thr.Title != "Debug token refresh" || thr.TitleSource != "auto" {
+		t.Fatalf("title=%q source=%q", thr.Title, thr.TitleSource)
+	}
 }
