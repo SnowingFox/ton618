@@ -5,6 +5,7 @@ import { CoreProvider, type PlatformAdapter } from "@ton618/core";
 import { isDeviceTarget } from "../devboxes/devbox-utils";
 import {
   DEVICE_TERMINAL_DOCS_URL,
+  deviceRowView,
   deviceSetupState,
   resolveThisComputerView,
 } from "./add-device-model";
@@ -88,5 +89,41 @@ describe("Add a device", () => {
   test("device rows read Online / Offline", () => {
     expect(deviceSetupState({ online: true })).toEqual({ state: "connected", label: "Online" });
     expect(deviceSetupState({ online: false })).toEqual({ state: "offline", label: "Offline" });
+  });
+
+  test("device row: how it runs while online, one fix once it has been offline a while", () => {
+    expect(deviceRowView({ online: true, runsAs: "service", kind: "device" }, null)).toMatchObject({
+      state: "connected",
+      label: "Online",
+      detail: "Background service",
+      fragile: false,
+    });
+    expect(deviceRowView({ online: true, runsAs: "terminal", kind: "device" }, null)).toMatchObject({
+      detail: "Terminal only",
+      fragile: true,
+    });
+    expect(deviceRowView({ online: true, runsAs: "service", kind: "pool" }, null).detail).toBe(
+      "Hosts cloud machines",
+    );
+    expect(deviceRowView({ online: true, kind: "device" }, null).detail).toBeUndefined();
+    expect(
+      deviceRowView(
+        { online: false, runsAs: "desktop", kind: "device" },
+        { lastSeen: "2h ago", fix: "Open Ton618" },
+      ),
+    ).toMatchObject({
+      state: "offline",
+      detail: "last seen 2h ago",
+      fix: { kind: "open_app", label: "Open TON 618 on it" },
+    });
+    expect(
+      deviceRowView(
+        { online: false, runsAs: "service", kind: "device" },
+        { lastSeen: "3d ago", fix: "ton618-daemon start" },
+      ).fix,
+    ).toEqual({ kind: "command", command: "ton618-daemon start" });
+    expect(deviceRowView({ online: false, kind: "device" }, null, "1m ago")).toMatchObject({
+      detail: "seen 1m ago",
+    });
   });
 });
