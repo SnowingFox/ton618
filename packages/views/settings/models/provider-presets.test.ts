@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ProviderConfig, QuotaStatus } from "@ton618/core";
 import {
+  connectDeepLinkTarget,
   describeSubscription,
   extractDisconnectedProviderKeys,
   mergeSubscriptions,
@@ -330,6 +331,18 @@ describe("found subscriptions (TON-146 R1)", () => {
     const claude = subs.find((s) => s.key === "claude")!;
     expect(claude.disconnected).toBeFalsy();
     expect(subscriptionSetupState(claude)).toBe("found");
+  });
+
+  test("a Connect deep link lands on the Found row, else on the sign-in sheet", () => {
+    const subs = [
+      { key: "claude", found: true },
+      { key: "codex", found: false },
+      { key: "opencode", found: true, disconnected: true },
+    ];
+    expect(connectDeepLinkTarget(subs, "claude")).toBe("found_row");
+    expect(connectDeepLinkTarget(subs, "codex")).toBe("sheet");
+    expect(connectDeepLinkTarget(subs, "opencode")).toBe("sheet");
+    expect(connectDeepLinkTarget([], "claude")).toBe("sheet");
   });
 
   test("Found on names the device, or this computer for the server's own node", () => {

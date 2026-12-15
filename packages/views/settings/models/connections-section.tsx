@@ -55,6 +55,7 @@ import {
   ConnectionStatusPill,
 } from "./add-connection-sheet";
 import {
+  connectDeepLinkTarget,
   describeSubscription,
   exhaustedUntil,
   subscriptionSetupState,
@@ -322,13 +323,23 @@ export function ConnectionsSection({
     setSheetOpen(true);
   };
 
+  // `?connect=<provider>` (a thread's "Connect Claude", a picker row): when this user's login
+  // was found on a device, the fix is one Connect on that row (TON-146 R1), so point at it;
+  // otherwise open the sign-in sheet. Waits for quotas so it never guesses.
+  const [highlightKey, setHighlightKey] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!connectTarget) return;
-    openAddSheet(connectTarget);
+    if (!connectTarget || quotasQuery.isLoading) return;
+    if (connectDeepLinkTarget(subscriptions, connectTarget) === "found_row") {
+      const key = connectTarget;
+      setHighlightKey(key);
+      window.setTimeout(() => setHighlightKey((cur) => (cur === key ? null : cur)), 2400);
+    } else {
+      openAddSheet(connectTarget);
+    }
     onConnectHandled?.();
-    // Only when the deep link changes.
+    // Only when the deep link changes (or quotas first arrive for it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectTarget]);
+  }, [connectTarget, quotasQuery.isLoading]);
 
   const openEditSheet = (prov: ProviderConfig) => {
     setEditingProvider(prov);
@@ -496,6 +507,7 @@ export function ConnectionsSection({
               <SubscriptionConnectionRow
                 key={`sub:${sub.key}`}
                 sub={sub}
+                highlighted={highlightKey === sub.key}
                 foundOn={foundOnLabel(sub, nodeNames)}
                 expanded={Boolean(expandedKeys[`sub:${sub.key}`])}
                 refreshing={
@@ -612,6 +624,7 @@ function QuotaCell({
 
 function SubscriptionConnectionRow({
   sub,
+  highlighted = false,
   foundOn,
   expanded,
   refreshing,
@@ -624,6 +637,8 @@ function SubscriptionConnectionRow({
   onReconnect,
 }: {
   sub: SubscriptionView;
+  /** Arrived here from a "Connect" deep link: scroll to the row and tint it briefly. */
+  highlighted?: boolean;
   foundOn?: string;
   expanded: boolean;
   refreshing: boolean;
@@ -669,9 +684,16 @@ function SubscriptionConnectionRow({
       Boolean(sub.balance) ||
       Boolean(sub.updatedAt));
 
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlighted]);
+
   return (
-    <div>
-      <div className="flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-card-hover/50 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] sm:items-center sm:gap-2.5">
+    <div ref={rowRef} data-slot="subscription-row" data-highlighted={highlighted || undefined}>
+      <div
+        data-on={highlighted || undefined}
+        className="flex flex-col gap-2 px-4 py-3.5 transition-colors duration-700 hover:bg-card-hover/50 data-[on]:bg-secondary/70 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] sm:items-center sm:gap-2.5">
         {/* Account */}
         <div className="flex min-w-0 items-center gap-3">
           <span
