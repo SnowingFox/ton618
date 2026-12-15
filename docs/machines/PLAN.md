@@ -222,7 +222,7 @@ Cloud machines are untrusted: code on them runs whatever an agent decides. They 
 | Desktop app (`apps/desktop/src/main/index.ts`) | the main process adds the bearer header to renderer requests (HTTP and WebSocket) that go to its loopback API server |
 | Desktop daemon (`ton618-daemon` without `--token`) | reads the file when its server URL is loopback; registers with it as kind `daemon` |
 | Vite dev proxy (`apps/web/vite.config.ts`, bound to 127.0.0.1) | adds the bearer header to proxied `/api` and `/ws` requests (never `/gateway`) |
-| Browser on the single-port server / docker compose | opens the login link `http://<server>/?ls=<secret>`, printed in the server log at startup (`TON618_LOGIN_BASE_URL` overrides the base). The link sets the cookie `ton618_ls` (HttpOnly, SameSite=Strict, Path=/) and redirects without the parameter. Cookies are per host, so the Vite origin `127.0.0.1:5178` sends the same cookie |
+| Browser on the single-port server / docker compose | opens the login link `http://<server>/?ls=<secret>`, built from the secret file; the startup log shows the command (`TON618_LOGIN_BASE_URL` overrides the base) but never the secret. The link sets the cookie `ton618_ls` (HttpOnly, SameSite=Strict, Path=/) and redirects without the parameter. Cookies are per host, so the Vite origin `127.0.0.1:5178` sends the same cookie |
 
 `TON618_LOCAL_TRUST` picks which tokenless callers are the owner:
 

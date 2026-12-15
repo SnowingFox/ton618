@@ -114,8 +114,8 @@ You need at least one agent CLI (`claude`, `codex` or `opencode`) installed and 
 
 ```bash
 docker compose up --build -d
-# Open the login link the server prints (it sets an HttpOnly cookie):
-docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'
+# Sign the browser in once with a link built from the local secret (it sets an HttpOnly cookie):
+open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"
 # Optional: let the ton CLI on your host talk to the container
 export TON618_TOKEN="$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"
 ```
@@ -169,7 +169,7 @@ In production, route `/api`, `/ws` and `/gateway` to the server and everything e
 In the default `local` auth mode, the person at this computer is the owner. Cloud machine containers can reach the host's loopback ports, so while machines are enabled (`TON618_MACHINES_ENABLED=true`, the default) loopback alone isn't trusted. The server writes a random secret to `~/.ton618/local-secret` (`0600`; override with `TON618_LOCAL_SECRET_FILE`), and only callers that present it are the owner:
 
 - the `ton` CLI, the desktop app (and its daemon) and the Vite dev proxy read the file and send `Authorization: Bearer ton_ls_…` on their own;
-- a browser on the single-port server signs in once with the login link printed at startup (`http://127.0.0.1:8618/?ls=…`), which sets an `HttpOnly`, `SameSite=Strict` cookie.
+- a browser on the single-port server signs in once with a login link built from that file (`http://127.0.0.1:8618/?ls=<secret>`), which sets an `HttpOnly`, `SameSite=Strict` cookie. The startup log shows the command; it never prints the secret.
 
 `TON618_LOCAL_TRUST=loopback` trusts any loopback caller with a local `Host` again (the default when `TON618_MACHINES_ENABLED=false`); use it only on computers that run no containers. Details: [docs/machines/PLAN.md](docs/machines/PLAN.md) ("Machine listener").
 

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Ton618ApiClient } from "../api/client";
+import { shouldRetryQuery } from "../api/retry";
 import {
   WorkspaceWSClient,
   type WSConnectionStatus,
@@ -60,7 +61,7 @@ export function createDefaultQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 10_000,
-        retry: (failureCount, error) => failureCount < 1 && !isUnauthorizedError(error),
+        retry: shouldRetryQuery,
         refetchOnWindowFocus: false,
       },
       mutations: {
