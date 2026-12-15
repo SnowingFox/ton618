@@ -62,6 +62,7 @@ import {
   machineStatusMeta,
   resolveDisplayStatus,
 } from "../machines/machine-model";
+import { handleTabArrowKey } from "../common/tab-keys";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
 import { requestFocusTurn } from "../thread/use-focus-turn";
@@ -471,6 +472,8 @@ export function WorkspacePanel({
     isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
       : panelState.activeTab;
+  // Roving tabindex: the selected tab is the tablist's one Tab stop (the first tab if none is).
+  const rovingTab = visibleTabs.includes(activeTab) ? activeTab : visibleTabs[0];
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
@@ -538,8 +541,7 @@ export function WorkspacePanel({
             return (
               <div
                 key={tab}
-                role="tab"
-                aria-selected={selected}
+                role="presentation"
                 data-tab={tab}
                 className={cn(
                   "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
@@ -551,7 +553,11 @@ export function WorkspacePanel({
               >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={tab === rovingTab ? 0 : -1}
                   onClick={() => setActiveTab(threadId, tab, defaults)}
+                  onKeyDown={handleTabArrowKey}
                   className="flex cursor-pointer items-center gap-1.5 outline-none"
                 >
                   {issueRef ? (
@@ -589,7 +595,7 @@ export function WorkspacePanel({
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
                       selected
                         ? "opacity-75 hover:opacity-100"
-                        : "opacity-0 group-hover/wtab:opacity-100",
+                        : "opacity-0 group-hover/wtab:opacity-100 focus-visible:opacity-100",
                     )}
                   >
                     <X className="size-2.5" />

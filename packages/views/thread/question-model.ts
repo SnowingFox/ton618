@@ -227,6 +227,19 @@ export function goToStep(
   return { ...flow, step: clamped, reached: Math.max(flow.reached, clamped) };
 }
 
+/**
+ * The delayed step forward after a single-choice pick. It moves on from `pickedOnStep` only if
+ * the tray is still on that step; if the user went to another step meanwhile, their choice wins
+ * (TON-45).
+ */
+export function advanceAfterPick(
+  flow: QuestionFlowState,
+  questions: readonly QuestionLike[],
+  pickedOnStep: number,
+): QuestionFlowState {
+  return flow.step === pickedOnStep ? goToStep(flow, questions, pickedOnStep + 1) : flow;
+}
+
 export function updateDraft(
   flow: QuestionFlowState,
   questionId: string,

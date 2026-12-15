@@ -1,6 +1,7 @@
 import type { CAC } from 'cac';
 import { Ton618ApiError } from '@ton618/core/api';
 import { SilentError, formatError } from '../errors';
+import { keepStringFlagValues } from './args';
 import { missingCredentialHint, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
 import { renderHelp, renderTree } from './help';
 import { getCliVersion } from './help-data/root';
@@ -26,6 +27,11 @@ export const runParsedCli = async (
     }
 
     cli.parse(argv, { run: false });
+    keepStringFlagValues(
+      argv.slice(2),
+      [...cli.globalCommand.options, ...(cli.matchedCommand?.options ?? [])],
+      cli.options
+    );
     const opts = cli.options as GlobalCliOptions & {
       help?: boolean;
       version?: boolean;

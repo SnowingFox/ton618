@@ -20,6 +20,7 @@ import {
   getComposerQuestionRouting,
   getQuestionRows,
   getQuestions,
+  advanceAfterPick,
   goToStep,
   isDraftAnswered,
   isFreeTextQuestion,
@@ -189,11 +190,16 @@ export function QuestionTray({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [block.questionId, step]);
 
+  // A pending auto-advance belongs to the step and question it was picked on: moving to
+  // another step by hand, or a new question replacing this one, cancels it (TON-45).
   React.useEffect(
     () => () => {
-      if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
     },
-    [],
+    [block.questionId, step],
   );
 
   // One mounted tray owns the global keys (the latest one, e.g. a side view)
@@ -263,7 +269,7 @@ export function QuestionTray({
     if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
     advanceTimerRef.current = window.setTimeout(() => {
       advanceTimerRef.current = null;
-      setFlow((prev) => goToStep(prev, questions, step + 1));
+      setFlow((prev) => advanceAfterPick(prev, questions, step));
     }, PICK_ADVANCE_DELAY_MS);
   };
 

@@ -8,7 +8,7 @@ icon: Wrench
 
 ### The web app asks me to sign in on my own computer
 
-You are reaching the server through Docker or another non-loopback path. Open the login link the server printed at startup (`http://127.0.0.1:8618/?ls=…`; with Docker, `docker compose logs ton618 | grep ls=`). It sets a cookie once. See [Security](/docs/account/security#local-owner-and-the-local-secret).
+You are reaching the server through Docker or another non-loopback path. Open the login link built from the local secret once: `http://127.0.0.1:8618/?ls=$(cat ~/.ton618/local-secret)`, or with Docker `http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)`. It sets a cookie. The server log shows this command but never prints the secret itself. See [Security](/docs/account/security#local-owner-and-the-local-secret).
 
 ### `ton` says unauthorized
 

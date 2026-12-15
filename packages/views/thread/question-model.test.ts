@@ -3,6 +3,7 @@ import type { QuestionBlock } from "@ton618/core";
 import {
   EMPTY_DRAFT,
   INITIAL_FLOW,
+  advanceAfterPick,
   allowsOther,
   applyComposerAnswer,
   applyPick,
@@ -249,5 +250,20 @@ describe("shared flow store", () => {
     expect(questionFlowStore.get("q_store")).toBe(INITIAL_FLOW);
     unsubscribe();
     expect(calls).toBe(2);
+  });
+});
+
+describe("auto-advance after a pick (TON-45)", () => {
+  const questions = [DB, STRICT, NAME];
+
+  test("moves on from the step the pick was made on", () => {
+    expect(advanceAfterPick(INITIAL_FLOW, questions, 0).step).toBe(1);
+  });
+
+  test("does nothing when the user already went to another step", () => {
+    const jumped = goToStep(INITIAL_FLOW, questions, 2);
+    expect(advanceAfterPick(jumped, questions, 0)).toBe(jumped);
+    const back = goToStep(goToStep(INITIAL_FLOW, questions, 1), questions, 0);
+    expect(advanceAfterPick(back, questions, 1)).toBe(back);
   });
 });

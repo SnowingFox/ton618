@@ -1381,7 +1381,7 @@ export function SubagentSideView({
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
                       selected
                         ? "opacity-75 hover:opacity-100"
-                        : "opacity-0 group-hover/subtab:opacity-100",
+                        : "opacity-0 group-hover/subtab:opacity-100 focus-visible:opacity-100",
                     )}
                   >
                     <X className="size-2.5" />

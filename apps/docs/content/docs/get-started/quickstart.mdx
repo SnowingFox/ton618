@@ -16,7 +16,7 @@ Start the server with Docker Compose, which brings PostgreSQL and serves the app
 ```bash
 git clone https://github.com/SnowingFox/ton618.git && cd ton618
 docker compose up --build -d
-docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'   # open this login link once
+open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"   # sign in once
 ```
 
 Prefer running from source or the desktop app? See [Install](/docs/get-started/install).

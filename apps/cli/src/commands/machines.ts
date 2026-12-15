@@ -568,7 +568,7 @@ export const runMachinesCommand = async (
         const checkpoint = await client.checkpointMachine(id);
         if (json) {
           writeJson(runtime, checkpoint);
-          return 0;
+          return checkpoint.status === 'failed' ? 1 : 0;
         }
         writeLine(
           runtime,
