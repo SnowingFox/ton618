@@ -1,4 +1,5 @@
 export * from "./context";
+export * from "./desktop-download";
 export * from "./snapshot-cache";
 export * from "./storage";
 export * from "./types";

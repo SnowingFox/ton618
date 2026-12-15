@@ -126,8 +126,8 @@ function WebConnectionRow({
             {connection.label || MODEL_CONNECTION_LABELS[connection.provider]}
           </span>
           <ConnectionStatusPill
-            tone={needsReconnect ? "disconnected" : "connected"}
-            label={needsReconnect ? "Reconnect needed" : "Connected"}
+            tone={needsReconnect ? "muted" : "connected"}
+            label={needsReconnect ? "Signed out" : "Connected"}
           />
         </span>
         {(needsReconnect && connection.lastError) || detail ? (

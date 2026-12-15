@@ -5,7 +5,9 @@ import {
   extractDisconnectedProviderKeys,
   mergeSubscriptions,
   normalizeDiscoveredProviderKey,
+  subscriptionSetupState,
 } from "./model-catalog";
+import { foundOnLabel } from "./connections-section";
 import {
   PROVIDER_PRESETS,
   connectionCheckFingerprint,
@@ -274,6 +276,73 @@ describe("disconnected discovered providers", () => {
     expect(claude?.authState).toBe("subscription");
 
     expect(opencode?.disconnected).toBe(true);
+  });
+});
+
+describe("found subscriptions (TON-146 R1)", () => {
+  const base = {
+    targetId: "tgt-device-1",
+    nodeId: "device-1",
+    source: "cli" as const,
+    windows: [],
+    updatedAt: "2026-12-15T00:00:00Z",
+  };
+
+  test("a CLI login the caller didn't connect is Found, not Connected", () => {
+    const subs = mergeSubscriptions([
+      { ...base, provider: "claude", authState: "subscription", accountLabel: "ana@acme.dev", connected: false },
+    ]);
+    const claude = subs.find((s) => s.key === "claude")!;
+    expect(claude.found).toBe(true);
+    expect(claude.foundNodeIds).toEqual(["device-1"]);
+    expect(subscriptionSetupState(claude)).toBe("found");
+    expect(describeSubscription(claude)).toBe("Found · ana@acme.dev");
+  });
+
+  test("connected on any source wins (web sign-in or an earlier Connect)", () => {
+    const subs = mergeSubscriptions([
+      { ...base, provider: "codex", authState: "subscription", connected: false },
+      { ...base, nodeId: "device-2", provider: "codex", source: "magpie", authState: "subscription", connected: true },
+    ]);
+    const codex = subs.find((s) => s.key === "codex")!;
+    expect(codex.found).toBeFalsy();
+    expect(codex.foundNodeIds).toBeUndefined();
+    expect(subscriptionSetupState(codex)).toBe("connected");
+  });
+
+  test("an older server (no connected flag) keeps today's meaning", () => {
+    const subs = mergeSubscriptions([{ ...base, provider: "claude", authState: "subscription" }]);
+    expect(subscriptionSetupState(subs.find((s) => s.key === "claude")!)).toBe("connected");
+  });
+
+  test("a signed-out CLI stays Signed out even when not connected", () => {
+    const subs = mergeSubscriptions([
+      { ...base, provider: "codex", authState: "signed_out", connected: false },
+    ]);
+    expect(subscriptionSetupState(subs.find((s) => s.key === "codex")!)).toBe("signed_out");
+  });
+
+  test("Disconnect on a new server returns to Found instead of hiding the row", () => {
+    const subs = mergeSubscriptions(
+      [{ ...base, provider: "claude", authState: "subscription", connected: false }],
+      new Set(["claude"]),
+    );
+    const claude = subs.find((s) => s.key === "claude")!;
+    expect(claude.disconnected).toBeFalsy();
+    expect(subscriptionSetupState(claude)).toBe("found");
+  });
+
+  test("Found on names the device, or this computer for the server's own node", () => {
+    const nodes = new Map([
+      ["device-1", { name: "MacBook Pro", embedded: false }],
+      ["local-node", { name: "server", embedded: true }],
+    ]);
+    expect(foundOnLabel({ found: true, foundNodeIds: ["device-1"] }, nodes)).toBe("MacBook Pro");
+    expect(foundOnLabel({ found: true, foundNodeIds: ["local-node"] }, nodes)).toBe("this computer");
+    expect(foundOnLabel({ found: true, foundNodeIds: ["device-1", "local-node"] }, nodes)).toBe(
+      "MacBook Pro +1",
+    );
+    expect(foundOnLabel({ found: false }, nodes)).toBeUndefined();
   });
 });
 

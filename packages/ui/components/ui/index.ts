@@ -76,6 +76,17 @@ export {
 } from "./option-card"
 export { Pill, pillVariants, type PillProps } from "./pill"
 export {
+  SetupState,
+  SetupStateAction,
+  SetupStateDot,
+  SetupRow,
+  SETUP_STATE_LABELS,
+  isSetupStateBusy,
+  type SetupStateKind,
+  type SetupStateProps,
+  type SetupRowProps,
+} from "./setup-state"
+export {
   SegmentedControl,
   SegmentedControlItem,
   type SegmentedControlItemProps,

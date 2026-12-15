@@ -15,6 +15,7 @@ import {
   useDiscoverProviders,
   useGatewayStatus,
   useModelConnections,
+  useNodes,
   useProbeProvider,
   useProbeQuotas,
   useProviders,
@@ -36,6 +37,7 @@ import {
   ProviderLogo,
   QuotaSegments,
   SettingsCard,
+  SetupState,
   SettingsSection,
   Skeleton,
   Switch,
@@ -55,6 +57,7 @@ import {
 import {
   describeSubscription,
   exhaustedUntil,
+  subscriptionSetupState,
   extractDisconnectedProviderKeys,
   mergeSubscriptions,
   type SubscriptionView,
@@ -90,10 +93,25 @@ function formatPlanTierLabel(planTier?: string): string {
   return /plan$/i.test(capitalized) ? capitalized : `${capitalized} plan`;
 }
 
-function formatSubscriptionHeading(sub: SubscriptionView): {
+function formatSubscriptionHeading(
+  sub: SubscriptionView,
+  foundOn?: string,
+): {
   title: string;
   subtitle: string;
 } {
+  if (sub.found) {
+    // Same shape as a connected row (account, then provider · plan), so Connect changes only
+    // the state line.
+    const account =
+      sub.accountLabel && sub.accountLabel.trim().toLowerCase() !== "default"
+        ? sub.accountLabel
+        : "";
+    const plan = sub.planTier ? formatPlanTierLabel(sub.planTier) : "";
+    return account
+      ? { title: account, subtitle: [sub.label, plan].filter(Boolean).join(" · ") }
+      : { title: sub.label, subtitle: plan || `Signed in on ${foundOn ?? "a device"}` };
+  }
   if (!sub.disconnected && sub.authState === "signed_out") {
     return {
       title: sub.label,
@@ -103,7 +121,7 @@ function formatSubscriptionHeading(sub: SubscriptionView): {
   if (sub.disconnected) {
     return {
       title: sub.label,
-      subtitle: "Disconnected — models and quotas are hidden until reconnected",
+      subtitle: "Off. Not used until you connect it.",
     };
   }
   const until = exhaustedUntil(sub.windows);
@@ -169,6 +187,22 @@ function sourceDisplayLabel(src: string): string {
   }
 }
 
+/** "MacBook Pro" for a paired device, "this computer" for the server's own node. */
+export function foundOnLabel(
+  sub: Pick<SubscriptionView, "found" | "foundNodeIds">,
+  nodes: ReadonlyMap<string, { name: string; embedded: boolean }>,
+): string | undefined {
+  if (!sub.found) return undefined;
+  const ids = sub.foundNodeIds ?? [];
+  const names = ids
+    .map((id) => nodes.get(id))
+    .filter((n): n is { name: string; embedded: boolean } => Boolean(n))
+    .map((n) => (n.embedded ? "this computer" : n.name));
+  if (names.length === 0) return "this computer";
+  if (names.length === 1) return names[0];
+  return `${names[0]} +${names.length - 1}`;
+}
+
 export interface ConnectionsSectionProps {
   /** Deep link (`?connect=codex|claude`): open that provider's connect sheet once. */
   connectTarget?: "codex" | "claude" | null;
@@ -223,10 +257,18 @@ export function ConnectionsSection({
       subscriptions.filter(
         (s) =>
           !s.disconnected &&
+          !s.found &&
           (s.authState === "subscription" || s.authState === "api_key"),
       ),
     [subscriptions],
   );
+
+  const nodesQuery = useNodes();
+  const nodeNames = React.useMemo(() => {
+    const map = new Map<string, { name: string; embedded: boolean }>();
+    for (const n of nodesQuery.data ?? []) map.set(n.id, { name: n.name || n.hostname, embedded: n.embedded });
+    return map;
+  }, [nodesQuery.data]);
 
   const webConnections = useModelConnections();
   const webSignedIn = React.useMemo(
@@ -241,6 +283,7 @@ export function ConnectionsSection({
       subscriptions.filter(
         (s) =>
           Boolean(s.disconnected) ||
+          Boolean(s.found) ||
           s.authState === "subscription" ||
           s.authState === "api_key" ||
           (s.authState === "signed_out" && !webSignedIn.has(s.key)),
@@ -324,10 +367,10 @@ export function ConnectionsSection({
     try {
       await reconnectProvider(sub.key);
       await probeQuotas.mutateAsync(undefined).catch(() => {});
-      toast.success(`Reconnected ${sub.label}`);
+      toast.success(`Connected ${sub.label}`);
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : `Failed to reconnect ${sub.label}`,
+        err instanceof Error ? err.message : `Couldn't connect ${sub.label}`,
       );
     }
   };
@@ -403,7 +446,7 @@ export function ConnectionsSection({
   return (
     <SettingsSection
       title="Your connections"
-      description="Signed-in subscriptions, local gateways, and API keys available across your workspace."
+      description="Subscriptions and API keys your threads run on. A subscription found on your computer is used only after you connect it, and only for you."
     >
       <SettingsCard>
         {/* Card header row */}
@@ -453,6 +496,7 @@ export function ConnectionsSection({
               <SubscriptionConnectionRow
                 key={`sub:${sub.key}`}
                 sub={sub}
+                foundOn={foundOnLabel(sub, nodeNames)}
                 expanded={Boolean(expandedKeys[`sub:${sub.key}`])}
                 refreshing={
                   discoverProviders.isPending || probeQuotas.isPending
@@ -568,6 +612,7 @@ function QuotaCell({
 
 function SubscriptionConnectionRow({
   sub,
+  foundOn,
   expanded,
   refreshing,
   disconnecting,
@@ -579,6 +624,7 @@ function SubscriptionConnectionRow({
   onReconnect,
 }: {
   sub: SubscriptionView;
+  foundOn?: string;
   expanded: boolean;
   refreshing: boolean;
   disconnecting: boolean;
@@ -590,11 +636,24 @@ function SubscriptionConnectionRow({
   onReconnect: () => void;
 }): React.JSX.Element {
   const disconnected = Boolean(sub.disconnected);
+  const found = !disconnected && Boolean(sub.found);
   const connected =
     !disconnected &&
+    !found &&
     (sub.authState === "subscription" || sub.authState === "api_key");
-  const signedOut = !disconnected && sub.authState === "signed_out";
-  const { title, subtitle } = formatSubscriptionHeading(sub);
+  const signedOut = !disconnected && !found && sub.authState === "signed_out";
+  const setup = subscriptionSetupState(sub);
+  const { title, subtitle } = formatSubscriptionHeading(sub, foundOn);
+  const stateLabel =
+    setup === "found"
+      ? `Found on ${foundOn ?? "this computer"}`
+      : setup === "connected"
+        ? "Connected"
+        : setup === "signed_out"
+          ? "Signed out"
+          : setup === "off"
+            ? "Off"
+            : "Not connected";
   const win5h = findQuotaWindow(sub.windows, "5h");
   const win7d = findQuotaWindow(sub.windows, "7d");
   const refreshIso =
@@ -624,40 +683,20 @@ function SubscriptionConnectionRow({
             <ProviderLogo provider={sub.logo} size={16} mono />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "truncate text-label font-medium",
-                  connected ? "text-foreground" : "text-muted-foreground-1",
-                )}
-              >
-                {title}
-              </span>
-              {connected && (
-                <ConnectionStatusPill
-                  tone="connected"
-                  label="Connected"
-                  className="px-2 py-px text-[10.5px]"
-                />
+            <span
+              className={cn(
+                "truncate text-label font-medium",
+                connected || found ? "text-foreground" : "text-muted-foreground-1",
               )}
-              {disconnected && (
-                <ConnectionStatusPill
-                  tone="disconnected"
-                  label="Disconnected"
-                  className="px-2 py-px text-[10.5px]"
-                />
-              )}
-              {signedOut && (
-                <ConnectionStatusPill
-                  tone="muted"
-                  label="Signed out"
-                  className="px-2 py-px text-[10.5px]"
-                />
-              )}
-            </div>
-            <span className="truncate text-caption text-muted-foreground-2">
-              {subtitle}
+            >
+              {title}
             </span>
+            <SetupState
+              size="micro"
+              state={setup}
+              label={stateLabel}
+              detail={setup === "connected" || setup === "found" ? subtitle : undefined}
+            />
           </div>
 
           {/* Mobile right actions */}
@@ -670,7 +709,7 @@ function SubscriptionConnectionRow({
                 className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-foreground px-2.5 text-micro font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-50"
               >
                 {reconnecting && <DotGridLoader size={9} />}
-                <span>{reconnecting ? "…" : "Reconnect"}</span>
+                <span>{reconnecting ? "…" : "Connect"}</span>
               </button>
             ) : connected ? (
               <>
@@ -730,9 +769,11 @@ function SubscriptionConnectionRow({
             ) : (
               <button
                 type="button"
-                onClick={onManage}
-                className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
+                disabled={found && reconnecting}
+                onClick={found ? onReconnect : onManage}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-secondary/75 px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
               >
+                {found && reconnecting && <DotGridLoader size={9} />}
                 {signedOut ? "Sign in" : "Connect"}
               </button>
             )}
@@ -762,7 +803,7 @@ function SubscriptionConnectionRow({
               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-2.5 text-caption font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
             >
               {reconnecting && <DotGridLoader size={10} />}
-              <span>{reconnecting ? "…" : "Reconnect"}</span>
+              <span>{reconnecting ? "…" : "Connect"}</span>
             </button>
           ) : connected ? (
             <>
@@ -824,9 +865,16 @@ function SubscriptionConnectionRow({
           ) : (
             <button
               type="button"
-              onClick={onManage}
-              className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-3 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
+              disabled={found && reconnecting}
+              onClick={found ? onReconnect : onManage}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+                found
+                  ? "bg-foreground text-background hover:bg-foreground/90"
+                  : "bg-secondary/75 text-foreground hover:bg-secondary",
+              )}
             >
+              {found && reconnecting && <DotGridLoader size={10} />}
               {signedOut ? "Sign in" : "Connect"}
             </button>
           )}
@@ -963,7 +1011,7 @@ function ProviderConnectionRow({
               {!provider.enabled && (
                 <ConnectionStatusPill
                   tone="disconnected"
-                  label="Disabled"
+                  label="Off"
                   className="px-2 py-px text-[10.5px]"
                 />
               )}
