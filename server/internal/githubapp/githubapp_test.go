@@ -299,6 +299,39 @@ func mustBox(t *testing.T) *grants.SecretBox {
 	return b
 }
 
+// TON-117: on a multi-tenant (jwt) server with a manifest-registered app, a sync never copies
+// the app's whole installation list (every tenant's) into the caller's workspace, and a repo
+// token miss doesn't either.
+func TestMultiTenantSyncNeverLinksTheAppsInstallations(t *testing.T) {
+	f := newPlatform(t)
+	ctx := context.Background()
+	if _, err := f.p.CompleteManifest(ctx, "good-code", "u", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.installs = []map[string]any{
+		{"id": 7, "account": map[string]any{"login": "acme", "id": 9, "type": "Organization"}, "repository_selection": "all"},
+	}
+	srvURL := f.p.WebBaseURL()
+	mt := githubapp.New(githubapp.Options{DB: f.store, Secrets: mustBox(t), APIBaseURL: srvURL, WebBaseURL: srvURL, MultiTenant: true, Now: time.Now})
+	if _, err := mt.SyncInstallations(ctx, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mt.RepoToken(ctx, f.ws, "acme/api", false); err == nil {
+		t.Fatal("a repo token through an installation the workspace never linked")
+	}
+	rows, err := f.store.ListGitHubInstallations(ctx, f.ws)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("multi-tenant sync linked %d installations (%v)", len(rows), err)
+	}
+	// Single-tenant (local) servers keep linking the app's installations.
+	if _, err := f.p.SyncInstallations(ctx, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := f.store.ListGitHubInstallations(ctx, f.ws); len(rows) != 1 {
+		t.Fatalf("single-tenant sync: %d rows", len(rows))
+	}
+}
+
 func TestInstallationTokensScopedAndCached(t *testing.T) {
 	f := newPlatform(t)
 	ctx := context.Background()
@@ -342,8 +375,10 @@ func TestInstallationTokensScopedAndCached(t *testing.T) {
 	f.gh.mu.Lock()
 	last = f.gh.tokenBody[len(f.gh.tokenBody)-1]
 	f.gh.mu.Unlock()
-	if _, has := last["permissions"]; has {
-		t.Fatalf("write token must carry the app's permissions: %v", last)
+	// TON-123: a write token is least privilege: contents (and PRs/issues when the app has
+	// them), never workflows, which could exfiltrate Actions secrets.
+	if fmt.Sprint(last["permissions"]) != "map[contents:write metadata:read]" {
+		t.Fatalf("write token permissions = %v, want contents:write metadata:read (no workflows)", last["permissions"])
 	}
 	// "all" installation covers any repo of the account; an unselected repo of acme isn't.
 	if _, inst, err := f.p.RepoToken(ctx, f.ws, "octo/anything", false); err != nil || inst != 8 {

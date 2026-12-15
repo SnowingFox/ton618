@@ -17,6 +17,12 @@ export interface DesktopEnrollRelayResult {
   error?: string;
 }
 
+/** desktopAuth.signOut(): revoked is true only when the server confirmed the session ended. */
+export interface DesktopSignOutResult {
+  revoked: boolean;
+  error?: string;
+}
+
 export interface DesktopAuthChangedPayload {
   connection: PlatformDesktopConnection;
   apiBaseUrl: string;
@@ -213,7 +219,7 @@ export interface Ton618DesktopAPI {
     getConnection(): Promise<PlatformDesktopConnection>;
     setConnection(input: DesktopSetConnectionInput): Promise<void>;
     startBrowserSignIn(): Promise<void>;
-    signOut(): Promise<void>;
+    signOut(): Promise<DesktopSignOutResult>;
     enrollRelay(): Promise<DesktopEnrollRelayResult>;
     onAuthChanged(
       listener: (payload: DesktopAuthChangedPayload) => void,

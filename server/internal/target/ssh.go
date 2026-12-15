@@ -3,6 +3,8 @@ package target
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +45,11 @@ type SSHTarget struct {
 func NewSSHTarget(cfg *protocol.SSHTargetConfig, defaultCwd string, baseEnv map[string]string, controlDir, worktreeRoot string) (*SSHTarget, error) {
 	if cfg == nil {
 		return nil, errors.New("ssh target requires ssh configuration")
+	}
+	// Re-checked here (not only in the API): a row stored before TON-127 must not reach ssh's
+	// argv with a host like "-oProxyCommand=..." or a ProxyJump with shell metacharacters.
+	if err := ValidateSSHTargetConfig(cfg); err != nil {
+		return nil, err
 	}
 	host := strings.TrimSpace(cfg.HostAlias)
 	if host == "" {
@@ -109,8 +116,22 @@ func (s *SSHTarget) ensureControlDir() error {
 	return os.MkdirAll(s.ControlDir, 0o700)
 }
 
+// controlPath is the ControlMaster socket. OpenSSH's %C hashes host, port, user and jump host
+// but not the identity file, so two targets reaching the same user@host with different keys
+// (two members, two workspaces) would ride one another's live connection. The suffix keeps
+// them apart whenever the macOS sun_path budget allows it.
 func (s *SSHTarget) controlPath() string {
+	if len(s.ControlDir)+1+40+1+controlSuffixLen <= MaxControlPathLen {
+		return filepath.Join(s.ControlDir, "%C-"+s.controlSuffix())
+	}
 	return filepath.Join(s.ControlDir, "%C")
+}
+
+const controlSuffixLen = 12
+
+func (s *SSHTarget) controlSuffix() string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{s.HostAlias, s.Host, s.User, strconv.Itoa(s.Port), s.IdentityFile, s.ProxyJump}, "\x00")))
+	return hex.EncodeToString(sum[:])[:controlSuffixLen]
 }
 
 // BaseSSHArgs builds OpenSSH transport flags with persistent ControlMaster multiplexing.

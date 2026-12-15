@@ -449,8 +449,8 @@ func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread
 	if err != nil {
 		return "", 0, nil
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return "", 0, nil
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -832,7 +832,13 @@ func formatIssueCommentWakeMessage(issue protocol.Issue, comment protocol.IssueC
 // NotifyIssueComment wakes or steers targetThreadID with a formatted [issue comment] message.
 // Archived threads and captains with auto-wake disabled are skipped. Human ("user") comments
 // reset the bot's consecutive crew auto-wake counter so owner feedback always gets through.
-func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID string, issue protocol.Issue, comment protocol.IssueComment) error {
+//
+// senderUserID is the authenticated person who wrote the comment, and the woken turn runs as
+// them (StartTurnInput.UserID): their identity, their routes, and never another member's
+// subscription or personal key. It is never taken from comment.AuthorID (TON-125). A human
+// comment without a sender wakes nobody: an empty UserID would make the turn run as the thread
+// owner.
+func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID string, issue protocol.Issue, comment protocol.IssueComment, senderUserID string) error {
 	if c == nil || c.store == nil {
 		return nil
 	}
@@ -843,6 +849,11 @@ func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID str
 	if targetThreadID == "" {
 		return nil
 	}
+	isHuman := strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser))
+	senderUserID = strings.TrimSpace(senderUserID)
+	if isHuman && senderUserID == "" {
+		return nil
+	}
 	th, err := c.store.GetThread(ctx, targetThreadID)
 	if err != nil {
 		return err
@@ -851,13 +862,12 @@ func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID str
 		return nil
 	}
 
-	isHuman := strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser))
 	if isHuman && c.crewWaker != nil {
 		c.crewWaker.ResetBot(th.ID)
 	}
 	userID := ""
 	if isHuman {
-		userID = strings.TrimSpace(comment.AuthorID)
+		userID = senderUserID
 	}
 	_, err = c.SendOrSteer(ctx, th.ID, StartTurnInput{
 		Message:  formatIssueCommentWakeMessage(issue, comment),

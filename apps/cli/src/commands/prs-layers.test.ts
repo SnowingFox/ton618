@@ -74,6 +74,10 @@ const makeStack = async () => {
   return { base, repo, wt, run };
 };
 
+// These run dozens of real git subprocesses each (about 15 s for the file on a laptop), well over
+// bun's 5 s default (TON-130 F7).
+const GIT_TEST_TIMEOUT_MS = 60_000;
+
 describe('ton prs branch-chain layers', () => {
   test('parseLayerConfig reads parent, parent sha and landed keys', () => {
     const m = parseLayerConfig(
@@ -178,7 +182,7 @@ describe('ton prs branch-chain layers', () => {
 
     const after = await run(repo, 'prs', 'stack');
     expect(after.out).toContain('landed into batch/x');
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test('restack skips a layer with uncommitted changes and everything above it', async () => {
     const { wt, run } = await makeStack();
@@ -188,7 +192,7 @@ describe('ton prs branch-chain layers', () => {
     expect(res.code).toBe(1);
     expect(res.out).toContain('l2: skipped: uncommitted changes');
     expect(res.out).toContain('l3: skipped: parent l2 was skipped');
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test('land refuses without a parent and supports --dry-run', async () => {
     const { repo, run } = await makeStack();
@@ -198,7 +202,7 @@ describe('ton prs branch-chain layers', () => {
     expect(none.err).toContain('No parent recorded for solo');
     const dry = await run(repo, 'prs', 'land', 'l1', '--dry-run');
     expect(dry.out).toBe('Would land l1 into batch/x (fast-forward). Then re-parent and restack: l2.\n');
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test('`ton prs stack --bot` shows crew layers from the server', async () => {
     const BOT = '22222222-2222-4222-8222-222222222222';

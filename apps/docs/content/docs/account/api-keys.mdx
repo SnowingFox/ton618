@@ -35,6 +35,8 @@ curl -H "Authorization: Bearer ton_sk_…" https://your-host/api/fleet/summary
 
 Only admins can create `admin` or `*` keys. A key belongs to the user who created it unless created with `--service`, which makes a service key not tied to a person. Keys can expire (`--expires-days`); the list shows each key's prefix, scopes, state, last use and expiry.
 
+A personal key acts with its creator's **current role in the key's workspace**, checked on every request, and never with more than its scopes. If the creator is demoted, the key loses those rights at once. If they leave or are removed from the workspace, their keys there are revoked and stop working (`401`). A revoked key's open live connections (`/ws/events`, `/ws/threads/{id}`) close at once. A service key acts as a member, or as an admin when it has the `admin` or `*` scope. Changing a workspace's settings, members or invitations with a key needs the `admin` scope as well as an admin role.
+
 **Settings → API keys → Official API** shows how to call the gateway with a key in Anthropic- and OpenAI-compatible form.
 
 ## Token types

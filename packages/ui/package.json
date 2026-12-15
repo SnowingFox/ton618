@@ -21,6 +21,8 @@
     "./icons/*": "./icons/*.tsx",
     "./markdown": "./markdown/index.ts",
     "./markdown/*": "./markdown/*.tsx",
+    "./lib/security-headers": "./lib/security-headers.mjs",
+    "./lib/bad-path": "./lib/bad-path.mjs",
     "./lib/*": "./lib/*.ts"
   },
   "dependencies": {

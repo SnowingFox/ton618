@@ -22,14 +22,30 @@ export interface LarkConnectorConfig {
   /** True when a secret is stored. */
   appSecretSet?: boolean;
   domain: LarkDomain;
-  /** open_id (ou_…), union_id, user_id or email of people allowed to talk to the bot. */
-  allowedUsers: string[];
+  /** Legacy "allowed without linking" list; always empty since TON-133 (everyone links). */
+  allowedUsers?: string[];
   /** QR setup: open_id of the person who created the bot. */
   installerOpenId?: string;
   /** QR setup: the bot's name in Feishu/Lark. */
   botName?: string;
   /** How the connector was made: `qr` (Feishu bot setup) or `manual` (existing app). */
   createdVia?: "qr" | "manual" | string;
+  /** Who may use the bot. Unset means linked workspace members, in DMs and groups. */
+  access?: LarkAccessPolicy;
+}
+
+/** Who may use a Lark bot: every linked workspace member, or only listed people and groups. */
+export type LarkAccessMode = "members" | "allowlist";
+
+/** A bot's access policy. The server checks every message against it. */
+export interface LarkAccessPolicy {
+  mode: LarkAccessMode;
+  /** ton618 user ids (workspace members) allowed in `allowlist` mode. */
+  people: string[];
+  /** Lark chat ids (oc_…) whose members are allowed in `allowlist` mode. */
+  groups: string[];
+  /** Whether the bot answers @-mentions in group chats. Unset means yes. */
+  groupChats?: boolean;
 }
 
 export interface GitHubConnectorConfig {
@@ -57,6 +73,8 @@ export interface Connector {
   notice?: string;
   /** When a person's message first reached the connector (RFC 3339); unset while waiting. */
   firstMessageAt?: string;
+  /** Whether the caller may change, pause or disconnect it (workspace owners/admins, the captain's owner). */
+  canManage?: boolean;
   lark?: LarkConnectorConfig;
   github?: GitHubConnectorConfig;
   createdAt: string;
@@ -145,6 +163,10 @@ export interface IntegrationConversation extends ExternalConversation {
   issuesToday: number;
   crewThreadIds?: string[];
   issueCodes?: string[];
+  /** DM: the ton618 account the sender linked, a hint next to their Lark name. */
+  linkedUserName?: string;
+  /** AppLink that opens the chat in Feishu/Lark. */
+  openUrl?: string;
 }
 
 /** One integration's counts (the Overview line). */
@@ -164,6 +186,10 @@ export interface IntegrationProviderSummary {
   openIssues?: number;
   doneIssues?: number;
   issuesToday: number;
+  /** Name/avatar scopes the bot's app lacks; unset when names resolve. */
+  missingScopes?: string[];
+  /** Developer console page with `missingScopes` pre-selected. */
+  scopesUrl?: string;
 }
 
 /** A running or needs-you thread tied to an integration conversation. */
@@ -187,6 +213,8 @@ export interface BotIntegrations {
   providers: IntegrationProviderSummary[];
   conversations: IntegrationConversation[];
   activeThreads?: IntegrationActiveThread[];
+  /** The caller may mute or pause conversations (owners/admins and the captain's owner). */
+  canManage?: boolean;
 }
 
 /** `GET /api/connectors/conversations/{id}/detail`. */
@@ -311,33 +339,73 @@ export interface ConnectorIdentity {
 
 export type LarkBindStatus = "pending" | "used" | "expired" | "linked";
 
-/** `GET /api/connectors/lark/bind/{token}`: what the account binding page shows. */
+/**
+ * `GET /api/connectors/lark/bind/{token}`: what the account binding page may show (TON-132).
+ * A non-member gets only `status` and `member: false`; a member also the cloud, the expiry and
+ * their open Feishu/Lark check; bot and workspace only once they linked through this link. The
+ * held message and the sender's id never reach the browser.
+ */
 export interface LarkBindInfo {
   status: LarkBindStatus;
+  /** Whether the signed-in user is a member of the bot's workspace (and so can link). */
+  member: boolean;
+  cloud?: "Feishu" | "Lark" | string;
+  /** RFC 3339. */
+  expiresAt?: string;
+  verify?: LarkBindVerify;
+  botId?: string;
+  botName?: string;
+  workspaceName?: string;
+}
+
+export type LarkBindVerifyStatus =
+  | "pending"
+  | "approved"
+  | "linked"
+  | "mismatch"
+  | "linked_elsewhere"
+  | "denied"
+  | "expired"
+  | "used"
+  | "error";
+
+/**
+ * The Feishu/Lark check behind a binding link (TON-131): the member approves a sign-in for the
+ * bot's app on `verifyUrl`, and the account Lark names must be the one the link was sent to.
+ * Then ("approved") the member confirms linking that Lark account to their own ton618 account.
+ * `POST …/bind/{token}/verify` starts it, `POST …/verify/{id}` polls it, `…/confirm` links.
+ */
+export interface LarkBindVerify {
+  id: string;
+  status: LarkBindVerifyStatus;
+  verifyUrl?: string;
+  userCode?: string;
+  expiresAt?: string;
+  intervalMs?: number;
+  /** When approved: the Lark name that approved, and the ton618 account it would run as. */
+  larkName?: string;
+  account?: string;
+  /** When linked. */
+  delivered?: boolean;
+  botId?: string;
+  botName?: string;
+  workspaceName?: string;
+  message?: string;
+}
+
+/** A chat account linked to the signed-in user (Settings › Integrations › Lark / Feishu). */
+export interface ConnectorLinkedAccount {
+  id: string;
+  connectorId: string;
   connectorName: string;
   botId: string;
   botName: string;
   cloud: "Feishu" | "Lark" | string;
-  workspaceName: string;
-  /** Whether the signed-in user is a member of the bot's workspace (and so can link). */
-  member: boolean;
-  userName: string;
-  userEmail?: string;
-  /** RFC 3339. */
-  expiresAt: string;
-  /** The held message, delivered once linked. */
-  message?: string;
-  /** Lark open_id of the person who asked for the link. */
-  senderId?: string;
-  /** Where they wrote: "direct message" | "group chat". */
-  senderWhere?: string;
-}
-
-export interface LarkBindResult {
-  ok: boolean;
-  delivered: boolean;
-  botId: string;
-  cloud: string;
+  /** The person's Lark name when they linked. */
+  externalName?: string;
+  createdAt: string;
+  /** On unlink notices: "chat" (/unlink) or "settings". */
+  via?: "chat" | "settings" | string;
 }
 
 /** A downloaded image or file of an external conversation. */

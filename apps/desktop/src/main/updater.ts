@@ -70,6 +70,13 @@ export interface AutoUpdaterLike extends ChannelConfigurableUpdater {
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
 }
 
+export interface ReleaseChecksum {
+  /** Release asset this build should download (e.g. `ton618-desktop-0.2.1-mac-arm64.dmg`). */
+  assetName: string;
+  /** Lowercase hex SHA-256, listed in SHA256SUMS.txt and matching GitHub's own asset digest. */
+  sha256: string;
+}
+
 export interface GitHubReleaseCheckResult {
   ok: true;
   latestVersion: string;
@@ -77,6 +84,7 @@ export interface GitHubReleaseCheckResult {
   releaseUrl: string;
   releaseNotes?: string;
   publishedAt?: string;
+  checksum?: ReleaseChecksum;
 }
 
 export type DevReleaseCheckOutcome =
@@ -129,10 +137,13 @@ export interface SetupAutoUpdaterOptions {
   fetchDevLatestRelease?: (currentVersion: string) => Promise<DevReleaseCheckOutcome>;
   /**
    * Skip electron-updater and only point at the GitHub release (the "View
-   * release" path). Defaults to true for macOS builds without a Developer ID
-   * signature, where Squirrel.Mac rejects every downloaded update.
+   * release" path). Defaults to true for every packaged build that is not
+   * signed (see `canSelfUpdate`): unsigned builds never download or install
+   * updates by themselves.
    */
   manualUpdatesOnly?: boolean;
+  /** Sender check for the updater IPC channels (main passes the app-frame guard). */
+  isTrustedSender?: (event: unknown) => boolean;
   onBeforeInstall?: () => void | Promise<void>;
   onInstallAborted?: () => void | Promise<void>;
   onBeforeQuitForUpdate?: () => void;
@@ -244,6 +255,138 @@ export function macBuildCanSelfUpdate(
   return /^Authority=Developer ID Application:/m.test(codesignOutput);
 }
 
+/**
+ * Whether electron-updater on Windows would verify a downloaded installer: it checks the
+ * Authenticode signature against `publisherName` from app-update.yml, which electron-builder
+ * only writes for signed builds. Without it, updates would install unverified.
+ */
+export function windowsBuildCanSelfUpdate(appUpdateYml: string | null): boolean {
+  if (!appUpdateYml) return false;
+  const lines = appUpdateYml.split(/\r?\n/);
+  const at = lines.findIndex((line) => /^publisherName:/.test(line));
+  if (at < 0) return false;
+  // `publisherName: Name` or a YAML list on the following lines (`  - Name`).
+  if (lines[at]!.replace(/^publisherName:/, "").trim()) return true;
+  return /^\s+-\s*\S/.test(lines[at + 1] ?? "");
+}
+
+/**
+ * Whether this packaged build may download and install updates by itself (TON-115).
+ * - macOS: only Developer ID builds (Squirrel.Mac checks the update's signature against the
+ *   running app's designated requirement; ad-hoc builds cannot pass it anyway).
+ * - Windows: only builds whose app-update.yml names a signing publisher.
+ * - Linux: never. AppImage and deb updates carry no signature electron-updater checks, so a
+ *   compromised release would install silently.
+ * Everything else stays on the manual "View release" path.
+ */
+export function canSelfUpdate(input: {
+  platform: NodeJS.Platform;
+  macCodesign?: string | null;
+  windowsAppUpdateYml?: string | null;
+}): boolean {
+  switch (input.platform) {
+    case "darwin":
+      return macBuildCanSelfUpdate(input.macCodesign ?? null);
+    case "win32":
+      return windowsBuildCanSelfUpdate(input.windowsAppUpdateYml ?? null);
+    default:
+      return false;
+  }
+}
+
+function readWindowsAppUpdateYml(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { join } = require("node:path") as typeof import("node:path");
+    return readFileSync(join(process.resourcesPath, "app-update.yml"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The release asset a user of this platform/arch downloads, as electron-builder names it
+ * (electron-builder.yml `artifactName`). Linux AppImage runs set `APPIMAGE`.
+ */
+export function releaseAssetName(
+  version: string,
+  platform: NodeJS.Platform,
+  arch: string,
+  opts: { appImage?: boolean } = {},
+): string | null {
+  const v = normalizeVersion(version);
+  switch (platform) {
+    case "darwin":
+      return arch === "arm64" || arch === "x64" ? `ton618-desktop-${v}-mac-${arch}.dmg` : null;
+    case "linux":
+      if (opts.appImage) {
+        if (arch === "x64") return `ton618-desktop-${v}-linux-x86_64.AppImage`;
+        if (arch === "arm64") return `ton618-desktop-${v}-linux-arm64.AppImage`;
+        return null;
+      }
+      if (arch === "x64") return `ton618-desktop-${v}-linux-amd64.deb`;
+      if (arch === "arm64") return `ton618-desktop-${v}-linux-arm64.deb`;
+      return null;
+    case "win32":
+      return arch === "x64" || arch === "arm64" ? `ton618-desktop-${v}-windows-${arch}.exe` : null;
+    default:
+      return null;
+  }
+}
+
+/** Parse `sha256sum` output (`<hex>  <name>` per line) into name -> lowercase hex. */
+export function parseSha256Sums(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([0-9a-fA-F]{64})\s+\*?(\S.*?)\s*$/.exec(line);
+    if (m) out.set(m[2]!, m[1]!.toLowerCase());
+  }
+  return out;
+}
+
+export interface GitHubReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+  /** `sha256:<hex>`, computed by GitHub when the asset was uploaded. */
+  digest?: string | null;
+}
+
+export type ReleaseChecksumOutcome =
+  | { ok: true; checksum: ReleaseChecksum }
+  | { ok: false; mismatch: boolean; reason: string };
+
+/**
+ * Cross-check the platform asset's SHA-256 between the release's SHA256SUMS.txt and GitHub's
+ * server-side asset digest. A mismatch means the asset or the sums file was replaced after the
+ * release was cut, so the update is not offered. Note: both live in the same GitHub release;
+ * this catches partial tampering and corruption, not a full release takeover (that needs signed
+ * builds or signed checksums).
+ */
+export function verifyReleaseChecksum(
+  assets: readonly GitHubReleaseAsset[],
+  sumsText: string | null,
+  assetName: string | null,
+): ReleaseChecksumOutcome {
+  if (!assetName) return { ok: false, mismatch: false, reason: "no release asset for this platform" };
+  const asset = assets.find((a) => a?.name === assetName);
+  if (!asset) return { ok: false, mismatch: false, reason: `release has no ${assetName}` };
+  if (sumsText == null) return { ok: false, mismatch: false, reason: "release has no SHA256SUMS.txt" };
+  const listed = parseSha256Sums(sumsText).get(assetName);
+  if (!listed) return { ok: false, mismatch: true, reason: `SHA256SUMS.txt does not list ${assetName}` };
+  const digest = typeof asset.digest === "string" ? asset.digest.trim().toLowerCase() : "";
+  if (digest) {
+    const m = /^sha256:([0-9a-f]{64})$/.exec(digest);
+    if (!m || m[1] !== listed) {
+      return { ok: false, mismatch: true, reason: `${assetName} does not match SHA256SUMS.txt` };
+    }
+  }
+  return { ok: true, checksum: { assetName, sha256: listed } };
+}
+
+const MAX_SUMS_BYTES = 64 * 1024;
+
 function readMacCodesignInfo(execPath: string): string | null {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -270,9 +413,30 @@ function loadElectronAutoUpdater(): AutoUpdaterLike {
     .autoUpdater;
 }
 
-async function fetchLatestGitHubReleaseForDev(
+export interface ReleaseCheckContext {
+  platform: NodeJS.Platform;
+  arch: string;
+  /** Linux AppImage run (electron sets `APPIMAGE`). */
+  appImage?: boolean;
+}
+
+async function readLimitedText(res: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > maxBytes) return null;
+  return new TextDecoder().decode(buf);
+}
+
+/**
+ * Check GitHub Releases for a newer version (the manual "View release" path). When a newer
+ * release exists, its platform asset is cross-checked against SHA256SUMS.txt and GitHub's asset
+ * digest; on a mismatch the update is not offered and the check reports an error instead.
+ */
+export async function fetchLatestGitHubRelease(
   currentVersion: string,
   fetchFn: UpdaterFetchFn,
+  context: ReleaseCheckContext = { platform: process.platform, arch: process.arch },
 ): Promise<DevReleaseCheckOutcome> {
   const repo =
     process.env.TON618_RELEASE_REPO?.trim().replace(/^\/+|\/+$/g, "") ||
@@ -317,6 +481,7 @@ async function fetchLatestGitHubReleaseForDev(
       published_at?: string;
       draft?: boolean;
       prerelease?: boolean;
+      assets?: GitHubReleaseAsset[];
     };
     if (data.draft || data.prerelease || !data.tag_name) {
       return {
@@ -327,14 +492,48 @@ async function fetchLatestGitHubReleaseForDev(
       };
     }
     const latestVersion = normalizeVersion(data.tag_name);
-    return {
-      ok: true,
+    const available = isNewerVersion(latestVersion, currentVersion);
+    const base = {
+      ok: true as const,
       latestVersion,
-      available: isNewerVersion(latestVersion, currentVersion),
-      releaseUrl: data.html_url || getReleaseNotesUrl(latestVersion, repo),
+      available,
+      releaseUrl: getReleaseNotesUrl(latestVersion, repo),
       releaseNotes: data.body?.trim() || undefined,
       publishedAt: data.published_at?.trim() || undefined,
     };
+    if (!available) return base;
+
+    // Verify the release before pointing the user at it.
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const sumsAsset = assets.find((a) => a?.name === "SHA256SUMS.txt");
+    let sumsText: string | null = null;
+    const sumsUrl = sumsAsset?.browser_download_url;
+    if (sumsUrl && /^https:\/\/github\.com\//.test(sumsUrl)) {
+      try {
+        const sumsRes = await fetchFn(sumsUrl, {
+          headers: { "User-Agent": headers["User-Agent"]! },
+          signal: AbortSignal.timeout(DEV_GITHUB_FETCH_TIMEOUT_MS),
+        });
+        sumsText = sumsRes.ok ? await readLimitedText(sumsRes, MAX_SUMS_BYTES) : null;
+      } catch {
+        sumsText = null;
+      }
+    }
+    const verified = verifyReleaseChecksum(
+      assets,
+      sumsText,
+      releaseAssetName(latestVersion, context.platform, context.arch, { appImage: context.appImage }),
+    );
+    if (verified.ok) return { ...base, checksum: verified.checksum };
+    if (verified.mismatch) {
+      return {
+        ok: false,
+        error: `Release v${latestVersion} failed its checksum check (${verified.reason}). Not offering it; please report this.`,
+      };
+    }
+    // Missing asset or sums file (older or partial release): still point at the release page.
+    console.warn(`[ton618:updater] release v${latestVersion} not checksum-verified: ${verified.reason}`);
+    return base;
   } catch (err) {
     return {
       ok: false,
@@ -376,16 +575,28 @@ export function setupAutoUpdater(
     options.periodicIntervalMs ?? PERIODIC_CHECK_INTERVAL_MS;
   const installWatchdogMs =
     options.installWatchdogMs ?? INSTALL_QUIT_WATCHDOG_MS;
+  // Unsigned builds never download or install updates by themselves (TON-115): they only
+  // check GitHub Releases and offer "View release". TON618_FORCE_NATIVE_UPDATER=1 is a
+  // developer override for testing the native path.
   const manualUpdatesOnly =
     options.manualUpdatesOnly ??
     (isPackaged &&
       !options.autoUpdater &&
-      platform === "darwin" &&
       process.env.TON618_FORCE_NATIVE_UPDATER !== "1" &&
-      !macBuildCanSelfUpdate(readMacCodesignInfo(process.execPath)));
+      !canSelfUpdate({
+        platform,
+        macCodesign: platform === "darwin" ? readMacCodesignInfo(process.execPath) : null,
+        windowsAppUpdateYml: platform === "win32" ? readWindowsAppUpdateYml() : null,
+      }));
   const fetchDevLatestRelease =
     options.fetchDevLatestRelease ??
-    ((version: string) => fetchLatestGitHubReleaseForDev(version, fetchFn));
+    ((version: string) =>
+      fetchLatestGitHubRelease(version, fetchFn, {
+        platform,
+        arch,
+        appImage: Boolean(process.env.APPIMAGE),
+      }));
+  const ipcGuard = options.isTrustedSender;
 
   const preferencesFilePath = updaterPreferencesPath(
     options.userDataPath ?? electronApp.getPath("userData"),
@@ -427,8 +638,9 @@ export function setupAutoUpdater(
   let updater: AutoUpdaterLike | null = null;
   if (isPackaged && !manualUpdatesOnly) {
     updater = options.autoUpdater ?? loadElectronAutoUpdater();
-    // Silent background updates: download automatically once an update is found
-    // and apply on next quit or when the user clicks Restart.
+    // Only signed builds reach this point (see manualUpdatesOnly). Their updates are verified
+    // by the OS updater (Squirrel.Mac designated requirement, Authenticode publisherName):
+    // download in the background and apply on next quit or when the user clicks Restart.
     updater.autoDownload = true;
     updater.autoInstallOnAppQuit = true;
     configurePlatformUpdateChannel(updater, platform, arch);
@@ -807,27 +1019,39 @@ export function setupAutoUpdater(
   }
   electronPower?.on?.("resume", handlePowerResume);
 
-  // Register IPC handlers.
-  electronIpc.handle(
+  // Register IPC handlers (only the app renderer may call them).
+  const handleTrusted = (
+    channel: string,
+    listener: (event: unknown, ...args: unknown[]) => unknown,
+  ): void => {
+    electronIpc.handle(channel, (event, ...args) => {
+      if (ipcGuard && !ipcGuard(event)) {
+        console.warn(`[ton618:security] refused IPC ${channel} from untrusted sender`);
+        throw new Error("Not allowed");
+      }
+      return listener(event, ...args);
+    });
+  };
+  handleTrusted(
     IPC_CHANNELS.UPDATER_GET_STATUS,
     async (): Promise<DesktopUpdateStatus> => currentStatus,
   );
 
-  electronIpc.handle(
+  handleTrusted(
     IPC_CHANNELS.UPDATER_CHECK,
     async (): Promise<ManualUpdateCheckResult> => performManualCheck(),
   );
 
-  electronIpc.handle(IPC_CHANNELS.UPDATER_DOWNLOAD, async (): Promise<void> => {
+  handleTrusted(IPC_CHANNELS.UPDATER_DOWNLOAD, async (): Promise<void> => {
     if (!updater) return;
     await updater.downloadUpdate();
   });
 
-  electronIpc.handle(IPC_CHANNELS.UPDATER_INSTALL, async (): Promise<void> => {
+  handleTrusted(IPC_CHANNELS.UPDATER_INSTALL, async (): Promise<void> => {
     await performInstall();
   });
 
-  electronIpc.handle(
+  handleTrusted(
     IPC_CHANNELS.UPDATER_GET_PREFERENCES,
     async (): Promise<UpdaterPreferences> => {
       await preferencesReady;
@@ -835,7 +1059,7 @@ export function setupAutoUpdater(
     },
   );
 
-  electronIpc.handle(
+  handleTrusted(
     IPC_CHANNELS.UPDATER_SET_AUTOMATIC_UPDATES,
     async (_event, enabled: unknown): Promise<UpdaterPreferences> => {
       if (typeof enabled !== "boolean") {

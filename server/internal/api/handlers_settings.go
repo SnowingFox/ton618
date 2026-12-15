@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -66,14 +67,23 @@ func (s *Server) handleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
 		return
 	}
+	if protocol.HasMaskedSecret(in.Env) || protocol.HasMaskedSecret(in.Headers) {
+		writeError(w, http.StatusBadRequest, "validation_error", "env and header values are hidden once saved; type each value again")
+		return
+	}
 	enabled := true
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	scope := strings.TrimSpace(in.Scope)
-	owner := ""
-	if scope == "personal" || scope == "user" {
-		owner = s.callerUserID(r)
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	// TON-126: a workspace or project server runs its command in every member's turns, so only
+	// admins add one. A member's request without a scope gets a personal server.
+	scope, owner, ok := s.mcpScopeForCaller(w, r, in.Scope, in.ProjectID)
+	if !ok {
+		return
 	}
 
 	created, err := s.db.CreateMCPServer(r.Context(), protocol.MCPServer{
@@ -104,8 +114,12 @@ func (s *Server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
 		return
 	}
-	if (existing.Scope == "personal" || existing.Scope == "user") && existing.OwnerUserID != "" && existing.OwnerUserID != s.callerUserID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
+	if isPersonalMCPServer(existing) {
+		if existing.OwnerUserID != s.callerUserID(r) {
+			writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
+			return
+		}
+	} else if !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	if err := s.db.DeleteMCPServer(r.Context(), id); err != nil {
@@ -113,6 +127,39 @@ func (s *Server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// isPersonalMCPServer reports whether m runs only in its owner's turns (ListMCPServersForUser
+// shows a personal row without an owner to everyone, so that one counts as shared).
+func isPersonalMCPServer(m protocol.MCPServer) bool {
+	return (m.Scope == "personal" || m.Scope == "user") && m.OwnerUserID != ""
+}
+
+// mcpScopeForCaller normalizes the scope of a new MCP server: "personal"/"user" is the caller's
+// own; "workspace"/"project" (shared with every member) needs an admin, 403 otherwise. An empty
+// scope means shared for admins (project when projectID is set, as before) and personal for
+// everyone else, so older clients keep working for members without creating shared config.
+func (s *Server) mcpScopeForCaller(w http.ResponseWriter, r *http.Request, rawScope, projectID string) (scope, owner string, ok bool) {
+	scope = strings.ToLower(strings.TrimSpace(rawScope))
+	switch scope {
+	case "personal", "user":
+		return scope, s.callerUserID(r), true
+	case "":
+		if !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())) {
+			return "personal", s.callerUserID(r), true
+		}
+		if strings.TrimSpace(projectID) != "" {
+			return "project", "", true
+		}
+		return "workspace", "", true
+	case "workspace", "project":
+		if !s.requireWorkspaceConfigAdmin(w, r) {
+			return "", "", false
+		}
+		return scope, "", true
+	}
+	writeError(w, http.StatusBadRequest, "validation_error", "scope must be personal, workspace or project")
+	return "", "", false
 }
 
 func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {

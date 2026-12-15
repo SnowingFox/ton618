@@ -276,3 +276,17 @@ describe("disconnected discovered providers", () => {
     expect(opencode?.disconnected).toBe(true);
   });
 });
+
+describe("saved (write-only) header values", () => {
+  test("masked values from the server become saved rows and round-trip unchanged", () => {
+    const rows = recordToHeadersList({ Authorization: "••••wxyz", "X-Plain": "••••" });
+    expect(rows.every((r) => r.saved)).toBe(true);
+    // Sent back as-is, the server keeps the stored values.
+    expect(headersListToRecord(rows)).toEqual({ Authorization: "••••wxyz", "X-Plain": "••••" });
+  });
+
+  test("plain values (a new connection) are not saved rows", () => {
+    const rows = recordToHeadersList({ "X-Org": "acme" });
+    expect(rows[0]?.saved).toBeUndefined();
+  });
+});

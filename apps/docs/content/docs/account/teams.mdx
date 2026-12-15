@@ -42,7 +42,7 @@ A GitHub account without a verified primary email gets an account of its own. To
 | **Admin** | Workspace settings, invitations, member roles and removal, shared devices and pool nodes, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
 | **Member** | Work: threads, bots, issues, projects, personal devices and keys. |
 
-Anyone can leave a workspace.
+Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Cloud machine hosts (pool nodes) stay with the workspace. Their open app windows, desktop app and `ton` sessions stop receiving the workspace's live updates at once.
 
 ## Invitations
 

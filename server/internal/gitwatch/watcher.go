@@ -274,7 +274,7 @@ func (w *Watcher) Poll(ctx context.Context, force bool) {
 
 // refresh rebuilds the (target, cwd) -> threads map from the DB.
 func (w *Watcher) refresh(ctx context.Context) error {
-	threads, err := w.store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: w.cfg.WorkspaceID, Limit: 500})
+	threads, err := w.store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: w.cfg.WorkspaceID, AllVisibility: true, Limit: 500})
 	if err != nil {
 		return err
 	}

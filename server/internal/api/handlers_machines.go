@@ -59,17 +59,10 @@ func (s *Server) requireMachines(w http.ResponseWriter) bool {
 	return true
 }
 
-// machineWorkspace is the caller's workspace (principal) with the server default as fallback.
+// machineWorkspace is the caller's workspace and user (principal), with the server defaults as
+// fallback in local mode only: in jwt mode a principal without a workspace matches nothing.
 func (s *Server) machineWorkspace(r *http.Request) (string, string) {
-	p := auth.FromContext(r.Context())
-	ws, user := p.WorkspaceID, p.UserID
-	if ws == "" {
-		ws = s.workspaceID
-	}
-	if user == "" {
-		user = s.userID
-	}
-	return ws, user
+	return s.callerWorkspaceID(r), s.callerUserID(r)
 }
 
 // loadMachine fetches a machine and checks it belongs to the caller's workspace.
@@ -114,10 +107,11 @@ func writeMachineError(w http.ResponseWriter, err error) {
 
 func (s *Server) handleMachinesConfig(w http.ResponseWriter, r *http.Request) {
 	if s.machines == nil {
-		// Machines off: the UI still renders the page with an explanatory empty state.
+		// Machines off: the UI renders the section's "turned off" state. No policy: a zero policy
+		// read as "sleeps after 1s idle · hibernates after 1s" (TON-130 F6).
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false, "sizes": []any{}, "providers": []any{}, "defaultProvider": "docker",
-			"policy": lifecycle.PolicyView{},
+			"policy": nil,
 		})
 		return
 	}
@@ -156,6 +150,21 @@ func (s *Server) handleCreateMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, user := s.machineWorkspace(r)
+	// TON-104: a machine boots its project's environment (repos, setup scripts, prebuild
+	// snapshot); never another workspace's.
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	if envID := strings.TrimSpace(in.EnvironmentID); envID != "" {
+		if s.envs == nil {
+			writeError(w, http.StatusNotFound, "not_found", "environment not found")
+			return
+		}
+		if !s.requireAccessibleEnvironment(w, r, envID) {
+			return
+		}
+	}
 	start := in.Start == nil || *in.Start
 	d, err := s.machines.Create(r.Context(), lifecycle.CreateInput{
 		WorkspaceID: ws, OwnerUserID: user, Name: strings.TrimSpace(in.Name), ProjectID: strings.TrimSpace(in.ProjectID),

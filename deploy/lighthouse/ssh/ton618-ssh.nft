@@ -1,0 +1,14 @@
+# Public SSH is closed (TON-111). sshd only takes new connections that arrive on loopback,
+# which is where cloudflared delivers ssh-ton618.ai-skills.sh (ingress ssh://localhost:22).
+# Established sessions survive a reload. Break-glass: the Tencent console VNC login.
+# Separate table, so it never touches Tencent's YJ-FIREWALL (iptables-nft) or ton618_supply.
+table inet ton618_ssh
+delete table inet ton618_ssh
+table inet ton618_ssh {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    tcp dport 22 iifname "lo" accept
+    tcp dport 22 ct state established,related accept
+    tcp dport 22 counter drop
+  }
+}

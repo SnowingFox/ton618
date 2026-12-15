@@ -31,7 +31,11 @@ const COLLAPSED_ROWS = 6;
 
 export function ModelCatalogSection(): React.JSX.Element {
   const modelsQuery = useModels();
-  const models = modelsQuery.data ?? [];
+  // Signed-out subscriptions (TON-130) are not pickable, so the catalog doesn't list them.
+  const models = React.useMemo(
+    () => (modelsQuery.data ?? []).filter((m) => !m.signedOut),
+    [modelsQuery.data],
+  );
   const [provider, setProvider] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState("");
   const deferredQuery = React.useDeferredValue(query);

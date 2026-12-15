@@ -214,3 +214,53 @@ func TestPendingSendsQueueOnlyWhilePreparing(t *testing.T) {
 		t.Fatalf("folded prompt = %q", in.Message)
 	}
 }
+
+// TON-127: a workbench destination that is a symlink, or whose parent resolves outside
+// ~/.ton618/workbench (e.g. at another member's checkout on a shared device), is never cloned
+// into or reused.
+func TestDeviceCheckoutRefusesSymlinkedWorkbench(t *testing.T) {
+	remote := newRemoteRepo(t)
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, home, outside string)
+	}{
+		{"destination is a symlink", func(t *testing.T, home, outside string) {
+			if err := os.MkdirAll(filepath.Join(home, ".ton618", "workbench"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range []string{"skills", "skills-p1"} {
+				if err := os.Symlink(outside, filepath.Join(home, ".ton618", "workbench", d)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"workbench root is a symlink", func(t *testing.T, home, outside string) {
+			if err := os.MkdirAll(filepath.Join(home, ".ton618"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(home, ".ton618", "workbench")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newFakeMachineTarget(t)
+			outside := t.TempDir()
+			// Someone else's clone of the same repository sits behind the link.
+			runGit(t, outside, "clone", remote, filepath.Join(outside, "skills"))
+			tc.setup(t, m.home, outside)
+			proj := protocol.Project{ID: "p1", Name: "skills", RepoURL: remote, DefaultBranch: "main"}
+			res, err := ensureProjectCheckout(context.Background(), m, proj, deviceOpts())
+			if err == nil {
+				t.Fatalf("checkout through a symlink succeeded: %+v", res)
+			}
+			if !strings.Contains(err.Error(), "symbolic link or resolves outside") {
+				t.Fatalf("err = %v", err)
+			}
+			entries, _ := os.ReadDir(outside)
+			if len(entries) != 1 {
+				t.Fatalf("something was written outside the workbench: %v", entries)
+			}
+		})
+	}
+}

@@ -49,10 +49,10 @@ func TestRunBootFreshClonesInitializesAndStartsInOrder(t *testing.T) {
 	}
 	sc := h.machine.recorded()
 	order := []string{
-		"git clone --branch 'main' 'https://github.com/acme/app.git' '/workspace/app'",
+		"git clone --branch 'main' -- 'https://github.com/acme/app.git' '/workspace/app'",
 		"[/workspace/app] pnpm install",
 		"[/workspace/app] : > '/workspace/app/.git/ton618-initialized'",
-		"git clone 'https://github.com/acme/api.git' '/workspace/api'",
+		"git clone -- 'https://github.com/acme/api.git' '/workspace/api'",
 		"[/workspace/api] make deps",
 		"docker compose up -d --wait postgres",
 		"pnpm dev",

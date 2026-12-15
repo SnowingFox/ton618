@@ -34,8 +34,11 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/logout":           true,
 	"/api/auth/providers":        true,
 	"/api/webhooks/stripe":       true,
-	// GitHub returns here from authorize/install pages; a single-use KV state binds the flow.
+	// GitHub returns here from authorize/install pages; a single-use KV state, the browser's
+	// binding cookie and its session bind the flow (TON-117).
 	"/api/integrations/github/callback": true,
+	// The browser leg of a connect: checks the session itself (sign in first, or refuse).
+	"/api/integrations/github/handoff": true,
 	// Verified with X-Hub-Signature-256 inside the handler.
 	"/api/webhooks/github": true,
 }
@@ -94,6 +97,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if !s.checkCSRF(w, r, p) {
 			return
 		}
+		p = s.rotatePendingSession(w, r, p)
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
@@ -220,6 +224,13 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 			writeError(w, http.StatusForbidden, "insufficient_scope", "this API key lacks the "+string(need.Scope)+" scope")
 			return p, false
 		}
+		if ws, ok := workspaceRouteID(r.URL.Path); ok && p.APIKeyID != "" && p.WorkspaceID != "" && ws != p.WorkspaceID {
+			// A key is pinned to its workspace: it never administers another workspace its
+			// creator happens to belong to (TON-105). 404, like a workspace they can't see.
+			s.auditDenied(r, p, "api key used on another workspace's route")
+			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
+			return p, false
+		}
 		return p, true
 	}
 	writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -308,9 +319,13 @@ type Access struct {
 }
 
 // RequiredAccess maps an /api route to the scope an API key needs:
-//   - admin: /admin/*, billing top-up/plan, grant writes, connector discovery (and the
-//     admin flag);
+//   - admin: /admin/* (including the operator's billing grants), billing checkout/policy/portal,
+//     grant writes, connector discovery (and the admin flag);
 //   - whoami and api-keys: every key (a key manages its own keys, minting only its scopes);
+//   - workspaces and invitations: read to list; admin to change a workspace's settings,
+//     members, roles and invitations (handlers also check the membership role); "*" for the
+//     person's own account actions (CLI login approval, onboarding, create/switch workspace,
+//     accept/decline invitations);
 //   - threads/captains/fleet writes and turn control: threads;
 //   - machines, devices, environments, prebuilds writes: machines;
 //   - every other GET: read; every other write: "*" (projects, targets, providers, MCP,
@@ -321,7 +336,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || p == "/server/reload":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/billing/topup" || p == "/billing/plan" || p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
+	case p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case strings.HasPrefix(p, "/grants") && p != "/grants/check" && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
@@ -329,10 +344,21 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case (p == "/github-app" || strings.HasPrefix(p, "/github-app/")) && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/auth/whoami" || p == "/auth/me" || p == "/auth/onboarding/complete" || p == "/auth/cli/approve" ||
-		p == "/workspaces" || strings.HasPrefix(p, "/workspaces/") || strings.HasPrefix(p, "/invitations/") ||
-		p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
+	case p == "/auth/whoami" || p == "/auth/me" || p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
 		return Access{} // every human/key caller; handlers enforce membership, role and key scope
+	case (p == "/workspaces" || strings.HasPrefix(p, "/workspaces/") || strings.HasPrefix(p, "/invitations/")) && read:
+		return Access{Scope: auth.ScopeRead}
+	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
+		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") ||
+		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
+		// Sessions (TON-118) are refused to every API key in the handler as well.
+		// The person's own account: mint a `ton login` session, create a workspace, switch,
+		// accept or decline invitations. A key does that only with full access (TON-105).
+		return Access{Scope: auth.ScopeAll}
+	case strings.HasPrefix(p, "/workspaces/"):
+		// Workspace settings, members, roles and invitations: the admin scope on top of the
+		// caller's membership role, which the handlers check (TON-105).
+		return Access{Scope: auth.ScopeAdmin}
 	}
 	if read || p == "/grants/check" {
 		return Access{Scope: auth.ScopeRead}
@@ -347,6 +373,19 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeMachines}
 	}
 	return Access{Scope: auth.ScopeAll}
+}
+
+// workspaceRouteID returns {id} of /api/workspaces/{id}[/...] (not /api/workspaces/switch).
+func workspaceRouteID(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, "/api/workspaces/")
+	if !ok {
+		return "", false
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	if id == "" || id == "switch" {
+		return "", false
+	}
+	return id, true
 }
 
 func hasSegmentPrefix(p, prefix string) bool {
@@ -474,6 +513,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
 			return true // bot detail, crew, soul, memory, files, file, prs
+		case seg[0] == "connectors" && len(seg) == 5 && seg[1] == "conversations" && seg[3] == "files":
+			return true // `ton connectors file`: the handler allows only the token's own conversation
 		}
 		return false
 	}
@@ -501,7 +542,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
-		return method == http.MethodPost
+		return method == http.MethodPost // the handler allows only the token's own conversation (TON-133)
 	case seg[0] == "github" && len(seg) >= 2 && seg[1] == "pulls":
 		// `ton prs create|land|restack` from inside a turn: the handler pins the request to the
 		// token's own thread (its project's repository, its creator's identity).

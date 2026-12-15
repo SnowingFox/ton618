@@ -46,6 +46,11 @@ export interface ModelCatalogEntry {
   unavailableReason?: string;
   /** What fixes an unavailable route (Settings → Models deep link). */
   connect?: ModelConnectTarget;
+  /**
+   * A subscription whose CLI is installed but signed out on the caller's computer (and no web
+   * sign-in). Pickers don't offer it; a thread already on it still resolves its model.
+   */
+  signedOut?: boolean;
   /** Tiered pricing detail ("Above 272K context: $16.00 in / $60.00 out"). */
   priceNote?: string;
 }

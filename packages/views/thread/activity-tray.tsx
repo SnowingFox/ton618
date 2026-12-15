@@ -38,6 +38,7 @@ import {
   parseTimeMs,
   type ThreadTaskEntry,
 } from "./transcript-model";
+import { useThreadReadOnly } from "./thread-read-only";
 
 export type ActivityTab = "all" | "working" | "shell";
 
@@ -302,6 +303,7 @@ function ShellRow({
   entry: ThreadTaskEntry;
 }): React.JSX.Element {
   const stopTask = useStopTask();
+  const readOnly = useThreadReadOnly();
   const task = entry.task;
   const active = isTaskActive(task);
   const command = task.command?.trim() || task.title;
@@ -354,7 +356,7 @@ function ShellRow({
           <span aria-hidden="true">·</span>
           <ElapsedLabel task={task} />
         </span>
-        {active && (
+        {active && !readOnly && (
           <button
             type="button"
             onClick={handleStop}

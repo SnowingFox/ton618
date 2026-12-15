@@ -24,18 +24,22 @@ type connectorInput struct {
 	Name    *string                `json:"name"`
 	BotID   *string                `json:"botId"`
 	Enabled *bool                  `json:"enabled"`
-	Lark    *struct {
-		AppID        *string   `json:"appId"`
-		AppSecret    *string   `json:"appSecret"`
-		Domain       *string   `json:"domain"`
-		AllowedUsers *[]string `json:"allowedUsers"`
-	} `json:"lark"`
-	GitHub *struct {
+	Lark    *larkConnectorInput    `json:"lark"`
+	GitHub  *struct {
 		Repos           *[]string `json:"repos"`
 		TriggerWord     *string   `json:"triggerWord"`
 		AllowedLogins   *[]string `json:"allowedLogins"`
 		PollIntervalSec *int      `json:"pollIntervalSec"`
 	} `json:"github"`
+}
+
+// larkConnectorInput is the lark part of connectorInput.
+type larkConnectorInput struct {
+	AppID        *string                    `json:"appId"`
+	AppSecret    *string                    `json:"appSecret"`
+	Domain       *string                    `json:"domain"`
+	AllowedUsers *[]string                  `json:"allowedUsers"`
+	Access       *protocol.LarkAccessPolicy `json:"access"`
 }
 
 func trimList(in []string) []string {
@@ -78,8 +82,15 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 			if l.Domain != nil {
 				c.Lark.Domain = strings.ToLower(strings.TrimSpace(*l.Domain))
 			}
-			if l.AllowedUsers != nil {
-				c.Lark.AllowedUsers = trimList(*l.AllowedUsers)
+			// allowedUsers ("allowed without linking") is gone (TON-133 L6): everyone links
+			// their account and faces the access policy. The field is accepted and ignored.
+			c.Lark.AllowedUsers = []string{}
+			if l.Access != nil {
+				access, err := normalizeLarkAccess(*l.Access)
+				if err != nil {
+					return err
+				}
+				c.Lark.Access = &access
 			}
 		}
 		if c.Lark.Domain == "" {
@@ -147,6 +158,24 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 	return nil
 }
 
+// normalizeLarkAccess validates an access policy: a known mode, trimmed unique lists, and group
+// entries that are Lark chat ids.
+func normalizeLarkAccess(in protocol.LarkAccessPolicy) (protocol.LarkAccessPolicy, error) {
+	out := protocol.LarkAccessPolicy{Mode: strings.TrimSpace(in.Mode), People: trimList(in.People), Groups: trimList(in.Groups), GroupChats: in.GroupChats}
+	if out.Mode == "" {
+		out.Mode = protocol.LarkAccessMembers
+	}
+	if out.Mode != protocol.LarkAccessMembers && out.Mode != protocol.LarkAccessAllowlist {
+		return out, errors.New(`lark.access.mode must be "members" or "allowlist"`)
+	}
+	for _, g := range out.Groups {
+		if !strings.HasPrefix(g, "oc_") {
+			return out, errors.New("lark.access.groups takes Lark chat ids (oc_…): " + strconv.Quote(g))
+		}
+	}
+	return out, nil
+}
+
 func defaultConnectorName(c protocol.Connector) string {
 	switch c.Kind {
 	case protocol.ConnectorKindLark:
@@ -200,6 +229,47 @@ func writeBotValidationError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 }
 
+// canManageConnector reports whether the caller may connect, change, pause or disconnect a
+// captain's chat-app bot (TON-90, after multica's "Manage connections"): workspace owners and
+// admins, and the captain's owner (the user who created it). Everyone else in the workspace can
+// see the connection and use the bot. Turn tokens (captains acting through ton) never manage.
+func (s *Server) canManageConnector(ctx context.Context, p auth.Principal, botID string) bool {
+	switch p.Kind {
+	case auth.PrincipalLocalOwner:
+		return true
+	case auth.PrincipalAnonymous:
+		return s.cfg.AuthMode != "jwt"
+	case auth.PrincipalUser:
+	default:
+		return false
+	}
+	if p.Role.AtLeast(auth.RoleAdmin) {
+		return true
+	}
+	uid := strings.TrimSpace(p.UserID)
+	if uid == "" || strings.TrimSpace(botID) == "" {
+		return false
+	}
+	bot, err := s.db.GetThread(ctx, botID)
+	return err == nil && bot.CreatedByUserID != "" && bot.CreatedByUserID == uid
+}
+
+// requireConnectorManager writes 403 unless the caller may manage connectors of botID.
+func (s *Server) requireConnectorManager(w http.ResponseWriter, r *http.Request, botID string) bool {
+	if s.canManageConnector(r.Context(), auth.FromContext(r.Context()), botID) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners and admins, or the captain's owner, can manage its chat connections")
+	return false
+}
+
+// connectorView masks a connector for the caller and says whether they may manage it.
+func (s *Server) connectorView(r *http.Request, c protocol.Connector) protocol.Connector {
+	out := c.Masked()
+	out.CanManage = s.canManageConnector(r.Context(), auth.FromContext(r.Context()), c.BotID)
+	return out
+}
+
 // disableBotConnectors pauses every connector bound to botID, used when a captain is demoted to
 // a plain thread: chat apps only ever talk to captains.
 func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID string) {
@@ -242,7 +312,7 @@ func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]protocol.Connector, 0, len(list))
 	for _, c := range list {
-		out = append(out, c.Masked())
+		out = append(out, s.connectorView(r, c))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -253,7 +323,7 @@ func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, c.Masked())
+	writeJSON(w, http.StatusOK, s.connectorView(r, c))
 }
 
 func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
@@ -284,13 +354,16 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		writeBotValidationError(w, err)
 		return
 	}
+	if !s.requireConnectorManager(w, r, c.BotID) {
+		return
+	}
 	created, err := s.db.CreateConnector(r.Context(), c)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	s.reloadConnector(created.ID)
-	writeJSON(w, http.StatusCreated, created.Masked())
+	writeJSON(w, http.StatusCreated, s.connectorView(r, created))
 }
 
 func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +371,9 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.db.GetConnector(r.Context(), id)
 	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+		return
+	}
+	if !s.requireConnectorManager(w, r, cur.BotID) {
 		return
 	}
 	var in connectorInput
@@ -319,6 +395,10 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 			writeBotValidationError(w, err)
 			return
 		}
+		// Moving the bot to another captain needs the right to manage that captain too.
+		if !s.requireConnectorManager(w, r, cur.BotID) {
+			return
+		}
 	}
 	updated, err := s.db.UpdateConnector(r.Context(), cur)
 	if err != nil {
@@ -326,7 +406,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadConnector(updated.ID)
-	writeJSON(w, http.StatusOK, updated.Masked())
+	writeJSON(w, http.StatusOK, s.connectorView(r, updated))
 }
 
 func (s *Server) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +414,9 @@ func (s *Server) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.db.GetConnector(r.Context(), id)
 	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+		return
+	}
+	if !s.requireConnectorManager(w, r, cur.BotID) {
 		return
 	}
 	if err := s.db.DeleteConnector(r.Context(), id); err != nil {
@@ -355,6 +438,9 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
+	if !s.requireConnectorManager(w, r, cur.BotID) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	res, err := s.connectors.Test(ctx, id)
@@ -365,6 +451,11 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// GET /api/connectors/conversations: the chat conversations the caller may see (TON-133). A
+// person sees those of the captains they can see (canAccessThread on the captain, so never a
+// private captain of someone else). A turn token sees only the conversations its own thread
+// answers: its integration thread's, or, for a captain's main thread or its crew, that
+// captain's.
 func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
@@ -378,7 +469,58 @@ func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	p := auth.FromContext(r.Context())
+	bots := map[string]bool{}
+	out := make([]protocol.ExternalConversation, 0, len(list))
+	for _, conv := range list {
+		if p.Kind == auth.PrincipalTurn {
+			if s.turnMaySpeakIn(r.Context(), p, conv) {
+				out = append(out, conv)
+			}
+			continue
+		}
+		allowed, seen := bots[conv.BotID]
+		if !seen {
+			allowed = false
+			if bot, err := s.db.GetThread(r.Context(), conv.BotID); err == nil {
+				allowed = s.canAccessThread(p, bot)
+			}
+			bots[conv.BotID] = allowed
+		}
+		if allowed {
+			out = append(out, conv)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// turnMaySpeakIn reports whether turn token p may read or reply to conv: only when conv is
+// answered by the token's own thread, by an integration thread it was started from (its
+// crew), or, for the captain's main thread and the crew it started, when conv belongs to that
+// captain. Any other thread's token, even in the same workspace, never speaks for a captain.
+func (s *Server) turnMaySpeakIn(ctx context.Context, p auth.Principal, conv protocol.ExternalConversation) bool {
+	own := strings.TrimSpace(p.ThreadID)
+	if own == "" || s.db == nil {
+		return false
+	}
+	if conv.ThreadID != "" && conv.ThreadID == own {
+		return true
+	}
+	th, err := s.db.GetThread(ctx, own)
+	if err != nil || (p.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
+		return false
+	}
+	switch {
+	case th.IntegrationBotID != "" && !th.IsCaptain:
+		return false // an integration thread answers only its own conversation
+	case th.IsCaptain:
+		return conv.BotID == th.ID
+	case th.OriginThreadID != "" && conv.ThreadID != "" && th.OriginThreadID == conv.ThreadID:
+		return true // crew started from the conversation's integration thread
+	case th.CaptainID != "" && th.OriginThreadID == "":
+		return conv.BotID == th.CaptainID // crew of the captain's main thread
+	}
+	return false
 }
 
 func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.Request) {
@@ -394,11 +536,15 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if conv, err := s.db.GetExternalConversation(r.Context(), chi.URLParam(r, "id")); err == nil {
-		if c, err := s.db.GetConnector(r.Context(), conv.ConnectorID); err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-			return
-		}
+	// TON-133: the caller must see the captain (404 otherwise). A turn token speaks only in
+	// conversations of its own thread or captain; a person must also manage the captain's chat
+	// connections (owners/admins and the captain's owner), since a human reply goes out as the bot.
+	_, bot, ok := s.loadConversationForCaller(w, r)
+	if !ok {
+		return
+	}
+	if auth.FromContext(r.Context()).Kind != auth.PrincipalTurn && !s.requireConnectorManager(w, r, bot.ID) {
+		return
 	}
 	files, err := decodeReplyFiles(in.Files)
 	if err != nil {

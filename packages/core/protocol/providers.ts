@@ -29,6 +29,14 @@ export type ProviderWireApi =
   | "responses"
   | "chat_completions";
 
+/** Prefix of a masked secret value in API responses ("••••wxyz"). */
+export const SECRET_MASK_PREFIX = "••••";
+
+/** Whether a value from the API is a masked secret (the real value stays on the server). */
+export function isMaskedSecret(value: string | undefined | null): boolean {
+  return typeof value === "string" && value.startsWith(SECRET_MASK_PREFIX);
+}
+
 export interface ProviderConfig {
   id: string;
   workspaceId?: string;
@@ -41,6 +49,10 @@ export interface ProviderConfig {
   wireApi?: ProviderWireApi;
   hasApiKey?: boolean;
   apiKeyHint?: string;
+  /**
+   * Custom headers. Values are write-only: responses carry masked values
+   * ("••••wxyz", see SECRET_MASK_PREFIX); send a masked value back unchanged to keep it.
+   */
   headers?: Record<string, string>;
   models?: string[];
   enabled: boolean;
@@ -79,8 +91,10 @@ export interface MCPServer {
   scope: MCPServerScope;
   command?: string;
   args?: string[];
+  /** Write-only values: responses carry masked values (SECRET_MASK_PREFIX). */
   env?: Record<string, string>;
   url?: string;
+  /** Write-only values: responses carry masked values (SECRET_MASK_PREFIX). */
   headers?: Record<string, string>;
   enabled: boolean;
   status?: "connected" | "disconnected" | "error" | "unknown";

@@ -1,5 +1,6 @@
 import type {
   Connector,
+  LarkAccessPolicy,
   LarkDomain,
   LarkRegistrationSession,
 } from "@ton618/core";
@@ -12,7 +13,26 @@ export const LARK_REQUIRED_SCOPES = [
   "im:message:send_as_bot",
   "im:resource",
   "im:message.reactions:write_only",
+  "contact:user.base:readonly",
+  "contact:user.basic_profile:readonly",
+  "im:chat:readonly",
 ] as const;
+
+/** Scopes for people's and groups' names and avatars (added in TON-90; older bots lack them). */
+export const LARK_PROFILE_SCOPES = [
+  "contact:user.base:readonly",
+  "contact:user.basic_profile:readonly",
+  "im:chat:readonly",
+] as const;
+
+/** Developer-console page that pre-selects `scopes` for the app; the owner confirms and publishes. */
+export function larkScopeGrantUrl(
+  region: LarkDomain | string | undefined,
+  appId: string,
+  scopes: readonly string[] = LARK_PROFILE_SCOPES,
+): string {
+  return `${larkConsoleUrl(region, appId)}/auth?q=${scopes.join(",")}&op_from=openapi&token_type=tenant`;
+}
 
 /**
  * Only captains (bots) can be connected to Lark: one Feishu/Lark bot binds to one captain, the
@@ -58,6 +78,12 @@ export function larkConsoleUrl(region: LarkDomain | string | undefined, appId: s
 export function larkBotChatUrl(region: LarkDomain | string | undefined, appId: string): string {
   const host = region === "lark" ? "https://applink.larksuite.com" : "https://applink.feishu.cn";
   return `${host}/client/bot/open?appId=${encodeURIComponent(appId)}`;
+}
+
+/** AppLink that opens a chat (DM or group) in the Feishu/Lark client. */
+export function larkChatUrl(region: LarkDomain | string | undefined, chatId: string): string {
+  const host = region === "lark" ? "https://applink.larksuite.com" : "https://applink.feishu.cn";
+  return `${host}/client/chat/open?openChatId=${encodeURIComponent(chatId)}`;
 }
 
 /** Milliseconds until `expiresAt` (RFC 3339), never negative. */
@@ -209,4 +235,38 @@ export function larkQrPhase(input: {
 export function larkReachCopy(botName: string | undefined): string {
   const name = botName?.trim() || "the bot";
   return `DM ${name}, or @${name} in a group`;
+}
+
+/** A bot's access policy with defaults filled in (members, group chats on). */
+export function effectiveLarkAccess(c: Pick<Connector, "lark"> | undefined): Required<LarkAccessPolicy> {
+  const a = c?.lark?.access;
+  return {
+    mode: a?.mode === "allowlist" ? "allowlist" : "members",
+    people: a?.people ?? [],
+    groups: a?.groups ?? [],
+    groupChats: a?.groupChats ?? true,
+  };
+}
+
+/** One line under the bot that says who can use it. */
+export function larkAccessSummary(access: Required<LarkAccessPolicy>): string {
+  const where = access.groupChats ? "" : " · direct messages only";
+  if (access.mode === "members") return `Linked workspace members${where}`;
+  const parts: string[] = [];
+  if (access.people.length) parts.push(`${access.people.length} ${access.people.length === 1 ? "person" : "people"}`);
+  if (access.groups.length) parts.push(`${access.groups.length} ${access.groups.length === 1 ? "group" : "groups"}`);
+  return `${parts.length ? parts.join(", ") : "Nobody yet"}${where}`;
+}
+
+/** Splits pasted chat ids (commas, spaces or lines) into unique `oc_…` ids; `invalid` holds the rest. */
+export function parseLarkGroupIds(text: string): { ids: string[]; invalid: string[] } {
+  const ids: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of text.split(/[\s,]+/)) {
+    const id = raw.trim();
+    if (!id) continue;
+    if (!/^oc_[A-Za-z0-9]+$/.test(id)) invalid.push(id);
+    else if (!ids.includes(id)) ids.push(id);
+  }
+  return { ids, invalid };
 }

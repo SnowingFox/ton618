@@ -17,6 +17,31 @@ describe("routeErrorCopy", () => {
     expect(claude?.action.href).toBe("/settings/models?connect=claude");
   });
 
+  test("a CLI signed out on the turn's computer says so and offers Sign in (TON-130)", () => {
+    const c = routeErrorCopy(
+      "subscription_not_connected",
+      "Codex is signed out on owner-mac. Run `codex login` on that computer, or sign in to Codex in Settings > Models.",
+    );
+    expect(c?.title).toBe("Codex is signed out on owner-mac");
+    expect(c?.body).toBe("Run `codex login` on that computer, or sign in to Codex in Settings > Models.");
+    expect(c?.action).toEqual({ label: "Sign in to Codex", href: "/settings/models?connect=codex" });
+    const claude = routeErrorCopy(
+      "subscription_not_connected",
+      "Claude is signed out on this computer. Run `claude auth login` on that computer, or sign in to Claude in Settings > Models.",
+    );
+    expect(claude?.title).toBe("Claude is signed out on this computer");
+    expect(claude?.action.label).toBe("Sign in to Claude");
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, {
+        code: "subscription_not_connected",
+        message: "Codex is signed out on owner-mac. Run `codex login` on that computer, or sign in to Codex in Settings > Models.",
+      }),
+    );
+    expect(html).toContain("<code");
+    expect(html).toContain("codex login");
+    expect(html).not.toContain("api.openai.com");
+  });
+
   test("official unavailable offers another model, never the user's own key or Settings", () => {
     for (const msg of [
       "Official models are temporarily unavailable. Pick another model.",
@@ -95,5 +120,24 @@ describe("RouteErrorNotice model", () => {
       }),
     );
     expect(html).toContain('data-maker="unknown"');
+  });
+});
+
+describe("personal route not yours (TON-107)", () => {
+  test("calm copy, a model picker, never the owner's key or a red error", () => {
+    const c = routeErrorCopy("personal_route_not_yours", "anything the server sent");
+    expect(c?.title).toBe("Pick your own model");
+    expect(c?.body).toContain("another member's personal API key");
+    expect(c?.action).toEqual({ label: "Pick a model", pickModel: true });
+    expect(c?.calm).toBe(true);
+    expect(isLlmGatewayError("personal_route_not_yours", "x")).toBe(false);
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, { code: "personal_route_not_yours", message: "x" }),
+    );
+    expect(html).toContain('data-tone="calm"');
+    expect(html).toContain("Pick a model");
+    expect(html).not.toContain("text-destructive");
+    expect(html).not.toContain("bg-destructive");
+    expect(html).not.toContain("/settings/models");
   });
 });

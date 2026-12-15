@@ -78,6 +78,8 @@ type Server struct {
 	grants    grants.Broker
 	pairing   *pairingState
 	metrics   *metricsCache
+	// setupKeyMu serializes setup-key consumption when no shared kv store is wired.
+	setupKeyMu sync.Mutex
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store
@@ -102,12 +104,18 @@ type Server struct {
 	kv          kv.Store
 	flowState   *kv.Memory
 
-	prCacheMu  sync.RWMutex
-	prCache    map[string]prCacheEntry
-	connectors *connectors.Manager
+	prCacheMu sync.RWMutex
+	prCache   map[string]prCacheEntry
+	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
+	nodeRenewMu sync.Mutex
+	nodeRenewed map[string]time.Time
+	connectors  *connectors.Manager
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
 	larkRegOnce   sync.Once
+	// larkUserAuth confirms the Lark account behind a binding link (TON-131); nil = the real
+	// Feishu/Lark hosts. Tests preset a fake.
+	larkUserAuth connectors.LarkUserAuth
 
 	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
 	devAuth bool
@@ -250,13 +258,22 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
 	}
+	if s.browserHost != nil {
+		// TON-135: a browser host belongs to the person who connected it.
+		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
+	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
+		s.realtimeHub.SetThreadDeviceAuthorizer(s.authorizeThreadDeviceWS)
+		// TON-124: events about a personal device reach only its owner.
+		s.realtimeHub.SetEventScoper(s.scopeWorkspaceEvent)
+		s.realtimeHub.SetThreadWriteAuthorizer(s.authorizeThreadWriteWS)
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
+		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
@@ -326,6 +343,13 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		userID = s.userID
 	}
 
+	// Another user's personal provider (BYOK key, personal gateway) serves only that user: say
+	// so instead of resolving it, so the turn fails with a clear error and never runs on their
+	// key nor silently falls back to another route (TON-107).
+	if foreign, ok := s.foreignPersonalRoute(ctx, workspaceID, userID, routeID); ok {
+		return foreign
+	}
+
 	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
 	if isDiscoveredRouteID(routeID) && disabled[provider.NormalizeProviderKey(routeID)] {
 		return turn.RouteInfo{}
@@ -368,7 +392,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 				if m.RouteKind == protocol.RouteKindBYOK {
 					if s.db != nil {
 						if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
-							(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
+							!personalOfOther(cfg, userID) {
 							meta.BaseURL = cfg.BaseURL
 							meta.APIKey = cfg.APIKey
 							meta.WireAPI = cfg.WireAPI
@@ -407,7 +431,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	// 2. Check persisted BYOK provider_configs directly (strictly scoped to workspace & owner).
 	if routeID != "" && s.db != nil {
 		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
-			(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
+			!personalOfOther(cfg, userID) {
 			rk := cfg.RouteKind
 			if rk == "" {
 				rk = protocol.RouteKindBYOK
@@ -434,6 +458,26 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 			ProviderModelID: modelKey,
 		},
 	}
+}
+
+// foreignPersonalRoute reports routeID as withheld when it is a personal provider of this
+// workspace owned by someone other than userID (or by anyone, for a caller with no user).
+func (s *Server) foreignPersonalRoute(ctx context.Context, workspaceID, userID, routeID string) (turn.RouteInfo, bool) {
+	routeID = strings.TrimSpace(routeID)
+	if routeID == "" || s.db == nil || isDiscoveredRouteID(routeID) || routeID == provider.OfficialRouteID {
+		return turn.RouteInfo{}, false
+	}
+	cfg, err := s.db.GetProviderConfig(ctx, routeID)
+	if err != nil || cfg.WorkspaceID != workspaceID || !personalOfOther(cfg, userID) {
+		return turn.RouteInfo{}, false
+	}
+	return turn.ForeignPersonalRoute(routeID), true
+}
+
+// personalOfOther: cfg is a personal provider that userID does not own.
+func personalOfOther(cfg protocol.ProviderConfig, userID string) bool {
+	owner := strings.TrimSpace(cfg.OwnerUserID)
+	return cfg.Scope == "personal" && owner != "" && owner != strings.TrimSpace(userID)
 }
 
 // routeAvailabilityForTurn fails a turn fast when its model's route can't run for the owner:
@@ -480,14 +524,19 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	if !in.TargetIsLocal {
 		return nil
 	}
-	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, "", "", false)
+	// Probe the computer the turn runs on (its CLI login), not just any of the caller's devices.
+	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, in.NodeID, "", false)
 	if disc == nil {
 		return nil
 	}
 	for _, m := range disc.Models {
 		if m.RouteID == routeID && m.Key == in.ModelKey {
-			if m.Unavailable {
-				return turn.SubscriptionNotConnected(turn.SubscriptionLabel(in.Harness, routeID))
+			label := turn.SubscriptionLabel(in.Harness, routeID)
+			switch {
+			case m.SignedOut:
+				return turn.SubscriptionSignedOut(label, in.TargetName)
+			case m.Unavailable:
+				return turn.SubscriptionNotConnected(label)
 			}
 			return nil
 		}
@@ -523,6 +572,9 @@ func (s *Server) Router() http.Handler {
 	// W4: remember the TCP peer before RealIP trusts forwarding headers (loopback checks).
 	r.Use(auth.CapturePeer)
 	r.Use(middleware.RealIP)
+	// INF-5: HSTS, nosniff, Referrer-Policy, no framing; report-only CSP on HTML. Outside the
+	// recoverer, so a panic's 500 carries them too.
+	r.Use(securityHeaders(strings.HasPrefix(strings.ToLower(s.cfg.PublicURL), "https://")))
 	r.Use(middleware.Recoverer)
 	r.Use(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins))
 
@@ -605,28 +657,33 @@ func (s *Server) Router() http.Handler {
 		api.Post("/targets", s.handleCreateTarget)
 		api.Get("/targets/discover/ssh", s.handleDiscoverSSH)
 		api.Get("/targets/discover/docker", s.handleDiscoverDocker)
-		api.Patch("/targets/{id}", s.handleUpdateTarget)
-		api.Delete("/targets/{id}", s.handleDeleteTarget)
-		api.Post("/targets/{id}/probe", s.handleProbeTarget)
-		api.Post("/targets/{id}/enable-bypass-permissions", s.handleEnableTargetBypassPermissions)
-		api.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
-		api.Post("/targets/{id}/docker", s.handleDockerAction)
-		api.Get("/targets/{id}/files", s.handleListTargetFiles)
-		api.Get("/targets/{id}/file", s.handleGetTargetFile)
-		api.Get("/targets/{id}/skills", s.handleListTargetSkills)
-		api.Get("/targets/{id}/dirs", s.handleListTargetDirs)
-		api.Get("/targets/{id}/branches", s.handleListTargetBranches)
-		api.Post("/targets/{id}/branches", s.handleCreateTargetBranch)
-		api.Delete("/targets/{id}/branches", s.handleDeleteTargetBranch)
-		api.Get("/targets/{id}/git", s.handleGetTargetGit)
-		api.Get("/targets/{id}/head", s.handleGetTargetHead)
-		api.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
-		api.Post("/targets/{id}/worktrees", s.handleCreateTargetWorktree)
-		api.Delete("/targets/{id}/worktrees", s.handleRemoveTargetWorktree)
+		// Someone else's personal device target is 404 on every /targets/{id} route (TON-89).
+		api.Group(func(ta chi.Router) {
+			ta.Use(s.requireUsableTarget)
+			ta.Patch("/targets/{id}", s.handleUpdateTarget)
+			ta.Delete("/targets/{id}", s.handleDeleteTarget)
+			ta.Post("/targets/{id}/probe", s.handleProbeTarget)
+			ta.Post("/targets/{id}/enable-bypass-permissions", s.handleEnableTargetBypassPermissions)
+			ta.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
+			ta.Post("/targets/{id}/docker", s.handleDockerAction)
+			ta.Get("/targets/{id}/files", s.handleListTargetFiles)
+			ta.Get("/targets/{id}/file", s.handleGetTargetFile)
+			ta.Get("/targets/{id}/skills", s.handleListTargetSkills)
+			ta.Get("/targets/{id}/dirs", s.handleListTargetDirs)
+			ta.Get("/targets/{id}/branches", s.handleListTargetBranches)
+			ta.Post("/targets/{id}/branches", s.handleCreateTargetBranch)
+			ta.Delete("/targets/{id}/branches", s.handleDeleteTargetBranch)
+			ta.Get("/targets/{id}/git", s.handleGetTargetGit)
+			ta.Get("/targets/{id}/head", s.handleGetTargetHead)
+			ta.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
+			ta.Post("/targets/{id}/worktrees", s.handleCreateTargetWorktree)
+			ta.Delete("/targets/{id}/worktrees", s.handleRemoveTargetWorktree)
+		})
 
 		// Devices & pairing (W1): paired computers and docker pool hosts.
 		api.Post("/devices/pair/start", s.handlePairStart)
 		api.Post("/devices/pair/poll", s.handlePairPoll)
+		api.Post("/devices/setup-keys", s.handleCreateSetupKey)
 		api.Get("/devices/pairings", s.handleListPairings)
 		api.Post("/devices/pairings/{id}/approve", s.handleApprovePairing)
 		api.Post("/devices/pairings/{id}/reject", s.handleRejectPairing)
@@ -762,8 +819,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/billing/account", s.handleGetBillingAccount)
 		api.Get("/billing/ledger", s.handleListBillingLedger)
 		api.Get("/billing/usage", s.handleGetBillingUsage)
-		api.Post("/billing/topup", s.handleBillingTopUp)
-		api.Post("/billing/plan", s.handleChangeBillingPlan)
+		// Manual credit/plan grants (no payment) are operator-only: /api/admin/billing/* in
+		// mountAdminRoutes. Workspace admins fund through /api/billing/checkout/* (Stripe).
 
 		// Permission connectors & grants (W5)
 		api.Get("/permissions/connectors", s.handleListPermissionConnectors)
@@ -806,6 +863,11 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)
 		api.Get("/connectors/lark/bind/{token}", s.handleGetLarkBind)
 		api.Post("/connectors/lark/bind/{token}", s.handleConfirmLarkBind)
+		api.Post("/connectors/lark/bind/{token}/verify", s.handleStartLarkBindVerify)
+		api.Post("/connectors/lark/bind/{token}/verify/{id}", s.handlePollLarkBindVerify)
+		api.Post("/connectors/lark/bind/{token}/verify/{id}/confirm", s.handleConfirmLarkBindVerify)
+		api.Get("/connectors/lark/linked-accounts", s.handleListMyLinkedAccounts)
+		api.Delete("/connectors/lark/linked-accounts/{id}", s.handleUnlinkMyLinkedAccount)
 		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
 		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
 		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)
@@ -844,6 +906,14 @@ func spaHandler(distDir string) http.Handler {
 		if cleanPath != "" {
 			fullPath := filepath.Join(absDist, filepath.FromSlash(cleanPath))
 			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+				// Vite writes content-hashed bundles under assets/: a new build means new
+				// names, so the browser keeps them for a year. Everything else (favicon,
+				// index.html) keeps its name across builds and is revalidated.
+				if strings.HasPrefix(cleanPath, "assets/") {
+					w.Header().Set("Cache-Control", cacheImmutablePublic)
+				} else {
+					w.Header().Set("Cache-Control", cacheRevalidate)
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -853,6 +923,8 @@ func spaHandler(distDir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		// The app shell names the current hashed bundles; it must never outlive a deploy.
+		w.Header().Set("Cache-Control", cacheRevalidate)
 		http.ServeFile(w, r, indexPath)
 	})
 }
@@ -860,7 +932,15 @@ func spaHandler(distDir string) http.Handler {
 // --- JSON response & decoding helpers ---
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	h := w.Header()
+	// An error body (4xx/5xx, including auth failures) is never stored, and a handler that
+	// failed after setting cache validators (attachments, images) must not leave them behind.
+	if status >= http.StatusBadRequest {
+		forbidCaching(h)
+		h.Del("Content-Disposition")
+		h.Del("Content-Length")
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -894,17 +974,57 @@ func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
 		return
 	}
 	if errors.Is(err, db.ErrConflict) {
-		writeError(w, http.StatusConflict, "conflict", err.Error())
+		writeError(w, http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	logInternalError(nil, "internal_error", err)
+	writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again")
 }
 
 // resolveNodeRuntime returns the node for an explicit nodeID (query params such as
 // ?nodeId=): empty means the default node, an unknown id is unavailable (never a fallback).
+// It does no access check: request handlers use resolveCallerNode.
 func (s *Server) resolveNodeRuntime(nodeID string) (node.NodeRuntime, bool) {
 	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
 	return rt, err == nil
+}
+
+// callerMayUseNode reports whether the request's caller may point a target at (or otherwise
+// run on) node nodeID. Local mode: the embedded node and any unpersisted node pass, as before.
+func (s *Server) callerMayUseNode(r *http.Request, nodeID string) bool {
+	return s.nodeUsableBy(r.Context(), auth.FromContext(r.Context()), nodeID)
+}
+
+// resolveCallerNode is resolveNodeRuntime for a user request (TON-114): the node must be one
+// the caller may use (nodeVisibleTo: its workspace, and a personal device only its owner's).
+// An empty id is the server's default node in local mode only; in jwt mode it is no node
+// (the hub's default would be the first connected daemon of any tenant).
+func (s *Server) resolveCallerNode(r *http.Request, nodeID string) (node.NodeRuntime, bool) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		if s.cfg.AuthMode == "jwt" {
+			return nil, false
+		}
+		return s.resolveNodeRuntime("")
+	}
+	if !s.callerMayUseNode(r, nodeID) {
+		return nil, false
+	}
+	return s.resolveNodeRuntime(nodeID)
+}
+
+// nodeVisibleTo reports whether node nodeID is one the caller (workspaceID, userID) may probe:
+// canAccessNode on its persisted row. Without a database (unit tests) every node passes; in
+// local mode an unpersisted node (the embedded one) passes too.
+func (s *Server) nodeVisibleTo(ctx context.Context, workspaceID, userID, nodeID string) bool {
+	if s.db == nil {
+		return true
+	}
+	n, err := s.db.GetNode(ctx, nodeID)
+	if err != nil {
+		return s.cfg.AuthMode != "jwt"
+	}
+	return s.canAccessNode(auth.Principal{WorkspaceID: workspaceID, UserID: userID}, n)
 }
 
 // resolveTargetNode returns the node hosting a persisted target. See node.ResolveTargetNode.
@@ -955,7 +1075,11 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	var rt node.NodeRuntime
 	var ok bool
 	if nodeID != "" {
-		rt, ok = s.resolveNodeRuntime(nodeID)
+		// TON-104: only probe a node the caller may see (its workspace; personal devices only
+		// their owner's). Unknown or foreign nodes fall back to the server-side catalog.
+		if s.nodeVisibleTo(ctx, workspaceID, userID, nodeID) {
+			rt, ok = s.resolveNodeRuntime(nodeID)
+		}
 	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
 		if dbNodes, err := s.db.ListNodes(ctx, workspaceID); err == nil {
 			for _, n := range dbNodes {
@@ -1045,6 +1169,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	}
 	if disc != nil {
 		disc = s.officialForCaller(ctx, disc, workspaceID, userID)
+		disc = s.webSignInForCaller(ctx, disc, userID)
 	}
 
 	s.discoveryMu.Lock()
@@ -1083,6 +1208,42 @@ func (s *Server) officialForCaller(ctx context.Context, disc *provider.Aggregate
 	return &out
 }
 
+// webSignInForCaller clears the signed-out mark on subscription models the caller signed in to on
+// the web: those turns carry the web sign-in, whatever the computer's CLI says. The aggregated
+// discovery may be shared, so this copies it when it changes anything.
+func (s *Server) webSignInForCaller(ctx context.Context, disc *provider.AggregatedDiscovery, userID string) *provider.AggregatedDiscovery {
+	if disc == nil || s.subscriptions == nil || userID == "" {
+		return disc
+	}
+	connected := map[string]bool{}
+	var out *provider.AggregatedDiscovery
+	for i, m := range disc.Models {
+		if !m.SignedOut {
+			continue
+		}
+		key := provider.NormalizeProviderKey(m.RouteID)
+		ok, seen := connected[key]
+		if !seen {
+			ok = s.subscriptions.HasConnection(ctx, userID, key)
+			connected[key] = ok
+		}
+		if !ok {
+			continue
+		}
+		if out == nil {
+			cp := *disc
+			cp.Models = append([]protocol.ModelCatalogEntry(nil), disc.Models...)
+			out = &cp
+		}
+		out.Models[i].SignedOut, out.Models[i].Unavailable = false, false
+		out.Models[i].UnavailableReason, out.Models[i].Connect = "", ""
+	}
+	if out == nil {
+		return disc
+	}
+	return out
+}
+
 func (s *Server) invalidateDiscoveryCache() {
 	s.discoveryMu.Lock()
 	s.discoveryCache = make(map[string]cachedDiscoveryEntry)
@@ -1115,4 +1276,26 @@ func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, mod
 	add("subscription:claude", "claude", "Connect your Claude subscription", provider.BuiltinClaudeModels(protocol.RouteKindSubscription, "Claude Subscription"))
 	add("subscription:codex", "codex", "Connect your Codex subscription", provider.BuiltinCodexModels(protocol.RouteKindSubscription, "Codex Subscription"))
 	return models
+}
+
+// refuseForeignPersonalRoute writes 403 and returns false when routeID is another member's
+// personal provider: a thread or turn may only pick the caller's own personal routes, and
+// shared ones (TON-107).
+func (s *Server) refuseForeignPersonalRoute(w http.ResponseWriter, r *http.Request, workspaceID, routeID string) bool {
+	if _, foreign := s.foreignPersonalRoute(r.Context(), workspaceID, s.callerUserID(r), routeID); foreign {
+		writeError(w, http.StatusForbidden, turn.ErrorCodePersonalRouteNotYours, "That model uses another member's personal API key. Pick one of your own models.")
+		return false
+	}
+	return true
+}
+
+// writeTurnBusy writes the 409 for a send or steer the live turn refused: turn_owner_only when
+// it runs as another member (the client holds the message until the thread is idle), else
+// turn_already_active.
+func writeTurnBusy(w http.ResponseWriter, err error) {
+	if errors.Is(err, turn.ErrTurnOwnerOnly) {
+		writeError(w, http.StatusConflict, "turn_owner_only", "Another member's turn is running here. Your message will send when it ends.")
+		return
+	}
+	writeError(w, http.StatusConflict, "turn_already_active", err.Error())
 }

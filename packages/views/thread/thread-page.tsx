@@ -38,7 +38,9 @@ import {
   useThreadPRs,
   useThreadStream,
   useThreadStreamStore,
+  useThreadAccess,
   useUpdateThread,
+  useWorkspaceMembers,
   type ApprovalBlock,
   type Issue,
   type ModelCatalogEntry,
@@ -117,12 +119,16 @@ import {
   SteerQueue,
   acknowledgeSteers,
   findUndeliveredSteers,
+  collectDeliveredSteerIds,
   mergeQueuedSteers,
+  settleRestoredSteers,
   shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
 import { TargetFooterPopover } from "./target-footer-popover";
 import { ThreadTopBarActions } from "./thread-actions-menu";
+import { isOfficialSelection } from "../billing/credits-model";
+import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import {
   computeGitChangeStats,
@@ -130,7 +136,6 @@ import {
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
 import { isCheckoutPreparing } from "./checkout-status-model";
-import { SetupEnvironmentBlock } from "./setup-environment-block";
 import { setupEnvironmentView } from "./setup-environment-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import {
@@ -138,11 +143,14 @@ import {
   getSubagentDisplayName,
   getTaskTokens,
 } from "./transcript-model";
+import { useStaleTurn } from "./use-stale-turn";
 import { useThreadLayout } from "./use-thread-layout";
 import {
   DEFAULT_THREAD_WORKSPACE,
   useThreadWorkspaceStore,
 } from "./workspace-tabs";
+import { ReadOnlyComposer } from "./read-only-composer";
+import { ThreadReadOnlyContext } from "./thread-read-only";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -199,8 +207,14 @@ function ThreadPageContent({
 }): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useNavigation();
-  const { detail, stream, wsStatus, isLoading, error } =
-    useThreadStream(threadId);
+  const {
+    detail,
+    stream,
+    wsStatus,
+    isLoading,
+    isFetching: detailFetching,
+    error,
+  } = useThreadStream(threadId);
   const {
     loadEarlier,
     loadingEarlier,
@@ -344,6 +358,12 @@ function ThreadPageContent({
 
   const thread = detail?.thread;
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
+  // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
+  const access = useThreadAccess(thread);
+  const readOnly = Boolean(thread) && !access.canEdit;
+  const ownerMembers = useWorkspaceMembers(readOnly ? thread?.workspaceId : undefined, { staleTime: 60_000 });
+  const ownerMember = ownerMembers.data?.find((m) => m.userId === thread?.createdByUserId);
+  const ownerName = ownerMember ? ownerMember.name?.trim() || ownerMember.email?.split("@")[0] : undefined;
   const panelDefaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
     [isBot, thread?.projectId],
@@ -552,18 +572,12 @@ function ThreadPageContent({
   const serverSaysIdle =
     !serverConfirmsLive &&
     (thread?.status === "idle" || thread?.status === "error");
-  const [staleTurnId, setStaleTurnId] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!rawActiveTurnId || !serverSaysIdle) {
-      setStaleTurnId(null);
-      return;
-    }
-    setStaleTurnId(null);
-    const timer = window.setTimeout(() => setStaleTurnId(rawActiveTurnId), 20_000);
-    return () => window.clearTimeout(timer);
-  }, [rawActiveTurnId, serverSaysIdle, lastSeq]);
-  const turnIsStale =
-    rawActiveTurnId !== null && staleTurnId === rawActiveTurnId && serverSaysIdle;
+  // Never sets state per event: see useStaleTurn (TON-95).
+  const turnIsStale = useStaleTurn({
+    activeTurnId: rawActiveTurnId,
+    serverSaysIdle,
+    lastSeq,
+  });
   const activeTurnId = turnIsStale ? null : rawActiveTurnId;
 
   const effectiveStatus = turnIsStale
@@ -669,7 +683,7 @@ function ThreadPageContent({
   );
 
   const startTitleEdit = () => {
-    if (!thread) return;
+    if (!thread || readOnly) return;
     setTitleInput(thread.title);
     setEditingTitle(true);
   };
@@ -742,18 +756,9 @@ function ThreadPageContent({
   const restoreToComposer = React.useCallback(
     (text: string, restoredAttachments?: TurnAttachment[]) => {
       if (!threadId) return;
-      const composer = useComposerStore.getState();
-      const current = (composer.draftsByThread[threadId] ?? "").trim();
-      setDraft(threadId, current ? `${text}\n\n${current}` : text);
-      if (restoredAttachments && restoredAttachments.length > 0) {
-        const currentAttachments = composer.attachmentsByThread[threadId] ?? [];
-        const existing = currentAttachments.filter(
-          (a) => !restoredAttachments.some((r) => r.id === a.id),
-        );
-        composer.setAttachments([...restoredAttachments, ...existing], threadId);
-      }
+      useComposerStore.getState().restoreDraft(threadId, text, restoredAttachments);
     },
-    [threadId, setDraft],
+    [threadId],
   );
 
   const enqueueLocalPending = React.useCallback(
@@ -795,8 +800,7 @@ function ThreadPageContent({
       // Pre-send funding check for cloud machine / official model turns.
       const currentTarget = (targetsQuery.data ?? []).find((t) => t.id === detail?.thread.targetId);
       const runsOnCloud = Boolean(currentTarget?.machineId);
-      const usesOfficialModel =
-        composer.routeId === "official" || composer.modelKey.startsWith("official/");
+      const usesOfficialModel = isOfficialSelection(composer.routeId, composer.modelKey);
       if (runsOnCloud || usesOfficialModel) {
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
         if (missing.length > 0) {
@@ -904,6 +908,16 @@ function ThreadPageContent({
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempTurnId);
             }
+            // Another member's turn is running (it acts with their models and keys, so it
+            // takes no input from us): hold the message and send it once the thread is idle.
+            if (errorCode(err) === "turn_owner_only") {
+              enqueueLocalPending(
+                targetThreadId,
+                text,
+                outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+              );
+              return;
+            }
             // A live turn already owns the thread (e.g. older server without SendOrSteer,
             // or a turn finishing up): seamlessly steer into it, or queue locally to
             // auto-merge & send as soon as the slot frees — never toast 409!
@@ -957,6 +971,7 @@ function ThreadPageContent({
                     // auto-merges with any other queued messages and sends once idle.
                     if (
                       errorCode(steerErr) === "no_active_turn" ||
+                      errorCode(steerErr) === "turn_owner_only" ||
                       /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
                         steerErr.message,
                       )
@@ -992,6 +1007,7 @@ function ThreadPageContent({
       clearDraft,
       clearAttachments,
       restoreToComposer,
+      enqueueLocalPending,
     ],
   );
 
@@ -1121,6 +1137,15 @@ function ThreadPageContent({
           });
         },
         onError: (err) => {
+          if (errorCode(err) === "turn_owner_only") {
+            // Another member's turn: hold the row locally; it sends once the thread is idle.
+            useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
+              status: "queued",
+              localOnly: true,
+              steerId: undefined,
+            });
+            return;
+          }
           if (
             errorCode(err) === "no_active_turn" ||
             /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
@@ -1155,8 +1180,14 @@ function ThreadPageContent({
       if (localFlushInFlightRef.current) return;
       const queue =
         useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? [];
+      // Rows queued before this page showed the thread are only sent on an explicit
+      // "Send now"; otherwise they are settled against the server first (TON-129).
       const pending = queue.filter(
-        (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+        (q) =>
+          q.localOnly &&
+          q.acknowledgedAt === undefined &&
+          !q.busy &&
+          (opts?.manual || !q.restored),
       );
       if (pending.length === 0) return;
       localFlushInFlightRef.current = true;
@@ -1235,7 +1266,7 @@ function ThreadPageContent({
           },
           onError: (err) => {
             localFlushInFlightRef.current = false;
-            if (errorCode(err) === "turn_already_active") {
+            if (errorCode(err) === "turn_already_active" || errorCode(err) === "turn_owner_only") {
               // Live turn is still tearing down or closed its stdin: keep the exact same
               // rows quietly in place and wait until idle (or bounded backoff if idle).
               useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
@@ -1287,28 +1318,67 @@ function ThreadPageContent({
   // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
     if (!threadId || steerQueue.length === 0) return;
-    const deliveredIds = new Set<string>();
-    if (stream) {
-      for (const id of stream.blockOrder) {
-        const blk = stream.blocksById[id];
-        if (blk?.kind === "steer") {
-          if (blk.steerId) deliveredIds.add(blk.steerId);
-          if (blk.mergedSteerIds) {
-            for (const mid of blk.mergedSteerIds) deliveredIds.add(mid);
-          }
-        }
-      }
-    }
     const next = acknowledgeSteers(
       steerQueue,
       (turnId) => stream?.turnsById[turnId]?.steers,
       Date.now(),
-      deliveredIds,
+      collectDeliveredSteerIds(stream),
     );
     if (next) {
       useThreadInteractionStore.getState().setSteerQueue(threadId, next);
     }
   }, [threadId, stream, steerQueue]);
+
+  // Queued messages restored from storage are never sent on their own (TON-129): another tab
+  // or browser may have rewound the conversation or consumed them meanwhile. Once the server
+  // detail is in (not a disk snapshot), drop the ones whose turn is gone and put the rest
+  // back in the composer, unless the server says their turn is still live.
+  React.useLayoutEffect(() => {
+    if (threadId) useThreadInteractionStore.getState().markSteersRestored(threadId);
+  }, [threadId]);
+  const serverDetailLoaded = Boolean(
+    detail && stream && !stream.hydratedFromSnapshot && !detailFetching,
+  );
+  React.useEffect(() => {
+    if (!threadId || !serverDetailLoaded || !detail) return;
+    const interactions = useThreadInteractionStore.getState();
+    let queue = interactions.steerQueueByThread[threadId] ?? [];
+    if (!queue.some((q) => q.restored && q.acknowledgedAt === undefined)) return;
+    // Settle what the stream already shows as delivered first (effect order independent).
+    const fresh = useThreadStreamStore.getState().threads[threadId];
+    const acked = acknowledgeSteers(
+      queue,
+      (turnId) => fresh?.turnsById[turnId]?.steers,
+      Date.now(),
+      collectDeliveredSteerIds(fresh),
+    );
+    if (acked) {
+      interactions.setSteerQueue(threadId, acked);
+      queue = acked;
+    }
+    const known = new Set((detail.turns ?? []).map((t) => t.id));
+    const streamTurns = fresh?.turnsById ?? {};
+    const oldestIndex = detail.oldestTurnIndex ?? 1;
+    const { drop, toComposer } = settleRestoredSteers(queue, {
+      liveActiveTurnId,
+      turnExists: (turnId) => {
+        if (known.has(turnId) || turnId in streamTurns) return true;
+        // The detail only holds the newest turns: a turn older than its window may still
+        // exist, so only a thread with no older history proves the turn is gone.
+        return Boolean(detail.hasMoreTurns) && oldestIndex > 1;
+      },
+    });
+    if (drop.length === 0 && toComposer.length === 0) return;
+    const settledIds = new Set([...drop, ...toComposer].map((q) => q.id));
+    useThreadInteractionStore
+      .getState()
+      .setSteerQueue(threadId, (prev) => prev.filter((q) => !settledIds.has(q.id)));
+    if (toComposer.length > 0) {
+      const merged = mergeQueuedSteers(toComposer);
+      restoreToComposer(merged.text, merged.attachments);
+      toast.message("Unsent message moved back to the composer");
+    }
+  }, [threadId, serverDetailLoaded, detail, liveActiveTurnId, steerQueue, restoreToComposer]);
 
   // When a turn ends without consuming queued steers, combine them and send together
   // (or restore to composer if the turn was explicitly cancelled).
@@ -1451,7 +1521,7 @@ function ThreadPageContent({
       });
       return;
     }
-    toast.message("Queued — will steer as soon as the current tool/subagent finishes");
+    toast.message("Queued — the agent reads it at its next step");
   };
 
   const handleCancel = () => {
@@ -1873,6 +1943,7 @@ function ThreadPageContent({
   );
 
   return (
+    <ThreadReadOnlyContext.Provider value={readOnly}>
     <ThreadEntityResolverProvider
       projectId={thread?.projectId}
       captainId={isBot ? threadId : thread?.captainId}
@@ -1954,7 +2025,7 @@ function ThreadPageContent({
                   "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left transition-colors outline-none",
                   hasSecondaryTabs
                     ? isThreadTabActive
-                      ? "border-[0.5px] border-border-1 bg-card text-caption font-medium text-foreground shadow-plate"
+                      ? "border-[0.5px] border-border-1 bg-card text-caption text-foreground shadow-plate"
                       : "border-[0.5px] border-transparent text-caption text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                     : "-ml-1.5 text-label hover:bg-secondary",
                 )}
@@ -1996,9 +2067,18 @@ function ThreadPageContent({
                 )}
                 {thread?.visibility === "private" && (
                   <Lock
-                    aria-label="Private thread (only visible to you)"
+                    aria-label="Private thread (only you and its editors can see it)"
                     className="size-3 shrink-0 text-muted-foreground-2"
                   />
+                )}
+                {readOnly && (
+                  <span
+                    data-slot="thread-view-only-chip"
+                    title="You can view this thread but not change it"
+                    className="inline-flex shrink-0 items-center rounded-sm bg-secondary/80 px-1 py-px text-[10.5px] font-medium text-muted-foreground-1"
+                  >
+                    View only
+                  </span>
                 )}
                 {thread?.integrationBotId && (
                   <span
@@ -2024,9 +2104,14 @@ function ThreadPageContent({
                 >
                   {thread?.title || (isLoading ? "Loading…" : "Thread")}
                 </span>
-                {isThreadTabActive && (
-                  <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
-                )}
+                {/* Always rendered (fades only) so switching tabs never changes this tab's width. */}
+                <Pencil
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity",
+                    isThreadTabActive && "group-hover/title:opacity-100",
+                  )}
+                />
               </button>
 
               {/* Files browser tab */}
@@ -2054,7 +2139,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingFilesTab
-                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      ? "border-border-1 bg-card text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2119,14 +2204,14 @@ function ThreadPageContent({
                         }
                       }}
                       className={cn(
-                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          ? "border-border-1 bg-card text-foreground shadow-plate"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
                       {fileIconForName(fileName, "size-3.5")}
-                      <span className="min-w-0 truncate">{fileName}</span>
+                      <span className="min-w-0 flex-1 truncate">{fileName}</span>
                       <button
                         type="button"
                         aria-label={`Close ${fileName}`}
@@ -2175,7 +2260,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingChangesTab
-                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      ? "border-border-1 bg-card text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2242,9 +2327,9 @@ function ThreadPageContent({
                         }
                       }}
                       className={cn(
-                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          ? "border-border-1 bg-card text-foreground shadow-plate"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
@@ -2254,7 +2339,7 @@ function ThreadPageContent({
                           browserTab.loading && "animate-pulse",
                         )}
                       />
-                      <span className="min-w-0 truncate">{label}</span>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
                       <button
                         type="button"
                         aria-label={`Close browser tab ${label}`}
@@ -2428,13 +2513,8 @@ function ThreadPageContent({
                       ? thread?.checkoutStatus?.repo || project?.name || "the repository"
                       : undefined
                   }
-                  setupEnvironment={
-                    setupView && thread ? (
-                      <SetupEnvironmentBlock view={setupView} thread={thread} />
-                    ) : null
-                  }
-                  setupPhase={setupView?.phase ?? null}
-                  hasQueuedMessages={steerQueue.length > 0}
+                  setupView={setupView}
+                  setupThread={thread}
                 />
               )}
 
@@ -2620,7 +2700,7 @@ function ThreadPageContent({
                   )}
 
                   {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
-                  {activeTrayKind === "approval" && activeApproval && (
+                  {activeTrayKind === "approval" && activeApproval && !readOnly && (
                     <ApprovalTray
                       threadId={threadId ?? ""}
                       targetId={thread?.targetId}
@@ -2635,7 +2715,7 @@ function ThreadPageContent({
                     />
                   )}
 
-                  {activeTrayKind === "question" && activeQuestion && (
+                  {activeTrayKind === "question" && activeQuestion && !readOnly && (
                     <QuestionTray
                       threadId={threadId ?? ""}
                       block={activeQuestion}
@@ -2649,7 +2729,7 @@ function ThreadPageContent({
                     />
                   )}
 
-                  {activePlan && planDock !== "hidden" && (
+                  {activePlan && planDock !== "hidden" && !readOnly && (
                     <PlanTray
                       threadId={threadId ?? ""}
                       plan={activePlan}
@@ -2665,6 +2745,7 @@ function ThreadPageContent({
                   )}
 
                   {/* 3. Messages sent while running (waiting for next turn boundary) */}
+                  {!readOnly && (
                   <SteerQueue
                     items={steerQueue}
                     onEdit={handleEditQueued}
@@ -2676,8 +2757,21 @@ function ThreadPageContent({
                         : undefined
                     }
                   />
+                  )}
 
-                  {/* 4. Composer Card */}
+                  {/* 4. Credits, only when this thread's model or machine is billed and the
+                      workspace can't pay for it (TON-92) */}
+                  {!readOnly && (
+                  <ComposerCreditsNotice
+                    usesOfficialModel={isOfficialSelection(routeId, modelKey)}
+                    runsOnCloud={Boolean(target?.machineId)}
+                  />
+                  )}
+
+                  {/* 5. Composer Card (a quiet "View only" line for read-only viewers, TON-116) */}
+                  {readOnly ? (
+                    <ReadOnlyComposer ownerName={ownerName} isCaptain={thread?.isCaptain} />
+                  ) : (
                   <ComposerCard
                     threadId={threadId}
                     docked={threadLayout.isPhone}
@@ -2723,6 +2817,7 @@ function ThreadPageContent({
                       if (threadId) removeAttachment(id, threadId);
                     }}
                   />
+                  )}
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
                   <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
@@ -2800,5 +2895,6 @@ function ThreadPageContent({
       />
     </div>
     </ThreadEntityResolverProvider>
+    </ThreadReadOnlyContext.Provider>
   );
 }

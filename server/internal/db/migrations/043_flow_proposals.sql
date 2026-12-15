@@ -1,4 +1,4 @@
--- 036_flow_proposals.sql: changes to a flow that crew (or the owner) ask for. Only the captain
+-- 043_flow_proposals.sql: changes to a flow that crew (or the owner) ask for. Only the captain
 -- (or the owner) applies them: accepting applies the optional spec and marks the proposal
 -- accepted. Kind and state are TEXT validated in Go, so new values need no migration.
 

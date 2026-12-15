@@ -14,6 +14,41 @@ export type ToolCategory =
   | "subagent"
   | "other";
 
+/**
+ * What a tool call does, whatever the harness calls the tool (Claude `Bash`, Codex
+ * `commandExecution`, OpenCode `bash` are all "shell"). Set by the server's tool table.
+ */
+export type ToolKind =
+  | "read"
+  | "list"
+  | "search"
+  | "edit"
+  | "shell"
+  | "web_fetch"
+  | "web_search"
+  | "subagent"
+  | "mcp"
+  | "peer_message"
+  | "peer_list"
+  | "task_stop"
+  | "task_output"
+  | "plan_enter"
+  | "plan_exit"
+  | "question"
+  | "tool_search"
+  | "todo"
+  | "skill"
+  | "compaction"
+  | "image_view"
+  | "schedule"
+  | "other";
+
+/**
+ * How the transcript shows a tool call: a rich card, one step line, one muted line that never
+ * shows the CLI's raw output, or nothing (harness plumbing / a call with its own card).
+ */
+export type ToolDisplay = "card" | "line" | "quiet" | "hidden";
+
 export type DiffFileStatus = "added" | "modified" | "deleted" | "renamed";
 
 export interface DiffFileSummary {
@@ -54,7 +89,9 @@ export type PlanStatus =
   | "approved"
   | "changes_requested"
   | "edited_and_approved"
-  | "superseded";
+  | "superseded"
+  /** The agent entered plan mode on its own and carried on with the plan (no review). */
+  | "proceeding";
 
 export type PlanDecision = "approve" | "request_changes" | "edit_and_approve";
 
@@ -100,6 +137,9 @@ export interface ToolCallBlock extends ChatBlockBase {
   callId: string;
   toolName: string;
   category: ToolCategory;
+  /** Absent on servers older than the tool table; the client falls back to the name. */
+  toolKind?: ToolKind;
+  display?: ToolDisplay;
   status: ToolCallStatus;
   input: Record<string, unknown>;
   output?: unknown;

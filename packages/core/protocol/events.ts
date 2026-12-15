@@ -19,6 +19,8 @@ import type {
   ToolCallDiff,
   ToolCallStatus,
   ToolCategory,
+  ToolDisplay,
+  ToolKind,
 } from "./blocks";
 import type { QuotaStatus, QuotaWindow } from "./models";
 import type {
@@ -78,6 +80,8 @@ export interface ToolCallStartedEvent {
   callId: string;
   toolName: string;
   category?: ToolCategory;
+  toolKind?: ToolKind;
+  display?: ToolDisplay;
   input: Record<string, unknown>;
   startedAt?: string;
 }
@@ -122,6 +126,8 @@ export interface PlanProposedEvent {
   title?: string;
   overview?: string;
   markdown: string;
+  /** "proceeding": the agent went ahead without review; absent: waiting for review. */
+  status?: "proceeding";
 }
 
 export interface PlanDecidedEvent {
@@ -548,6 +554,12 @@ export type WorkspaceEvent =
       /** A connector was created, changed, deleted, or its runner status changed. */
       type: "connectors.updated";
       status?: string;
+      ts?: string;
+    }
+  | {
+      /** A chat account was linked to, or unlinked from, the signed-in user (sent to them only). */
+      type: "connector.account_linked" | "connector.account_unlinked";
+      linked?: import("./connectors").ConnectorLinkedAccount;
       ts?: string;
     }
   | {

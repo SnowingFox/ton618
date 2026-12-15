@@ -49,6 +49,9 @@ var (
 	// ErrMockDisabled rejects developer mock sign-in sessions and keys on a server without
 	// TON618_DEV_AUTH (a database that once held mock data never signs anyone in with it).
 	ErrMockDisabled = fmt.Errorf("%w: developer mock sign-in is disabled on this server", ErrUnauthorized)
+	// ErrNotMember rejects a user API key whose creator is no longer a member of the key's
+	// workspace (removed, or the account is gone). TON-105.
+	ErrNotMember = fmt.Errorf("%w: the key's owner is no longer a member of its workspace", ErrUnauthorized)
 	// ErrInvalidInput rejects malformed admin requests (bad scope, empty name).
 	ErrInvalidInput = errors.New("invalid input")
 )
@@ -80,7 +83,8 @@ type Options struct {
 	// LocalSecret is the local owner secret (LoadOrCreateLocalSecret; "" = none). Presented
 	// as a ton_ls_ bearer token or the ton618_ls cookie it is the local owner in local mode.
 	LocalSecret string
-	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes).
+	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes). The
+	// server passes DeriveCSRFSecret(secret key file) so tokens survive restarts.
 	CSRFSecret []byte
 }
 
@@ -163,6 +167,17 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 		s.csrfSecret = buf
 	}
 	return s
+}
+
+// DeriveCSRFSecret derives the CSRF HMAC key from the server's persistent secret key (the
+// TON618_SECRET_KEY_FILE key), so CSRF tokens survive restarts and deploys. The secret key
+// itself is never used as the HMAC key.
+func DeriveCSRFSecret(secretKey []byte) []byte {
+	if len(secretKey) == 0 {
+		return nil
+	}
+	sum := sha256.Sum256(append([]byte("ton618-csrf-secret-v1:"), secretKey...))
+	return sum[:]
 }
 
 func (s *Service) csrfKey() []byte {
@@ -475,15 +490,11 @@ func (s *Service) resolveAPIKey(ctx context.Context, token string) (Principal, e
 	if row.UserIsMock && !s.devAuth {
 		return Principal{}, ErrMockDisabled
 	}
-	s.touch("k:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchAPIKey(ctx, row.ID, now) })
-	role := Role(row.UserRole)
-	if row.Kind == "service" || role == "" {
-		// Service keys act for the workspace, not a person: member rights unless scoped admin.
-		role = RoleMember
-		if containsScope(row.Scopes, ScopeAdmin) || containsScope(row.Scopes, ScopeAll) {
-			role = RoleAdmin
-		}
+	role, err := s.apiKeyRole(row)
+	if err != nil {
+		return Principal{}, err
 	}
+	s.touch("k:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchAPIKey(ctx, row.ID, now) })
 	rpm := row.RateLimitRPM
 	if rpm <= 0 {
 		rpm = row.PlanRPM
@@ -497,6 +508,39 @@ func (s *Service) resolveAPIKey(ctx context.Context, token string) (Principal, e
 	}
 	return Principal{Kind: PrincipalUser, WorkspaceID: row.WorkspaceID, UserID: row.UserID, Role: role,
 		APIKeyID: row.ID, Scopes: scopes, RateLimitRPM: rpm, IsMock: row.UserIsMock}, nil
+}
+
+// apiKeyRole is the role a key acts with in its workspace, read on every use so it follows the
+// membership (TON-105):
+//   - a user key acts with its creator's current workspace_members role in the key's workspace,
+//     never users.role (every sign-up is "owner" of their own personal workspace); a creator who
+//     is no longer a member gets ErrNotMember, so a removed member's key stops working and a
+//     demoted admin's key loses admin rights at once;
+//   - a service key acts for the workspace, not a person: member rights unless scoped admin;
+//   - in local auth mode the local owner's keys keep owner rights in every workspace, like the
+//     local owner itself (it may act in workspaces it has no membership row in).
+//
+// Scopes still apply on top of the role (Principal.HasScope, IsAdmin).
+func (s *Service) apiKeyRole(row db.APIKeyRow) (Role, error) {
+	if row.Kind == "service" {
+		if containsScope(row.Scopes, ScopeAdmin) || containsScope(row.Scopes, ScopeAll) {
+			return RoleAdmin, nil
+		}
+		return RoleMember, nil
+	}
+	switch role := Role(row.MemberRole); role {
+	case RoleOwner, RoleAdmin, RoleMember:
+		return role, nil
+	}
+	if s.LocalMode() {
+		switch strings.TrimSpace(row.UserID) {
+		case s.userID:
+			return RoleOwner, nil
+		case "":
+			return RoleMember, nil // legacy local keys without a creator
+		}
+	}
+	return "", ErrNotMember
 }
 
 func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTokenRow, error) {
@@ -517,9 +561,16 @@ func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTok
 	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) {
 		return db.NodeTokenRow{}, ErrExpired
 	}
+	// Device and pool tokens slide (TON-123): each use pushes expires_at to now + NodeTokenIdleTTL
+	// (the store does it with the last-used touch), so a computer that keeps connecting stays
+	// paired and a token that sits unused (lost laptop, leaked daemon.json) dies on its own.
 	s.touch("n:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchNodeToken(ctx, row.ID, now) })
 	return row, nil
 }
+
+// NodeTokenIdleTTL is how long a device or pool node token stays valid without being used
+// (TON-123). Every daemon (re)registration renews it; db.TouchNodeToken applies it.
+const NodeTokenIdleTTL = db.NodeTokenIdleTTL
 
 // touch records last_used_at in the background, at most once a minute per token.
 func (s *Service) touch(key string, now time.Time, fn func(ctx context.Context) error) {
@@ -538,7 +589,8 @@ func (s *Service) touch(key string, now time.Time, fn func(ctx context.Context) 
 }
 
 // IssueNodeToken mints a token that may only register as nodeID (machine tokens are also
-// fenced to one instance generation). ttl <= 0 means no expiry.
+// fenced to one instance generation). ttl <= 0 means no fixed expiry: machine tokens then never
+// expire, device and pool tokens start with NodeTokenIdleTTL, renewed on every use (TON-123).
 func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error) {
 	if s.store == nil {
 		return "", errors.New("auth: no token store")
@@ -566,6 +618,9 @@ func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind,
 		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), NodeID: nodeID, Kind: kind,
 		MachineID: strings.TrimSpace(machineID), Generation: generation, SecretHash: HashSecret(secret),
 		Label: DisplayPrefix(secret), CreatedAt: now,
+	}
+	if ttl <= 0 && kind != "machine" {
+		ttl = NodeTokenIdleTTL
 	}
 	if ttl > 0 {
 		exp := now.Add(ttl)
@@ -641,6 +696,32 @@ func (s *Service) RevokeTurnToken(ctx context.Context, token string) {
 	if s.values != nil {
 		_ = s.values.DeleteValue(ctx, turnTokenKVKey+hash)
 	}
+}
+
+// RevokeUserTurnTokens forgets the live turn tokens this instance minted for userID in
+// workspaceID (they were removed from it). Turns still running on their behalf lose their
+// gateway and `ton` access; new turns mint fresh tokens. Tokens another server instance
+// minted live in its memory and expire with their turn (at most MaxTurnTokenTTL).
+func (s *Service) RevokeUserTurnTokens(ctx context.Context, workspaceID, userID string) int {
+	workspaceID, userID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID)
+	if workspaceID == "" || userID == "" {
+		return 0
+	}
+	var hashes []string
+	s.turnMu.Lock()
+	for h, e := range s.turns {
+		if e.p.WorkspaceID == workspaceID && e.p.UserID == userID {
+			hashes = append(hashes, h)
+			delete(s.turns, h)
+		}
+	}
+	s.turnMu.Unlock()
+	if s.values != nil {
+		for _, h := range hashes {
+			_ = s.values.DeleteValue(ctx, turnTokenKVKey+h)
+		}
+	}
+	return len(hashes)
 }
 
 func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal, error) {

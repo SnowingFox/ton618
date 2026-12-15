@@ -43,6 +43,10 @@ type Options struct {
 	// App is the deployment's own GitHub App (TON618_GITHUB_APP_*). When set it wins over the
 	// manifest-registered app in the database, which stays the self-host fallback.
 	App *StaticApp
+	// MultiTenant: workspaces belong to different people (jwt auth mode). The app's own list
+	// of installations is then never copied into a workspace; installations are linked only
+	// through a user's token, like with App (TON-117).
+	MultiTenant bool
 }
 
 // StaticApp is a GitHub App configured by the deployment (environment variables) instead of
@@ -80,6 +84,8 @@ type Platform struct {
 	now      func() time.Time
 	syncGap  time.Duration
 	static   *StaticApp
+	// multiTenant: never copy the app's installation list into a workspace (Options.MultiTenant).
+	multiTenant bool
 
 	mu         sync.Mutex
 	app        *loadedApp
@@ -108,7 +114,7 @@ func New(opts Options) *Platform {
 	p := &Platform{
 		db: opts.DB, box: opts.Secrets, http: opts.HTTPClient, sink: opts.Telemetry, now: opts.Now,
 		api: strings.TrimRight(opts.APIBaseURL, "/"), web: strings.TrimRight(opts.WebBaseURL, "/"),
-		syncGap: opts.InstallSyncInterval, static: opts.App,
+		syncGap: opts.InstallSyncInterval, static: opts.App, multiTenant: opts.MultiTenant,
 		instTokens: map[string]Token{}, lastSync: map[string]time.Time{}, userLocks: map[string]*sync.Mutex{},
 	}
 	if p.http == nil {
@@ -508,7 +514,7 @@ func (p *Platform) AppInstallations(ctx context.Context) ([]Installation, error)
 // installations GitHub no longer reports. installedBy maps installation id → user id
 // (optional).
 func (p *Platform) SyncInstallations(ctx context.Context, workspaceID string) ([]Installation, error) {
-	if p.static != nil {
+	if p.static != nil || p.multiTenant {
 		// One app serves every workspace: never link another tenant's installations here. Only
 		// the installations this workspace already linked (through a user) are refreshed.
 		list, err := p.RefreshLinkedInstallations(ctx, workspaceID)
@@ -678,21 +684,46 @@ func ReadPermissions(app map[string]string) map[string]string {
 	return out
 }
 
+// WritePermissions narrows the app's permissions for a write token to what pushing code and
+// opening pull requests need (TON-123: least privilege): contents and pull_requests at the
+// app's level (write when granted), issues for PR comments and labels, metadata read.
+// workflows (which can read Actions secrets through a pushed workflow), administration,
+// members and everything else are left out; read-only permissions the app has are kept read.
+func WritePermissions(app map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range app {
+		if v == "" {
+			continue
+		}
+		switch k {
+		case "contents", "pull_requests", "issues":
+			out[k] = v
+		case "metadata", "checks", "statuses":
+			out[k] = "read"
+		}
+	}
+	if len(out) == 0 {
+		out["contents"] = "read"
+	}
+	return out
+}
+
 // RepoToken mints an installation token limited to one repository ("owner/name"): read-only
-// permissions unless write. db.ErrNotFound when no installation covers the repository.
+// permissions unless write, and a write token only with WritePermissions. db.ErrNotFound when
+// no installation covers the repository.
 func (p *Platform) RepoToken(ctx context.Context, workspaceID, ownerRepo string, write bool) (Token, int64, error) {
 	in, err := p.InstallationForRepo(ctx, workspaceID, ownerRepo)
 	if err != nil {
 		return Token{}, 0, err
 	}
 	_, name, _ := strings.Cut(ownerRepo, "/")
-	var perms map[string]string
-	if !write {
-		a, err := p.loadApp(ctx)
-		if err != nil {
-			return Token{}, 0, err
-		}
-		perms = ReadPermissions(p.appPermissions(ctx, a))
+	a, err := p.loadApp(ctx)
+	if err != nil {
+		return Token{}, 0, err
+	}
+	perms := ReadPermissions(p.appPermissions(ctx, a))
+	if write {
+		perms = WritePermissions(p.appPermissions(ctx, a))
 	}
 	t, err := p.InstallationToken(ctx, in.InstallationID, []string{name}, perms)
 	return t, in.InstallationID, err

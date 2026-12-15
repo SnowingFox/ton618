@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly ton618 backup (kept on this host, 14 days)
+
+[Timer]
+# 03:30 Asia/Shanghai, before unattended upgrades (20:00 UTC) and their reboot window
+# (20:30 UTC), so every night's updates and reboot start from a fresh backup.
+OnCalendar=*-*-* 19:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target

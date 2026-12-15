@@ -1,13 +1,15 @@
 # Lighthouse deploy (ton618.ai-skills.sh)
 
 Production runs on one Tencent Lighthouse host (`170.106.106.170`, Ubuntu 24.04, 2 vCPU,
-3.6 GB RAM) behind a Cloudflare Tunnel. Nothing listens on a public port except SSH.
+3.6 GB RAM) behind a Cloudflare Tunnel. Nothing is reachable on a public port, SSH included:
+SSH goes through the tunnel too (see [SSH](#ssh-through-the-tunnel-ton-111)).
 
 | Public | Tunnel → host | Service |
 |---|---|---|
 | `ton618.ai-skills.sh/{api,ws,gateway}` | `127.0.0.1:8000` | `ton618-server` (Go, jwt auth) |
 | `ton618.ai-skills.sh/*` (everything else) | `127.0.0.1:3000` | `ton618-site` (apps/site, `next start`) |
 | `docs-ton618.ai-skills.sh` | `127.0.0.1:8001` | `ton618-docs` (apps/docs, `next start`) |
+| `ssh-ton618.ai-skills.sh` | `localhost:22` | `sshd` (keys only; `cloudflared access ssh` on the client) |
 | n/a | `127.0.0.1:5432` | Postgres 17 (Docker `ton618-postgres`, volume `ton618_pgdata`) |
 | n/a | `127.0.0.1:8100` | `ton618-gateway` (Official model gateway, Go) |
 | n/a | `10.86.0.1:3425` | `magpie` (Official supply; dummy link, keys enforced, nftables: ton618-gw and root only) |
@@ -46,14 +48,16 @@ deploy/lighthouse/deploy.sh            # origin/main
 deploy/lighthouse/deploy.sh <ref>      # any commit, branch or tag
 ```
 
-It needs `go`, `git`, `rsync` and the SSH key `~/.ssh/id_ed25519_ton618_deploy` (override with
-`TON618_DEPLOY_HOST`, `TON618_DEPLOY_KEY`). It:
+It needs `go`, `git`, `rsync`, `cloudflared`, the SSH key `~/.ssh/id_ed25519_ton618_deploy`
+(override with `TON618_DEPLOY_HOST`, `TON618_DEPLOY_KEY`) and the `~/.ssh/config` block from
+[SSH](#ssh-through-the-tunnel-ton-111), since public :22 is closed. It:
 
 1. cross-compiles `ton618-server` for linux/amd64 on your machine;
 2. uploads it with a `git archive` of the ref;
 3. runs `remote.sh setup` on the host (idempotent): a 4 GB swapfile, Node and Bun under
-   `/usr/local`, the `ton618` system user, `/var/lib/ton618`, Postgres, and the systemd units
-   from `systemd/`;
+   `/usr/local`, the `ton618` system user, `/var/lib/ton618`, Postgres, the systemd units
+   from `systemd/`, the SSH hardening from `ssh/`, the nightly backup from `backup/` and
+   unattended security updates (`apt/`);
 4. runs `remote.sh release`: `bun install`, `next build` for docs and site (on the host, about
    3 minutes; the swap covers the build peak), switches `/opt/ton618/current` to
    `/opt/ton618/releases/<rev>`, restarts the three services and keeps the last 3 releases;
@@ -77,17 +81,137 @@ For the server alone, `/opt/ton618/bin/ton618-server.prev` is the previous binar
   - State lives in `/var/lib/ton618`: `secret.key`, `blobs/`, `worktrees/`.
 - The units run as the unprivileged `ton618` user with `ProtectSystem=strict`.
 
+## SSH through the tunnel (TON-111)
+
+Public port 22 is closed. SSH reaches the host only through the Cloudflare Tunnel: the ingress
+rule `ssh-ton618.ai-skills.sh -> ssh://localhost:22` in `/etc/cloudflared/config.yml` (above the
+catch-all), and the DNS route `cloudflared tunnel route dns ac507941 ssh-ton618.ai-skills.sh`.
+The hostname carries no Cloudflare Access policy, so the SSH key is what authenticates, as
+before; the difference is that only Cloudflare's edge can open a TCP connection to sshd.
+
+On each operator machine, install `cloudflared` (`brew install cloudflared`) and append to
+`~/.ssh/config`:
+
+```sshconfig
+Host 170.106.106.170 ton618-prod
+    HostName 170.106.106.170
+    User ubuntu
+    IdentityFile ~/.ssh/id_ed25519_ton618_deploy
+    IdentitiesOnly yes
+    ProxyCommand /opt/homebrew/bin/cloudflared access ssh --hostname ssh-ton618.ai-skills.sh
+```
+
+Because the block matches the IP, `deploy.sh`, `rsync` and every `ssh ubuntu@170.106.106.170`
+keep working unchanged. Use `which cloudflared` for the path on Linux. Check it with
+`ssh ton618-prod 'echo $SSH_CONNECTION'`: the peer is `127.0.0.1`.
+
+On the host (`remote.sh setup` installs both, idempotently; `remote.sh ssh` runs only this part):
+
+- `ssh/00-ton618-hardening.conf` -> `/etc/ssh/sshd_config.d/`: `PasswordAuthentication no`,
+  `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `X11Forwarding no`. It loads before
+  cloud-init's `50-cloud-init.conf` (whose `PasswordAuthentication yes` is commented out too),
+  and sshd keeps the first value it reads; `sudo sshd -T | grep -E 'password|root'` shows the
+  result.
+- `ssh/ton618-ssh.nft` -> `/etc/ton618/ton618-ssh.nft`, loaded at boot by
+  `ton618-ssh-firewall.service`: its own nftables table `inet ton618_ssh` accepts :22 from
+  loopback (where cloudflared connects) and established connections and drops the rest. It does
+  not touch Tencent's `YJ-FIREWALL-INPUT` chain or `ton618_supply`. `setup` only turns it on when
+  cloudflared already has the `ssh://localhost:22` ingress, so a new host is never locked out.
+
+**Break-glass** when the tunnel is down: the Tencent Cloud console's VNC login as `ubuntu` with
+its password (kept on purpose; sudo is NOPASSWD, so the password is console-only, since sshd
+no longer takes passwords), or the console's "run command" (TAT agent, `tat_agent.service`,
+which dials out and is not affected by the firewall). The Lighthouse web console's OrcaTerm
+connects over SSH to :22 and no longer works. From either, `sudo systemctl stop
+ton618-ssh-firewall` reopens :22 (key logins only) until the next boot.
+
+Changing it: test with `sudo sshd -t`, keep a session open, `sudo systemctl reload ssh`, then
+open a new one. For the firewall, arm a rollback first
+(`sudo systemd-run --on-active=10min systemctl stop ton618-ssh-firewall`) and stop that timer
+once a new session works.
+
 ## Operate
 
 ```sh
-ssh -i ~/.ssh/id_ed25519_ton618_deploy ubuntu@170.106.106.170
+ssh ton618-prod            # = ssh -i ~/.ssh/id_ed25519_ton618_deploy ubuntu@170.106.106.170
 sudo systemctl status ton618-server ton618-site ton618-docs
 sudo journalctl -u ton618-server -f
 sudo docker exec -it ton618-postgres psql -U ton618 ton618
 ```
 
-Back up the database with
-`sudo docker exec ton618-postgres pg_dump -U ton618 ton618 | gzip > ton618-$(date +%F).sql.gz`.
+## Backups (TON-113)
+
+`ton618-backup.timer` runs `/usr/local/sbin/ton618-backup` (from `backup/`) every night at
+19:30 UTC (03:30 Asia/Shanghai). Each run writes one tar, root 0600, into
+`/var/backups/ton618` (0700) and keeps the newest 14:
+
+| In the tar | What |
+|---|---|
+| `db/ton618.pgdump`, `db/ton618_telemetry.pgdump` | `pg_dump -Fc` of every ton618 database in `ton618-postgres` |
+| `files.tar.gz` | `/var/lib/ton618` (`secret.key`, `local-secret`, `blobs/`; not `worktrees/`), `/etc/ton618` (env files, Postgres password, gateway keys, `backup.pass`), `/etc/cloudflared` (tunnel config and credentials) |
+| `INFO` | time, release, Postgres version, sizes and the row count of every table, read from the same snapshot as the dump |
+| `SHA256SUMS` | checksums of the above |
+
+`secret.key` seals the stored connector and BYOK secrets: a dump without it restores accounts
+but not their secrets, so the two always travel together. The tar holds every secret of the
+host, so treat each copy like `/etc/ton618`. Blobs are in it while they are small; if
+`du -sh /var/lib/ton618/blobs` grows past a few GB, move blobs to R2 (`TON618_R2_*`) instead.
+
+A failed run exits non-zero and leaves nothing behind, so the unit shows up in
+`systemctl --failed` and `journalctl -u ton618-backup -p err`.
+
+```sh
+sudo ton618-backup                 # back up now
+sudo ton618-backup list
+sudo ton618-backup drill           # restore the newest backup into throwaway restore_drill_*
+                                   # databases in the same Postgres, compare every table's row
+                                   # count with INFO, drop them; exits non-zero on any mismatch
+systemctl list-timers ton618-backup.timer
+journalctl -u ton618-backup -n 20
+```
+
+Run the drill after changing the backup or upgrading Postgres. Restore for real (the server is
+stopped so nothing writes in between):
+
+```sh
+F=/var/backups/ton618/ton618-<stamp>.tar
+W=$(sudo mktemp -d) && sudo tar -xf "$F" -C "$W" && sudo sh -c "cd $W && sha256sum -c SHA256SUMS"
+sudo systemctl stop ton618-server ton618-gateway
+sudo docker exec ton618-postgres psql -U ton618 -d postgres -c 'drop database ton618 with (force)' -c 'create database ton618'
+sudo sh -c "docker exec -i ton618-postgres pg_restore -U ton618 -d ton618 --no-owner --exit-on-error < $W/db/ton618.pgdump"
+# same for ton618_telemetry if wanted
+sudo tar -xzf "$W/files.tar.gz" -C / var/lib/ton618/secret.key var/lib/ton618/local-secret   # only on a new host
+sudo systemctl start ton618-gateway ton618-server && sudo rm -rf "$W"
+```
+
+On a rebuilt host, restore `/etc/ton618` and `/etc/cloudflared` from `files.tar.gz` before
+`deploy.sh` (setup keeps existing secrets and only generates missing ones), then the database
+as above.
+
+**Off-host copy: not set up yet.** The backups live on the same disk as the database, so they
+cover a bad migration or an operator mistake, not the loss of the host or the account. An
+off-host copy needs a place to put it (for example a Cloudflare R2 bucket with a token scoped
+to it), and it must be encrypted before it leaves the host, with the key kept off-host too.
+
+## Security updates (TON-112)
+
+`remote.sh setup` (or `remote.sh updates`) configures unattended-upgrades:
+
+- `/etc/apt/apt.conf.d/50unattended-upgrades` allows `${distro_codename}-security` (the Tencent
+  image ships it commented out, so the host went months without security fixes). `-updates`
+  stays off, as in Ubuntu's stock file. The original is kept as
+  `/root/50unattended-upgrades.bak-ton112`.
+- `Automatic-Reboot "true"` at 20:30 UTC (04:30 Asia/Shanghai; `Automatic-Reboot-Time` is in
+  host local time, and setup computes it from the time zone), only when an update needs it.
+  A reboot is about a minute of downtime; every service, Docker Postgres, cloudflared and the
+  SSH firewall start at boot.
+- `apt-daily-upgrade.timer` runs at 20:00 UTC (`apt/apt-daily-upgrade.timer.conf`), after the
+  19:30 UTC backup.
+
+Docker, cloudflared and Node come from their own sources and are not covered. Check now and then:
+`apt list --upgradable 2>/dev/null | grep -c -- -security` should be about 0, and
+`/var/log/unattended-upgrades/unattended-upgrades.log` should list `noble-security` among the
+allowed origins.
 
 ## Official gateway and magpie (TON-66)
 

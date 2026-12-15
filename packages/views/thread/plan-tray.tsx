@@ -38,6 +38,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { showPlanDecisionError } from "./plan-decision";
 
 export function extractPlanOverview(plan: PlanBlock): string {
   if (plan.overview && plan.overview.trim().length > 0) {
@@ -154,7 +155,7 @@ export function PlanTray({
             hasEdits ? "Plan updated & building" : "Plan approved — building",
           );
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };
@@ -181,7 +182,7 @@ export function PlanTray({
           setFeedback("");
           toast.success("Requested changes to plan");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => showPlanDecisionError(err),
       },
     );
   };
@@ -419,9 +420,11 @@ export function ResolvedPlanPill({
         ? "Plan edited & approved"
         : block.status === "changes_requested"
           ? "Requested plan changes"
-          : block.status === "proposed"
-            ? "Plan (not reviewed)"
-            : "Plan superseded";
+          : block.status === "proceeding"
+            ? "Planned, then proceeded"
+            : block.status === "proposed"
+              ? "Plan (not reviewed)"
+              : "Plan superseded";
 
   return (
     <CollapsibleStep

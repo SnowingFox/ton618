@@ -163,6 +163,8 @@ func (t *claudeActiveTurn) handleResult(
 
 	t.sawResult = true
 	t.cancelIdleCloseLocked()
+	// The main agent reached a result, so no tool call holds it in the foreground any more.
+	t.clearForegroundTasksLocked()
 	if stopReason != "" {
 		t.stopReason = stopReason
 	} else if subtype != "" && t.stopReason == "" {

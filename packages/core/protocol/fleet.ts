@@ -20,6 +20,9 @@ export interface CaptainCard extends Thread {
   preview?: string;
 }
 
+/** Upper bound (and default) for a captain's live crew threads; mirrors the server. */
+export const MAX_CONCURRENT_CREW = 32;
+
 export interface BotConfig {
   crewTargetId?: string;
   crewMachineId?: string;
@@ -404,6 +407,13 @@ export interface RewindTurnResult {
   filesRestored: boolean;
   /** Original user message of the rewound turn, so the composer can be prefilled. */
   userMessage: string;
+  /**
+   * Its attachments, ready for the composer: uploaded images point at `/api/attachments/{blobId}`
+   * (the turn's own attachment URL is gone with the turn). Absent on older servers.
+   */
+  attachments?: TurnAttachment[];
+  /** The rewound message was sent in plan mode. */
+  planMode?: boolean;
 }
 
 export interface BtwQuestionInput {

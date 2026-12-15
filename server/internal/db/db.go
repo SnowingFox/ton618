@@ -22,7 +22,8 @@ var ErrNotFound = errors.New("record not found")
 
 // DB wraps a pgxpool.Pool and exposes typed repositories for ton618.
 type DB struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	sealer SecretSealer // set once at startup (SetSecretSealer); nil = plaintext
 }
 
 // Open creates a pooled PostgreSQL connection and verifies connectivity.

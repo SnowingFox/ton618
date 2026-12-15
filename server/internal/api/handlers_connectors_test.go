@@ -145,7 +145,8 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 	}
 	var created protocol.Connector
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
-	if created.Name != "Lark" || created.BotName != "Conn Bot" || created.Lark == nil || !created.Lark.AppSecretSet || len(created.Lark.AllowedUsers) != 1 {
+	// allowedUsers ("allowed without linking") is accepted and ignored since TON-133 L6.
+	if created.Name != "Lark" || created.BotName != "Conn Bot" || created.Lark == nil || !created.Lark.AppSecretSet || len(created.Lark.AllowedUsers) != 0 {
 		t.Fatalf("unexpected created connector %+v lark=%+v", created, created.Lark)
 	}
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), created.ID) })
@@ -156,7 +157,7 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 		t.Fatalf("patch: %d %s", rec.Code, rec.Body.String())
 	}
 	full, _ := store.GetConnector(ctx, created.ID)
-	if full.Lark.AppSecret != "super-secret" || full.Name != "Team Lark" || len(full.Lark.AllowedUsers) != 2 {
+	if full.Lark.AppSecret != "super-secret" || full.Name != "Team Lark" || len(full.Lark.AllowedUsers) != 0 {
 		t.Fatalf("patch lost data: %+v", full.Lark)
 	}
 

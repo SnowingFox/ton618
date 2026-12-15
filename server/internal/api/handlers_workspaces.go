@@ -72,9 +72,7 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "create workspace failed")
 		return
 	}
-	if p.SessionID != "" && s.authSvc != nil {
-		_ = s.authSvc.SwitchSessionWorkspace(r.Context(), p.SessionID, ws.ID)
-	}
+	s.rotateSessionForWorkspace(w, r, p, ws.ID)
 	_ = s.db.SetUserDefaultWorkspace(r.Context(), p.UserID, ws.ID)
 	writeJSON(w, http.StatusCreated, ws)
 }
@@ -160,9 +158,8 @@ func (s *Server) handleSwitchWorkspace(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "workspace membership check failed")
 		return
 	}
-	if p.SessionID != "" && s.authSvc != nil {
-		_ = s.authSvc.SwitchSessionWorkspace(r.Context(), p.SessionID, wsID)
-	}
+	// TON-118: a workspace switch is a privilege change; a browser session gets a new token.
+	s.rotateSessionForWorkspace(w, r, p, wsID)
 	_ = s.db.SetUserDefaultWorkspace(r.Context(), p.UserID, wsID)
 	ws, err := s.db.GetWorkspace(r.Context(), wsID)
 	if err != nil {
@@ -256,6 +253,14 @@ func (s *Server) handleUpdateWorkspaceMember(w http.ResponseWriter, r *http.Requ
 		handleDBError(w, err, "member not found")
 		return
 	}
+	if curRole != string(newRole) && s.authSvc != nil {
+		// TON-118: a role change rotates the member's browser sessions on their next request.
+		_ = s.authSvc.MarkSessionsForRotation(r.Context(), targetUserID)
+	}
+	if s.realtimeHub != nil && newRole != auth.Role(curRole) {
+		// TON-124: their open sockets were authorized with the old role; they reconnect.
+		s.realtimeHub.DisconnectUser(wsID, targetUserID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"userId": targetUserID, "role": string(newRole)})
 }
 
@@ -291,6 +296,9 @@ func (s *Server) handleRemoveWorkspaceMember(w http.ResponseWriter, r *http.Requ
 		handleDBError(w, err, "member not found")
 		return
 	}
+	s.afterMemberRemoved(r.Context(), wsID, targetUserID)
+	// TON-118: end the removed member's sessions that are pointed at this workspace.
+	s.revokeRemovedMemberSessions(r.Context(), wsID, targetUserID, targetUserID == p.UserID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -457,9 +465,7 @@ func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "invitation not found or expired")
 		return
 	}
-	if p.SessionID != "" && s.authSvc != nil {
-		_ = s.authSvc.SwitchSessionWorkspace(r.Context(), p.SessionID, inv.WorkspaceID)
-	}
+	s.rotateSessionForWorkspace(w, r, p, inv.WorkspaceID)
 	_ = s.db.SetUserDefaultWorkspace(r.Context(), p.UserID, inv.WorkspaceID)
 	writeJSON(w, http.StatusOK, toInvitationDTO(inv))
 }

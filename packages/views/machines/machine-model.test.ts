@@ -227,6 +227,12 @@ describe("copy", () => {
     );
   });
 
+  test("a zero policy (machines off) never reads as 'after 1s' (TON-130 F6)", () => {
+    expect(
+      describeLifecyclePolicy({ idleSleepAfterSeconds: 0, hibernateAfterSeconds: 0, reclaimAfterSeconds: 0 }),
+    ).toBe("");
+  });
+
   test("wake stages map to transcript copy", () => {
     expect(machineStageCopy("waking")).toBe("Waking machine…");
     expect(machineStageCopy("restoring")).toBe("Restoring checkpoint…");
@@ -238,7 +244,7 @@ describe("copy", () => {
   test("machine failure codes get friendly copy and a fix link", () => {
     expect(machineFailureCopy("out_of_credits")?.link.to).toBe("/settings/billing");
     const model = machineFailureCopy("model_out_of_credits");
-    expect(model?.title).toBe("Out of credits");
+    expect(model?.title).toBe("Official models need credits");
     expect(model?.link.to).toBe("/settings/billing");
     expect(model?.body).not.toMatch(/own API key|Magpie|subscription/i);
     expect(machineFailureCopy("model_out_of_credits")?.link.to).toBe("/settings/billing");

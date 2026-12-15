@@ -126,10 +126,15 @@ type RegisteredPayload struct {
 	Node protocol.NodeInfo `json:"node"`
 }
 
+// WireTarget carries a target config to a daemon with its real environment values.
+// protocol.ExecutionTarget masks env in JSON (client-facing, TON-108); this conversion drops
+// its MarshalJSON so the daemon gets what it needs to run commands.
+type WireTarget protocol.ExecutionTarget
+
 // ExecOncePayload asks a remote daemon to execute a command on a specific target config.
 type ExecOncePayload struct {
-	Target  protocol.ExecutionTarget `json:"target"`
-	Request target.ExecRequest       `json:"request"`
+	Target  WireTarget         `json:"target"`
+	Request target.ExecRequest `json:"request"`
 }
 
 // ExecOnceResultPayload carries buffered command output back from the daemon.
@@ -139,8 +144,8 @@ type ExecOnceResultPayload struct {
 
 // ExecStreamStartPayload starts a long-lived streaming command on the daemon.
 type ExecStreamStartPayload struct {
-	Target  protocol.ExecutionTarget `json:"target"`
-	Request target.ExecRequest       `json:"request"`
+	Target  WireTarget         `json:"target"`
+	Request target.ExecRequest `json:"request"`
 }
 
 // StreamChunkPayload carries raw bytes (base64 encoded in JSON) for stdin/stdout/stderr.
@@ -218,3 +223,6 @@ func marshalFrame(id, typ string, payload any, errMsg string) (Frame, error) {
 		Error:   errMsg,
 	}, nil
 }
+
+// config returns the target config the daemon builds a target from.
+func (t WireTarget) config() protocol.ExecutionTarget { return protocol.ExecutionTarget(t) }

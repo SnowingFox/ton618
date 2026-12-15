@@ -92,6 +92,7 @@ import {
   DotGridLoader,
   HarnessLogo,
   MagpieLogo,
+  Skeleton,
   TextShimmer,
   Ton618Mark,
   Tooltip,
@@ -102,7 +103,6 @@ import {
   GitHubLogo,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
-import { LowCreditsPill } from "../billing/funding-sheet";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
@@ -302,6 +302,80 @@ function SidebarThreadRow({
 }
 
 const COLLAPSED_PROJECTS_STORAGE_KEY = "ton618.sidebar.projects.collapsed";
+
+/**
+ * Placeholder for one `SidebarThreadRow`, same box (`h-[30px]`, harness slot, title, time),
+ * so nothing moves when the threads arrive.
+ */
+export function SidebarThreadRowSkeleton({
+  titleWidth = "60%",
+}: {
+  titleWidth?: string;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="sidebar-thread-row-skeleton"
+      aria-hidden="true"
+      className="flex h-[30px] items-center gap-1 rounded-md pr-1"
+    >
+      <span className="flex h-full min-w-0 flex-1 items-center gap-2 pl-1.5">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <Skeleton className="size-3 rounded-[3px]" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <Skeleton className="h-3 rounded-[3px]" style={{ width: titleWidth }} />
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center pr-1">
+        <Skeleton className="h-2.5 w-5 rounded-[3px]" />
+      </span>
+    </div>
+  );
+}
+
+/** Placeholder groups: project label width, branch label width, one title width per row. */
+const SIDEBAR_GROUP_SKELETONS = [
+  { label: "42%", branch: "22%", rows: ["72%", "54%", "64%"] },
+  { label: "30%", branch: "34%", rows: ["58%", "68%"] },
+] as const;
+
+/**
+ * Placeholder for the project groups (`SidebarProjectGroupSection`): the `h-7` project
+ * header, an `h-6` branch header and its indented thread rows, with the real gaps. Shown
+ * only until the first thread list arrives.
+ */
+export function SidebarGroupsSkeleton(): React.JSX.Element {
+  return (
+    <div data-slot="sidebar-groups-loading" className="flex flex-col gap-3">
+      <span className="sr-only">Loading threads</span>
+      {SIDEBAR_GROUP_SKELETONS.map((group, gi) => (
+        <div key={gi} aria-hidden="true" className="flex flex-col gap-0.5">
+          <div className="flex h-7 items-center gap-1.5 pr-1 pl-2">
+            <Skeleton className="size-3.5 shrink-0 rounded-[3px]" />
+            <span className="min-w-0 flex-1">
+              <Skeleton className="h-3 rounded-[3px]" style={{ width: group.label }} />
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5 pb-1">
+            <div className="flex flex-col gap-0.5">
+              <div className="flex h-6 items-center gap-1.5 pr-1 pl-2">
+                <Skeleton className="size-3 shrink-0 rounded-[3px]" />
+                <span className="min-w-0 flex-1">
+                  <Skeleton className="h-2.5 rounded-[3px]" style={{ width: group.branch }} />
+                </span>
+              </div>
+              <div className="ml-[13px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5">
+                {group.rows.map((width, ri) => (
+                  <SidebarThreadRowSkeleton key={ri} titleWidth={width} />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function readCollapsedProjectGroups(): Record<string, boolean> {
   if (typeof window === "undefined") return {};
@@ -1157,6 +1231,11 @@ export function MainSidebar({
     () => groupSidebarThreads(threads, projects, pinnedProjects),
     [threads, projects, pinnedProjects],
   );
+  // First load only (`isPending` = no data yet). Grouping needs the projects too, else
+  // threads would flash under "Conversations" before moving into their project.
+  const groupsLoading =
+    threadsQuery.isPending ||
+    (projectsQuery.isPending && !bootstrapQuery.data?.projects);
 
   const fleetBadge = fleetQuery.data
     ? fleetQuery.data.needsAttentionCount > 0
@@ -1399,7 +1478,7 @@ export function MainSidebar({
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
 
-        {pinned.length > 0 && (
+        {!groupsLoading && pinned.length > 0 && (
           <div data-slot="sidebar-pinned" className="flex flex-col gap-0.5">
             <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
               <Pin className="size-3 shrink-0 text-muted-foreground-2/85" />
@@ -1419,7 +1498,9 @@ export function MainSidebar({
           </div>
         )}
 
-        {groups.length === 0 ? (
+        {groupsLoading ? (
+          <SidebarGroupsSkeleton />
+        ) : groups.length === 0 ? (
           pinned.length === 0 && (
             <div className="px-2 py-3 text-micro text-muted-foreground-3">
               No threads yet
@@ -1493,14 +1574,10 @@ export function MainSidebar({
         )}
       </div>
 
-      {/* Background jobs & low-credit alert, directly above the account footer */}
+      {/* Background jobs, directly above the account footer. Credits never alert here: they
+          only matter where billed work is chosen (composer) and on Usage (TON-92). */}
       <SectionErrorBoundary>
         <SidebarJobsIndicator className="pt-2" />
-      </SectionErrorBoundary>
-      <SectionErrorBoundary>
-        <div className="px-2 pb-1.5 empty:hidden">
-          <LowCreditsPill className="w-full justify-between" />
-        </div>
       </SectionErrorBoundary>
 
       {/* Account footer */}

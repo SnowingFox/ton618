@@ -170,7 +170,7 @@ describe("AuthManager", () => {
         );
       }
       if (url.endsWith("/api/auth/logout")) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
       }
       return new Response("not found", { status: 404 });
     }) as typeof globalThis.fetch;
@@ -196,9 +196,21 @@ describe("AuthManager", () => {
     const nonce = opened.searchParams.get("desktop_nonce");
     assert.ok(nonce && /^[0-9a-f]{48}$/.test(nonce));
 
+    // Malformed callbacks are refused before any network call (TON-115).
+    const requestsBefore = requests.length;
+    for (const junk of [
+      `ton618://auth/callback?code=goodcode&nonce=${nonce}&next=https://evil.example`,
+      `ton618://auth/callback?code=good%20code&nonce=${nonce}`,
+      `ton618://auth/callback?code=goodcode&nonce=${nonce}#x`,
+    ]) {
+      const res = await mgr.handleDeepLink(junk);
+      assert.equal(res.ok, false, junk);
+    }
+    assert.equal(requests.length, requestsBefore);
+
     // Wrong nonce must fail WITHOUT wiping pending nonce.
     const bad = await mgr.handleDeepLink(
-      `ton618://auth/callback?code=abc&nonce=${"0".repeat(48)}`,
+      `ton618://auth/callback?code=abcdefgh&nonce=${"0".repeat(48)}`,
     );
     assert.equal(bad.handled, true);
     assert.equal(bad.ok, false);
@@ -225,7 +237,8 @@ describe("AuthManager", () => {
     assert.equal(rawOnDisk.includes("ton_nt_secret_node"), false);
 
     // Sign out revokes remote session, clears tokens, stops daemon, and notifies.
-    await mgr.signOut();
+    const result = await mgr.signOut();
+    assert.deepEqual(result, { revoked: true });
     assert.equal(mgr.isSignedIn(), false);
     assert.equal(mgr.getSessionToken(), undefined);
     assert.equal(mgr.getNodeToken(), undefined);
@@ -239,5 +252,51 @@ describe("AuthManager", () => {
       ),
       true,
     );
+  });
+  it("reports sign-out honestly when the server does not confirm the session ended (TON-118)", async () => {
+    const cases: Array<{ name: string; respond: () => Response | Promise<Response>; want: boolean; error?: RegExp }> = [
+      { name: "revoked", respond: () => new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 }), want: true },
+      // An older server answered 200 without revoking a bearer session.
+      { name: "old server", respond: () => new Response(JSON.stringify({ ok: true }), { status: 200 }), want: false, error: /did not confirm/ },
+      { name: "server error", respond: () => new Response("{}", { status: 503 }), want: false, error: /503/ },
+      { name: "offline", respond: () => Promise.reject(new TypeError("fetch failed")), want: false, error: /could not be reached/ },
+    ];
+    for (const c of cases) {
+      const dir = makeTempDir();
+      const { daemon } = createFakeDaemon();
+      const fakeFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/desktop/exchange")) {
+          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u" } }), { status: 200 });
+        }
+        if (url.endsWith("/api/devices/enroll")) {
+          return new Response(JSON.stringify({ nodeId: "d", nodeToken: "ton_nt_n", wsUrl: "wss://x/ws/nodes" }), { status: 200 });
+        }
+        if (url.endsWith("/api/auth/logout")) return c.respond();
+        return new Response("not found", { status: 404 });
+      }) as typeof globalThis.fetch;
+      const opened: string[] = [];
+      const mgr = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        openExternal: async (u) => {
+          opened.push(u);
+        },
+        fetchImpl: fakeFetch,
+      });
+      await mgr.startBrowserSignIn();
+      const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
+      await mgr.handleDeepLink(`ton618://auth/callback?code=code1234&nonce=${nonce}`);
+      assert.equal(mgr.isSignedIn(), true, c.name);
+
+      const res = await mgr.signOut();
+      assert.equal(res.revoked, c.want, c.name);
+      if (c.error) assert.match(res.error ?? "", c.error, c.name);
+      else assert.equal(res.error, undefined, c.name);
+      // Local credentials are cleared either way.
+      assert.equal(mgr.isSignedIn(), false, c.name);
+      assert.equal(mgr.getSessionToken(), undefined, c.name);
+    }
   });
 });

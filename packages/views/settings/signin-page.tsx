@@ -29,6 +29,7 @@ import {
 import { signInErrorMessage } from "./github-model";
 import { SIGNIN_DOCS_URL, providerSignInError, signInLayout } from "./signin-model";
 import { MockSignInPanel } from "../devtool/mock-signin-panel";
+import { LocalDevSkip } from "./local-dev-skip";
 
 function resolveSignInError(code: string | null | undefined): string | null {
   if (!code) return null;
@@ -158,7 +159,10 @@ export function SignInPage(): React.JSX.Element {
           queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
           await queryClient.invalidateQueries({ queryKey: ["auth"] });
           const next = res.return && res.return !== "/signin" ? res.return : "/";
-          navigate(next, { replace: true });
+          // A server route (e.g. the GitHub connect handoff a desktop-started connection opens
+          // in this browser) needs a real navigation, not an in-app route change.
+          if (next.startsWith("/api/")) window.location.assign(next);
+          else navigate(next, { replace: true });
         },
         onError: (err) => {
           setFormError(err.message);
@@ -453,6 +457,7 @@ export function SignInPage(): React.JSX.Element {
               </p>
             </div>
           )}
+          {!desktopHandoffUrl && <LocalDevSkip />}
           {!desktopHandoffUrl && <MockSignInPanel />}
         </div>
       </main>

@@ -49,4 +49,13 @@ describe("device pairing command", () => {
       "ton618-daemon pair --server https://ton.example.com --pool",
     );
   });
+
+  test("carries the setup key before --pool", () => {
+    expect(resolvePairCommand("https://ton.example.com/", false, "ton_dk_abc")).toBe(
+      "ton618-daemon pair --server https://ton.example.com --key ton_dk_abc",
+    );
+    expect(resolvePairCommand("https://ton.example.com", true, " ton_dk_abc ")).toBe(
+      "ton618-daemon pair --server https://ton.example.com --key ton_dk_abc --pool",
+    );
+  });
 });

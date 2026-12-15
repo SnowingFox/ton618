@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -31,6 +32,10 @@ var (
 	ErrTurnAlreadyActive = errors.New("a turn is already active on this thread")
 	// ErrNoActiveTurn is returned when cancelling or steering a thread that has no active turn.
 	ErrNoActiveTurn = errors.New("no active turn on this thread")
+	// ErrTurnOwnerOnly: the thread's live turn acts as another user (their models, keys and
+	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
+	// that retry or queue until the thread is idle keep working.
+	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
@@ -103,13 +108,18 @@ type NodeResolver interface {
 type RouteInfo struct {
 	RouteKind protocol.ModelRouteKind
 	Meta      harness.RouteMeta
+	// ForeignPersonal: the route is another user's personal provider, withheld from the
+	// caller (no credentials in Meta). Turns on it fail with PersonalRouteNotYours.
+	ForeignPersonal bool
 }
 
 // RouteResolver resolves model route metadata (e.g. Magpie gateway URL or BYOK API baseURL/key).
 type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo
 
-// FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection.
-type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error)
+// FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection,
+// built for viewerUserID: the person the turn acts for. It never lists other people's private
+// threads, and with an empty viewer no private threads at all (TON-134).
+type FleetSnapshotProvider func(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error)
 
 // OpenIssuesProvider returns open issues relevant to a bot or its project for preamble injection.
 type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error)
@@ -171,6 +181,17 @@ type managedTurn struct {
 	// shutdown is set when the server (not the user) is ending the turn, so still-running
 	// subagents are recorded as interrupted/resumable instead of stopped.
 	shutdown atomic.Bool
+	// planDecided is set when the user decided this turn's plan while the turn was still live
+	// (parked on background subagents, a pending steer or the idle grace). DecidePlan stops the
+	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
+	// cancelled: the plan was its result and the next turn takes over.
+	planDecided atomic.Bool
+	// planMode: the turn runs in plan mode (read-only). Only such a turn is ended early when its
+	// plan is decided; a normal-mode turn that proposed a plan is still doing work.
+	planMode bool
+	// heldPlanID: a plan this turn proposed and is holding for review (the agent entered plan
+	// mode on its own, then stopped at ExitPlanMode). Deciding that plan may end the turn too.
+	heldPlanID atomic.Value
 	// launched is closed once the async launch has either started the harness (active set)
 	// or given up; steers that arrive during launch wait on it.
 	launched     chan struct{}
@@ -184,6 +205,13 @@ type managedTurn struct {
 	gwErrMessage      string
 	isCloudMachine    bool
 	usedPlatformRelay bool
+	// targetName is the computer the turn runs on; webSignIn is set when the turn carries the
+	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
+	targetName string
+	webSignIn  bool
+	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
+	// servers are that user's. Set when the slot is reserved and never changed.
+	actingUser string
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
 	steerMu      sync.Mutex
@@ -255,6 +283,8 @@ func (m *managedTurn) markLaunched() {
 // Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
 // routing interactive approvals/questions, orchestrating Plan Mode, and snapshotting git diffs.
 type Coordinator struct {
+	// titling holds the threads with a title generation in flight (one at a time per thread).
+	titling       sync.Map
 	store         Store
 	nodes         NodeResolver
 	registry      *harness.Registry
@@ -263,6 +293,7 @@ type Coordinator struct {
 	interactions  *InteractionBroker
 
 	cfgMu              sync.RWMutex
+	strictNodeTenancy  bool // SetStrictNodeTenancy (jwt mode)
 	serverAPIURL       string
 	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
 	fleetProvider      FleetSnapshotProvider
@@ -271,6 +302,7 @@ type Coordinator struct {
 	relayResolver      GatewayRelayURLResolver
 	onTurnStarted      func(threadID, turnID string)
 	onTurnFinished     func(threadID string)
+	onLaunchFailed     func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers              PeerProxy
 	tonProbe           tonCLIProbe
 	cliBundle          cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
@@ -287,11 +319,20 @@ type Coordinator struct {
 	turnTracer         TurnTracer
 	userRouteFn        UserRouteResolver
 	routeAvailability  RouteAvailability
+	senderDeviceCheck  SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore        SkillsStore
 	blobs              blobstore.Store
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
+
+	// warmUsers: per thread, the user its last turn acted as (evictWarmForOtherUser).
+	warmMu    sync.Mutex
+	warmUsers map[string]string
+
+	// planDecideLocks serializes plan decisions per thread (threadID -> *sync.Mutex), so a
+	// double click on Build sees the first decision instead of racing it.
+	planDecideLocks sync.Map
 }
 
 // SetUserRouteResolver wires a user-aware model route resolver (personal BYOK / Magpie).
@@ -379,6 +420,26 @@ func (c *Coordinator) SetSubscriptionCredentials(s SubscriptionCredentials) {
 	c.cfgMu.Unlock()
 }
 
+// TurnActingUser is the user a turn acts as: whoever sent it, else (crew updates, wakes, plan
+// follow-ups) the thread owner. The turn's model route, its gateway turn token and personal MCP
+// servers follow this user, never someone else's, so another member's message on your thread
+// runs on their own models and keys (TON-107). Lark-started turns use it too (TON-134).
+func TurnActingUser(thread protocol.Thread, senderUserID string) string {
+	if sender := strings.TrimSpace(senderUserID); sender != "" {
+		return sender
+	}
+	return strings.TrimSpace(thread.CreatedByUserID)
+}
+
+// preflightUser is whose access the pre-launch route check looks at: the acting user, except
+// for subscription routes, which run on the owner's sign-in or the CLI login of the computer.
+func preflightUser(route RouteInfo, threadRouteID, actingUserID, subscriptionOwner string) string {
+	if route.RouteKind == protocol.RouteKindSubscription || strings.HasPrefix(strings.TrimSpace(threadRouteID), "subscription:") {
+		return subscriptionOwner
+	}
+	return actingUserID
+}
+
 // SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
 // owner's, and only when the owner sent the turn (or nobody did: crew updates, wakes). A turn
 // another member or a linked chat user sent never gets the owner's token, which the agent could
@@ -394,13 +455,14 @@ func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
 // applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
 // turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
 // the target. Without a connection the harness uses the target's own CLI login, as before.
+// Reports whether a web sign-in was applied.
 func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
-	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) {
+	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) bool {
 	c.cfgMu.RLock()
 	src := c.subscriptionCreds
 	c.cfgMu.RUnlock()
 	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" {
-		return
+		return false
 	}
 	credCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -409,12 +471,12 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 		if err != nil {
 			log.Printf("turn: subscription credential for %s: %v", routeID, err)
 		}
-		return
+		return false
 	}
 	env, err := subscriptions.Materialize(credCtx, execTarget, cred)
 	if err != nil {
 		log.Printf("turn: place subscription credential for %s: %v", routeID, err)
-		return
+		return false
 	}
 	for k, v := range env {
 		extraEnv[k] = v
@@ -426,6 +488,7 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 			}
 		})
 	}
+	return true
 }
 
 // SetTurnTokenIssuer installs the issuer used for official/relayed gateway routes on machines.
@@ -508,6 +571,14 @@ func (c *Coordinator) SetGatewayRelay(resolver GatewayRelayURLResolver) {
 func (c *Coordinator) SetOnTurnStarted(fn func(threadID, turnID string)) {
 	c.cfgMu.Lock()
 	c.onTurnStarted = fn
+	c.cfgMu.Unlock()
+}
+
+// SetOnLaunchFailed registers a callback for turns that failed before their harness started
+// (route preflight, checkout, machine), e.g. so a chat connector can tell the person who wrote.
+func (c *Coordinator) SetOnLaunchFailed(fn func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)) {
+	c.cfgMu.Lock()
+	c.onLaunchFailed = fn
 	c.cfgMu.Unlock()
 }
 
@@ -751,6 +822,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err != nil {
 		return protocol.TurnRecord{}, err
 	}
+	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+		return protocol.TurnRecord{}, err
+	}
 	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
 		c.crewWaker.ResetBot(thread.ID)
 	}
@@ -759,14 +833,22 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, ErrTurnAlreadyActive
 	}
 
+	// An integration thread answers people in a chat, and each turn acts for the person who
+	// wrote (TON-134). A system wake there (a crew update, no sender) continues for the last
+	// person who did, never for the captain's owner.
+	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
+		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
+	}
+
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())
 	placeholder := &managedTurn{
-		threadID:  threadID,
-		cancelCtx: cancelTurn,
-		startedAt: time.Now(),
-		done:      make(chan struct{}),
-		launched:  make(chan struct{}),
+		threadID:   threadID,
+		cancelCtx:  cancelTurn,
+		startedAt:  time.Now(),
+		actingUser: TurnActingUser(thread, input.UserID),
+		done:       make(chan struct{}),
+		launched:   make(chan struct{}),
 	}
 	c.mu.Lock()
 	if _, exists := c.active[threadID]; exists {
@@ -829,8 +911,11 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	}
 	var execTarget target.ExecutionTarget
 	if tgtCfg.MachineID == "" {
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, nerr := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+		if errors.Is(nerr, ErrNodeNotAllowed) {
+			return protocol.TurnRecord{}, nerr
+		}
+		if nerr != nil {
 			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
 		}
 		execTarget, err = rt.Target(tgtCfg)
@@ -876,6 +961,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, string(thread.Harness))
 	c.mu.Lock()
 	placeholder.turnID = turnRecord.ID
+	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	c.mu.Unlock()
 	c.cfgMu.RLock()
@@ -1021,9 +1107,13 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)
 	c.cfgMu.RLock()
 	onFin := c.onTurnFinished
+	onFail := c.onLaunchFailed
 	c.cfgMu.RUnlock()
 	if onFin != nil {
 		onFin(l.thread.ID)
+	}
+	if onFail != nil && code != "" && !l.m.shutdown.Load() {
+		onFail(l.thread, l.turnRecord, code, launchErr)
 	}
 }
 
@@ -1051,6 +1141,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.mu.Lock()
 	l.m.res = res
 	l.m.isCloudMachine = tgtCfg.MachineID != ""
+	l.m.targetName = tgtCfg.Name
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
@@ -1088,8 +1179,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if fresh, err := c.store.GetTarget(ctx, tgtCfg.ID); err == nil {
 			tgtCfg = fresh
 		}
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, nerr := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+		if errors.Is(nerr, ErrNodeNotAllowed) {
+			c.failLaunch(l, "node_not_allowed", nerr)
+			return
+		}
+		if nerr != nil {
 			c.failLaunch(l, "machine_unavailable", fmt.Errorf("machine node %s is not connected", tgtCfg.NodeID))
 			return
 		}
@@ -1208,17 +1303,23 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
-	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
+	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId) for the user
+	// the turn acts as: the sender, else the owner. A personal route serves only its owner, so a
+	// member's message on someone else's thread never runs on that person's key (TON-107).
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
-	if ownerUserID == "" {
-		ownerUserID = strings.TrimSpace(input.UserID)
+	actingUserID := TurnActingUser(thread, input.UserID)
+	// Subscriptions keep the TON-70 rule: only the owner's own turns carry the owner's web
+	// sign-in, and the subscription check looks at the owner's computer the target runs on.
+	subscriptionOwner := ownerUserID
+	if subscriptionOwner == "" {
+		subscriptionOwner = actingUserID
 	}
 	c.cfgMu.RLock()
 	userRouteFn := c.userRouteFn
 	c.cfgMu.RUnlock()
 	var routeInfo RouteInfo
 	if userRouteFn != nil {
-		routeInfo = userRouteFn(ctx, thread.WorkspaceID, ownerUserID, thread.RouteID, thread.ModelKey)
+		routeInfo = userRouteFn(ctx, thread.WorkspaceID, actingUserID, thread.RouteID, thread.ModelKey)
 	} else {
 		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
 	}
@@ -1226,12 +1327,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// harness starts, with a classified error the thread renders with a fix action.
 	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
 		WorkspaceID:   thread.WorkspaceID,
-		UserID:        ownerUserID,
+		UserID:        preflightUser(routeInfo, thread.RouteID, actingUserID, subscriptionOwner),
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,
 		Route:         routeInfo,
 		TargetIsLocal: tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
+		NodeID:        tgtCfg.NodeID,
+		TargetName:    tgtCfg.Name,
 	}); rerr != nil {
 		res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
 		c.failLaunch(l, rerr.Code, rerr)
@@ -1247,17 +1350,25 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
+	// The turn token acts as the turn's user: the gateway serves only that user's personal
+	// routes, and the `ton` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
-			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
+			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 		}
 		return tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 	}
+	// A member's turn on another member's computer (local/SSH/docker target owned by the thread
+	// owner) never receives the member's own key in the environment either: their BYOK/Magpie
+	// route is proxied by the gateway like on a cloud machine.
+	viaGateway := tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
+		(actingUserID != ownerUserID && ownerUserID != "" &&
+			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
 	usedPlatformRelay := false
-	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
+	if viaGateway && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
@@ -1275,6 +1386,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			usedPlatformRelay = true
 		}
 	}
+	if viaGateway && !usedPlatformRelay && actingUserID != ownerUserID && ownerUserID != "" &&
+		(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie) {
+		// Fail closed: without a gateway token the key would land on another member's computer.
+		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through ton618 for this thread. Pick another model, or try again."}
+		res.addSpan("route.gateway", time.Now(), rerr, map[string]any{"routeId": routeInfo.Meta.RouteID})
+		c.failLaunch(l, rerr.Code, rerr)
+		return
+	}
 	c.mu.Lock()
 	l.m.usedPlatformRelay = usedPlatformRelay
 	c.mu.Unlock()
@@ -1283,7 +1402,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	var mcpServers []protocol.MCPServer
 	if us, ok := c.store.(UserMCPStore); ok {
-		mcpServers, _ = us.ListMCPServersForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ProjectID)
+		mcpServers, _ = us.ListMCPServersForUser(ctx, thread.WorkspaceID, actingUserID, thread.ProjectID)
 	} else {
 		mcpServers, _ = c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
 	}
@@ -1310,7 +1429,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// the owning bot's CREW.md rules, and any assigned/linked issues.
 	var crewExtras []string
 	if !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
-		if bot, bErr := c.store.GetThread(ctx, thread.CaptainID); bErr == nil {
+		// Only a bot of the thread's own workspace hands down env vars and CREW.md (TON-114).
+		if bot, bErr := c.store.GetThread(ctx, thread.CaptainID); bErr == nil && bot.WorkspaceID == thread.WorkspaceID {
 			if bot.BotConfig != nil && len(bot.BotConfig.EnvVars) > 0 {
 				for k, v := range bot.BotConfig.EnvVars {
 					k = strings.TrimSpace(k)
@@ -1415,11 +1535,19 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(ownerUserID, input.UserID), execTarget, extraEnv, res)
-	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
+	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
+		c.mu.Lock()
+		l.m.webSignIn = true
+		c.mu.Unlock()
+	}
+	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
+	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
-		// model route: the turn-token API allowlist, no gateway access.
+		// model route: the turn-token API allowlist, no gateway access. A turn acting for someone
+		// other than the thread's owner (a Lark message, TON-134; another member, TON-107) gets
+		// one on every target, so the CLI reads as that person and never as whoever is signed in
+		// on the machine (the local owner's secret).
 		if tok, err := issueTurnTok("", ""); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 		}
@@ -1435,7 +1563,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if thread.IsCaptain || isIntegration {
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {
-			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
+			if snap, err := fleetFn(ctx, thread.WorkspaceID, actingUserID); err == nil {
 				fleetSnap = snap
 			}
 		}
@@ -1490,6 +1618,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.evictWarmForOtherUser(thread, actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
 		TurnID:             turnRecord.ID,
@@ -1497,6 +1626,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		Prompt:             prompt,
 		Attachments:        harnessAttachments,
 		Mode:               mode,
+		AutoProceedPlans:   autoProceedPlans(thread),
 		Model:              thread.ModelKey,
 		RouteKind:          routeInfo.RouteKind,
 		RouteMeta:          routeInfo.Meta,
@@ -1537,7 +1667,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					}
 				}
 				_, _ = norm.Emit(context.Background(), ev)
-				if ev.Type == "plan_proposed" && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) && ev.PlanID != "" {
+					l.m.heldPlanID.Store(ev.PlanID)
+				}
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) &&
+					!thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
 					sum := strings.TrimSpace(ev.Title)
 					if sum == "" {
 						sum = strings.TrimSpace(ev.Overview)
@@ -1611,8 +1745,8 @@ func (c *Coordinator) loadCrewRulesFromBot(
 		if err != nil {
 			return ""
 		}
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, err := c.resolveThreadNode(ctx, bot, tgtCfg.NodeID)
+		if err != nil {
 			return ""
 		}
 		built, err := rt.Target(tgtCfg)
@@ -1652,12 +1786,27 @@ type SendResult struct {
 // ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
 // stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
-	if receipt, ok := c.queueWhilePreparing(threadID, input.Message, input.Attachments, input.Source); ok {
+	// A steer reaches the live harness on the device just like a new turn (TON-120).
+	if strings.TrimSpace(input.UserID) != "" && c.senderDeviceCheckFn() != nil {
+		thread, err := c.store.GetThread(ctx, threadID)
+		if err != nil {
+			return SendResult{}, err
+		}
+		if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+			return SendResult{}, err
+		}
+	}
+	// A live turn that acts as another user takes no input from this sender (TON-107).
+	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+		return SendResult{}, err
+	}
+	steerCtx := WithSender(ctx, input.UserID)
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.canSteer(ctx, threadID) {
-			receipt, err := c.SteerTurnFrom(ctx, threadID, input.Message, input.Attachments, input.Source)
+			receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, input.Attachments, input.Source)
 			if err == nil {
 				if !input.AutoWake && c.crewWaker != nil {
 					c.crewWaker.ResetBot(threadID)
@@ -1680,7 +1829,11 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 			return SendResult{}, err
 		}
 		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
-		// its launch and routes this message as a steer instead of returning 409.
+		// its launch and routes this message as a steer instead of returning 409 (unless that
+		// turn acts as someone else).
+		if gErr := c.checkTurnInput(threadID, input.UserID); gErr != nil {
+			return SendResult{}, gErr
+		}
 	}
 	return SendResult{}, ErrTurnAlreadyActive
 }
@@ -1803,7 +1956,7 @@ func (c *Coordinator) finishTurn(
 	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
 	// retry once in a fresh session with a concise prior-conversation summary.
 	if strings.TrimSpace(turnReq.ProviderSessionID) != "" &&
-		!outcome.Cancelled &&
+		!outcome.Cancelled && !m.planDecided.Load() &&
 		isMissingProviderSessionError(outcome.ErrorMessage) {
 		log.Printf("turn %s (thread %s): provider session %q not found on runtime; clearing stale session ID",
 			turnRecord.ID, thread.ID, turnReq.ProviderSessionID)
@@ -1875,6 +2028,26 @@ func (c *Coordinator) finishTurn(
 	}
 
 	switch {
+	case m.planDecided.Load():
+		// The user approved or revised this turn's plan while it was still live; DecidePlan
+		// stopped the harness to hand the thread to the next turn. The plan was the turn's
+		// result, so it ends as completed. Background work it was still waiting on is moot.
+		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		finalUsage := outcome.Usage
+		if finalUsage == nil {
+			finalUsage = m.normalizer.LastUsage()
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCompleted, "", "", &durMS)
+		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_completed",
+			TurnID:      turnRecord.ID,
+			CompletedAt: completedAt,
+			DurationMS:  &durMS,
+			Usage:       finalUsage,
+			StopReason:  planDecidedStopReason,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
+
 	case outcome.Cancelled:
 		finalStatus = "cancelled"
 		if m.shutdown.Load() {
@@ -1970,7 +2143,9 @@ func (c *Coordinator) finishTurn(
 			}
 		}
 
-		// Re-title once more after the first turn completes if the title is still default.
+		// Re-title after the first turn only when the launch-time title attempt didn't run or
+		// produced nothing usable (the title is still default). autoTitleAsync also skips a
+		// thread whose title is still being generated, so one first turn costs one generation.
 		if !thread.IsCaptain && turnRecord.TurnIndex <= 1 && strings.TrimSpace(turnRecord.UserMessage) != "" {
 			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && (latest.TitleSource == "" || latest.TitleSource == "default") {
 				go c.autoTitleAsync(latest, execTarget, turnReq, nil, turnRecord.UserMessage)
@@ -2382,13 +2557,28 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := harness.ValidateAttachments(attachments); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
-	if receipt, ok := c.queueWhilePreparing(threadID, trimmed, attachments, source); ok {
+	// Steers run inside the live turn, with its user's route and token (TON-107).
+	sender := SenderFrom(ctx)
+	if err := c.checkTurnInput(threadID, sender); err != nil {
+		return protocol.SteerReceipt{}, err
+	}
+	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source); ok {
 		return receipt, nil
 	}
 	m, active := c.liveTurn(ctx, threadID)
+	if m != nil && !inputAllowed(m.actingUser, sender) {
+		return protocol.SteerReceipt{}, ErrTurnOwnerOnly // another member's turn started meanwhile
+	}
 	if active == nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-			return p.SteerTurn(ctx, threadID, trimmed, attachments)
+			// The turn lives on a draining older server process (hot reload). It may predate
+			// uploaded attachments and would base64-decode a blob reference, so send it the image
+			// bytes inline (TON-87).
+			peerAtts, err := c.hydrateForThread(ctx, threadID, nil, attachments)
+			if err != nil {
+				return protocol.SteerReceipt{}, err
+			}
+			return p.SteerTurn(ctx, threadID, trimmed, peerAtts)
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
@@ -2403,13 +2593,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			c.mu.RLock()
 			execTgt := m.execTarget
 			c.mu.RUnlock()
-			var thr protocol.Thread
-			if tRec, tErr := c.store.GetThread(ctx, threadID); tErr == nil {
-				thr = tRec
-			} else {
-				thr = protocol.Thread{ID: threadID}
-			}
-			hydrated, hErr := c.hydrateAttachmentsForHarness(ctx, thr, execTgt, attachments)
+			hydrated, hErr := c.hydrateForThread(ctx, threadID, execTgt, attachments)
 			if hErr != nil {
 				return protocol.SteerReceipt{}, hErr
 			}
@@ -2419,6 +2603,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			SteerID:     steerID,
 			Text:        trimmed,
 			Attachments: harnessAtts,
+			FromPerson:  sentByPerson(source),
 		})
 		if err != nil {
 			if isClosedInputErr(err) {
@@ -2457,7 +2642,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			SteerID:     steerID,
 			Text:        trimmed,
 			SteerText:   trimmed,
-			Attachments: attachments,
+			Attachments: compactBlobAttachmentsForEvent(threadID, attachments),
 			Source:      source,
 			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -2467,6 +2652,12 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		TurnID:  m.turnID,
 		Status:  "delivered",
 	}, nil
+}
+
+// sentByPerson: the owner (nil source) or a person reaching a bot through Lark or GitHub, as
+// opposed to another agent thread or a server notice.
+func sentByPerson(source *protocol.MessageSource) bool {
+	return source == nil || source.Kind == protocol.MessageSourceConnector
 }
 
 // CancelSteer withdraws a previously queued steer message before the harness consumes it
@@ -2684,7 +2875,36 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		RemovedTurnIDs: removedIDs,
 		FilesRestored:  filesRestored,
 		UserMessage:    targetTurn.UserMessage,
+		Attachments:    RewoundAttachments(targetTurn.Attachments),
+		PlanMode:       targetTurn.PlanMode,
 	}, nil
+}
+
+// RewoundAttachments returns a rewound message's attachments in the form the composer keeps and
+// re-sends (TON-128). The turn row is gone after a rewind, so a compact
+// /api/threads/{id}/attachments/{attId} URL no longer resolves: an uploaded image points at its
+// blob (/api/attachments/{blobId}, still bound to the thread), an uploaded file keeps only its
+// blobId, and an older inline image keeps its data URL. Skills are dropped: the composer finds
+// them again in the text.
+func RewoundAttachments(atts []protocol.TurnAttachment) []protocol.TurnAttachment {
+	out := make([]protocol.TurnAttachment, 0, len(atts))
+	for _, att := range atts {
+		if strings.EqualFold(strings.TrimSpace(att.Kind), "skill") {
+			continue
+		}
+		if blobID := strings.TrimSpace(att.BlobID); blobID != "" {
+			if strings.EqualFold(strings.TrimSpace(att.Kind), "image") {
+				att.DataURL = "/api/attachments/" + url.PathEscape(blobID)
+			} else {
+				att.DataURL = ""
+			}
+		}
+		out = append(out, att)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // AskBtw answers a quick /btw side question using the thread's context without creating turns,
@@ -2717,15 +2937,21 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 
 	// 1. If a live turn supports in-band `side_question` (Claude Code), ask it directly without interrupting the turn.
 	// The in-band control request carries text only, so questions with attachments go to the forked call below.
+	// Only the turn's own user asks it in-band (it answers with that user's model and session);
+	// anyone else gets the forked call below (TON-107).
+	inBand := c.checkTurnInput(threadID, SenderFrom(ctx)) == nil
 	if active := c.ActiveHarnessTurn(threadID); active != nil {
-		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments {
+		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments && inBand {
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
 				answer = strings.TrimSpace(ans)
 			}
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-		if ans, err := p.AskBtw(btwCtx, threadID, question, attachments); err == nil && strings.TrimSpace(ans.Answer) != "" {
-			return ans, nil
+		// A draining older server may not resolve uploaded blobs: send it inline image bytes.
+		if peerAtts, hErr := c.hydrateForThread(btwCtx, threadID, nil, attachments); hErr == nil {
+			if ans, err := p.AskBtw(btwCtx, threadID, question, peerAtts); err == nil && strings.TrimSpace(ans.Answer) != "" {
+				return ans, nil
+			}
 		}
 	}
 
@@ -2785,8 +3011,8 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -2904,7 +3130,12 @@ func resolveEditAttachments(
 	}
 	resolved := make([]protocol.TurnAttachment, 0, len(incoming))
 	for _, att := range incoming {
-		if strings.TrimSpace(att.DataURL) == "" && strings.TrimSpace(att.ID) != "" {
+		// A kept attachment comes back as a stub (no bytes) or with the compact URL the
+		// transcript showed: take its stored fields. The stored DataURL is inline base64 for
+		// older turns, or the compact URL of an uploaded blob, which carries BlobID and is
+		// hydrated from blobstore before the harness sees it (TON-87).
+		keep := strings.TrimSpace(att.DataURL) == "" || harness.IsAttachmentURL(att.DataURL)
+		if keep && strings.TrimSpace(att.ID) != "" {
 			if prev, ok := priorByID[strings.TrimSpace(att.ID)]; ok {
 				if att.Kind == "" {
 					att.Kind = prev.Kind
@@ -2950,6 +3181,10 @@ func (c *Coordinator) EditTurn(
 	}
 	if targetTurn.ThreadID != threadID {
 		return protocol.TurnRecord{}, ErrTurnNotFound
+	}
+	// Editing replaces the live turn: not another member's (TON-107).
+	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+		return protocol.TurnRecord{}, err
 	}
 
 	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)
@@ -3010,6 +3245,7 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 	}
 	_, err := c.StartTurn(ctx, threadID, StartTurnInput{
 		Message: "/compact",
+		UserID:  SenderFrom(ctx),
 	})
 	return err
 }
@@ -3040,6 +3276,10 @@ func (c *Coordinator) AnswerQuestion(
 	answers protocol.QuestionAnswers,
 	skipped bool,
 ) error {
+	// Answers are input to the live turn, which runs with its user's credentials.
+	if err := c.checkTurnInput(threadID, SenderFrom(ctx)); err != nil {
+		return err
+	}
 	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)
 	if err != nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -3075,7 +3315,9 @@ func (c *Coordinator) broadcastThreadSnapshot(ctx context.Context, threadID stri
 }
 
 // resolveNode returns the node for nodeID. A non-empty id that is not connected is offline:
-// the turn must never silently run on another machine. An empty id means the default node.
+// the turn must never silently run on another machine. An empty id means the default node
+// (none under strict node tenancy). No access check: anything that runs for a thread uses
+// resolveThreadNode.
 func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if c.nodes == nil {
 		return nil, false
@@ -3083,7 +3325,146 @@ func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if strings.TrimSpace(nodeID) != "" {
 		return c.nodes.GetNode(nodeID)
 	}
+	if c.strictNodeTenancyEnabled() {
+		return nil, false
+	}
 	return c.nodes.DefaultNode()
+}
+
+// NodeStore is an optional Store extension (implemented by *db.DB): the persisted row
+// (workspace, kind, owner, access) of a node.
+type NodeStore interface {
+	GetNode(ctx context.Context, id string) (protocol.NodeInfo, error)
+}
+
+// nodeIdentityLookup is implemented by *node.NodeHub: the authenticated identity (workspace,
+// kind) a connected daemon registered with.
+type nodeIdentityLookup interface {
+	Identity(nodeID string) (node.NodeIdentity, bool)
+}
+
+// ErrSenderNotDeviceOwner: the sender of a turn or steer is not the owner of the personal
+// device the thread runs on (TON-120). Only the device's owner may run agents on it.
+var ErrSenderNotDeviceOwner = errors.New("this thread runs on a teammate's personal device; only its owner can run it")
+
+// SenderDeviceCheck reports whether senderUserID may run work on the device thread runs on.
+// It is called only for turns and steers that name a sender: a person, an agent's owner, an
+// issue comment's author, or a chat connector's linked sender (Lark messages to a bot that runs
+// on its owner's personal device are refused for everyone else, TON-134). Internal wakes
+// without a sender act as the thread's owner.
+type SenderDeviceCheck func(ctx context.Context, thread protocol.Thread, senderUserID string) bool
+
+// SetSenderDeviceCheck installs the TON-120 defense-in-depth check (the API server wires
+// it; the HTTP routes refuse first with a clear error).
+func (c *Coordinator) SetSenderDeviceCheck(fn SenderDeviceCheck) {
+	c.cfgMu.Lock()
+	c.senderDeviceCheck = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) senderDeviceCheckFn() SenderDeviceCheck {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.senderDeviceCheck
+}
+
+func (c *Coordinator) checkSenderDevice(ctx context.Context, thread protocol.Thread, input StartTurnInput) error {
+	sender := strings.TrimSpace(input.UserID)
+	if sender == "" {
+		return nil
+	}
+	if fn := c.senderDeviceCheckFn(); fn != nil && !fn(ctx, thread, sender) {
+		return ErrSenderNotDeviceOwner
+	}
+	return nil
+}
+
+// ErrNodeNotAllowed: the thread's target names a node the thread may not run on (another
+// workspace's node, or someone else's personal device). Reported like an offline node.
+var ErrNodeNotAllowed = errors.New("node is not available to this thread")
+
+// SetStrictNodeTenancy turns on multi-tenant (jwt) node checks: a thread runs only on a node
+// of its own workspace (no embedded-node exception, no default node) and a node whose
+// workspace cannot be established is refused.
+func (c *Coordinator) SetStrictNodeTenancy(on bool) {
+	c.cfgMu.Lock()
+	c.strictNodeTenancy = on
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) strictNodeTenancyEnabled() bool {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.strictNodeTenancy
+}
+
+// resolveThreadNode is resolveNode for work done on behalf of thread (TON-114, defense in
+// depth behind the API's target checks): the node must belong to the thread's workspace, and
+// a personal device may only run threads its owner created.
+func (c *Coordinator) resolveThreadNode(ctx context.Context, thread protocol.Thread, nodeID string) (node.NodeRuntime, error) {
+	rt, ok := c.resolveNode(nodeID)
+	if !ok {
+		return nil, fmt.Errorf("%w: node %s is not connected", node.ErrNodeUnavailable, nodeID)
+	}
+	if err := c.nodeAllowedFor(ctx, thread, strings.TrimSpace(nodeID), rt); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread, nodeID string, rt node.NodeRuntime) error {
+	strict := c.strictNodeTenancyEnabled()
+	if nodeID == "" && rt != nil {
+		nodeID = rt.Info().ID
+	}
+	var row protocol.NodeInfo
+	haveRow := false
+	if ns, ok := c.store.(NodeStore); ok && nodeID != "" {
+		if n, err := ns.GetNode(ctx, nodeID); err == nil {
+			row, haveRow = n, true
+		}
+	}
+	nodeWS, kind := "", ""
+	if haveRow {
+		nodeWS, kind = strings.TrimSpace(row.WorkspaceID), strings.TrimSpace(row.Kind)
+	}
+	// The workspace a daemon authenticated as wins over a row it may have registered earlier.
+	if il, ok := c.nodes.(nodeIdentityLookup); ok {
+		if id, found := il.Identity(nodeID); found {
+			if ws := strings.TrimSpace(id.WorkspaceID); ws != "" {
+				nodeWS = ws
+			}
+			if kind == "" {
+				kind = strings.TrimSpace(id.Kind)
+			}
+		}
+	}
+	embedded := rt != nil && rt.Info().Embedded
+	threadWS := strings.TrimSpace(thread.WorkspaceID)
+	switch {
+	case strict && (nodeWS == "" || threadWS == ""):
+		return fmt.Errorf("%w: node %s has no workspace", ErrNodeNotAllowed, nodeID)
+	case nodeWS != "" && threadWS != "" && nodeWS != threadWS && (strict || !embedded):
+		// Local mode keeps the built-in Local Machine usable from every workspace of its owner.
+		return fmt.Errorf("%w: node %s belongs to another workspace", ErrNodeNotAllowed, nodeID)
+	}
+	if kind == "device" && !haveRow {
+		// A personal device's owner lives in its row; without it ownership can't be checked.
+		if strict {
+			return fmt.Errorf("%w: device %s is not registered", ErrNodeNotAllowed, nodeID)
+		}
+		return nil
+	}
+	if haveRow && row.Kind == "device" && row.Access != "shared" && strings.TrimSpace(row.OwnerUserID) != "" {
+		actor := strings.TrimSpace(thread.CreatedByUserID)
+		if actor == "" && !strict {
+			return nil // local-mode threads from before creators were recorded
+		}
+		if actor != strings.TrimSpace(row.OwnerUserID) {
+			return fmt.Errorf("%w: %s is someone else's personal device", ErrNodeNotAllowed, nodeID)
+		}
+	}
+	return nil
 }
 
 func (c *Coordinator) serverAPIURLSnapshot() string {
@@ -3127,7 +3508,8 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 	if routeID != "" {
 		if configs, err := c.store.ListProviderConfigs(ctx, workspaceID); err == nil {
 			for _, cfg := range configs {
-				if cfg.ID == routeID && cfg.Enabled {
+				// Personal providers serve only their owner, which this fallback can't check.
+				if cfg.ID == routeID && cfg.Enabled && cfg.Scope != "personal" {
 					rk := cfg.RouteKind
 					if rk == "" {
 						rk = protocol.RouteKindBYOK

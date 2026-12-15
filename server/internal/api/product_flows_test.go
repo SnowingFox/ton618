@@ -46,6 +46,7 @@ func TestEmailOTPOnboardingWorkspaceInvitationsAndSkills(t *testing.T) {
 	store := openAPITestDB(t)
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
+	cfg.Stripe = config.StripeConfig{}
 	kvMem := kv.NewMemory()
 	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{})
 	authSvc.SetSessionStore(store)
@@ -297,12 +298,13 @@ func TestEmailOTPOnboardingWorkspaceInvitationsAndSkills(t *testing.T) {
 		t.Fatalf("SECURITY VIOLATION: bob saw alice's personal skill: %s", skRec.Body)
 	}
 
-	// Instant dev credits checkout works for Alice (admin) and is forbidden for Bob (member).
+	// Credits checkout is forbidden for Bob (member); for Alice (owner) it grants nothing without
+	// Stripe (TON-106): 503 billing_unavailable.
 	if rec := bobReq(http.MethodPost, "/api/billing/checkout/credits", verifyResp.WorkspaceID, map[string]any{"amountMicros": 20_000_000}); rec.Code != http.StatusForbidden {
 		t.Fatalf("member credit checkout should be 403, got %d", rec.Code)
 	}
-	if rec := postJSON("/api/billing/checkout/credits", map[string]any{"amountMicros": 20_000_000}, sessionCookie, verifyResp.CSRFToken, verifyResp.WorkspaceID); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"balanceMicros":20000000`) {
-		t.Fatalf("owner instant credit checkout: %d %s", rec.Code, rec.Body)
+	if rec := postJSON("/api/billing/checkout/credits", map[string]any{"amountMicros": 20_000_000}, sessionCookie, verifyResp.CSRFToken, verifyResp.WorkspaceID); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"billing_unavailable"`) {
+		t.Fatalf("owner credit checkout without Stripe: %d %s", rec.Code, rec.Body)
 	}
 
 	_ = db.DefaultWorkspaceID

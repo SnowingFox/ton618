@@ -51,15 +51,15 @@ type ThreadGetter interface {
 	GetThread(ctx context.Context, id string) (protocol.Thread, error)
 }
 
-// WorkspaceOwnerResolver finds who speaks for allow-listed senders (no linked account) on a
-// connector: the user who created its captain, else the connector workspace's first owner.
+// WorkspaceOwnerResolver finds who a message runs as when no person is known: the user who
+// created the connector's captain, else the connector workspace's first owner.
 type WorkspaceOwnerResolver interface {
 	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
 }
 
-// connectorOwner is the ton618 user that allow-listed (unlinked) senders run as. It used to be
-// the server's local default user, which is not even a member of other workspaces on a
-// multi-workspace server.
+// connectorOwner is the ton618 user a message runs as when no person is known (GitHub
+// comments; Lark messages always carry their linked sender). It used to be the server's local
+// default user, which is not even a member of other workspaces on a multi-workspace server.
 func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
 	if tg, ok := m.deps.Store.(ThreadGetter); ok {
 		if t, err := tg.GetThread(ctx, c.BotID); err == nil && t.CreatedByUserID != "" {
@@ -100,6 +100,12 @@ func (m *Manager) checkCaptain(ctx context.Context, c protocol.Connector) error 
 // Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
 type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
+}
+
+// IdleWaiter waits until a thread has no live turn (optional on a Sender; the coordinator
+// implements it).
+type IdleWaiter interface {
+	WaitThreadIdle(ctx context.Context, threadID string) error
 }
 
 // Broadcaster pushes workspace events to the UI (satisfied by *realtime.Hub).
@@ -161,6 +167,8 @@ type Manager struct {
 	convLocks conversationLocks
 	// profiles caches Lark display names and avatars (people and chats) for conversation titles.
 	profiles larkProfileCache
+	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
+	scopes scopeFlags
 }
 
 type runnerHandle struct {
@@ -236,9 +244,10 @@ func (m *Manager) Start(ctx context.Context) {
 	}
 	_ = m.deps.Store.PruneConnectorMessages(ctx, 30*24*time.Hour)
 	if p, ok := m.deps.Identities.(BindTokenPruner); ok {
-		if err := p.PruneBindTokens(ctx, 7*24*time.Hour); err != nil {
+		if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil {
 			m.log.Printf("prune bind tokens: %v", err)
 		}
+		go m.pruneBindTokensLoop(p, larkBindPruneEvery)
 	}
 	for _, c := range list {
 		m.apply(c)
@@ -253,6 +262,25 @@ func (m *Manager) Start(ctx context.Context) {
 		}
 	}(list)
 	m.broadcast("", "")
+}
+
+// pruneBindTokensLoop clears expired links' held messages and drops old link rows every
+// interval until the manager closes (TON-131: not only at start).
+func (m *Manager) pruneBindTokensLoop(p BindTokenPruner, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-m.baseCtx.Done():
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
+			if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil && m.baseCtx.Err() == nil {
+				m.log.Printf("prune bind tokens: %v", err)
+			}
+			cancel()
+		}
+	}
 }
 
 // Reload restarts (or stops) the runner of connector id after it was created, changed or deleted.
@@ -499,8 +527,12 @@ type inbound struct {
 	displayName string
 	// avatarURL is the resolved person (DM) or group chat avatar URL.
 	avatarURL string
-	// senderName is the sender's display name for the conversation log.
+	// senderName is the sender's display name for the conversation log and the turn header.
 	senderName string
+	// metaSender is what the conversation remembers as its latest sender (meta.sender). For Lark
+	// it is only ever the Lark name, never a linked ton618 account's, because a DM falls back to
+	// meta.sender for its title (TON-90). Empty means use sender.
+	metaSender string
 	// onPaused runs instead of delivery when the conversation is paused.
 	onPaused func()
 }
@@ -518,7 +550,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		return "", err
 	}
 	meta := in.meta
-	meta.Sender = in.sender
+	meta.Sender = firstNonEmpty(in.metaSender, in.sender)
 	meta.Where = in.where
 	meta.LastMessageID = in.externalID
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
@@ -578,6 +610,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		userID = m.connectorOwner(ctx, c)
 	}
 	defer m.broadcast(c.ID, "")
+	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
 			Message:     msg,
@@ -595,6 +628,12 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		}
 		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
 			return conv.ID, fmt.Errorf("deliver to bot %s (thread %s): %w", c.BotID, threadID, err)
+		}
+		// The thread's live turn can't take this message now: it is still launching, or it acts
+		// for another person in the same chat (a turn takes input only from the person it acts
+		// for). Wait for it to end, then start this person's own turn.
+		if canWait {
+			_ = waiter.WaitThreadIdle(ctx, threadID)
 		}
 		select {
 		case <-ctx.Done():

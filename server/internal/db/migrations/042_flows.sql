@@ -1,4 +1,4 @@
--- 035_flows.sql: captain flows. A flow is a small graph of steps a captain (or its crew) draws
+-- 042_flows.sql: captain flows. A flow is a small graph of steps a captain (or its crew) draws
 -- for one owner request (`ton flows create`), so the captain Overview can show what was asked,
 -- which steps run in parallel, who is on each and how far along each is. Steps link to native
 -- issues and crew threads; their status is derived from those at read time, so only manual

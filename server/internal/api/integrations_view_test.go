@@ -78,6 +78,7 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 		Store:      store,
 		Sender:     sender,
 		Logger:     log.New(io.Discard, "", 0),
+		Identities: NewLarkIdentityStore(store),
 		NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return lark },
 		NewLarkStream: func(_ protocol.LarkConnectorConfig, on func(context.Context, *larkim.P2MessageReceiveV1) error, _ connectors.LarkStreamHooks) connectors.LarkStream {
 			s := &pushStream{on: on, ready: make(chan struct{})}
@@ -121,12 +122,18 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 
 	conn, err := store.CreateConnector(ctx, protocol.Connector{
 		Kind: protocol.ConnectorKindLark, Name: "Lark", BotID: bot.ID, Enabled: true,
-		Lark: &protocol.LarkConnectorConfig{AppID: "cli_e2e", AppSecret: "s", Domain: "feishu", AllowedUsers: []string{"ou_me", "ou_ann"}},
+		Lark: &protocol.LarkConnectorConfig{AppID: "cli_e2e", AppSecret: "s", Domain: "feishu"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), conn.ID) })
+	// Both senders linked their ton618 account (the local owner, a workspace member).
+	for _, open := range []string{"ou_me", "ou_ann"} {
+		if err := store.LinkConnectorIdentity(ctx, conn.ID, open, "", db.DefaultUserID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mgr.Reload(ctx, conn.ID)
 	var stream *pushStream
 	select {
@@ -352,10 +359,11 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// TON-90: a DM is named after the person in Lark, never after the linked ton618 account.
 	paused := conn
 	paused.Enabled = false
-	if profile := mgr.ResolveLarkConversationProfile(ctx, paused, conv); profile.Name != "Snow Fox" || profile.AvatarURL != user.AvatarURL {
-		t.Fatalf("paused connector should still use the local account: %+v", profile)
+	if profile := mgr.ResolveLarkConversationProfile(ctx, paused, conv); profile.Name != "" || profile.AvatarURL != "" {
+		t.Fatalf("a paused connector must not name the DM after the linked account: %+v", profile)
 	}
 	_, _ = store.AddConversationMessage(ctx, protocol.ConversationMessage{
 		ConversationID: conv.ID, Direction: "in", SenderKind: "external",
@@ -393,10 +401,15 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 		t.Fatalf("expected 1 conversation, got %d", len(got.Conversations))
 	}
 	c0 := got.Conversations[0]
-	if c0.Name != "Snow Fox" || c0.AvatarURL != "https://avatars.example/snow.png" {
-		t.Fatalf("expected backfilled linked user name & avatar, got name=%q avatar=%q", c0.Name, c0.AvatarURL)
+	// The fake Lark app has no contact scope: the row is "Feishu user" and the linked account is
+	// only a hint; the open-in-Feishu link targets the chat.
+	if c0.Name != "Feishu user" || c0.AvatarURL != "" || c0.LinkedUserName != "Snow Fox" {
+		t.Fatalf("expected the Lark fallback name with a linked hint, got name=%q avatar=%q linked=%q", c0.Name, c0.AvatarURL, c0.LinkedUserName)
 	}
-	if c0.LastMessage == nil || c0.LastMessage.SenderName != "Snow Fox" {
+	if c0.OpenURL != "https://applink.feishu.cn/client/chat/open?openChatId=oc_raw_dm" {
+		t.Fatalf("open url = %q", c0.OpenURL)
+	}
+	if c0.LastMessage == nil || c0.LastMessage.SenderName != "Feishu user" {
 		t.Fatalf("expected sanitized message senderName, got %+v", c0.LastMessage)
 	}
 	if c0.WorkingThreadCount != 2 || c0.CompletedCrewCount != 1 || c0.OpenIssueCount != 1 || c0.DoneIssueCount != 1 {
@@ -408,9 +421,9 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 	if got.Providers[0].WorkingThreads != 2 || got.Providers[0].CompletedThreads != 1 || got.Providers[0].OpenIssues != 1 || got.Providers[0].DoneIssues != 1 {
 		t.Fatalf("unexpected provider totals: %+v", got.Providers[0])
 	}
-	// Verify DB was backfilled too.
+	// Nothing from the linked account is written into the conversation.
 	persisted, err := store.GetExternalConversation(ctx, conv.ID)
-	if err != nil || persisted.DisplayName != "Snow Fox" || persisted.AvatarURL != "https://avatars.example/snow.png" {
-		t.Fatalf("DB not backfilled: %+v err=%v", persisted, err)
+	if err != nil || persisted.DisplayName != "" || persisted.AvatarURL != "" {
+		t.Fatalf("DB got the linked account's profile: %+v err=%v", persisted, err)
 	}
 }

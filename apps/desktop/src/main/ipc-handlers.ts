@@ -6,6 +6,8 @@ import {
   Notification,
   shell,
 } from "electron";
+import { trustedHandle, trustedOn } from "./ipc-guard";
+import { isSameServer } from "./security";
 import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
@@ -18,6 +20,7 @@ import {
   type DaemonStatus,
   type DesktopAuthChangedPayload,
   type DesktopEnrollRelayResult,
+  type DesktopSignOutResult,
   type DesktopRuntimeConfig,
   type DesktopSetConnectionInput,
   type NotificationPayload,
@@ -115,7 +118,7 @@ export function registerIpcHandlers({
   authManager.on("auth-changed", handleAuthChanged);
 
   // Synchronous runtime config lookup so sandboxed preload initializes with zero flash.
-  ipcMain.on(IPC_CHANNELS.RUNTIME_CONFIG_GET, (event) => {
+  trustedOn(IPC_CHANNELS.RUNTIME_CONFIG_GET, (event) => {
     const config: DesktopRuntimeConfig = {
       apiBaseUrl: authManager.activeApiBaseUrl(serverManager.apiBaseUrl),
       wsBaseUrl: authManager.activeWsBaseUrl(serverManager.wsBaseUrl),
@@ -128,7 +131,7 @@ export function registerIpcHandlers({
     event.returnValue = config;
   });
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.PICK_DIRECTORY,
     async (event, defaultPath?: unknown): Promise<string | null> => {
       const win =
@@ -152,7 +155,7 @@ export function registerIpcHandlers({
     },
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.OPEN_EXTERNAL,
     async (_event, url: unknown): Promise<void> => {
       if (typeof url !== "string") return;
@@ -160,7 +163,7 @@ export function registerIpcHandlers({
     },
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.NOTIFY,
     async (event, payload: unknown): Promise<void> => {
       if (!Notification.isSupported()) return;
@@ -174,6 +177,11 @@ export function registerIpcHandlers({
       });
       const senderWindow =
         BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
+      // Electron 42+ uses UNNotification on macOS, which needs a properly signed app; ad-hoc
+      // builds may get a "failed" event instead of a banner.
+      notification.on("failed", (_e, error) => {
+        console.warn(`[ton618:notify] notification failed: ${error}`);
+      });
       notification.on("click", () => {
         if (senderWindow && !senderWindow.isDestroyed()) {
           if (senderWindow.isMinimized()) senderWindow.restore();
@@ -185,7 +193,7 @@ export function registerIpcHandlers({
     },
   );
 
-  ipcMain.on(IPC_CHANNELS.REPORT_CHROME, (event, payload: unknown) => {
+  trustedOn(IPC_CHANNELS.REPORT_CHROME, (event, payload: unknown) => {
     if (!payload || typeof payload !== "object") return;
     const { bg, isDark } = payload as Partial<ChromeReportPayload>;
     const win = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
@@ -212,57 +220,69 @@ export function registerIpcHandlers({
     }
   });
 
-  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
+  trustedOn(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
       win.close();
     }
   });
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.DAEMON_GET_STATUS,
     async (): Promise<DaemonStatus> => daemonManager.getStatus(),
   );
 
-  ipcMain.handle(
+  // The daemon runs agent jobs for whatever server it connects to, so the renderer may only
+  // (re)start it against the server the app is already using, never an arbitrary URL.
+  trustedHandle(
     IPC_CHANNELS.DAEMON_START,
-    async (_event, serverWsUrl?: unknown): Promise<DaemonStatus> =>
-      daemonManager.start(
-        typeof serverWsUrl === "string" ? serverWsUrl : undefined,
-      ),
+    async (_event, serverWsUrl?: unknown): Promise<DaemonStatus> => {
+      if (serverWsUrl !== undefined && serverWsUrl !== null && serverWsUrl !== "") {
+        const allowed = [
+          serverManager.wsBaseUrl,
+          authManager.activeWsBaseUrl(serverManager.wsBaseUrl),
+        ];
+        if (typeof serverWsUrl !== "string" || !isSameServer(serverWsUrl, allowed)) {
+          throw new Error("The daemon can only connect to the server this app uses");
+        }
+      }
+      return daemonManager.start(
+        typeof serverWsUrl === "string" && serverWsUrl ? serverWsUrl : undefined,
+      );
+    },
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.DAEMON_STOP,
     async (): Promise<DaemonStatus> => daemonManager.stop(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.SERVER_GET_STATUS,
     async (): Promise<ServerStatus> => serverManager.getStatus(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.SERVER_RESTART,
     async (): Promise<void> => serverManager.restart(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.LOCAL_PROBE_AUTH,
     async (): Promise<LocalAuthProbeResult> => probeLocalAuth(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.LOCAL_SCAN_SKILLS_MCP,
     async (): Promise<LocalDiscoveryResult> => scanLocalSkillsAndMCP(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.AUTH_GET_CONNECTION,
     async (): Promise<PlatformDesktopConnection> => authManager.getConnection(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.AUTH_SET_CONNECTION,
     async (_event, input: unknown): Promise<void> => {
       if (!input || typeof input !== "object") {
@@ -279,17 +299,17 @@ export function registerIpcHandlers({
     },
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN,
     async (): Promise<void> => authManager.startBrowserSignIn(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.AUTH_SIGN_OUT,
-    async (): Promise<void> => authManager.signOut(),
+    async (): Promise<DesktopSignOutResult> => authManager.signOut(),
   );
 
-  ipcMain.handle(
+  trustedHandle(
     IPC_CHANNELS.AUTH_ENROLL_RELAY,
     async (): Promise<DesktopEnrollRelayResult> => authManager.enrollRelay(),
   );

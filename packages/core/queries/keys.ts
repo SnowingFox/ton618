@@ -182,6 +182,7 @@ export const queryKeys = {
     whoami: () => ["auth", "whoami"] as const,
     me: () => ["auth", "me"] as const,
     providers: () => ["auth", "providers"] as const,
+    sessions: () => ["auth", "sessions"] as const,
   },
   apiKeys: {
     all: ["apiKeys"] as const,
@@ -592,6 +593,13 @@ export function applyWorkspaceEventToQueryClient(
       // The server also sends this when a QR setup session finishes: re-read open sessions so
       // the dialog flips at once instead of on its next poll.
       void queryClient.invalidateQueries({ queryKey: queryKeys.larkRegistration.all });
+      break;
+    }
+
+    case "connector.account_linked":
+    case "connector.account_unlinked": {
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "linked-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "identities"] });
       break;
     }
 

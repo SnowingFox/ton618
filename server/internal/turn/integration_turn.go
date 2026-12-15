@@ -11,9 +11,11 @@ import (
 )
 
 // Integration threads (TON-75): one external conversation (a Lark DM, group chat or topic) that a
-// captain answers off its main thread. The thread is not a captain and not crew; its turns run as
-// the captain: the captain's preamble, home files (SOUL.md, MEMORY.md, CREW.md, NOTES.md) and
-// crew powers, in a session of their own so the owner's main chat stays clean.
+// captain answers off its main thread. The thread is not a captain and not crew; its turns speak
+// as the captain: the captain's preamble, home files (SOUL.md, MEMORY.md, CREW.md, NOTES.md) and
+// crew powers, in a session of their own so the owner's main chat stays clean. Each turn acts for
+// the linked person who sent its message (TON-134): their routes, personal MCP servers and turn
+// token, so it reads only what they may read. Never the captain owner's.
 
 // integrationPersona returns the captain an integration thread speaks for.
 func (c *Coordinator) integrationPersona(ctx context.Context, thread protocol.Thread) (protocol.Thread, bool) {
@@ -35,6 +37,7 @@ var IntegrationThreadRules = []string{
 	"Your owner does not read this session as a chat. Keep your final line short (what you replied or started). When you need the owner (a decision, approval or access), say so in your reply to the chat if appropriate and end your turn with a line starting `Needs you:`; ton618 shows the owner a one-line notice.",
 	"Crew threads you start here (`ton threads create --crew`) report back to this session, not to your main thread. Put the conversation id in their task so they can `ton connectors reply` when useful.",
 	"You share SOUL.md, MEMORY.md, CREW.md and NOTES.md with your main thread: write durable notes there as usual.",
+	"Each message here runs as the linked person who sent it: `ton` and your tools see only what that person may see in ton618, and crew you start belong to them. Other people in a group chat may read your replies, so never paste other threads' transcripts, files or private details into the chat unless the person asking can see them and asked for them.",
 }
 
 // prepareIntegrationTurn builds the turn of an integration thread: the persona captain's bot
@@ -111,4 +114,20 @@ func (c *Coordinator) absorbIntegrationFiles(thread, persona protocol.Thread, ex
 		return
 	}
 	c.botFiles.absorbAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes)
+}
+
+// lastIntegrationSender is the person the latest human-started turn of an integration thread
+// acted for ("" when none did yet).
+func (c *Coordinator) lastIntegrationSender(ctx context.Context, threadID string) string {
+	turns, err := c.store.ListTurns(ctx, threadID)
+	if err != nil {
+		return ""
+	}
+	best, bestIdx := "", -1
+	for _, t := range turns {
+		if uid := strings.TrimSpace(t.UserID); uid != "" && t.TurnIndex >= bestIdx {
+			best, bestIdx = uid, t.TurnIndex
+		}
+	}
+	return best
 }

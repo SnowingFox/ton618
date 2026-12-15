@@ -77,8 +77,8 @@ func TestCloudProjectFromGitHubViaApp(t *testing.T) {
 		t.Fatalf("unconnected cloud project: %d %s", rec.Code, rec.Body)
 	}
 
-	state, challenge := f.connect(f.alice)
-	f.authorize("alice-gh", state, challenge, "")
+	state, challenge, ab := f.connect(f.alice)
+	f.authorize(ab, "alice-gh", state, challenge, "")
 
 	rec = f.do("POST", "/api/projects", `{"name":"api","targetId":"cloud","repoUrl":"https://github.com/acme/api.git","clone":true}`, f.alice)
 	if rec.Code != http.StatusCreated {

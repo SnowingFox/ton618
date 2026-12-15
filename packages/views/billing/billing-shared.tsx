@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Plus, ShieldCheck } from "lucide-react";
+import { Check, CreditCard, Plus, ShieldCheck } from "lucide-react";
 import {
   isAdminPrincipal,
   useCheckoutCredits,
@@ -65,6 +65,8 @@ import {
   type AdminColumn,
 } from "../admin/admin-shared";
 import { UsageCard } from "../settings/usage/usage-sections";
+import { billingCheckoutAvailable } from "./billing-checkout-model";
+import { creditsExhausted } from "./credits-model";
 
 // ---------------------------------------------------------------------------
 // Shared formatting, pricing & checkout helpers
@@ -171,6 +173,42 @@ export function canManageBilling(
     return workspace.role === "owner" || workspace.role === "admin";
   }
   return true;
+}
+
+export { billingCheckoutAvailable } from "./billing-checkout-model";
+
+/**
+ * Calm, neutral notice for servers without a payment provider: no buy buttons, no red.
+ * Same footprint in every surface so swapping it in for the buy controls doesn't jump.
+ */
+export function BillingUnavailableNotice({
+  className,
+  compact = false,
+}: {
+  className?: string;
+  compact?: boolean;
+}): React.JSX.Element {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption",
+        className,
+      )}
+    >
+      <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="font-medium text-foreground">
+          Payments aren’t set up yet
+        </span>
+        <span className="text-micro text-muted-foreground-2">
+          {compact
+            ? "Plans and credits can’t be bought on this server right now."
+            : "Plans and credits can’t be bought on this server right now. Your current plan and balance keep working."}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function openBillingExternalUrl(
@@ -334,7 +372,7 @@ export function PlanAllowancesCard({
           <Skeleton className="h-4 w-28" />
         ) : account ? (
           <span className="inline-flex items-center gap-2">
-            {account.outOfCredits && <Pill tone="danger">Out of credits</Pill>}
+            {creditsExhausted(account) && <Pill tone="neutral">Credits used up</Pill>}
             <span>Renews {formatDate(account.periodEnd)}</span>
           </span>
         ) : undefined
@@ -580,8 +618,12 @@ export function PlanComparisonGrid({
     );
   }, [plans]);
 
+  const checkoutAvailable = billingCheckoutAvailable(account);
+  // Paid plans need a payment; moving to Free never does.
+  const canBuy = (plan: BillingPlan) => checkoutAvailable || plan.id === "free";
+
   const handleSelectPlan = (plan: BillingPlan) => {
-    if (!canManage || checkoutPlan.isPending) return;
+    if (!canManage || checkoutPlan.isPending || !canBuy(plan)) return;
     setPendingPlanId(plan.id);
     checkoutPlan.mutate(
       { planId: plan.id, interval, returnUrl },
@@ -641,7 +683,7 @@ export function PlanComparisonGrid({
               const isCurrent = currentPlanId === plan.id;
               const isPending = pendingPlanId === plan.id && checkoutPlan.isPending;
               const isUpgrade = plan.sortOrder > currentSort;
-              const isPrimary = canManage && plan.id === nextUpgradeId;
+              const isPrimary = canManage && checkoutAvailable && plan.id === nextUpgradeId;
               const monthlyMicros = effectiveMonthlyPriceMicros(plan, interval);
               const showOriginal =
                 interval === "annual" && plan.monthlyPriceMicros > 0;
@@ -702,7 +744,7 @@ export function PlanComparisonGrid({
                     type="button"
                     size="sm"
                     variant={isPrimary ? "default" : "outline"}
-                    disabled={isCurrent || !canManage || checkoutPlan.isPending}
+                    disabled={isCurrent || !canManage || !canBuy(plan) || checkoutPlan.isPending}
                     onClick={() => handleSelectPlan(plan)}
                     className="w-full"
                   >
@@ -715,6 +757,8 @@ export function PlanComparisonGrid({
                       "Current plan"
                     ) : !canManage ? (
                       "Admin required"
+                    ) : !canBuy(plan) ? (
+                      "Not available yet"
                     ) : isUpgrade ? (
                       `Upgrade to ${plan.name}`
                     ) : (
@@ -726,7 +770,9 @@ export function PlanComparisonGrid({
             })}
       </div>
       <p className="px-0.5 text-micro text-muted-foreground-2">
-        {interval === "annual"
+        {!loading && account && !checkoutAvailable
+          ? "Paid plans open once payments are set up on this server."
+          : interval === "annual"
           ? "Annual prices are shown per month and billed yearly."
           : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
       </p>
@@ -742,12 +788,15 @@ export function AddCreditsDialog({
   open,
   onOpenChange,
   stripeConfigured = false,
+  available = true,
   returnUrl = "/settings/billing",
   onFunded,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   stripeConfigured?: boolean;
+  /** False when the server has no payment provider: the dialog explains, never grants. */
+  available?: boolean;
   returnUrl?: string;
   onFunded?: (account: BillingAccount | undefined) => void;
 }): React.JSX.Element {
@@ -775,7 +824,7 @@ export function AddCreditsDialog({
           ? `The minimum top-up is ${formatMicrosShort(MIN_TOPUP_MICROS)}.`
           : null
       : null;
-  const valid = amount !== null && amount >= MIN_TOPUP_MICROS;
+  const valid = available && amount !== null && amount >= MIN_TOPUP_MICROS;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -798,6 +847,29 @@ export function AddCreditsDialog({
       },
     );
   };
+
+  if (!available) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <div className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Add credits</DialogTitle>
+              <DialogDescription>
+                Purchased credits cover cloud machine minutes and official model calls after included plan allowances run out.
+              </DialogDescription>
+            </DialogHeader>
+            <BillingUnavailableNotice />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -860,7 +932,7 @@ export function AddCreditsDialog({
           <p className="text-micro text-muted-foreground-2">
             {stripeConfigured
               ? "Continues to Stripe Checkout to complete payment."
-              : "Applies immediately to your workspace balance (local / instant billing mode)."}
+              : "Development server: applies immediately without a payment."}
           </p>
 
           <DialogFooter>
@@ -999,11 +1071,14 @@ export function BillingPolicyCard({
             >
               {OUT_OF_CREDITS_OPTIONS.map((opt) => {
                 const active = currentOutOfCredits === opt.value;
+                // Overdraft runs past $0 on credit nobody collects: only the server operator
+                // may turn it on (TON-106). Anyone who manages billing may turn it off.
+                const operatorOnly = opt.value === "allow_overdraft" && !account?.operator;
                 return (
                   <OptionCard
                     key={opt.value}
                     selected={active}
-                    disabled={!canManage || updatePolicy.isPending}
+                    disabled={!canManage || updatePolicy.isPending || (operatorOnly && !active)}
                     onClick={() => {
                       if (active) return;
                       handleUpdate(
@@ -1018,7 +1093,9 @@ export function BillingPolicyCard({
                       <SelectionIndicator checked={active} />
                     </span>
                     <span className="pr-6 text-micro leading-snug text-muted-foreground-2">
-                      {opt.description}
+                      {operatorOnly && !active
+                        ? "Only the server operator can allow overdraft."
+                        : opt.description}
                     </span>
                   </OptionCard>
                 );

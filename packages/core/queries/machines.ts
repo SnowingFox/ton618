@@ -15,6 +15,7 @@ import {
 import type {
   ApprovedPairing,
   ApprovePairingInput,
+  DeviceSetupKey,
   ListMachinesParams,
   StartPrebuildInput,
   UpdateDeviceInput,
@@ -412,6 +413,14 @@ export function useApprovePairing() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
     },
+  });
+}
+
+/** A fresh setup key per call (the dialog mints one when it opens and after each use). */
+export function useCreateDeviceSetupKey() {
+  const api = useApi();
+  return useMutation<DeviceSetupKey, Error, PairedDevice["access"]>({
+    mutationFn: (access) => api.createDeviceSetupKey(access),
   });
 }
 

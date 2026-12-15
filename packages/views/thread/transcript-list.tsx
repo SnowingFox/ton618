@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown } from "lucide-react";
 import type {
   ChatBlock,
+  Thread,
   ThreadStreamState,
   TurnRecord,
 } from "@ton618/core";
@@ -20,7 +21,11 @@ import {
 } from "./transcript-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { TurnView } from "./turn-view";
-import type { SetupEnvironmentPhase } from "./setup-environment-model";
+import { SetupEnvironmentLine } from "./setup-environment-block";
+import {
+  resolveSetupAnchor,
+  type SetupEnvironmentView,
+} from "./setup-environment-model";
 
 const EMPTY_BLOCKS: readonly ChatBlock[] = [];
 
@@ -104,12 +109,14 @@ export interface TranscriptListProps {
   onLoadEarlier?: () => void | Promise<unknown>;
   /** The repository is still being cloned / prepared: the active turn waits for it. */
   waitingForRepo?: string;
-  /** Collapsible "Setup environment" block rendered at the top of the transcript (TON-84). */
-  setupEnvironment?: React.ReactNode;
-  /** Phase of the setup block so empty-thread copy yields cleanly while running/errored. */
-  setupPhase?: SetupEnvironmentPhase | null;
-  /** True when the user already has a queued prompt waiting above the composer. */
-  hasQueuedMessages?: boolean;
+  /**
+   * The thread's environment setup (TON-88). It is shown as part of the turn it belongs to,
+   * below that turn's message, or as the thread's only line while a new thread gets ready.
+   * It never sits above the conversation.
+   */
+  setupView?: SetupEnvironmentView | null;
+  /** Thread for the setup line's inline fix. */
+  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
   className?: string;
 }
 
@@ -132,9 +139,8 @@ export function TranscriptList({
   totalTurns,
   onLoadEarlier,
   waitingForRepo,
-  setupEnvironment,
-  setupPhase,
-  hasQueuedMessages = false,
+  setupView,
+  setupThread,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -660,14 +666,25 @@ export function TranscriptList({
       ? totalTurns - turns.length
       : null;
 
-  // Show active/errored setup at the top even while earlier turns remain unloaded;
-  // once ready, show the quiet collapsed line right above turn 1 (when at the start of history).
-  const showSetupBlock = Boolean(
-    setupEnvironment &&
-      (setupPhase === "running" || setupPhase === "error" || !hasMoreTurns),
+  // Setup belongs to a turn (shown under its message) or stands alone at the end of the
+  // thread (a new thread getting ready before its first message, or a failed prepare).
+  const setupAnchor = React.useMemo(
+    () => resolveSetupAnchor(setupView, turns, activeTurnId),
+    [setupView, turns, activeTurnId],
   );
-  const setupReplacesEmpty =
-    showSetupBlock && (setupPhase === "running" || setupPhase === "error");
+  const setupTurnId = setupAnchor?.kind === "turn" ? setupAnchor.turnId : null;
+  const standaloneSetup =
+    setupView && setupAnchor?.kind === "standalone" ? (
+      <div
+        data-slot="transcript-setup-environment"
+        className={cn(
+          "flex flex-col px-[var(--conversation-text-inset)]",
+          turns.length === 0 ? "pt-3" : "pb-3",
+        )}
+      >
+        <SetupEnvironmentLine view={setupView} thread={setupThread} />
+      </div>
+    ) : null;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
@@ -705,28 +722,8 @@ export function TranscriptList({
         )}
       >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
-          {showSetupBlock && (
-            <div
-              data-slot="transcript-setup-environment"
-              className={cn(
-                "pt-2",
-                turns.length > 0 && (setupPhase === "ready" ? "mb-1" : "mb-2.5"),
-              )}
-            >
-              {setupEnvironment}
-            </div>
-          )}
           {turns.length === 0 ? (
-            setupReplacesEmpty ? (
-              setupPhase === "running" && !hasQueuedMessages ? (
-                <p
-                  data-slot="transcript-setup-hint"
-                  className="px-[var(--conversation-text-inset)] pt-2.5 text-caption text-muted-foreground-3"
-                >
-                  Send a prompt below — it will start once the environment is ready.
-                </p>
-              ) : null
-            ) : (
+            standaloneSetup ?? (
               <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
                 No messages in this thread yet. Send a prompt below to get started.
               </div>
@@ -800,11 +797,15 @@ export function TranscriptList({
                         isLatestTurn={isLatest}
                         waitingHint={isLatest ? waitingHint : null}
                         waitingForRepo={isLatest ? waitingForRepo : undefined}
+                        setupView={turn.id === setupTurnId ? setupView : undefined}
+                        setupThread={turn.id === setupTurnId ? setupThread : undefined}
                       />
                     </div>
                   );
                 })}
               </div>
+              {/* Setup no turn owns (a failed prepare after earlier turns): at the end, never on top */}
+              {standaloneSetup}
             </>
           )}
         </div>

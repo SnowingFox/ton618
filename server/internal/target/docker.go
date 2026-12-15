@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -28,6 +29,9 @@ type DockerTarget struct {
 func NewDockerTarget(cfg *protocol.DockerTargetConfig, defaultCwd string, baseEnv map[string]string, worktreeRoot string) (*DockerTarget, error) {
 	if cfg == nil {
 		return nil, errors.New("docker target requires docker configuration")
+	}
+	if err := ValidateDockerTargetConfig(cfg); err != nil {
+		return nil, err
 	}
 	container := strings.TrimSpace(cfg.ContainerID)
 	if container == "" {
@@ -84,11 +88,26 @@ func (d *DockerTarget) buildExecCmd(req ExecRequest) *exec.Cmd {
 	for k, v := range req.Env {
 		env[k] = v
 	}
+	// Values are passed by name (`-e KEY`, read from the docker CLI's own environment) so secrets
+	// such as subscription tokens never show up in the host's process list. Variables the docker
+	// CLI itself reads (DOCKER_*, HOME, PATH, proxies) stay inline so a target's env can never
+	// point the CLI at another daemon. Names that are not POSIX identifiers are dropped like on
+	// the other target kinds.
+	var envNames []string
 	for k, v := range env {
-		args = append(args, "-e", k+"="+v)
+		if !isValidEnvKey(k) {
+			continue
+		}
+		if dockerClientReads(k) {
+			args = append(args, "-e", k+"="+v)
+			continue
+		}
+		args = append(args, "-e", k)
+		envNames = append(envNames, k)
 	}
 
-	args = append(args, d.Container)
+	// "--" ends docker's options: the container name and the command can never be read as flags.
+	args = append(args, "--", d.Container)
 	if req.Shell {
 		args = append(args, "sh", "-lc", req.Command)
 	} else {
@@ -97,8 +116,44 @@ func (d *DockerTarget) buildExecCmd(req ExecRequest) *exec.Cmd {
 	}
 
 	cmd := exec.Command(d.bin(), args...)
+	cmd.Env = dockerClientEnv(env, envNames)
 	ConfigureProcessGroup(cmd)
 	return cmd
+}
+
+// dockerClientReads reports environment variables that change how the docker CLI itself runs
+// (which daemon, config, TLS, proxy); they are never placed in its environment from a target.
+func dockerClientReads(k string) bool {
+	u := strings.ToUpper(k)
+	if strings.HasPrefix(u, "DOCKER_") || strings.HasPrefix(u, "XDG_") || strings.HasPrefix(u, "SSL_") {
+		return true
+	}
+	switch u {
+	case "HOME", "PATH", "TMPDIR", "USER", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY":
+		return true
+	}
+	return false
+}
+
+// dockerClientEnv is the docker CLI's own environment: the server's (minus its private settings,
+// see serverPrivateEnvVars) plus the variables forwarded into the container by name.
+func dockerClientEnv(env map[string]string, names []string) []string {
+	out := make([]string, 0, len(names)+32)
+	forwarded := make(map[string]bool, len(names))
+	for _, k := range names {
+		forwarded[k] = true
+	}
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || isServerPrivateEnv(k) || forwarded[k] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	for _, k := range names {
+		out = append(out, k+"="+env[k])
+	}
+	return out
 }
 
 func (d *DockerTarget) CheckHealth(ctx context.Context) HealthStatus {
@@ -263,7 +318,7 @@ func DiscoverContainers(ctx context.Context) ([]protocol.DockerContainerInfo, er
 func StartContainer(ctx context.Context, idOrName string) error {
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "docker", "start", idOrName).CombinedOutput()
+	out, err := exec.CommandContext(runCtx, "docker", "start", "--", idOrName).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("docker start %s: %w (%s)", idOrName, err, strings.TrimSpace(string(out)))
 	}
@@ -274,7 +329,7 @@ func StartContainer(ctx context.Context, idOrName string) error {
 func StopContainer(ctx context.Context, idOrName string) error {
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "docker", "stop", idOrName).CombinedOutput()
+	out, err := exec.CommandContext(runCtx, "docker", "stop", "--", idOrName).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("docker stop %s: %w (%s)", idOrName, err, strings.TrimSpace(string(out)))
 	}
@@ -285,7 +340,7 @@ func StopContainer(ctx context.Context, idOrName string) error {
 func RestartContainer(ctx context.Context, idOrName string) error {
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "docker", "restart", idOrName).CombinedOutput()
+	out, err := exec.CommandContext(runCtx, "docker", "restart", "--", idOrName).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("docker restart %s: %w (%s)", idOrName, err, strings.TrimSpace(string(out)))
 	}
@@ -296,7 +351,7 @@ func RestartContainer(ctx context.Context, idOrName string) error {
 func InspectContainer(ctx context.Context, idOrName string) (protocol.DockerContainerInfo, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "docker", "inspect", idOrName).Output()
+	out, err := exec.CommandContext(runCtx, "docker", "inspect", "--", idOrName).Output()
 	if err != nil {
 		return protocol.DockerContainerInfo{}, fmt.Errorf("docker inspect %s: %w", idOrName, err)
 	}

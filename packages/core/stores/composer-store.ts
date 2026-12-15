@@ -13,6 +13,30 @@ import {
 
 export const NEW_THREAD_DRAFT_KEY = "__new__";
 
+/**
+ * Draft key of the home ("new thread") composer. Each workspace keeps its own, so text typed
+ * in one workspace never follows you into another (F8). Without a workspace it is the legacy
+ * global key.
+ */
+export function newThreadDraftKey(workspaceId: string | null | undefined): string {
+  const ws = workspaceId?.trim();
+  return ws ? `${NEW_THREAD_DRAFT_KEY}:${ws}` : NEW_THREAD_DRAFT_KEY;
+}
+
+/**
+ * Text to put back in the composer: `text` first, then whatever was already there (never
+ * dropped). Restoring the same text twice does not duplicate it.
+ */
+export function mergeRestoredDraft(text: string, current: string | undefined): string {
+  const restored = text.trim();
+  const existing = (current ?? "").trim();
+  if (!existing) return text;
+  if (!restored || existing === restored || existing.startsWith(`${restored}\n\n`)) {
+    return current ?? "";
+  }
+  return `${text}\n\n${existing}`;
+}
+
 export const EMPTY_ATTACHMENTS: TurnAttachment[] = [];
 
 export interface ComposerState {
@@ -37,6 +61,17 @@ export interface ComposerState {
 export interface ComposerActions {
   setDraft: (threadId: string, text: string) => void;
   clearDraft: (threadId: string) => void;
+  /**
+   * Put a message back in a thread's composer (rewind, an unsent queued message, a failed
+   * send): its text goes before the current draft and its attachments before the current
+   * ones, so nothing the user already typed is lost.
+   */
+  restoreDraft: (threadId: string, text: string, attachments?: readonly TurnAttachment[]) => void;
+  /**
+   * Move a draft left under the old global new-thread key into `key` (the per-workspace
+   * key) when that one is still empty.
+   */
+  claimLegacyNewThreadDraft: (key: string) => void;
   setHarness: (harness: HarnessId) => void;
   setModel: (modelKey: string, routeId: string) => void;
   setModelKey: (modelKey: string) => void;
@@ -119,6 +154,37 @@ export const useComposerStore = create<ComposerStore>()(
           if (!(key in state.draftsByThread)) return state;
           const next = { ...state.draftsByThread };
           delete next[key];
+          return { draftsByThread: next };
+        }),
+
+      restoreDraft: (threadId, text, attachments) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const nextDraft = mergeRestoredDraft(text, state.draftsByThread[key]);
+          const patch: Partial<ComposerState> = {
+            draftsByThread: { ...state.draftsByThread, [key]: nextDraft },
+          };
+          if (attachments && attachments.length > 0) {
+            const current = state.attachmentsByThread[key] ?? [];
+            const restoredIds = new Set(attachments.map((a) => a.id));
+            const nextList = [
+              ...attachments,
+              ...current.filter((a) => !restoredIds.has(a.id)),
+            ];
+            patch.attachmentsByThread = { ...state.attachmentsByThread, [key]: nextList };
+            if (key === NEW_THREAD_DRAFT_KEY) patch.attachments = nextList;
+          }
+          return patch;
+        }),
+
+      claimLegacyNewThreadDraft: (key) =>
+        set((state) => {
+          if (key === NEW_THREAD_DRAFT_KEY) return state;
+          const legacy = state.draftsByThread[NEW_THREAD_DRAFT_KEY];
+          if (legacy === undefined) return state;
+          const next = { ...state.draftsByThread };
+          delete next[NEW_THREAD_DRAFT_KEY];
+          if (!(next[key] ?? "").trim() && legacy.trim()) next[key] = legacy;
           return { draftsByThread: next };
         }),
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -24,7 +25,7 @@ func (s *Server) handleListTargets(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list targets failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, s.visibleTargets(r.Context(), auth.FromContext(r.Context()), items))
 }
 
 func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
@@ -46,11 +47,32 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
 		return
 	}
+	if protocol.HasMaskedSecret(in.Env) {
+		writeError(w, http.StatusBadRequest, "validation_error", "environment values are hidden once saved; type each value again")
+		return
+	}
 	if in.Kind == "" {
 		in.Kind = protocol.TargetKindLocal
 	}
 	if in.NodeID == "" {
 		in.NodeID = db.DefaultLocalNodeID
+	}
+	in.NodeID = strings.TrimSpace(in.NodeID)
+	// TON-114: a target runs everything on its node, so the node must be one the caller may use:
+	// in their workspace, and a personal device only when it is theirs. 404 either way, so node
+	// ids of other tenants cannot be probed.
+	if !s.callerMayUseNode(r, in.NodeID) {
+		writeError(w, http.StatusNotFound, "not_found", "node not found")
+		return
+	}
+	// TON-126: the workspace default target is where everyone's new threads land.
+	if in.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	// TON-127: SSH/Docker fields, paths and env names reach ssh/docker argv and the target shell.
+	if err := target.ValidateTargetInput(in.Kind, in.DefaultCwd, in.SSH, in.Docker, in.Env); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
 	}
 
 	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
@@ -89,6 +111,7 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	before := existing
 
 	var in struct {
 		Name       *string                      `json:"name"`
@@ -165,10 +188,35 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Env != nil {
-		existing.Env = in.Env
+		// Clients only see masked env values; a masked value keeps the stored one.
+		merged, mErr := protocol.MergeSecretMap(existing.Env, in.Env)
+		if mErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", mErr.Error())
+			return
+		}
+		existing.Env = merged
 	}
 	if in.IsDefault != nil {
 		existing.IsDefault = *in.IsDefault
+	}
+	// TON-126: a shared target's env, connection and folder decide where and how every member's
+	// agents run on it (its owner, or an admin, changes them); the workspace default is where
+	// everyone's new threads land, so only admins move it, even onto their own device.
+	// Renaming stays open to members.
+	if (in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil) &&
+		!s.callerMayChangeTarget(w, r, before) {
+		return
+	}
+	if in.IsDefault != nil && *in.IsDefault != before.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	// TON-127: validate the merged row only when this request changes what reaches argv, so an
+	// unrelated rename of a legacy target keeps working.
+	if in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil {
+		if err := target.ValidateTargetInput(existing.Kind, existing.DefaultCwd, existing.SSH, existing.Docker, existing.Env); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
 	}
 
 	updated, err := s.db.UpdateTarget(r.Context(), existing)
@@ -213,6 +261,9 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	if tgt.MachineID != "" {
 		writeError(w, http.StatusConflict, "managed_by_machine", "this target belongs to a cloud machine; delete the cloud machine instead")
+		return
+	}
+	if !s.callerMayChangeTarget(w, r, tgt) {
 		return
 	}
 	if s.coordinator != nil {
@@ -363,8 +414,9 @@ func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol
 }
 
 func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
-	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
-	rt, ok := s.resolveNodeRuntime(nodeID)
+	// TON-114: only a node the caller may use; no ?nodeId= in jwt mode is no node (never the
+	// first connected daemon of some other tenant).
+	rt, ok := s.resolveCallerNode(r, r.URL.Query().Get("nodeId"))
 	if !ok {
 		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
 		return
@@ -378,8 +430,7 @@ func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiscoverDocker(w http.ResponseWriter, r *http.Request) {
-	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
-	rt, ok := s.resolveNodeRuntime(nodeID)
+	rt, ok := s.resolveCallerNode(r, r.URL.Query().Get("nodeId"))
 	if !ok {
 		writeJSON(w, http.StatusOK, []protocol.DockerContainerInfo{})
 		return

@@ -18,8 +18,13 @@ import (
 
 // ThreadFilter configures ListThreads filtering.
 type ThreadFilter struct {
-	WorkspaceID     string
-	ViewerUserID    string // when set, private threads are returned only if created_by_user_id == ViewerUserID
+	WorkspaceID string
+	// ViewerUserID is who the list is for: private threads are returned only when they created
+	// them. Empty means nobody in particular, so no private threads (TON-134, tenancy T12).
+	ViewerUserID string
+	// AllVisibility returns private threads of every user too. Only for server bookkeeping that
+	// never shows the result to a person or an agent (git watching, archiving a bot's crew).
+	AllVisibility   bool
 	ProjectID       string
 	TargetID        string
 	Status          protocol.ThreadStatus
@@ -42,7 +47,7 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status`
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
@@ -58,7 +63,7 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
@@ -161,7 +166,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
-			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id
+			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -169,7 +174,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$15, $16, $17, $18, $19, $20, $21, '',
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
-			$30, $30, $30, $32, $33
+			$30, $30, $30, $32, $33, $34
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -177,7 +182,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
-		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID)))
+		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -210,7 +216,7 @@ func (d *DB) GetThreadByIDOrCode(ctx context.Context, workspaceID, ref string) (
 	t, err := scanThread(d.pool.QueryRow(ctx, `
 		SELECT `+threadSelectCols+`
 		FROM threads
-		WHERE id = $2 OR (workspace_id = $1 AND code <> '' AND UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND (id = $2 OR (code <> '' AND UPPER(code) = UPPER($2)))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 	`, workspaceID, ref))
@@ -237,7 +243,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
-			AND ($11 = '' OR visibility = 'workspace' OR created_by_user_id = $11)
+			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
@@ -250,7 +256,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
-		f.IntegrationBotID, f.OriginThreadID)
+		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility)
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}
@@ -352,6 +358,37 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		return protocol.Thread{}, mapNotFound(err)
 	}
 	return updated, nil
+}
+
+// SetThreadEditors replaces the users with edit access to thread id (TON-116). It touches only
+// editor_user_ids, so a concurrent UpdateThread of other columns cannot undo it.
+func (d *DB) SetThreadEditors(ctx context.Context, id string, editorUserIDs []string) (protocol.Thread, error) {
+	t, err := scanThread(d.pool.QueryRow(ctx, `
+		UPDATE threads SET editor_user_ids = $2, updated_at = $3
+		WHERE id = $1
+		RETURNING `+threadSelectCols, id, NormalizeEditorUserIDs(editorUserIDs, ""), time.Now().UTC()))
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return t, nil
+}
+
+// NormalizeEditorUserIDs trims, dedupes and sorts editor ids, dropping empties and the creator
+// (who always has edit access). Never nil: the column is NOT NULL.
+func NormalizeEditorUserIDs(ids []string, creatorUserID string) []string {
+	creatorUserID = strings.TrimSpace(creatorUserID)
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || id == creatorUserID || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // UpdateThreadSessionID atomically updates only harness_session_id (and optionally clears resume_session_at)
@@ -476,12 +513,16 @@ type ActiveTaskBlockRow struct {
 
 // ListActiveTaskBlocksForWorkspace returns running/waiting task blocks and their updated_at timestamps.
 func (d *DB) ListActiveTaskBlocksForWorkspace(ctx context.Context, workspaceID string) ([]ActiveTaskBlockRow, error) {
-	return d.ListActiveTaskBlocksForViewer(ctx, workspaceID, "")
+	return d.listActiveTaskBlocks(ctx, workspaceID, "", true)
 }
 
-// ListActiveTaskBlocksForViewer returns running/waiting task blocks visible to viewerUserID
-// (hiding tasks inside other users' private threads when viewerUserID != "").
+// ListActiveTaskBlocksForViewer returns running/waiting task blocks visible to viewerUserID:
+// never tasks inside other users' private threads, and with no viewer none in private threads.
 func (d *DB) ListActiveTaskBlocksForViewer(ctx context.Context, workspaceID, viewerUserID string) ([]ActiveTaskBlockRow, error) {
+	return d.listActiveTaskBlocks(ctx, workspaceID, viewerUserID, false)
+}
+
+func (d *DB) listActiveTaskBlocks(ctx context.Context, workspaceID, viewerUserID string, all bool) ([]ActiveTaskBlockRow, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
@@ -490,13 +531,13 @@ func (d *DB) ListActiveTaskBlocksForViewer(ctx context.Context, workspaceID, vie
 		FROM thread_blocks tb
 		INNER JOIN threads t ON t.id = tb.thread_id
 		WHERE t.workspace_id = $1
-			AND ($2 = '' OR t.visibility = 'workspace' OR t.created_by_user_id = $2)
+			AND ($3 OR t.visibility = 'workspace' OR ($2 <> '' AND (t.created_by_user_id = $2 OR $2 = ANY(t.editor_user_ids))))
 			AND t.archived = FALSE
 			AND tb.kind = 'task'
 			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
 		ORDER BY tb.updated_at DESC
 		LIMIT 200
-	`, workspaceID, viewerUserID)
+	`, workspaceID, viewerUserID, all)
 	if err != nil {
 		return nil, fmt.Errorf("list active task blocks for workspace: %w", err)
 	}
@@ -1264,6 +1305,7 @@ func decodeThreadEvent(seq int64, threadID, turnID, eventType string, createdAt 
 	if ev.TurnID == "" && turnID != "" {
 		ev.TurnID = turnID
 	}
+	protocol.StampToolEvent(&ev)
 	return protocol.ThreadEventRecord{
 		ThreadID: threadID,
 		TurnID:   turnID,
@@ -1357,6 +1399,7 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 	b.Seq = seq
 	b.CreatedAt = formatTS(createdAt)
 	b.UpdatedAt = formatTS(updatedAt)
+	protocol.StampToolBlock(&b)
 	return b
 }
 

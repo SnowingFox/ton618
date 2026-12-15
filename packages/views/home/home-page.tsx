@@ -1,7 +1,6 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import {
-  AlertTriangle,
   Check,
   ChevronDown,
   Cloud,
@@ -23,7 +22,7 @@ import {
 } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
-  NEW_THREAD_DRAFT_KEY,
+  newThreadDraftKey,
   useBootstrap,
   useComposerStore,
   useCreateThread,
@@ -34,6 +33,7 @@ import {
   useShellStore,
   useTargetGit,
   useTargets,
+  useWorkspaceStore,
   type ExecutionTarget,
   type MachineView,
   type ModelCatalogEntry,
@@ -61,6 +61,8 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { isOfficialSelection } from "../billing/credits-model";
+import { ComposerCreditsNotice } from "../billing/credits-notice";
 import {
   FundingSheet,
   useFundingGate,
@@ -89,7 +91,10 @@ import {
 } from "../machines/machine-model";
 import { MachineStatusDot, MachineStatusLabel } from "../machines/machine-status";
 import { NewMachineDialog } from "../machines/new-machine-dialog";
+import { AddDeviceDialog } from "../machines/devices-section";
+import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
+import { AddProjectLabel } from "../projects/project-picker";
 import { TopBar } from "../shell/topbar";
 
 
@@ -137,9 +142,16 @@ export function HomePage(): React.JSX.Element {
   const createThread = useCreateThread();
   const fundingGate = useFundingGate();
 
-  const draft = useComposerStore(
-    (s) => s.draftsByThread[NEW_THREAD_DRAFT_KEY] ?? "",
+  // Each workspace keeps its own new-thread draft (and attachments), so text typed here
+  // never follows you into another workspace (F8).
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const draftKey = newThreadDraftKey(
+    activeWorkspaceId || bootstrapQuery.data?.workspace?.id,
   );
+  React.useEffect(() => {
+    useComposerStore.getState().claimLegacyNewThreadDraft(draftKey);
+  }, [draftKey]);
+  const draft = useComposerStore((s) => s.draftsByThread[draftKey] ?? "");
   const setDraft = useComposerStore((s) => s.setDraft);
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const harness = useComposerStore((s) => s.harness);
@@ -157,7 +169,7 @@ export function HomePage(): React.JSX.Element {
   const setPermissionMode = useComposerStore((s) => s.setPermissionMode);
   const favorites = useComposerStore((s) => s.favorites);
   const attachments = useComposerStore(
-    (s) => s.attachmentsByThread[NEW_THREAD_DRAFT_KEY] ?? EMPTY_ATTACHMENTS,
+    (s) => s.attachmentsByThread[draftKey] ?? EMPTY_ATTACHMENTS,
   );
   const addAttachment = useComposerStore((s) => s.addAttachment);
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
@@ -176,6 +188,7 @@ export function HomePage(): React.JSX.Element {
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   const [targetMenuOpen, setTargetMenuOpen] = React.useState(false);
   // A machine picked before its execution target exists (just created) is tracked by id.
   const [machineChoice, setMachineChoice] = React.useState<string | null>(null);
@@ -342,13 +355,11 @@ export function HomePage(): React.JSX.Element {
       "main";
 
   const runsOnCloudSelected = isCloudAuto || Boolean(selectedMachine);
-  const billingAccount = fundingGate.account;
-  const showCloudCreditsHint = Boolean(
-    runsOnCloudSelected &&
-      billingAccount &&
-      billingAccount.outOfCreditsPolicy !== "allow_overdraft" &&
-      (billingAccount.outOfCredits ||
-        (billingAccount.planId === "free" && billingAccount.balanceMicros <= 0)),
+  const selectedModelEntry = findModelEntry(models, modelKey, routeId);
+  const usesOfficialSelected = isOfficialSelection(
+    routeId,
+    modelKey,
+    selectedModelEntry?.routeKind,
   );
 
   const handleSelectProject = (project: Project | null) => {
@@ -422,8 +433,11 @@ export function HomePage(): React.JSX.Element {
       }
 
       const runsOnCloud = isCloudAuto || Boolean(selectedMachine);
-      const usesOfficialModel =
-        resolvedModel?.routeKind === "official" || routeId === "official";
+      const usesOfficialModel = isOfficialSelection(
+        resolvedModel?.routeId ?? routeId,
+        resolvedModel?.key ?? modelKey,
+        resolvedModel?.routeKind,
+      );
 
       if (!opts?.skipFundingCheck) {
         const needs = fundingGate.checkFunding({
@@ -492,8 +506,8 @@ export function HomePage(): React.JSX.Element {
             outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
         });
         pendingSubmitRef.current = null;
-        clearDraft(NEW_THREAD_DRAFT_KEY);
-        clearAttachments(NEW_THREAD_DRAFT_KEY);
+        clearDraft(draftKey);
+        clearAttachments(draftKey);
         setPlanMode(false);
         nav.push(`/threads/${thread.id}`);
       } catch (err) {
@@ -510,6 +524,7 @@ export function HomePage(): React.JSX.Element {
       createThread,
       createWorktree,
       currentBranch,
+      draftKey,
       effectiveCwd,
       effort,
       fastMode,
@@ -615,10 +630,7 @@ export function HomePage(): React.JSX.Element {
 
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => setAddProjectOpen(true)}>
-                  <Plus className="size-3.5 text-primary" />
-                  <span className="font-medium text-primary-ink">
-                    Add project
-                  </span>
+                  <AddProjectLabel />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -813,39 +825,40 @@ export function HomePage(): React.JSX.Element {
                     </DropdownMenuItem>
                   ))}
 
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
+                {targets.length === 0 && !targetsQuery.isLoading ? (
+                  // No device yet: one quiet entry that opens Add a device.
+                  <DropdownMenuItem
+                    data-slot="add-device-entry"
+                    onClick={() => {
+                      setTargetMenuOpen(false);
+                      setAddDeviceOpen(true);
+                    }}
+                  >
                     <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span className="flex-1 truncate text-foreground">
-                      Other devices
-                    </span>
-                    {!isCloudAuto && !selectedMachine && activeTarget && (
-                      <Check className="size-3.5 shrink-0 text-foreground" />
-                    )}
-                    <span className="text-caption text-muted-foreground-2 tabular-nums">
-                      {targets.length}
-                    </span>
-                  </DropdownMenuSubTrigger>
+                    <span className="flex-1 truncate text-foreground">Add a device</span>
+                    <Plus className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
+                      <span className="flex-1 truncate text-foreground">
+                        Other devices
+                      </span>
+                      {!isCloudAuto && !selectedMachine && activeTarget && (
+                        <Check className="size-3.5 shrink-0 text-foreground" />
+                      )}
+                      <span className="text-caption text-muted-foreground-2 tabular-nums">
+                        {targets.length}
+                      </span>
+                    </DropdownMenuSubTrigger>
 
-                  <DropdownMenuSubContent sideOffset={6} className="w-64">
-                    {targets.length === 0 ? (
-                      <div className="px-2 py-2 text-caption text-muted-foreground-2">
-                        No devices yet
-                      </div>
-                    ) : (
-                      targets.map((target) => {
+                    <DropdownMenuSubContent sideOffset={6} className="w-64">
+                      {targets.map((target) => {
                         const isSelected =
                           !isCloudAuto &&
                           !selectedMachine &&
                           activeTarget?.id === target.id;
-                        const subtitle =
-                          target.kind === "ssh"
-                            ? target.ssh?.hostAlias || target.ssh?.host || "SSH devbox"
-                            : target.kind === "docker"
-                              ? target.docker?.containerName ||
-                                target.docker?.image ||
-                                "Docker"
-                              : compactPath(target.defaultCwd) || "This machine";
                         return (
                           <DropdownMenuItem
                             key={target.id}
@@ -868,7 +881,7 @@ export function HomePage(): React.JSX.Element {
                                 />
                               </span>
                               <span className="truncate text-micro text-muted-foreground-2">
-                                {subtitle}
+                                {getDevboxSubtitle(target)}
                               </span>
                             </div>
                             {isSelected && (
@@ -876,18 +889,28 @@ export function HomePage(): React.JSX.Element {
                             )}
                           </DropdownMenuItem>
                         );
-                      })
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => nav.push("/devices")}
-                      className="text-muted-foreground-1 hover:text-foreground"
-                    >
-                      <Settings2 className="size-3.5" />
-                      <span>Manage devices</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                      })}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setTargetMenuOpen(false);
+                          setAddDeviceOpen(true);
+                        }}
+                        className="text-muted-foreground-1 hover:text-foreground"
+                      >
+                        <Plus className="size-3.5" />
+                        <span>Add a device…</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => nav.push("/devices")}
+                        className="text-muted-foreground-1 hover:text-foreground"
+                      >
+                        <Settings2 className="size-3.5" />
+                        <span>Manage devices</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -993,35 +1016,25 @@ export function HomePage(): React.JSX.Element {
             </div>
           </div>
 
-          {showCloudCreditsHint && (
-            <div className="flex items-center px-0.5 pb-2 sm:px-1">
-              <button
-                type="button"
-                data-slot="cloud-credits-pill"
-                onClick={() => {
-                  setFundingNeeds(["machine"]);
-                  setFundingOpen(true);
-                }}
-                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-secondary/75 px-2.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                <AlertTriangle className="size-3 shrink-0" />
-                <span>
-                  {billingAccount?.planId === "free"
-                    ? "Free plan · Add credits to start cloud machines"
-                    : "Out of credits · Add credits to start cloud machines"}
-                </span>
-              </button>
-            </div>
-          )}
+          {/* Credits only where they matter: an Official model or a cloud machine on a server
+              that bills them, and the workspace can't pay (TON-92). */}
+          <ComposerCreditsNotice
+            className="mb-2"
+            usesOfficialModel={usesOfficialSelected}
+            runsOnCloud={runsOnCloudSelected}
+            onUseLocal={
+              defaultLocalTarget ? () => selectTarget(defaultLocalTarget) : undefined
+            }
+          />
 
           {/* Shared Composer Card */}
           <ComposerCard
             value={draft}
-            onChange={(val) => setDraft(NEW_THREAD_DRAFT_KEY, val)}
+            onChange={(val) => setDraft(draftKey, val)}
             onSubmit={handleSubmit}
             onClear={() => {
-              clearDraft(NEW_THREAD_DRAFT_KEY);
-              clearAttachments(NEW_THREAD_DRAFT_KEY);
+              clearDraft(draftKey);
+              clearAttachments(draftKey);
             }}
             isSubmitting={createThread.isPending}
             target={activeTarget}
@@ -1040,8 +1053,8 @@ export function HomePage(): React.JSX.Element {
             permissionMode={permissionMode}
             onPermissionModeChange={setPermissionMode}
             attachments={attachments}
-            onAddAttachment={(att) => addAttachment(att, NEW_THREAD_DRAFT_KEY)}
-            onRemoveAttachment={(id) => removeAttachment(id, NEW_THREAD_DRAFT_KEY)}
+            onAddAttachment={(att) => addAttachment(att, draftKey)}
+            onRemoveAttachment={(id) => removeAttachment(id, draftKey)}
             autoFocus
           />
 
@@ -1074,7 +1087,7 @@ export function HomePage(): React.JSX.Element {
                       const next = hasLeadingPlanToken(draft)
                         ? stripLeadingPlanToken(draft)
                         : prependLeadingPlanToken(draft);
-                      setDraft(NEW_THREAD_DRAFT_KEY, next);
+                      setDraft(draftKey, next);
                       setPlanMode(hasLeadingPlanToken(next));
                     }}
                     className={cn(
@@ -1118,7 +1131,7 @@ export function HomePage(): React.JSX.Element {
                     type="button"
                     onClick={() => {
                       const next = prependLeadingPlanToken(draft);
-                      setDraft(NEW_THREAD_DRAFT_KEY, next);
+                      setDraft(draftKey, next);
                       setPlanMode(true);
                     }}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
@@ -1148,6 +1161,8 @@ export function HomePage(): React.JSX.Element {
         defaultProjectId={selectedProject?.id}
         onCreated={selectMachine}
       />
+
+      <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
 
       <AddProjectDialog
         open={addProjectOpen}

@@ -370,6 +370,10 @@ export function describeLifecyclePolicy(
     "idleSleepAfterSeconds" | "hibernateAfterSeconds" | "reclaimAfterSeconds"
   >,
 ): string {
+  // A zero or missing span is "no policy" (machines off), never "after 1s" (TON-130 F6).
+  if (!(policy.idleSleepAfterSeconds > 0) || !(policy.hibernateAfterSeconds > 0) || !(policy.reclaimAfterSeconds > 0)) {
+    return "";
+  }
   return [
     `Sleeps after ${humanizeSpan(policy.idleSleepAfterSeconds)} idle`,
     `hibernates after ${humanizeSpan(policy.hibernateAfterSeconds)}`,
@@ -405,13 +409,13 @@ export interface MachineFailureCopy {
 
 const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   out_of_credits: {
-    title: "Out of machine credits",
-    body: "This workspace has used its included machine minutes and has no balance left. Top up or change plan, then send a message to run the turn again.",
+    title: "Cloud machines need credits",
+    body: "This workspace has used its machine minutes and credits. Add credits, then send a message to run the turn again. Your own devices are free.",
     link: { label: "Open billing", to: "/settings/billing" },
   },
   model_out_of_credits: {
-    title: "Out of credits",
-    body: "Official models are billed to this workspace's credits, and none are left. Add credits or choose a plan in Billing, then send the message again.",
+    title: "Official models need credits",
+    body: "This workspace has used its credits. Add credits and send the message again, or pick another model.",
     link: { label: "Open billing", to: "/settings/billing" },
   },
   machine_capacity: {

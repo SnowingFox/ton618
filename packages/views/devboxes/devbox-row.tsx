@@ -14,6 +14,8 @@ import {
   useJobs,
   useProbeTarget,
   useUpdateTarget,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type ExecutionTarget,
 } from "@ton618/core";
 import {
@@ -71,6 +73,8 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
   const deleteTarget = useDeleteTarget();
   const updateTarget = useUpdateTarget();
   const dockerAction = useDockerAction();
+  // TON-126: a shared devbox's default flag and removal affect every member.
+  const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
   const jobsQuery = useJobs();
 
   const kind = getDevboxKind(target);
@@ -199,7 +203,8 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem
-                disabled={target.isDefault}
+                disabled={target.isDefault || !isAdmin}
+                title={!target.isDefault && !isAdmin ? ADMIN_ONLY_HINT : undefined}
                 onClick={() =>
                   updateTarget.mutate(
                     { id: target.id, patch: { isDefault: true } },
@@ -231,7 +236,7 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
                   </DropdownMenuItem>
                 </>
               )}
-              {!target.isDefault && (
+              {!target.isDefault && isAdmin && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
