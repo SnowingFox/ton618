@@ -163,6 +163,10 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if errors.Is(err, ErrServerDraining) {
+			backoff = time.Second
+			continue // its successor is already listening
+		}
 		if time.Since(start) > 10*time.Second {
 			backoff = time.Second
 		}
@@ -207,7 +211,14 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		}
 		return fmt.Errorf("dial %s: %w", c.cfg.ServerWSURL, err)
 	}
-	defer conn.Close()
+	// Closed here until the session starts; then the session owns it (it may outlive this
+	// call when the server drains, see below).
+	sessionStarted := false
+	defer func() {
+		if !sessionStarted {
+			_ = conn.Close()
+		}
+	}()
 
 	hostname, _ := os.Hostname()
 	if hostname == "" {
@@ -250,8 +261,8 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 
 	c.cfg.Logger.Printf("connected as node %q (%s) to %s", c.cfg.NodeID, c.cfg.Name, c.cfg.ServerWSURL)
 
+	sessionStarted = true
 	sessionCtx, sessionCancel := context.WithCancel(ctx)
-	defer sessionCancel()
 
 	sess := &daemonSession{
 		client:       c,
@@ -261,6 +272,7 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		streams:      make(map[string]*daemonStream),
 		proxyCancels: make(map[string]context.CancelFunc),
 		pending:      make(map[string]chan Frame),
+		drainCh:      make(chan struct{}),
 	}
 
 	go func() {
@@ -272,10 +284,6 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	if c.cfg.OnConnected != nil {
 		go c.cfg.OnConnected(sessionCtx)
 	}
-	defer c.clearSession(sess)
-	defer sess.failPending()
-	defer sess.cancelProxies()
-	defer sess.releaseStreams()
 
 	c.sessMu.Lock()
 	c.registered++
@@ -291,16 +299,52 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		go sess.metricsLoop()
 	}
 
-	for {
-		var f Frame
-		if err := conn.ReadJSON(&f); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+	// The session is served in its own goroutine so a draining server (node.drain, TON-145)
+	// can hand this daemon to its successor: RunOnce returns ErrServerDraining at once (the
+	// caller reconnects, which reaches the new generation) while this session keeps serving
+	// the old generation's in-flight streams until that server closes it.
+	served := make(chan error, 1)
+	go func() {
+		var readErr error
+		// Reported last, after the session is torn down (streams released), as before.
+		defer func() { served <- readErr }()
+		defer sessionCancel()
+		defer c.clearSession(sess)
+		defer sess.failPending()
+		defer sess.cancelProxies()
+		defer sess.releaseStreams()
+		for {
+			var f Frame
+			if err := conn.ReadJSON(&f); err != nil {
+				readErr = err
+				return
 			}
-			return err
+			if f.Type == FrameNodeDrain {
+				sess.markDraining()
+				continue
+			}
+			sess.dispatch(f)
 		}
-		sess.dispatch(f)
+	}()
+	select {
+	case err := <-served:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	case <-sess.drainCh:
+		c.cfg.Logger.Printf("server is handing over to a new generation; reconnecting (the old session keeps its running streams)")
+		c.clearSession(sess)
+		return ErrServerDraining
 	}
+}
+
+// ErrServerDraining: the server generation this daemon was connected to is draining (hot
+// reload / zero-downtime deploy); reconnect now to reach its successor.
+var ErrServerDraining = errors.New("server generation is draining")
+
+func (s *daemonSession) markDraining() {
+	s.drainOnce.Do(func() { close(s.drainCh) })
 }
 
 func (c *DaemonClient) setSession(s *daemonSession) {
@@ -415,6 +459,9 @@ type daemonSession struct {
 	pendingMu sync.Mutex
 	pending   map[string]chan Frame
 	closed    bool
+
+	drainCh   chan struct{} // closed on node.drain
+	drainOnce sync.Once
 }
 
 func (s *daemonSession) writeFrame(f Frame) error {

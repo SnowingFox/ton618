@@ -2177,6 +2177,9 @@ function reduceThreadEventInner(
             [event.turnId]: {
               ...existingTurn,
               status: "cancelled" as const,
+              ...(event.code
+                ? { errorCode: event.code, errorMessage: event.message }
+                : {}),
               completedAt,
               durationMs: computeDurationMs(existingTurn.startedAt, completedAt),
             },

@@ -9,7 +9,9 @@
 #   remote.sh backups               ton618-backup script + nightly timer (part of setup)
 #   remote.sh updates               unattended security updates, reboot window 20:30 UTC (part of setup)
 #   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
-#                                   switch /opt/ton618/current, restart the services
+#                                   switch /opt/ton618/current, then hand ton618-server and
+#                                   ton618-gateway over to the new binaries without cutting
+#                                   running turns or model streams (TON-145) and restart site + docs
 set -euo pipefail
 
 NODE_VERSION="${NODE_VERSION:-v26.15.0}"
@@ -23,8 +25,15 @@ KEEP_RELEASES=3
 MAGPIE_VERSION="${MAGPIE_VERSION:-0.1.6363}"
 MAGPIE_SHA256="${MAGPIE_SHA256:-c82522efcd904a65243eb0b09f07b4a8136d96376cb1bde3edcf28627bf7cadc}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Checksums of the unit + env each long-running service was last (re)started with. A reload
+# hands over the old process's environment, so a changed unit or env file needs a restart.
+STATE="$ROOT/state"
 
 log() { printf '\033[1;34m[remote]\033[0m %s\n' "$*"; }
+
+config_sum() { cat "$@" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+state_get() { cat "$STATE/$1.sum" 2>/dev/null || true; }
+state_put() { install -d -m 0755 "$STATE" && echo "$2" >"$STATE/$1.sum"; }
 
 setup() {
   # Swap: next build peaks around 2 GB per app; the box has 3.6 GB RAM.
@@ -227,7 +236,16 @@ setup_supply() {
 
   systemctl daemon-reload
   systemctl enable --now ton618-supply-net.service >/dev/null 2>&1
-  systemctl restart ton618-supply-net.service
+  # Restarting supply-net restarts magpie (Requires=), which cuts every Official stream in
+  # flight: only when its unit or rules changed (TON-145).
+  local net_sum mp_sum
+  net_sum="$(config_sum /etc/systemd/system/ton618-supply-net.service "$ETC/ton618-supply.nft")"
+  if [ -z "$(state_get ton618-supply-net)" ] && systemctl is-active --quiet ton618-supply-net.service; then
+    state_put ton618-supply-net "$net_sum" # first run after TON-145: already applied
+  elif [ "$(state_get ton618-supply-net)" != "$net_sum" ]; then
+    systemctl restart ton618-supply-net.service
+    state_put ton618-supply-net "$net_sum"
+  fi
   # Privacy and pinning, set before magpie first serves: no usage stats sent, no self-update,
   # request text hidden from its logs, its own request log kept 30 days.
   for kv in "noStats on" "noUsageStats on" "noAutoUpdate on" "noAutoDownload on" "hideRequestText on" \
@@ -237,8 +255,108 @@ setup_supply() {
       /opt/magpie/magpie settings set $kv >/dev/null
   done
   systemctl enable magpie.service magpie-backup.timer >/dev/null 2>&1
-  systemctl restart magpie.service
+  mp_sum="$( (cat /etc/systemd/system/magpie.service; readlink -f /opt/magpie/magpie) | sha256sum | cut -d' ' -f1)"
+  if [ -z "$(state_get magpie)" ] && systemctl is-active --quiet magpie.service; then
+    state_put magpie "$mp_sum" # first run after TON-145: already running this version
+  elif [ "$(state_get magpie)" != "$mp_sum" ] || ! systemctl is-active --quiet magpie.service; then
+    systemctl restart magpie.service
+    state_put magpie "$mp_sum"
+  fi
   systemctl start magpie-backup.timer
+}
+
+server_health() { curl -fsS --max-time 3 http://127.0.0.1:8000/api/health 2>/dev/null; }
+json_field() { python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], ""))
+except Exception: print("")' "$1"; }
+main_pid() { systemctl show -p MainPID --value "$1"; }
+
+# wait_idle <seconds>: before a hard restart, wait for the main process's turns to finish
+# (generations that are already draining are not stopped by a restart: KillMode=process).
+wait_idle() {
+  local max="$1" waited=0 h a
+  while [ "$waited" -lt "$max" ]; do
+    h="$(server_health)" || return 0
+    a="$(json_field activeTurns <<<"$h")"
+    if [ "${a:-0}" = 0 ]; then return 0; fi
+    [ $((waited % 60)) = 0 ] && log "hard restart waits for ${a} running turn(s)"
+    sleep 5
+    waited=$((waited + 5))
+  done
+  log "WARNING: turns still running after ${max}s; restarting anyway (they end resumable)"
+}
+
+# upgrade_server <rev>: hand ton618-server over to the binary just installed. `systemctl reload`
+# (SIGUSR2) starts it on the same listening socket; it becomes the unit's main process and the
+# old process keeps running its turns until they finish (cap TON618_DRAIN_TIMEOUT, 30m). A hard
+# restart only for a first start, a changed unit or env file, or a reload that did not hand over.
+upgrade_server() {
+  local rev="$1" sum old new h
+  sum="$(config_sum /etc/systemd/system/ton618-server.service "$ETC/env")"
+  if ! systemctl is-active --quiet ton618-server; then
+    hard_restart_server "$sum" "not running"
+    return
+  fi
+  if [ "$(state_get ton618-server)" != "$sum" ]; then
+    hard_restart_server "$sum" "unit or env changed"
+    return
+  fi
+  old="$(main_pid ton618-server)"
+  log "ton618-server: zero-downtime reload (pid $old drains its turns)"
+  systemctl reload ton618-server
+  for _ in $(seq 1 90); do
+    new="$(main_pid ton618-server)"
+    h="$(server_health || true)"
+    if [ -n "$h" ] && [ "$new" != "$old" ] && [ "$new" != 0 ] &&
+      [ "$(json_field pid <<<"$h")" = "$new" ] && [ "$(json_field revision <<<"$h")" = "$rev" ]; then
+      log "ton618-server: pid $new serves $rev ($(json_field drainingTurns <<<"$h") turn(s) draining)"
+      return
+    fi
+    sleep 1
+  done
+  # The new binary did not take over (it failed to boot: journal). The old process is still
+  # serving; put its binary back so a later restart does not start the broken one.
+  log "ERROR: ton618-server reload did not hand over in 90s; the old process keeps serving"
+  [ -f "$ROOT/bin/ton618-server.prev" ] && cp -f "$ROOT/bin/ton618-server.prev" "$ROOT/bin/ton618-server"
+  journalctl -u ton618-server -n 40 --no-pager >&2 || true
+  return 1
+}
+
+hard_restart_server() {
+  wait_idle "${TON618_DEPLOY_IDLE_WAIT:-600}"
+  log "ton618-server: restart ($2)"
+  systemctl restart ton618-server
+  state_put ton618-server "$1"
+}
+
+# upgrade_gateway <binary-changed>: same for ton618-gateway (SIGUSR2 = new binary on the same
+# socket; the old process finishes the model streams it serves). Unchanged binary: SIGHUP
+# (systemctl reload) re-reads routes.json. A changed unit or gateway.env (keys): restart.
+upgrade_gateway() {
+  local changed="$1" sum old new
+  sum="$(config_sum /etc/systemd/system/ton618-gateway.service "$ETC/gateway.env")"
+  if ! systemctl is-active --quiet ton618-gateway || [ "$(state_get ton618-gateway)" != "$sum" ]; then
+    log "ton618-gateway: restart (first start, unit or keys changed)"
+    systemctl restart ton618-gateway
+    state_put ton618-gateway "$sum"
+    return
+  fi
+  if [ -z "$changed" ]; then
+    systemctl reload ton618-gateway
+    return
+  fi
+  old="$(main_pid ton618-gateway)"
+  log "ton618-gateway: zero-downtime upgrade (pid $old finishes its streams)"
+  kill -USR2 "$old"
+  for _ in $(seq 1 30); do
+    new="$(main_pid ton618-gateway)"
+    if [ "$new" != "$old" ] && [ "$new" != 0 ] && curl -s -o /dev/null --max-time 3 http://127.0.0.1:8100/healthz; then
+      return
+    fi
+    sleep 1
+  done
+  log "WARNING: ton618-gateway upgrade did not hand over in 30s; restart"
+  systemctl restart ton618-gateway
 }
 
 release() {
@@ -261,9 +379,12 @@ release() {
     NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
 
-  # Go binaries: keep the previous ones for a quick manual rollback.
+  # Go binaries: keep the previous ones for a quick manual rollback. A running process keeps
+  # its own (replaced) binary; the reload below starts the new one at the same path.
+  local gw_changed=""
   for b in ton618-server ton618-gateway; do
     [ -f "$src/$b" ] || continue
+    if [ "$b" = ton618-gateway ] && ! cmp -s "$src/$b" "$ROOT/bin/$b"; then gw_changed=1; fi
     [ -f "$ROOT/bin/$b" ] && cp -f "$ROOT/bin/$b" "$ROOT/bin/$b.prev"
     install -m 0755 "$src/$b" "$ROOT/bin/$b.new"
     mv -f "$ROOT/bin/$b.new" "$ROOT/bin/$b"
@@ -272,10 +393,14 @@ release() {
   ln -sfn "$dir" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"
   echo "$rev" >"$ROOT/REVISION"
 
-  log "restarting services"
-  # The gateway's magpie keys and allow-lists follow this release's routes.json.
-  TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" /usr/local/sbin/magpie-supply sync >/dev/null
-  systemctl restart ton618-gateway ton618-server ton618-site ton618-docs
+  # The gateway's magpie keys and allow-lists follow this release's routes.json; the gateway
+  # itself is handled by upgrade_gateway (the sync leaves it alone).
+  TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" MAGPIE_SUPPLY_SKIP_GATEWAY=1 \
+    /usr/local/sbin/magpie-supply sync >/dev/null
+  upgrade_gateway "$gw_changed"
+  upgrade_server "$rev" || exit 1
+  log "restarting site + docs"
+  systemctl restart ton618-site ton618-docs
 
   # Prune old releases (never the current one).
   ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do

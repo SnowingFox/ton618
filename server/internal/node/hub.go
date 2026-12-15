@@ -85,6 +85,47 @@ func (h *NodeHub) Disconnect(nodeID string) {
 	}
 }
 
+// BeginDrain runs when this server generation hands over to a new one (TON-145). Every daemon
+// is told to open a fresh session (node.drain), which reaches the new generation. Nodes in
+// keep (they run this generation's draining turns) stay connected here until those finish;
+// the daemon serves both sessions meanwhile. Every other socket is closed after a short grace
+// so daemons that predate node.drain reconnect to the new generation as well.
+//
+// Node status changes are no longer reported from here (onNodeChange is dropped): the new
+// generation owns the nodes table, and this process must not mark a device offline when its
+// old socket closes after the daemon already registered with the new one.
+func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
+	h.mu.Lock()
+	h.onNodeChange = nil
+	remotes := make(map[string]*RemoteDaemonNode, len(h.nodes))
+	for id, rt := range h.nodes {
+		if r, ok := rt.(*RemoteDaemonNode); ok {
+			remotes[id] = r
+		}
+	}
+	h.mu.Unlock()
+	for _, r := range remotes {
+		_ = r.writeFrame(Frame{Type: FrameNodeDrain})
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	go func() {
+		time.Sleep(grace)
+		for id, r := range remotes {
+			if !keep[id] {
+				_ = r.Close()
+			}
+		}
+	}()
+}
+
+func (h *NodeHub) nodeChangeFn() func(protocol.NodeInfo) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.onNodeChange
+}
+
 // NewNodeHub creates an empty NodeHub.
 func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeInfo)) *NodeHub {
 	if defaultWorkspaceID == "" {
@@ -131,8 +172,8 @@ func (h *NodeHub) RegisterEmbedded(rt NodeRuntime) {
 	h.nodes[info.ID] = rt
 	h.mu.Unlock()
 
-	if h.onNodeChange != nil {
-		h.onNodeChange(info)
+	if fn := h.nodeChangeFn(); fn != nil {
+		fn(info)
 	}
 }
 
@@ -306,10 +347,10 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		h.mu.Unlock()
 
-		if h.onNodeChange != nil {
+		if fn := h.nodeChangeFn(); fn != nil {
 			offline := remote.Info()
 			offline.Status = protocol.NodeStatusOffline
-			h.onNodeChange(offline)
+			fn(offline)
 		}
 	})
 
@@ -338,8 +379,8 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		_ = replaced.Close()
 	}
 
-	if h.onNodeChange != nil {
-		h.onNodeChange(info)
+	if fn := h.nodeChangeFn(); fn != nil {
+		fn(info)
 	}
 }
 

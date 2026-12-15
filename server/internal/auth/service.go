@@ -106,6 +106,10 @@ type Service struct {
 
 	turnMu sync.RWMutex
 	turns  map[string]turnEntry // sha256(token) → principal
+	// turnPeers resolves a turn token minted by a draining older server generation of this
+	// same server (hot reload, TON-145): without a shared kv (Redis) the token lives only in
+	// that process, and its turn keeps calling the gateway and `ton` CLI on this one.
+	turnPeers TurnTokenPeers
 
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
@@ -682,6 +686,33 @@ func (s *Service) IssueTurnTokenForUser(ctx context.Context, workspaceID, userID
 	return secret, nil
 }
 
+// TurnTokenPeers looks a turn token up in draining older server generations (by its sha256 hex
+// hash). It returns the principal and its expiry, or ok=false when no peer knows it.
+type TurnTokenPeers interface {
+	LookupTurnToken(ctx context.Context, hash string) (p Principal, expires time.Time, ok bool)
+}
+
+// SetTurnTokenPeers installs the draining-peer lookup used for turn tokens this process did
+// not mint (nil = off).
+func (s *Service) SetTurnTokenPeers(p TurnTokenPeers) {
+	s.turnMu.Lock()
+	s.turnPeers = p
+	s.turnMu.Unlock()
+}
+
+// LookupTurnTokenHash returns the live principal for a turn token minted by THIS process, by
+// its sha256 hex hash (what a draining generation answers its successor). It never consults
+// kv or peers.
+func (s *Service) LookupTurnTokenHash(hash string) (Principal, time.Time, bool) {
+	s.turnMu.RLock()
+	e, ok := s.turns[strings.TrimSpace(hash)]
+	s.turnMu.RUnlock()
+	if !ok || !s.now().Before(e.expires) {
+		return Principal{}, time.Time{}, false
+	}
+	return e.p, e.expires, true
+}
+
 type turnTokenRecord struct {
 	Principal Principal `json:"principal"`
 	ExpiresAt time.Time `json:"expiresAt"`
@@ -752,6 +783,16 @@ func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal
 				s.turnMu.Unlock()
 				return rec.Principal, nil
 			}
+		}
+	}
+	s.turnMu.RLock()
+	peers := s.turnPeers
+	s.turnMu.RUnlock()
+	if peers != nil {
+		// Not cached here: the draining process revokes it when its turn ends, and this
+		// process must stop accepting it then too.
+		if p, expires, ok := peers.LookupTurnToken(ctx, hash); ok && p.Kind == PrincipalTurn && now.Before(expires) {
+			return p, nil
 		}
 	}
 	return Principal{}, ErrInvalidToken

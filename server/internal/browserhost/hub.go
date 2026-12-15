@@ -169,6 +169,22 @@ func NewHub(broadcaster Broadcaster, opts Options) *Hub {
 	}
 }
 
+// CloseAll closes every connected host socket with "going away" (a draining server
+// generation, TON-145): desktops reconnect to the new generation, which serves `ton browser`.
+func (h *Hub) CloseAll() {
+	h.mu.Lock()
+	conns := make([]*hostConn, 0, len(h.hosts))
+	for _, e := range h.hosts {
+		if e != nil && e.conn != nil {
+			conns = append(conns, e.conn)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range conns {
+		c.closeWith(websocket.CloseGoingAway, "server restarting")
+	}
+}
+
 // Mount attaches the `/ws/browser-host` WebSocket upgrade handler.
 func (h *Hub) Mount(r chi.Router) {
 	r.HandleFunc("/ws/browser-host", h.HandleHostWS)

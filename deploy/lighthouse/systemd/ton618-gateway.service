@@ -4,7 +4,17 @@ After=network-online.target magpie.service ton618-supply-net.service
 Wants=network-online.target magpie.service
 
 [Service]
-Type=simple
+# Zero-downtime binary upgrades (TON-145): SIGUSR2 starts the binary at ExecStart's path
+# with the listening socket; the new process becomes the main process (sd_notify, MAINPID)
+# and the old one finishes the model streams it is serving (cap
+# TON618_GATEWAY_DRAIN_TIMEOUT, 30m). SIGHUP (systemctl reload) only re-reads routes and keys.
+# KillMode=process: a stop/restart never kills a draining process.
+Type=notify
+NotifyAccess=all
+ExecStop=/bin/sh -c 'kill -TERM $$MAINPID 2>/dev/null; while kill -0 $$MAINPID 2>/dev/null; do sleep 0.5; done'
+KillMode=process
+TimeoutStartSec=30
+TimeoutStopSec=45
 User=ton618-gw
 Group=ton618-gw
 # TON618_GATEWAY_TOKEN, TON618_GATEWAY_PRINCIPAL_KEY and the magpie keys (written by
