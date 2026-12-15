@@ -3,6 +3,8 @@ package hotreload
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -433,5 +435,192 @@ func TestPeerHubLooksUpDrainingTurnTokens(t *testing.T) {
 	}
 	if _, _, ok := hub.LookupTurnToken(context.Background(), "hash-unknown"); ok {
 		t.Fatal("unknown token resolved")
+	}
+}
+
+// startSlowPeer serves the draining-peer HTTP API on a Unix socket: connections are accepted
+// immediately, but GET /status answers only after delay and GET /events stays open until the
+// test finishes.
+func startSlowPeer(t *testing.T, sockPath string, delay time.Duration, status peerStatusResponse) {
+	t.Helper()
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen %s: %v", sockPath, err)
+	}
+	stopCh := make(chan struct{})
+	var once sync.Once
+	stop := func() {
+		once.Do(func() { close(stopCh) })
+		_ = ln.Close()
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-time.After(delay):
+		case <-stopCh:
+			return
+		}
+		writePeerJSON(w, http.StatusOK, status)
+	})
+	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		if raw, err := json.Marshal(peerStreamFrame{Kind: "sync", ActiveTurns: status.ActiveTurns}); err == nil {
+			_, _ = w.Write(append(raw, '\n'))
+		}
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-stopCh:
+		}
+	})
+
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() {
+		stop()
+		_ = srv.Close()
+	})
+}
+
+func TestPeerProbeBudgetNeverOutrunsDial(t *testing.T) {
+	if peerProbeTimeout <= peerDialTimeout {
+		t.Fatalf("default probe timeout %v must exceed dial timeout %v", peerProbeTimeout, peerDialTimeout)
+	}
+	cases := []struct {
+		dial, probe, want time.Duration
+	}{
+		{0, 0, peerProbeTimeout},
+		// The audited inversion: a 1.5s probe arbitrating a 2s dial.
+		{peerDialTimeout, 1500 * time.Millisecond, peerProbeTimeout},
+		{50 * time.Millisecond, 0, 100 * time.Millisecond},
+		{50 * time.Millisecond, 30 * time.Millisecond, 100 * time.Millisecond},
+		{50 * time.Millisecond, time.Second, time.Second},
+	}
+	for _, tc := range cases {
+		if got := peerProbeBudget(tc.dial, tc.probe); got != tc.want {
+			t.Fatalf("peerProbeBudget(%v, %v) = %v, want %v", tc.dial, tc.probe, got, tc.want)
+		}
+	}
+}
+
+func TestPeerSocketGoneOnlyOnDefinitiveDialFailure(t *testing.T) {
+	if peerSocketGone(nil) {
+		t.Fatal("nil error must not count as a gone peer")
+	}
+	for _, err := range []error{
+		context.DeadlineExceeded,
+		fmt.Errorf("probe failed: %w", context.DeadlineExceeded),
+		&net.OpError{Op: "dial", Net: "unix", Err: os.ErrDeadlineExceeded},
+	} {
+		if peerSocketGone(err) {
+			t.Fatalf("timeout %v must not count as a gone peer", err)
+		}
+	}
+
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	// A path with no listener behind it: connect is refused, which is proof of a stale socket.
+	refusedPath := filepath.Join(dir, "p-1.sock")
+	if err := os.WriteFile(refusedPath, []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write stale sock: %v", err)
+	}
+	client := newUnixHTTPClient(refusedPath, time.Second, time.Second)
+	req, err := http.NewRequest(http.MethodGet, "http://peer/status", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	_, dialErr := client.Do(req)
+	if dialErr == nil {
+		t.Fatal("expected a dial error for a socket path with no listener")
+	}
+	if !peerSocketGone(dialErr) {
+		t.Fatalf("refused dial %v must count as a gone peer", dialErr)
+	}
+
+	// A real socket left behind by a process that died without unlinking it.
+	stalePath := filepath.Join(dir, "p-2.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: stalePath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("listen %s: %v", stalePath, err)
+	}
+	ln.SetUnlinkOnClose(false)
+	_ = ln.Close()
+	staleClient := newUnixHTTPClient(stalePath, time.Second, time.Second)
+	staleReq, err := http.NewRequest(http.MethodGet, "http://peer/status", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	_, staleErr := staleClient.Do(staleReq)
+	if staleErr == nil {
+		t.Fatal("expected a dial error for a socket nobody listens on")
+	}
+	if !peerSocketGone(staleErr) {
+		t.Fatalf("dial to a dead socket %v must count as a gone peer", staleErr)
+	}
+}
+
+// A peer that is slow to answer /status is alive. The probe must not unlink its socket: the
+// boot reconcile would then cancel the turns that peer is still draining.
+func TestDiscoverAndAttachKeepsSocketOfSlowButAlivePeer(t *testing.T) {
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	sockPath := filepath.Join(dir, "p-4242.sock")
+	// Answers after the old 1.5s probe deadline but well inside a full dial + reply budget.
+	startSlowPeer(t, sockPath, 1600*time.Millisecond, peerStatusResponse{
+		PID:         4242,
+		ActiveTurns: map[string]string{"thread-slow": "turn-slow"},
+	})
+
+	hub := NewPeerHub(PeerHubConfig{Dir: dir})
+	defer hub.Close()
+
+	alive := hub.DiscoverAndAttach(context.Background())
+	if _, statErr := os.Stat(sockPath); statErr != nil {
+		t.Fatalf("slow-but-alive peer socket was removed: %v", statErr)
+	}
+	if len(alive) != 1 || alive[0] != "thread-slow" {
+		t.Fatalf("expected slow-but-alive peer to stay attached, got alive=%v", alive)
+	}
+	if hub.PeerCount() != 1 || hub.ActiveTurnID("thread-slow") != "turn-slow" {
+		t.Fatalf("expected attached peer with turn-slow, got peers=%d turnID=%q", hub.PeerCount(), hub.ActiveTurnID("thread-slow"))
+	}
+}
+
+// A probe that expires proves only that the peer was slow, never that it is dead.
+func TestDiscoverAndAttachKeepsSocketWhenPeerDoesNotAnswer(t *testing.T) {
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	sockPath := filepath.Join(dir, "p-5252.sock")
+	startSlowPeer(t, sockPath, time.Hour, peerStatusResponse{PID: 5252})
+
+	hub := NewPeerHub(PeerHubConfig{Dir: dir})
+	defer hub.Close()
+	hub.dialTimeout = 25 * time.Millisecond // probe budget becomes 50ms
+	hub.probeTimeout = 0
+
+	if alive := hub.DiscoverAndAttach(context.Background()); len(alive) != 0 {
+		t.Fatalf("expected no attached threads from an unanswered probe, got %v", alive)
+	}
+	if hub.PeerCount() != 0 {
+		t.Fatalf("expected 0 attached peers, got %d", hub.PeerCount())
+	}
+	if _, statErr := os.Stat(sockPath); statErr != nil {
+		t.Fatalf("unanswered peer socket was removed: %v", statErr)
 	}
 }
