@@ -1,0 +1,113 @@
+import { useCallback, useContext, useSyncExternalStore } from "react";
+import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
+import type { CaptainCard, FleetSummary, FleetThreadStatus } from "../protocol/fleet";
+import type { Thread, ThreadDetail, ThreadStatus } from "../protocol/targets";
+import { queryKeys } from "./keys";
+
+type ThreadLike = Pick<Thread, "id" | "status">;
+
+function statusInQueryData(data: unknown, threadId: string): ThreadStatus | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  if (Array.isArray(data)) {
+    for (const item of data as ThreadLike[]) {
+      if (item?.id === threadId && item.status) return item.status;
+    }
+    return undefined;
+  }
+  const detail = data as Partial<ThreadDetail>;
+  if (detail.thread && typeof detail.thread === "object" && "status" in detail.thread) {
+    if (detail.thread.id !== threadId) return undefined;
+    // The server already reports a live turn as running (even one on a draining peer).
+    return detail.thread.status;
+  }
+  const fleet = data as Partial<FleetSummary>;
+  if (Array.isArray(fleet.threads) || Array.isArray(fleet.captains)) {
+    const row = (fleet.threads as FleetThreadStatus[] | undefined)?.find((t) => t.threadId === threadId);
+    if (row) return row.status;
+    const captain = (fleet.captains as CaptainCard[] | undefined)?.find((c) => c.id === threadId);
+    if (captain) return captain.status;
+  }
+  return undefined;
+}
+
+const LIVE_STATUS_ROOTS: ReadonlyArray<readonly unknown[]> = [
+  queryKeys.threads.all,
+  queryKeys.fleet.summary(),
+  queryKeys.captains.all,
+];
+
+/**
+ * A thread's status as the app knows it right now (TON-138): a chip in an old message or an
+ * activity row must show the thread's current state, not the one saved when it was written.
+ *
+ * Looks the thread up in every cache the workspace socket keeps fresh (`thread.updated` patches
+ * the thread lists and the detail; the fleet summary polls; captain lists) and returns the status
+ * from the most recently updated one. Undefined when no cache knows the thread.
+ */
+export function readThreadLiveStatus(
+  client: QueryClient,
+  threadId: string,
+): ThreadStatus | undefined {
+  if (!threadId) return undefined;
+  let best: ThreadStatus | undefined;
+  let bestAt = -1;
+  const cache = client.getQueryCache();
+  for (const root of LIVE_STATUS_ROOTS) {
+    for (const query of cache.findAll({ queryKey: root })) {
+      const { data, dataUpdatedAt } = query.state;
+      if (data === undefined || dataUpdatedAt < bestAt) continue;
+      const status = statusInQueryData(data, threadId);
+      if (status) {
+        best = status;
+        bestAt = dataUpdatedAt;
+      }
+    }
+  }
+  return best;
+}
+
+const noopSubscribe = () => () => undefined;
+
+/**
+ * Live status of a thread for glyphs and chips: the cached current status when any query knows
+ * the thread, else `fallback` (the status carried on the reference). Re-renders only when that
+ * one string changes, so long lists of chips stay cheap. Without a QueryClient (static renders)
+ * it returns `fallback`.
+ */
+export function useThreadLiveStatus(
+  threadId: string | undefined,
+  fallback?: ThreadStatus,
+): ThreadStatus | undefined {
+  const client = useContext(QueryClientContext);
+  const subscribe = useCallback(
+    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
+    [client],
+  );
+  const read = useCallback(
+    () => (client && threadId ? readThreadLiveStatus(client, threadId) : undefined),
+    [client, threadId],
+  );
+  const live = useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+  return live ?? fallback;
+}
+
+/** A thread with this status is doing work: its glyph animates. */
+export function isThreadStatusWorking(status: ThreadStatus | string | undefined): boolean {
+  return status === "running";
+}
+
+/**
+ * The socket's `hello` names the turn live on the thread right now (or none). True when the
+ * cached detail disagrees: it shows no live turn while one runs (turn_started was missed, e.g.
+ * across a hot reload, so nothing said "running"), shows one after it ended, or shows another
+ * turn. The detail is then refetched (TON-138).
+ */
+export function helloDisagreesWithDetail(
+  detail: Pick<ThreadDetail, "liveActive" | "activeTurnId"> | undefined,
+  helloActiveTurnId: string | undefined,
+): boolean {
+  if (!detail) return false;
+  const live = helloActiveTurnId?.trim() || "";
+  if (Boolean(detail.liveActive) !== Boolean(live)) return true;
+  return Boolean(live && detail.activeTurnId && detail.activeTurnId !== live);
+}

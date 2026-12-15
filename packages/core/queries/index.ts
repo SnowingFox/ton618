@@ -139,6 +139,8 @@ export * from "./connectors";
 export * from "./model-connections";
 export * from "./dev-auth";
 export * from "./integrations";
+export * from "./thread-live-status";
+import { helloDisagreesWithDetail } from "./thread-live-status";
 export * from "./hover-intent";
 export * from "./thread-snapshots";
 export * from "./rewind";
@@ -966,6 +968,19 @@ export function useThreadStream(
         }
       } else {
         useThreadStreamStore.getState().applyServerMessage(threadId, msg);
+        if (msg.type === "hello") {
+          // The server says, on every (re)subscribe, which turn is live on the thread right
+          // now. Keep the detail's live flag in step with it: a client that missed
+          // turn_started (hot reload, a dropped socket, a wake while the tab slept) otherwise
+          // showed a running thread with no loading at all (TON-138).
+          const prev = queryClient.getQueryData<ThreadDetail>(queryKeys.threads.detail(threadId));
+          if (helloDisagreesWithDetail(prev, msg.activeTurnId)) {
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.threads.detail(threadId),
+              exact: true,
+            });
+          }
+        }
         return;
       }
       const eventType = msg.event.type;

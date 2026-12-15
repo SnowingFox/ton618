@@ -63,6 +63,11 @@ function makeFallbackThread(ref: {
   };
 }
 
+/** The id of a thread actor (a crew thread or a fleet row). */
+function actorThreadId(thread: Thread | FleetThreadStatus): string {
+  return "threadId" in thread ? thread.threadId : thread.id;
+}
+
 function resolveThreadChipTarget(
   ref: IssueEventThreadRef | undefined,
   r: ActorResolver,
@@ -258,6 +263,8 @@ export function EventsRow({
             name={who.name}
             bot={who.bot}
             threadCode={who.threadCode}
+            threadId={who.thread ? actorThreadId(who.thread) : undefined}
+            threadStatus={who.thread?.status}
             size={16}
           />
           <div
@@ -309,6 +316,8 @@ export function EventsRow({
           name={who.name}
           bot={who.bot}
           threadCode={who.threadCode}
+          threadId={who.thread ? actorThreadId(who.thread) : undefined}
+          threadStatus={who.thread?.status}
           size={16}
         />
         <div
@@ -388,6 +397,8 @@ export function CommentCard({
             name={who.name}
             bot={who.bot}
             threadCode={who.threadCode}
+            threadId={who.thread ? actorThreadId(who.thread) : undefined}
+            threadStatus={who.thread?.status}
             size={16}
           />
           {who.thread ? (
@@ -675,9 +686,14 @@ export function IssueActivity({
                   name={respondingActor.name}
                   bot={respondingActor.bot}
                   threadCode={respondingActor.threadCode}
+                  threadId={respondingActor.kind === "crew" && respondingActor.thread ? actorThreadId(respondingActor.thread) : undefined}
+                  // Responding means its turn runs: the crew glyph is the loader (TON-138)
+                  threadStatus={respondingActor.kind === "crew" ? "running" : undefined}
                   size={16}
                 />
-                <DotGridLoader size={9} label="Responding" className="text-foreground/75" />
+                {respondingActor.kind !== "crew" && (
+                  <DotGridLoader size={9} label="Responding" className="text-foreground/75" />
+                )}
                 {respondingActor.kind === "crew" && respondingActor.thread ? (
                   <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-caption">
                     <ThreadEntityChip

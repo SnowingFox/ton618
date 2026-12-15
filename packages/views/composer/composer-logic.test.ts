@@ -15,6 +15,7 @@ import {
   pruneMentionAttachments,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
+  shouldShowComposerRunningIndicator,
   splitMentionSegments,
   stripLeadingPlanToken,
   stripLeadingSideToken,
@@ -324,6 +325,32 @@ describe("resolveComposerPrimaryControl", () => {
         hasAttachments: false,
       }),
     ).toBe("send");
+  });
+});
+
+describe("shouldShowComposerRunningIndicator (TON-138)", () => {
+  test("a running turn always shows a running state, even with text typed", () => {
+    for (const value of ["", "also check the logs", "/btw what port?"]) {
+      const primaryControl = resolveComposerPrimaryControl({
+        isStreaming: true,
+        value,
+        hasAttachments: false,
+      });
+      const indicator = shouldShowComposerRunningIndicator({ isStreaming: true, primaryControl });
+      // Either the Stop button (empty input) or the loader beside Send (a steer typed)
+      expect(primaryControl === "stop" || indicator).toBe(true);
+      // ...and never both: Stop already says the turn is live
+      expect(primaryControl === "stop" && indicator).toBe(false);
+    }
+  });
+
+  test("an idle composer shows no running state", () => {
+    const primaryControl = resolveComposerPrimaryControl({
+      isStreaming: false,
+      value: "hello",
+      hasAttachments: false,
+    });
+    expect(shouldShowComposerRunningIndicator({ isStreaming: false, primaryControl })).toBe(false);
   });
 });
 

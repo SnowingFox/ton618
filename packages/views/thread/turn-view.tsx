@@ -108,10 +108,18 @@ const MAIN_AGENT_QUIET_MS = 90_000;
  * Is the main agent itself working (streaming, running a tool, or between two
  * of those moments)? Settles to false a few seconds after its last output so
  * the header can switch to "Waiting for N subagents" without flickering.
+ *
+ * `sinceMs` is when the segment began (turn start or the last steer): a segment
+ * where the main agent hasn't produced anything yet counts from then, so a fresh
+ * turn reads "Working" rather than "Waiting for" an earlier turn's subagents.
  */
-function useMainAgentBusy(blocks: readonly ChatBlock[], active: boolean): boolean {
+function useMainAgentBusy(
+  blocks: readonly ChatBlock[],
+  active: boolean,
+  sinceMs?: number,
+): boolean {
   const streaming = active && isMainAgentStreaming(blocks);
-  const lastMs = active ? lastMainAgentActivityMs(blocks) : undefined;
+  const lastMs = active ? (lastMainAgentActivityMs(blocks) ?? sinceMs) : undefined;
   const [, forceTick] = React.useState(0);
   const quietForMs = lastMs !== undefined ? Date.now() - lastMs : Infinity;
   const recentlyActive = quietForMs < MAIN_AGENT_QUIET_MS;
@@ -124,6 +132,32 @@ function useMainAgentBusy(blocks: readonly ChatBlock[], active: boolean): boolea
     return () => window.clearTimeout(timer);
   }, [active, streaming, recentlyActive, quietForMs]);
   return streaming || (active && recentlyActive);
+}
+
+/**
+ * How long a live turn must stay quiet after a finished message before a Working line shows
+ * under it. Most turns end within ~3s of their last text (p90 2.8s); this keeps that normal
+ * ending from flashing a line, while a turn that keeps going says so.
+ */
+const TEXT_SETTLED_WORKING_MS = 4_000;
+
+/**
+ * True once `when` has held and `sinceMs` is at least `quietMs` old. Never sets state per
+ * render: one timer re-arms when its inputs change (TON-95).
+ */
+function useQuietFor(when: boolean, sinceMs: number | undefined, quietMs: number): boolean {
+  const [, forceTick] = React.useState(0);
+  const quietForMs = when && sinceMs !== undefined ? Date.now() - sinceMs : 0;
+  const reached = when && sinceMs !== undefined && quietForMs >= quietMs;
+  React.useEffect(() => {
+    if (!when || sinceMs === undefined || reached) return;
+    const timer = window.setTimeout(
+      () => forceTick((n) => n + 1),
+      Math.max(50, quietMs - quietForMs),
+    );
+    return () => window.clearTimeout(timer);
+  }, [when, sinceMs, reached, quietMs, quietForMs]);
+  return reached;
 }
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
 import { useThreadReadOnly } from "./thread-read-only";
@@ -816,8 +850,24 @@ export const TurnView = React.memo(function TurnView({
     [segments],
   );
 
-  const lastSegmentBlocks = segments[segments.length - 1]?.blocks ?? blocks;
-  const mainAgentBusy = useMainAgentBusy(lastSegmentBlocks, isActiveTurn);
+  const lastSegment = segments[segments.length - 1];
+  const lastSegmentBlocks = lastSegment?.blocks ?? blocks;
+  const mainAgentBusy = useMainAgentBusy(
+    lastSegmentBlocks,
+    isActiveTurn,
+    lastSegment?.startedAtMs ?? startedAtMs,
+  );
+  // The live turn's newest output is a finished message (no tool, nothing streaming).
+  const lastSegmentEndsInText = Boolean(
+    lastSegment &&
+      (lastSegment.finalTextBlock || lastSegment.pureTextBlocks.length > 0) &&
+      !isMainAgentStreaming(lastSegment.blocks),
+  );
+  const textSettledLong = useQuietFor(
+    isActiveTurn && lastSegmentEndsInText,
+    lastMainAgentActivityMs(lastSegmentBlocks),
+    TEXT_SETTLED_WORKING_MS,
+  );
   // Idle on background work: the main agent's group settles and a quiet
   // "Waiting for N subagents" line sits at the bottom of the turn.
   const tailWaiting = shouldShowWaitingHint(waitingHint, {
@@ -1169,6 +1219,11 @@ export const TurnView = React.memo(function TurnView({
             !machineWaking &&
             lastChunk?.kind !== "work" &&
             (!lastChunkHasActiveSubagents || pendingInteractiveBlocks.length > 0);
+          // The live turn's last output is a finished message and it has been quiet since:
+          // the turn is still working (between an answer and its next step), so a Working
+          // line sits below the message instead of the transcript looking done (TON-138).
+          const showWorkingAfterText =
+            segIsActive && isLastSegment && !machineWaking && textSettledLong;
 
           let workChunkCount = 0;
           let lastWorkChunkIdx = -1;
@@ -1377,6 +1432,25 @@ export const TurnView = React.memo(function TurnView({
                     className="text-[13.5px] leading-[1.65] text-foreground"
                   />
                 </AgentTranscriptEnter>
+              )}
+
+              {/* Still live after its last message: say so below it (TON-138) */}
+              {showWorkingAfterText && (
+                <div data-slot="turn-working-after-text" className="glass-rise-in">
+                  <WorkGroup
+                    key={`${seg.id}:after-text`}
+                    isActive
+                    startedAtMs={lastMainAgentActivityMs(seg.blocks) ?? segStartedAtMs}
+                    hasFinalAnswer={false}
+                    stepCount={0}
+                    currentActivity={deriveLiveActivity(pendingInteractiveBlocks, {
+                      runningSubagents: segRunningSubagents,
+                    })}
+                    verbSeed={`${turn.id}:${seg.id}:after-text`}
+                  >
+                    {null}
+                  </WorkGroup>
+                </div>
               )}
 
               {/* Diff snapshots in this segment */}

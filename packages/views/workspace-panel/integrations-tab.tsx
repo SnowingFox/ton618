@@ -43,6 +43,7 @@ import {
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { formatRelativeTime } from "../common/format";
 import { ThreadEntityChip } from "../entities";
+import { THREAD_ROW_TITLE_LINE, ThreadGlyph } from "../entities/thread-glyph";
 import { LarkConnectDialog } from "../settings/connectors/lark-connect-dialog";
 import {
   DEFAULT_INTEGRATION_VIEW,
@@ -292,9 +293,10 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
                 thread={t}
                 variant="reference"
                 onNavigateThread={onNavigateThread}
-                className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5"
+                className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1.5"
               >
-                <MessageSquare strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" />
+                {/* The glyph is the row's live state: dot loader while working (TON-138) */}
+                <ThreadGlyph threadId={t.id} status={t.status} line={THREAD_ROW_TITLE_LINE} />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="truncate text-label text-foreground">{t.title}</span>
                   <span className="truncate text-caption text-muted-foreground-2">
@@ -302,10 +304,10 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
                     {!t.isIntegrationThread && ` · ${t.conversationName}`}
                   </span>
                 </span>
-                {label === "Working" ? (
-                  <DotGridLoader size={10} label="Working" />
-                ) : (
-                  <IssueStatusIcon status="needs_you" size={13} />
+                {label === "Needs you" && (
+                  <span className="flex h-[18px] shrink-0 items-center">
+                    <IssueStatusIcon status="needs_you" size={13} />
+                  </span>
                 )}
               </ThreadEntityChip>
             ))}

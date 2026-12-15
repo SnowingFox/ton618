@@ -53,6 +53,7 @@ import {
   prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
+  shouldShowComposerRunningIndicator,
   stripLeadingPlanToken,
   mentionTokenOf,
   mentionTokensFromAttachments,
@@ -931,6 +932,10 @@ export function ComposerCard({
     value,
     hasAttachments: hasUploadAttachments,
   });
+  const showRunningIndicator = shouldShowComposerRunningIndicator({
+    isStreaming,
+    primaryControl,
+  });
 
   return (
     <div
@@ -1148,12 +1153,25 @@ export function ComposerCard({
           />
         </div>
 
-        {/* Right Controls: Context usage ring + single primary action (Stop while streaming with empty input, Send otherwise) */}
+        {/* Right Controls: context ring + primary action. While a turn runs: Stop with an empty
+            input; with a steer typed, Send plus the pixel loader beside it, so the composer always
+            says the turn is live (TON-138). The loader is not a button: a mistap next to Send
+            must never cancel the turn. */}
         <div className="flex shrink-0 items-center gap-1.5">
           <MemoContextUsageButton
             threadId={resolvedThreadId}
             onCompact={onCompact ? stableCompact : undefined}
           />
+
+          {showRunningIndicator && (
+            <span
+              data-slot="composer-running-indicator"
+              title="Working. Your message steers without interrupting"
+              className="inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground-1"
+            >
+              <DotGridLoader size={11} label="Working" />
+            </span>
+          )}
 
           {primaryControl === "stop" ? (
             <Tooltip>
