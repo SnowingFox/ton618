@@ -235,3 +235,26 @@ func TestOpenCodeStepFinishAccumulates(t *testing.T) {
 		t.Fatalf("each step_finish should emit the running sum, got %v", costs)
 	}
 }
+
+// A subscription Codex route reports tokens but no cost; the turn usage is priced from the
+// route's catalog list price instead of staying at $0.
+func TestCodexTokenUsagePricedFromCatalog(t *testing.T) {
+	in, out, cached := 8.0, 40.0, 0.4
+	evs := runCodexTokenUsage(t,
+		harness.TurnRequest{RouteMeta: harness.RouteMeta{Pricing: &protocol.ModelPricing{
+			InputPer1M: &in, OutputPer1M: &out, CacheReadPer1M: &cached,
+		}}},
+		map[string]any{
+			"total": codexTok(1000000, 800000, 100000, 20000),
+			"last":  codexTok(1000000, 800000, 100000, 20000),
+		})
+	if len(evs) != 1 || evs[0].Usage == nil {
+		t.Fatalf("want 1 turn_usage, got %+v", evs)
+	}
+	u := evs[0].Usage
+	// input (non-cached) 200k * $8/M + cache read 800k * $0.40/M + output 100k * $40/M
+	want := 200000.0*8/1e6 + 800000.0*0.4/1e6 + 100000.0*40/1e6
+	if diff := u.CostUSD - want; diff > 1e-9 || diff < -1e-9 {
+		t.Fatalf("cost = %v, want %v", u.CostUSD, want)
+	}
+}

@@ -77,3 +77,14 @@ func TestListPricesNilReceiverStillUsesOfficialCatalog(t *testing.T) {
 		t.Fatal("unknown model priced")
 	}
 }
+
+func TestPricingForModelKeyUsesOfficialCatalog(t *testing.T) {
+	// Subscription keys may carry route prefixes ("codex/gpt-6.3-astra") or context suffixes.
+	p := PricingForModelKey("codex/gpt-6.3-astra")
+	if p == nil || p.InputPer1M == nil || *p.InputPer1M != 8 || p.OutputPer1M == nil || *p.OutputPer1M != 40 {
+		t.Fatalf("codex/gpt-6.3-astra pricing = %+v, want official $8/$40", p)
+	}
+	if p := PricingForModelKey("unknown-model-xyz"); p != nil {
+		t.Fatalf("unknown model should have no pricing, got %+v", p)
+	}
+}

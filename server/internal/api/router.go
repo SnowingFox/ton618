@@ -371,12 +371,16 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		for _, m := range disc.Models {
 			matchRoute := routeID == "" || m.RouteID == routeID
 			if m.Key == modelKey && matchRoute {
+				pricing := m.Pricing
+				if pricing == nil {
+					pricing = provider.PricingForModelKey(modelKey)
+				}
 				meta := harness.RouteMeta{
 					RouteID:         m.RouteID,
 					Provider:        m.Provider,
 					ProviderModelID: m.ProviderModelID,
 					ContextWindow:   m.ContextWindow,
-					Pricing:         m.Pricing,
+					Pricing:         pricing,
 				}
 				if meta.ProviderModelID == "" {
 					meta.ProviderModelID = m.Key
@@ -412,6 +416,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 					RouteID:         "magpie",
 					BaseURL:         magpieBaseURL,
 					ProviderModelID: modelKey,
+					Pricing:         provider.PricingForModelKey(modelKey),
 				},
 			}
 		}
@@ -456,6 +461,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		Meta: harness.RouteMeta{
 			RouteID:         routeID,
 			ProviderModelID: modelKey,
+			Pricing:         provider.PricingForModelKey(modelKey),
 		},
 	}
 }

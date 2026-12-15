@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCaptainCrew, type Thread } from "@ton618/core";
+import { useCaptainCrewUsage, type Thread } from "@ton618/core";
 import {
   Popover,
   PopoverContent,
@@ -29,7 +29,12 @@ export interface SubagentUsageItem {
 
 export interface ThreadUsagePopoverProps {
   thread?: Thread;
+  /** Totals shown at the top: the thread's own usage, or the whole team for a captain. */
   usage: ThreadUsageTotals;
+  /** A captain's own thread usage (the "This thread" row); defaults to `usage`. */
+  ownUsage?: ThreadUsageTotals;
+  /** Crew usage totals are still loading (captain); hold the slot with a skeleton. */
+  usageLoading?: boolean;
   subagents?: readonly SubagentUsageItem[];
   className?: string;
 }
@@ -42,6 +47,7 @@ interface MemberUsageRow {
   title: string;
   totalTokens: number;
   costUsd?: number;
+  archived?: boolean;
   isCurrent?: boolean;
   navigable?: boolean;
   dotClass: string;
@@ -59,6 +65,8 @@ const ROW_ACCENTS = [
 export function ThreadUsagePopover({
   thread,
   usage,
+  ownUsage,
+  usageLoading,
   subagents,
   className,
 }: ThreadUsagePopoverProps): React.JSX.Element | null {
@@ -77,7 +85,9 @@ export function ThreadUsagePopover({
   }, [threadId]);
 
   const isCaptain = Boolean(thread?.isCaptain);
-  const crewQuery = useCaptainCrew(isCaptain ? thread?.id : undefined, {
+  // Archived crew threads count too: they ran work for this captain and their usage belongs
+  // to its totals. The server returns each member's all-turn usage summary.
+  const crewQuery = useCaptainCrewUsage(isCaptain ? thread?.id : undefined, {
     enabled: open && isCaptain,
   });
 
@@ -119,8 +129,9 @@ export function ThreadUsagePopover({
         .map((c) => ({
           id: c.id,
           title: c.title?.trim() || "Untitled thread",
-          totalTokens: usageTotalTokens(c.lastUsage),
-          costUsd: c.totalCostUsd ?? 0,
+          totalTokens: c.usageSummary?.totalTokens ?? usageTotalTokens(c.lastUsage),
+          costUsd: c.usageSummary?.totalCostUsd ?? c.totalCostUsd ?? 0,
+          archived: Boolean(c.archived),
         }))
         .sort(
           (a, b) =>
@@ -129,12 +140,13 @@ export function ThreadUsagePopover({
             a.title.localeCompare(b.title),
         );
 
+      const own = ownUsage ?? usage;
       const rows: MemberUsageRow[] = [
         {
           id: thread?.id ?? "current",
           title: "This thread",
-          totalTokens: usage.totalTokens,
-          costUsd: usage.totalCostUsd,
+          totalTokens: own.totalTokens,
+          costUsd: own.totalCostUsd,
           isCurrent: true,
           navigable: false,
           dotClass: "bg-foreground/75",
@@ -147,6 +159,7 @@ export function ThreadUsagePopover({
           title: c.title,
           totalTokens: c.totalTokens,
           costUsd: c.costUsd,
+          archived: c.archived,
           isCurrent: false,
           navigable: true,
           dotClass: ROW_ACCENTS[idx % ROW_ACCENTS.length]!,
@@ -181,16 +194,16 @@ export function ThreadUsagePopover({
     crew,
     subagents,
     thread?.id,
-    usage.totalTokens,
-    usage.totalCostUsd,
+    usage,
+    ownUsage,
   ]);
 
   const hasUsage = usage.totalTokens > 0 || usage.totalCostUsd > 0;
   // While the thread (or its usage) is loading, hold the chip's slot so the header actions
   // don't shift when the numbers arrive (CLAUDE.md: no layout shift on load). A loaded
   // thread with no usage yet renders nothing.
-  if (!hasUsage) {
-    if (thread && (thread.messageCount ?? 0) === 0) return null;
+  if (!hasUsage || usageLoading) {
+    if (!usageLoading && thread && (thread.messageCount ?? 0) === 0) return null;
     return (
       <span
         data-slot="thread-usage-summary-skeleton"
@@ -571,7 +584,7 @@ export function ThreadUsagePopover({
                   <button
                     key={row.id}
                     type="button"
-                    title={row.title}
+                    title={row.archived ? `${row.title} (archived)` : row.title}
                     onClick={() => {
                       setOpen(false);
                       nav.push(`/threads/${row.id}`);
@@ -586,7 +599,7 @@ export function ThreadUsagePopover({
               return (
                 <div
                   key={row.id}
-                  title={row.title}
+                  title={row.archived ? `${row.title} (archived)` : row.title}
                   className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-1.5 py-1.5"
                 >
                   {content}

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { GitStatusAndDiff, TurnRecord } from "@ton618/core";
 import {
+  combineCaptainUsage,
   computeGitChangeStats,
   computeThreadUsageTotals,
   countPairedModifiedLines,
@@ -227,6 +228,51 @@ describe("thread-metrics", () => {
     expect(totals.cacheHitPercent).toBe(94);
     expect(totals.byModel).toHaveLength(2);
     expect(totals.byModel[0]?.modelKey).toBe("claude-opus-5-5");
+  });
+
+  test("combines a captain's own usage with every crew thread's summary (archived included)", () => {
+    const own = combineCaptainUsage(
+      {
+        inputTokens: 1000,
+        outputTokens: 100,
+        cacheReadTokens: 9000,
+        cacheWriteTokens: 500,
+        reasoningTokens: 50,
+        totalTokens: 10600,
+        totalCostUsd: 1.5,
+        turnCount: 3,
+        cacheHitPercent: 86,
+        byModel: [{ modelKey: "claude-2/claude-opus-5-5", totalTokens: 10600, costUsd: 1.5, turnCount: 3 }],
+      },
+      [
+        {
+          id: "crew-1",
+          usageSummary: {
+            inputTokens: 200,
+            outputTokens: 20,
+            cacheReadTokens: 800,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 1020,
+            totalCostUsd: 0.5,
+            turnCount: 2,
+            byModel: [
+              { modelKey: "claude-2/claude-opus-5-5", totalTokens: 20, costUsd: 0.1, turnCount: 1 },
+              { modelKey: "codex/gpt-6.3-astra", totalTokens: 1000, costUsd: 0.4, turnCount: 1 },
+            ],
+          },
+        },
+        { id: "crew-2" }, // no usage rows yet
+      ],
+    );
+    expect(own.totalTokens).toBe(11620);
+    expect(own.totalCostUsd).toBe(2.0);
+    expect(own.turnCount).toBe(5);
+    expect(own.cacheHitPercent).toBe(Math.round((9800 / (9800 + 1200 + 500)) * 100));
+    expect(own.byModel.map((m) => [m.modelKey, m.totalTokens, m.costUsd])).toEqual([
+      ["claude-2/claude-opus-5-5", 10620, 1.6],
+      ["codex/gpt-6.3-astra", 1000, 0.4],
+    ]);
   });
 
   test("formats model keys into clean display names", () => {

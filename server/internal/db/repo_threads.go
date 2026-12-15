@@ -2079,6 +2079,89 @@ func (d *DB) getThreadUsageSummary(ctx context.Context, threadID string, thread 
 	return summary, nil
 }
 
+// UsagePriceFunc prices aggregated token counters of modelKey at a list price (USD), ok=false
+// when the model is unpriced.
+type UsagePriceFunc func(modelKey string, c protocol.UsageCounters) (float64, bool)
+
+// ThreadUsageSummaries aggregates turn_usage across every turn of each thread in ids,
+// grouped by model, including turns of archived threads. Rows whose recorded cost is zero
+// (harnesses that report tokens but no cost, e.g. Codex) are priced with price when given.
+// Threads with no usage rows are absent from the map.
+func (d *DB) ThreadUsageSummaries(ctx context.Context, ids []string, price UsagePriceFunc) (map[string]*protocol.ThreadUsageSummary, error) {
+	out := make(map[string]*protocol.ThreadUsageSummary, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT
+			u.thread_id,
+			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), NULLIF(TRIM(th.model_key), ''), '') AS model_key,
+			COALESCE(MAX(NULLIF(TRIM(t.route_id), '')), '') AS route_id,
+			COUNT(u.id) AS usage_turns,
+			COALESCE(SUM(u.input_tokens), 0),
+			COALESCE(SUM(u.output_tokens), 0),
+			COALESCE(SUM(u.cache_read_tokens), 0),
+			COALESCE(SUM(u.cache_write_tokens), 0),
+			COALESCE(SUM(u.reasoning_tokens), 0),
+			COALESCE(SUM(CASE WHEN u.total_tokens > 0 THEN u.total_tokens
+				ELSE u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens END), 0),
+			COALESCE(SUM(u.cost_usd), 0)
+		FROM turn_usage u
+		JOIN turns t ON t.id = u.turn_id
+		JOIN threads th ON th.id = u.thread_id
+		WHERE u.thread_id = ANY($1)
+		GROUP BY 1, 2
+		ORDER BY 1, 10 DESC, 11 DESC, 2 ASC
+	`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("summarize crew usage: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var threadID, modelKey, routeID string
+		var turns int
+		var inTok, outTok, cacheRead, cacheWrite, reasoning, total int64
+		var cost float64
+		if err := rows.Scan(&threadID, &modelKey, &routeID, &turns,
+			&inTok, &outTok, &cacheRead, &cacheWrite, &reasoning, &total, &cost); err != nil {
+			return nil, fmt.Errorf("scan crew usage summary: %w", err)
+		}
+		if cost == 0 && modelKey != "" && price != nil {
+			if priced, ok := price(modelKey, protocol.UsageCounters{
+				Input: inTok, Output: outTok, CacheRead: cacheRead, CacheWrite: cacheWrite,
+			}); ok {
+				cost = priced
+			}
+		}
+		sum := out[threadID]
+		if sum == nil {
+			sum = &protocol.ThreadUsageSummary{}
+			out[threadID] = sum
+		}
+		sum.InputTokens += int(inTok)
+		sum.OutputTokens += int(outTok)
+		sum.CacheReadTokens += int(cacheRead)
+		sum.CacheWriteTokens += int(cacheWrite)
+		sum.ReasoningTokens += int(reasoning)
+		sum.TotalTokens += int(total)
+		sum.TotalCostUSD += cost
+		sum.TurnCount += turns
+		if modelKey != "" {
+			sum.ByModel = append(sum.ByModel, protocol.ThreadModelUsageSummary{
+				ModelKey:    modelKey,
+				RouteID:     routeID,
+				TotalTokens: int(total),
+				CostUSD:     cost,
+				TurnCount:   turns,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func attachTurnUsageAndSteers(turns []protocol.TurnRecord, usages []protocol.TurnUsage, steerEvents []turnSteerEvent) {
 	usageByTurn := make(map[string]*protocol.TurnUsage, len(usages))
 	for i := range usages {

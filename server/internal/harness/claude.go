@@ -324,6 +324,9 @@ type claudeActiveTurn struct {
 	liveCacheReadTokens  int64
 	liveCacheWriteTokens int64
 	msgOutputTokens      int64
+	msgInputTokens       int64
+	msgCacheReadTokens   int64
+	msgCacheWriteTokens  int64
 	steers               []string
 	// fgTasks: foreground tool calls (shell, subagent) the main agent is blocked on, by
 	// tool_use id; steerNudgeTimer fires when one should move to the background for a steer.

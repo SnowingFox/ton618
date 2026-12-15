@@ -56,6 +56,16 @@ func (p *ListPrices) Lookup(modelKey string) (*protocol.ModelPricing, bool) {
 	return lp.pricing, ok
 }
 
+// PricingForModelKey resolves a catalog list price for a model key ("codex/gpt-6.3-astra",
+// "claude-2/claude-opus-5-5") using the built-in Official catalog. Nil when the catalog has no
+// price for the model.
+func PricingForModelKey(modelKey string) *protocol.ModelPricing {
+	if p, ok := NewListPrices(nil).Lookup(modelKey); ok {
+		return p
+	}
+	return nil
+}
+
 // Name returns a display name for modelKey (catalog name, or the key itself).
 func (p *ListPrices) Name(modelKey string) string {
 	if lp, ok := p.find(modelKey); ok && lp.name != "" {

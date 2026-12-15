@@ -1853,6 +1853,26 @@ export function useCaptainCrew(
   });
 }
 
+/**
+ * A captain's crew including archived threads, each with its all-turn usage summary
+ * (totalTokens, totalCostUsd, byModel). Used for the captain's usage breakdown and team total.
+ */
+export function useCaptainCrewUsage(
+  captainId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    Thread[],
+    ReturnType<typeof queryKeys.captains.crewUsage>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.captains.crewUsage(captainId ?? ""),
+    queryFn: ({ signal }) => api.listCaptainCrew(captainId ?? "", true, signal, true),
+    enabled: combineEnabled(Boolean(captainId), options?.enabled),
+  });
+}
+
 export function useFleetSummary(
   options?: QueryOptionOverrides<
     FleetSummary,

@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -693,6 +694,30 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "list crew failed")
 		return
+	}
+	if strings.EqualFold(r.URL.Query().Get("usage"), "true") && s.db != nil && len(crew) > 0 {
+		ids := make([]string, 0, len(crew))
+		for i := range crew {
+			ids = append(ids, crew[i].ID)
+		}
+		price := func(modelKey string, c protocol.UsageCounters) (float64, bool) {
+			p := provider.PricingForModelKey(modelKey)
+			if p == nil {
+				return 0, false
+			}
+			return harness.PriceUsage(c, p)
+		}
+		summaries, sumErr := s.db.ThreadUsageSummaries(r.Context(), ids, price)
+		if sumErr != nil {
+			handleDBError(w, sumErr, "list crew usage failed")
+			return
+		}
+		for i := range crew {
+			if sum, ok := summaries[crew[i].ID]; ok {
+				crew[i].UsageSummary = sum
+				crew[i].TotalCostUSD = sum.TotalCostUSD
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, crew)
 }
