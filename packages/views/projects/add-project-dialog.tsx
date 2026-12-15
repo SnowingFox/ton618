@@ -61,6 +61,8 @@ export interface AddProjectDialogProps {
   onOpenChange: (open: boolean) => void;
   defaultTargetId?: string | null;
   onCreated?: (project: Project) => void;
+  /** Where focus goes on close (e.g. the project picker that opened it from another dialog). */
+  finalFocus?: React.RefObject<HTMLElement | null>;
 }
 
 type Source = "folder" | "github";
@@ -101,10 +103,16 @@ export function AddProjectDialog({
   onOpenChange,
   defaultTargetId,
   onCreated,
+  finalFocus,
 }: AddProjectDialogProps): React.JSX.Element {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("gap-0 sm:max-w-[560px]", PHONE_SHEET)}>
+      {/* forceBackdrop dims the dialog it was opened from (New Captain, New cloud machine). */}
+      <DialogContent
+        forceBackdrop
+        finalFocus={finalFocus}
+        className={cn("gap-0 sm:max-w-[560px]", PHONE_SHEET)}
+      >
         {open && (
           <AddProjectForm
             defaultTargetId={defaultTargetId}
