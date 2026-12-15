@@ -1,6 +1,7 @@
 import * as React from "react";
-import { useThreadStreamStore } from "@ton618/core";
+import { useThreadStreamStore, type LoadEarlierOptions } from "@ton618/core";
 import { toast } from "@ton618/ui";
+import { REVEAL_TURN_EVENT, type RevealTurnDetail } from "./transcript-paging";
 
 export const FOCUS_TURN_EVENT = "ton618:focus-turn";
 
@@ -26,21 +27,37 @@ function findTurnEl(turnId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(sel);
 }
 
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
 /**
- * Scroll to a turn when asked (`ton618:focus-turn`): pages older history in until the turn is
- * loaded, scrolls it to the middle of the transcript and rings it briefly. A turn that no
+ * Scroll to a turn when asked (`ton618:focus-turn`): loads the history pages down to the one
+ * holding the turn (in as few requests as the server allows when its index is known), renders
+ * the transcript down to it, scrolls it to the middle and rings it briefly. A turn that no
  * longer exists (rewound away) leaves the view where it is and says so.
  */
-export function useFocusTurn(threadId: string | undefined, loadEarlier: () => Promise<boolean>): void {
+export function useFocusTurn(
+  threadId: string | undefined,
+  loadEarlier: (options?: LoadEarlierOptions) => Promise<boolean>,
+): void {
   const loadRef = React.useRef(loadEarlier);
   loadRef.current = loadEarlier;
 
   const run = React.useCallback(async (detail: FocusTurnDetail) => {
+    // Tells the transcript to render down to the turn, stop following the end and hold its
+    // pages still while the jump scrolls there.
+    const reveal = () =>
+      window.dispatchEvent(
+        new CustomEvent<RevealTurnDetail>(REVEAL_TURN_EVENT, {
+          detail: { threadId: detail.threadId, turnId: detail.turnId },
+        }),
+      );
+    let revealed = false;
     for (let page = 0; page <= MAX_PAGES; page++) {
-      // Wait a frame so freshly loaded turns are in the DOM.
-      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      // Wait a frame so freshly loaded or revealed turns are in the DOM.
+      await nextFrame();
       const el = findTurnEl(detail.turnId);
       if (el) {
+        reveal();
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         el.setAttribute("data-focus-ring", "true");
         window.setTimeout(() => el.removeAttribute("data-focus-ring"), HIGHLIGHT_MS);
@@ -49,14 +66,20 @@ export function useFocusTurn(threadId: string | undefined, loadEarlier: () => Pr
       const stream = useThreadStreamStore.getState().threads[detail.threadId];
       const known = stream?.turnsById[detail.turnId];
       if (known) {
-        // Loaded but not rendered yet (virtualised/hidden): try again next frame.
+        // Loaded but not rendered yet (above the transcript's rendered pages): render down to it.
+        if (!revealed) {
+          revealed = true;
+          reveal();
+        }
         continue;
       }
       const oldest = stream?.oldestTurnIndex ?? stream?.turnsById[stream?.turnOrder[0] ?? ""]?.turnIndex;
       if (!stream?.hasMoreTurns || (detail.turnIndex !== undefined && oldest !== undefined && oldest !== null && detail.turnIndex >= oldest)) {
         break;
       }
-      const loaded = await loadRef.current();
+      const loaded = await loadRef.current(
+        detail.turnIndex !== undefined ? { untilTurnIndex: detail.turnIndex } : undefined,
+      );
       if (!loaded) {
         await new Promise((r) => window.setTimeout(r, 120));
       }

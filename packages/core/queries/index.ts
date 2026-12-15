@@ -438,8 +438,31 @@ export function usePrefetchThreadOnHover(): PrefetchThreadOnHover {
   );
 }
 
+/** The server's cap on turns per history request. */
+export const MAX_HISTORY_PAGE_TURNS = 50;
+
+/**
+ * Turns to ask for in one history request. Paging up asks for one page; a jump to an older
+ * turn asks for every page down to the one holding it in a single request (TON-152), capped
+ * at the server's limit.
+ */
+export function historyPageLimit(
+  beforeTurnIndex: number,
+  pageSize: number,
+  untilTurnIndex?: number,
+): number {
+  if (untilTurnIndex === undefined || untilTurnIndex >= beforeTurnIndex) return pageSize;
+  const pages = Math.ceil((beforeTurnIndex - untilTurnIndex) / pageSize);
+  return Math.min(MAX_HISTORY_PAGE_TURNS, Math.max(pageSize, pages * pageSize));
+}
+
+export interface LoadEarlierOptions {
+  /** Load down to (and including) the page holding this turn index. */
+  untilTurnIndex?: number;
+}
+
 export interface UseLoadEarlierTurnsResult {
-  loadEarlier: () => Promise<boolean>;
+  loadEarlier: (options?: LoadEarlierOptions) => Promise<boolean>;
   loadingEarlier: boolean;
   hasMoreTurns: boolean;
   totalTurns: number;
@@ -471,7 +494,7 @@ export function useLoadEarlierTurns(
     setLoadingEarlier(Boolean(threadId && inFlightIdsRef.current.has(threadId)));
   }, [threadId]);
 
-  const loadEarlier = useCallback(async (): Promise<boolean> => {
+  const loadEarlier = useCallback(async (options?: LoadEarlierOptions): Promise<boolean> => {
     if (!threadId) return false;
     if (inFlightIdsRef.current.has(threadId)) return false;
     const stream = useThreadStreamStore.getState().threads[threadId];
@@ -490,7 +513,7 @@ export function useLoadEarlierTurns(
     try {
       const page = await api.getThreadHistory(threadId, {
         beforeTurnIndex,
-        limit: pageSize,
+        limit: historyPageLimit(beforeTurnIndex, pageSize, options?.untilTurnIndex),
         compactAttachments: true,
       });
       useThreadStreamStore.getState().prependHistory(threadId, page);
