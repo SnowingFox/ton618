@@ -1,6 +1,6 @@
 {
   "name": "@ton618/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Command-line interface (`ton`) for inspecting and orchestrating Ton618 workspaces, fleets, captains, threads, tasks, and targets.",
   "type": "module",

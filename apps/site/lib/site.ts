@@ -7,7 +7,7 @@ export const LATEST_RELEASE_URL = `${GITHUB_URL}/releases/latest`
  * is on GitHub with its assets, or the direct links 404 (artifact names follow
  * apps/desktop/electron-builder.yml: ton618-desktop-<version>-mac-<arch>.dmg).
  */
-export const DESKTOP_RELEASE = "0.2.0"
+export const DESKTOP_RELEASE = "0.2.1"
 
 export type MacArch = "arm64" | "x64"
 
