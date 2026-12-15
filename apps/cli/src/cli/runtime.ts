@@ -1,6 +1,7 @@
 import type { CAC } from 'cac';
+import { Ton618ApiError } from '@ton618/core/api';
 import { SilentError, formatError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import { missingCredentialHint, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
 import { renderHelp, renderTree } from './help';
 import { getCliVersion } from './help-data/root';
 
@@ -53,8 +54,19 @@ export const runParsedCli = async (
 
     return await resolveCliResult(cli.runMatchedCommand());
   } catch (error) {
-    const apiUrl = runtime.resolveApiUrl(cli.options as GlobalCliOptions);
+    const opts = cli.options as GlobalCliOptions;
+    const apiUrl = runtime.resolveApiUrl(opts);
     runtime.stderr(`${formatCliError(error, apiUrl)}\n`);
+    const unauthorized =
+      error instanceof Ton618ApiError ||
+      (error instanceof Error && error.cause instanceof Ton618ApiError)
+        ? ((error instanceof Ton618ApiError ? error : (error.cause as Ton618ApiError)).status === 401)
+        : false;
+    if (unauthorized && runtime.hasCredential) {
+      // Say which server needs a login instead of a bare 401 (TON-140).
+      const hint = missingCredentialHint(apiUrl, runtime.readConfig(), runtime.hasCredential(opts));
+      if (hint) runtime.stderr(`${hint}\n`);
+    }
     if (error instanceof SilentError) {
       runtime.stderr(`${formatDetailedUsageHint(cli)}\n`);
     } else {

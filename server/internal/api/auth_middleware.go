@@ -291,6 +291,18 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 		}
 		return th.CaptainID == p.ThreadID
 	}
+	sc.Captain = func() bool {
+		self, ok := load()
+		return ok && self.IsCaptain && !self.Archived
+	}
+	sc.OwnsIssue = func(ref string) bool {
+		self, ok := load()
+		if !ok || !self.IsCaptain {
+			return false
+		}
+		iss, err := s.db.GetIssue(ctx, self.WorkspaceID, ref)
+		return err == nil && iss.WorkspaceID == self.WorkspaceID && iss.CaptainID == self.ID
+	}
 	sc.Teammate = func(threadID string) bool {
 		self, ok := load()
 		if !ok {
@@ -407,6 +419,20 @@ type TurnScope struct {
 	// Teammate reports whether threadID is the token thread's captain or another crew thread of
 	// that captain: threads a crew member may message (`ton threads tell`) but not control.
 	Teammate func(threadID string) bool
+	// Captain reports whether the token's own thread is a captain (a bot), so it may do what its
+	// preamble tells it to on itself and its crew (TON-140). Crew turns stay narrow.
+	Captain func() bool
+	// OwnsIssue reports whether the issue (id or code) belongs to the token's captain
+	// (issue.captainId), so a captain may delete what it tracks and nothing else.
+	OwnsIssue func(issueRef string) bool
+}
+
+func (sc TurnScope) captain() bool {
+	return sc.Captain != nil && sc.Captain()
+}
+
+func (sc TurnScope) ownsIssue(ref string) bool {
+	return ref != "" && sc.OwnsIssue != nil && sc.OwnsIssue(ref)
 }
 
 func (sc TurnScope) target() string {
@@ -518,6 +544,9 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		}
 		return false
 	}
+	if captainTurnMayCall(method, seg, sc) {
+		return true
+	}
 	switch {
 	case method == http.MethodPost && p == "/threads":
 		return true // handler-enforced: own target (or bot's CrewTarget/CrewMachine), own permission mode
@@ -550,6 +579,49 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
 		own := sc.machine()
 		return own != "" && seg[1] == own
+	}
+	return false
+}
+
+// captainTurnMayCall is what a captain's own turn token may do beyond every agent's allowlist:
+// the operations its preamble lists, on itself and its crew only (TON-140). On a jwt server or a
+// paired device the turn token is the captain's only credential, so without these a captain
+// could not run `ton bots recruit|release|update` or `ton issues delete|unlink`:
+//   - POST /bots|captains/{self}/crew: recruit a thread (the handler also needs write access to
+//     that thread: an agent's scope, so only its own crew or itself, never a stranger);
+//   - DELETE /bots|captains/{self}/crew/{crew}: release its own crew (archived, kept as crew);
+//   - PATCH /bots|captains/{self}: its own settings (`ton bots update`; the handler re-checks
+//     targets, machines, projects and routes like for its owner);
+//   - DELETE /issues/{id}: only issues it tracks (issue.captainId = itself);
+//   - DELETE /issues/{id}/links/{linkId}: `ton issues unlink` (links are added with POST,
+//     which every agent may already do).
+//
+// Still refused for captains: creating or deleting bots, other bots' settings, approvals,
+// plans and questions, sharing, devices, API keys, billing and admin routes.
+func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
+	if len(seg) < 2 || !sc.captain() {
+		return false
+	}
+	switch seg[0] {
+	case "bots", "captains":
+		if seg[1] != sc.ThreadID {
+			return false
+		}
+		switch {
+		case len(seg) == 2:
+			return method == http.MethodPatch
+		case len(seg) == 3 && seg[2] == "crew":
+			return method == http.MethodPost
+		case len(seg) == 4 && seg[2] == "crew":
+			return method == http.MethodDelete && sc.controls(seg[3])
+		}
+	case "issues":
+		switch {
+		case len(seg) == 2 && method == http.MethodDelete:
+			return sc.ownsIssue(seg[1])
+		case len(seg) == 4 && seg[2] == "links" && method == http.MethodDelete:
+			return true
+		}
 	}
 	return false
 }

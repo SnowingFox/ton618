@@ -206,6 +206,9 @@ type ThreadCheckoutStatus struct {
 	UpdatedAt string         `json:"updatedAt,omitempty"`
 	ElapsedMS int64          `json:"elapsedMs,omitempty"`
 	Steps     []CheckoutStep `json:"steps,omitempty"`
+	// Continued: the checkout failed but the turn ran anyway without it (a captain runs in its
+	// home; TON-140), so the error is a note on that turn, not a turn that never started.
+	Continued bool `json:"continued,omitempty"`
 }
 
 // Active reports whether the checkout is still in progress.

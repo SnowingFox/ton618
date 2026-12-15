@@ -175,15 +175,23 @@ func (c *Coordinator) ensureProjectCheckoutOnTarget(ctx context.Context, execTar
 }
 
 func (c *Coordinator) ensureProjectCheckoutWithProgress(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID string, progress checkoutProgress) (string, error) {
+	// A caller that shows progress (a thread's turn) shows a failure with its fix, so it retries
+	// every time (the user may have just fixed access); quiet callers back off.
+	return c.ensureProjectCheckoutBackoff(ctx, execTarget, tgtCfg, project, workspaceID, progress, progress == nil)
+}
+
+// ensureProjectCheckoutBackoff is ensureProjectCheckoutWithProgress with the retry rule spelled
+// out: backoff reuses a failure younger than checkoutRetryAfter instead of cloning again. A
+// captain's turn runs without its checkout when it fails (TON-140), so it backs off even though
+// it shows progress; Retry (forgetCheckoutFailure) clears the failure.
+func (c *Coordinator) ensureProjectCheckoutBackoff(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID string, progress checkoutProgress, backoff bool) (string, error) {
 	repoURL := strings.TrimSpace(project.RepoURL)
 	if execTarget == nil || repoURL == "" {
 		return "", errors.New("project has no repository to check out")
 	}
 	key := checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)
-	// A caller that shows progress (a thread's turn) shows a failure with its fix, so it retries
-	// every time (the user may have just fixed access); quiet callers back off.
 	useCached := func(e checkoutEntry) bool {
-		return e.err == nil || (progress == nil && time.Since(e.at) < checkoutRetryAfter)
+		return e.err == nil || (backoff && time.Since(e.at) < checkoutRetryAfter)
 	}
 	if e, ok := c.checkouts.get(key); ok && useCached(e) {
 		return e.path, e.err
