@@ -1645,12 +1645,27 @@ export function useProbeQuotas() {
   });
 }
 
+/** Puts a just-created project in the cached list so pickers can show it as selected
+ * before the refetch lands (TON-139). */
+export function upsertProjectInList(
+  list: readonly Project[] | undefined,
+  project: Project,
+): Project[] | undefined {
+  if (!list) return undefined;
+  return list.some((p) => p.id === project.id)
+    ? list.map((p) => (p.id === project.id ? project : p))
+    : [...list, project];
+}
+
 export function useCreateProject() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<Project, Error, CreateProjectInput>({
     mutationFn: (input) => api.createProject(input),
-    onSuccess: () => {
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) =>
+        upsertProjectInList(list, project),
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },

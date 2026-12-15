@@ -30,6 +30,7 @@ import {
   type ExecutionTarget,
   type HarnessId,
   type ModelCatalogEntry,
+  type Project,
 } from "@ton618/core";
 import {
   Button,
@@ -60,6 +61,12 @@ import { machineStatusMeta } from "../machines/machine-model";
 import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation } from "../navigation";
+import { AddProjectDialog } from "../projects/add-project-dialog";
+import {
+  NoProjectsHint,
+  ProjectPickerFooter,
+  routeProjectPick,
+} from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import {
   CAPTAIN_BACKGROUNDS,
@@ -114,6 +121,22 @@ export function buildCreateCaptainInput(params: {
     soul: undefined,
     crewRules: undefined,
     botConfig: params.botConfig,
+  };
+}
+
+/** What picking a project changes in the form: the project, its harness, and the runtime
+ * (only for a new captain whose runtime the user hasn't chosen). A project created from
+ * the picker goes through the same path, so it behaves exactly like picking it. */
+export function projectPickPatch(
+  project: Pick<Project, "id" | "defaultHarness" | "targetId"> | undefined,
+  value: string,
+  opts: { isEdit: boolean; runtimeTouched: boolean },
+): { projectId: string; harness?: HarnessId; runtimeTargetId?: string } {
+  return {
+    projectId: value,
+    harness: project?.defaultHarness || undefined,
+    runtimeTargetId:
+      !opts.isEdit && !opts.runtimeTouched && project?.targetId ? project.targetId : undefined,
   };
 }
 
@@ -244,7 +267,7 @@ function DialogRow({
   align = "center",
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
   children: React.ReactNode;
   align?: "center" | "start";
 }): React.JSX.Element {
@@ -257,7 +280,11 @@ function DialogRow({
     >
       <div className={cn("flex shrink-0 flex-col", align === "start" && "pt-1.5")}>
         <span className="text-label font-medium text-foreground">{label}</span>
-        {hint && <span className="text-micro text-muted-foreground-2">{hint}</span>}
+        {typeof hint === "string" ? (
+          <span className="text-micro text-muted-foreground-2">{hint}</span>
+        ) : (
+          hint
+        )}
       </div>
       <div className="flex min-w-0 flex-1 justify-end">{children}</div>
     </div>
@@ -465,8 +492,10 @@ export function CaptainForm({
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
 
-  // New cloud machine sub-dialog & edit-mode delete confirmation
+  // New cloud machine / Add project sub-dialogs & edit-mode delete confirmation
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   // Hydrate once the edited captain loads (dialog may open before the query resolves).
@@ -533,6 +562,19 @@ export function CaptainForm({
   ]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
+  // Only once the list has loaded, so the hint never flashes while projects are loading.
+  const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
+
+  const applyProject = (value: string, project?: Project) => {
+    const patch = projectPickPatch(
+      project ?? projects.find((p) => p.id === value),
+      value,
+      { isEdit, runtimeTouched },
+    );
+    setProjectId(patch.projectId);
+    if (patch.harness) setHarness(patch.harness);
+    if (patch.runtimeTargetId) setRuntimeValue(resolveInitialRuntime(patch.runtimeTargetId));
+  };
 
   const selectedMachineId = runtimeValue.startsWith(MACHINE_PREFIX)
     ? runtimeValue.slice(MACHINE_PREFIX.length)
@@ -839,21 +881,29 @@ export function CaptainForm({
               />
             </DialogRow>
 
-            <DialogRow label="Project">
+            <DialogRow
+              label="Project"
+              hint={
+                noProjectsYet ? (
+                  // 14px leading keeps the row at its 44px height with the hint.
+                  <NoProjectsHint
+                    className="leading-[14px]"
+                    onAdd={() => setAddProjectOpen(true)}
+                  />
+                ) : undefined
+              }
+            >
               <Select
                 value={projectId}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setProjectId(v);
-                  const proj = projects.find((p) => p.id === v);
-                  if (proj?.defaultHarness) setHarness(proj.defaultHarness);
-                  // Pre-fill runtime from project only if the user hasn't picked one manually.
-                  if (!isEdit && !runtimeTouched && proj?.targetId) {
-                    setRuntimeValue(resolveInitialRuntime(proj.targetId));
-                  }
-                }}
+                onValueChange={(v) =>
+                  routeProjectPick(v, {
+                    onPick: (value) => applyProject(value),
+                    onAdd: () => setAddProjectOpen(true),
+                  })
+                }
               >
                 <SelectTrigger
+                  ref={projectTriggerRef}
                   size="sm"
                   aria-label="Project"
                   className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[230px]")}
@@ -876,6 +926,7 @@ export function CaptainForm({
                       {p.name}
                     </SelectItem>
                   ))}
+                  <ProjectPickerFooter />
                 </SelectContent>
               </Select>
             </DialogRow>
@@ -1420,6 +1471,14 @@ export function CaptainForm({
           setRuntimeValue(`${MACHINE_PREFIX}${machine.id}`);
           setRuntimeTouched(true);
         }}
+      />
+
+      <AddProjectDialog
+        open={addProjectOpen}
+        onOpenChange={setAddProjectOpen}
+        defaultTargetId={selectedTarget?.id}
+        finalFocus={projectTriggerRef}
+        onCreated={(project) => applyProject(project.id, project)}
       />
     </>
   );

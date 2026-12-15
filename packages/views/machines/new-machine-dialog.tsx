@@ -32,6 +32,12 @@ import {
   toast,
 } from "@ton618/ui";
 import { FundingSheet, useFundingGate } from "../billing/funding-sheet";
+import { AddProjectDialog } from "../projects/add-project-dialog";
+import {
+  NoProjectsHint,
+  ProjectPickerFooter,
+  routeProjectPick,
+} from "../projects/project-picker";
 import {
   PHONE_SHEET,
   PHONE_SHEET_BODY,
@@ -110,6 +116,8 @@ function NewMachineForm({
   const projectsQuery = useProjects();
   const fundingGate = useFundingGate();
   const [fundingOpen, setFundingOpen] = React.useState(false);
+  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
 
   const config = configQuery.data;
   const providers = React.useMemo(
@@ -175,6 +183,8 @@ function NewMachineForm({
   };
 
   const selectedProject = projects.find((p) => p.id === projectId);
+  // Only once the list has loaded, so the hint never flashes while projects are loading.
+  const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
 
   return (
     <>
@@ -226,9 +236,14 @@ function NewMachineForm({
               <Label className="text-caption text-muted-foreground-1">Project</Label>
               <Select
                 value={projectId}
-                onValueChange={(v) => v && setProjectId(String(v))}
+                onValueChange={(v) =>
+                  routeProjectPick(v, {
+                    onPick: setProjectId,
+                    onAdd: () => setAddProjectOpen(true),
+                  })
+                }
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger ref={projectTriggerRef} className="w-full">
                   <SelectValue>
                     {selectedProject ? selectedProject.name : "No project"}
                   </SelectValue>
@@ -240,14 +255,22 @@ function NewMachineForm({
                       {p.name}
                     </SelectItem>
                   ))}
+                  <ProjectPickerFooter />
                 </SelectContent>
               </Select>
             </div>
           </div>
           <p className="-mt-2 text-micro text-muted-foreground-2">
-            {selectedProject
-              ? `Uses ${selectedProject.name}'s dev environment: its repositories, setup scripts and startup tasks.`
-              : "Without a project the machine starts empty."}
+            {selectedProject ? (
+              `Uses ${selectedProject.name}'s dev environment: its repositories, setup scripts and startup tasks.`
+            ) : noProjectsYet ? (
+              <NoProjectsHint
+                lead="No projects yet, so the machine starts empty"
+                onAdd={() => setAddProjectOpen(true)}
+              />
+            ) : (
+              "Without a project the machine starts empty."
+            )}
           </p>
 
           <div className="flex min-w-0 flex-col gap-1.5">
@@ -337,6 +360,13 @@ function NewMachineForm({
         onFunded={() => {
           void configQuery.refetch();
         }}
+      />
+
+      <AddProjectDialog
+        open={addProjectOpen}
+        onOpenChange={setAddProjectOpen}
+        finalFocus={projectTriggerRef}
+        onCreated={(project) => setProjectId(project.id)}
       />
     </>
   );
