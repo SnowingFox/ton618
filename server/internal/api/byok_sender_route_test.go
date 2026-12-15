@@ -99,6 +99,8 @@ func TestMemberTurnNeverUsesOwnersPersonalBYOKKey(t *testing.T) {
 		WorkspaceID: wsA.ID, TargetID: tgt.ID, Cwd: base, Title: "Alice thread", TitleSource: "user",
 		Visibility: "workspace", CreatedByUserID: alice.ID, Harness: protocol.HarnessClaudeCode,
 		ModelKey: "claude-opus-5-5", RouteID: alicePersonal.ID,
+		// Bob may write (TON-116 editor): what is tested is whose key his turn runs on.
+		EditorUserIDs: []string{bob.ID},
 	})
 	if err != nil {
 		t.Fatalf("thread: %v", err)

@@ -127,10 +127,13 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	}
 
 	// A workspace-visible thread on Alice's personal device (as Alice, a captain or crew makes it).
+	// Bob and the admin are its editors (TON-116), so the only thing refusing them below is the
+	// device rule, not read-only sharing.
 	th, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: wsA.ID, TargetID: tgtAlice, Cwd: "/Users/alice/src", Title: "On Alice's Mac", TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-sonnet-4-5", PermissionMode: "bypassPermissions",
 		Status: protocol.ThreadStatusIdle, Visibility: "workspace", CreatedByUserID: alice.ID,
+		EditorUserIDs: []string{bob.ID, admin.ID},
 	})
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
@@ -171,6 +174,17 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 				}
 			})
 		}
+	}
+	// TON-116 x TON-120: a member who is not an editor is read-only before the device rule.
+	viewerTh, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: wsA.ID, TargetID: tgtAlice, Cwd: "/Users/alice/src", Title: "Alice only", TitleSource: "user",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, Visibility: "workspace", CreatedByUserID: alice.ID,
+	})
+	if err != nil {
+		t.Fatalf("create viewer thread: %v", err)
+	}
+	if rec := do(bobTok, "POST", "/api/threads/"+viewerTh.ID+"/turns", map[string]any{"message": "hi"}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "read_only") {
+		t.Fatalf("viewer send on a personal-device thread: %d %s, want 403 read_only", rec.Code, rec.Body)
 	}
 	if got := victim.calls(); len(got) != 0 {
 		t.Fatalf("Alice's device ran commands for teammates: %v", got)
@@ -214,6 +228,7 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 		WorkspaceID: wsA.ID, TargetID: tgtShared, Cwd: "/srv", Title: "On the team box", TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-sonnet-4-5", PermissionMode: "bypassPermissions",
 		Status: protocol.ThreadStatusIdle, Visibility: "workspace", CreatedByUserID: alice.ID,
+		EditorUserIDs: []string{bob.ID},
 	})
 	if err != nil {
 		t.Fatalf("create shared thread: %v", err)

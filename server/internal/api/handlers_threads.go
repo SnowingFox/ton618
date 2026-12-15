@@ -316,6 +316,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}
+	// A crew thread is driven by its captain's agent: starting one under a captain is a change
+	// to that captain (TON-116). Turn tokens were already pinned to their own crew above.
+	if strings.TrimSpace(in.CaptainID) != "" && !s.threadRefWritable(r, in.CaptainID) {
+		writeReadOnly(w)
+		return
+	}
 	if owningBot != nil {
 		unlock, ok := s.crewLimitAllows(w, r, *owningBot)
 		if !ok {
@@ -379,6 +385,17 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	visibility := strings.TrimSpace(in.Visibility)
+	// Crew share their captain's sharing (TON-116): the captain's editors may drive its crew,
+	// and a private captain's crew stay private unless the request says otherwise.
+	var editors []string
+	if owningBot != nil {
+		// The bot's creator and editors edit its crew, whoever started the crew thread (the
+		// starter is the crew's creator; NormalizeEditorUserIDs drops it from the list).
+		editors = append([]string{owningBot.CreatedByUserID}, owningBot.EditorUserIDs...)
+		if visibility == "" {
+			visibility = owningBot.Visibility
+		}
+	}
 	if visibility != "private" && visibility != "workspace" {
 		visibility = "workspace"
 		if ws, err := s.db.GetWorkspace(ctx, wsID); err == nil {
@@ -398,6 +415,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		TargetID:           targetID,
 		CreatedByUserID:    callerUserID,
 		Visibility:         visibility,
+		EditorUserIDs:      editors,
 		Cwd:                cwd,
 		Branch:             branch,
 		WorktreePath:       worktreePath,
@@ -469,10 +487,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			ThreadID:    created.ID,
 			Thread:      &cp,
 		}
-		if created.Visibility == "private" {
-			ev.OnlyUserID = created.CreatedByUserID
+		if ev.ScopeToThread(created) {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 
 	// TON-77: a thread on a device whose project isn't checked out there yet starts cloning now
@@ -753,10 +770,14 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	before := existing
 
 	var in struct {
-		Title              *string                 `json:"title"`
-		Visibility         *string                 `json:"visibility"`
+		Title      *string `json:"title"`
+		Visibility *string `json:"visibility"`
+		// EditorUserIDs replaces the thread's editors (TON-116): workspace members who may
+		// change the thread besides its creator.
+		EditorUserIDs      *[]string               `json:"editorUserIds"`
 		Harness            *protocol.HarnessID     `json:"harness"`
 		ModelKey           *string                 `json:"modelKey"`
 		RouteID            *string                 `json:"routeId"`
@@ -781,6 +802,41 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+
+	// TON-116: sharing (visibility, editors) is for the creator and workspace owners/admins;
+	// archiving for those who may write and owners/admins; everything else needs write access.
+	p := writerPrincipal(r)
+	canWrite := s.canWriteThread(r.Context(), p, existing)
+	changesSharing := in.Visibility != nil || in.EditorUserIDs != nil
+	changesContent := in.Title != nil || in.Harness != nil || in.ModelKey != nil || in.RouteID != nil ||
+		in.Effort != nil || in.FastMode != nil || in.PlanMode != nil || in.PermissionMode != nil ||
+		in.Pinned != nil || in.IsCaptain != nil || in.CaptainID != nil || in.CaptainDescription != nil ||
+		in.CaptainAvatar != nil || in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil ||
+		in.TargetID != nil || in.MachineID != nil
+	switch {
+	case changesContent && !canWrite,
+		in.Archived != nil && !canWrite && !isWorkspaceAdmin(p):
+		s.auditDenied(r, auth.FromContext(r.Context()), "read-only thread "+existing.ID)
+		writeReadOnly(w)
+		return
+	case changesSharing && !s.canManageThreadSharing(p, existing):
+		s.auditDenied(r, auth.FromContext(r.Context()), "thread sharing by a non-owner "+existing.ID)
+		if !canWrite {
+			writeReadOnly(w)
+		} else {
+			writeError(w, http.StatusForbidden, "owner_only", "only the thread's owner can change who it is shared with")
+		}
+		return
+	}
+	var nextEditors []string
+	if in.EditorUserIDs != nil {
+		var status int
+		var code, msg string
+		if nextEditors, status, code, msg = s.validateThreadEditors(r.Context(), existing, *in.EditorUserIDs); status != 0 {
+			writeError(w, status, code, msg)
+			return
+		}
 	}
 
 	var switchedRuntime bool
@@ -859,12 +915,18 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Visibility != nil {
-		v := strings.TrimSpace(*in.Visibility)
-		if v == "workspace" || v == "private" {
-			// Only the thread creator can toggle privacy.
-			if existing.CreatedByUserID == "" || existing.CreatedByUserID == s.callerUserID(r) {
-				existing.Visibility = v
+		switch v := strings.TrimSpace(*in.Visibility); v {
+		case "workspace":
+			existing.Visibility = v
+		case "private":
+			if ws, err := s.db.GetWorkspace(r.Context(), existing.WorkspaceID); err == nil && !ws.AllowPrivateThreads {
+				writeError(w, http.StatusBadRequest, "private_threads_disabled", "this workspace does not allow private threads")
+				return
 			}
+			existing.Visibility = v
+		default:
+			writeError(w, http.StatusBadRequest, "validation_error", "visibility must be workspace or private")
+			return
 		}
 	}
 	if in.Harness != nil && *in.Harness != existing.Harness {
@@ -909,6 +971,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return
 		}
+		// Joining a captain's crew lets that captain's agent drive the thread and wakes it with
+		// crew events: the caller must be able to change the captain too (TON-116).
+		if c := strings.TrimSpace(*in.CaptainID); c != "" && c != existing.CaptainID && !s.threadRefWritable(r, c) {
+			writeReadOnly(w)
+			return
+		}
 		existing.CaptainID = strings.TrimSpace(*in.CaptainID)
 	}
 	if in.CaptainDescription != nil {
@@ -934,6 +1002,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	if in.EditorUserIDs != nil {
+		if updated, err = s.db.SetThreadEditors(r.Context(), updated.ID, nextEditors); err != nil {
+			handleDBError(w, err, "thread not found")
+			return
+		}
+	}
 	if switchedRuntime {
 		if err := s.db.SetThreadMachineID(r.Context(), updated.ID, nextMachineID); err != nil {
 			handleDBError(w, err, "bind thread to runtime failed")
@@ -952,17 +1026,78 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			ThreadID:    updated.ID,
 			Thread:      &cp,
 		}
-		if updated.Visibility == "private" {
-			ev.OnlyUserID = updated.CreatedByUserID
+		if ev.ScopeToThread(updated) {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+		if changesSharing {
+			s.notifyLostThreadAccess(before, updated)
+		}
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
+// validateThreadEditors checks a new editor list for thread th: workspace members of th's
+// workspace (the creator is implied and dropped), at most maxThreadEditors. Returns the
+// normalized list, or an HTTP status/code/message when invalid.
+func (s *Server) validateThreadEditors(ctx context.Context, th protocol.Thread, ids []string) ([]string, int, string, string) {
+	editors := db.NormalizeEditorUserIDs(ids, th.CreatedByUserID)
+	if len(editors) > maxThreadEditors {
+		return nil, http.StatusBadRequest, "validation_error", fmt.Sprintf("a thread can have at most %d editors", maxThreadEditors)
+	}
+	for _, uid := range editors {
+		if _, err := s.db.GetWorkspaceMemberRole(ctx, th.WorkspaceID, uid); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return nil, http.StatusBadRequest, "not_a_member", "editors must be members of this workspace"
+			}
+			return nil, http.StatusInternalServerError, "internal_error", "failed to verify workspace membership"
+		}
+	}
+	return editors, 0, "", ""
+}
+
+// maxThreadEditors caps a thread's editor list.
+const maxThreadEditors = 50
+
+// notifyLostThreadAccess tells the people who could see before but not after a sharing change
+// (the workspace, when a thread goes private; removed editors of a private thread) that the
+// thread changed — an id-only event, so their lists refetch and drop it — and closes their
+// open thread sockets.
+func (s *Server) notifyLostThreadAccess(before, after protocol.Thread) {
+	if s.realtimeHub == nil {
+		return
+	}
+	prev, next := protocol.ThreadAudience(before), protocol.ThreadAudience(after)
+	if next == nil {
+		return // workspace-visible now: nobody lost access
+	}
+	ev := protocol.WorkspaceEvent{WorkspaceID: after.WorkspaceID, Type: "thread.updated", ThreadID: after.ID}
+	if prev != nil {
+		keep := make(map[string]bool, len(next))
+		for _, id := range next {
+			keep[id] = true
+		}
+		for _, id := range prev {
+			if !keep[id] {
+				ev.OnlyUserIDs = append(ev.OnlyUserIDs, id)
+			}
+		}
+		if len(ev.OnlyUserIDs) == 0 {
+			return
+		}
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(ev)
+	go s.realtimeHub.ReauthorizeThread(after.ID)
+}
+
+// threadRefWritable reports whether the caller may change thread threadID (canWriteThread).
+func (s *Server) threadRefWritable(r *http.Request, threadID string) bool {
+	th, err := s.db.GetThread(r.Context(), strings.TrimSpace(threadID))
+	return err == nil && s.canWriteThread(r.Context(), writerPrincipal(r), th)
+}
+
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, ok := s.loadAccessibleThread(w, r, id)
+	existing, ok := s.loadDeletableThread(w, r, id)
 	if !ok {
 		return
 	}
@@ -987,17 +1122,16 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			Type:        "thread.deleted",
 			ThreadID:    id,
 		}
-		if existing.Visibility == "private" {
-			ev.OnlyUserID = existing.CreatedByUserID
+		if ev.ScopeToThread(existing) {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	thread, ok := s.loadRunnableThread(w, r, threadID)
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1132,7 +1266,7 @@ func threadMessageHeader(sender protocol.Thread) string {
 // steer records the sender so the UI does not draw it as the owner's own message.
 func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	target, ok := s.loadRunnableThread(w, r, threadID)
+	target, ok := s.loadWritableRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1225,7 +1359,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	thread, ok := s.loadRunnableThread(w, r, threadID)
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1297,7 +1431,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 	if err := s.coordinator.CancelTurn(r.Context(), threadID); err != nil {
@@ -1313,7 +1447,7 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	var in struct {
@@ -1357,7 +1491,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 // handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).
 func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	if s.coordinator.IsTurnActive(threadID) {
@@ -1386,7 +1520,7 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 	steerID := strings.TrimSpace(chi.URLParam(r, "steerId"))
@@ -1413,7 +1547,7 @@ func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
@@ -1443,7 +1577,7 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	var in struct {
@@ -1483,7 +1617,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 	btwID := strings.TrimSpace(chi.URLParam(r, "btwId"))
@@ -1500,7 +1634,7 @@ func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 	if err := s.db.ClearBtwEntries(r.Context(), threadID); err != nil {
@@ -1512,7 +1646,7 @@ func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
@@ -1533,7 +1667,7 @@ func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	planID := strings.TrimSpace(chi.URLParam(r, "planId"))
@@ -1574,7 +1708,7 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	approvalID := strings.TrimSpace(chi.URLParam(r, "approvalId"))
@@ -1598,7 +1732,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	questionID := strings.TrimSpace(chi.URLParam(r, "questionId"))
@@ -1630,7 +1764,7 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 // when one accepts input, else a new turn was started.
 func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
@@ -1676,7 +1810,7 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))

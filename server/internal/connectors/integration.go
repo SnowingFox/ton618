@@ -189,6 +189,7 @@ func NewIntegrationThread(bot protocol.Thread, c protocol.Connector, conv protoc
 		TargetID:         bot.TargetID,
 		CreatedByUserID:  bot.CreatedByUserID,
 		Visibility:       bot.Visibility,
+		EditorUserIDs:    bot.EditorUserIDs,
 		Cwd:              cwd,
 		Title:            IntegrationThreadTitle(c, conv),
 		TitleSource:      "auto",
@@ -213,8 +214,8 @@ func (m *Manager) broadcastThreadUpdated(c protocol.Connector, th protocol.Threa
 	}
 	cp := th
 	ev := protocol.WorkspaceEvent{WorkspaceID: c.WorkspaceID, Type: "thread.updated", Thread: &cp, ThreadID: th.ID}
-	if th.Visibility == "private" {
-		ev.OnlyUserID = th.CreatedByUserID
+	if !ev.ScopeToThread(th) {
+		return
 	}
 	m.deps.Broadcaster.BroadcastWorkspaceEvent(ev)
 }
@@ -225,8 +226,8 @@ func (m *Manager) broadcastThreadCreated(c protocol.Connector, th protocol.Threa
 	}
 	cp := th
 	ev := protocol.WorkspaceEvent{WorkspaceID: c.WorkspaceID, Type: "thread.created", Thread: &cp, ThreadID: th.ID}
-	if th.Visibility == "private" {
-		ev.OnlyUserID = th.CreatedByUserID
+	if !ev.ScopeToThread(th) {
+		return
 	}
 	m.deps.Broadcaster.BroadcastWorkspaceEvent(ev)
 }

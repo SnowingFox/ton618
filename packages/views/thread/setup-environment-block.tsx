@@ -18,6 +18,7 @@ import {
   type SetupEnvironmentStep,
   type SetupEnvironmentView,
 } from "./setup-environment-model";
+import { useThreadReadOnly } from "./thread-read-only";
 
 type SetupThread = Pick<Thread, "id" | "projectId" | "title">;
 
@@ -144,7 +145,8 @@ function SetupErrorLineForView({
 }: SetupEnvironmentLineProps): React.JSX.Element {
   // A failing step that ran a command keeps its command row (output + `exit N`) below the line.
   const failedCommand = view.steps.find((s) => s.status === "error" && s.command);
-  const action = view.fix ? (
+  const readOnly = useThreadReadOnly();
+  const action = view.fix && !readOnly ? (
     onFix ? (
       <SetupFixAction label={view.fix.label} onClick={onFix} pending={fixPending} />
     ) : thread ? (

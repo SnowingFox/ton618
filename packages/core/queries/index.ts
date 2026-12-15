@@ -41,6 +41,8 @@ import {
 import { useApi, usePlatform } from "../platform/context";
 import type { Ton618ApiClient } from "../api/client";
 import { createHoverIntent, type HoverIntent } from "./hover-intent";
+import { useAuthMe } from "./github";
+import { threadAccess, type ThreadAccess } from "./thread-access";
 import type { ApprovalDecision } from "../protocol/blocks";
 import type {
   Connector,
@@ -139,6 +141,7 @@ export * from "./integrations";
 export * from "./hover-intent";
 export * from "./thread-snapshots";
 export * from "./rewind";
+export * from "./thread-access";
 
 type QueryOptionOverrides<
   TData,
@@ -1093,6 +1096,28 @@ export function useUpdateThread() {
       }
     },
   });
+}
+
+/**
+ * What the signed-in caller may do on `thread` (TON-116): edit, share, delete, archive. While the
+ * caller is loading everything is allowed (the server enforces the rules), so nothing flashes.
+ */
+export function useThreadAccess(thread: Thread | undefined): ThreadAccess {
+  const me = useAuthMe();
+  const loaded = Boolean(me.data);
+  const { kind, userId, role } = me.data ?? {};
+  const creator = thread?.createdByUserId;
+  const editorsKey = (thread?.editorUserIds ?? []).join(",");
+  return useMemo(
+    () =>
+      threadAccess(
+        thread ? { createdByUserId: creator, editorUserIds: editorsKey ? editorsKey.split(",") : [] } : undefined,
+        loaded && kind ? { kind, userId, role } : undefined,
+      ),
+    // `thread` itself changes identity on every stream event; only these fields matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [Boolean(thread), creator, editorsKey, loaded, kind, userId, role],
+  );
 }
 
 /** Point a thread at a branch: in place (`checkout`) or in an isolated worktree. */

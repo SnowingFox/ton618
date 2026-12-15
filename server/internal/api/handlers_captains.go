@@ -510,6 +510,19 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	// TON-116: a bot's settings are its content — the creator and editors change them. Owners
+	// and admins may still archive (moderation), as on PATCH /threads/{id}.
+	p := writerPrincipal(r)
+	onlyArchive := in.Archived != nil && in.Title == nil && in.Name == nil && in.CaptainDescription == nil &&
+		in.Description == nil && in.CaptainAvatar == nil && in.Avatar == nil && in.TargetID == nil &&
+		in.MachineID == nil && in.ProjectID == nil && in.Harness == nil && in.ModelKey == nil &&
+		in.RouteID == nil && in.Effort == nil && in.PermissionMode == nil && in.Pinned == nil &&
+		in.BotConfig == nil && in.IsCaptain == nil
+	if !s.canWriteThread(ctx, p, existing) && !(onlyArchive && isWorkspaceAdmin(p)) {
+		s.auditDenied(r, auth.FromContext(ctx), "read-only bot "+existing.ID)
+		writeReadOnly(w)
+		return
+	}
 
 	var switchedRuntime bool
 	var nextMachineID string
@@ -684,9 +697,11 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, crew)
 }
 
+// handleRecruitCaptainCrew puts an existing thread in a captain's crew. The captain's agent then
+// drives that thread, so the caller needs write access to both (TON-116).
 func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
-	captain, ok := s.loadAccessibleThread(w, r, captainID)
+	captain, ok := s.loadWritableThread(w, r, captainID)
 	if !ok {
 		return
 	}
@@ -711,7 +726,7 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
 	}
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
 		return
 	}
 
@@ -736,7 +751,7 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
 	threadID := strings.TrimSpace(chi.URLParam(r, "threadId"))
 
-	existing, ok := s.loadAccessibleThread(w, r, threadID)
+	existing, ok := s.loadWritableThread(w, r, threadID)
 	if !ok {
 		return
 	}

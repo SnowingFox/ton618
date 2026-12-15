@@ -126,6 +126,7 @@ function useMainAgentBusy(blocks: readonly ChatBlock[], active: boolean): boolea
   return streaming || (active && recentlyActive);
 }
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
+import { useThreadReadOnly } from "./thread-read-only";
 
 const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
 
@@ -561,6 +562,7 @@ export const TurnView = React.memo(function TurnView({
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
+  const readOnly = useThreadReadOnly();
 
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -1056,7 +1058,7 @@ export const TurnView = React.memo(function TurnView({
             <div className="flex max-w-[85%] min-w-0 flex-col items-end">
               <div
                 data-slot="user-message"
-                onDoubleClick={startEditingUser}
+                onDoubleClick={readOnly ? undefined : startEditingUser}
                 className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
               >
                 {turn.attachments && turn.attachments.length > 0 && (
@@ -1087,15 +1089,17 @@ export const TurnView = React.memo(function TurnView({
                     {timestampLabel}
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={startEditingUser}
-                  aria-label="Edit message"
-                  title="Edit message"
-                  className={MESSAGE_ACTION_CLASS}
-                >
-                  <Pencil className="size-[13px]" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={startEditingUser}
+                    aria-label="Edit message"
+                    title="Edit message"
+                    className={MESSAGE_ACTION_CLASS}
+                  >
+                    <Pencil className="size-[13px]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCopyPrompt}
@@ -1109,11 +1113,13 @@ export const TurnView = React.memo(function TurnView({
                     <Copy className="size-[13px]" />
                   )}
                 </button>
-                <RewindAction
-                  threadId={threadId}
-                  turnId={turn.id}
-                  disabled={threadBusy}
-                />
+                {!readOnly && (
+                  <RewindAction
+                    threadId={threadId}
+                    turnId={turn.id}
+                    disabled={threadBusy}
+                  />
+                )}
               </div>
             </div>
           )}
