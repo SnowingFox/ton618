@@ -37,13 +37,13 @@ func TestListPricesPrefersOfficialListPrice(t *testing.T) {
 }
 
 func TestListPricesFallsBackToDiscoveredEntries(t *testing.T) {
-	team-relay := protocol.ModelCatalogEntry{
+	relay := protocol.ModelCatalogEntry{
 		Key: "team-relay/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash",
 		Pricing: &protocol.ModelPricing{InputPer1M: f64(0.3), OutputPer1M: f64(1.2)},
 	}
 	unpriced := protocol.ModelCatalogEntry{Key: "byok/thing", Name: "Thing"}
 	halfPriced := protocol.ModelCatalogEntry{Key: "x/half", Pricing: &protocol.ModelPricing{InputPer1M: f64(1)}}
-	lp := NewListPrices([]protocol.ModelCatalogEntry{team-relay, unpriced, halfPriced})
+	lp := NewListPrices([]protocol.ModelCatalogEntry{relay, unpriced, halfPriced})
 
 	if p, ok := lp.Lookup("team-relay/deepseek-v4.1-flash"); !ok || *p.InputPer1M != 0.3 {
 		t.Fatalf("exact discovered key: %v %v", p, ok)
