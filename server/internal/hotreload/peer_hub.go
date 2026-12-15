@@ -15,11 +15,21 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+const (
+	// peerDialTimeout bounds connecting to a draining peer's Unix socket.
+	peerDialTimeout = 2 * time.Second
+	// peerProbeTimeout bounds a full status probe: one dial budget to connect plus another
+	// to answer GET /status. A probe shorter than its dial would expire while the dial that
+	// decides the peer's liveness is still running.
+	peerProbeTimeout = 2 * peerDialTimeout
 )
 
 type peerConn struct {
@@ -47,6 +57,10 @@ type PeerHub struct {
 	threads    map[string]*peerConn // threadID -> owning peerConn
 	tokenCache map[string]peerTokenEntry
 	closed     bool
+
+	// dialTimeout and probeTimeout bound a peer status probe; tests shrink them.
+	dialTimeout  time.Duration
+	probeTimeout time.Duration
 }
 
 // PeerHubConfig configures a PeerHub.
@@ -69,6 +83,8 @@ func NewPeerHub(cfg PeerHubConfig) *PeerHub {
 		onPeerDropped: cfg.OnPeerDropped,
 		peers:         make(map[string]*peerConn),
 		threads:       make(map[string]*peerConn),
+		dialTimeout:   peerDialTimeout,
+		probeTimeout:  peerProbeTimeout,
 	}
 }
 
@@ -95,10 +111,14 @@ func (h *PeerHub) DiscoverAndAttach(ctx context.Context) []string {
 }
 
 func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
-	client := newUnixHTTPClient(sockPath, 10*time.Second)
-	streamClient := newUnixHTTPClient(sockPath, 0)
+	dialTimeout := h.dialTimeout
+	if dialTimeout <= 0 {
+		dialTimeout = peerDialTimeout
+	}
+	client := newUnixHTTPClient(sockPath, 10*time.Second, dialTimeout)
+	streamClient := newUnixHTTPClient(sockPath, 0, dialTimeout)
 
-	probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
+	probeCtx, cancelProbe := context.WithTimeout(ctx, peerProbeBudget(dialTimeout, h.probeTimeout))
 	defer cancelProbe()
 
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://peer/status", nil)
@@ -107,8 +127,12 @@ func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// Stale socket from a dead process — remove it cleanly.
-		_ = os.Remove(sockPath)
+		// Only a definitive dial failure proves the socket is stale. A probe deadline means
+		// the peer was slow to answer, not dead: unlinking a live peer's socket strands the
+		// turns it is still draining, which the boot reconcile then cancels.
+		if peerSocketGone(err) {
+			_ = os.Remove(sockPath)
+		}
 		return
 	}
 	var st peerStatusResponse
@@ -462,8 +486,28 @@ type peerTokenEntry struct {
 	until     time.Time
 }
 
-func newUnixHTTPClient(sockPath string, timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{Timeout: 2 * time.Second}
+// peerProbeBudget returns the deadline for one peer status probe. It always covers a full
+// dial plus an equally long reply allowance, so a configured probe can never outrun the dial
+// it arbitrates.
+func peerProbeBudget(dial, probe time.Duration) time.Duration {
+	if dial <= 0 {
+		dial = peerDialTimeout
+	}
+	if floor := 2 * dial; probe < floor {
+		probe = floor
+	}
+	return probe
+}
+
+// peerSocketGone reports whether err proves nothing is listening on a peer socket path.
+// A refused or vanished socket, or a path that is not a socket at all (ENOTSOCK on macOS), is
+// proof; a timeout only proves the peer was slow.
+func peerSocketGone(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTSOCK)
+}
+
+func newUnixHTTPClient(sockPath string, timeout, dialTimeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: dialTimeout}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", sockPath)
