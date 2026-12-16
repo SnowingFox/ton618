@@ -75,6 +75,7 @@ import { ThreadGlyph } from "../entities/thread-glyph";
 import { findModelEntry } from "../model-picker/model-compat";
 import { AppLink, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
+import { ThreadRowContextMenu } from "../thread/thread-row-context-menu";
 import { openNewThreadPalette } from "./new-thread-palette";
 import { filterMyThreads } from "./thread-ownership";
 import {
@@ -365,10 +366,11 @@ function ThreadsPageRow({
   const model = ctx.modelName(thread);
 
   return (
+    <ThreadRowContextMenu thread={thread} onDelete={ctx.onDelete}>
     <div
       data-flip-key={thread.id}
       data-slot="threads-page-row"
-      className="group/trow relative flex min-w-0 items-center gap-2 rounded-md pr-1.5 transition-colors hover:bg-row-hover has-[:focus-visible]:bg-row-active"
+      className="group/trow relative flex min-w-0 items-center gap-2 rounded-md pr-1.5 transition-colors hover:bg-row-hover has-[:focus-visible]:bg-row-active data-[popup-open]:bg-row-hover"
     >
       <AppLink
         to={href}
@@ -471,6 +473,7 @@ function ThreadsPageRow({
         </div>
       </div>
     </div>
+    </ThreadRowContextMenu>
   );
 }
 

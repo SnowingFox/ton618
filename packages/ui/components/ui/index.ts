@@ -52,6 +52,9 @@ export {
   DropdownMenuHint,
   OVERLAY_MENU_CLASS,
   MENU_ROW_CLASS,
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
 } from "./dropdown-menu"
 export { FilterChip, FILTER_CHIP_TRIGGER_CLASS, type FilterChipProps } from "./filter-chip"
 export { ViewTabs, type ViewTabItem } from "./view-tabs"

@@ -114,6 +114,7 @@ import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
 import { filterMyThreads } from "../threads/thread-ownership";
+import { ThreadRowContextMenu } from "../thread/thread-row-context-menu";
 import {
   computeProjectMove,
   groupSidebarThreads,
@@ -175,6 +176,7 @@ function SidebarThreadRow({
   onDelete,
 }: ThreadRowProps): React.JSX.Element {
   const prefetchThread = usePrefetchThreadOnHover();
+  const nav = useNavigation();
   const statusMeta = getThreadStatusMeta(thread.status);
   const title = thread.title || "Untitled thread";
 
@@ -201,11 +203,18 @@ function SidebarThreadRow({
   }
 
   return (
+    <ThreadRowContextMenu
+      thread={thread}
+      onDelete={onDelete}
+      onArchived={() => {
+        if (active) nav.push("/new");
+      }}
+    >
     <div
       data-active={active ? "true" : undefined}
       data-flip-key={`thread:${thread.id}`}
       className={cn(
-        "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
+        "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors data-[popup-open]:bg-row-hover",
         active
           ? "bg-row-active text-foreground"
           : "text-foreground/85 hover:bg-row-hover",
@@ -303,6 +312,7 @@ function SidebarThreadRow({
         </div>
       </div>
     </div>
+    </ThreadRowContextMenu>
   );
 }
 

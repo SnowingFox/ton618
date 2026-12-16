@@ -1,6 +1,7 @@
 "use client"
 
 import type * as React from "react"
+import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { Check, ChevronRight } from "lucide-react"
 
@@ -321,3 +322,36 @@ export {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 }
+
+/* -------------------------------------------------------------------------- */
+/* Context menu (right click): same popup and rows as DropdownMenu (TON-170)   */
+/* -------------------------------------------------------------------------- */
+
+function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
+  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+}
+
+function ContextMenuTrigger({ ...props }: ContextMenuPrimitive.Trigger.Props) {
+  return <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />
+}
+
+/** The right-click popup: opens at the pointer, same overlay recipe as a dropdown. */
+function ContextMenuContent({ className, onClick, ...props }: ContextMenuPrimitive.Popup.Props) {
+  return (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.Positioner className="isolate z-50 outline-none">
+        <ContextMenuPrimitive.Popup
+          data-slot="context-menu-content"
+          onClick={(e) => {
+            e.stopPropagation()
+            onClick?.(e)
+          }}
+          className={cn(OVERLAY_MENU_CLASS, className)}
+          {...props}
+        />
+      </ContextMenuPrimitive.Positioner>
+    </ContextMenuPrimitive.Portal>
+  )
+}
+
+export { ContextMenu, ContextMenuTrigger, ContextMenuContent }

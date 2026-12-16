@@ -365,15 +365,17 @@ function ThreadPageContent({
   }, [threadId]);
 
   const thread = detail?.thread;
-  // Opening a thread reads it (TON-170): clear my unread mark once per open, not per refetch.
+  // Opening a thread reads it (TON-170): when a thread first loads in this view, clear my unread
+  // mark. Only that first load counts: marking it unread while reading (U) keeps the mark until
+  // the next time it is opened.
   const setThreadUnread = useSetThreadUnread();
-  const clearedUnreadRef = React.useRef<string | null>(null);
+  const openedThreadRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!thread?.unread || clearedUnreadRef.current === thread.id) return;
-    clearedUnreadRef.current = thread.id;
-    setThreadUnread.mutate({ id: thread.id, unread: false });
+    if (!thread || openedThreadRef.current === thread.id) return;
+    openedThreadRef.current = thread.id;
+    if (thread.unread) setThreadUnread.mutate({ id: thread.id, unread: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread?.id, thread?.unread]);
+  }, [thread?.id]);
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
   const access = useThreadAccess(thread);

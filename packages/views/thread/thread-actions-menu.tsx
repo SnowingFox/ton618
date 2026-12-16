@@ -453,7 +453,7 @@ function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStreaming:
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => openCaptainSettings(thread.id, "environment")}>
               <Cloud />
-              <span>Crew and cloud…</span>
+              <span>Cloud and crew settings</span>
             </DropdownMenuItem>
           </>
         )}
