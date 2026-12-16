@@ -2,338 +2,950 @@ import * as React from "react";
 import {
   Archive,
   ArchiveRestore,
+  Check,
+  ChevronRight,
+  Filter,
+  Lock,
   Pin,
   PinOff,
   Plus,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import {
+  threadAccess,
+  useAuthMe,
+  useCaptains,
   useDeleteThread,
+  useModels,
   useProjects,
+  useTargets,
+  useThreadLiveStatuses,
   useThreads,
   useUpdateThread,
-  type HarnessId,
+  useWorkspaceMembers,
+  type ExecutionTarget,
+  type Project,
   type Thread,
   type ThreadStatus,
+  type WorkspaceMember,
 } from "@ton618/core";
 import {
-  Badge,
-  Button,
-  HarnessLogo,
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  AutoWidth,
+  Collapse,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+  FlipGroup,
+  Kbd,
+  ModelName,
+  Skeleton,
+  SlideIndicator,
   TextShimmer,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
   toast,
-  ModelName,
 } from "@ton618/ui";
-import {
-  formatCostUsd,
-  formatRelativeTime,
-  getHarnessLabel,
-  getThreadStatusMeta,
-  HARNESS_ORDER,
-} from "../common/format";
+import { CaptainAvatar } from "../captains/captain-avatar";
+import { formatRelativeTime } from "../common/format";
+import { isMachineTarget } from "../devboxes/devbox-utils";
+import { ThreadGlyph } from "../entities/thread-glyph";
+import { findModelEntry } from "../model-picker/model-compat";
 import { AppLink, useNavigation } from "../navigation";
-import { filterUserThreads } from "../shell/sidebar-grouping";
 import { TopBar } from "../shell/topbar";
+import { filterMyThreads } from "./thread-ownership";
+import {
+  THREADS_FILTER_KINDS,
+  THREADS_FILTER_LABEL,
+  THREADS_GROUPS_COLLAPSED_BY_DEFAULT,
+  THREADS_GROUP_LABEL,
+  THREADS_STATUS_FILTERS,
+  THREADS_STATUS_LABEL,
+  THREADS_VIEWS,
+  THREADS_VIEW_LABEL,
+  activeFilterKinds,
+  effectiveParticipant,
+  filterThreadsClient,
+  filtersFromSearch,
+  groupThreadsForPage,
+  lastRemovableFilter,
+  parseThreadsView,
+  removeFilter,
+  setParticipant,
+  threadsPageHref,
+  threadsQueryParams,
+  type ThreadsFilterKind,
+  type ThreadsFilters,
+  type ThreadsGroupKey,
+  type ThreadsView,
+} from "./threads-page-model";
+
+const COLLAPSED_GROUPS_KEY = "ton618.threads.groups.collapsed";
+/** FLIP is skipped above this many visible rows (keeps long lists cheap). */
+const FLIP_MAX_ROWS = 80;
+
+function readCollapsedGroups(): Partial<Record<ThreadsGroupKey, boolean>> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_GROUPS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === "object" ? (parsed as Partial<Record<ThreadsGroupKey, boolean>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function useCollapsedGroups() {
+  const [state, setState] = React.useState(readCollapsedGroups);
+  const isCollapsed = React.useCallback(
+    (key: ThreadsGroupKey) => state[key] ?? THREADS_GROUPS_COLLAPSED_BY_DEFAULT.has(key),
+    [state],
+  );
+  const toggle = (key: ThreadsGroupKey) => {
+    setState((prev) => {
+      const next = { ...prev, [key]: !(prev[key] ?? THREADS_GROUPS_COLLAPSED_BY_DEFAULT.has(key)) };
+      try {
+        window.localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        /* private mode */
+      }
+      return next;
+    });
+  };
+  return { isCollapsed, toggle };
+}
+
+function memberLabel(m: Pick<WorkspaceMember, "name" | "email" | "githubLogin">): string {
+  return m.name || m.githubLogin || m.email || "Member";
+}
+
+/* -------------------------------------------------------------------------- */
+/* View tabs                                                                   */
+/* -------------------------------------------------------------------------- */
+
+function ViewTabs({
+  view,
+  onChange,
+}: {
+  view: ThreadsView;
+  onChange: (view: ThreadsView) => void;
+}): React.JSX.Element {
+  const ref = React.useRef<HTMLDivElement>(null);
+  return (
+    <div
+      ref={ref}
+      role="tablist"
+      aria-label="Threads"
+      data-slot="threads-view-tabs"
+      className="relative inline-flex w-fit shrink-0 items-center gap-0.5 rounded-md bg-secondary p-0.5"
+    >
+      <SlideIndicator
+        containerRef={ref}
+        activeKey={view}
+        className="top-0.5 h-6 rounded-[calc(var(--radius-button)-2px)] bg-card shadow-plate"
+      />
+      {THREADS_VIEWS.map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={view === v}
+          data-indicator-key={v}
+          onClick={() => onChange(v)}
+          className={cn(
+            "relative inline-flex h-6 cursor-pointer items-center rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+            view === v ? "text-foreground" : "text-tab-inactive-foreground hover:text-tab-hover-foreground",
+          )}
+        >
+          {THREADS_VIEW_LABEL[v]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Filter menus                                                                */
+/* -------------------------------------------------------------------------- */
+
+interface FilterSources {
+  members: readonly WorkspaceMember[];
+  myUserId?: string;
+  projects: readonly Project[];
+  devices: readonly ExecutionTarget[];
+  captains: readonly Thread[];
+}
+
+interface FilterChoice {
+  value: string | undefined;
+  label: React.ReactNode;
+  selected: boolean;
+}
+
+function filterChoices(
+  kind: ThreadsFilterKind,
+  view: ThreadsView,
+  filters: ThreadsFilters,
+  src: FilterSources,
+): FilterChoice[] {
+  switch (kind) {
+    case "participant": {
+      const current = effectiveParticipant(view, filters);
+      return [
+        { value: "me", label: "Me", selected: current === "me" },
+        ...src.members
+          .filter((m) => m.userId !== src.myUserId)
+          .map((m) => ({ value: m.userId, label: memberLabel(m), selected: current === m.userId })),
+        { value: undefined, label: <span className="text-muted-foreground-1">Anyone</span>, selected: !current },
+      ];
+    }
+    case "project":
+      return src.projects.map((p) => ({ value: p.id, label: p.name, selected: filters.projectId === p.id }));
+    case "device":
+      return src.devices.map((t) => ({
+        value: t.id,
+        label: (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{t.name}</span>
+            <span
+              aria-label={t.status}
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                t.status === "online" ? "bg-success" : "bg-muted-foreground-3",
+              )}
+            />
+          </span>
+        ),
+        selected: filters.targetId === t.id,
+      }));
+    case "status":
+      return THREADS_STATUS_FILTERS.map((s) => ({
+        value: s,
+        label: THREADS_STATUS_LABEL[s],
+        selected: filters.status === s,
+      }));
+    case "captain":
+      return src.captains.map((c) => ({
+        value: c.id,
+        label: (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <CaptainAvatar avatar={c.captainAvatar} name={c.title} seed={c.id} size={14} />
+            <span className="truncate">{c.title || "Captain"}</span>
+          </span>
+        ),
+        selected: filters.captainId === c.id,
+      }));
+  }
+}
+
+function chipValueLabel(
+  kind: ThreadsFilterKind,
+  view: ThreadsView,
+  filters: ThreadsFilters,
+  src: FilterSources,
+): string {
+  switch (kind) {
+    case "participant": {
+      const p = effectiveParticipant(view, filters);
+      if (p === "me") return "Me";
+      const m = src.members.find((x) => x.userId === p);
+      return m ? memberLabel(m) : "Member";
+    }
+    case "project":
+      return src.projects.find((p) => p.id === filters.projectId)?.name ?? "Project";
+    case "device":
+      return src.devices.find((t) => t.id === filters.targetId)?.name ?? "Device";
+    case "status":
+      return filters.status ? THREADS_STATUS_LABEL[filters.status] : "";
+    case "captain":
+      return src.captains.find((c) => c.id === filters.captainId)?.title || "Captain";
+  }
+}
+
+function ChoiceItems({
+  choices,
+  onPick,
+}: {
+  choices: FilterChoice[];
+  onPick: (value: string | undefined) => void;
+}): React.JSX.Element {
+  if (choices.length === 0) {
+    return <div className="px-2 py-1.5 text-caption text-muted-foreground-2">Nothing to pick</div>;
+  }
+  return (
+    <>
+      {choices.map((c, i) => (
+        <DropdownMenuItem key={c.value ?? `__none_${i}`} onClick={() => onPick(c.value)} className="text-caption">
+          <span className="min-w-0 flex-1 truncate">{c.label}</span>
+          <Check className={cn("size-3.5 shrink-0", c.selected ? "text-foreground" : "invisible")} />
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
+function FilterChip({
+  kind,
+  value,
+  choices,
+  onPick,
+  onRemove,
+}: {
+  kind: ThreadsFilterKind;
+  value: string;
+  choices: FilterChoice[];
+  onPick: (value: string | undefined) => void;
+  onRemove: () => void;
+}): React.JSX.Element {
+  return (
+    <span
+      data-flip-key={`chip:${kind}`}
+      data-slot="threads-filter-chip"
+      className="inline-flex h-6 shrink-0 items-center rounded-md border-[0.5px] border-border-2 bg-card text-caption shadow-plate"
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              className="inline-flex h-full cursor-pointer items-center gap-1 rounded-l-md pr-1 pl-2 outline-none hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25"
+            />
+          }
+        >
+          <span className="text-muted-foreground-2">{THREADS_FILTER_LABEL[kind]}</span>
+          <span className="text-muted-foreground-3">·</span>
+          <AutoWidth className="max-w-[160px]" innerClassName="font-medium text-foreground">
+            <span className="truncate">{value}</span>
+          </AutoWidth>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto flat-overlay">
+          <ChoiceItems choices={choices} onPick={onPick} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <button
+        type="button"
+        aria-label={`Remove ${THREADS_FILTER_LABEL[kind]} filter`}
+        onClick={onRemove}
+        className="inline-flex h-full w-5 cursor-pointer items-center justify-center rounded-r-md text-muted-foreground-3 outline-none hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+      >
+        <X className="size-3" />
+      </button>
+    </span>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Rows                                                                        */
+/* -------------------------------------------------------------------------- */
+
+interface RowContext {
+  projectsById: ReadonlyMap<string, Project>;
+  targetsById: ReadonlyMap<string, ExecutionTarget>;
+  modelName: (thread: Thread) => string;
+  me: ReturnType<typeof useAuthMe>["data"];
+  onTogglePin: (thread: Thread) => void;
+  onToggleArchive: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
+}
+
+function ThreadsPageRow({
+  thread,
+  liveStatus,
+  ctx,
+  tabStop,
+  onFocusRow,
+}: {
+  thread: Thread;
+  liveStatus: ThreadStatus | undefined;
+  ctx: RowContext;
+  /** The list's one Tab stop (roving focus); ↑/↓ move it. */
+  tabStop: boolean;
+  onFocusRow: () => void;
+}): React.JSX.Element {
+  const status = liveStatus ?? thread.status;
+  const working = status === "running";
+  const needsYou = status === "awaiting_approval" || status === "awaiting_plan" || status === "awaiting_question";
+  const title = thread.title || (thread.isCaptain ? "Captain" : "Untitled thread");
+  const project = thread.projectId ? ctx.projectsById.get(thread.projectId) : undefined;
+  const target = ctx.targetsById.get(thread.targetId);
+  const access = threadAccess(thread, ctx.me);
+  const href = thread.isCaptain ? `/bots/${thread.id}` : `/threads/${thread.id}`;
+  const model = ctx.modelName(thread);
+
+  return (
+    <div
+      data-flip-key={thread.id}
+      data-slot="threads-page-row"
+      className="group/trow relative flex min-w-0 items-center gap-2 rounded-md pr-1.5 transition-colors hover:bg-row-hover has-[:focus-visible]:bg-row-active"
+    >
+      <AppLink
+        to={href}
+        data-row-link
+        tabIndex={tabStop ? 0 : -1}
+        onFocus={onFocusRow}
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pl-2 outline-none"
+      >
+        <span className="flex size-[18px] shrink-0 items-center justify-center self-start pt-px">
+          {thread.isCaptain ? (
+            <CaptainAvatar avatar={thread.captainAvatar} name={title} seed={thread.id} size={18} />
+          ) : (
+            <ThreadGlyph threadId={thread.id} status={thread.status} size={14} />
+          )}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5 text-caption">
+            <span className="mask-fade-r min-w-0 overflow-hidden whitespace-nowrap">
+              {working ? (
+                <TextShimmer tone="primary" className="font-medium text-clip!">
+                  {title}
+                </TextShimmer>
+              ) : (
+                <span className={cn(needsYou ? "font-medium text-foreground" : "text-foreground/90")}>{title}</span>
+              )}
+            </span>
+            {thread.visibility === "private" && (
+              <Lock aria-label="Private" className="size-2.5 shrink-0 text-muted-foreground-2" />
+            )}
+            {thread.pinned && <Pin aria-label="Pinned" className="size-2.5 shrink-0 text-muted-foreground-2" />}
+            {needsYou && <span title="Needs you" className="size-1.5 shrink-0 rounded-full bg-foreground" />}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
+            {thread.code && <span className="shrink-0 font-mono tabular-nums">{thread.code}</span>}
+            {model && (
+              <ModelName name={model} model={thread.modelKey} size={10} className="min-w-0 shrink" />
+            )}
+            {project && (
+              <>
+                <span aria-hidden className="text-muted-foreground-3">·</span>
+                <span className="min-w-0 shrink truncate">{project.name}</span>
+              </>
+            )}
+            {target && !target.machineId && (
+              <>
+                <span aria-hidden className="text-muted-foreground-3 max-sm:hidden">·</span>
+                <span className="min-w-0 shrink truncate max-sm:hidden">{target.name}</span>
+              </>
+            )}
+          </span>
+        </span>
+      </AppLink>
+
+      {/* One fixed slot: age at rest, actions on hover/focus. Nothing shifts. */}
+      <div className="relative flex h-6 w-[76px] shrink-0 items-center justify-end">
+        <span className="pointer-events-none text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/trow:opacity-0 group-has-[:focus-visible]/trow:opacity-0">
+          {formatRelativeTime(thread.lastActivityAt)}
+        </span>
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/trow:pointer-events-auto group-hover/trow:opacity-100 group-has-[:focus-visible]/trow:pointer-events-auto group-has-[:focus-visible]/trow:opacity-100">
+          {access.canEdit && !thread.archived && (
+            <RowAction
+              label={thread.pinned ? "Unpin" : "Pin"}
+              onClick={() => ctx.onTogglePin(thread)}
+              icon={thread.pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
+            />
+          )}
+          {access.canArchive && (
+            <RowAction
+              label={thread.archived ? "Restore" : "Archive"}
+              onClick={() => ctx.onToggleArchive(thread)}
+              icon={thread.archived ? <ArchiveRestore className="size-3" /> : <Archive className="size-3" />}
+            />
+          )}
+          {access.canDelete && (
+            <RowAction
+              label="Delete"
+              destructive
+              onClick={() => ctx.onDelete(thread)}
+              icon={<Trash2 className="size-3" />}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RowAction({
+  label,
+  icon,
+  onClick,
+  destructive = false,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  destructive?: boolean;
+}): React.JSX.Element {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            tabIndex={-1}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onClick();
+            }}
+            className={cn(
+              "inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2",
+              destructive
+                ? "hover:bg-destructive-soft hover:text-destructive"
+                : "hover:bg-secondary-hover hover:text-foreground",
+            )}
+          />
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Skeleton                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const SKELETON_ROWS = ["52%", "38%", "64%", "45%", "58%"] as const;
+
+/** Same footprint as one group header + rows (header h-7, rows py-1.5 with two text lines). */
+export function ThreadsPageSkeleton(): React.JSX.Element {
+  return (
+    <div data-slot="threads-page-loading" className="flex flex-col gap-0.5">
+      <span className="sr-only">Loading threads</span>
+      <div className="flex h-7 items-center gap-2 px-2">
+        <Skeleton className="h-3 w-3 rounded-sm" />
+        <Skeleton className="h-3 w-16" />
+      </div>
+      {SKELETON_ROWS.map((w, i) => (
+        <div key={i} data-slot="threads-page-row-skeleton" className="flex items-center gap-2.5 py-1.5 pr-1.5 pl-2">
+          <Skeleton className="size-[14px] shrink-0 self-start rounded-sm" />
+          {/* Same two line boxes as a row: caption (16px) + micro (15px). */}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex h-4 items-center">
+              <Skeleton className="h-3" style={{ width: w }} />
+            </span>
+            <span className="flex h-[15px] items-center">
+              <Skeleton className="h-2.5 w-28" />
+            </span>
+          </span>
+          <span className="flex h-6 w-[76px] items-center justify-end">
+            <Skeleton className="h-2.5 w-8" />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Page                                                                        */
+/* -------------------------------------------------------------------------- */
 
 export function ThreadsListPage(): React.JSX.Element {
   const nav = useNavigation();
-  const [search, setSearch] = React.useState("");
-  const [harnessFilter, setHarnessFilter] = React.useState<string>("all");
-  const [statusFilter, setStatusFilter] = React.useState<string>("all");
-  const [projectFilter, setProjectFilter] = React.useState<string>("all");
-  const [showArchived, setShowArchived] = React.useState(false);
+  const view = parseThreadsView(nav.searchParams.get("view"));
+  const filters = React.useMemo(() => filtersFromSearch(nav.searchParams), [nav.searchParams]);
+  const [query, setQuery] = React.useState("");
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const [focusedId, setFocusedId] = React.useState<string | null>(null);
+  const { isCollapsed, toggle } = useCollapsedGroups();
 
+  const me = useAuthMe().data;
+  const threadsQuery = useThreads(threadsQueryParams(view, filters));
   const projectsQuery = useProjects();
-  const threadsQuery = useThreads({
-    archived: showArchived,
-    limit: 100,
-  });
-
+  const targetsQuery = useTargets();
+  const captainsQuery = useCaptains();
+  const modelsQuery = useModels();
+  const membersQuery = useWorkspaceMembers(me?.workspaceId || me?.activeWorkspaceId);
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
 
-  const projects = projectsQuery.data ?? [];
-  const threads = threadsQuery.data ?? [];
+  const go = React.useCallback(
+    (nextView: ThreadsView, nextFilters: ThreadsFilters) => nav.replace(threadsPageHref(nextView, nextFilters)),
+    [nav],
+  );
 
-  const filtered = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    // Only the user's own threads: bot sessions (captains, crew) are managed by the bot.
-    return (showArchived ? threads.filter((t) => !t.isCaptain) : filterUserThreads(threads)).filter((t) => {
-      if (harnessFilter !== "all" && t.harness !== harnessFilter) return false;
-      if (statusFilter !== "all" && t.status !== statusFilter) return false;
-      if (projectFilter !== "all" && t.projectId !== projectFilter) return false;
-      if (q) {
-        const matchesTitle = t.title.toLowerCase().includes(q);
-        const matchesModel = t.modelKey.toLowerCase().includes(q);
-        const matchesCwd = t.cwd.toLowerCase().includes(q);
-        if (!matchesTitle && !matchesModel && !matchesCwd) return false;
-      }
-      return true;
-    });
-  }, [threads, search, harnessFilter, statusFilter, projectFilter]);
+  const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);
+  const projectsById = React.useMemo(() => new Map((projectsQuery.data ?? []).map((p) => [p.id, p])), [projectsQuery.data]);
+  const targets = React.useMemo(() => targetsQuery.data ?? [], [targetsQuery.data]);
+  const targetsById = React.useMemo(() => new Map(targets.map((t) => [t.id, t])), [targets]);
+  const devices = React.useMemo(() => targets.filter((t) => !isMachineTarget(t) && t.kind !== "docker"), [targets]);
+  const captains = React.useMemo(() => (captainsQuery.data ?? []).filter((c) => !c.archived), [captainsQuery.data]);
+  const members = membersQuery.data ?? [];
+  const sources: FilterSources = { members, myUserId: me?.userId, projects, devices, captains };
 
-  const handleToggleArchive = (thread: Thread) => {
-    updateThread.mutate(
-      { id: thread.id, patch: { archived: !thread.archived } },
-      {
-        onSuccess: () =>
-          toast.success(
-            thread.archived ? "Restored thread" : "Archived thread",
-          ),
-        onError: (err) => toast.error(err.message),
-      },
-    );
+  const models = modelsQuery.data;
+  const modelName = React.useCallback(
+    (t: Thread) => findModelEntry(models ?? [], t.modelKey, t.routeId)?.name || t.modelKey,
+    [models],
+  );
+
+  const fetched = React.useMemo(() => {
+    const list = threadsQuery.data ?? [];
+    // Realtime patches insert any new thread into every list cache until the refetch lands.
+    return effectiveParticipant(view, filters) === "me" ? filterMyThreads(list, me) : list;
+  }, [threadsQuery.data, view, filters, me]);
+  const ids = React.useMemo(() => fetched.map((t) => t.id), [fetched]);
+  const live = useThreadLiveStatuses(ids);
+
+  const visible = React.useMemo(
+    () =>
+      filterThreadsClient(fetched, {
+        view,
+        status: filters.status,
+        query,
+        liveStatus: (t) => live.get(t.id),
+      }),
+    [fetched, view, filters.status, query, live],
+  );
+  const groups = React.useMemo(() => groupThreadsForPage(visible), [visible]);
+  // Rows in order as they appear (collapsed groups excluded), for ↑/↓.
+  const navigable = React.useMemo(
+    () => groups.flatMap((g) => (isCollapsed(g.key) ? [] : g.threads)),
+    [groups, isCollapsed],
+  );
+  // The FLIP signature changes only when rows are added, removed or reordered: never when a
+  // row's status ticks inside it, and never on collapse (Collapse animates that itself).
+  const signature = React.useMemo(
+    () => groups.map((g) => `${g.key}:${g.threads.map((t) => t.id).join(",")}`).join("|"),
+    [groups],
+  );
+
+  const chips = activeFilterKinds(view, filters);
+  const loading = threadsQuery.isPending;
+
+  const applyFilter = (kind: ThreadsFilterKind, value: string | undefined) => {
+    if (kind === "participant") {
+      const next = setParticipant(view, filters, value);
+      go(next.view, next.filters);
+      return;
+    }
+    if (value === undefined) {
+      const next = removeFilter(view, filters, kind);
+      go(next.view, next.filters);
+      return;
+    }
+    const next: ThreadsFilters = { ...filters };
+    if (kind === "project") next.projectId = value;
+    if (kind === "device") next.targetId = value;
+    if (kind === "status") next.status = value as ThreadsFilters["status"];
+    if (kind === "captain") next.captainId = value;
+    go(view, next);
   };
 
-  const handleTogglePin = (thread: Thread) => {
+  const dropFilter = (kind: ThreadsFilterKind) => {
+    const next = removeFilter(view, filters, kind);
+    go(next.view, next.filters);
+  };
+
+  const clearAll = () => {
+    setQuery("");
+    go(view === "archived" ? "archived" : "all", {});
+  };
+
+  const handleTogglePin = (thread: Thread) =>
     updateThread.mutate(
       { id: thread.id, patch: { pinned: !thread.pinned } },
       { onError: (err) => toast.error(err.message) },
     );
-  };
-
-  const handleDelete = (thread: Thread) => {
+  const handleToggleArchive = (thread: Thread) =>
+    updateThread.mutate(
+      { id: thread.id, patch: { archived: !thread.archived } },
+      {
+        onSuccess: () => toast.success(thread.archived ? "Restored" : "Archived"),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  const handleDelete = (thread: Thread) =>
     deleteThread.mutate(thread.id, {
       onSuccess: () => toast.success("Thread deleted"),
       onError: (err) => toast.error(err.message),
     });
+
+  const rowCtx: RowContext = {
+    projectsById,
+    targetsById,
+    modelName,
+    me,
+    onTogglePin: handleTogglePin,
+    onToggleArchive: handleToggleArchive,
+    onDelete: handleDelete,
   };
+
+  // The focused row stays valid as the list changes; default to the first row.
+  const focusIndex = Math.max(0, navigable.findIndex((t) => t.id === focusedId));
+  const focusedRowId = navigable[focusIndex]?.id ?? null;
+
+  const focusRow = (index: number) => {
+    const target = navigable[Math.min(Math.max(index, 0), navigable.length - 1)];
+    if (!target) return;
+    setFocusedId(target.id);
+    requestAnimationFrame(() => {
+      const el = listRef.current?.querySelector<HTMLElement>(
+        `[data-flip-key="${CSS.escape(target.id)}"] [data-row-link]`,
+      );
+      el?.focus({ preventScroll: false });
+      el?.scrollIntoView({ block: "nearest" });
+    });
+  };
+
+  // "/" focuses search; Esc clears search, then the last filter.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+      if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleEscape = (): boolean => {
+    if (query) {
+      setQuery("");
+      return true;
+    }
+    const kind = lastRemovableFilter(view, filters);
+    if (kind) {
+      dropFilter(kind);
+      return true;
+    }
+    return false;
+  };
+
+  const handleListKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusRow(focusIndex + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (focusIndex === 0) searchRef.current?.focus();
+      else focusRow(focusIndex - 1);
+    } else if (e.key === "Escape") {
+      if (handleEscape()) e.preventDefault();
+    }
+  };
+
+  const addable = THREADS_FILTER_KINDS.filter((k) => !chips.includes(k));
 
   return (
     <div data-slot="threads-list-page" className="flex min-h-0 flex-1 flex-col">
       <TopBar
         title="Threads"
         actions={
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant={showArchived ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setShowArchived((v) => !v)}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <AppLink
+                  to="/new"
+                  aria-label="New thread"
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
             >
-              <Archive className="size-3.5" />
-              <span>{showArchived ? "Showing Archived" : "Archive"}</span>
-            </Button>
-            <Button size="sm" onClick={() => nav.push("/new")}>
               <Plus className="size-3.5" />
-              <span>New Thread</span>
-            </Button>
-          </div>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">New thread (⌘N)</TooltipContent>
+          </Tooltip>
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
-          {/* Filter Bar */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+          {/* View tabs + search */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter by title, model, or path…"
-                className="pl-8"
+            <ViewTabs view={view} onChange={(v) => go(v, v === "mine" ? { ...filters, participant: undefined } : filters)} />
+            <label className="relative ml-auto flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 bg-field-bg px-2 text-caption transition-colors focus-within:border-ring sm:max-w-[240px]">
+              <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    focusRow(0);
+                  } else if (e.key === "Escape") {
+                    if (handleEscape()) e.preventDefault();
+                    else searchRef.current?.blur();
+                  } else if (e.key === "Enter" && navigable[0]) {
+                    e.preventDefault();
+                    const first = navigable[0];
+                    nav.push(first.isCaptain ? `/bots/${first.id}` : `/threads/${first.id}`);
+                  }
+                }}
+                placeholder="Search"
+                aria-label="Search threads"
+                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2"
               />
-            </div>
-
-            <Select
-              value={harnessFilter}
-              onValueChange={(v) => setHarnessFilter(v ?? "all")}
-            >
-              <SelectTrigger size="sm" className="w-36">
-                <SelectValue>
-                  {harnessFilter === "all"
-                    ? "All harnesses"
-                    : getHarnessLabel(harnessFilter as HarnessId)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All harnesses</SelectItem>
-                {HARNESS_ORDER.map((id) => (
-                  <SelectItem key={id} value={id}>
-                    {getHarnessLabel(id)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={statusFilter}
-              onValueChange={(v) => setStatusFilter(v ?? "all")}
-            >
-              <SelectTrigger size="sm" className="w-36">
-                <SelectValue>
-                  {statusFilter === "all"
-                    ? "All statuses"
-                    : getThreadStatusMeta(statusFilter as ThreadStatus).label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                <SelectItem value="running">Running</SelectItem>
-                <SelectItem value="awaiting_approval">Needs approval</SelectItem>
-                <SelectItem value="awaiting_plan">Plan review</SelectItem>
-                <SelectItem value="idle">Idle</SelectItem>
-                <SelectItem value="error">Error</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {projects.length > 0 && (
-              <Select
-                value={projectFilter}
-                onValueChange={(v) => setProjectFilter(v ?? "all")}
-              >
-                <SelectTrigger size="sm" className="w-40">
-                  <SelectValue>
-                    {projectFilter === "all"
-                      ? "All projects"
-                      : (projects.find((p) => p.id === projectFilter)?.name ??
-                        "Project")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All projects</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setQuery("")}
+                  className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              ) : (
+                <Kbd className="h-4 min-w-4 text-[10px] pointer-coarse:hidden">/</Kbd>
+              )}
+            </label>
           </div>
 
-          {/* List */}
-          {filtered.length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-14 text-center text-caption text-muted-foreground-2 shadow-card">
-              {threadsQuery.isLoading
-                ? "Loading threads…"
-                : "No threads match your filters."}
+          {/* Filter chips */}
+          <FlipGroup
+            signature={chips.join(",")}
+            className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 py-0.5"
+          >
+            {chips.map((kind) => (
+              <FilterChip
+                key={kind}
+                kind={kind}
+                value={chipValueLabel(kind, view, filters, sources)}
+                choices={filterChoices(kind, view, filters, sources)}
+                onPick={(value) => applyFilter(kind, value)}
+                onRemove={() => dropFilter(kind)}
+              />
+            ))}
+            {addable.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-flip-key="chip:add"
+                      aria-label="Add filter"
+                      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-row-active"
+                    />
+                  }
+                >
+                  <Filter className="size-3.5" />
+                  {chips.length === 0 && <span>Filter</span>}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-48 flat-overlay">
+                  <DropdownMenuLabel>Filter by</DropdownMenuLabel>
+                  {addable.map((kind) => (
+                    <DropdownMenuSub key={kind}>
+                      <DropdownMenuSubTrigger className="text-caption">{THREADS_FILTER_LABEL[kind]}</DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent sideOffset={6} className="max-h-72 w-56 overflow-y-auto flat-overlay">
+                        <ChoiceItems
+                          choices={filterChoices(kind, view, filters, sources)}
+                          onPick={(value) => applyFilter(kind, value)}
+                        />
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ))}
+                  {chips.some((k) => !(k === "participant" && view === "mine")) && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={clearAll} className="text-caption text-muted-foreground-1">
+                        Clear filters
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </FlipGroup>
+
+          {/* Groups */}
+          {loading ? (
+            <ThreadsPageSkeleton />
+          ) : groups.length === 0 ? (
+            <div data-slot="threads-page-empty" className="flex flex-col items-center gap-2 py-14 text-center">
+              <span className="text-caption text-muted-foreground-2">
+                {fetched.length === 0 && chips.length <= 1 && !query
+                  ? view === "archived"
+                    ? "Nothing archived"
+                    : "No threads yet"
+                  : "No threads match"}
+              </span>
+              {(query || chips.some((k) => !(k === "participant" && view === "mine"))) && (
+                <button
+                  type="button"
+                  onClick={clearAll}
+                  className="cursor-pointer rounded-sm text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  Clear filters
+                </button>
+              )}
+              <span className="mt-2 flex items-center gap-3 text-micro text-muted-foreground-3 pointer-coarse:hidden">
+                <span className="flex items-center gap-1">
+                  <Kbd>/</Kbd> Search
+                </span>
+                <span className="flex items-center gap-1">
+                  <Kbd>↑↓</Kbd> Move
+                </span>
+                <span className="flex items-center gap-1">
+                  <Kbd>↵</Kbd> Open
+                </span>
+                <span className="flex items-center gap-1">
+                  <Kbd>Esc</Kbd> Clear
+                </span>
+              </span>
             </div>
           ) : (
-            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-              {filtered.map((thread) => {
-                const statusMeta = getThreadStatusMeta(thread.status);
-                const project = projects.find((p) => p.id === thread.projectId);
-                return (
-                  <div
-                    key={thread.id}
-                    className="group/row flex items-center gap-3 px-4 py-3 transition-colors hover:bg-card-hover"
-                  >
-                    <AppLink
-                      to={
-                        thread.isCaptain
-                          ? `/bots/${thread.id}`
-                          : `/threads/${thread.id}`
-                      }
-                      className="flex min-w-0 flex-1 items-center gap-3 outline-none"
-                    >
-                      <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary">
-                        <HarnessLogo harness={thread.harness} size={14} />
-                        <span
+            <div ref={listRef} onKeyDown={handleListKey}>
+              <FlipGroup
+                signature={signature}
+                disabled={visible.length > FLIP_MAX_ROWS}
+                className="flex flex-col gap-3"
+              >
+                {groups.map((group) => {
+                  const collapsed = isCollapsed(group.key);
+                  return (
+                    <section key={group.key} data-flip-key={`group:${group.key}`} data-slot="threads-page-group">
+                      <button
+                        type="button"
+                        onClick={() => toggle(group.key)}
+                        aria-expanded={!collapsed}
+                        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25"
+                      >
+                        <ChevronRight
                           className={cn(
-                            "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card",
-                            statusMeta.dotClass,
-                            statusMeta.pulse && "animate-pulse",
+                            "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150",
+                            !collapsed && "rotate-90",
                           )}
                         />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          {statusMeta.tone === "working" ? (
-                            <TextShimmer
-                              tone="primary"
-                              className="truncate text-label font-medium"
-                            >
-                              {thread.title || "Untitled thread"}
-                            </TextShimmer>
-                          ) : (
-                            <span className="truncate text-label font-medium text-foreground">
-                              {thread.title || "Untitled thread"}
-                            </span>
-                          )}
-                          {thread.isCaptain && (
-                            <span className="shrink-0 rounded-sm bg-secondary px-1 text-[10px] leading-4 font-medium text-muted-foreground-1">
-                              Bot
-                            </span>
-                          )}
-                          {thread.pinned && (
-                            <Pin className="size-3 shrink-0 text-primary-ink" />
-                          )}
-                          {project && (
-                            <Badge variant="secondary" className="hidden sm:inline-flex">
-                              {project.name}
-                            </Badge>
-                          )}
+                        <span>{THREADS_GROUP_LABEL[group.key]}</span>
+                        <span className="text-micro text-muted-foreground-3 tabular-nums">{group.threads.length}</span>
+                      </button>
+                      <Collapse open={!collapsed} unmountWhenClosed>
+                        <div className="flex flex-col gap-px pt-0.5">
+                          {group.threads.map((thread) => (
+                            <ThreadsPageRow
+                              key={thread.id}
+                              thread={thread}
+                              liveStatus={live.get(thread.id)}
+                              ctx={rowCtx}
+                              tabStop={thread.id === focusedRowId}
+                              onFocusRow={() => setFocusedId(thread.id)}
+                            />
+                          ))}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-micro text-muted-foreground-2">
-                          <ModelName name={thread.modelKey} size={11} nameClassName="font-mono" />
-                          {thread.branch && (
-                            <span className="font-mono">· {thread.branch}</span>
-                          )}
-                          {thread.totalCostUsd !== undefined &&
-                            thread.totalCostUsd > 0 && (
-                              <span className="tabular-nums">
-                                · {formatCostUsd(thread.totalCostUsd)}
-                              </span>
-                            )}
-                        </div>
-                      </div>
-                    </AppLink>
-
-                    <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
-                      {formatRelativeTime(thread.lastActivityAt)}
-                    </span>
-
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={thread.pinned ? "Unpin" : "Pin"}
-                        onClick={() => handleTogglePin(thread)}
-                      >
-                        {thread.pinned ? (
-                          <PinOff className="size-3.5" />
-                        ) : (
-                          <Pin className="size-3.5" />
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={thread.archived ? "Restore" : "Archive"}
-                        onClick={() => handleToggleArchive(thread)}
-                      >
-                        {thread.archived ? (
-                          <ArchiveRestore className="size-3.5" />
-                        ) : (
-                          <Archive className="size-3.5" />
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="Delete"
-                        onClick={() => handleDelete(thread)}
-                      >
-                        <Trash2 className="size-3.5 text-destructive" />
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
+                      </Collapse>
+                    </section>
+                  );
+                })}
+              </FlipGroup>
             </div>
           )}
         </div>

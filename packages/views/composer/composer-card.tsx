@@ -21,6 +21,7 @@ import {
   type TurnAttachment,
 } from "@ton618/core";
 import {
+  AutoHeight,
   DotGridLoader,
   Tooltip,
   TooltipContent,
@@ -1028,8 +1029,9 @@ export function ComposerCard({
         onPreview={openLightbox}
       />
 
-      {/* Editable textarea with pixel-aligned inline color/underline syntax highlight */}
-      <div className="relative overflow-hidden">
+      {/* Editable textarea with pixel-aligned inline color/underline syntax highlight. The box
+          eases to the textarea's new height as lines are added or cleared (TON-161). */}
+      <AutoHeight innerClassName="relative">
         {hasHighlightedTokens && (
           <div
             ref={backdropRef}
@@ -1095,7 +1097,7 @@ export function ComposerCard({
               "[-webkit-text-fill-color:transparent] caret-foreground [&::placeholder]:[-webkit-text-fill-color:var(--muted-foreground-2)]",
           )}
         />
-      </div>
+      </AutoHeight>
 
       {/* Bottom Toolbar: single row, progressive collapse by container width */}
       <div

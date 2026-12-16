@@ -1,7 +1,7 @@
 import * as React from "react";
-import { CircleDashed } from "lucide-react";
+import { CircleDashed, FolderKanban, List } from "lucide-react";
 import { useIssues } from "@ton618/core";
-import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { SlideIndicator, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 
 /** Count kinds a footer item can show; each is computed once inside SidebarFooterNav. */
@@ -17,16 +17,29 @@ export interface SidebarFooterItem {
 }
 
 /**
- * Pages reached from the sidebar's bottom row (TON-160), as small icon buttons between the
- * account block and Settings. The top nav keeps the pages used every day.
+ * Pages reached from the sidebar's bottom row (TON-160 / TON-161), as small icon buttons between
+ * the account block and Settings: Threads, Issues, Projects. The top nav keeps Devices and Fleet.
  */
 export const SIDEBAR_FOOTER_ITEMS: readonly SidebarFooterItem[] = [
+  {
+    // The whole workspace's threads (TON-161); /threads/:id is a thread, not this page.
+    to: "/threads",
+    label: "Threads",
+    icon: List,
+    match: (p) => p === "/threads" || p === "/threads/",
+  },
   {
     to: "/issues",
     label: "Issues",
     icon: CircleDashed,
     match: (p) => p.startsWith("/issues"),
     badge: "issues",
+  },
+  {
+    to: "/projects",
+    label: "Projects",
+    icon: FolderKanban,
+    match: (p) => p.startsWith("/projects"),
   },
 ];
 
@@ -44,12 +57,25 @@ export function SidebarFooterNav({
   onNavigate?: () => void;
 }): React.JSX.Element | null {
   const nav = useNavigation();
+  const navRef = React.useRef<HTMLElement>(null);
   const issuesCount = useIssuesNeedingYou(items.some((i) => i.badge === "issues"));
   if (items.length === 0) return null;
   const counts: Record<SidebarFooterBadgeKind, number> = { issues: issuesCount };
+  const activeKey = items.find((i) => i.match(nav.pathname))?.to ?? null;
 
   return (
-    <nav aria-label="More" data-slot="sidebar-footer-nav" className="flex shrink-0 items-center gap-0.5">
+    <nav
+      ref={navRef}
+      aria-label="More"
+      data-slot="sidebar-footer-nav"
+      className="relative flex shrink-0 items-center gap-0.5"
+    >
+      {/* One plate slides to the active page instead of each button lighting up on its own. */}
+      <SlideIndicator
+        containerRef={navRef}
+        activeKey={activeKey}
+        className="top-0 h-7 rounded-md bg-row-active"
+      />
       {items.map((item) => {
         const Icon = item.icon;
         const active = item.match(nav.pathname);
@@ -63,10 +89,11 @@ export function SidebarFooterNav({
                   onClick={onNavigate}
                   aria-label={count > 0 ? `${item.label}, ${count} need you` : item.label}
                   aria-current={active ? "page" : undefined}
+                  data-indicator-key={item.to}
                   className={cn(
                     "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
                     active
-                      ? "bg-row-active text-foreground"
+                      ? "text-foreground"
                       : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
                   )}
                 />

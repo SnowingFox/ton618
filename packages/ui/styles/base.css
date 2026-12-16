@@ -57,6 +57,22 @@
   margin-top: 2.5px;
 }
 
+/* Toasts glide on the shared curve (TON-161): stacking, expanding and leaving use the same
+   ease-out as the rest of the app instead of sonner's default 400ms. */
+[data-sonner-toast] {
+  transition:
+    transform 220ms var(--motion-ease, ease-out),
+    opacity 220ms var(--motion-ease, ease-out),
+    height 220ms var(--motion-ease, ease-out),
+    box-shadow 200ms ease-out !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toast] {
+    transition: none !important;
+  }
+}
+
 /* Selection highlight */
 ::selection {
   background: var(--color-primary-20);
