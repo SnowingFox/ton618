@@ -12,7 +12,6 @@ import {
   Cloud,
   CreditCard,
   FolderGit2,
-  FolderKanban,
   FolderTree,
   GitBranch,
   Lock,
@@ -112,6 +111,7 @@ import { PullRequestBadge } from "../git/pr-badge";
 import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
+import { filterMyThreads } from "../threads/thread-ownership";
 import {
   computeProjectMove,
   groupSidebarThreads,
@@ -121,6 +121,11 @@ import {
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
 
+/** Captains and crew live status: every thread I can see. */
+export const SIDEBAR_ALL_THREADS_PARAMS = { archived: false, limit: 60 } as const;
+/** The project groups: only threads I created or edit (TON-161). */
+export const SIDEBAR_MY_THREADS_PARAMS = { archived: false, participant: "me", limit: 60 } as const;
+
 interface SidebarNavItem {
   to: string;
   label: string;
@@ -128,8 +133,8 @@ interface SidebarNavItem {
   match: (pathname: string) => boolean;
 }
 
-// Home and the thread list are reached from New thread and the project groups below;
-// Captains have their own section under the nav.
+// The pages used every day (TON-161). Threads, Issues and Projects are small icons in the
+// bottom row (SidebarFooterNav); Captains have their own section under the nav.
 const NAV_ITEMS: readonly SidebarNavItem[] = [
   {
     to: "/devices",
@@ -142,12 +147,6 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/projects",
-    label: "Projects",
-    icon: FolderKanban,
-    match: (p) => p.startsWith("/projects"),
   },
 ];
 
@@ -961,7 +960,7 @@ function SidebarAccountFooter({
   };
 
   return (
-    <div className="flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
+    <div className="@container flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -1007,14 +1006,15 @@ function SidebarAccountFooter({
               {hasMagpie && (
                 <span
                   title="Magpie local gateway connected"
-                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2"
+                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2 @max-[19rem]:hidden"
                 >
                   · <MagpieLogo size={9} /> Magpie
                 </span>
               )}
             </span>
           </span>
-          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
+          {/* A narrow footer (default sidebar width) gives the room to the bottom-row icons. */}
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3 @max-[19rem]:hidden" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" className="w-56">
           <DropdownMenuLabel className="truncate">
@@ -1175,7 +1175,11 @@ export function MainSidebar({
   const bootstrapQuery = useBootstrap();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
-  const threadsQuery = useThreads({ archived: false, limit: 60 });
+  // Captains (and their crew's live status) come from the whole workspace; the project groups,
+  // Pinned and Conversations below show only my threads (TON-161). The Threads page has the rest.
+  const threadsQuery = useThreads(SIDEBAR_ALL_THREADS_PARAMS);
+  const myThreadsQuery = useThreads(SIDEBAR_MY_THREADS_PARAMS);
+  const whoamiQuery = useWhoAmI();
   const fleetQuery = useFleetSummary();
 
   const updateThread = useUpdateThread();
@@ -1221,14 +1225,20 @@ export function MainSidebar({
     return set;
   }, [targetsById]);
   const threads = React.useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
+  // The server already scopes the list to me; the guard drops a teammate's thread that a
+  // realtime `thread.created` patch drops into every list cache before the refetch lands.
+  const myThreads = React.useMemo(
+    () => filterMyThreads(myThreadsQuery.data ?? [], whoamiQuery.data),
+    [myThreadsQuery.data, whoamiQuery.data],
+  );
   const { pinned, groups } = React.useMemo(
-    () => groupSidebarThreads(threads, projects, pinnedProjects),
-    [threads, projects, pinnedProjects],
+    () => groupSidebarThreads(myThreads, projects, pinnedProjects),
+    [myThreads, projects, pinnedProjects],
   );
   // First load only (`isPending` = no data yet). Grouping needs the projects too, else
   // threads would flash under "Conversations" before moving into their project.
   const groupsLoading =
-    threadsQuery.isPending ||
+    myThreadsQuery.isPending ||
     (projectsQuery.isPending && !bootstrapQuery.data?.projects);
 
   const fleetBadge = fleetQuery.data
@@ -1721,7 +1731,8 @@ function SidebarWorkspaceBrand({
         >
           <Ton618Mark size={18} className="shrink-0" />
           <span className="truncate">{activeWs?.name || "ton618"}</span>
-          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
+          {/* A narrow footer (default sidebar width) gives the room to the bottom-row icons. */}
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3 @max-[19rem]:hidden" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="start" className="w-60">
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
