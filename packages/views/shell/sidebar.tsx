@@ -69,6 +69,8 @@ import {
   type ThemeMode,
 } from "@ton618/core";
 import {
+  Collapse,
+  FlipGroup,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -191,6 +193,7 @@ function SidebarThreadRow({
   return (
     <div
       data-active={active ? "true" : undefined}
+      data-flip-key={`thread:${thread.id}`}
       className={cn(
         "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
         active
@@ -576,7 +579,8 @@ function SidebarBranchSection({
           </span>
         </div>
       </div>
-      {!collapsed && (
+      {/* Opens and closes in height instead of popping (TON-161); closed = unmounted. */}
+      <Collapse open={!collapsed} unmountWhenClosed>
         <div
           id={panelId}
           className="ml-[13px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5"
@@ -593,7 +597,7 @@ function SidebarBranchSection({
             />
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -831,7 +835,7 @@ function SidebarProjectGroupSection({
         </div>
       </div>
 
-      {!collapsed && (
+      <Collapse open={!collapsed} unmountWhenClosed>
         <div id={panelId} className="flex flex-col gap-1.5 pb-1">
           {group.branches.map((branch) =>
             branch.branch === null ? (
@@ -878,7 +882,7 @@ function SidebarProjectGroupSection({
             ),
           )}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -1235,6 +1239,15 @@ export function MainSidebar({
     () => groupSidebarThreads(myThreads, projects, pinnedProjects),
     [myThreads, projects, pinnedProjects],
   );
+  const sidebarFlipSignature = React.useMemo(
+    () =>
+      [
+        ...pinned.map((t) => t.id),
+        "|",
+        ...groups.flatMap((g) => [g.key, ...g.branches.flatMap((b) => [b.key, ...b.threads.map((t) => t.id)])]),
+      ].join(","),
+    [pinned, groups],
+  );
   // First load only (`isPending` = no data yet). Grouping needs the projects too, else
   // threads would flash under "Conversations" before moving into their project.
   const groupsLoading =
@@ -1471,6 +1484,9 @@ export function MainSidebar({
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
 
+        {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
+            the order of ids: live status updates never measure anything. */}
+        <FlipGroup signature={sidebarFlipSignature} className="flex flex-col gap-3">
         {!groupsLoading && pinned.length > 0 && (
           <div data-slot="sidebar-pinned" className="flex flex-col gap-0.5">
             <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
@@ -1565,6 +1581,7 @@ export function MainSidebar({
             />
           ))
         )}
+        </FlipGroup>
       </div>
 
       {/* Background jobs, directly above the account footer. Credits never alert here: they
@@ -1731,8 +1748,7 @@ function SidebarWorkspaceBrand({
         >
           <Ton618Mark size={18} className="shrink-0" />
           <span className="truncate">{activeWs?.name || "ton618"}</span>
-          {/* A narrow footer (default sidebar width) gives the room to the bottom-row icons. */}
-          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3 @max-[19rem]:hidden" />
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="start" className="w-60">
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
