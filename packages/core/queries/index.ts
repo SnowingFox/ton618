@@ -102,7 +102,6 @@ import type {
   ProjectFileContent,
   ProjectOverview,
   ProjectPullRequestsResponse,
-  SSHConfigHost,
   SkillEntry,
   TargetFileEntry,
   Thread,
@@ -852,21 +851,6 @@ export function useGitHubBranches(
     queryKey: queryKeys.github.branches(owner ?? "", repo ?? ""),
     queryFn: ({ signal }) => api.listGitHubBranches(owner!, repo!, signal),
     enabled: combineEnabled(Boolean(owner && repo), options?.enabled),
-  });
-}
-
-export function useDiscoverSsh(
-  nodeId?: string,
-  options?: QueryOptionOverrides<
-    SSHConfigHost[],
-    ReturnType<typeof queryKeys.targets.discoverSsh>
-  >,
-) {
-  const api = useApi();
-  return useQuery({
-    ...options,
-    queryKey: queryKeys.targets.discoverSsh(nodeId),
-    queryFn: ({ signal }) => api.discoverSshHosts(nodeId, signal),
   });
 }
 

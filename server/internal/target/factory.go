@@ -1,11 +1,16 @@
 package target
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
+
+// ErrSSHFromServerOnly: a node was asked to build an SSH target. SSH hosts run on the server's
+// own SSH client (node.NodeHub serves them), with the key stored for them.
+var ErrSSHFromServerOnly = errors.New("ssh hosts connect from the server")
 
 // Factory constructs ExecutionTarget instances from persisted ExecutionTarget rows.
 type Factory struct {
@@ -34,7 +39,9 @@ func (f *Factory) Build(cfg protocol.ExecutionTarget) (ExecutionTarget, error) {
 		return NewLocalTarget(cfg.DefaultCwd, f.WorktreeRoot, cfg.Env), nil
 
 	case protocol.TargetKindSSH:
-		return NewSSHTarget(cfg.SSH, cfg.DefaultCwd, cfg.Env, f.SSHControlDir, f.WorktreeRoot)
+		// SSH hosts connect from the server with their stored key (TON-160), never from a
+		// device's own ssh, config or agent.
+		return nil, ErrSSHFromServerOnly
 
 	case protocol.TargetKindDocker:
 		return NewDockerTarget(cfg.Docker, cfg.DefaultCwd, cfg.Env, f.WorktreeRoot)

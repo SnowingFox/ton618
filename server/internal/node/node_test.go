@@ -31,7 +31,6 @@ func TestAllowlistedReadPathAndLocalURLSecurity(t *testing.T) {
 	allowed := []string{
 		"~/.config/magpie/gateway.json",
 		"~/.config/magpie/quotas.json",
-		"~/.ssh/config",
 	}
 	for _, p := range allowed {
 		if _, err := node.ValidateAllowlistedReadPathForHome(home, p); err != nil {
@@ -44,6 +43,9 @@ func TestAllowlistedReadPathAndLocalURLSecurity(t *testing.T) {
 		"~/.config/magpie/plugin-auth.json",
 		"~/.ssh/id_ed25519",
 		"~/.ssh/id_rsa",
+		// TON-160: no device's ssh config is read either.
+		"~/.ssh/config",
+		"~/.ssh/config.d/work.conf",
 		"/etc/passwd",
 		"~/.config/magpie/../../.ssh/id_ed25519",
 	}

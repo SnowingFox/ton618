@@ -9,7 +9,7 @@ For concepts and workflows, see [Machines](/docs/workspace/machines).
 
 ## ton targets
 
-Inspect execution targets (local, SSH devbox, Docker), git status, files, and branches
+Inspect execution targets (local, SSH host, Docker), git status, files, and branches
 
 ```bash
 ton targets <list|probe|git|files|dirs|branches|discover|docker> [...args] [options]
@@ -27,7 +27,7 @@ Aliases: `target`, `tgt`.
 | `ton targets files <id> [--cwd <path>] [-q <q>]` | List files on a target |
 | `ton targets dirs <id> [-q <q>] [--limit <n>]` | Browse directories on a target |
 | `ton targets branches <id> [--cwd <path>]` | List git branches on a target |
-| `ton targets discover <ssh\|docker> [--node <id>]` | Discover SSH config hosts or Docker containers |
+| `ton targets discover docker [--node <id>]` | Discover Docker containers on a node (SSH hosts: `ton devices add-ssh`) |
 | `ton targets docker <id> <start\|stop\|restart>` | Control a Docker container target |
 
 **Flags**
@@ -52,8 +52,8 @@ ton targets probe local-target
 # Inspect git branch and dirty file summary.
 ton targets git local-target --cwd /path/to/repo
 
-# Discover SSH hosts from ~/.ssh/config.
-ton targets discover ssh
+# Discover Docker containers on this computer.
+ton targets discover docker
 ```
 
 **Notes**

@@ -558,7 +558,7 @@ func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
 	} else if !s.inCallerWorkspace(p, n.WorkspaceID) {
 		return false
 	}
-	if n.Kind == "device" && n.Access != "shared" && n.OwnerUserID != "" {
+	if (n.Kind == "device" || n.Kind == "ssh") && n.Access != "shared" && n.OwnerUserID != "" {
 		uid := p.UserID
 		if uid == "" && s.cfg.AuthMode != "jwt" {
 			uid = s.userID

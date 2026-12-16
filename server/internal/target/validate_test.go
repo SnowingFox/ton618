@@ -241,7 +241,7 @@ func TestValidateSSHTargetConfig(t *testing.T) {
 	}
 }
 
-// A stored row from before the validators existed never reaches ssh's argv.
+// A stored row from before the validators existed never reaches the SSH dialer.
 func TestNewSSHTargetRefusesHostileStoredConfig(t *testing.T) {
 	for _, c := range []protocol.SSHTargetConfig{
 		{Host: "-oProxyCommand=touch /tmp/ton127"},
@@ -249,37 +249,9 @@ func TestNewSSHTargetRefusesHostileStoredConfig(t *testing.T) {
 		{Host: "h", User: "-oProxyCommand=x"},
 	} {
 		c := c
-		if _, err := target.NewSSHTarget(&c, "", nil, "/tmp/ton618-ssh-test", ""); err == nil {
+		if _, err := target.NewSSHTarget(&c, []byte("k"), "", nil); err == nil {
 			t.Errorf("NewSSHTarget(%+v) built a target", c)
 		}
-	}
-}
-
-func TestSSHControlPathSeparatesIdentities(t *testing.T) {
-	a, err := target.NewSSHTarget(&protocol.SSHTargetConfig{Host: "devbox", User: "u", IdentityFile: "/k/alice"}, "", nil, "/tmp/ton618-ssh-501", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := target.NewSSHTarget(&protocol.SSHTargetConfig{Host: "devbox", User: "u", IdentityFile: "/k/bob"}, "", nil, "/tmp/ton618-ssh-501", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cp := func(st *target.SSHTarget) string {
-		for _, a := range st.BaseSSHArgs() {
-			if strings.HasPrefix(a, "ControlPath=") {
-				return a
-			}
-		}
-		return ""
-	}
-	if cp(a) == "" || cp(a) == cp(b) {
-		t.Fatalf("two identities share one ControlMaster socket: %q vs %q", cp(a), cp(b))
-	}
-	if !strings.HasPrefix(cp(a), "ControlPath=/tmp/ton618-ssh-501/%C-") {
-		t.Fatalf("control path = %q", cp(a))
-	}
-	if len(strings.TrimPrefix(cp(a), "ControlPath="))-2+40 > target.MaxControlPathLen {
-		t.Fatalf("control path %q exceeds the sun_path budget", cp(a))
 	}
 }
 

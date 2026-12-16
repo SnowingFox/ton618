@@ -36,9 +36,6 @@ const (
 	FrameHTTPProxyEnd    = "node.http_proxy.end"
 	FrameHTTPProxyCancel = "node.http_proxy.cancel"
 
-	FrameDiscoverSSH       = "node.discover_ssh"
-	FrameDiscoverSSHResult = "node.discover_ssh.result"
-
 	FrameDiscoverDocker       = "node.discover_docker"
 	FrameDiscoverDockerResult = "node.discover_docker.result"
 
@@ -204,11 +201,6 @@ type HTTPProxyChunkPayload struct {
 // HTTPProxyEndPayload signals the end of a streamed proxy response, optionally with an error.
 type HTTPProxyEndPayload struct {
 	Error string `json:"error,omitempty"`
-}
-
-// DiscoverSSHResultPayload carries discovered SSH hosts from ~/.ssh/config on the daemon host.
-type DiscoverSSHResultPayload struct {
-	Hosts []protocol.SSHConfigHost `json:"hosts"`
 }
 
 // DiscoverDockerResultPayload carries discovered Docker containers on the daemon host.

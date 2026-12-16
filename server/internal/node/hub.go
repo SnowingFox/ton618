@@ -51,6 +51,8 @@ type NodeHub struct {
 	identities   map[string]NodeIdentity
 	// noDefault: DefaultNode resolves nothing (multi-tenant / jwt mode, SetNoDefaultNode).
 	noDefault bool
+	// sshStore serves SSH host nodes ("ssh-…", TON-160) from the server itself.
+	sshStore SSHHostStore
 }
 
 // SetAuthenticator installs daemon registration auth (nil = accept as before).
@@ -191,6 +193,9 @@ func (h *NodeHub) RegisterRuntime(rt NodeRuntime) {
 
 // GetNode looks up an online NodeRuntime by ID.
 func (h *NodeHub) GetNode(id string) (NodeRuntime, bool) {
+	if rt, ok := h.sshHostNode(id); ok {
+		return rt, true
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	rt, ok := h.nodes[id]
@@ -417,11 +422,16 @@ func ResolveNode(r NodeLookup, nodeID string) (NodeRuntime, error) {
 //   - NodeID set: exactly that node, or ErrNodeUnavailable (no silent local fallback).
 //   - NodeID empty, kind local: the embedded local node only. A local target never lands on
 //     some daemon's machine just because the embedded node is disabled.
-//   - NodeID empty, kind ssh/docker: the default node. The server process acts as the
-//     control machine and runs ssh/docker itself.
+//   - NodeID empty, kind ssh: unavailable. SSH hosts run on their own "ssh-" node (TON-160).
+//   - NodeID empty, kind docker: the default node. The server process acts as the control
+//     machine and runs docker itself.
 func ResolveTargetNode(r NodeLookup, tgt protocol.ExecutionTarget) (NodeRuntime, error) {
 	if strings.TrimSpace(tgt.NodeID) != "" {
 		return ResolveNode(r, tgt.NodeID)
+	}
+	if tgt.Kind == protocol.TargetKindSSH {
+		// SSH hosts run on their own node (TON-160); one without it is not runnable.
+		return nil, fmt.Errorf("%w: ssh target %q has no host node", ErrNodeUnavailable, tgt.ID)
 	}
 	rt, err := ResolveNode(r, "")
 	if err != nil {

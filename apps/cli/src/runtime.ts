@@ -112,6 +112,8 @@ export type TonCommandRuntime = {
   openUrl: (target: string) => Promise<boolean>;
   /** Write a local file (mode 0600). Stubbed in tests. */
   writeFile: (path: string, content: string) => void;
+  /** Read a local file the user named (`--key <file>`). Stubbed in tests. */
+  readFile: (path: string) => string;
 };
 
 export type TonCommandRuntimeOverrides = Partial<
@@ -381,7 +383,14 @@ export const createTonCommandRuntime = (
     confirm: overrides.confirm ?? defaultConfirm,
     openUrl: overrides.openUrl ?? defaultOpenUrl,
     writeFile: overrides.writeFile ?? defaultWriteFile,
+    readFile: overrides.readFile ?? defaultReadFile,
   };
+};
+
+/** Reads a file the user named, with `~/` expanded. */
+export const defaultReadFile = (path: string): string => {
+  const expanded = path.startsWith('~/') ? `${process.env.HOME ?? ''}/${path.slice(2)}` : path;
+  return readFileSync(expanded, 'utf-8');
 };
 
 /** Opens a URL or file with the platform opener; false when none ran. */

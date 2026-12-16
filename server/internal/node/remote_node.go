@@ -795,18 +795,6 @@ func (n *RemoteDaemonNode) ProxyHTTP(ctx context.Context, req ProxyHTTPRequest) 
 	}, nil
 }
 
-func (n *RemoteDaemonNode) DiscoverSSH(ctx context.Context) ([]protocol.SSHConfigHost, error) {
-	resp, err := n.callRPC(ctx, FrameDiscoverSSH, nil)
-	if err != nil {
-		return nil, err
-	}
-	var out DiscoverSSHResultPayload
-	if err := json.Unmarshal(resp.Payload, &out); err != nil {
-		return nil, fmt.Errorf("decode discover_ssh response: %w", err)
-	}
-	return out.Hosts, nil
-}
-
 func (n *RemoteDaemonNode) DiscoverDocker(ctx context.Context) ([]protocol.DockerContainerInfo, error) {
 	resp, err := n.callRPC(ctx, FrameDiscoverDocker, nil)
 	if err != nil {

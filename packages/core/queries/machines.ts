@@ -39,6 +39,9 @@ import type {
   MachinesConfig,
   PairedDevice,
   Prebuild,
+  SSHHostCreated,
+  SSHHostInput,
+  SSHHostTest,
   UpdateEnvironmentInput,
 } from "../protocol/machines";
 import {
@@ -479,6 +482,55 @@ export function useRevokeDevice() {
         Array.isArray(prev) ? prev.filter((d) => d.nodeId !== nodeId) : prev,
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+    },
+  });
+}
+
+/** Test an SSH host's connection with its key (TON-160); nothing is stored. */
+export function useTestSshHost() {
+  const api = useApi();
+  return useMutation<SSHHostTest, Error, SSHHostInput>({
+    mutationFn: (input) => api.testSshHost(input),
+  });
+}
+
+/** Add an SSH host: it becomes a row of Your devices and a target threads can run on. */
+export function useCreateSshHost() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<SSHHostCreated, Error, SSHHostInput>({
+    mutationFn: (input) => api.createSshHost(input),
+    onSuccess: (res) => {
+      queryClient.setQueryData<PairedDevice[]>(queryKeys.devices.list(), (prev) =>
+        Array.isArray(prev)
+          ? [...prev.filter((d) => d.nodeId !== res.device.nodeId), res.device]
+          : prev,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
+    },
+  });
+}
+
+/** Add or replace an SSH host's key. */
+export function useSetSshHostKey() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    SSHHostCreated,
+    Error,
+    { nodeId: string; privateKey: string; passphrase?: string; hostKey?: string }
+  >({
+    mutationFn: ({ nodeId, ...input }) => api.setSshHostKey(nodeId, input),
+    onSuccess: (res) => {
+      queryClient.setQueryData<PairedDevice[]>(queryKeys.devices.list(), (prev) =>
+        Array.isArray(prev)
+          ? prev.map((d) => (d.nodeId === res.device.nodeId ? res.device : d))
+          : prev,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
     },
   });

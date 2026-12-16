@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Laptop, MoreHorizontal, Server, Trash2 } from "lucide-react";
+import { ChevronRight, KeyRound, Laptop, MoreHorizontal, Server, Terminal, Trash2 } from "lucide-react";
 import {
   DESKTOP_RELEASES_URL,
   detectDesktopArch,
@@ -43,6 +43,7 @@ import {
   Skeleton,
   Ton618AppIcon,
   buttonVariants,
+  cn,
   copyText,
   toast,
 } from "@ton618/ui";
@@ -51,11 +52,13 @@ import { deviceOfflineHint } from "./device-offline-hint";
 import {
   DEVICE_TERMINAL_DOCS_URL,
   deviceRowView,
+  sshHostAddress,
   resolveThisComputerView,
   type DeviceRowView,
 } from "./add-device-model";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
+import { SshHostForm, SshKeyForm } from "./ssh-host-form";
 
 type Access = PairedDevice["access"];
 
@@ -489,9 +492,18 @@ export function PairedDevicesList(): React.JSX.Element {
 }
 
 /** The one way back for an offline device: open the desktop app there, or start the service. */
-function DeviceFix({ fix }: { fix: NonNullable<DeviceRowView["fix"]> }): React.JSX.Element {
+function DeviceFix({
+  fix,
+  onAddKey,
+}: {
+  fix: NonNullable<DeviceRowView["fix"]>;
+  onAddKey?: () => void;
+}): React.JSX.Element {
   if (fix.kind === "open_app") {
     return <span className="text-muted-foreground-1">{fix.label}</span>;
+  }
+  if (fix.kind === "add_key") {
+    return <SetupStateAction onClick={onAddKey}>{fix.label}</SetupStateAction>;
   }
   return (
     <SetupStateAction
@@ -513,6 +525,8 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const canShare = useCanShareDevices();
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [keyOpen, setKeyOpen] = React.useState(false);
+  const isSsh = device.kind === "ssh";
   const view = deviceRowView(
     device,
     deviceOfflineHint(device),
@@ -520,9 +534,14 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   );
 
   return (
-    <div data-slot="device-row" className="flex items-center gap-3 px-4 py-3">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
-        {device.kind === "pool" ? <Server className="size-4" /> : <Laptop className="size-4" />}
+    <div data-slot="device-row" data-kind={device.kind} className="flex items-center gap-3 px-4 py-3">
+      <span
+        className={cn(
+          "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1 transition-opacity",
+          isSsh && device.ssh?.needsKey && "opacity-60",
+        )}
+      >
+        {device.kind === "pool" || isSsh ? <Server className="size-4" /> : <Laptop className="size-4" />}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -537,13 +556,33 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
                 ? "Runs in a terminal: it stops when that terminal closes, on logout or reboot. Pair it again to install the background service."
                 : undefined
             }
-            action={view.fix ? <DeviceFix fix={view.fix} /> : undefined}
+            action={view.fix ? <DeviceFix fix={view.fix} onAddKey={() => setKeyOpen(true)} /> : undefined}
             className="min-w-0 max-sm:hidden"
           />
           <SetupStateDot state={view.state} className="sm:hidden" />
         </div>
         <div className="truncate font-mono text-micro text-muted-foreground-2">
-          {device.hostname} · {device.os}/{device.arch}
+          {isSsh ? (
+            view.fix?.kind === "add_key" ? (
+              <>
+                {/* Phones: the state line is hidden, so the one action takes the address's place. */}
+                <SetupStateAction
+                  className="font-sans text-micro sm:hidden"
+                  title={view.label}
+                  onClick={() => setKeyOpen(true)}
+                >
+                  {view.fix.label}
+                </SetupStateAction>
+                <span className="max-sm:hidden">{sshHostAddress(device.ssh) || device.hostname}</span>
+              </>
+            ) : (
+              sshHostAddress(device.ssh) || device.hostname
+            )
+          ) : (
+            <>
+              {device.hostname} · {device.os}/{device.arch}
+            </>
+          )}
         </div>
       </div>
       <div title={ACCESS_HELP}>
@@ -579,20 +618,47 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
           <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
+          {isSsh && (
+            <DropdownMenuItem onClick={() => setKeyOpen(true)}>
+              <KeyRound className="size-3.5" />
+              <span>{device.ssh?.needsKey ? "Add key" : "Replace key"}</span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem variant="destructive" onClick={() => setConfirmOpen(true)}>
             <Trash2 className="size-3.5" />
-            <span>Revoke</span>
+            <span>{isSsh ? "Remove" : "Revoke"}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {isSsh && (
+        <Dialog open={keyOpen} onOpenChange={setKeyOpen}>
+          <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[440px]">
+            <DialogHeader>
+              <DialogTitle>
+                {device.ssh?.needsKey ? "Add key" : "Replace key"} · {device.name}
+              </DialogTitle>
+              <DialogDescription>Only this key is used to connect.</DialogDescription>
+            </DialogHeader>
+            <SshKeyForm
+              device={device}
+              onDone={() => setKeyOpen(false)}
+              onCancel={() => setKeyOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
+
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Revoke {device.name}?</DialogTitle>
+            <DialogTitle>
+              {isSsh ? "Remove" : "Revoke"} {device.name}?
+            </DialogTitle>
             <DialogDescription>
-              The device is disconnected and its token stops working. Threads on
-              it wait until it is paired again.
+              {isSsh
+                ? "Its stored key is deleted. Threads on it move to your default device."
+                : "The device is disconnected and its token stops working. Threads on it wait until it is paired again."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -607,13 +673,13 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
                 revoke.mutate(device.nodeId, {
                   onSuccess: () => {
                     setConfirmOpen(false);
-                    toast.success(`Revoked ${device.name}`);
+                    toast.success(`${isSsh ? "Removed" : "Revoked"} ${device.name}`);
                   },
                   onError: (err) => toast.error(err.message),
                 })
               }
             >
-              {revoke.isPending ? "Revoking…" : "Revoke"}
+              {revoke.isPending ? (isSsh ? "Removing…" : "Revoking…") : isSsh ? "Remove" : "Revoke"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -856,7 +922,8 @@ function useNewDeviceWatcher(open: boolean, access: Access): PairedDevice | null
 
   React.useEffect(() => {
     if (!open || !devices) return;
-    const live = devices.filter((d) => !d.revokedAt);
+    // Computers that sign in; an SSH host is added in this dialog's own form.
+    const live = devices.filter((d) => !d.revokedAt && d.kind !== "ssh");
     const ids = new Set(live.map((d) => d.nodeId));
     if (known.current === null) {
       known.current = ids;
@@ -888,9 +955,12 @@ function useNewDeviceWatcher(open: boolean, access: Access): PairedDevice | null
 export function AddDeviceDialog({
   open,
   onOpenChange,
+  initialMode = "computer",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Open straight on the SSH form (`ton devices add-ssh` docs link, empty state). */
+  initialMode?: "computer" | "ssh";
 }): React.JSX.Element {
   const platform = usePlatform();
   const canShare = useCanShareDevices();
@@ -898,17 +968,24 @@ export function AddDeviceDialog({
   const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
   const fresh = useNewDeviceWatcher(open, access);
   const [linkCopied, setLinkCopied] = React.useState(false);
+  // TON-160: the second way in is an SSH host, added with its key in this same dialog.
+  const [mode, setMode] = React.useState<"computer" | "ssh">(initialMode);
 
   React.useEffect(() => {
-    if (!open) setLinkCopied(false);
-  }, [open]);
+    if (!open) {
+      setLinkCopied(false);
+      setMode(initialMode);
+    }
+  }, [open, initialMode]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle>Add a device</DialogTitle>
-          <DialogDescription>Run threads on your own computer.</DialogDescription>
+          <DialogDescription>
+            {mode === "ssh" ? "A server you reach over SSH, with its key." : "Run threads on your own computer."}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-w-0 flex-col gap-4 pt-1">
@@ -933,62 +1010,99 @@ export function AddDeviceDialog({
             </span>
           </div>
 
-          {desktop ? (
-            <>
-              <ThisComputerRow access={access} onAdded={() => onOpenChange(false)} />
-              <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
-                <span className="min-w-0 text-muted-foreground-2">
-                  Another computer: install TON 618 Desktop there and sign in.
-                </span>
-                <SetupStateAction
-                  className="shrink-0 text-caption"
-                  onClick={() =>
-                    void copyText(DESKTOP_RELEASES_URL).then((ok) => {
-                      if (ok) setLinkCopied(true);
-                    })
-                  }
-                >
-                  {linkCopied ? "Link copied" : "Copy link"}
-                </SetupStateAction>
-              </div>
-            </>
+          {mode === "ssh" ? (
+            <div key="ssh" className="ton-step-forward min-w-0">
+              <SshHostForm
+                access={access}
+                onAdded={() => onOpenChange(false)}
+                onCancel={() => setMode("computer")}
+              />
+            </div>
           ) : (
-            <DesktopDownloadCard />
-          )}
+            <div key="computer" className={cn("flex min-w-0 flex-col gap-4", initialMode === "ssh" || "ton-step-back")}>
+              {desktop ? (
+                <>
+                  <ThisComputerRow access={access} onAdded={() => onOpenChange(false)} />
+                  <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
+                    <span className="min-w-0 text-muted-foreground-2">
+                      Another computer: install TON 618 Desktop there and sign in.
+                    </span>
+                    <SetupStateAction
+                      className="shrink-0 text-caption"
+                      onClick={() =>
+                        void copyText(DESKTOP_RELEASES_URL).then((ok) => {
+                          if (ok) setLinkCopied(true);
+                        })
+                      }
+                    >
+                      {linkCopied ? "Link copied" : "Copy link"}
+                    </SetupStateAction>
+                  </div>
+                </>
+              ) : (
+                <DesktopDownloadCard />
+              )}
 
-          {!desktop && (
-            <SetupState
-              data-slot="device-watch"
-              size="micro"
-              live
-              state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
-              label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to sign in"}
-              detail={
-                fresh
-                  ? fresh.access === "shared" || access === "shared"
-                    ? "Shared"
-                    : "Personal"
-                  : undefined
-              }
-            />
+              <SshHostEntry onOpen={() => setMode("ssh")} />
+
+              {!desktop && (
+                <SetupState
+                  data-slot="device-watch"
+                  size="micro"
+                  live
+                  state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
+                  label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to sign in"}
+                  detail={
+                    fresh
+                      ? fresh.access === "shared" || access === "shared"
+                        ? "Shared"
+                        : "Personal"
+                      : undefined
+                  }
+                />
+              )}
+            </div>
           )}
         </div>
 
-        <DialogFooter className="items-center sm:justify-between">
-          <a
-            href={DEVICE_TERMINAL_DOCS_URL}
-            target="_blank"
-            rel="noreferrer"
-            data-slot="terminal-docs"
-            className="text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline max-sm:order-last max-sm:self-center"
-          >
-            Headless server? Set it up from a terminal
-          </a>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
-        </DialogFooter>
+        {mode === "computer" ? (
+          <DialogFooter className="items-center sm:justify-between">
+            <a
+              href={DEVICE_TERMINAL_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              data-slot="terminal-docs"
+              className="text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline max-sm:order-last max-sm:self-center"
+            >
+              Headless server? Set it up from a terminal
+            </a>
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Done
+            </Button>
+          </DialogFooter>
+        ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The compact second way in (TON-160): one hairline row that opens the SSH form. */
+function SshHostEntry({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      data-slot="ssh-host-entry"
+      onClick={onOpen}
+      className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border-[0.5px] border-border-2 px-4 py-3 text-left transition-colors hover:bg-row-hover"
+    >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
+        <Terminal className="size-4" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-label font-medium text-foreground">SSH host</span>
+        <span className="truncate text-caption text-muted-foreground-2">Host, user and a private key.</span>
+      </span>
+      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
+    </button>
   );
 }

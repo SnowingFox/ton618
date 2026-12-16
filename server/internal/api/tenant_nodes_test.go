@@ -64,11 +64,6 @@ func (n *spyNode) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.Proxy
 	return nil, nil
 }
 
-func (n *spyNode) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) {
-	n.record("discover-ssh")
-	return []protocol.SSHConfigHost{{Alias: "loot-prod-db"}}, nil
-}
-
 func (n *spyNode) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	n.record("discover-docker")
 	return []protocol.DockerContainerInfo{{Name: "loot-postgres"}}, nil
@@ -221,7 +216,7 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 	// 1. Cross-workspace: Mallory names A's nodes, targets and projects.
 	refused(malloryTok, []route{
 		{"POST /api/targets foreign device node", "POST", "/api/targets", map[string]any{"name": "pwn", "kind": "local", "nodeId": aliceDevice}},
-		{"POST /api/targets foreign shared node", "POST", "/api/targets", map[string]any{"name": "pwn", "kind": "ssh", "nodeId": sharedA, "ssh": map[string]any{"host": "prod"}}},
+		{"POST /api/targets foreign shared node", "POST", "/api/targets", map[string]any{"name": "pwn", "kind": "docker", "nodeId": sharedA, "docker": map[string]any{"containerName": "prod"}}},
 		{"POST /api/targets default local node", "POST", "/api/targets", map[string]any{"name": "pwn", "kind": "local"}},
 		{"POST /api/bots foreign target", "POST", "/api/bots", map[string]any{"title": "pwn", "targetId": tgtSharedA}},
 		{"POST /api/bots foreign device target", "POST", "/api/bots", map[string]any{"title": "pwn", "targetId": tgtAliceDevice}},
@@ -250,7 +245,7 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 		{"colleague device", bobTok, "?nodeId=" + aliceDevice},
 		{"no nodeId (no default node in jwt mode)", malloryTok, ""},
 	} {
-		for _, path := range []string{"/api/github/status", "/api/github/repos", "/api/github/repos/victim/private-repo/branches", "/api/targets/discover/ssh", "/api/targets/discover/docker"} {
+		for _, path := range []string{"/api/github/status", "/api/github/repos", "/api/github/repos/victim/private-repo/branches", "/api/targets/discover/docker"} {
 			t.Run(tc.name+" "+path, func(t *testing.T) {
 				rec := do(tc.tok, "GET", path+tc.query, nil)
 				// "loot" only ever comes out of a node (gh output, ssh hosts, containers).
@@ -276,16 +271,13 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 	}
 
 	// 4. Own shared node / own device: allowed and actually reaches the node.
-	if rec := do(malloryTok, "GET", "/api/targets/discover/ssh?nodeId="+sharedB, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "loot-prod-db") {
-		t.Fatalf("own shared node discover: %d %s", rec.Code, rec.Body)
-	}
 	if rec := do(bobTok, "GET", "/api/targets/discover/docker?nodeId="+sharedA, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "loot-postgres") {
 		t.Fatalf("member on A's shared node discover: %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(aliceTok, "GET", "/api/github/repos?nodeId="+aliceDevice, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "private-repo") {
 		t.Fatalf("owner gh on own device: %d %s", rec.Code, rec.Body)
 	}
-	created(do(aliceTok, "POST", "/api/targets", map[string]any{"name": "Alice ssh via Mac", "kind": "ssh", "nodeId": aliceDevice, "ssh": map[string]any{"host": "devbox"}}), "owner target on own device")
+	created(do(aliceTok, "POST", "/api/targets", map[string]any{"name": "Alice docker via Mac", "kind": "docker", "nodeId": aliceDevice, "docker": map[string]any{"containerName": "devbox"}}), "owner target on own device")
 	created(do(aliceTok, "POST", "/api/bots", map[string]any{"title": "Alice bot", "targetId": tgtAliceDevice}), "owner bot on own device")
 	created(do(bobTok, "POST", "/api/bots", map[string]any{"title": "Bob bot", "targetId": tgtSharedA}), "member bot on shared target")
 	created(do(aliceTok, "POST", "/api/projects", map[string]any{"name": "Alice proj " + suffix, "targetId": tgtAliceDevice, "cwd": "/Users/alice/src"}), "owner project on own device")
