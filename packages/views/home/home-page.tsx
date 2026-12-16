@@ -94,7 +94,13 @@ import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { AddDeviceDialog } from "../machines/devices-section";
 import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
-import { AddProjectLabel } from "../projects/project-picker";
+import { ComposerProjectPicker } from "../projects/composer-project-picker";
+import {
+  machineSubtitleForProject,
+  projectCwdOnTarget,
+  targetForPickedProject,
+  threadCreateCwd,
+} from "../projects/new-project-model";
 import { TopBar } from "../shell/topbar";
 
 
@@ -325,14 +331,13 @@ export function HomePage(): React.JSX.Element {
     defaultLocalTarget,
   ]);
 
-  // A project's cwd is a path on the project's own target. On any other target (e.g. a
-  // Cloud Devbox picked for a local project) it doesn't exist, so use that target's default.
-  const projectOnActiveTarget = Boolean(
-    selectedProject && activeTarget && selectedProject.targetId === activeTarget.id,
-  );
+  // A project lives on one or more of my machines, each with its own path (TON-161). On a
+  // machine where it isn't checked out yet the target's default folder stands in (a repo project
+  // is cloned or found there by the server on first run).
+  const projectPathOnActiveTarget = projectCwdOnTarget(selectedProject, activeTarget?.id);
   const effectiveCwd = isCloudAuto
     ? ""
-    : (projectOnActiveTarget ? selectedProject?.cwd : "") ||
+    : projectPathOnActiveTarget ||
       activeTarget?.defaultCwd ||
       "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
@@ -369,9 +374,18 @@ export function HomePage(): React.JSX.Element {
       return;
     }
     setSelectedProjectId(project.id);
-    if (!selectedMachine && !isCloudAuto) {
-      // A cloud project (no device) runs on a cloud machine.
-      setSelectedTargetId(project.targetId || CLOUD_AUTO_TARGET_ID);
+    if (!selectedMachine) {
+      // Keep the machine when the project already lives there; otherwise its home machine
+      // (a cloud project runs on a cloud machine).
+      const next = targetForPickedProject(
+        project,
+        { onCloud: isCloudAuto, targetId: activeTarget?.id },
+        CLOUD_AUTO_TARGET_ID,
+      );
+      if (next) {
+        setMachineChoice(null);
+        setSelectedTargetId(next);
+      }
     }
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {
@@ -489,7 +503,11 @@ export function HomePage(): React.JSX.Element {
           // A sleeping machine is fine: it wakes when the first turn starts.
           machineId: isCloudAuto ? undefined : selectedMachine?.id,
           visibility: threadVisibility,
-          cwd: isCloudAuto ? undefined : effectiveCwd || undefined,
+          // A repo project off its home machine sends no cwd: the server uses the recorded
+          // checkout there or clones it (TON-161).
+          cwd: isCloudAuto
+            ? undefined
+            : threadCreateCwd(selectedProject, activeTarget?.id, effectiveCwd),
           branch: isCloudAuto
             ? selectedProject?.defaultBranch || undefined
             : currentBranch || undefined,
@@ -579,61 +597,15 @@ export function HomePage(): React.JSX.Element {
           {/* Top Selector Strip */}
           <div className="flex min-h-8 flex-wrap items-center gap-1 px-0.5 pb-1.5 sm:gap-1.5 sm:px-1">
             {/* ProjectSelect */}
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    data-slot="project-select"
-                    className="inline-flex h-7 max-w-[165px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground sm:max-w-[220px]"
-                  />
-                }
-              >
-                <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-1" />
-                <span className="truncate">
-                  {selectedProject ? selectedProject.name : "No project"}
-                </span>
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
-              </DropdownMenuTrigger>
-
-              <DropdownMenuContent align="start" className="w-64">
-                <DropdownMenuLabel>Project</DropdownMenuLabel>
-                <DropdownMenuItem onClick={() => handleSelectProject(null)}>
-                  <span className="flex-1 text-muted-foreground-1">
-                    No project (target default dir)
-                  </span>
-                  {!selectedProject && <Check className="size-3.5 text-primary" />}
-                </DropdownMenuItem>
-
-                {projects.length > 0 && <DropdownMenuSeparator />}
-
-                {projects.map((project) => (
-                  <DropdownMenuItem
-                    key={project.id}
-                    onClick={() => handleSelectProject(project)}
-                    className="flex items-start gap-2"
-                  >
-                    <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium text-foreground">
-                        {project.name}
-                      </span>
-                      <span className="truncate font-mono text-[10px] text-muted-foreground-2">
-                        {compactPath(project.cwd)}
-                      </span>
-                    </div>
-                    {selectedProject?.id === project.id && (
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setAddProjectOpen(true)}>
-                  <AddProjectLabel />
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ComposerProjectPicker
+              projects={projects}
+              selected={selectedProject}
+              activeTargetId={isCloudAuto || selectedMachine ? undefined : activeTarget?.id}
+              activeTargetName={activeTarget?.name}
+              onSelect={handleSelectProject}
+              onNew={() => setAddProjectOpen(true)}
+              onManage={() => nav.push("/projects")}
+            />
 
             {/* TargetSelect — compact Machine menu with Cloud & Other devices flyouts */}
             <DropdownMenu open={targetMenuOpen} onOpenChange={setTargetMenuOpen}>
@@ -881,7 +853,8 @@ export function HomePage(): React.JSX.Element {
                                 />
                               </span>
                               <span className="truncate text-micro text-muted-foreground-2">
-                                {getDevboxSubtitle(target)}
+                                {machineSubtitleForProject(selectedProject, target.id) ??
+                                  getDevboxSubtitle(target)}
                               </span>
                             </div>
                             {isSelected && (

@@ -36,8 +36,19 @@ type ThreadFilter struct {
 	// a thread started (its crew, for an integration thread).
 	IntegrationBotID string
 	OriginThreadID   string
-	Limit            int
-	Offset           int
+	// ParticipantUserID keeps only threads this user created or may edit (TON-161: "My threads",
+	// the sidebar). It never widens visibility: the viewer clause above still applies.
+	ParticipantUserID string
+	// ParticipantIncludeUnowned also counts threads with no creator (local mode: legacy rows
+	// that belong to the local owner).
+	ParticipantIncludeUnowned bool
+	// ParticipantCreatorOnly narrows ParticipantUserID to threads that user created (the
+	// sidebar); editors of someone else's thread see it on the Threads page only.
+	ParticipantCreatorOnly bool
+	// ArchivedOnly returns archived threads only (the Threads page's Archived tab).
+	ArchivedOnly bool
+	Limit        int
+	Offset       int
 }
 
 const threadSelectCols = `id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
@@ -248,15 +259,17 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
 			AND ($5 = '' OR title ILIKE '%' || $5 || '%' OR code ILIKE '%' || $5 || '%')
-			AND ($6 OR archived = FALSE)
+			AND ($6 OR $17 OR archived = FALSE)
+			AND (NOT $17 OR archived = TRUE)
 			AND ($7::boolean IS NULL OR is_captain = $7)
 			AND ($8 = '' OR captain_id = $8)
 			AND ($12 = '' OR integration_bot_id = $12)
 			AND ($13 = '' OR origin_thread_id = $13)
+			AND ($15 = '' OR created_by_user_id = $15 OR (NOT $18 AND $15 = ANY(editor_user_ids)) OR ($16 AND COALESCE(created_by_user_id, '') = ''))
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
-		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility)
+		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility, strings.TrimSpace(f.ParticipantUserID), f.ParticipantIncludeUnowned, f.ArchivedOnly, f.ParticipantCreatorOnly)
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}

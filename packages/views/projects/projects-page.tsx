@@ -1,46 +1,55 @@
 import * as React from "react";
 import {
-  GitBranch,
+  ChevronRight,
+  Cloud,
+  Folder,
+  Link2,
   MessageSquare,
-  MessageSquarePlus,
   Pin,
-  PinOff,
   Plus,
   Search,
-  Server,
-  Trash2,
+  Settings2,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import {
-  useDeleteProject,
+  useAddProjectLocation,
   useProjects,
+  useRemoveProjectLocation,
   useTargets,
   useThreads,
   type ExecutionTarget,
   type Project,
-  type Thread,
 } from "@ton618/core";
 import {
   Button,
+  Collapse,
   DotGridLoader,
-  EmptyState,
-  SettingsSection,
+  FlipGroup,
+  GitHubLogo,
+  Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  Ton618Mark,
   cn,
   toast,
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
+import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
+import { getDevboxKind } from "../devboxes/devbox-utils";
 import { useNavigation } from "../navigation";
-import { TopBar } from "../shell/topbar";
-import { AddProjectDialog } from "./add-project-dialog";
+import { compareProjectsStable } from "../shell/sidebar-grouping";
+import { HeaderIconButton, TopBar } from "../shell/topbar";
+import { NewProjectDialog } from "./new-project-dialog";
 import {
-  ProjectMonogram,
-  formatActiveAgo,
-  useLaunchProjectThread,
-  usePinnedProjects,
-} from "./project-ui";
+  isCloudProject,
+  locationSummary,
+  projectLocations,
+  projectSourceLabel,
+  type LocationLike,
+} from "./new-project-model";
+import { ProjectGlyph, formatCompactAge, usePinnedProjects } from "./project-ui";
 
 interface ProjectStats {
   threadCount: number;
@@ -48,242 +57,43 @@ interface ProjectStats {
   lastActivityAt: string;
 }
 
-interface ProjectSection {
-  key: string;
-  label: string;
-  projects: Project[];
-}
-
-function buildProjectStats(
-  projects: readonly Project[],
-  threads: readonly Thread[],
-): Map<string, ProjectStats> {
+function buildStats(projects: readonly Project[], threads: readonly { projectId?: string; archived?: boolean; status: string; lastActivityAt: string }[]) {
   const stats = new Map<string, ProjectStats>();
-  for (const project of projects) {
-    stats.set(project.id, {
-      threadCount: 0,
-      workingCount: 0,
-      lastActivityAt: project.updatedAt,
-    });
-  }
-  for (const thread of threads) {
-    if (thread.archived || !thread.projectId) continue;
-    const entry = stats.get(thread.projectId);
-    if (!entry) continue;
-    entry.threadCount += 1;
-    if (thread.status === "running") {
-      entry.workingCount += 1;
-    }
-    const threadMs = Date.parse(thread.lastActivityAt);
-    const prevMs = Date.parse(entry.lastActivityAt);
-    if (!Number.isNaN(threadMs) && (Number.isNaN(prevMs) || threadMs > prevMs)) {
-      entry.lastActivityAt = thread.lastActivityAt;
-    }
+  for (const p of projects) stats.set(p.id, { threadCount: 0, workingCount: 0, lastActivityAt: p.updatedAt });
+  for (const t of threads) {
+    if (t.archived || !t.projectId) continue;
+    const s = stats.get(t.projectId);
+    if (!s) continue;
+    s.threadCount += 1;
+    if (t.status === "running") s.workingCount += 1;
+    if ((Date.parse(t.lastActivityAt) || 0) > (Date.parse(s.lastActivityAt) || 0)) s.lastActivityAt = t.lastActivityAt;
   }
   return stats;
 }
 
-function groupProjectsBySection(
-  projects: readonly Project[],
-  targetsById: ReadonlyMap<string, ExecutionTarget>,
-  statsById: ReadonlyMap<string, ProjectStats>,
-  pinnedSet: ReadonlySet<string>,
-): ProjectSection[] {
-  const sortByActivity = (list: Project[]) =>
-    [...list].sort((a, b) => {
-      const aMs = Date.parse(statsById.get(a.id)?.lastActivityAt ?? a.updatedAt) || 0;
-      const bMs = Date.parse(statsById.get(b.id)?.lastActivityAt ?? b.updatedAt) || 0;
-      if (bMs !== aMs) return bMs - aMs;
-      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-    });
-
-  const pinned = sortByActivity(projects.filter((p) => pinnedSet.has(p.id)));
-  const rest = projects.filter((p) => !pinnedSet.has(p.id));
-
-  const sections: ProjectSection[] = [];
-  if (pinned.length > 0) {
-    sections.push({ key: "__pinned__", label: "Pinned", projects: pinned });
-  }
-
-  const byTarget = new Map<string, { label: string; projects: Project[] }>();
-  for (const project of rest) {
-    const target = project.targetId ? targetsById.get(project.targetId) : undefined;
-    const key = target?.id ?? (project.targetId || "__cloud__");
-    const label = target?.name ?? (project.targetId ? "Personal" : "Cloud");
-    let bucket = byTarget.get(key);
-    if (!bucket) {
-      bucket = { label, projects: [] };
-      byTarget.set(key, bucket);
-    }
-    bucket.projects.push(project);
-  }
-
-  for (const [key, bucket] of byTarget) {
-    sections.push({
-      key,
-      label: bucket.label,
-      projects: sortByActivity(bucket.projects),
-    });
-  }
-
-  return sections;
+/** Pinned first, then the stable sidebar order (sortOrder, then creation). */
+export function orderProjects(projects: readonly Project[], pinned: ReadonlySet<string>): Project[] {
+  return [...projects].sort((a, b) => {
+    const ap = pinned.has(a.id);
+    const bp = pinned.has(b.id);
+    if (ap !== bp) return ap ? -1 : 1;
+    return compareProjectsStable(a, b);
+  });
 }
 
-interface ProjectCardProps {
-  project: Project;
-  target?: ExecutionTarget;
-  stats: ProjectStats;
-  pinned: boolean;
-  onOpen: () => void;
-  onTogglePin: () => void;
-  onNewThread: () => void;
-  onDelete: () => void;
-}
-
-function ProjectCard({
-  project,
-  target,
-  stats,
-  pinned,
-  onOpen,
-  onTogglePin,
-  onNewThread,
-  onDelete,
-}: ProjectCardProps): React.JSX.Element {
-  const activeLabel = formatActiveAgo(stats.lastActivityAt);
-  const description = project.description?.trim();
-  const pathLabel = compactPath(project.cwd);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      data-slot="project-card"
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="group/project-card relative flex cursor-pointer flex-col justify-between gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 text-left shadow-card transition-colors outline-none hover:bg-card-hover focus-visible:ring-2 focus-visible:ring-ring/25"
-    >
-      {/* Top row: Monogram + Title + Description */}
-      <div className="flex items-start gap-3">
-        <ProjectMonogram name={project.name} color={project.color} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1.5">
-            <h3 className="min-w-0 truncate text-label font-medium text-foreground">
-              {project.name}
-            </h3>
-
-            {/* Subtle hover actions */}
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/project-card:opacity-100 group-hover/project-card:opacity-100"
-            >
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={pinned ? `Unpin ${project.name}` : `Pin ${project.name}`}
-                      onClick={onTogglePin}
-                      className={cn(
-                        "inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-secondary hover:text-foreground",
-                        pinned ? "text-foreground" : "text-muted-foreground-2",
-                      )}
-                    />
-                  }
-                >
-                  {pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
-                </TooltipTrigger>
-                <TooltipContent side="top">
-                  {pinned ? "Unpin" : "Pin"}
-                </TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={`New thread in ${project.name}`}
-                      onClick={onNewThread}
-                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-                    />
-                  }
-                >
-                  <MessageSquarePlus className="size-3" />
-                </TooltipTrigger>
-                <TooltipContent side="top">New thread</TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={`Delete ${project.name}`}
-                      onClick={onDelete}
-                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-destructive-soft hover:text-destructive"
-                    />
-                  }
-                >
-                  <Trash2 className="size-3" />
-                </TooltipTrigger>
-                <TooltipContent side="top">Delete project</TooltipContent>
-              </Tooltip>
-            </div>
-          </div>
-
-          {description ? (
-            <p className="mt-0.5 line-clamp-2 text-caption leading-snug text-muted-foreground-2">
-              {description}
-            </p>
-          ) : (
-            <p className="mt-0.5 truncate font-mono text-micro text-muted-foreground-2">
-              {pathLabel}
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Footer row: Active time + branch + thread count */}
-      <div className="flex items-center justify-between gap-2 pt-0.5 text-micro text-muted-foreground-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {stats.workingCount > 0 ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80">
-              <DotGridLoader size={8} label="Working" />
-              <span>{stats.workingCount} running</span>
-            </span>
-          ) : (
-            <span className="truncate tabular-nums">{activeLabel}</span>
-          )}
-          {project.defaultBranch && (
-            <span className="hidden items-center gap-0.5 truncate font-mono text-muted-foreground-3/85 sm:inline-flex">
-              <GitBranch className="size-2.5 shrink-0" />
-              <span className="truncate">{project.defaultBranch}</span>
-            </span>
-          )}
-          {target && target.kind !== "local" && (
-            <span className="hidden items-center gap-0.5 truncate sm:inline-flex">
-              <Server className="size-2.5 shrink-0" />
-              <span className="truncate">{target.name}</span>
-            </span>
-          )}
-        </div>
-
-        <span
-          title={`${stats.threadCount} ${stats.threadCount === 1 ? "thread" : "threads"}`}
-          className="inline-flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground-2"
-        >
-          <MessageSquare className="size-3" />
-          <span>{stats.threadCount}</span>
-        </span>
-      </div>
-    </div>
-  );
+export function matchesProject(p: Project, q: string, targetName: (id: string) => string | undefined): boolean {
+  const query = q.trim().toLowerCase();
+  if (!query) return true;
+  const hay = [
+    p.name,
+    p.description ?? "",
+    p.repoUrl ?? "",
+    p.cwd,
+    ...projectLocations(p).flatMap((l) => [l.path, targetName(l.targetId) ?? ""]),
+  ]
+    .join("\n")
+    .toLowerCase();
+  return hay.includes(query);
 }
 
 export function ProjectsPage(): React.JSX.Element {
@@ -291,175 +101,428 @@ export function ProjectsPage(): React.JSX.Element {
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
   const threadsQuery = useThreads({ archived: false, limit: 200 });
-  const deleteProject = useDeleteProject();
-  const launchThread = useLaunchProjectThread();
+  const addLocation = useAddProjectLocation();
   const { pinnedSet, togglePin } = usePinnedProjects();
 
-  const [addOpen, setAddOpen] = React.useState(false);
+  const [newOpen, setNewOpen] = React.useState(false);
+  const [addFor, setAddFor] = React.useState<Project | null>(null);
   const [search, setSearch] = React.useState("");
+  // Search lives behind a small header icon (owner follow-up 2): it opens a borderless field.
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const openSearch = React.useCallback(() => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  }, []);
 
-  const projects = React.useMemo(
-    () => (projectsQuery.data ?? []).filter((p) => !p.archived),
-    [projectsQuery.data],
-  );
-  const targets = React.useMemo(
-    () => targetsQuery.data ?? [],
-    [targetsQuery.data],
-  );
-  const targetsById = React.useMemo(
-    () => new Map(targets.map((t) => [t.id, t])),
-    [targets],
-  );
-  const threads = React.useMemo(
-    () => threadsQuery.data ?? [],
-    [threadsQuery.data],
-  );
+  // "/" opens search (outside inputs).
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openSearch]);
 
-  const statsById = React.useMemo(
-    () => buildProjectStats(projects, threads),
-    [projects, threads],
-  );
+  const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);
+  const targetsById = React.useMemo(() => new Map((targetsQuery.data ?? []).map((t) => [t.id, t])), [targetsQuery.data]);
+  const targetName = React.useCallback((id: string) => targetsById.get(id)?.name, [targetsById]);
+  const stats = React.useMemo(() => buildStats(projects, threadsQuery.data ?? []), [projects, threadsQuery.data]);
+  const ordered = React.useMemo(() => orderProjects(projects, pinnedSet), [projects, pinnedSet]);
+  const visible = React.useMemo(() => ordered.filter((p) => matchesProject(p, search, targetName)), [ordered, search, targetName]);
 
-  const filteredProjects = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter((p) => {
-      const targetName = targetsById.get(p.targetId)?.name ?? "";
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.description ?? "").toLowerCase().includes(q) ||
-        p.cwd.toLowerCase().includes(q) ||
-        (p.defaultBranch ?? "").toLowerCase().includes(q) ||
-        targetName.toLowerCase().includes(q)
-      );
-    });
-  }, [projects, search, targetsById]);
-
-  const sections = React.useMemo(
-    () =>
-      groupProjectsBySection(
-        filteredProjects,
-        targetsById,
-        statsById,
-        pinnedSet,
-      ),
-    [filteredProjects, targetsById, statsById, pinnedSet],
-  );
-
-  const handleDelete = (project: Project) => {
-    deleteProject.mutate(project.id, {
-      onSuccess: () => toast.success(`Deleted project "${project.name}"`),
-      onError: (err) => toast.error(err.message),
-    });
-  };
+  const loading = projectsQuery.isPending;
 
   return (
     <div data-slot="projects-page" className="flex min-h-0 flex-1 flex-col">
       <TopBar
         title="Projects"
         actions={
-          <Button size="sm" onClick={() => setAddOpen(true)}>
-            <Plus className="size-3.5" />
-            <span>New Project</span>
-          </Button>
+          <>
+            <HeaderIconButton label="Search" shortcut="/" pressed={searchOpen} onClick={() => (searchOpen ? (setSearch(""), setSearchOpen(false)) : openSearch())} data-slot="projects-search-toggle">
+              <Search />
+            </HeaderIconButton>
+            <HeaderIconButton label="New project" onClick={() => setNewOpen(true)} data-slot="projects-new">
+              <Plus />
+            </HeaderIconButton>
+          </>
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          {/* Full-width project search bar */}
-          {projects.length > 0 && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+          <Collapse open={searchOpen || Boolean(search)}>
+            <label className="flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-1 text-caption">
+              <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
               <input
+                ref={searchRef}
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search all projects…"
-                aria-label="Search all projects"
-                className="h-9 w-full rounded-[var(--radius-card)] border-[0.5px] border-input bg-field-bg pr-8 pl-9 text-caption text-foreground shadow-plate transition-colors outline-none placeholder:text-muted-foreground-2 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (search) setSearch("");
+                    else setSearchOpen(false);
+                  }
+                }}
+                placeholder="Search projects"
+                aria-label="Search projects"
+                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
               />
               {search && (
                 <button
                   type="button"
                   aria-label="Clear search"
                   onClick={() => setSearch("")}
-                  className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
                 >
                   <X className="size-3" />
                 </button>
               )}
-            </div>
-          )}
+            </label>
+          </Collapse>
 
-          {projects.length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border border-dashed border-border-2 bg-card/40">
-              <EmptyState
-                illustration="folder-empty"
-                title="No projects yet"
-                description="Register repositories across Local, SSH Devbox, or Cloud targets to browse READMEs, commits, files, and threads."
-                action={
-                  <Button size="sm" onClick={() => setAddOpen(true)}>
-                    <Plus className="size-3.5" />
-                    <span>New Project</span>
-                  </Button>
-                }
-              />
-            </div>
-          ) : sections.length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border border-dashed border-border-2 bg-card/40">
-              <EmptyState
-                size="sm"
-                illustration="magnifier"
-                title={`No projects match "${search}"`}
-                action={
-                  <Button variant="outline" size="xs" onClick={() => setSearch("")}>
-                    Clear search
-                  </Button>
-                }
-              />
+          {loading ? (
+            <ProjectListSkeleton />
+          ) : projects.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-16 text-caption text-muted-foreground-2">
+              <Ton618Mark size={20} className="text-muted-foreground-3" />
+              <span>No projects yet.</span>
+              <Button size="xs" variant="ghost" onClick={() => setNewOpen(true)}>
+                <Plus className="size-3" />
+                New project
+              </Button>
             </div>
           ) : (
-            <div className="flex flex-col gap-6">
-              {sections.map((section) => (
-                <SettingsSection
-                  key={section.key}
-                  title={section.label}
-                  count={section.projects.length}
-                >
-                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-                    {section.projects.map((project) => (
-                      <ProjectCard
-                        key={project.id}
-                        project={project}
-                        target={targetsById.get(project.targetId)}
-                        stats={
-                          statsById.get(project.id) ?? {
-                            threadCount: 0,
-                            workingCount: 0,
-                            lastActivityAt: project.updatedAt,
-                          }
-                        }
-                        pinned={pinnedSet.has(project.id)}
-                        onOpen={() => nav.push(`/projects/${project.id}`)}
-                        onTogglePin={() => togglePin(project.id)}
-                        onNewThread={() => launchThread(project)}
-                        onDelete={() => handleDelete(project)}
-                      />
-                    ))}
-                  </div>
-                </SettingsSection>
-              ))}
+            <div className="overflow-hidden">
+              <div className="hidden h-8 items-center gap-3 border-b-[0.5px] border-border-1 px-3 text-micro text-muted-foreground-3 sm:flex">
+                <span className="w-5 shrink-0" />
+                <span className="w-4 shrink-0" />
+                <span className="min-w-0 flex-[1.2]">Name</span>
+                <span className="min-w-0 flex-1">Source</span>
+                <span className="min-w-0 flex-1">Machines</span>
+                <span className="w-16 shrink-0 text-right">Active</span>
+                <span className="w-10 shrink-0 text-right">Threads</span>
+              </div>
+              <FlipGroup signature={visible.map((p) => p.id).join("|")} maxItems={60} className="flex flex-col">
+                {visible.map((project) => (
+                  <ProjectRow
+                    key={project.id}
+                    project={project}
+                    stats={stats.get(project.id)}
+                    pinned={pinnedSet.has(project.id)}
+                    targetsById={targetsById}
+                    expanded={Boolean(expanded[project.id])}
+                    onToggle={() => setExpanded((m) => ({ ...m, [project.id]: !m[project.id] }))}
+                    onOpen={(tab) => nav.push(`/projects/${project.id}${tab ? `?tab=${tab}` : ""}`)}
+                    onTogglePin={() => togglePin(project.id)}
+                    onAddMachine={() => setAddFor(project)}
+                  />
+                ))}
+              </FlipGroup>
+              {visible.length === 0 && (
+                <div className="flex items-center justify-between px-4 py-3 text-caption text-muted-foreground-2">
+                  <span>No project matches “{search}”.</span>
+                  <Button size="xs" variant="ghost" onClick={() => setSearch("")}>
+                    Clear
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      <AddProjectDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        onCreated={(created) => nav.push(`/projects/${created.id}`)}
+      <NewProjectDialog
+        open={newOpen || addFor !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setNewOpen(false);
+            setAddFor(null);
+          }
+        }}
+        addLocationFor={addFor}
+        onAddLocation={(input) => addLocation.mutateAsync(input)}
+        onCreated={(created) => {
+          setExpanded((m) => ({ ...m, [created.id]: true }));
+        }}
       />
+    </div>
+  );
+}
+
+function SourceCell({ project }: { project: Project }): React.JSX.Element {
+  const src = projectSourceLabel(project);
+  const icon =
+    src.kind === "github" ? (
+      <GitHubLogo size={12} className="shrink-0" />
+    ) : src.kind === "git" ? (
+      <Link2 className="size-3 shrink-0" />
+    ) : (
+      <Folder className="size-3 shrink-0" />
+    );
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+      {icon}
+      <span className="truncate">{src.text}</span>
+    </span>
+  );
+}
+
+function ProjectRow({
+  project,
+  stats,
+  pinned,
+  targetsById,
+  expanded,
+  onToggle,
+  onOpen,
+  onTogglePin,
+  onAddMachine,
+}: {
+  project: Project;
+  stats?: ProjectStats;
+  pinned: boolean;
+  targetsById: ReadonlyMap<string, ExecutionTarget>;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpen: (tab?: string) => void;
+  onTogglePin: () => void;
+  onAddMachine: () => void;
+}): React.JSX.Element {
+  const locations = projectLocations(project);
+  const cloud = isCloudProject(project);
+  const summary = locationSummary(project, (id) => targetsById.get(id)?.name);
+  const age = formatCompactAge(stats?.lastActivityAt ?? project.updatedAt);
+
+  return (
+    <div data-flip-key={project.id} data-slot="project-row" data-project-id={project.id} className="border-b-[0.5px] border-border-1 last:border-b-0">
+      <div className="group/prow flex min-h-11 items-center gap-3 rounded-md px-3 transition-colors hover:bg-row-hover">
+        <button
+          type="button"
+          aria-label={expanded ? `Hide where ${project.name} lives` : `Show where ${project.name} lives`}
+          aria-expanded={expanded}
+          data-slot="project-row-expand"
+          onClick={onToggle}
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 transition-transform duration-[var(--motion-base)]", expanded && "rotate-90")} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpen()}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-left outline-none focus-visible:underline"
+        >
+          <ProjectGlyph project={project} size={15} />
+          <span className="flex min-w-0 flex-[1.2] flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-label font-medium text-foreground">{project.name}</span>
+              {pinned && <Pin className="size-3 shrink-0 text-muted-foreground-3" />}
+            </span>
+            <span className="truncate text-micro text-muted-foreground-3 sm:hidden">{summary}</span>
+          </span>
+          <span className="hidden min-w-0 flex-1 sm:flex">
+            <SourceCell project={project} />
+          </span>
+          <span className="hidden min-w-0 flex-1 sm:flex">
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2" />}
+              >
+                {cloud && locations.length === 0 ? <Cloud className="size-3 shrink-0" /> : null}
+                <span className="truncate">{summary}</span>
+              </TooltipTrigger>
+              {(locations.length > 1 || (cloud && locations.length > 0)) && (
+                <TooltipContent side="top" className="flex flex-col items-start gap-0.5">
+                  {cloud && <span>Cloud</span>}
+                  {locations.map((l) => (
+                    <span key={l.targetId}>
+                      {targetsById.get(l.targetId)?.name ?? "Machine"} · {compactPath(l.path)}
+                    </span>
+                  ))}
+                </TooltipContent>
+              )}
+            </Tooltip>
+          </span>
+          <span className="w-16 shrink-0 text-right text-caption text-muted-foreground-3 tabular-nums">
+            {stats && stats.workingCount > 0 ? (
+              <span className="inline-flex items-center justify-end gap-1.5 text-muted-foreground-1">
+                <DotGridLoader size={8} label="Working" />
+                {stats.workingCount}
+              </span>
+            ) : (
+              age
+            )}
+          </span>
+          <span className="hidden w-10 shrink-0 items-center justify-end gap-1 text-caption text-muted-foreground-2 tabular-nums sm:inline-flex">
+            <MessageSquare className="size-3" />
+            {stats?.threadCount ?? 0}
+          </span>
+        </button>
+      </div>
+
+      <Collapse open={expanded} unmountWhenClosed>
+        <ProjectLocations
+          project={project}
+          locations={locations}
+          cloud={cloud}
+          targetsById={targetsById}
+          pinned={pinned}
+          onAddMachine={onAddMachine}
+          onOpen={onOpen}
+          onTogglePin={onTogglePin}
+        />
+      </Collapse>
+    </div>
+  );
+}
+
+function ProjectLocations({
+  project,
+  locations,
+  cloud,
+  targetsById,
+  pinned,
+  onAddMachine,
+  onOpen,
+  onTogglePin,
+}: {
+  project: Project;
+  locations: LocationLike[];
+  cloud: boolean;
+  targetsById: ReadonlyMap<string, ExecutionTarget>;
+  pinned: boolean;
+  onAddMachine: () => void;
+  onOpen: (tab?: string) => void;
+  onTogglePin: () => void;
+}): React.JSX.Element {
+  const removeLocation = useRemoveProjectLocation();
+  const [confirm, setConfirm] = React.useState<string | null>(null);
+
+  const forget = (loc: LocationLike) => {
+    if (loc.primary && confirm !== loc.targetId) {
+      setConfirm(loc.targetId);
+      return;
+    }
+    setConfirm(null);
+    removeLocation.mutate(
+      { projectId: project.id, targetId: loc.targetId },
+      {
+        onSuccess: () => toast.success(`Forgot ${project.name} on ${targetsById.get(loc.targetId)?.name ?? "that machine"}`),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  return (
+    <div data-slot="project-locations" className="flex flex-col gap-0.5 pt-0.5 pr-3 pb-2.5 pl-11 sm:pl-[68px]">
+      {cloud && (
+        <div className="flex h-8 items-center gap-2.5 text-caption">
+          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+          <span className="text-foreground">Cloud</span>
+          <span className="min-w-0 truncate font-mono text-micro text-muted-foreground-3">{project.machineCheckoutPath}</span>
+        </div>
+      )}
+      {locations.map((loc) => {
+        const target = targetsById.get(loc.targetId);
+        const online = target?.status === "online";
+        return (
+          <div key={loc.targetId} data-slot="project-location" className="group/loc flex h-8 items-center gap-2.5 text-caption">
+            {target ? (
+              <DevboxKindIcon kind={getDevboxKind(target)} className="size-3.5 shrink-0 text-muted-foreground-2" />
+            ) : (
+              <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
+            )}
+            <span className="shrink-0 text-foreground">{target?.name ?? "Machine"}</span>
+            <span
+              title={online ? "Online" : "Offline"}
+              className={cn("size-1.5 shrink-0 rounded-full", online ? "bg-success" : "bg-muted-foreground-3")}
+            />
+            <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground-2">{compactPath(loc.path)}</span>
+            {loc.primary && <span className="shrink-0 text-micro text-muted-foreground-3">Home</span>}
+            {confirm === loc.targetId ? (
+              <span className="flex shrink-0 items-center gap-1">
+                <Button size="xs" variant="ghost" onClick={() => setConfirm(null)}>
+                  Keep
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => forget(loc)}>
+                  Forget
+                </Button>
+              </span>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={`Forget ${project.name} on ${target?.name ?? "this machine"}`}
+                      onClick={() => forget(loc)}
+                      disabled={removeLocation.isPending}
+                      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 transition-opacity group-hover/loc:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100"
+                    />
+                  }
+                >
+                  <X className="size-3" />
+                </TooltipTrigger>
+                <TooltipContent side="top">Forget (files stay)</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-1 pt-1">
+        <Button size="xs" variant="ghost" onClick={onAddMachine} className="-ml-2 text-muted-foreground-1">
+          <Plus className="size-3" />
+          Add a machine
+        </Button>
+        <span className="ml-auto flex items-center gap-1">
+          <Button size="xs" variant="ghost" onClick={onTogglePin} className="text-muted-foreground-1">
+            <Pin className="size-3" />
+            {pinned ? "Unpin" : "Pin"}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => onOpen("environment")} className="text-muted-foreground-1">
+            <SlidersHorizontal className="size-3" />
+            Setup
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => onOpen("settings")} className="text-muted-foreground-1">
+            <Settings2 className="size-3" />
+            Settings
+          </Button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const SKELETON_NAMES = ["34%", "22%", "40%", "28%"] as const;
+
+function ProjectListSkeleton(): React.JSX.Element {
+  return (
+    <div aria-hidden="true" className="overflow-hidden">
+      <div className="hidden h-8 border-b-[0.5px] border-border-1 sm:block" />
+      {SKELETON_NAMES.map((w, i) => (
+        <div key={i} className="flex min-h-11 items-center gap-3 border-b-[0.5px] border-border-1 px-3 last:border-b-0">
+          <span className="size-5 shrink-0" />
+          <Skeleton className="size-4 rounded-sm" />
+          <span className="flex min-w-0 flex-[1.2]">
+            <Skeleton className="h-3.5" style={{ width: w }} />
+          </span>
+          <span className="hidden min-w-0 flex-1 sm:flex">
+            <Skeleton className="h-3 w-24" />
+          </span>
+          <span className="hidden min-w-0 flex-1 sm:flex">
+            <Skeleton className="h-3 w-28" />
+          </span>
+          <Skeleton className="h-3 w-10" />
+          <span className="hidden w-10 sm:block" />
+        </div>
+      ))}
     </div>
   );
 }

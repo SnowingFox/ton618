@@ -9,11 +9,9 @@ import {
   Check,
   ChevronRight,
   ChevronsUpDown,
-  CircleDashed,
   Cloud,
   CreditCard,
   FolderGit2,
-  FolderKanban,
   FolderTree,
   GitBranch,
   Lock,
@@ -43,7 +41,6 @@ import {
   useComposerStore,
   useDeleteThread,
   useFleetSummary,
-  useIssues,
   useNodes,
   usePlatform,
   usePrefetchThreadOnHover,
@@ -72,6 +69,8 @@ import {
   type ThemeMode,
 } from "@ton618/core";
 import {
+  Collapse,
+  FlipGroup,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -113,6 +112,8 @@ import { usePinnedProjects } from "../projects/project-ui";
 import { PullRequestBadge } from "../git/pr-badge";
 import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
+import { SidebarFooterNav } from "./sidebar-footer-nav";
+import { filterMyThreads } from "../threads/thread-ownership";
 import {
   computeProjectMove,
   groupSidebarThreads,
@@ -122,6 +123,16 @@ import {
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
 
+/** Captains and crew live status: every thread I can see. */
+export const SIDEBAR_ALL_THREADS_PARAMS = { archived: false, limit: 60 } as const;
+/** The project groups: only threads I created (TON-161); shared-to-me threads are on /threads. */
+export const SIDEBAR_MY_THREADS_PARAMS = {
+  archived: false,
+  participant: "me",
+  participantRole: "creator",
+  limit: 60,
+} as const;
+
 interface SidebarNavItem {
   to: string;
   label: string;
@@ -129,8 +140,8 @@ interface SidebarNavItem {
   match: (pathname: string) => boolean;
 }
 
-// Home and the thread list are reached from New thread and the project groups below;
-// Captains have their own section under the nav.
+// The pages used every day (TON-161). Threads, Issues and Projects are small icons in the
+// bottom row (SidebarFooterNav); Captains have their own section under the nav.
 const NAV_ITEMS: readonly SidebarNavItem[] = [
   {
     to: "/devices",
@@ -143,18 +154,6 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/issues",
-    label: "Issues",
-    icon: CircleDashed,
-    match: (p) => p.startsWith("/issues"),
-  },
-  {
-    to: "/projects",
-    label: "Projects",
-    icon: FolderKanban,
-    match: (p) => p.startsWith("/projects"),
   },
 ];
 
@@ -199,6 +198,7 @@ function SidebarThreadRow({
   return (
     <div
       data-active={active ? "true" : undefined}
+      data-flip-key={`thread:${thread.id}`}
       className={cn(
         "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
         active
@@ -584,7 +584,8 @@ function SidebarBranchSection({
           </span>
         </div>
       </div>
-      {!collapsed && (
+      {/* Opens and closes in height instead of popping (TON-161); closed = unmounted. */}
+      <Collapse open={!collapsed} unmountWhenClosed>
         <div
           id={panelId}
           className="ml-[13px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5"
@@ -601,7 +602,7 @@ function SidebarBranchSection({
             />
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -839,7 +840,7 @@ function SidebarProjectGroupSection({
         </div>
       </div>
 
-      {!collapsed && (
+      <Collapse open={!collapsed} unmountWhenClosed>
         <div id={panelId} className="flex flex-col gap-1.5 pb-1">
           {group.branches.map((branch) =>
             branch.branch === null ? (
@@ -886,7 +887,7 @@ function SidebarProjectGroupSection({
             ),
           )}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -968,7 +969,7 @@ function SidebarAccountFooter({
   };
 
   return (
-    <div className="flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
+    <div className="@container flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -987,8 +988,13 @@ function SidebarAccountFooter({
                 className="size-7 rounded-full object-cover"
               />
             ) : (
-              <span className="grid size-7 place-items-center rounded-full bg-foreground text-[10.5px] font-semibold tracking-wide text-background">
-                {initialsOf(user?.name)}
+              // Flat fallback (owner follow-up 2): the ton618 mark in a hairline circle, not a
+              // filled black disc; the name beside it says who it is.
+              <span
+                title={user?.name ? initialsOf(user.name) : undefined}
+                className="grid size-7 place-items-center rounded-full border-[0.5px] border-border-2 text-foreground/80"
+              >
+                <Ton618Mark size={16} />
               </span>
             )}
             <span
@@ -1014,14 +1020,15 @@ function SidebarAccountFooter({
               {hasMagpie && (
                 <span
                   title="Magpie local gateway connected"
-                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2"
+                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2 @max-[19rem]:hidden"
                 >
                   · <MagpieLogo size={9} /> Magpie
                 </span>
               )}
             </span>
           </span>
-          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
+          {/* A narrow footer (default sidebar width) gives the room to the bottom-row icons. */}
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3 @max-[19rem]:hidden" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" className="w-56">
           <DropdownMenuLabel className="truncate">
@@ -1128,6 +1135,8 @@ function SidebarAccountFooter({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      <SidebarFooterNav onNavigate={onCloseMobile} />
+
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1180,9 +1189,12 @@ export function MainSidebar({
   const bootstrapQuery = useBootstrap();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
-  const threadsQuery = useThreads({ archived: false, limit: 60 });
+  // Captains (and their crew's live status) come from the whole workspace; the project groups,
+  // Pinned and Conversations below show only my threads (TON-161). The Threads page has the rest.
+  const threadsQuery = useThreads(SIDEBAR_ALL_THREADS_PARAMS);
+  const myThreadsQuery = useThreads(SIDEBAR_MY_THREADS_PARAMS);
+  const whoamiQuery = useWhoAmI();
   const fleetQuery = useFleetSummary();
-  const needsYouIssuesQuery = useIssues({ status: "needs_you", limit: 50 });
 
   const updateThread = useUpdateThread();
   const updateProject = useUpdateProject();
@@ -1227,14 +1239,29 @@ export function MainSidebar({
     return set;
   }, [targetsById]);
   const threads = React.useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
+  // The server already scopes the list to me; the guard drops a teammate's thread that a
+  // realtime `thread.created` patch drops into every list cache before the refetch lands.
+  const myThreads = React.useMemo(
+    () => filterMyThreads(myThreadsQuery.data ?? [], whoamiQuery.data, { creatorOnly: true }),
+    [myThreadsQuery.data, whoamiQuery.data],
+  );
   const { pinned, groups } = React.useMemo(
-    () => groupSidebarThreads(threads, projects, pinnedProjects),
-    [threads, projects, pinnedProjects],
+    () => groupSidebarThreads(myThreads, projects, pinnedProjects),
+    [myThreads, projects, pinnedProjects],
+  );
+  const sidebarFlipSignature = React.useMemo(
+    () =>
+      [
+        ...pinned.map((t) => t.id),
+        "|",
+        ...groups.flatMap((g) => [g.key, ...g.branches.flatMap((b) => [b.key, ...b.threads.map((t) => t.id)])]),
+      ].join(","),
+    [pinned, groups],
   );
   // First load only (`isPending` = no data yet). Grouping needs the projects too, else
   // threads would flash under "Conversations" before moving into their project.
   const groupsLoading =
-    threadsQuery.isPending ||
+    myThreadsQuery.isPending ||
     (projectsQuery.isPending && !bootstrapQuery.data?.projects);
 
   const fleetBadge = fleetQuery.data
@@ -1244,12 +1271,6 @@ export function MainSidebar({
         ? { value: fleetQuery.data.workingCount, strong: false }
         : null
     : null;
-
-  const needsYouIssuesCount = needsYouIssuesQuery.data?.length ?? 0;
-  const issuesBadge =
-    needsYouIssuesCount > 0
-      ? { value: needsYouIssuesCount, strong: true }
-      : null;
 
   const handlePinToggle = (thread: Thread) => {
     updateThread.mutate(
@@ -1434,12 +1455,7 @@ export function MainSidebar({
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.match(nav.pathname);
-          const badge =
-            item.to === "/fleet"
-              ? fleetBadge
-              : item.to === "/issues"
-                ? issuesBadge
-                : null;
+          const badge = item.to === "/fleet" ? fleetBadge : null;
           return (
             <AppLink
               key={item.to}
@@ -1478,6 +1494,9 @@ export function MainSidebar({
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
 
+        {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
+            the order of ids: live status updates never measure anything. */}
+        <FlipGroup signature={sidebarFlipSignature} className="flex flex-col gap-3">
         {!groupsLoading && pinned.length > 0 && (
           <div data-slot="sidebar-pinned" className="flex flex-col gap-0.5">
             <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
@@ -1502,7 +1521,8 @@ export function MainSidebar({
           <SidebarGroupsSkeleton />
         ) : groups.length === 0 ? (
           pinned.length === 0 && (
-            <div className="px-2 py-3 text-micro text-muted-foreground-3">
+            <div className="flex items-center gap-2 px-2 py-3 text-micro text-muted-foreground-3">
+              <Ton618Mark size={14} className="text-muted-foreground-3" />
               No threads yet
             </div>
           )
@@ -1572,6 +1592,7 @@ export function MainSidebar({
             />
           ))
         )}
+        </FlipGroup>
       </div>
 
       {/* Background jobs, directly above the account footer. Credits never alert here: they

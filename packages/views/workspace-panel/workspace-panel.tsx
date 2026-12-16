@@ -41,6 +41,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
+  SlideIndicator,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -523,8 +524,13 @@ export function WorkspacePanel({
         <div
           role="tablist"
           aria-label="Workspace views"
-          className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          className="no-scrollbar relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
+          {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
+          <SlideIndicator
+            activeKey={activeTab}
+            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+          />
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
@@ -543,11 +549,12 @@ export function WorkspacePanel({
                 key={tab}
                 role="presentation"
                 data-tab={tab}
+                data-indicator-key={tab}
                 className={cn(
                   "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
                   closeable ? "pl-2 pr-1" : "px-2",
                   selected
-                    ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+                    ? "text-foreground"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                 )}
               >

@@ -1303,11 +1303,21 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			// repoCwd is the project's main checkout on this target: its own cwd on its own
 			// target; elsewhere a clone of its repository (ProjectCheckoutPath), when it has one.
 			repoCwd := ""
+			// TON-161: where this project is recorded on this target (a second machine of the
+			// same person), "" when nothing is recorded or the target is the project's own.
+			recorded := ""
+			if !sameTarget {
+				recorded = c.recordedProjectCheckout(ctx, tgtCfg, proj)
+			}
 			if sameTarget {
 				repoCwd = strings.TrimSpace(proj.Cwd)
-			} else if effectiveCwd == strings.TrimSpace(proj.Cwd) {
+			} else if effectiveCwd == strings.TrimSpace(proj.Cwd) && effectiveCwd != recorded {
 				// A project path from another target doesn't exist here.
 				effectiveCwd = ""
+			}
+			if !sameTarget && effectiveCwd == "" && strings.TrimSpace(proj.RepoURL) == "" && recorded != "" {
+				// A folder project has nothing to clone: run in its folder on this machine.
+				effectiveCwd = recorded
 			}
 			// Ensure the checkout when the turn would run in it or branch off it (a cwd already
 			// pointing at it is verified too: a recreated machine has a fresh volume).

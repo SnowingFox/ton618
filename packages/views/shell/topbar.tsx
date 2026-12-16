@@ -115,3 +115,55 @@ export function TopBar({
     </header>
   );
 }
+
+/**
+ * A small flat icon action for a page header (TON-161): 28px, no fill, no border, tooltip below.
+ * Page headers use these instead of filled buttons or search strips: search, +, filter, view.
+ * Renders a link when `to` is set, else a button; `pressed` marks a toggle that is on.
+ */
+export function HeaderIconButton({
+  label,
+  shortcut,
+  pressed,
+  onClick,
+  children,
+  className,
+  "data-slot": dataSlot,
+}: {
+  label: string;
+  shortcut?: string;
+  pressed?: boolean;
+  onClick?: () => void;
+  children: React.ReactNode;
+  className?: string;
+  "data-slot"?: string;
+}): React.JSX.Element {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-pressed={pressed}
+            data-slot={dataSlot}
+            onClick={onClick}
+            className={cn(
+              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 [&_svg]:size-3.5",
+              pressed
+                ? "bg-row-active text-foreground"
+                : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
+              className,
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {shortcut ? <span className="ml-1.5 text-muted-foreground-3">{shortcut}</span> : null}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

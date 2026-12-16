@@ -9,6 +9,7 @@ import {
   TON618_DETAILED_RECTS,
   TON618_DETAILED_VIEWBOX,
   TON618_FAVICON_SVG,
+  TON618_FLAT_VIEWBOX,
   TON618_SMALL_RECTS,
   TON618_SMALL_VIEWBOX,
   Ton618AppIcon,
@@ -48,9 +49,27 @@ describe("Ton618Mark", () => {
     assertNonOverlappingIntegerRects(TON618_DETAILED_RECTS, TON618_DETAILED_VIEWBOX)
   })
 
-  test("automatically selects small sprite below 28px and detailed halftone mark at 28px+", () => {
+  test("defaults to the flat single-colour mark at every size (TON-161)", () => {
+    for (const size of [16, 20, 32, 48]) {
+      const html = renderToStaticMarkup(React.createElement(Ton618Mark, { size, className: "text-foreground" }))
+      expect(html).toContain(`viewBox="0 0 ${TON618_FLAT_VIEWBOX} ${TON618_FLAT_VIEWBOX}"`)
+      expect(html).toContain('data-detail="flat"')
+      expect(html).toContain(`width="${size}"`)
+      expect(html).toContain('stroke="currentColor"')
+      expect(html).not.toContain("<rect x=\"0\"")
+      expect(html).not.toContain("crispEdges")
+    }
+    // Two marks on one page never share a mask id.
+    const twice = renderToStaticMarkup(
+      React.createElement("div", null, React.createElement(Ton618Mark), React.createElement(Ton618Mark)),
+    )
+    const ids = [...twice.matchAll(/mask id="([^"]+)"/g)].map((m) => m[1])
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  test("auto still switches between the pixel sprite below 28px and the halftone mark at 28px+", () => {
     const smallHtml = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: 18, className: "text-foreground" })
+      React.createElement(Ton618Mark, { size: 18, detail: "auto", className: "text-foreground" })
     )
     expect(smallHtml).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
     expect(smallHtml).toContain('width="18"')
@@ -61,6 +80,7 @@ describe("Ton618Mark", () => {
     const detailedHtml = renderToStaticMarkup(
       React.createElement(Ton618Mark, {
         size: TON618_DETAILED_MIN_SIZE,
+        detail: "auto",
         className: "text-foreground/90",
       })
     )
@@ -81,7 +101,7 @@ describe("Ton618Mark", () => {
     expect(forcedSmall).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
 
     const forcedDetailed = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: "2rem" })
+      React.createElement(Ton618Mark, { size: "2rem", detail: "auto" })
     )
     expect(forcedDetailed).toContain(
       `viewBox="0 0 ${TON618_DETAILED_VIEWBOX} ${TON618_DETAILED_VIEWBOX}"`

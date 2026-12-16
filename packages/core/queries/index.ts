@@ -30,6 +30,7 @@ import type {
   SetThreadWorktreeInput,
   SendTurnResult,
   UpdateProjectInput,
+  AddProjectLocationInput,
   UpdateProviderInput,
   UpdateTargetInput,
   UpdateThreadInput,
@@ -1728,6 +1729,32 @@ export function useUpdateProject() {
       },
     },
   );
+}
+
+/** The project also lives on one more of my machines (TON-161). */
+export function useAddProjectLocation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { projectId: string } & AddProjectLocationInput>({
+    mutationFn: ({ projectId, ...input }) => api.addProjectLocation(projectId, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+/** Forget where the project lives on one machine (files are never touched). */
+export function useRemoveProjectLocation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { projectId: string; targetId: string }>({
+    mutationFn: ({ projectId, targetId }) => api.removeProjectLocation(projectId, targetId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
 }
 
 export function useDeleteProject() {
