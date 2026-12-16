@@ -153,10 +153,17 @@
   --primary-soft: oklch(0% 0 0 / 0.06);
   --primary-soft-hover: oklch(0% 0 0 / 0.1);
   --primary-text: oklch(99% 0 0);
-  --ring: oklch(24% 0.004 270);
-  /* A switch that is on: soft graphite, never a black pill (TON-170). */
-  --switch-on: color-mix(in oklch, var(--fg) 62%, var(--bg));
-  --switch-thumb-on: var(--card);
+  /*
+   * The ONE calm accent (TON-170, owner: Capy-like indigo, toned down). Only for: a switch that
+   * is on, a checked box, focus rings, unread / count dots and single-series charts. Buttons and
+   * text stay neutral.
+   */
+  --tint: oklch(56% 0.15 266);
+  --tint-soft: color-mix(in oklch, var(--tint) 12%, transparent);
+  --tint-text: oklch(100% 0 0);
+  --ring: var(--tint);
+  --switch-on: var(--tint);
+  --switch-thumb-on: oklch(100% 0 0);
 
   /* Muted brick red: danger text and icons read calm, never saturated (TON-170). */
   --destructive: oklch(54% 0.155 27);
@@ -284,9 +291,11 @@
   --primary-text: oklch(14% 0.003 270);
   --primary-soft: oklch(100% 0 0 / 0.09);
   --primary-soft-hover: oklch(100% 0 0 / 0.14);
-  --ring: oklch(78% 0.004 270);
-  --switch-on: color-mix(in oklch, var(--fg) 34%, var(--bg));
-  --switch-thumb-on: oklch(96% 0.002 270);
+  --tint: oklch(64% 0.13 266);
+  --tint-soft: color-mix(in oklch, var(--tint) 18%, transparent);
+  --ring: var(--tint);
+  --switch-on: var(--tint);
+  --switch-thumb-on: oklch(100% 0 0);
 
   --destructive: oklch(66% 0.14 25);
   --destructive-soft: color-mix(in oklch, var(--destructive) 16%, transparent);
