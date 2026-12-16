@@ -131,6 +131,67 @@ describe("job card (TON-151)", () => {
     const bare = step("solo", "todo");
     expect(wantsTallJobs(flow([bare]), new Set())).toBe(false);
     expect(wantsTallJobs(flow([{ ...bare, status: "in_progress" }]), new Set(["solo"]))).toBe(true);
+    // A done step's ref or a note counts too (TON-157: the meta line carries it).
+    expect(wantsTallJobs(flow([done]), new Set())).toBe(true);
+    expect(wantsTallJobs(flow([{ ...bare, note: "blocked on review" }]), new Set())).toBe(true);
+  });
+});
+
+describe("compact job card (TON-157)", () => {
+  const long = step("ctx", "in_progress", {
+    title: "Context（含知识包自进化）with a title long enough to wrap twice in the old card",
+    startedAt: "2026-12-15T05:14:04Z",
+    thread: crew("th-383", "TH-383", "running"),
+    issue: { id: "iss-1", code: "ARC-1", title: "Context", status: "in_progress" },
+  });
+  const titleOf = (html: string) => html.slice(html.indexOf('data-slot="job-title"') - 200, html.indexOf('data-slot="job-title"') + 200);
+
+  test("the title is a single truncated line, never clamped to two", () => {
+    for (const tall of [true, false]) {
+      const html = card(long, true, tall);
+      expect(html).toContain('data-slot="job-title"');
+      expect(titleOf(html)).toMatch(/class="[^"]*\btruncate\b/);
+      expect(html).not.toContain("line-clamp");
+    }
+  });
+
+  test("the meta line shows the loader and the time only while at work; otherwise the ref", () => {
+    const atWork = card(long, true);
+    const meta = atWork.slice(atWork.indexOf('data-slot="job-meta"'));
+    expect(meta).toContain(LOADER);
+    expect(meta).toContain('data-slot="duration-roll"');
+
+    const stopped = card(long, false);
+    expect(loaders(stopped)).toBe(0);
+    const quiet = stopped.slice(stopped.indexOf('data-slot="job-meta"'));
+    expect(quiet).toContain("TH-383");
+    expect(quiet).not.toContain('data-slot="duration-roll"');
+
+    // Done steps keep their ref (muted) on the meta line, never the loader.
+    const finished = card(done, false);
+    expect(loaders(finished)).toBe(0);
+    expect(finished.slice(finished.indexOf('data-slot="job-meta"'))).toContain("TH-398");
+
+    // A needs-you step with only a note shows the note; nothing linked and no note: no meta line.
+    const noted = card(step("ask", "needs_you", { note: "pick a  vendor\n first" }), false);
+    expect(noted).toContain("pick a vendor first");
+    expect(card(step("bare", "todo"), false)).not.toContain('data-slot="job-meta"');
+  });
+
+  test("jobs stay small: short, and they do not stretch to fill a wide column", () => {
+    const one = fitGeo(1200, layoutRun([long]), true);
+    expect(one.nodeH).toBeLessThanOrEqual(40);
+    expect(one.nodeW).toBeLessThanOrEqual(152);
+    // FL-12's shape: three stages fit comfortably in a narrow graph column.
+    const fl12 = [
+      step("a", "done"),
+      step("b", "done"),
+      step("c", "in_progress"),
+      step("d", "done", { after: ["b"] }),
+      step("e", "needs_you", { after: ["a", "c", "d"] }),
+    ];
+    const geo = fitGeo(560, layoutRun(fl12), true);
+    expect(geo.stageW.every((w) => w === geo.nodeW)).toBe(true);
   });
 });
 

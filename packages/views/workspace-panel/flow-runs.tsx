@@ -62,8 +62,9 @@ export interface Geo {
   /** Per-stage width: finished stages fold to a glyph when the run would not fit. */
   stageW: number[];
   /**
-   * Two-line jobs: a title of up to two lines over a meta line (the crew's ref, or the loader and
-   * the running time). Runs with nothing under any title keep one-line jobs.
+   * Two-line jobs (TON-157): a one-line title over a meta line (the loader and the running time
+   * while the crew works, else the step's ref or note). Runs with nothing to say under any title
+   * keep one-line jobs.
    */
   tall: boolean;
 }
@@ -73,17 +74,24 @@ const colX = (g: Geo, stage: number) => g.padX + g.stageW.slice(0, stage).reduce
 const colW = (g: Geo, stage: number) => g.stageW[stage] ?? g.nodeW;
 const rowY = (g: Geo, pos: number) => g.padY + pos * pitchOf(g);
 const FOLDED_W = 30;
-/** One-line job height; tall jobs fit two title lines and the meta line. */
+/** One-line job height; tall jobs fit the title line and the meta line, nothing more (TON-157). */
 const NODE_H = 30;
-const TALL_NODE_H = 60;
+const TALL_NODE_H = 40;
+/**
+ * Jobs never stretch to fill a wide column: the owner wants a dense graph, not airy cards
+ * (TON-157; TON-151's cards were up to 216×60). Short titles stay whole at 152px; longer ones
+ * truncate and the hover has the rest.
+ */
+const NODE_MIN_W = 112;
+const NODE_MAX_W = 152;
 
 /**
- * Fit the run's stages into the width available. Jobs stay readable (≥132px); when that is
- * still too wide, stages whose jobs are all finished fold to a square glyph so the live part
- * of the plan keeps its room. Beyond that the run scrolls sideways.
+ * Fit the run's stages into the width available. Jobs stay readable (≥112px) and never grow
+ * past 152px; when that is still too wide, stages whose jobs are all finished fold to a square
+ * glyph so the live part of the plan keeps its room. Beyond that the run scrolls sideways.
  */
 export function fitGeo(avail: number, layout: RunLayout, tall: boolean): Geo {
-  const g = { nodeH: tall ? TALL_NODE_H : NODE_H, rowGap: tall ? 10 : 8, colGap: 22, padX: 4, padY: 4, minW: 132, maxW: 216 };
+  const g = { nodeH: tall ? TALL_NODE_H : NODE_H, rowGap: 6, colGap: 16, padX: 4, padY: 4, minW: NODE_MIN_W, maxW: NODE_MAX_W };
   const n = Math.max(1, layout.stageCount);
   const room = avail - 2 * g.padX - (n - 1) * g.colGap;
   let nodeW = Math.max(g.minW, Math.min(g.maxW, Math.floor(room / n)));
@@ -182,7 +190,13 @@ export function JobCard({
         : "border-border-2";
   const glyph = (
     <span key={step.status} className={cn("inline-flex shrink-0", waiting && "opacity-60")}>
-      <IssueStatusGlyph status={step.status} size={geo.tall ? 14 : 13} />
+      <IssueStatusGlyph status={step.status} size={13} />
+    </span>
+  );
+  // The title is always one line (TON-157); the full title is in the hover.
+  const title = (
+    <span data-slot="job-title" className={cn("min-w-0 flex-1 truncate leading-4", geo.tall ? "text-[12.5px]" : "text-caption", geo.tall && !finished && !waiting && "font-medium", tone)}>
+      {step.title}
     </span>
   );
   if (!geo.tall) {
@@ -196,53 +210,47 @@ export function JobCard({
         )}
       >
         {glyph}
-        <span className={cn("min-w-0 flex-1 truncate text-caption", tone)}>{step.title}</span>
+        {title}
         {working && (
           <span className={cn(META, "inline-flex shrink-0 items-center gap-1.5")}>
             <WorkingMark />
-            {geo.nodeW >= 184 && ms > 0 && <DurationRoll ms={ms} align="end" />}
           </span>
         )}
       </div>
     );
   }
-  // The owner's reference (TON-151): glyph on the left, the title on up to two lines, and under
-  // it the loader with the running time while the crew works, else the crew's ref.
-  const meta = !finished && (working || ref);
+  // Two short lines (TON-157): the glyph and the title on one line; under it, muted and small,
+  // the loader with the running time while the crew works, else the step's ref and note.
+  const note = step.note?.replace(/\s+/g, " ").trim() ?? "";
   return (
     <div
       data-working={working || undefined}
       className={cn(
-        "relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-lg border-[0.5px] bg-card pl-3 pr-2.5",
+        "relative flex h-full w-full flex-col justify-center overflow-hidden rounded-md border-[0.5px] bg-card px-2",
         border,
         overlay && "border-foreground/40",
       )}
     >
-      {glyph}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
-          className={cn(
-            "text-[12.5px] leading-[16px] [overflow-wrap:anywhere]",
-            meta ? "line-clamp-2" : "line-clamp-3",
-            finished || waiting ? "" : "font-medium",
-            tone,
-          )}
-        >
-          {step.title}
-        </span>
-        {meta && (
-          <span data-slot="job-meta" className={cn(META, "flex min-w-0 items-center gap-1.5")}>
-            {working ? (
-              <>
-                <WorkingMark />
-                {ms > 0 ? <DurationRoll ms={ms} /> : ref && <span className="min-w-0 truncate">{ref}</span>}
-              </>
-            ) : (
-              <span className="min-w-0 truncate">{ref}</span>
-            )}
-          </span>
-        )}
+      <span className="flex min-w-0 items-center gap-1.5">
+        {glyph}
+        {title}
       </span>
+      {(working || ref || note) && (
+        <span data-slot="job-meta" className={cn(META, "flex min-w-0 items-center gap-1.5 pl-[19px]", (finished || waiting) && "text-muted-foreground-3")}>
+          {working ? (
+            <>
+              <WorkingMark />
+              {ms > 0 ? <DurationRoll ms={ms} /> : ref && <span className="min-w-0 truncate">{ref}</span>}
+            </>
+          ) : (
+            <>
+              {ref && <span className="shrink-0">{ref}</span>}
+              {/* A note is prose: the sans face reads better (CJK especially) than the mono refs. */}
+              {note && <span className="min-w-0 truncate font-sans text-[11px]">{note}</span>}
+            </>
+          )}
+        </span>
+      )}
     </div>
   );
 }
@@ -252,12 +260,12 @@ function GhostCard({ ghost, captain, tall }: { ghost: RunGhost; captain: string;
     <div
       title={ghost.live ? "Drop to propose" : `Proposed · ${captain} applies`}
       className={cn(
-        "flex h-full w-full items-center gap-2 overflow-hidden border border-dashed px-3",
-        tall ? "rounded-lg" : "rounded-md",
+        "flex h-full w-full items-center gap-2 overflow-hidden rounded-md border border-dashed",
+        tall ? "px-2" : "px-3",
         ghost.live ? "border-foreground/45 bg-foreground/[0.03]" : "border-foreground/25",
       )}
     >
-      <span className={cn("min-w-0 flex-1 text-caption text-muted-foreground-1", tall ? "line-clamp-2" : "truncate")}>{ghost.title}</span>
+      <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{ghost.title}</span>
     </div>
   );
 }
@@ -475,8 +483,7 @@ function JobNode({
                 drag.listeners?.onKeyDown?.(e);
               }}
               className={cn(
-                "size-full outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring/40",
-                geo.tall && w >= geo.nodeW ? "rounded-lg" : "rounded-md",
+                "size-full rounded-md outline-none transition-opacity duration-200 focus-visible:ring-2 focus-visible:ring-ring/40",
                 draggable && !isStepFinished(step) ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
                 step.status === "todo" && step.waiting && "opacity-70",
                 (drag.isDragging || proposed) && "opacity-35",
@@ -742,12 +749,12 @@ function NeedsYouCount({ n }: { n: number }) {
 }
 
 /**
- * Two-line jobs when any job has something to say under its title (its crew's ref, or the loader
- * and the running time): the owner's reference look (TON-151). Plans with nothing linked keep
- * the compact one-line jobs.
+ * Two-line jobs when any job has something to say under its title: the loader and the running
+ * time, its ref (issue, thread, PR) or a note (TON-157). Plans with nothing linked keep one-line
+ * jobs.
  */
 export function wantsTallJobs(flow: Flow, working: ReadonlySet<string>): boolean {
-  return flow.steps.some((s) => !isStepFinished(s) && (working.has(s.key) || stepRef(s) !== ""));
+  return flow.steps.some((s) => working.has(s.key) || stepRef(s) !== "" || !!s.note?.trim());
 }
 
 function RunRow({
