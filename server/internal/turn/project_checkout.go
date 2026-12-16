@@ -249,6 +249,24 @@ func (c *Coordinator) forgetCheckoutFailure(tgtCfg protocol.ExecutionTarget, pro
 	c.checkouts.mu.Unlock()
 }
 
+// recordedProjectCheckout is the path recorded for project on a device target (TON-161:
+// a project kept on several machines), "" when none is recorded or this is a cloud machine.
+func (c *Coordinator) recordedProjectCheckout(ctx context.Context, tgtCfg protocol.ExecutionTarget, project protocol.Project) string {
+	if tgtCfg.MachineID != "" {
+		return ""
+	}
+	store, ok := c.store.(CheckoutStore)
+	if !ok {
+		return ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if p, _, err := store.GetProjectCheckoutPath(cctx, project.ID, tgtCfg.ID); err == nil {
+		return strings.TrimSpace(p)
+	}
+	return ""
+}
+
 // cachedProjectCheckout is the checkout path for out-of-band requests that must not clone
 // (/btw, titles, rewind): the path a turn already ensured, else the recorded device checkout,
 // else on a machine the fixed /workspace/<name>; "" otherwise.

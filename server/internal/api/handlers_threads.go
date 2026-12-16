@@ -37,7 +37,27 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		Status:          protocol.ThreadStatus(strings.TrimSpace(q.Get("status"))),
 		Query:           strings.TrimSpace(q.Get("q")),
 		IncludeArchived: strings.EqualFold(q.Get("archived"), "true"),
+		ArchivedOnly:    strings.EqualFold(q.Get("archived"), "only"),
 		CaptainID:       strings.TrimSpace(q.Get("captainId")),
+	}
+	// participant=me|<userId> (TON-161): threads that user created or may edit. Visibility is
+	// unchanged, so another member's private threads stay hidden whatever is asked.
+	if part := strings.TrimSpace(q.Get("participant")); part != "" {
+		if strings.EqualFold(part, "me") {
+			filter.ParticipantUserID = s.callerUserID(r)
+			// Local mode: rows without a creator are the local owner's own (older builds).
+			filter.ParticipantIncludeUnowned = s.cfg.AuthMode != "jwt"
+			if filter.ParticipantUserID == "" && !filter.ParticipantIncludeUnowned {
+				writeJSON(w, http.StatusOK, []protocol.Thread{})
+				return
+			}
+			if filter.ParticipantUserID == "" {
+				// Only unowned rows match: use a value no creator column can hold.
+				filter.ParticipantUserID = "~unowned~"
+			}
+		} else {
+			filter.ParticipantUserID = part
+		}
 	}
 	if rawCap := strings.TrimSpace(q.Get("isCaptain")); rawCap != "" {
 		b := strings.EqualFold(rawCap, "true") || rawCap == "1"
@@ -281,6 +301,19 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			foreignCheckout = targetID != proj.TargetID && strings.TrimSpace(proj.RepoURL) != ""
 			if cwd == "" && targetID == proj.TargetID {
 				cwd = proj.Cwd
+			}
+			// TON-161: a project can live on several of the caller's machines. On another one
+			// a repository project resolves its recorded checkout at turn start (verified, and
+			// re-cloned when it went away), so a cwd naming that checkout is left to it; a
+			// folder project has nothing to clone, so its recorded folder is the cwd.
+			if targetID != "" && targetID != proj.TargetID {
+				if recorded := s.projectCwdOnTarget(ctx, proj, targetID); recorded != "" {
+					if foreignCheckout && sameDirPath(cwd, recorded) {
+						cwd = ""
+					} else if cwd == "" && !foreignCheckout {
+						cwd = recorded
+					}
+				}
 			}
 			if branch == "" && in.CreateWorktree {
 				branch = proj.DefaultBranch
@@ -896,8 +929,13 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			if in.Cwd == nil {
 				existing.Cwd = ""
 				if existing.ProjectID != "" {
-					if proj, err := s.db.GetProject(r.Context(), existing.ProjectID); err == nil && proj.TargetID == newTargetID {
-						existing.Cwd = proj.Cwd
+					if proj, err := s.db.GetProject(r.Context(), existing.ProjectID); err == nil {
+						if proj.TargetID == newTargetID {
+							existing.Cwd = proj.Cwd
+						} else if strings.TrimSpace(proj.RepoURL) == "" {
+							// A folder project on another of the caller's machines (TON-161).
+							existing.Cwd = s.projectCwdOnTarget(r.Context(), proj, newTargetID)
+						}
 					}
 				}
 			}

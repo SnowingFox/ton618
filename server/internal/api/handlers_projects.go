@@ -24,7 +24,7 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list projects failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, s.withProjectLocations(r, items))
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +44,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Instructions    string             `json:"instructions"`
 		Color           string             `json:"color"`
 		IssuePrefix     string             `json:"issuePrefix"`
+		// Empty (TON-161): a new, empty folder on one of the caller's devices (git-initialized),
+		// at ~/.ton618/workbench/<name> unless cwd says otherwise.
+		Empty bool `json:"empty"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -84,6 +87,28 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	// when cloning from GitHub) is a cloud project. Nothing is cloned now: each cloud machine a
 	// thread runs on checks it out under /workspace with the App's short-lived tokens.
 	cloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
+	if in.Empty {
+		if cloud || targetID == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "an empty project needs one of your devices")
+			return
+		}
+		if repoURL != "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "an empty project has no repository")
+			return
+		}
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "name is required")
+			return
+		}
+		if cwd == "" {
+			slug := protocol.MachineCheckoutName(protocol.Project{Name: name})
+			cwd = protocol.WorkbenchRoot + "/" + slug
+		}
+		if err := target.ValidateTargetPath(cwd); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "cwd: "+err.Error())
+			return
+		}
+	}
 	if cloud {
 		targetID = ""
 	} else if targetID == "" {
@@ -146,6 +171,19 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				execTarget = built
 			}
 		}
+	}
+
+	if in.Empty {
+		if execTarget == nil {
+			writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
+			return
+		}
+		made, err := makeEmptyProjectDir(ctx, execTarget, cwd)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "create_failed", err.Error())
+			return
+		}
+		cwd = made
 	}
 
 	if !cloud && repoURL != "" {
@@ -216,7 +254,38 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.broadcastProjectsUpdated(wsID)
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, s.withProjectLocationsOne(r, created))
+}
+
+// makeEmptyProjectDir creates dir on the device (an existing folder is reused as is), starts a git
+// repository in it when it has none, and returns its absolute path there.
+func makeEmptyProjectDir(ctx context.Context, execTarget target.ExecutionTarget, dir string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{
+		Command: `p=` + target.ShellPathExpr(dir) + `
+if [ -e "$p" ] && [ ! -d "$p" ]; then echo "$p exists and is not a folder" >&2; exit 2; fi
+mkdir -p -- "$p" && cd -- "$p" || exit 1
+if [ ! -e .git ]; then git init -q 2>/dev/null || true; fi
+pwd -P`,
+		Shell:   true,
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		return "", fmt.Errorf("create folder: %w", err)
+	}
+	if res == nil || res.ExitCode != 0 {
+		msg := "could not create the folder"
+		if res != nil && strings.TrimSpace(res.Stderr) != "" {
+			msg = strings.TrimSpace(res.Stderr)
+		}
+		return "", errors.New(msg)
+	}
+	out := strings.TrimSpace(res.Stdout)
+	if out == "" {
+		return dir, nil
+	}
+	return out, nil
 }
 
 // shellExpandHomeExpr is target.ShellPathExpr: one safe sh word, "~/" expanded on the target.
@@ -359,7 +428,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.broadcastProjectsUpdated(updated.WorkspaceID)
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, updated))
 }
 
 // projectSharedConfigChanged reports whether a project PATCH changes what runs in, or steers,
