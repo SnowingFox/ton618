@@ -30,7 +30,7 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, proj)
+	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, proj))
 }
 
 func (s *Server) resolveProjectTarget(ctx context.Context, projectID string) (protocol.Project, target.ExecutionTarget, error) {

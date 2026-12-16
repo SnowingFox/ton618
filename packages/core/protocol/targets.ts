@@ -148,6 +148,8 @@ export interface DirEntry {
   name: string;
   isGitRepo?: boolean;
   branch?: string;
+  /** The repository's origin URL, credentials stripped (folder browser). */
+  remoteUrl?: string;
   hasChildren?: boolean;
   modifiedAt?: string;
 }
@@ -403,6 +405,23 @@ export interface Project {
   repoUrl?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */
   machineCheckoutPath?: string;
+  /**
+   * Where the project lives on the caller's own machines (TON-161): its home (targetId + cwd)
+   * first, then every recorded checkout. Only targets the caller may use are listed; the server
+   * keeps the paths, never the code.
+   */
+  locations?: ProjectLocation[];
+}
+
+/** One machine a project is checked out on, and where (TON-161). */
+export interface ProjectLocation {
+  targetId: string;
+  path: string;
+  /** The project's own target and path (`Project.targetId` / `cwd`). */
+  primary: boolean;
+  /** A pre-workbench checkout kept in place (TON-77). */
+  legacy?: boolean;
+  updatedAt?: string;
 }
 
 export interface ProjectCommit {

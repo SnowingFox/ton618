@@ -15,6 +15,7 @@ import { AddThisComputerPromptHost } from "../machines/add-this-computer-prompt"
 import { ShellMobileContext } from "./mobile-context";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { MainSidebar } from "./sidebar";
+import { NewThreadPalette } from "../threads/new-thread-palette";
 
 /** Bot id from `/bots/:id` (or legacy `/captains/:id`), else null. */
 export function botIdFromPathname(pathname: string): string | null {
@@ -223,6 +224,9 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <AddThisComputerPromptHost />
+        </SectionErrorBoundary>
+        <SectionErrorBoundary>
+          <NewThreadPalette />
         </SectionErrorBoundary>
         </div>
       </ShellMobileContext.Provider>

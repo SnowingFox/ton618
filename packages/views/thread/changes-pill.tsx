@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  AutoWidth,
   NumberRoll,
   Tooltip,
   TooltipContent,
@@ -148,7 +149,8 @@ export function ComposerChangesPill({
           deletions={stats.deletions}
           modified={stats.modified}
         />
-        <span className="inline-flex items-center gap-1.5 font-normal">
+        {/* The label eases to its new width when the counts change (TON-161). */}
+        <AutoWidth innerClassName="gap-1.5 font-normal">
           {stats.additions > 0 && (
             <NumberRoll
               value={stats.additions}
@@ -171,7 +173,7 @@ export function ComposerChangesPill({
               {stats.fileCount} {stats.fileCount === 1 ? "file" : "files"}
             </span>
           )}
-        </span>
+        </AutoWidth>
       </TooltipTrigger>
       <TooltipContent side="top">
         {active ? "Hide Changes Review" : `Review Changes (${tooltipSummary})`}

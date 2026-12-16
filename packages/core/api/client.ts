@@ -353,6 +353,20 @@ export interface CreateProjectInput {
   instructions?: string;
   color?: string;
   issuePrefix?: string;
+  /**
+   * A new, empty folder on a device (`targetId` must be a device): created and git-initialized
+   * there, at `~/.ton618/workbench/<name>` unless `cwd` is given (TON-161).
+   */
+  empty?: boolean;
+}
+
+/** POST /api/projects/{id}/locations: the project also lives on this machine (TON-161). */
+export interface AddProjectLocationInput {
+  targetId: string;
+  /** Folder on that machine; defaults to the workbench clone path for a repository project. */
+  path?: string;
+  /** Clone the project's repository there when the folder is missing. */
+  clone?: boolean;
 }
 
 export interface UpdateProjectInput {
@@ -435,7 +449,15 @@ export interface ListThreadsParams {
   projectId?: string;
   targetId?: string;
   status?: ThreadStatus;
-  archived?: boolean;
+  /** true includes archived threads; "only" lists archived threads only. */
+  archived?: boolean | "only";
+  /**
+   * "me" (or a user id): only threads that user created or may edit (TON-161). Never widens
+   * visibility: another member's private threads stay hidden.
+   */
+  participant?: string;
+  /** With `participant`: "creator" keeps only threads that user created (the sidebar). */
+  participantRole?: "creator";
   captainId?: string;
   isCaptain?: boolean;
   q?: string;
@@ -1600,6 +1622,20 @@ export class Ton618ApiClient {
     });
   }
 
+  addProjectLocation(projectId: string, input: AddProjectLocationInput): Promise<Project> {
+    return this.request<Project>(`/api/projects/${enc(projectId)}/locations`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  removeProjectLocation(projectId: string, targetId: string): Promise<Project> {
+    return this.request<Project>(
+      `/api/projects/${enc(projectId)}/locations/${enc(targetId)}`,
+      { method: "DELETE" },
+    );
+  }
+
   deleteProject(id: string): Promise<void> {
     return this.request<void>(`/api/projects/${enc(id)}`, {
       method: "DELETE",
@@ -1618,6 +1654,8 @@ export class Ton618ApiClient {
             targetId: params.targetId,
             status: params.status,
             archived: params.archived,
+            participant: params.participant,
+            role: params.participantRole,
             captainId: params.captainId,
             isCaptain: params.isCaptain,
             q: params.q,

@@ -13,6 +13,7 @@ import {
   type ModelGroupingMode,
 } from "@ton618/core";
 import {
+  AutoHeight,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -1110,8 +1111,8 @@ export function ModelPicker({
             </Tooltip>
           </div>
 
-          {/* Model list */}
-          <div className="relative -mx-1 -mb-1 flex min-h-0">
+          {/* Model list: its height eases as search narrows or widens it (TON-161). */}
+          <AutoHeight className="relative -mx-1 -mb-1 min-h-0 shrink" innerClassName="flex min-h-0">
             <div
               className={cn(
                 "relative flex min-w-0 flex-1 overflow-hidden",
@@ -1132,7 +1133,7 @@ export function ModelPicker({
                 {renderListBody(false)}
               </div>
             </div>
-          </div>
+          </AutoHeight>
 
           {/* Inline detail card fallback when there's no room on the right (fixed height → zero layout shift) */}
           {cardModel && cardLayout.placement === "inline" && (

@@ -14,7 +14,7 @@ import {
 import { TooltipProvider } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { WebNavigationProvider } from "../navigation/web";
-import { MainSidebar } from "./sidebar";
+import { MainSidebar, SIDEBAR_MY_THREADS_PARAMS } from "./sidebar";
 
 const STUB_PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -24,7 +24,12 @@ const STUB_PLATFORM: PlatformAdapter = {
   openExternal: () => undefined,
 };
 
-const THREADS_KEY = queryKeys.threads.list({ archived: false, limit: 60 });
+// The project groups read my threads only (TON-161).
+const THREADS_KEY = queryKeys.threads.list(SIDEBAR_MY_THREADS_PARAMS);
+
+// Recent on purpose: groups idle for 48h start collapsed (isSidebarGroupCollapsed), so a fixed
+// date would make these tests fail once the calendar moves past it.
+const RECENT = new Date(Date.now() - 5 * 60_000).toISOString();
 
 function makeThread(overrides: Partial<Thread> & { id: string; title: string }): Thread {
   return {
@@ -35,9 +40,9 @@ function makeThread(overrides: Partial<Thread> & { id: string; title: string }):
     routeId: "default",
     effort: "high",
     status: "idle",
-    createdAt: "2026-12-14T08:00:00Z",
-    updatedAt: "2026-12-14T08:00:00Z",
-    lastActivityAt: "2026-12-14T08:00:00Z",
+    createdAt: RECENT,
+    updatedAt: RECENT,
+    lastActivityAt: RECENT,
     ...overrides,
   };
 }
@@ -144,6 +149,22 @@ describe("MainSidebar thread groups loading", () => {
     expect(html).not.toContain("sidebar-groups-loading");
     expect(html).not.toContain("sidebar-thread-row-skeleton");
     expect(html).toContain("Fix sidebar");
+  });
+
+  test("a teammate's thread that a realtime patch put in my list stays out", () => {
+    const html = render(<MainSidebar />, [
+      [
+        THREADS_KEY,
+        [
+          makeThread({ id: "t-1", title: "Fix sidebar", projectId: PROJECT.id, createdByUserId: "u-me" }),
+          makeThread({ id: "t-2", title: "Teammate work", projectId: PROJECT.id, createdByUserId: "u-mate" }),
+        ],
+      ],
+      [queryKeys.projects.all, [PROJECT]],
+      [queryKeys.auth.whoami(), { kind: "user", workspaceId: "ws", userId: "u-me" }],
+    ]);
+    expect(html).toContain("Fix sidebar");
+    expect(html).not.toContain("Teammate work");
   });
 
   test("an empty cached thread list still says 'No threads yet'", () => {
