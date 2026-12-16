@@ -27,6 +27,10 @@ const STUB_PLATFORM: PlatformAdapter = {
 // The project groups read my threads only (TON-161).
 const THREADS_KEY = queryKeys.threads.list(SIDEBAR_MY_THREADS_PARAMS);
 
+// Recent on purpose: groups idle for 48h start collapsed (isSidebarGroupCollapsed), so a fixed
+// date would make these tests fail once the calendar moves past it.
+const RECENT = new Date(Date.now() - 5 * 60_000).toISOString();
+
 function makeThread(overrides: Partial<Thread> & { id: string; title: string }): Thread {
   return {
     targetId: "local",
@@ -36,9 +40,9 @@ function makeThread(overrides: Partial<Thread> & { id: string; title: string }):
     routeId: "default",
     effort: "high",
     status: "idle",
-    createdAt: "2026-12-14T08:00:00Z",
-    updatedAt: "2026-12-14T08:00:00Z",
-    lastActivityAt: "2026-12-14T08:00:00Z",
+    createdAt: RECENT,
+    updatedAt: RECENT,
+    lastActivityAt: RECENT,
     ...overrides,
   };
 }
