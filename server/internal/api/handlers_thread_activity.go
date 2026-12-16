@@ -219,6 +219,18 @@ func messageSourceLabel(src *protocol.MessageSource) string {
 			return src.Via
 		}
 		return "connector"
+	case protocol.MessageSourceAutomation:
+		if src.AutomationName != "" {
+			return "automation " + src.AutomationName
+		}
+		return "automation"
+	case protocol.MessageSourceTimer:
+		return "reminder"
+	case protocol.MessageSourceOutcome:
+		if src.Metric != "" {
+			return "outcome check " + src.Metric
+		}
+		return "outcome check"
 	}
 	return string(src.Kind)
 }

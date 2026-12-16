@@ -103,7 +103,9 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 			t.Errorf("connector preamble missing %s", want)
 		}
 	}
-	if len(got) > 7500 {
+	// 8000: wake-ups and automations (TON-168) and outcomes (TON-169) each add one tool line
+	// and one rule.
+	if len(got) > 8000 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {
