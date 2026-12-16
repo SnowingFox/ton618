@@ -201,6 +201,7 @@ export interface TurnUsageEvent {
   totalTokens?: number;
   costUsd?: number;
   contextUsedPercent?: number;
+  contextUsedTokens?: number;
   contextWindow?: number;
 }
 

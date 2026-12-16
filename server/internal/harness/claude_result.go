@@ -235,6 +235,7 @@ func (t *claudeActiveTurn) handleResult(
 			TotalTokens:        &usage.TotalTokens,
 			CostUSD:            &usage.CostUSD,
 			ContextUsedPercent: usage.ContextUsedPercent,
+			ContextUsedTokens:  usage.ContextUsedTokens,
 			ContextWindow:      usage.ContextWindow,
 			UsageSnapshot:      usageSnap,
 		})

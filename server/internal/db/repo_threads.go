@@ -1499,7 +1499,7 @@ func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex
 	if err := tx.QueryRow(ctx, `
 		SELECT id, turn_id, thread_id, provider, model_key,
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
 		FROM turn_usage
 		WHERE thread_id = $1
 		ORDER BY created_at DESC
@@ -1507,7 +1507,7 @@ func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex
 	`, threadID).Scan(
 		&lu.ID, &lu.TurnID, &lu.ThreadID, &lu.Provider, &lu.ModelKey,
 		&lu.InputTokens, &lu.OutputTokens, &lu.CacheReadTokens, &lu.CacheWriteTokens,
-		&lu.ReasoningTokens, &lu.TotalTokens, &lu.CostUSD, &lu.ContextUsedPercent, &lu.ContextWindow,
+		&lu.ReasoningTokens, &lu.TotalTokens, &lu.CostUSD, &lu.ContextUsedPercent, &lu.ContextUsedTokens, &lu.ContextWindow,
 	); err == nil {
 		lastUsageBytes, _ = json.Marshal(lu)
 	}
@@ -1882,7 +1882,7 @@ func (d *DB) listTurnUsageForTurns(ctx context.Context, threadID string, turnIDs
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, turn_id, thread_id, provider, model_key,
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
 		FROM turn_usage
 		WHERE thread_id = $1 AND turn_id = ANY($2)
 		ORDER BY created_at ASC
@@ -1897,7 +1897,7 @@ func (d *DB) listTurnUsageForTurns(ctx context.Context, threadID string, turnIDs
 		if err := rows.Scan(
 			&u.ID, &u.TurnID, &u.ThreadID, &u.Provider, &u.ModelKey,
 			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens,
-			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextWindow,
+			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextUsedTokens, &u.ContextWindow,
 		); err != nil {
 			return nil, fmt.Errorf("scan turn usage: %w", err)
 		}
