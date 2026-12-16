@@ -988,8 +988,13 @@ function SidebarAccountFooter({
                 className="size-7 rounded-full object-cover"
               />
             ) : (
-              <span className="grid size-7 place-items-center rounded-full bg-foreground text-[10.5px] font-semibold tracking-wide text-background">
-                {initialsOf(user?.name)}
+              // Flat fallback (owner follow-up 2): the ton618 mark in a hairline circle, not a
+              // filled black disc; the name beside it says who it is.
+              <span
+                title={user?.name ? initialsOf(user.name) : undefined}
+                className="grid size-7 place-items-center rounded-full border-[0.5px] border-border-2 text-foreground/80"
+              >
+                <Ton618Mark size={16} />
               </span>
             )}
             <span
@@ -1516,7 +1521,8 @@ export function MainSidebar({
           <SidebarGroupsSkeleton />
         ) : groups.length === 0 ? (
           pinned.length === 0 && (
-            <div className="px-2 py-3 text-micro text-muted-foreground-3">
+            <div className="flex items-center gap-2 px-2 py-3 text-micro text-muted-foreground-3">
+              <Ton618Mark size={14} className="text-muted-foreground-3" />
               No threads yet
             </div>
           )

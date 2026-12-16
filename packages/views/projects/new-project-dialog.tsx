@@ -683,11 +683,13 @@ function PrimaryButton({
       type="button"
       disabled={disabled || pending}
       onClick={onClick}
-      className="inline-flex h-7 max-w-[60%] cursor-pointer items-center gap-2 rounded-md bg-foreground px-2.5 text-caption font-medium text-background transition-opacity disabled:cursor-not-allowed disabled:opacity-40 max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:justify-center"
+      // Flat (owner follow-up 2): no filled black button; the action reads like the key hints,
+      // in foreground text, with a hairline that shows on hover and keyboard focus.
+      className="inline-flex h-7 max-w-[60%] cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-transparent px-2 text-caption font-medium text-foreground transition-colors outline-none hover:border-border-2 hover:bg-row-hover focus-visible:border-border-2 disabled:cursor-not-allowed disabled:opacity-40 max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:justify-center max-sm:border-border-2"
     >
       {pending && <SpinningLoader size={11} />}
       <span className="truncate">{children}</span>
-      <span className="shrink-0 rounded-sm bg-background/15 px-1 text-micro max-sm:hidden">{shortcut}</span>
+      <Kbd className="max-sm:hidden">{shortcut}</Kbd>
     </button>
   );
 }

@@ -9,10 +9,70 @@ export interface Ton618MarkProps extends React.SVGProps<SVGSVGElement> {
   /** Visual variant: monochrome UI mark (`"mark"`) or dark rounded-square badge (`"app-icon"`). */
   variant?: "mark" | "app-icon"
   /**
-   * Level of detail override. By default (`"auto"`), sizes below 28px render the
-   * crisp 20x20 1-bit pixel sprite and sizes 28px+ render the 160x160 halftone mark.
+   * Level of detail. `"flat"` (the default, TON-161) is the single-colour vector mark used across
+   * the UI: crisp at 16-20px, no halftone. `"small"` is the old 20x20 pixel sprite, `"detailed"`
+   * the 160x160 halftone emblem (marketing/hero only), `"auto"` the old size switch between them.
    */
-  detail?: "auto" | "small" | "detailed"
+  detail?: "flat" | "auto" | "small" | "detailed"
+}
+
+/**
+ * Flat single-colour TON 618 mark (TON-161): a solid disk with a tilted orbit ring (the back arc
+ * behind the disk, the front arc in front with a clean gap) and one 4-point sparkle. Drawn on a
+ * 24x24 grid for 16-20px UI sizes; everything is `currentColor`.
+ */
+export const TON618_FLAT_VIEWBOX = 24
+export const TON618_FLAT_FRONT_ARC = "M1.2 13a10.8 3 0 0 0 21.6 0"
+export const TON618_FLAT_SPARKLE = "M19.8 1l.7 1.8l1.8.7l-1.8.7l-.7 1.8l-.7-1.8l-1.8-.7l1.8-.7Z"
+
+/** The flat mark as a standalone SVG string (favicons, static assets); `color` fills it. */
+export function ton618FlatMarkSvg(color = "currentColor", idSuffix = "s"): string {
+  const mask = `t6-gap-${idSuffix}`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">` +
+    `<defs><mask id="${mask}" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36">` +
+    `<rect x="-6" y="-6" width="36" height="36" fill="#fff"/>` +
+    `<path d="${TON618_FLAT_FRONT_ARC}" stroke="#000" stroke-width="3.4"/></mask></defs>` +
+    `<g transform="rotate(-20 12 13)">` +
+    `<ellipse cx="12" cy="13" rx="10.8" ry="3" stroke="${color}" stroke-width="1.8"/>` +
+    `<circle cx="12" cy="13" r="6.6" fill="${color}" mask="url(#${mask})"/>` +
+    `<path d="${TON618_FLAT_FRONT_ARC}" stroke="${color}" stroke-width="1.8"/></g>` +
+    `<path fill="${color}" d="${TON618_FLAT_SPARKLE}"/></svg>`
+  )
+}
+
+function Ton618FlatMark({
+  size,
+  className,
+  ...props
+}: Omit<Ton618MarkProps, "variant" | "detail">): React.JSX.Element {
+  const mask = `t6-gap-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox={`0 0 ${TON618_FLAT_VIEWBOX} ${TON618_FLAT_VIEWBOX}`}
+      width={size}
+      height={size}
+      fill="none"
+      aria-hidden="true"
+      data-detail="flat"
+      className={cn("shrink-0", className)}
+      {...props}
+    >
+      <defs>
+        <mask id={mask} maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36">
+          <rect x="-6" y="-6" width="36" height="36" fill="#fff" />
+          <path d={TON618_FLAT_FRONT_ARC} stroke="#000" strokeWidth="3.4" />
+        </mask>
+      </defs>
+      <g transform="rotate(-20 12 13)">
+        <ellipse cx="12" cy="13" rx="10.8" ry="3" stroke="currentColor" strokeWidth="1.8" />
+        <circle cx="12" cy="13" r="6.6" fill="currentColor" mask={`url(#${mask})`} />
+        <path d={TON618_FLAT_FRONT_ARC} stroke="currentColor" strokeWidth="1.8" />
+      </g>
+      <path fill="currentColor" d={TON618_FLAT_SPARKLE} />
+    </svg>
+  )
 }
 
 /**
@@ -162,12 +222,15 @@ export function Ton618AppIcon({
 export function Ton618Mark({
   size = 16,
   variant = "mark",
-  detail = "auto",
+  detail = "flat",
   className,
   ...props
 }: Ton618MarkProps): React.JSX.Element {
   if (variant === "app-icon") {
     return <Ton618AppIcon size={size} className={className} {...props} />
+  }
+  if (detail === "flat") {
+    return <Ton618FlatMark size={size} className={className} {...props} />
   }
 
   const useDetailed =
@@ -222,7 +285,13 @@ export function Ton618Wordmark({
 }
 
 /**
- * Self-contained dark rounded-square SVG favicon (20x20 crisp small pixel sprite)
- * matching `apps/web/public/favicon.svg` and `apps/site/app/icon.svg`.
+ * Self-contained favicon (TON-161): the flat mark in light ink on a flat dark rounded square
+ * (no rim, no gradient), matching `apps/web/public/favicon.svg` and `apps/site/app/icon.svg`.
  */
-export const TON618_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#121214"/><rect x="0.5" y="0.5" width="23" height="23" rx="5" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1"/><g transform="translate(2 2)" fill="#f4f4f2" shape-rendering="crispEdges">${TON618_SMALL_RECTS.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`).join("")}</g></svg>`
+export const TON618_FAVICON_SVG =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` +
+  `<rect width="24" height="24" rx="5.5" fill="#121214"/>` +
+  ton618FlatMarkSvg("#f4f4f2", "fav")
+    .replace(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">`, `<g transform="translate(3 3) scale(0.75)" fill="none">`)
+    .replace(/<\/svg>$/, "</g>") +
+  `</svg>`

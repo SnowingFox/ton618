@@ -193,6 +193,10 @@ describe("composer project ↔ machine", () => {
     expect(targetForPickedProject(repo, { onCloud: true }, CLOUD)).toBeNull();
   });
 
+  test("a folder project leaves Cloud for its machine (a folder only lives on its machines)", () => {
+    expect(targetForPickedProject(folder, { onCloud: true }, CLOUD)).toBe("tgt-a");
+  });
+
   test("switches to the primary machine, or cloud for a cloud project", () => {
     expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
     expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe(CLOUD);

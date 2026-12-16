@@ -27,11 +27,11 @@ import {
   DotGridLoader,
   FlipGroup,
   GitHubLogo,
-  Kbd,
   Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  Ton618Mark,
   cn,
   toast,
 } from "@ton618/ui";
@@ -40,7 +40,7 @@ import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
 import { useNavigation } from "../navigation";
 import { compareProjectsStable } from "../shell/sidebar-grouping";
-import { TopBar } from "../shell/topbar";
+import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
 import {
   isCloudProject,
@@ -49,7 +49,7 @@ import {
   projectSourceLabel,
   type LocationLike,
 } from "./new-project-model";
-import { ProjectMonogram, formatCompactAge, usePinnedProjects } from "./project-ui";
+import { ProjectGlyph, formatCompactAge, usePinnedProjects } from "./project-ui";
 
 interface ProjectStats {
   threadCount: number;
@@ -107,21 +107,27 @@ export function ProjectsPage(): React.JSX.Element {
   const [newOpen, setNewOpen] = React.useState(false);
   const [addFor, setAddFor] = React.useState<Project | null>(null);
   const [search, setSearch] = React.useState("");
+  // Search lives behind a small header icon (owner follow-up 2): it opens a borderless field.
+  const [searchOpen, setSearchOpen] = React.useState(false);
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const openSearch = React.useCallback(() => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  }, []);
 
-  // "/" focuses search (outside inputs).
+  // "/" opens search (outside inputs).
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       e.preventDefault();
-      searchRef.current?.focus();
+      openSearch();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openSearch]);
 
   const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);
   const targetsById = React.useMemo(() => new Map((targetsQuery.data ?? []).map((t) => [t.id, t])), [targetsQuery.data]);
@@ -137,62 +143,67 @@ export function ProjectsPage(): React.JSX.Element {
       <TopBar
         title="Projects"
         actions={
-          <Button size="sm" onClick={() => setNewOpen(true)}>
-            <Plus className="size-3.5" />
-            <span>New project</span>
-          </Button>
+          <>
+            <HeaderIconButton label="Search" shortcut="/" pressed={searchOpen} onClick={() => (searchOpen ? (setSearch(""), setSearchOpen(false)) : openSearch())} data-slot="projects-search-toggle">
+              <Search />
+            </HeaderIconButton>
+            <HeaderIconButton label="New project" onClick={() => setNewOpen(true)} data-slot="projects-new">
+              <Plus />
+            </HeaderIconButton>
+          </>
         }
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-          <label className="relative block">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && search) {
-                  e.preventDefault();
-                  setSearch("");
-                }
-              }}
-              placeholder="Search projects"
-              aria-label="Search projects"
-              className="h-9 w-full rounded-[var(--radius-card)] border-[0.5px] border-input bg-field-bg pr-10 pl-9 text-caption text-foreground transition-colors outline-none placeholder:text-muted-foreground-2 focus-visible:border-ring max-sm:text-[16px]"
-            />
-            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 pointer-coarse:hidden">
-              {search ? null : <Kbd>/</Kbd>}
-            </span>
-            {search && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearch("")}
-                className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            )}
-          </label>
+          <Collapse open={searchOpen || Boolean(search)}>
+            <label className="flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-1 text-caption">
+              <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (search) setSearch("");
+                    else setSearchOpen(false);
+                  }
+                }}
+                placeholder="Search projects"
+                aria-label="Search projects"
+                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearch("")}
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </label>
+          </Collapse>
 
           {loading ? (
             <ProjectListSkeleton />
           ) : projects.length === 0 ? (
-            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline px-4 py-4 text-caption text-muted-foreground-2">
+            <div className="flex flex-col items-center gap-3 py-16 text-caption text-muted-foreground-2">
+              <Ton618Mark size={20} className="text-muted-foreground-3" />
               <span>No projects yet.</span>
-              <Button size="xs" variant="outline" onClick={() => setNewOpen(true)}>
+              <Button size="xs" variant="ghost" onClick={() => setNewOpen(true)}>
                 <Plus className="size-3" />
                 New project
               </Button>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card">
+            <div className="overflow-hidden">
               <div className="hidden h-8 items-center gap-3 border-b-[0.5px] border-border-1 px-3 text-micro text-muted-foreground-3 sm:flex">
                 <span className="w-5 shrink-0" />
-                <span className="w-7 shrink-0" />
+                <span className="w-4 shrink-0" />
                 <span className="min-w-0 flex-[1.2]">Name</span>
                 <span className="min-w-0 flex-1">Source</span>
                 <span className="min-w-0 flex-1">Machines</span>
@@ -291,8 +302,8 @@ function ProjectRow({
   const age = formatCompactAge(stats?.lastActivityAt ?? project.updatedAt);
 
   return (
-    <div data-flip-key={project.id} data-slot="project-row" data-project-id={project.id} className="border-b-[0.5px] border-border-1 bg-card last:border-b-0">
-      <div className="group/prow flex min-h-12 items-center gap-3 px-3 transition-colors hover:bg-card-hover">
+    <div data-flip-key={project.id} data-slot="project-row" data-project-id={project.id} className="border-b-[0.5px] border-border-1 last:border-b-0">
+      <div className="group/prow flex min-h-11 items-center gap-3 rounded-md px-3 transition-colors hover:bg-row-hover">
         <button
           type="button"
           aria-label={expanded ? `Hide where ${project.name} lives` : `Show where ${project.name} lives`}
@@ -308,7 +319,7 @@ function ProjectRow({
           onClick={() => onOpen()}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-left outline-none focus-visible:underline"
         >
-          <ProjectMonogram name={project.name} color={project.color} size="sm" />
+          <ProjectGlyph project={project} size={15} />
           <span className="flex min-w-0 flex-[1.2] flex-col">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-label font-medium text-foreground">{project.name}</span>
@@ -493,12 +504,12 @@ const SKELETON_NAMES = ["34%", "22%", "40%", "28%"] as const;
 
 function ProjectListSkeleton(): React.JSX.Element {
   return (
-    <div aria-hidden="true" className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card">
+    <div aria-hidden="true" className="overflow-hidden">
       <div className="hidden h-8 border-b-[0.5px] border-border-1 sm:block" />
       {SKELETON_NAMES.map((w, i) => (
-        <div key={i} className="flex min-h-12 items-center gap-3 border-b-[0.5px] border-border-1 px-3 last:border-b-0">
+        <div key={i} className="flex min-h-11 items-center gap-3 border-b-[0.5px] border-border-1 px-3 last:border-b-0">
           <span className="size-5 shrink-0" />
-          <Skeleton className="size-7 rounded-md" />
+          <Skeleton className="size-4 rounded-sm" />
           <span className="flex min-w-0 flex-[1.2]">
             <Skeleton className="h-3.5" style={{ width: w }} />
           </span>

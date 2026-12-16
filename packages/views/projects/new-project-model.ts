@@ -344,8 +344,10 @@ export function targetForPickedProject(
   current: { onCloud: boolean; targetId?: string | null },
   cloudTargetId: string,
 ): string | null {
-  if (current.onCloud) return null;
-  if (current.targetId && locationOnTarget(project, current.targetId)) return null;
+  // Cloud stays a deliberate choice, except for a project with no repository: a folder lives
+  // only on its machines, so it moves to one of them.
+  if (current.onCloud && project.repoUrl?.trim()) return null;
+  if (!current.onCloud && current.targetId && locationOnTarget(project, current.targetId)) return null;
   if (project.targetId) return project.targetId;
   if (isCloudProject(project)) return cloudTargetId;
   return projectLocations(project)[0]?.targetId ?? null;
