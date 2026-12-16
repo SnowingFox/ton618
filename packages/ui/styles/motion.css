@@ -769,3 +769,137 @@
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-link) 25%, transparent);
   }
 }
+
+/* ── 11. Shared layout motion (TON-161) ─────────────────────────────────────
+ * One small vocabulary for things that move or change size: duration tokens,
+ * an auto-height collapse, a width follower for chips whose text changes, a
+ * sliding indicator under tabs, and FLIP list moves (lib/layout-motion.tsx).
+ * Only transform / opacity (and grid rows for the collapse) ever animate; all
+ * of it is instant under prefers-reduced-motion.
+ */
+
+:root {
+  --motion-fast: 150ms;
+  --motion-base: 180ms;
+  --motion-slow: 220ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Auto-height collapse: rows 0fr → 1fr. The child clips while closed. */
+.ton-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-base) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease);
+}
+
+.ton-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ton-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A collapse that keeps its content focusable only while open. */
+.ton-collapse[data-open="false"] > * {
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-base);
+}
+
+/* Sliding tab / segment indicator (left + width from CSS variables). */
+.ton-slide-indicator {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  transform: translateX(var(--ton-indicator-x, 0px));
+  width: var(--ton-indicator-w, 0px);
+  transition:
+    transform var(--motion-base) var(--motion-ease),
+    width var(--motion-base) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease);
+}
+
+.ton-slide-indicator[data-ready="false"] {
+  transition: none;
+}
+
+/* Width follower for pills/chips whose label changes (AutoWidth). */
+.ton-auto-width {
+  display: inline-flex;
+  overflow: hidden;
+  transition: width var(--motion-base) var(--motion-ease);
+}
+
+/* Enter for rows added after mount (FlipList); exit handled in JS. */
+@keyframes ton-flip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ton-flip-enter {
+  animation: ton-flip-enter var(--motion-base) var(--motion-ease) both;
+}
+
+/* Small view swap (step change in a picker, tab panel): fade + 4px slide. */
+@keyframes ton-step-in-forward {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ton-step-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ton-step-forward {
+  animation: ton-step-in-forward var(--motion-base) var(--motion-ease) both;
+}
+
+.ton-step-back {
+  animation: ton-step-in-back var(--motion-base) var(--motion-ease) both;
+}
+
+/* Smooth height for popovers/menus whose content changes (model picker, project picker). */
+.ton-auto-height {
+  transition: height var(--motion-base) var(--motion-ease);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-collapse,
+  .ton-collapse[data-open="false"] > *,
+  .ton-slide-indicator,
+  .ton-auto-width,
+  .ton-auto-height {
+    transition: none !important;
+  }
+
+  .ton-flip-enter,
+  .ton-step-forward,
+  .ton-step-back {
+    animation: none !important;
+  }
+}
