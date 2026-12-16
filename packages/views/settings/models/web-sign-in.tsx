@@ -18,6 +18,7 @@ import {
   cn,
   copyText,
   toast,
+  buttonVariants,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ConnectionStatusPill } from "./add-connection-sheet";
@@ -30,12 +31,13 @@ import { codexPrerequisiteHint, type CodexPrerequisiteHint } from "./codex-devic
  * `claude setup-token` prints (Anthropic has no web OAuth for third-party apps).
  */
 
-export const PRIMARY_BUTTON =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-4 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50";
-export const SECONDARY_BUTTON =
-  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50";
-export const QUIET_BUTTON =
-  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
+/**
+ * Sign-in sheet buttons (TON-171, owner: no black fills). The main step is a hairline outline
+ * button, the secondary step a soft fill, and the quiet one a ghost; all at the 32px sheet size.
+ */
+export const PRIMARY_BUTTON = cn(buttonVariants({ variant: "outline" }), "h-9 px-4");
+export const SECONDARY_BUTTON = buttonVariants({ variant: "soft" });
+export const QUIET_BUTTON = buttonVariants({ variant: "ghost" });
 
 export const MODEL_CONNECTION_LABELS: Record<ModelConnectionProvider, string> = {
   codex: "Codex (ChatGPT)",

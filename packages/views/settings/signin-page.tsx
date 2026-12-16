@@ -242,7 +242,7 @@ export function SignInPage(): React.JSX.Element {
               <a
                 href={desktopHandoffUrl}
                 className={buttonVariants({
-                  variant: "default",
+                  variant: "plate",
                   size: "lg",
                   className: "w-full",
                 })}
@@ -336,7 +336,7 @@ export function SignInPage(): React.JSX.Element {
                   </div>
                   <Button
                     type="submit"
-                    variant="default"
+                    variant="plate"
                     size="lg"
                     className="w-full"
                     disabled={startOtp.isPending || !email.trim()}
@@ -404,7 +404,7 @@ export function SignInPage(): React.JSX.Element {
 
                   <Button
                     type="submit"
-                    variant="default"
+                    variant="plate"
                     size="lg"
                     className="w-full"
                     disabled={verifyOtp.isPending || code.length !== 6}

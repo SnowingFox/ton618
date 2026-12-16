@@ -1436,7 +1436,7 @@ export function MainSidebar({
               >
                 Cancel
               </Button>
-              <Button
+              <Button variant="plate"
                 type="submit"
                 size="sm"
                 disabled={

@@ -299,7 +299,7 @@ export function GitHubRepoPicker({
         ) : items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-2">
             <span>{search.trim() ? "No repository matches." : "The app can’t see any repository yet."}</span>
-            <Button type="button" size="xs" onClick={addRepos}>
+            <Button variant="outline" type="button" size="xs" onClick={addRepos}>
               <ExternalLink className="size-3" />
               <span>Add repositories on GitHub</span>
             </Button>
@@ -473,7 +473,7 @@ function GitHubConnectNotice({
       </div>
       {state.kind !== "unavailable" && (
         <div className="flex items-center gap-2 pl-11">
-          <Button type="button" size="sm" onClick={onConnect} disabled={pending}>
+          <Button variant="outline" type="button" size="sm" onClick={onConnect} disabled={pending}>
             <GitHubLogo size={12} />
             <span className={pending ? "ton-shimmer" : undefined}>
               {state.kind === "install" ? "Add repositories on GitHub" : copy.title}

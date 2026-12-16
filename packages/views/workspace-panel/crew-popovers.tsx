@@ -314,7 +314,7 @@ export function SpawnCrewPopover({
             <Button type="button" variant="ghost" size="xs" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button
+            <Button variant="plate"
               type="submit"
               size="xs"
               disabled={createThread.isPending || (!title.trim() && issueId === NO_ISSUE)}

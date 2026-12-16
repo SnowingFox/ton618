@@ -3,7 +3,6 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import {
   Activity,
   ArrowLeft,
-  ChevronLeft,
   ChevronRight,
   CreditCard,
   LayoutDashboard,
@@ -13,9 +12,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { isAdminPrincipal, usePlatform, useWhoAmI } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+import { PageTopBar, Skeleton, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { COMPACT_QUERY, useMediaQuery } from "../settings/responsive";
+import { COMPACT_BAR, CompactBack } from "../settings/compact-bar";
 import { SettingsErrorBoundary } from "../settings/settings-error-boundary";
 import { ADMIN_GROUPS, ADMIN_PAGES, findAdminPage } from "./admin-registry";
 import { AdminNotice } from "./admin-shared";
@@ -87,17 +87,8 @@ export function AdminLayout(): React.JSX.Element {
     if (atIndex) {
       return (
         <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          <div className="flex h-12 shrink-0 items-center px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
-            <AppLink
-              to="/new"
-              className="inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
-            >
-              <ChevronLeft className="size-4" />
-              <span>Back to app</span>
-            </AppLink>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <h1 className="px-4 pt-1 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">Admin</h1>
+          <PageTopBar className={COMPACT_BAR} leading={<CompactBack to="/new" label="Back to app" />} title="Admin" />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
             <div className="px-2">{navList}</div>
           </div>
         </div>
@@ -105,20 +96,7 @@ export function AdminLayout(): React.JSX.Element {
     }
     return (
       <div data-slot="admin-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <div className="relative flex h-12 shrink-0 items-center border-b border-border-1 px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
-          <AppLink
-            to="/admin"
-            className="relative z-10 inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
-          >
-            <ChevronLeft className="size-4" />
-            <span>Admin</span>
-          </AppLink>
-          {activePage && (
-            <span className="pointer-events-none absolute inset-x-24 truncate text-center text-label font-medium text-foreground">
-              {activePage.title}
-            </span>
-          )}
-        </div>
+        <PageTopBar className={COMPACT_BAR} leading={<CompactBack to="/admin" label="Admin" />} title={activePage?.title} />
         <div className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto w-full max-w-6xl min-w-0">{routes}</div>
         </div>
@@ -145,8 +123,11 @@ export function AdminLayout(): React.JSX.Element {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="desktop-drag-region h-9 shrink-0 px-6" />
-        <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 lg:px-10">
+        <PageTopBar
+          crumbs={[{ label: "Admin" }, ...(activePage ? [{ label: activePage.title }] : [])]}
+          className="px-4"
+        />
+        <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10">
           <div className="mx-auto w-full max-w-6xl min-w-0 pb-12">{routes}</div>
         </div>
       </div>

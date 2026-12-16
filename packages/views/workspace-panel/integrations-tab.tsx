@@ -171,7 +171,7 @@ export function IntegrationsTab(props: IntegrationsTabProps): React.JSX.Element 
                 Message your captain directly or mention it in a group.
               </p>
             </div>
-            <Button size="sm" onClick={() => setConnecting(true)} className="shadow-none">
+            <Button variant="outline" size="sm" onClick={() => setConnecting(true)} className="shadow-none">
               Connect
             </Button>
           </div>

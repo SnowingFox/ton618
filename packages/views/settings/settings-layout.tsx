@@ -7,7 +7,6 @@ import {
   BarChart3,
   Blocks,
   CircleUser,
-  ChevronLeft,
   ChevronRight,
   Cpu,
   CreditCard,
@@ -23,7 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { usePlatform, useUpdaterStore } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { PageTopBar, cn, fieldFocusWithin, type PageCrumb } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";
@@ -40,6 +39,7 @@ import { IntegrationsPage } from "./integrations/integrations-page";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
+import { COMPACT_BAR, CompactBack } from "./compact-bar";
 import { SettingsErrorBoundary } from "./settings-error-boundary";
 import {
   SETTINGS_GROUPS,
@@ -93,6 +93,16 @@ export function activeSettingsPage(pathname: string): SettingsPageEntry | undefi
   return best;
 }
 
+/** Pages that live under another page (their parent is the active registry entry). */
+const SETTINGS_SUB_PAGES: Readonly<Record<string, string>> = {
+  "/settings/integrations/github": "GitHub",
+  "/settings/integrations/lark": "Lark / Feishu",
+};
+
+export function settingsSubPageTitle(pathname: string): string | undefined {
+  return SETTINGS_SUB_PAGES[pathname.replace(/\/+$/, "")];
+}
+
 export function SettingsLayout(): React.JSX.Element {
   const nav = useNavigation();
   const platform = usePlatform();
@@ -132,11 +142,25 @@ export function SettingsLayout(): React.JSX.Element {
   const compact = useMediaQuery(COMPACT_QUERY);
   const atIndex = /^\/settings\/?$/.test(nav.pathname);
   const activePage = activeSettingsPage(nav.pathname);
+  const subPage = settingsSubPageTitle(nav.pathname);
+  const activeTitle = subPage ?? activePage?.title;
+  const crumbs: PageCrumb[] = [
+    { label: "Settings" },
+    ...(activePage
+      ? [
+          subPage
+            ? { label: activePage.title, href: activePage.path, onClick: () => nav.push(activePage.path) }
+            : { label: activePage.title },
+        ]
+      : []),
+    ...(subPage ? [{ label: subPage }] : []),
+  ];
 
   const searchField = (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-md border-[0.5px] border-input bg-field-bg px-2.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+        fieldFocusWithin,
+        "flex items-center gap-2 rounded-md border-[0.5px] border-input bg-field-bg px-2.5",
         compact ? "h-10 rounded-lg px-3" : "h-[var(--h-control-base)]",
       )}
     >
@@ -201,19 +225,12 @@ export function SettingsLayout(): React.JSX.Element {
     if (atIndex) {
       return (
         <div data-slot="settings-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          <div className="flex h-12 shrink-0 items-center px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
-            <AppLink
-              to="/new"
-              className="inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
-            >
-              <ChevronLeft className="size-4" />
-              <span>Back to app</span>
-            </AppLink>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <h1 className="px-4 pt-1 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">
-              Settings
-            </h1>
+          <PageTopBar
+            className={COMPACT_BAR}
+            leading={<CompactBack to="/new" label="Back to app" />}
+            title="Settings"
+          />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
             <div className="px-4 pb-4">{searchField}</div>
             <div className="px-2">{navList}</div>
           </div>
@@ -223,20 +240,11 @@ export function SettingsLayout(): React.JSX.Element {
 
     return (
       <div data-slot="settings-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <div className="relative flex h-12 shrink-0 items-center border-b border-border-1 px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
-          <AppLink
-            to="/settings"
-            className="relative z-10 inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
-          >
-            <ChevronLeft className="size-4" />
-            <span>Settings</span>
-          </AppLink>
-          {activePage && (
-            <span className="pointer-events-none absolute inset-x-24 truncate text-center text-label font-medium text-foreground">
-              {activePage.title}
-            </span>
-          )}
-        </div>
+        <PageTopBar
+          className={COMPACT_BAR}
+          leading={<CompactBack to="/settings" label="Settings" />}
+          title={activeTitle}
+        />
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto w-full max-w-2xl min-w-0">{routes}</div>
         </div>
@@ -278,8 +286,8 @@ export function SettingsLayout(): React.JSX.Element {
 
       {/* Active Settings Panel Content */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="desktop-drag-region h-9 shrink-0 px-6" />
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 lg:px-10">
+        <PageTopBar crumbs={crumbs} className="px-4" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10">
           <div
             className={cn(
               "mx-auto w-full min-w-0 pb-12",

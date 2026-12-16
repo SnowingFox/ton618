@@ -85,7 +85,7 @@ export function CalmErrorFallback({
             <Home className="size-3.5" aria-hidden="true" />
             Go home
           </Button>
-          <Button type="button" variant="default" size="sm" onClick={reload}>
+          <Button type="button" variant="outline" size="sm" onClick={reload}>
             <RotateCcw className="size-3.5" aria-hidden="true" />
             Reload
           </Button>

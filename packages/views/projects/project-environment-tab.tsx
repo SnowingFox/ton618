@@ -436,7 +436,7 @@ function EnvironmentEditor({
             >
               Discard
             </Button>
-            <Button type="submit" size="sm" disabled={!dirty || update.isPending}>
+            <Button variant="plate" type="submit" size="sm" disabled={!dirty || update.isPending}>
               {update.isPending ? "Saving…" : "Save new version"}
             </Button>
           </div>

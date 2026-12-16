@@ -16,6 +16,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { SettingsPageHeader } from "./settings-page-header";
 
 export function DiagnosticsSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -46,33 +47,25 @@ export function DiagnosticsSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-            Diagnostics
-          </h1>
-          <p className="text-caption text-muted-foreground-2">
-            Control-plane connectivity, WebSocket health, and desktop daemon
-            status.
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void healthQuery.refetch();
-            void bootstrapQuery.refetch();
-            toast.success("Re-checked server health");
-          }}
-        >
-          <RefreshCw
-            className={cn("size-3.5", healthQuery.isFetching && "animate-spin")}
-          />
-          <span>Recheck</span>
-        </Button>
-      </div>
+      <SettingsPageHeader
+        title="Diagnostics"
+        description="Control-plane connectivity, WebSocket health, and desktop daemon status."
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              void healthQuery.refetch();
+              void bootstrapQuery.refetch();
+              toast.success("Re-checked server health");
+            }}
+          >
+            <RefreshCw className={cn(healthQuery.isFetching && "animate-spin")} />
+            <span>Recheck</span>
+          </Button>
+        }
+      />
 
       <SettingsSection title="Server & Transport">
         <SettingsCard>

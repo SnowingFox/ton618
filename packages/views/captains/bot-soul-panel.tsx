@@ -161,7 +161,7 @@ function SoulSection({ botId }: { botId: string }): React.JSX.Element {
             <Button variant="ghost" size="xs" onClick={() => setDraft(null)}>
               Cancel
             </Button>
-            <Button size="xs" onClick={save} disabled={setSoul.isPending}>
+            <Button variant="plate" size="xs" onClick={save} disabled={setSoul.isPending}>
               {setSoul.isPending ? "Saving…" : "Save"}
             </Button>
           </div>

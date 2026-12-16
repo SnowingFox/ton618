@@ -38,6 +38,7 @@ import {
   gatewayCurlSnippet,
   normalizeScopes,
 } from "./api-keys-model";
+import { SettingsPageHeader } from "./settings-page-header";
 
 export function ApiKeysSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -51,21 +52,16 @@ export function ApiKeysSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-            API keys
-          </h1>
-          <p className="text-caption text-muted-foreground-2">
-            Keys for scripts, CI and other tools: the Ton618 API and the official
-            model gateway. A key is shown once, when you create it.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="size-3.5" />
-          <span>Create key</span>
-        </Button>
-      </div>
+      <SettingsPageHeader
+        title="API keys"
+        description="Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus />
+            <span>Create key</span>
+          </Button>
+        }
+      />
 
       <SettingsSection title="Your API keys">
         <SettingsCard>
@@ -345,7 +341,7 @@ function CreateApiKeyDialog({
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button
+            <Button variant="plate"
               type="submit"
               size="sm"
               disabled={!name.trim() || scopes.length === 0 || createKey.isPending}
@@ -410,7 +406,7 @@ function SecretOnceDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button size="sm" onClick={onClose}>
+          <Button variant="plate" size="sm" onClick={onClose}>
             {copied ? "Done" : "I've stored it"}
           </Button>
         </DialogFooter>

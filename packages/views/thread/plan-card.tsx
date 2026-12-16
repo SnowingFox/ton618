@@ -271,7 +271,7 @@ export function PlanCard({
 
             <Button
               type="button"
-              variant="default"
+              variant="outline"
               size="sm"
               disabled={decidePlan.isPending}
               onClick={handleApprove}

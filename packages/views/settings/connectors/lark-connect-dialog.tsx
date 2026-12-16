@@ -204,7 +204,7 @@ export function LarkConnectDialog({
           )}
           <div className="flex items-center gap-2">
             {step === "pick" && (
-              <Button type="button" size="sm" onClick={startScan} disabled={!botId}>
+              <Button variant="outline" type="button" size="sm" onClick={startScan} disabled={!botId}>
                 Show QR code
               </Button>
             )}
@@ -287,7 +287,7 @@ export function ChatLink({
       target="_blank"
       rel="noreferrer"
       onClick={onOpen}
-      className={buttonVariants({ variant: "default", size })}
+      className={buttonVariants({ variant: "outline", size })}
     >
       <MessageSquare className="size-3.5" />
       Open chat in {larkRegionLabel(region)}
@@ -564,7 +564,7 @@ function ManualStep({
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={create.isPending}>
+          <Button variant="plate" type="submit" size="sm" disabled={create.isPending}>
             {create.isPending ? "Connecting…" : "Connect app"}
           </Button>
         </div>

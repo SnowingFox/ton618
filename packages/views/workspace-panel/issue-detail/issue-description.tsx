@@ -73,7 +73,7 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
           <Button type="button" variant="ghost" size="xs" onClick={() => setEditing(false)}>
             Cancel
           </Button>
-          <Button type="button" size="xs" disabled={pending} onClick={save}>
+          <Button variant="plate" type="button" size="xs" disabled={pending} onClick={save}>
             {pending ? "Saving…" : "Save"}
           </Button>
         </div>

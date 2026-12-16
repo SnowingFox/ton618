@@ -364,7 +364,7 @@ export function MachineCard({
         disabled={machine.optimistic}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-none disabled:cursor-default"
       >
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
+        <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground-2">
           <Cloud className="size-4" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -943,7 +943,7 @@ export function AddCreditsDialog({
             >
               Cancel
             </Button>
-            <Button
+            <Button variant="outline"
               type="submit"
               disabled={!valid || checkoutCredits.isPending}
             >

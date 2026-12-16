@@ -329,7 +329,7 @@ export function SideChatTab({
             submit();
           }}
           data-slot="side-chat-composer"
-          className="flex flex-col rounded-lg border-[0.5px] border-border-2 bg-card shadow-none transition-colors focus-within:border-border-3"
+          className="flex flex-col rounded-lg border-[0.5px] border-border-1 bg-card shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none"
         >
           <AttachmentFileInput
             inputRef={intake.fileInputRef}
@@ -397,10 +397,10 @@ export function SideChatTab({
               data-slot="side-chat-send-button"
               data-preparing={intake.isWaitingToSend || undefined}
               className={cn(
-                "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
+                "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] transition-[color,background-color,border-color,box-shadow] duration-100 disabled:cursor-not-allowed",
                 canSend || intake.isWaitingToSend
-                  ? "bg-primary text-primary-foreground hover:opacity-90"
-                  : "bg-secondary text-muted-foreground-3",
+                  ? "border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
+                  : "border-transparent bg-secondary text-muted-foreground-3",
               )}
             >
               {intake.isWaitingToSend ? (

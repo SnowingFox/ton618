@@ -28,6 +28,7 @@ import {
   cn,
   copyText,
   toast,
+  buttonVariants,
 } from "@ton618/ui";
 import { formatMicros } from "../../admin/admin-format";
 import { AppLink } from "../../navigation";
@@ -198,7 +199,7 @@ export function GatewaySection(): React.JSX.Element {
         {/* Card 1: TON 618 Official Gateway */}
         <SettingsCard>
           <div className="flex items-center gap-3 px-4 py-3.5">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70">
+            <span className="flex size-9 shrink-0 items-center justify-center">
               <Ton618Mark size={16} className="text-foreground" />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -306,7 +307,7 @@ export function GatewaySection(): React.JSX.Element {
           <div className="flex items-center gap-3 px-4 py-3.5">
             <span
               className={cn(
-                "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
+                "flex size-9 shrink-0 items-center justify-center transition-opacity",
                 magpieDisconnected && "opacity-50",
               )}
             >
@@ -454,7 +455,7 @@ export function GatewaySection(): React.JSX.Element {
                       type="button"
                       disabled={magpieReconnecting}
                       onClick={() => void handleReconnectMagpie()}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-caption font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
+                      className={buttonVariants({ variant: "outline" })}
                     >
                       {magpieReconnecting ? (
                         <DotGridLoader size={11} />

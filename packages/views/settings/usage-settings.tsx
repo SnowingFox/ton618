@@ -15,6 +15,7 @@ import {
   SettingsCard,
   SettingsSection,
   SpinningLoader,
+  ViewTabs,
   cn,
   toast,
 } from "@ton618/ui";
@@ -140,24 +141,15 @@ export function UsageSettings(): React.JSX.Element {
       {/* Turns and sessions: per-harness analytics over turn usage */}
       <h2 className="-mb-3 px-0.5 text-label font-medium text-foreground">Turns and sessions</h2>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-0.5 max-sm:flex max-sm:w-full">
-          {RANGE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              aria-pressed={range.range === preset.id}
-              onClick={() => setRange({ range: preset.id })}
-              className={cn(
-                "h-7 min-w-10 shrink-0 cursor-pointer rounded-md px-2.5 text-caption font-medium tabular-nums transition-colors max-sm:h-8 max-sm:min-w-0 max-sm:flex-1 max-sm:px-1.5",
-                range.range === preset.id
-                  ? "bg-card text-foreground shadow-plate"
-                  : "text-muted-foreground-1 hover:text-foreground",
-              )}
-            >
-              {preset.label}
-            </button>
-          ))}
-          <span className="mx-0.5 h-4 w-px shrink-0 bg-border-2" />
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <ViewTabs
+            label="Range"
+            items={RANGE_PRESETS}
+            value={range.range === "custom" ? ("custom" as const) : range.range}
+            onValueChange={(id) => {
+              if (id !== "custom") setRange({ range: id });
+            }}
+          />
           <DateRangePicker
             active={range.range === "custom"}
             from={range.from}
@@ -166,26 +158,21 @@ export function UsageSettings(): React.JSX.Element {
           />
         </div>
 
-        <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-0.5 max-sm:flex max-sm:w-full">
-          {(["all", ...HARNESS_ORDER] as const).map((h) => (
-            <button
-              key={h}
-              type="button"
-              aria-pressed={harness === h}
-              onClick={() => setHarness(h)}
-              className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-caption font-medium transition-colors max-sm:h-8 max-sm:flex-1 max-sm:px-1.5",
-                harness === h
-                  ? "bg-card text-foreground shadow-plate"
-                  : "text-muted-foreground-1 hover:text-foreground",
-              )}
-            >
-              {h !== "all" && <HarnessLogo harness={h} size={12} mono={harness !== h} />}
-              <span className="sm:hidden">{h === "all" ? "All" : HARNESS_META[h].shortLabel}</span>
-              <span className="max-sm:hidden">{h === "all" ? "All harnesses" : HARNESS_META[h].label}</span>
-            </button>
-          ))}
-        </div>
+        <ViewTabs
+          label="Harness"
+          value={harness}
+          onValueChange={setHarness}
+          items={(["all", ...HARNESS_ORDER] as const).map((h) => ({
+            id: h,
+            label: (
+              <>
+                {h !== "all" && <HarnessLogo harness={h} size={12} mono={harness !== h} />}
+                <span className="sm:hidden">{h === "all" ? "All" : HARNESS_META[h].shortLabel}</span>
+                <span className="max-sm:hidden">{h === "all" ? "All harnesses" : HARNESS_META[h].label}</span>
+              </>
+            ),
+          }))}
+        />
       </div>
 
       <div className="-mt-3 flex h-4 min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">

@@ -217,7 +217,7 @@ function BindBody({
             </p>
           )}
           <div className="flex flex-col gap-1.5">
-            <Button type="button" className="w-full" disabled={starting} onClick={onStart}>
+            <Button variant="outline" type="button" className="w-full" disabled={starting} onClick={onStart}>
               {starting ? (
                 <>
                   <DotGridLoader size={12} />
@@ -283,7 +283,7 @@ function BindBody({
             </p>
           )}
           <div className="flex flex-col gap-1.5">
-            <Button type="button" className="w-full" disabled={confirming} onClick={() => onConfirm(verify.id)}>
+            <Button variant="plate" type="button" className="w-full" disabled={confirming} onClick={() => onConfirm(verify.id)}>
               {confirming ? (
                 <>
                   <DotGridLoader size={12} />

@@ -74,7 +74,7 @@ export function DeviceOfflineNotice({
           Open Devices
         </AppLink>
         {onUseCloud && (
-          <Button type="button" size="xs" onClick={onUseCloud}>
+          <Button variant="outline" type="button" size="xs" onClick={onUseCloud}>
             <Cloud className="size-3" />
             <span>Use a cloud machine</span>
           </Button>

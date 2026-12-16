@@ -111,7 +111,7 @@ export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySu
   };
 }
 
-/** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card shadow-[var(--sh-card)]`). */
+/** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card`, hairline only). */
 export const DOCK_PILL_CLASS =
   "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-2.5 text-[12px] whitespace-nowrap text-muted-foreground-1 shadow-[var(--sh-card)] outline-none transition-colors hover:text-foreground focus-visible:text-foreground";
 

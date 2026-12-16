@@ -24,6 +24,7 @@ import {
   PopoverTrigger,
   Skeleton,
   cn,
+  buttonVariants,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadGlyph } from "../entities/thread-glyph";
@@ -114,8 +115,8 @@ export const PanelIconButton = React.forwardRef<
       type="button"
       {...props}
       className={cn(
-        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-card-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5",
-        active && "bg-card text-foreground shadow-plate",
+        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-(--icon-sm)",
+        active && "bg-secondary text-foreground",
         className,
       )}
     />
@@ -789,7 +790,7 @@ export function DuePicker({
               onChange(draft);
               setOpen(false);
             }}
-            className="inline-flex h-6 cursor-pointer items-center rounded-md bg-primary px-2 text-micro font-medium text-primary-foreground transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+            className={buttonVariants({ variant: "plate", size: "xs" })}
           >
             Set date
           </button>

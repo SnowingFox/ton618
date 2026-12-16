@@ -127,9 +127,7 @@ export function FleetStat({
       onClick={onClick}
       className={cn(
         "flex min-w-0 flex-col gap-1 rounded-[var(--radius-card)] border-[0.5px] bg-card px-4 py-3 text-left shadow-card transition-colors",
-        active
-          ? "border-border-3 ring-1 ring-border-3"
-          : "border-card-hairline",
+        active ? "border-border-3 bg-card-hover" : "border-card-hairline",
         onClick && "cursor-pointer hover:bg-card-hover",
       )}
     >

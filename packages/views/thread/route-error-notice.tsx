@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AlertCircle, ArrowUpRight, KeyRound } from "lucide-react";
-import { Button, ModelName, cn } from "@ton618/ui";
+import { Button, ModelName, cn, buttonVariants } from "@ton618/ui";
 import { formatModelDisplayName } from "./thread-metrics";
 import { useOptionalNavigation } from "../navigation";
 import { openModelPicker } from "../model-picker/model-picker";
@@ -190,18 +190,18 @@ export function RouteErrorNotice({
         </div>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {copy.action.pickModel ? (
-            <Button type="button" size="xs" onClick={() => openModelPicker()}>
+            <Button variant="outline" type="button" size="xs" onClick={() => openModelPicker()}>
               {copy.action.label}
             </Button>
           ) : nav && copy.action.href ? (
-            <Button type="button" size="xs" onClick={() => nav.push(copy.action.href!)}>
+            <Button variant="outline" type="button" size="xs" onClick={() => nav.push(copy.action.href!)}>
               {copy.action.label}
               <ArrowUpRight className="size-3" />
             </Button>
           ) : (
             <a
               href={copy.action.href ?? "/settings/models"}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-micro font-medium text-primary-foreground"
+              className={buttonVariants({ variant: "outline", size: "xs" })}
             >
               {copy.action.label}
               <ArrowUpRight className="size-3" />

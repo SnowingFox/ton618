@@ -112,7 +112,7 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
           action={
             <div className="flex flex-col items-center gap-3">
               <RegionSegmented value={region} onChange={setRegion} />
-              <Button type="button" size="sm" onClick={start}>
+              <Button variant="outline" type="button" size="sm" onClick={start}>
                 <LarkLogo size={14} />
                 Connect {larkRegionLabel(region)}
               </Button>

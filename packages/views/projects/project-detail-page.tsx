@@ -2,7 +2,6 @@ import * as React from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   Check,
-  ChevronRight,
   Cloud,
   Copy,
   FileCode2,
@@ -56,8 +55,7 @@ import {
   Skeleton,
   Tabs,
   TabsContent,
-  TabsList,
-  TabsTrigger,
+  ViewTabs,
   Textarea,
   Tooltip,
   TooltipContent,
@@ -82,7 +80,7 @@ import { TopBar } from "../shell/topbar";
 import { useDebouncedValue } from "./combobox";
 import { ProjectEnvironmentTab } from "./project-environment-tab";
 import {
-  ProjectMonogram,
+  ProjectGlyph,
   authorInitials,
   detectCodeLanguage,
   formatCompactAge,
@@ -660,7 +658,7 @@ function ProjectSettingsTab({
             />
             <div className="flex items-center justify-between gap-3 px-4 py-3">
               {isAdmin ? <span /> : <AdminOnlyNote />}
-              <Button type="submit" size="sm" disabled={updateProject.isPending}>
+              <Button variant="plate" type="submit" size="sm" disabled={updateProject.isPending}>
                 {updateProject.isPending ? "Saving..." : "Save changes"}
               </Button>
             </div>
@@ -815,45 +813,20 @@ export function ProjectDetailPage(): React.JSX.Element {
       className="flex min-h-0 flex-1 flex-col"
     >
       <TopBar
-        title={
-          <nav
-            aria-label="Breadcrumb"
-            className="flex min-w-0 items-center gap-1.5 text-caption"
-          >
-            <AppLink
-              to="/projects"
-              className="text-muted-foreground-2 transition-colors hover:text-foreground"
-            >
-              Projects
-            </AppLink>
-            {target && (
-              <>
-                <ChevronRight className="size-3 shrink-0 text-muted-foreground-3" />
-                <span className="truncate text-muted-foreground-2">
-                  {target.name}
-                </span>
-              </>
-            )}
-            <ChevronRight className="size-3 shrink-0 text-muted-foreground-3" />
-            <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-              <ProjectMonogram
-                name={project.name}
-                color={project.color}
-                size="xs"
-              />
-              <span className="truncate">{project.name}</span>
-            </span>
-          </nav>
-        }
+        crumbs={[
+          { label: "Projects", href: "/projects", onClick: () => nav.push("/projects") },
+          ...(target ? [{ label: target.name }] : []),
+          { label: project.name },
+        ]}
         actions={
-          <div className="flex items-center gap-1">
+          <>
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     aria-label={pinned ? "Unpin project" : "Pin project"}
                     onClick={() => togglePin(project.id)}
                   />
@@ -876,7 +849,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     aria-label="Refresh project metadata"
                     onClick={() => void overviewQuery.refetch()}
                   />
@@ -898,7 +871,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     aria-label="Project settings"
                     onClick={() => setTab("settings")}
                   />
@@ -909,23 +882,25 @@ export function ProjectDetailPage(): React.JSX.Element {
               <TooltipContent side="bottom">Project settings</TooltipContent>
             </Tooltip>
 
-            <Button size="sm" onClick={() => launchThread(project)}>
-              <MessageSquarePlus className="size-3.5" />
-              <span>New Thread</span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label="New Thread"
+              onClick={() => launchThread(project)}
+            >
+              <MessageSquarePlus />
+              {/* Narrow screens keep the icon only, like the Capy top bar. */}
+              <span className="max-sm:hidden">New Thread</span>
             </Button>
-          </div>
+          </>
         }
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-7">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Project Hero Header */}
-          <header className="flex items-start gap-4">
-            <ProjectMonogram
-              name={project.name}
-              color={project.color}
-              size="lg"
-            />
+          <header className="flex items-start gap-3">
+            <ProjectGlyph project={project} size={20} className="mt-1" />
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-[20px] leading-tight font-semibold tracking-[-0.02em] text-foreground">
                 {project.name}
@@ -970,49 +945,26 @@ export function ProjectDetailPage(): React.JSX.Element {
             </div>
           </header>
 
-          {/* Underline section tabs */}
+          {/* Section view chips (TON-171): the panels below stay on the controlled Tabs. */}
           <Tabs
             value={activeTab}
             onValueChange={(v) => setTab(normalizeTab(String(v)))}
-            className="gap-5"
+            className="gap-4"
           >
-            <div className="border-b-[0.5px] border-border-1">
-              <TabsList variant="line" className="h-9 gap-5 p-0">
-                <TabsTrigger value="readme" className="px-0.5 pb-2">
-                  README
-                </TabsTrigger>
-                <TabsTrigger value="threads" className="px-0.5 pb-2">
-                  <span>Threads</span>
-                  {threads.length > 0 && (
-                    <span className="text-micro text-muted-foreground-3 tabular-nums">
-                      {threads.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="commits" className="px-0.5 pb-2">
-                  <span>Commits</span>
-                  {overview && overview.totalCommits !== undefined && overview.totalCommits > 0 && (
-                    <span className="text-micro text-muted-foreground-3 tabular-nums">
-                      {overview.totalCommits}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="files" className="px-0.5 pb-2">
-                  <span>Files</span>
-                  {overview && overview.filesCount !== undefined && overview.filesCount > 0 && (
-                    <span className="text-micro text-muted-foreground-3 tabular-nums">
-                      {overview.filesCount}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="environment" className="px-0.5 pb-2">
-                  Dev environment
-                </TabsTrigger>
-                <TabsTrigger value="settings" className="px-0.5 pb-2">
-                  Settings
-                </TabsTrigger>
-              </TabsList>
-            </div>
+            <ViewTabs
+              label="Project sections"
+              value={activeTab}
+              onValueChange={setTab}
+              className="-my-1.5"
+              items={[
+                { id: "readme", label: "README" },
+                { id: "threads", label: "Threads", count: threads.length },
+                { id: "commits", label: "Commits", count: overview?.totalCommits },
+                { id: "files", label: "Files", count: overview?.filesCount },
+                { id: "environment", label: "Dev environment" },
+                { id: "settings", label: "Settings" },
+              ]}
+            />
 
             {/* README tab */}
             <TabsContent value="readme">
@@ -1075,12 +1027,12 @@ export function ProjectDetailPage(): React.JSX.Element {
                     <div className="mt-1 flex items-center gap-2">
                       <Button
                         size="xs"
-                        variant="outline"
+                        variant="ghost"
                         onClick={() => setTab("files")}
                       >
                         Browse files
                       </Button>
-                      <Button size="xs" onClick={() => launchThread(project)}>
+                      <Button size="xs" variant="outline" onClick={() => launchThread(project)}>
                         New Thread
                       </Button>
                     </div>
@@ -1114,7 +1066,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     <p className="text-caption text-muted-foreground-2">
                       No threads in this project yet.
                     </p>
-                    <Button size="xs" onClick={() => launchThread(project)}>
+                    <Button size="xs" variant="outline" onClick={() => launchThread(project)}>
                       Start first thread
                     </Button>
                   </div>

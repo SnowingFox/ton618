@@ -183,7 +183,7 @@ export function LarkQrScan({
 
       <div className="flex h-[var(--button-height-sm)] items-center justify-center">
         {failed ? (
-          <Button type="button" size="sm" onClick={onRetry} autoFocus>
+          <Button variant="outline" type="button" size="sm" onClick={onRetry} autoFocus>
             {errorView?.retryLabel ?? "Try again"}
           </Button>
         ) : waiting && qrUrl ? (

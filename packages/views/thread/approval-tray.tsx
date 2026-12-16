@@ -96,7 +96,7 @@ export function ApprovalTray({
         return (
           <div
             data-slot="approval-tray"
-            className="rounded-2xl border border-border-2 bg-card/98 px-4 pt-3.5 pb-3 text-card-foreground shadow-[var(--sh-sheet)] backdrop-blur-md"
+            className="rounded-2xl border-[0.5px] border-border-2 bg-card px-4 pt-3.5 pb-3 text-card-foreground shadow-composer"
           >
             {/* Header row */}
             <div className="flex items-center justify-between gap-2">
@@ -186,7 +186,7 @@ export function ApprovalTray({
                   type="button"
                   disabled={disabled}
                   onClick={() => handleDecision(item, "approve_for_session")}
-                  className="inline-flex h-8 cursor-pointer items-center rounded-full border border-border-2 bg-card px-3.5 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                  className="inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Allow for session
                 </button>
@@ -194,7 +194,7 @@ export function ApprovalTray({
                   type="button"
                   disabled={disabled}
                   onClick={() => handleDecision(item, "approve")}
-                  className="inline-flex h-8 cursor-pointer items-center rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                  className="inline-flex h-8 cursor-pointer items-center rounded-full border-[0.5px] border-border-3 bg-transparent px-4 text-[13px] font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Allow
                 </button>

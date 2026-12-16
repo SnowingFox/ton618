@@ -331,7 +331,7 @@ function NewMachineForm({
               Cancel
             </Button>
             {needsFunding ? (
-              <Button
+              <Button variant="outline"
                 type="button"
                 size="sm"
                 onClick={() => setFundingOpen(true)}
@@ -340,7 +340,7 @@ function NewMachineForm({
                 Choose a plan / Add credits
               </Button>
             ) : (
-              <Button
+              <Button variant="plate"
                 type="submit"
                 size="sm"
                 disabled={Boolean(disabledReason) || !config}

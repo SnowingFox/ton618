@@ -613,7 +613,7 @@ export function QuestionTray({
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
                   selected
-                    ? "border-foreground bg-foreground text-background"
+                    ? "border-tint bg-tint text-tint-text"
                     : "border-border-3 bg-transparent",
                 )}
               >
@@ -770,7 +770,7 @@ export function QuestionTray({
             data-slot="question-primary"
             disabled={primaryDisabled}
             onClick={handlePrimary}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 text-[12.5px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45"
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-border-3 px-3 text-[12.5px] font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45"
           >
             <span>{primaryLabel}</span>
             <CornerDownLeft className="size-3 opacity-70" />
@@ -792,8 +792,8 @@ export function QuestionTray({
         sheet
           ? "glass-rise-in fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t-[0.5px] border-border-2 bg-card px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[var(--sh-sheet)]"
           : variant === "dock"
-            ? "animate-transcript-enter rounded-2xl border border-border-2 bg-card/98 px-3.5 pt-3 pb-3 shadow-[var(--sh-sheet)] backdrop-blur-md"
-            : "rounded-xl border border-border-2 bg-card px-3.5 pt-3 pb-3",
+            ? "animate-transcript-enter rounded-2xl border-[0.5px] border-border-2 bg-card px-3.5 pt-3 pb-3 shadow-composer"
+            : "rounded-xl border-[0.5px] border-border-2 bg-card px-3.5 pt-3 pb-3",
         className,
       )}
     >

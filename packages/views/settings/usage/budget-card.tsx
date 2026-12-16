@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Pencil } from "lucide-react";
 import { useUsage } from "@ton618/core";
-import { Button, Input, Skeleton, cn } from "@ton618/ui";
+import { Button, Input, Skeleton, cn, fieldFocusWithin } from "@ton618/ui";
 import { useMonthlyBudget } from "./budget-store";
 import { budgetStatus, formatUsd, monthBounds, parseBudgetInput } from "./usage-model";
 import { UsageCard } from "./usage-sections";
@@ -67,7 +67,7 @@ export function BudgetCard({ harness }: { harness: string }): React.JSX.Element 
             commit();
           }}
         >
-          <div className="flex h-[var(--h-control-base)] flex-1 items-center rounded-md border border-input bg-field-bg pl-2.5 focus-within:border-ring">
+          <div className={cn("flex h-[var(--h-control-base)] flex-1 items-center rounded-md border-[0.5px] border-input bg-field-bg pl-2.5", fieldFocusWithin)}>
             <span className="text-caption text-muted-foreground-2">$</span>
             <Input
               autoFocus
@@ -95,7 +95,7 @@ export function BudgetCard({ harness }: { harness: string }): React.JSX.Element 
               Clear
             </Button>
           )}
-          <Button type="submit" size="sm">
+          <Button variant="plate" type="submit" size="sm">
             Save
           </Button>
         </form>

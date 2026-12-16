@@ -289,7 +289,7 @@ function DesktopServerConnectionSection({
                   placeholder={DEFAULT_REMOTE_URL}
                   className="h-7 w-56 text-caption"
                 />
-                <Button
+                <Button variant="outline"
                   type="button"
                   size="xs"
                   disabled={busy}
@@ -383,7 +383,7 @@ function DesktopServerConnectionSection({
                     </Button>
                   </>
                 ) : (
-                  <Button
+                  <Button variant="outline"
                     type="button"
                     size="xs"
                     disabled={busy}

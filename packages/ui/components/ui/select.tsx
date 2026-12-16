@@ -4,6 +4,7 @@ import type * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { Check, ChevronDown, ChevronUp } from "lucide-react"
 
+import { fieldFocus } from "../../lib/field-focus"
 import { cn } from "../../lib/utils"
 
 function Select<Value, Multiple extends boolean | undefined = false>(
@@ -45,7 +46,8 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-md border-[0.5px] border-input bg-field-bg py-1.5 pr-2 pl-2.5 text-label whitespace-nowrap text-foreground transition-colors outline-none select-none hover:bg-card-hover focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-[placeholder]:text-muted-foreground-2 data-[size=default]:h-[var(--h-control-base)] data-[size=sm]:h-[var(--h-control-sm)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        fieldFocus,
+        "flex w-fit items-center justify-between gap-1.5 rounded-md border-[0.5px] border-input bg-field-bg py-1.5 pr-2 pl-2.5 text-label whitespace-nowrap text-foreground outline-none select-none hover:bg-card-hover disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-[placeholder]:text-muted-foreground-2 data-[size=default]:h-[var(--h-control-base)] data-[size=sm]:h-[var(--h-control-sm)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

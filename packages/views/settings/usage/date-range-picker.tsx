@@ -82,11 +82,12 @@ export function DateRangePicker({
     year: "numeric",
   });
 
+  // Matches a ViewTabs chip (TON-171): hairline plate at rest, secondary fill when selected.
   const triggerClass = cn(
-    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption font-medium transition-colors max-sm:h-8 max-sm:px-2",
+    "inline-flex h-(--h-control-sm) shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 px-2.5 text-caption font-medium transition-[color,background-color,box-shadow] duration-100 ease-out max-sm:px-2",
     active
-      ? "bg-card text-foreground shadow-plate ring-1 ring-border-2"
-      : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+      ? "bg-secondary text-foreground"
+      : "bg-button text-muted-foreground-1 shadow-plate hover:bg-button-hover hover:text-foreground",
   );
   const triggerContent = (
     <>
@@ -188,7 +189,7 @@ export function DateRangePicker({
                 : formatDay(start)
               : "Pick a start day"}
           </span>
-          <Button
+          <Button variant="plate"
             type="button"
             size={isPhone ? "default" : "xs"}
             className={cn(isPhone && "h-10 px-6")}

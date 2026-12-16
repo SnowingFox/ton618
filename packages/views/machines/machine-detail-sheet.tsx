@@ -529,7 +529,7 @@ function CheckpointsSection({ machine }: { machine: MachineView }): React.JSX.El
             <Button variant="outline" size="sm" onClick={() => setPending(null)}>
               Cancel
             </Button>
-            <Button
+            <Button variant="plate"
               size="sm"
               disabled={restore.isPending}
               onClick={() => {

@@ -160,7 +160,7 @@ export function InlineIssueComposer({
           <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="submit" size="xs" disabled={!title.trim() || createIssue.isPending}>
+          <Button variant="plate" type="submit" size="xs" disabled={!title.trim() || createIssue.isPending}>
             {createIssue.isPending ? "Creating…" : "Create"}
           </Button>
         </div>
@@ -280,7 +280,7 @@ export function GitHubImportPopover({
                     className={cn(
                       "mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-[3px] border",
                       checked
-                        ? "border-primary bg-primary text-primary-foreground"
+                        ? "border-tint bg-tint text-tint-text"
                         : "border-border-2 bg-card",
                     )}
                   >
@@ -318,7 +318,7 @@ export function GitHubImportPopover({
           <Button type="button" variant="ghost" size="xs" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button
+          <Button variant="plate"
             type="button"
             size="xs"
             disabled={importIssues.isPending || items.length === 0}

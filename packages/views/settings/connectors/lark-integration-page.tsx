@@ -29,7 +29,6 @@ import {
 import { CaptainAvatar } from "../../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
-import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
 import { connectorStatusView, connectorSummary } from "./connector-form";
@@ -64,29 +63,22 @@ export function LarkIntegrationPage(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="-mb-2 flex items-center gap-1.5 text-caption">
-        <AppLink to="/settings/integrations" className="text-muted-foreground-2 transition-colors hover:text-foreground">
-          Integrations
-        </AppLink>
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground-3" />
-        <span className="font-medium text-foreground">Lark / Feishu</span>
-      </nav>
-
+      {/* The pane's top bar carries "Settings › Integrations › Lark / Feishu" (TON-171). */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-lg border-[0.5px] border-card-hairline bg-card shadow-card">
+          <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border-[0.5px] border-border-2 bg-section">
             <LarkLogo size={20} />
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">Lark / Feishu</h1>
+              <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">Lark / Feishu</h2>
               {loading ? <Skeleton className="h-5 w-24 rounded-full" /> : <StatusPill tone={status.tone} label={status.label} />}
             </div>
             <p className="text-caption text-muted-foreground-2">Chat with your captains from Feishu or Lark.</p>
           </div>
         </div>
-        <Button size="sm" onClick={() => setConnectOpen(true)}>
-          <Plus className="size-3.5" />
+        <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)}>
+          <Plus />
           <span>Connect a bot</span>
         </Button>
       </header>

@@ -6,6 +6,7 @@ import {
   NumberRoll,
   Skeleton,
   TextShimmer,
+  ViewTabs,
   cn,
 } from "@ton618/ui";
 import { AppLink } from "../navigation";
@@ -26,7 +27,7 @@ export function useNow(ms = 1000, enabled = true): number {
 }
 
 // ---------------------------------------------------------------------------
-// Segmented switch (ranges, filters) — the usage page's pill group
+// View switch (ranges, filters): hairline view chips (TON-171, ViewTabs from @ton618/ui)
 // ---------------------------------------------------------------------------
 
 export function Segmented<T extends string>({
@@ -43,31 +44,13 @@ export function Segmented<T extends string>({
   label?: string;
 }): React.JSX.Element {
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className={cn(
-        "no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-0.5",
-        className,
-      )}
-    >
-      {options.map((opt) => (
-        <button
-          key={opt.id}
-          type="button"
-          aria-pressed={value === opt.id}
-          onClick={() => onChange(opt.id)}
-          className={cn(
-            "inline-flex h-7 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-caption font-medium tabular-nums transition-colors",
-            value === opt.id
-              ? "bg-card text-foreground shadow-plate"
-              : "text-muted-foreground-1 hover:text-foreground",
-          )}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
+    <ViewTabs
+      label={label ?? "View"}
+      items={options}
+      value={value}
+      onValueChange={onChange}
+      className={cn("-my-1.5 max-w-full", className)}
+    />
   );
 }
 

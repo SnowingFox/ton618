@@ -37,6 +37,7 @@ import {
   Textarea,
   cn,
   toast,
+  buttonVariants,
 } from "@ton618/ui";
 import { showPlanDecisionError } from "./plan-decision";
 
@@ -246,16 +247,16 @@ export function PlanTray({
               View plan
             </button>
 
-            <div className="inline-flex h-6 items-center overflow-hidden rounded-md bg-primary text-primary-foreground">
+            <div className="inline-flex h-6 items-center overflow-hidden rounded-md border-[0.5px] border-border-3 text-foreground">
               <button
                 type="button"
                 disabled={decidePlan.isPending}
                 onClick={() => handleBuild()}
-                className="inline-flex h-full cursor-pointer items-center px-2.5 text-[12px] font-medium outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
+                className="inline-flex h-full cursor-pointer items-center px-2.5 text-[12px] font-medium outline-none transition-colors duration-100 hover:bg-secondary disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring/40"
               >
                 Build
               </button>
-              <span className="h-3.5 w-px bg-primary-foreground/25" aria-hidden="true" />
+              <span className="h-3.5 w-[0.5px] bg-border-3" aria-hidden="true" />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -263,7 +264,7 @@ export function PlanTray({
                       type="button"
                       disabled={decidePlan.isPending}
                       aria-label="More build options"
-                      className="inline-flex h-full cursor-pointer items-center px-1.5 outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
+                      className="inline-flex h-full cursor-pointer items-center px-1.5 text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring/40"
                     />
                   }
                 >
@@ -392,7 +393,7 @@ export function PlanTray({
                 type="button"
                 disabled={decidePlan.isPending}
                 onClick={() => handleBuild()}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                className={buttonVariants({ variant: "plate", size: "sm" })}
               >
                 <Check className="size-3.5" />
                 <span>{hasEdits ? "Save & Build" : "Build"}</span>

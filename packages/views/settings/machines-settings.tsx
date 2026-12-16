@@ -19,6 +19,7 @@ import {
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { AdminOnlyNote } from "../common/admin-only-note";
+import { SettingsPageHeader } from "./settings-page-header";
 
 export function MachinesSettings(): React.JSX.Element {
   const nav = useNavigation();
@@ -33,23 +34,16 @@ export function MachinesSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-            Machines
-          </h1>
-          <p className="text-caption text-muted-foreground-2">
-            Choose the default execution target and inspect connected daemon
-            nodes. Cloud machines, devboxes and paired devices live on the
-            Machines page.
-          </p>
-        </div>
-
-        <Button size="sm" variant="outline" onClick={() => nav.push("/devices")}>
-          <span>Manage devices</span>
-          <ArrowRight className="size-3.5" />
-        </Button>
-      </div>
+      <SettingsPageHeader
+        title="Machines"
+        description="Choose the default execution target and inspect connected daemon nodes. Cloud machines, devboxes and paired devices live on the Machines page."
+        actions={
+          <Button size="sm" variant="ghost" onClick={() => nav.push("/devices")}>
+            <span>Manage devices</span>
+            <ArrowRight />
+          </Button>
+        }
+      />
 
       <SettingsSection title="Targets">
         <SettingsCard>
@@ -137,14 +131,10 @@ export function GitSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-          Git & Worktrees
-        </h1>
-        <p className="text-caption text-muted-foreground-2">
-          Diff viewer layout, color accessibility, and worktree isolation notes.
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="Git & Worktrees"
+        description="Diff viewer layout, color accessibility, and worktree isolation notes."
+      />
 
       <SettingsSection title="Diff Presentation">
         <SettingsCard>

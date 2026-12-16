@@ -207,7 +207,7 @@ export function InvitationsPage(): React.JSX.Element {
                         </Button>
                         <Button
                           type="button"
-                          variant="default"
+                          variant="plate"
                           size="sm"
                           disabled={Boolean(busyId)}
                           onClick={() => handleAccept(inv.id, inv.workspaceName)}

@@ -209,7 +209,7 @@ export function ConnectorDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button variant="plate" type="submit" disabled={pending}>
               {pending ? "Saving…" : editing ? "Save" : "Add trigger"}
             </Button>
           </DialogFooter>

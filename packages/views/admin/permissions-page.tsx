@@ -397,7 +397,7 @@ function CreateGrantDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid || createGrant.isPending}>
+            <Button variant="plate" type="submit" disabled={!valid || createGrant.isPending}>
               {createGrant.isPending ? "Creating…" : "Create grant"}
             </Button>
           </DialogFooter>

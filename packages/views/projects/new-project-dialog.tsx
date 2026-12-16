@@ -1302,7 +1302,7 @@ function FolderStep({
                       }}
                       className={cn(
                         "grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border transition-colors max-sm:size-5",
-                        isChecked ? "border-foreground bg-foreground text-background" : "border-border-2 bg-field-bg",
+                        isChecked ? "border-tint bg-tint text-tint-text" : "border-border-2 bg-field-bg",
                       )}
                     >
                       {isChecked && <Check className="size-3" strokeWidth={2.5} />}
