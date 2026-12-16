@@ -50,6 +50,12 @@ describe("filterMyThreads", () => {
     expect(filterMyThreads(threads, ME).map((t) => t.id)).toEqual(["a", "c"]);
   });
 
+  test("creatorOnly (the sidebar) drops threads I only edit", () => {
+    expect(filterMyThreads(threads, ME, { creatorOnly: true }).map((t) => t.id)).toEqual(["a"]);
+    expect(isMyThread({ createdByUserId: "u-mate", editorUserIds: ["u-me"] }, ME, { creatorOnly: true })).toBe(false);
+    expect(isMyThread({ createdByUserId: "" }, { kind: "local_owner" }, { creatorOnly: true })).toBe(true);
+  });
+
   test("returns the same array when nothing is dropped (memo-friendly)", () => {
     const mine = threads.filter((t) => t.id !== "b");
     expect(filterMyThreads(mine, ME)).toBe(mine);

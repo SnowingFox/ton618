@@ -89,6 +89,11 @@ func TestListThreadsParticipantAndArchivedOnly(t *testing.T) {
 		"a-team", "a-priv", "b-shared", "b-priv-ed")
 	eq("alice mine + unowned", ids(db.ThreadFilter{ViewerUserID: alice, ParticipantUserID: alice, ParticipantIncludeUnowned: true}),
 		"a-team", "a-priv", "b-shared", "b-priv-ed", "legacy")
+	// The sidebar (creator only): threads shared to Alice as an editor stay on the Threads page.
+	eq("alice created", ids(db.ThreadFilter{ViewerUserID: alice, ParticipantUserID: alice, ParticipantCreatorOnly: true}),
+		"a-team", "a-priv")
+	eq("alice created + unowned", ids(db.ThreadFilter{ViewerUserID: alice, ParticipantUserID: alice, ParticipantCreatorOnly: true, ParticipantIncludeUnowned: true}),
+		"a-team", "a-priv", "legacy")
 	// Asking for Bob's threads never shows Bob's private ones to Alice.
 	eq("alice asks bob", ids(db.ThreadFilter{ViewerUserID: alice, ParticipantUserID: bob}),
 		"b-team", "b-shared", "b-priv-ed")

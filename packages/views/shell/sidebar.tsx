@@ -125,8 +125,13 @@ import {
 
 /** Captains and crew live status: every thread I can see. */
 export const SIDEBAR_ALL_THREADS_PARAMS = { archived: false, limit: 60 } as const;
-/** The project groups: only threads I created or edit (TON-161). */
-export const SIDEBAR_MY_THREADS_PARAMS = { archived: false, participant: "me", limit: 60 } as const;
+/** The project groups: only threads I created (TON-161); shared-to-me threads are on /threads. */
+export const SIDEBAR_MY_THREADS_PARAMS = {
+  archived: false,
+  participant: "me",
+  participantRole: "creator",
+  limit: 60,
+} as const;
 
 interface SidebarNavItem {
   to: string;
@@ -1232,7 +1237,7 @@ export function MainSidebar({
   // The server already scopes the list to me; the guard drops a teammate's thread that a
   // realtime `thread.created` patch drops into every list cache before the refetch lands.
   const myThreads = React.useMemo(
-    () => filterMyThreads(myThreadsQuery.data ?? [], whoamiQuery.data),
+    () => filterMyThreads(myThreadsQuery.data ?? [], whoamiQuery.data, { creatorOnly: true }),
     [myThreadsQuery.data, whoamiQuery.data],
   );
   const { pinned, groups } = React.useMemo(

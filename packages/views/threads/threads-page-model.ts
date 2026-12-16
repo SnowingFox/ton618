@@ -124,8 +124,9 @@ export const THREADS_GROUP_LABEL: Record<ThreadsGroupKey, string> = {
   threads: "Threads",
   crew: "Crew",
 };
-/** Groups that start collapsed until the user opens them. */
-export const THREADS_GROUPS_COLLAPSED_BY_DEFAULT: ReadonlySet<ThreadsGroupKey> = new Set(["crew"]);
+/** Groups that start collapsed until the user opens them: none (owner, 2026-12-16: Crew opens
+ * like Captains and Threads). A group the user folds stays folded (localStorage). */
+export const THREADS_GROUPS_COLLAPSED_BY_DEFAULT: ReadonlySet<ThreadsGroupKey> = new Set();
 
 export interface ThreadsGroup {
   key: ThreadsGroupKey;
