@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -71,4 +72,40 @@ func (d *DB) SetThreadCheckoutStatus(ctx context.Context, threadID string, st *p
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ProjectCheckoutRow is one recorded checkout (project_checkouts).
+type ProjectCheckoutRow struct {
+	ProjectID string
+	TargetID  string
+	Path      string
+	Legacy    bool
+	UpdatedAt time.Time
+}
+
+// ListProjectCheckouts returns the recorded checkouts of the given projects in one query,
+// oldest first per project (stable display order).
+func (d *DB) ListProjectCheckouts(ctx context.Context, projectIDs []string) ([]ProjectCheckoutRow, error) {
+	if len(projectIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT project_id, target_id, path, legacy, updated_at
+		FROM project_checkouts
+		WHERE project_id = ANY($1)
+		ORDER BY project_id, created_at ASC, target_id ASC
+	`, projectIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list project checkouts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ProjectCheckoutRow, 0)
+	for rows.Next() {
+		var r ProjectCheckoutRow
+		if err := rows.Scan(&r.ProjectID, &r.TargetID, &r.Path, &r.Legacy, &r.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan project checkout: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

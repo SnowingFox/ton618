@@ -737,6 +737,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects/{id}/github-issues", s.handleListProjectGitHubIssues)
 		api.Patch("/projects/{id}", s.handleUpdateProject)
 		api.Delete("/projects/{id}", s.handleDeleteProject)
+		api.Post("/projects/{id}/locations", s.handleAddProjectLocation)
+		api.Delete("/projects/{id}/locations/{targetId}", s.handleRemoveProjectLocation)
 
 		// Issues (native issue tracker, sub-issues, links, comments & GitHub import)
 		api.Get("/issues", s.handleListIssues)

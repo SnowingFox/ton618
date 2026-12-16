@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -65,7 +66,27 @@ const emitDirShellFn = `emit_dir() {
     is_git=1
     branch=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   fi
-  printf '%s\t%s\t%s\n' "$d" "$is_git" "$branch"
+  remote=""
+  if [ -f "$d/.git/config" ]; then
+    # origin's url from the repo config, read by the shell itself (no process per folder).
+    in_origin=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      l="${line#"${line%%[! 	]*}"}"
+      case "$l" in
+        "["*)
+          case "$l" in '[remote "origin"]'*) in_origin=1 ;; *) in_origin=0 ;; esac ;;
+        url*=*)
+          if [ "$in_origin" = 1 ]; then
+            remote="${l#*=}"
+            remote="${remote#"${remote%%[! 	]*}"}"
+            break
+          fi ;;
+      esac
+    done < "$d/.git/config"
+  elif [ "$is_git" = 1 ]; then
+    remote=$(git -C "$d" config --get remote.origin.url 2>/dev/null || true)
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$d" "$is_git" "$branch" "$remote"
 }
 `
 
@@ -336,7 +357,7 @@ func parseDirEntries(stdout, matchText string, isPath bool) []protocol.DirEntry 
 		if strings.TrimSpace(rawLine) == "" {
 			continue
 		}
-		parts := strings.SplitN(rawLine, "\t", 3)
+		parts := strings.SplitN(rawLine, "\t", 4)
 		dirPath := path.Clean(strings.TrimSpace(parts[0]))
 		if dirPath == "" || dirPath == "." || seen[dirPath] {
 			continue
@@ -361,15 +382,58 @@ func parseDirEntries(stdout, matchText string, isPath bool) []protocol.DirEntry 
 			branch = strings.TrimSpace(parts[2])
 		}
 
+		remote := ""
+		if isGit && len(parts) >= 4 {
+			remote = SanitizeRemoteURL(parts[3])
+		}
+
 		entries = append(entries, protocol.DirEntry{
 			Path:          dirPath,
 			Name:          name,
 			IsGitRepo:     isGit,
 			CurrentBranch: branch,
 			Branch:        branch,
+			RemoteURL:     remote,
 		})
 	}
 	return entries
+}
+
+// SanitizeRemoteURL trims a git remote and drops credentials from it: an http(s) URL loses its
+// whole user part (https://user:token@host/x → https://host/x); any other scheme keeps the user
+// name (ssh://git@host) but never a password. scp-like remotes (git@host:owner/repo) are kept.
+func SanitizeRemoteURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\x00\n\r") {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		// Unparseable: cut anything between the scheme and an '@' before the first '/'.
+		scheme, rest, _ := strings.Cut(s, "://")
+		host := rest
+		if i := strings.Index(rest, "/"); i >= 0 {
+			host = rest[:i]
+		}
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			rest = rest[at+1:]
+		}
+		return scheme + "://" + rest
+	}
+	if u.User != nil {
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			u.User = nil
+		default:
+			if _, hasPass := u.User.Password(); hasPass {
+				u.User = url.User(u.User.Username())
+			}
+		}
+	}
+	return u.String()
 }
 
 func sortDirEntries(entries []protocol.DirEntry, matchText string) {

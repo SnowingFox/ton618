@@ -90,6 +90,8 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list projects failed")
 		return
 	}
+	// The sidebar and composer read projects from bootstrap first: same per-caller locations.
+	projects = s.withProjectLocations(r, projects)
 	providers, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid)
 	if err != nil {
 		handleDBError(w, err, "list providers failed")

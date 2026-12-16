@@ -924,6 +924,8 @@ type DirEntry struct {
 	IsGitRepo     bool   `json:"isGitRepo"`
 	CurrentBranch string `json:"currentBranch,omitempty"`
 	Branch        string `json:"branch,omitempty"`
+	// RemoteURL is the repository's origin URL, credentials stripped (TON-161 folder browser).
+	RemoteURL string `json:"remoteUrl,omitempty"`
 }
 
 // BranchList represents git branches discovered on a target repository or GitHub repo.
@@ -1166,6 +1168,22 @@ type Project struct {
 	Archived            bool      `json:"archived,omitempty"`
 	CreatedAt           string    `json:"createdAt"`
 	UpdatedAt           string    `json:"updatedAt"`
+	// Locations are where the project lives on the caller's own machines (TON-161): its home
+	// (TargetID + Cwd) first, then every recorded checkout. The server keeps only the paths;
+	// the code stays on the machines. Filtered per caller (a teammate's personal device never
+	// shows); nil when the response is not caller-specific.
+	Locations []ProjectLocation `json:"locations,omitempty"`
+}
+
+// ProjectLocation is one machine a project is checked out on and where (TON-161).
+type ProjectLocation struct {
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
+	// Primary is the project's own target and path (projects.target_id / cwd).
+	Primary bool `json:"primary"`
+	// Legacy: a pre-workbench checkout kept in place (TON-77).
+	Legacy    bool   `json:"legacy,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // ProjectCommit represents a git commit entry returned by project overview/commits endpoints.
