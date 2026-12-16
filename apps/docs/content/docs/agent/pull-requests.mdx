@@ -4,7 +4,7 @@ description: Open PRs from a thread, stack dependent work as layers (separate PR
 icon: GitPullRequest
 ---
 
-Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, and lets a bot run dependent work as **stacked layers**: branches built on other crew branches, restacked when a parent moves, shipped as separate stacked PRs or landed into one batch PR.
+Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, and lets a captain run dependent work as **stacked layers**: branches built on other crew branches, restacked when a parent moves, shipped as separate stacked PRs or landed into one batch PR.
 
 ## Open a pull request
 
@@ -17,11 +17,11 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 `ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [ton618 GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh): authored by the thread's creator when they connected GitHub, otherwise by the app. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
 
-Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/agent/bots#bot-settings)).
+Captains can default their crew to draft PRs (*Open PRs as draft* in the captain's [setup](/docs/agent/bots#environment)).
 
 ## Stacked diffs
 
-A stacked layer is a branch built on another branch instead of on trunk. Stacking is a capability, not a rule: the bot decides when it helps. Typical reasons:
+A stacked layer is a branch built on another branch instead of on trunk. Stacking is a capability, not a rule: the captain decides when it helps. Typical reasons:
 
 - **Dependent work in parallel.** The child starts before the parent is finished, instead of waiting for it to merge.
 - **The same files.** Pieces that touch the same code are applied in order, so each conflict is resolved once, in one place.
@@ -72,15 +72,15 @@ Branch stack on batch/auth (2 layers):
      └─ ton618/ton-13-auth-ui  1 ahead · 2 behind: needs restack · TH-42 idle
 ```
 
-**Behind** counts the parent's commits a layer doesn't have yet. The bot panel's **Stack** section shows the same tree, and the PR tab groups stacked PRs into chains numbered bottom-up (`1/3`, `2/3`, `3/3`).
+**Behind** counts the parent's commits a layer doesn't have yet. The captain panel's **Stack** section shows the same tree, and the PR tab groups stacked PRs into chains numbered bottom-up (`1/3`, `2/3`, `3/3`).
 
-<Screenshot src="prs.webp" alt="A bot's Pull requests panel: a stack of three PRs with checks, and a merged PR" />
+<Screenshot src="prs.webp" alt="A captain's Pull requests tab: a stack of three open PRs numbered 1/3, 2/3 and 3/3, with their checks" />
 
 PR data comes from GitHub through the app on the server (with check status), falling back to `gh pr list` on the project's device for repositories the app doesn't cover. It is cached for a minute; `--refresh` bypasses the cache.
 
 ## When a parent moves
 
-When a crew turn ends, the bot's `[crew update]` carries a `[stack]` line if layers fell behind:
+When a crew turn ends, the captain's `[crew update]` carries a `[stack]` line if layers fell behind:
 
 ```text
 [crew update]
@@ -88,7 +88,7 @@ When a crew turn ends, the bot's `[crew update]` carries a `[stack]` line if lay
   [stack] stacked on it and now behind: ton618/ton-13-auth-ui (2 behind) (restack: `ton prs restack`)
 ```
 
-The bot then restacks, or tells the child crew to (`ton threads tell <id> "…"`).
+The captain then restacks, or tells the child crew to (`ton threads tell <id> "…"`).
 
 ## Restack
 

@@ -1,13 +1,13 @@
 ---
 title: Lark / Feishu
-description: Give a ton618 bot a Feishu or Lark identity so your team can message it in direct chats and groups.
+description: Give a ton618 captain a Feishu or Lark identity so your team can message it in direct chats and groups.
 icon: MessageCircle
 ---
 
-A Lark (or Feishu) bot lets people work with one of your ton618 [bots](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the ton618 bot does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one ton618 bot; connect another one for each ton618 bot you want in chat.
+A Lark (or Feishu) bot lets people work with one of your [captains](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the captain does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one captain; connect another one for each captain you want in chat.
 
 <Callout title="Only captains can be connected to Lark">
-A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected. Lark messages are answered by the captain, but never in its main chat: each Lark conversation runs in an **integration thread** of its own (see [Conversations](#conversations)). The captain may start crew to do the work; crew never receive Lark messages directly, but can answer in the chat when given the conversation id (see [Replying from crew](#replying-from-crew)).
+A Feishu/Lark bot binds to one **captain**. Plain threads, crew threads and subagents can't be connected. Lark messages are answered by the captain, but never in its main chat: each Lark conversation runs in an **integration thread** of its own (see [Conversations](#conversations)). The captain may start crew to do the work; crew never receive Lark messages directly, but can answer in the chat when given the conversation id (see [Replying from crew](#replying-from-crew)).
 </Callout>
 
 ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
@@ -40,7 +40,7 @@ The pane now shows the bot with **Waiting for first message**. Under **Message i
 </Step>
 </Steps>
 
-**Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the ton618 bot can run; check the status dot and the bot's runtime for that.
+**Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the captain can run; check the status dot and the bot's runtime for that.
 
 Once connected, the pane shows the bot, how to message it, and **Access** (who can use it, see below). Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations and their threads stay.
 
@@ -132,7 +132,7 @@ While the bot works, the message gets a **Typing** reaction. It goes away when t
 
 ## Commands
 
-The bot answers these itself; they never reach the ton618 bot's thread. In groups, @-mention the bot first.
+The bot answers these itself; they never reach the captain's thread. In groups, @-mention the bot first.
 
 | Command | What it does |
 | --- | --- |
@@ -197,4 +197,4 @@ plus the `im.message.receive_v1` event, delivered over the long connection. ton6
 - **No Typing reaction.** Add `im:message.reactions:write_only`. Everything else works without it.
 - **Conversations show "Feishu user" instead of names.** Bots created before December 2026 lack the name permissions. Open the link in the Integrations view (or **Manage in Feishu › Permissions & Scopes**), add `contact:user.base:readonly`, `contact:user.basic_profile:readonly` and `im:chat:readonly`, and publish a version. Names and avatars fill in within a few minutes, on the next message or when you open the view.
 - **The bot doesn't answer in a group.** Add the bot to the group and @-mention it; it ignores messages that don't mention it.
-- **The bot is connected but nothing happens.** The ton618 bot itself has to be able to run: open it and check that its runtime (machine or computer) is online and that it isn't archived.
+- **The bot is connected but nothing happens.** The captain itself has to be able to run: open it and check that its runtime (machine or computer) is online and that it isn't archived.

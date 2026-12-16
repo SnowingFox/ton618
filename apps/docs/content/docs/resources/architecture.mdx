@@ -22,7 +22,7 @@ ton618 is one Go server with one PostgreSQL database, a few clients, and edge no
 
 ## The server
 
-`ton618-server` is the control plane. It serves the REST API, the replaying WebSocket stream the apps subscribe to, and the built web app. It coordinates turns (starting harnesses, streaming their output, steering, gates), runs bots and their crew, tracks issues, pull requests and machines, holds connectors, auth, billing and the model gateway, and bridges the desktop browser. All durable state lives in PostgreSQL; an optional Redis (`TON618_REDIS_URL`) holds rate limits and caches.
+`ton618-server` is the control plane. It serves the REST API, the replaying WebSocket stream the apps subscribe to, and the built web app. It coordinates turns (starting harnesses, streaming their output, steering, gates), runs captains and their crew, tracks issues, pull requests and machines, holds connectors, auth, billing and the model gateway, and bridges the desktop browser. All durable state lives in PostgreSQL; an optional Redis (`TON618_REDIS_URL`) holds rate limits and caches.
 
 It hot-reloads without dropping running turns (`make reload`).
 

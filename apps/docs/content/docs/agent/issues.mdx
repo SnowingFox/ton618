@@ -1,12 +1,12 @@
 ---
 title: Issues
-description: The native ton618 issue tracker your bots and crew file into, with statuses, sub-issues, comments, mentions and GitHub import.
+description: The native ton618 issue tracker your captains and crew file into, with statuses, sub-issues, comments, mentions and GitHub import.
 icon: CircleDot
 ---
 
-ton618 has its own issue tracker, separate from GitHub Issues. Bots file each piece of work as an issue and assign it to the crew thread doing it, so the tracker doubles as a live record of what the fleet is doing and what is waiting on you.
+ton618 has its own issue tracker, separate from GitHub Issues. Captains file each piece of work as an issue and assign it to the crew thread doing it, so the tracker doubles as a live record of what the fleet is doing and what is waiting on you.
 
-When you (or a bot) say "issue" in ton618, it means these. GitHub Issues come in only when you [import](#importing-from-github) them or a [connector](/docs/integrations/github#issue-and-pr-mentions) routes a mention.
+When you (or a captain) say "issue" in ton618, it means these. GitHub Issues come in only when you [import](#importing-from-github) them or a [connector](/docs/integrations/github#issue-and-pr-mentions) routes a mention.
 
 ## Codes
 
@@ -35,19 +35,19 @@ The `open` filter means the first three plus `needs_you`. Separately from the st
 | `ton prs create` in a thread with `$TON618_ISSUE_CODE` (or `--issue`) | Links the PR; → `in_review` |
 | You comment on a `needs_you` issue | → `in_progress` (or `todo` if unassigned) |
 
-Moving to `done` is explicit: the bot or you run `ton issues update TON-12 --status done` once the PR merges.
+Moving to `done` is explicit: the captain or you run `ton issues update TON-12 --status done` once the PR merges.
 
 ## Fields
 
 - **Priority**: `urgent`, `high`, `normal`, `low`.
 - **Sub-issues**: any issue can have a parent (`--parent TON-12`); the parent shows sub-issue progress.
-- **Assignee**: a thread. Its bot owns the issue.
+- **Assignee**: a thread. Its captain owns the issue.
 - **Due date**, **labels**, and **links** to threads and pull requests.
 - **Description** in markdown.
 
 ## Comments and mentions
 
-Comments come from users, threads or bots. A human comment wakes up to two threads so they can act on it: the threads it @-mentions (by thread code, like `@TH-83`, or bot name), otherwise the assignee, otherwise the owning bot. Comments from threads and bots wake nobody, so agents cannot ping-pong.
+Comments come from users, threads or captains. A human comment wakes up to two threads so they can act on it: the threads it @-mentions (by thread code, like `@TH-83`, or captain name), otherwise the assignee, otherwise the owning captain. Comments from threads and captains wake nobody, so agents cannot ping-pong.
 
 ## Activity
 
@@ -57,9 +57,9 @@ Every change is recorded: created, status, priority, assignee, title, descriptio
 
 ## The Issues page
 
-`/issues` lists issues grouped by status (toggle *Group by status*), with scopes **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**, and filters for status, priority and label. Opening an issue shows it as a tab in the workspace panel, where you can edit every field, change the owning bot and comment.
+`/issues` lists issues grouped by status (toggle *Group by status*), with scopes **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**, and filters for status, priority and label. Opening an issue shows it as a tab in the workspace panel, where you can edit every field, change the owning captain and comment.
 
-<Screenshot src="issues.webp" alt="The Issues page: issues grouped by status with linked pull requests, sub-issue progress and assignees" />
+<Screenshot src="issues.webp" alt="The Issues page: For you, grouped into Needs you, In progress and In review, with sub-issue progress and the captain on each" />
 
 ## Importing from GitHub
 

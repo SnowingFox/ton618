@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: Sign in with GitHub, give agents repository access through the ton618 GitHub App, and let bots answer @ton618 mentions on issues and pull requests.
+description: Sign in with GitHub, give agents repository access through the ton618 GitHub App, and let captains answer @ton618 mentions on issues and pull requests.
 icon: Github
 ---
 
@@ -10,7 +10,7 @@ GitHub shows up in three places in ton618:
 | --- | --- | --- |
 | **GitHub App** | Sign-in, the repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, all server-side | **Settings → Integrations → GitHub**, `ton github-app` |
 | **`gh` on a device** (optional) | Fallback for repositories the app doesn't cover | Your `gh auth login` on that device |
-| **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a bot | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
+| **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a captain | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
 
 ## The GitHub App
 
@@ -54,7 +54,7 @@ With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `
 
 ton618 is cloud-first: nobody needs the GitHub CLI.
 
-- **Lists**: project, thread and bot pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
+- **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
 - **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
 - **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
 
@@ -62,7 +62,7 @@ Tokens are minted per request, scoped to one repository, never logged and never 
 
 ## Issue and PR mentions
 
-A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a bot. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
 
 | Setting | Meaning |
 | --- | --- |
@@ -70,16 +70,16 @@ A **GitHub trigger** polls repositories through a device's `gh` login (optional;
 | Trigger word | Default `@ton618` |
 | Allowed logins | Only these GitHub users can trigger it (empty: only the account `gh` is signed in as) |
 | Poll interval | Default 45 seconds, minimum 15, backing off to 10 minutes on errors |
-| Bot | The bot that answers |
+| Bot that answers | The captain that answers |
 
-The bot sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
+The captain sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
 
 ```bash
 ton connectors reply 3f2a… "Fixed in #43, deploying now."
 ton connectors reply 3f2a… --file /tmp/answer.md
 ```
 
-Replies carry a hidden marker so a bot never answers itself.
+Replies carry a hidden marker so a captain never answers itself.
 
 ## Credentials for git on machines
 

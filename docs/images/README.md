@@ -1,53 +1,60 @@
 # Screenshots
 
-This folder is the one shared set of product screenshots. The root `README.md`, the docs site (`apps/docs`, copied into `public/images/` by `scripts/sync-images.ts`) and the marketing site (`apps/site/components/site/shots.ts`) all use these files, so a shot is captured once and stays the same everywhere.
+This folder is the one shared set of product screenshots. The root `README.md` and the docs site (`apps/docs`, copied into `public/images/` by `scripts/sync-images.ts`) use these files, so a shot is captured once and stays the same everywhere.
 
-**Names are stable.** Pages link to them by file name, so don't rename or delete a file; recapture it under the same name. To add a shot, add a row below.
+**Names are stable.** Pages link to them by file name, so recapture a shot under the same name rather than renaming it. To add a shot, add a row below. `bun run check:links` in `apps/docs` fails when a page points at a file that isn't here.
 
 ## How they were made
 
-- **Size:** desktop shots are 1440×900 at 2× (saved 1920 px wide); phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82.
-- **Theme:** light, except `home-dark` and `diff-dark`.
-- **Data:** an isolated demo stack: its own `ton618-server`, database and `HOME`, the public [joho/godotenv](https://github.com/joho/godotenv) repo as the project, and real agent turns (Claude Code and Codex). PRs are shown for a fictional fork, `ton618-demo/godotenv`. There are no personal names, accounts, hosts or keys; the device is shown as `demo-mac`.
-- **Build:** the web app is a production build of this branch, so there are no dev-only overlays. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. `cli` is real `ton` output from a terminal.
+- **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
+- **Theme:** light, except `diff-dark`.
+- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, seeded through the API: one person (Alex Kim) in the workspace Acme, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a small demo repository. There are no real personal names, accounts, hosts or keys.
+- **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`.
 
 ## The set
 
 | File | What it shows | Used by |
 |---|---|---|
-| `home-light.webp` | Home (`/new`): the composer over the pixel starfield, with the Ton618 mark | README hero, site home, docs Welcome |
-| `home-dark.webp` | The same home page in dark mode | Site home, docs Welcome |
-| `fleet.webp` | Fleet board: Working / Needs you / Waiting / Idle tiles, the bot, background tasks, all threads | README, site, docs Fleet |
-| `captain.webp` | A bot thread (Release Bot) reporting release status, with its workspace panel: needs-you issue, issues in progress, crew threads, a PR stack | README, site, docs Bots |
-| `bot-setup.webp` | The bot's Setup tab: runtime and crew defaults, and its `SOUL.md` / `CREW.md` / `NOTES.md` / `MEMORY.md` files | README, docs Bots |
-| `prs.webp` | Pull requests in the bot's panel: a stack of three PRs (#32 → #33 → #34) with checks, plus a merged PR | README, site, docs Pull requests |
-| `issues.webp` | Issues board grouped by status (Needs you, In progress), with linked PRs, sub-issue progress and assignees | README, site, docs Issues |
-| `issue-detail.webp` | Issue detail next to the board: status, priority, assignee, labels, activity and comments with live entity links | Docs Issues |
-| `thread.webp` | A crew thread: the agent's summary, the per-turn "2 files changed" card, the composer with model and worktree branch | README, site, docs Threads, Quickstart |
-| `diff-light.webp` | The Changes view reviewing an uncommitted diff (README and a Go test) on a feature branch | Site |
-| `diff-dark.webp` | The same Changes view in dark mode | README, site, docs Threads |
-| `plan.webp` | Plan mode: the agent's plan and the plan tray with Request changes, View plan and Build | README, site, docs Plan mode |
-| `subagents.webp` | Two finished Explore subagent cards with tokens and time, followed by the coverage summary | README, site, docs Subagents |
-| `activity.webp` | The activity panel: a running background shell, a finished subagent and a finished shell, with Stop buttons | Docs Background tasks |
-| `approval.webp` | The approval tray for a Bash command: Deny, Allow for session, Allow, and Enable Skip Permissions | Docs Approvals |
-| `question.webp` | The question tray: a two-question form with options, Other…, Skip and Next | Docs Approvals |
-| `rewind.webp` | The Rewind popover on a message: Rewind conversation, or Rewind conversation + restore files | Docs Rewind |
-| `slash.webp` | The `/` menu: built-in commands, then discovered skills | README, site, docs Slash commands |
-| `model-picker.webp` | The model picker: models by route (subscription, Magpie, BYOK), effort, and the model details card | README, docs Models |
-| `machines.webp` | Machines: a cloud machine (sleeping, with Wake), SSH devboxes, and Your devices | README, site, docs Machines |
-| `machine-detail.webp` | A cloud machine's detail sheet: overview, resources, threads, checkpoints and the status timeline | Docs Machines |
+| `home-light.webp` | Home (`/new`): the composer over the pixel starfield, the sidebar with Devices / Fleet / Captains, the captains list and the bottom bar | Docs Welcome |
+| `account-menu.webp` | The avatar menu at the bottom of the sidebar, next to the Threads / Issues / Projects / Automations icons | Docs Welcome |
+| `captain.webp` | The Release captain: wake rows (crew update, Daily PR sweep, Standup summary) above its replies, the panel on Overview with needs you, in progress, crew, PRs and the stack | README hero, docs Captains |
+| `captains.webp` | `/captains`: one card per captain with its latest line, open outcome and crew | README |
+| `captain-settings.webp` | Captain settings › General: Profile, Organize, Remove | Docs Captains |
+| `captain-settings-environment.webp` | Captain settings › Environment: runtime and crew defaults | Docs Captains |
+| `panel-plus.webp` | The captain panel's tab strip (Overview · Flows · Outcomes · Issues · plug) with the `+` menu open | Docs Captains |
+| `captain-menu.webp` | A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread (U), Copy link, Archive (A) | Docs Captains |
+| `outcomes.webp` | `/captains/outcomes`: four outcome cards with charts, budget left and status | README, docs Outcomes |
+| `outcome-proposal.webp` | A captain's Track outcome card (Track goal / Dismiss) in its chat | Docs Outcomes |
+| `outcome-detail.webp` | A running outcome's page: chips, metric chart, budget, plan, threads and issues, activity | Docs Outcomes |
+| `outcome-paused.webp` | An outcome paused on budget, with the Approve row | Docs Outcomes |
+| `outcome-panel.webp` | A captain thread with an Outcome check wake row and the Outcomes tab in its panel | Docs Outcomes |
+| `automations.webp` | `/automations`: My automations, grouped rows (outcome checks and schedules), templates | README, docs Automations |
+| `automation-detail.webp` | The Daily PR sweep automation: chips, trigger, instructions, events with a skipped and a folded run, usage | Docs Automations |
+| `flows.webp` | A flow in the captain's Flows tab: steps and the crew thread on each | README |
+| `side-thread.webp` | A crew thread with a read-only side thread open as a panel tab | README, docs Threads |
+| `thread.webp` | A crew thread: the agent's summary, the "2 files changed" card, the composer with model and worktree branch | README, docs Threads, Quickstart |
+| `slash.webp` | The `/` menu in a captain's composer | Docs Slash commands |
+| `issues.webp` | Issues grouped by status (Needs you, In progress, In review), with sub-issue progress and captains | README, docs Issues |
+| `prs.webp` | Pull requests in the captain's panel: a stack of three PRs (#32 → #33 → #34) with checks | README, docs Pull requests |
+| `fleet.webp` | Fleet: tiles, captains, background tasks, threads | README, docs Fleet, Install |
+| `machines.webp` | Devices › Your devices: this computer and an SSH host | README, docs Machines |
+| `issue-detail.webp` | Issue detail next to the board: status, priority, assignee, labels, activity and comments | Docs Issues |
+| `diff-dark.webp` | The Changes view in dark mode | Docs Threads |
+| `plan.webp` | Plan mode: the plan tray with Request changes, View plan and Build | Docs Plan mode |
+| `subagents.webp` | Two finished Explore subagent cards with tokens and time | Docs Subagents |
+| `activity.webp` | The activity panel: background shells and a subagent, with Stop buttons | Docs Background tasks |
+| `approval.webp` | The approval tray for a Bash command | Docs Approvals |
+| `question.webp` | The question tray: a two-question form | Docs Approvals |
+| `rewind.webp` | The Rewind popover on a message | Docs Rewind |
+| `model-picker.webp` | The model picker: models by route, effort, and the model details card | Docs Models |
+| `models.webp` | Settings › Models & Connections | Docs Models |
+| `machine-detail.webp` | A cloud machine's detail sheet | Docs Machines |
 | `projects.webp` | Projects list | Docs Projects |
-| `project-env.webp` | A project's Environment tab: machine size, repositories, setup and startup tasks, commands | Docs Environments |
-| `models.webp` | Settings › Models & Connections: connected accounts, gateways and relay, model catalog | README, site, docs Models |
-| `settings.webp` | Settings › General: composer defaults and workspace | Docs |
-| `integrations.webp` | Settings › Integrations: GitHub, Lark / Feishu and MCP servers with their status | README, docs Integrations |
-| `connectors.webp` | Settings › Integrations › Lark / Feishu: a connected Feishu bot and a GitHub issue/PR trigger on `ton618-demo/godotenv` | README, site, docs Lark |
-| `github.webp` | Settings › Integrations › GitHub: GitHub App status and self-hosting options | Docs GitHub |
-| `browser.webp` | The desktop app's built-in browser: a tab the agent opened with `ton browser open`, next to its thread | README, site, docs Browser |
-| `cli.webp` | The `ton` CLI in a terminal: `ton bots crew`, `ton prs stack`, `ton issues list` | README, site, docs CLI |
-| `phone-fleet.webp` | The Fleet board at phone width | README, site, docs Install |
-| `phone-thread.webp` | A thread at phone width | Site |
+| `project-env.webp` | A project's Environment tab | Docs Environments |
+| `github.webp` | Settings › Integrations › GitHub | Docs GitHub |
+| `browser.webp` | The desktop app's built-in browser with a tab an agent opened | Docs Browser |
+| `phone-fleet.webp` | The Fleet board at phone width | Docs Install |
 
 ## Recapturing
 
-Run the stack from this branch (`make server` with an isolated `DATABASE_URL`, `HOME` and `TON618_ADDR`, plus a production `bun run build:web` served through `TON618_WEB_DIST`). Seed a project, a bot with crew, issues and a few real turns, then capture at the sizes above with Playwright. Keep the file names.
+Run the stack from this branch: `ton618-server` with its own `DATABASE_URL`, `HOME` and `TON618_ADDR`, and the web app pointed at it. Put a stand-in `claude` first on the server's `PATH` so wake-ups and checks never reach a real model. Seed through the API: a project, captains with crew, issues, a flow, outcomes with readings and automations with runs. Capture at the sizes above with Playwright, crop to the subject and keep the file names.

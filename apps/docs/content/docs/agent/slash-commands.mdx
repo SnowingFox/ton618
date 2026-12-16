@@ -6,19 +6,25 @@ icon: Slash
 
 Type `/` in the composer to open the menu: built-in commands first, then every skill available to the thread's harness on its target. Type `@` to mention files.
 
-<Screenshot src="slash.webp" alt="The slash menu listing /plan, /side, /compact, /fast and /clear, followed by discovered skills" />
+<Screenshot src="slash.webp" alt="The slash menu listing the built-in commands, /plan, /model, /reasoning, /new, /side, /outcomes and more, followed by discovered skills" />
 
 ## Built-in commands
 
 | Command | What it does |
 | --- | --- |
 | `/plan` | Turn on [plan mode](/docs/agent/plan-mode) for this message. |
-| `/side` | Open a [side chat](/docs/agent/threads#ask-on-the-side) and ask without interrupting the running turn. `/btw` does the same. |
+| `/model` | Pick the thread's model from a list. |
+| `/reasoning` | Pick the reasoning effort. `/effort` and `/think` find it too. |
+| `/new` | Start a new thread. |
+| `/side` | Open a [side thread](/docs/agent/threads#ask-on-the-side): a read-only thread in the workspace panel that asks without interrupting the running turn. `/btw` does the same. |
+| `/outcomes` | In a captain's chat, open its **Outcomes** tab; elsewhere, the [Outcomes](/docs/agent/outcomes) board. `/outcomes new <goal>` asks the captain to start an outcome for that goal. |
 | `/compact` | Summarize earlier turns to reclaim context. |
 | `/fast` | Toggle [fast mode](/docs/get-started/models#fast-mode) where the model supports it. |
 | `/clear` | Clear the composer draft. |
 
-`/plan` and `/side` are prefixes: type your message after them. `/compact`, `/fast` and `/clear` run as soon as you pick them. Commands only match at the start of the input; skills can be inserted anywhere after a space.
+`/plan`, `/side` and `/outcomes` are prefixes: type your message after them. `/model` and `/reasoning` open a list to pick from. `/new`, `/compact`, `/fast` and `/clear` run as soon as you pick them. Commands only match at the start of the input; skills can be inserted anywhere after a space.
+
+`/outcomes new <goal>` shows as a command in the composer and in the transcript, with one line under it: *Outcome · Release will propose a metric* (with the captain's name), then *Proposed OC-n* or *Tracking OC-n* with a link to the outcome. The captain measures the metric and replies with a **Track outcome** card; see [Start an outcome](/docs/agent/outcomes#start-an-outcome). In a side thread, `/plan` and `/new` aren't offered, and `/side` opens another side thread.
 
 ## Skills
 
