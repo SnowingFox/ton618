@@ -19,8 +19,9 @@ import { HeaderCta, MobileCta } from "@/components/site/session-cta"
 import { ThemeToggle } from "@/components/site/theme-toggle"
 import { DOCS_URL, FEATURES, FEATURE_PAGES, GITHUB_URL } from "@/lib/site"
 
+/** Nav items (TON-171): 13px muted ghost chips, 4px radius, colour-only hover at 100ms. */
 const triggerCls =
-  "inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground"
+  "inline-flex h-7 items-center gap-1 rounded-[4px] px-2.5 text-[13px] font-medium text-muted-foreground transition-colors duration-100 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 data-popup-open:bg-accent data-popup-open:text-foreground"
 
 export function SiteHeader() {
   const [scrolled, setScrolled] = React.useState(false)
@@ -36,26 +37,26 @@ export function SiteHeader() {
   return (
     <header
       className={cn(
-        "sticky top-0 z-40 border-b transition-colors duration-200",
-        scrolled
-          ? "border-border bg-background/85 backdrop-blur-xl"
-          : "border-transparent bg-background"
+        // TON-171 (owner: 「site 的 header 进行一个优化」): flat, quiet bar. A 0.5px hairline fades
+        // in once the page scrolls; no blur, no colour jump.
+        "sticky top-0 z-40 border-b-[0.5px] bg-background transition-[border-color] duration-150 ease-out motion-reduce:transition-none",
+        scrolled ? "border-border-2" : "border-transparent"
       )}
     >
-      <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-6 sm:px-8">
+      <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between gap-4 px-6 sm:px-8">
         <Link
           href="/"
           className="flex items-center gap-2.5 rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label="TON 618 home"
         >
-          <Ton618Mark size={22} />
-          <span className="text-[15px] font-semibold tracking-[-0.03em]">
+          <Ton618Mark size={20} />
+          <span className="text-[14px] font-semibold tracking-[-0.02em]">
             TON 618
           </span>
         </Link>
 
         <NavigationMenu.Root className="hidden md:block" aria-label="Main">
-          <NavigationMenu.List className="flex items-center gap-1">
+          <NavigationMenu.List className="flex items-center gap-0.5">
             <NavigationMenu.Item>
               <NavigationMenu.Trigger className={triggerCls}>
                 Product
@@ -144,7 +145,7 @@ export function SiteHeader() {
               collisionPadding={{ left: 20, right: 20 }}
               className="z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width)"
             >
-              <NavigationMenu.Popup className="relative h-(--popup-height) w-(--popup-width) origin-(--transform-origin) overflow-hidden rounded-2xl border border-border-2 bg-popover text-popover-foreground shadow-[0_24px_60px_-20px_oklch(0_0_0/0.35)] transition-[opacity,transform] duration-150 data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
+              <NavigationMenu.Popup className="relative h-(--popup-height) w-(--popup-width) origin-(--transform-origin) overflow-hidden rounded-xl border-[0.5px] border-border-2 bg-popover text-popover-foreground shadow-[0_6px_18px_oklch(0_0_0/0.04),0_3px_9px_oklch(0_0_0/0.04),0_1px_1px_oklch(0_0_0/0.05)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.97] data-starting-style:opacity-0 motion-reduce:data-ending-style:scale-100 motion-reduce:data-starting-style:scale-100 dark:shadow-[0_3px_8px_oklch(0_0_0/0.14),0_2px_5px_oklch(0_0_0/0.13),0_1px_1px_oklch(0_0_0/0.13)]">
                 <NavigationMenu.Viewport className="relative size-full overflow-hidden" />
               </NavigationMenu.Popup>
             </NavigationMenu.Positioner>
@@ -156,9 +157,9 @@ export function SiteHeader() {
           <a
             href={GITHUB_URL}
             aria-label="TON 618 on GitHub"
-            className="hidden size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:grid md:hidden"
+            className="hidden size-8 place-items-center rounded-[4px] text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground sm:grid md:hidden"
           >
-            <GitHubLogo size={17} />
+            <GitHubLogo size={15} />
           </a>
           <HeaderCta className="hidden sm:flex" />
           <Sheet open={open} onOpenChange={setOpen}>
@@ -166,13 +167,13 @@ export function SiteHeader() {
               render={
                 <Button
                   variant="ghost"
-                  size="icon-lg"
-                  className="rounded-full md:hidden"
+                  size="icon"
+                  className="rounded-[4px] md:hidden"
                   aria-label="Open menu"
                 />
               }
             >
-              <Menu className="size-5" />
+              <Menu className="size-[18px]" />
             </SheetTrigger>
             <SheetContent
               side="right"

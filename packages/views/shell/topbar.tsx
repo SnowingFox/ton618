@@ -77,7 +77,8 @@ export function TopBar({
       )}
       {!sidebarOpen && (
         <HeaderIconButton
-          label="Toggle sidebar"
+          label="Open sidebar"
+          tooltip="Toggle sidebar"
           shortcut="⌘B"
           onClick={toggleSidebar}
           className="hidden md:inline-flex"
@@ -122,6 +123,7 @@ export function TopBar({
  */
 export function HeaderIconButton({
   label,
+  tooltip,
   shortcut,
   pressed,
   onClick,
@@ -130,6 +132,8 @@ export function HeaderIconButton({
   "data-slot": dataSlot,
 }: {
   label: string;
+  /** Tooltip text when it should differ from the accessible label. */
+  tooltip?: string;
   shortcut?: string;
   pressed?: boolean;
   onClick?: () => void;
@@ -160,7 +164,7 @@ export function HeaderIconButton({
         {children}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        {label}
+        {tooltip ?? label}
         {shortcut ? <span className="ml-1.5 text-muted-foreground-3">{shortcut}</span> : null}
       </TooltipContent>
     </Tooltip>

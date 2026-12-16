@@ -110,18 +110,17 @@ export function HeaderCta({ className }: { className?: string }) {
     >
       <a
         href={signedIn ? downloadHref : SIGNIN_URL}
-        className="hidden h-9 items-center rounded-full px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
+        className="hidden h-7 items-center rounded-[4px] px-2.5 text-[13px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground lg:inline-flex"
       >
         {signedIn ? "Download" : "Sign in"}
       </a>
-      <Button
-        size="pill"
-        nativeButton={false}
-        render={<a href={signedIn ? APP_URL : SIGNIN_URL} />}
-        className="h-9 min-w-[8.75rem] px-4 text-[14px]"
+      {/* TON-171: the header's main action is a hairline outline button, not a black pill. */}
+      <a
+        href={signedIn ? APP_URL : SIGNIN_URL}
+        className="inline-flex h-7 min-w-[7.5rem] items-center justify-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 active:brightness-97"
       >
         {signedIn ? "Open app" : "Continue in web"}
-      </Button>
+      </a>
     </span>
   )
 }
