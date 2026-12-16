@@ -18,6 +18,7 @@ import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
   isSteeredTurnResponse,
+  newId,
   useApi,
   useBotPRs,
   useCaptainCrew,
@@ -167,13 +168,6 @@ function errorCode(err: unknown): string | undefined {
     return typeof code === "string" ? code : undefined;
   }
   return undefined;
-}
-
-function newQueueId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export interface ThreadPageProps {
@@ -798,7 +792,7 @@ function ThreadPageContent({
       const trimmed = text.trim();
       if (!trimmed && (!attachments || attachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
-        id: newQueueId(),
+        id: newId(),
         text: trimmed,
         attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
         turnId: activeTurnId,
@@ -859,7 +853,7 @@ function ThreadPageContent({
         if (composer.planMode) composer.setPlanMode(false);
       }
 
-      const tempTurnId = options.skipOptimistic ? null : `optimistic-${newQueueId()}`;
+      const tempTurnId = options.skipOptimistic ? null : `optimistic-${newId()}`;
       if (tempTurnId) {
         useThreadStreamStore.getState().addOptimisticTurn(targetThreadId, {
           id: tempTurnId,
@@ -918,7 +912,7 @@ function ThreadPageContent({
                 useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
-                id: newQueueId(),
+                id: newId(),
                 text: trimmed,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
@@ -955,7 +949,7 @@ function ThreadPageContent({
             // auto-merge & send as soon as the slot frees — never toast 409!
             if (errorCode(err) === "turn_already_active") {
               const trimmed = text.trim();
-              const queueId = newQueueId();
+              const queueId = newId();
               const turnId = activeTurnId;
               const baseline = turnId
                 ? (
@@ -1130,7 +1124,7 @@ function ThreadPageContent({
           (s) => s.trim() === trimmed,
         ).length
       : 0;
-    const id = newQueueId();
+    const id = newId();
     if (steerAttachments && turnId) {
       useThreadStreamStore
         .getState()
@@ -1601,7 +1595,7 @@ function ThreadPageContent({
             if (trimmed || sideAttachments.length > 0) {
               // The question shows at once while the detail loads (optimistic, CLAUDE.md).
               useThreadStreamStore.getState().addOptimisticTurn(side.id, {
-                id: `optimistic-${newQueueId()}`,
+                id: `optimistic-${newId()}`,
                 threadId: side.id,
                 userMessage: trimmed,
                 attachments: sideAttachments.length > 0 ? sideAttachments : undefined,

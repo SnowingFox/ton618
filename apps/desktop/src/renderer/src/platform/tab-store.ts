@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { createCoreZustandStorage } from "@ton618/core";
+import { createCoreZustandStorage, newId } from "@ton618/core";
 
 export interface DesktopTab {
   id: string;
@@ -36,13 +36,6 @@ export interface TabStoreState {
 
 const DEFAULT_TAB_PATH = "/new";
 const MAX_TAB_HISTORY = 50;
-
-function createTabId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 export function normalizeTabPath(rawPath?: string): string {
   const trimmed = rawPath?.trim();
@@ -81,7 +74,7 @@ export function deriveTabTitle(path: string, explicitTitle?: string): string {
 function createTab(path = DEFAULT_TAB_PATH, title?: string): DesktopTab {
   const cleanPath = normalizeTabPath(path);
   return {
-    id: createTabId(),
+    id: newId(),
     title: deriveTabTitle(cleanPath, title),
     path: cleanPath,
     history: [cleanPath],
@@ -267,7 +260,7 @@ export const useTabStore = create<TabStoreState>()(
               ? tab.historyIndex
               : history.length - 1;
           return {
-            id: tab.id || createTabId(),
+            id: tab.id || newId(),
             title: deriveTabTitle(cleanPath, tab.title),
             path: cleanPath,
             history,

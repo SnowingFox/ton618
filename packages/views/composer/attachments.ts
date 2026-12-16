@@ -1,4 +1,5 @@
 import {
+  newId,
   Ton618ApiError,
   type TurnAttachment,
   type UploadedAttachmentResponse,
@@ -351,10 +352,7 @@ export function revokePreviewObjectUrl(url: string | undefined): void {
 }
 
 function generateAttachmentId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `att-${crypto.randomUUID()}`;
-  }
-  return `att-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  return `att-${newId()}`;
 }
 
 function defaultImageName(mimeType: string): string {

@@ -46,6 +46,7 @@ import {
   Skeleton,
   ViewTabs,
   cn,
+  copyText,
   toast,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
@@ -165,7 +166,13 @@ function RowActions({ a, onOpen }: { a: Automation; onOpen: () => void }): React
           {a.enabled ? "Turn off" : "Turn on"}
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/automations/${a.id}`)}>
+      <DropdownMenuItem
+        onClick={() =>
+          void copyText(`${window.location.origin}/automations/${a.id}`).then((ok) =>
+            ok ? toast.success("Link copied") : toast.error("Couldn't copy the link"),
+          )
+        }
+      >
         <Copy aria-hidden />
         Copy link
       </DropdownMenuItem>

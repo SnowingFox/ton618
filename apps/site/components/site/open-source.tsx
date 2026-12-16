@@ -4,6 +4,7 @@ import * as React from "react"
 import { Check, Copy } from "lucide-react"
 import { Tabs } from "@base-ui/react/tabs"
 import { cn } from "cn"
+import { copyText } from "@ton618/ui/lib/clipboard"
 
 import { Inset, Section, SectionHeader } from "@/components/site/primitives"
 import { GITHUB_URL, docs } from "@/lib/site"
@@ -121,14 +122,11 @@ function CodeBlock({ lines }: { lines: readonly string[] }) {
   React.useEffect(() => () => window.clearTimeout(resetTimer.current), [])
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(lines.join("\n"))
-      setCopied(true)
-      window.clearTimeout(resetTimer.current)
-      resetTimer.current = window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Clipboard can be blocked (insecure origin); nothing to do.
-    }
+    // copyText falls back to execCommand where the Clipboard API is missing (plain HTTP).
+    if (!(await copyText(lines.join("\n")))) return
+    setCopied(true)
+    window.clearTimeout(resetTimer.current)
+    resetTimer.current = window.setTimeout(() => setCopied(false), 1500)
   }
 
   return (
