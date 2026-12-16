@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
@@ -124,6 +125,12 @@ type Server struct {
 
 	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
 	devAuth bool
+
+	// automations runs scheduled automations and wake-ups (TON-168); nil = 503 on their routes.
+	automations *automations.Service
+	// automationEventSink, when set, receives automation and wake-up events instead of the hub
+	// (tests observe the scoping without a socket).
+	automationEventSink func(protocol.WorkspaceEvent)
 }
 
 type cachedDiscoveryEntry struct {
@@ -179,6 +186,8 @@ type Dependencies struct {
 	BrowserHost  *browserhost.Hub
 	ReloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
 	HealthMetaFn func() map[string]any
+	// Automations runs scheduled automations and wake-ups (TON-168).
+	Automations *automations.Service
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -216,6 +225,7 @@ func NewServer(deps Dependencies) *Server {
 		envs:                  deps.Envs,
 		machines:              deps.Machines,
 		devAuth:               deps.Config.DevAuthEnabled(),
+		automations:           deps.Automations,
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -751,6 +761,9 @@ func (s *Server) Router() http.Handler {
 		api.Post("/issues/{id}/links", s.handleAddIssueLink)
 		api.Delete("/issues/{id}/links/{linkId}", s.handleRemoveIssueLink)
 		api.Post("/issues/{id}/comments", s.handleAddIssueComment)
+
+		// Automations (scheduled runs) and durable wake-ups (TON-168)
+		s.mountAutomationRoutes(api)
 
 		// Flows (a captain's drawn plan per request: steps linked to issues and crew)
 		api.Get("/flows", s.handleListFlows)

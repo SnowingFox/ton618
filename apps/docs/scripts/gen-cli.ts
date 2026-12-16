@@ -92,6 +92,13 @@ const GROUPS: Group[] = [
     commands: ["flows"],
   },
   {
+    slug: "automations",
+    title: "ton automations & ton wake",
+    description: "Scheduled automations and wake-ups you set for yourself.",
+    commands: ["automations", "wake"],
+    guide: { href: "/docs/agent/automations", label: "Automations & wake-ups" },
+  },
+  {
     slug: "prs",
     title: "ton prs",
     description: "Pull requests, stacked diffs, and restacking.",

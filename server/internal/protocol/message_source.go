@@ -14,6 +14,12 @@ const (
 	MessageSourceIssueComment MessageSourceKind = "issue_comment"
 	// MessageSourceConnector: an inbound Lark or GitHub message delivered to a bot.
 	MessageSourceConnector MessageSourceKind = "connector"
+	// MessageSourceAutomation: a scheduled (or Run now) automation woke the thread (TON-168).
+	MessageSourceAutomation MessageSourceKind = "automation"
+	// MessageSourceTimer: a wake-up the agent set for itself with `ton wake` (TON-168).
+	MessageSourceTimer MessageSourceKind = "timer"
+	// MessageSourceOutcome: a scheduled outcome check woke the captain (TON-169).
+	MessageSourceOutcome MessageSourceKind = "outcome"
 )
 
 // MessageSourceItem is one crew thread inside a crew_update source.
@@ -56,4 +62,19 @@ type MessageSource struct {
 
 	// crew_update
 	Items []MessageSourceItem `json:"items,omitempty"`
+
+	// automation / outcome: the automation that fired (outcome checks run through one too).
+	AutomationID   string `json:"automationId,omitempty"`
+	AutomationName string `json:"automationName,omitempty"`
+	RunID          string `json:"runId,omitempty"`
+	// TriggerKind: schedule | once | manual | test (automation).
+	TriggerKind string `json:"triggerKind,omitempty"`
+	// outcome
+	OutcomeID string `json:"outcomeId,omitempty"`
+	Metric    string `json:"metric,omitempty"`
+	// timer / automation / outcome: the wake-up row, when it set it (RFC3339) and the time it
+	// was due (RFC3339).
+	WakeupID     string `json:"wakeupId,omitempty"`
+	SetAt        string `json:"setAt,omitempty"`
+	ScheduledFor string `json:"scheduledFor,omitempty"`
 }

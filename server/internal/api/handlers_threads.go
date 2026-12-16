@@ -28,6 +28,15 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
+// listAutomationsParam maps ?automations= to the list filter: shown | only, else hidden.
+func listAutomationsParam(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "shown", "only":
+		return strings.TrimSpace(raw)
+	}
+	return "hidden"
+}
+
 func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := db.ThreadFilter{
@@ -40,6 +49,10 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		IncludeArchived: strings.EqualFold(q.Get("archived"), "true"),
 		ArchivedOnly:    strings.EqualFold(q.Get("archived"), "only"),
 		CaptainID:       strings.TrimSpace(q.Get("captainId")),
+		// automations=shown|only and automationId=<id> (TON-168): threads automation runs started.
+		// Lists people browse hide them unless asked; internal callers see every thread.
+		Automations:  listAutomationsParam(q.Get("automations")),
+		AutomationID: strings.TrimSpace(q.Get("automationId")),
 	}
 	// participant=me|<userId> (TON-161): threads that user created or may edit. Visibility is
 	// unchanged, so another member's private threads stay hidden whatever is asked.

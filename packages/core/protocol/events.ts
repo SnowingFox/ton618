@@ -600,6 +600,21 @@ export type WorkspaceEvent =
       flowId?: string;
       flow?: import("./flows").Flow;
       ts?: string;
+    }
+  | {
+      /** An automation changed, or one of its runs did (TON-168). */
+      type: "automation.created" | "automation.updated" | "automation.deleted" | "automation.run";
+      automationId?: string;
+      automation?: import("./automations").Automation;
+      automationRun?: import("./automations").AutomationRun;
+      ts?: string;
+    }
+  | {
+      /** A thread's pending wake-ups changed (set, cancelled, fired). */
+      type: "wakeup.changed";
+      threadId?: string;
+      wakeup?: import("./automations").ThreadWakeup;
+      ts?: string;
     };
 
 export type WorkspaceEventType = WorkspaceEvent["type"];

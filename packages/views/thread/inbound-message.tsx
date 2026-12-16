@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Copy, MessageSquare } from "lucide-react";
+import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, Target } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -52,6 +52,16 @@ export interface InboundMessage {
   author?: string;
   /** connector: lark | github */
   via?: string;
+  /** automation / outcome */
+  automationId?: string;
+  automationName?: string;
+  triggerKind?: string;
+  outcomeId?: string;
+  metric?: string;
+  /** timer / automation / outcome wake-ups (RFC3339) */
+  wakeupId?: string;
+  setAt?: string;
+  scheduledFor?: string;
 }
 
 /** Reads a Go `%q`-quoted string at the start of `s`; returns the value and the rest. */
@@ -80,6 +90,7 @@ function splitHeader(text: string): { header: string; body: string } {
 
 const THREAD_HEADER_RE = /^\[message from ([^\s\]]+)\s*(.*)\]$/;
 const ISSUE_HEADER_RE = /^\[issue comment\]\s*(.*)$/;
+const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
 const ISSUE_REPLY_HINT_RE = /\n*\s*Reply directly on the issue with[\s\S]*$/;
 const CREW_LINE_STATUS_RE = /^\[([^\]]+)\]\s*/;
@@ -178,6 +189,21 @@ function parseLegacy(text: string): InboundMessage | null {
     return out;
   }
 
+  const wake = WAKE_HEADER_RE.exec(header);
+  if (wake) {
+    const tag = wake[1]!;
+    const rest = (wake[2] ?? "").trim();
+    if (tag === "automation") {
+      const name = rest.split(" · ")[0]?.trim();
+      return { kind: "automation", body: body.trim(), items: [], automationName: name || undefined, title: name || undefined };
+    }
+    if (tag === "outcome check") {
+      const metric = rest.split(" · ")[0]?.trim();
+      return { kind: "outcome", body: body.trim(), items: [], metric: metric || undefined };
+    }
+    return { kind: "timer", body: body.trim(), items: [] };
+  }
+
   const connector = CONNECTOR_HEADER_RE.exec(header);
   if (connector) {
     return {
@@ -221,6 +247,14 @@ export function resolveInboundMessage(
     issueStatus: source.issueStatus ?? legacy?.issueStatus,
     author: source.author ?? legacy?.author,
     via: source.via ?? legacy?.via,
+    automationId: source.automationId,
+    automationName: source.automationName ?? legacy?.automationName,
+    triggerKind: source.triggerKind,
+    outcomeId: source.outcomeId,
+    metric: source.metric ?? legacy?.metric,
+    wakeupId: source.wakeupId,
+    setAt: source.setAt,
+    scheduledFor: source.scheduledFor,
   };
   if (base.kind === "crew_update") base.body = "";
   return base;
@@ -293,22 +327,24 @@ function ThreadRefChip({
   threadId,
   threadCode,
   className,
+  footer,
 }: {
   threadId?: string;
   threadCode?: string;
   className?: string;
+  footer?: React.ReactNode;
 }): React.JSX.Element | null {
   const thread = useResolvedThreadRef(threadId, threadCode);
   const ref = thread ?? (threadId ? { id: threadId, code: threadCode } : undefined);
-  if (ref) return <ThreadEntityChip thread={ref} codeLabel={threadCode} className={className} />;
+  if (ref) return <ThreadEntityChip thread={ref} codeLabel={threadCode} className={className} footer={footer} />;
   return threadCode ? <span className={cn("font-mono tabular-nums", className)}>{threadCode}</span> : null;
 }
 
 /** Issue link with the app's hover card; plain code until the issue loads. */
-function IssueRefChip({ code, className }: { code: string; className?: string }): React.JSX.Element {
+function IssueRefChip({ code, className, footer }: { code: string; className?: string; footer?: React.ReactNode }): React.JSX.Element {
   const detail = useIssue(code, { staleTime: 30_000 });
   const issue: Issue | undefined = detail.data?.issue;
-  if (issue) return <IssueEntityChip issue={issue} className={className} />;
+  if (issue) return <IssueEntityChip issue={issue} className={className} footer={footer} />;
   return <span className={cn("font-mono tabular-nums", className)}>{code}</span>;
 }
 
@@ -369,11 +405,61 @@ function useCaptainSender(message: InboundMessage) {
 }
 
 /**
+ * The lead words of a wake row, one family for every source (TON-168):
+ * "Crew update from", "Comment from", "Message from", "Scheduled ·", "Reminder you set ·",
+ * "Outcome check ·" (an outcome decision wake reads "Outcome ·").
+ */
+export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "automationId" | "triggerKind" | "setAt">): string {
+  switch (message.kind) {
+    case "crew_update":
+      return "Crew update from";
+    case "issue_comment":
+      return "Comment from";
+    case "automation":
+      if (message.triggerKind === "manual") return "Run now ·";
+      if (message.triggerKind === "test") return "Test run ·";
+      if (message.triggerKind === "failure") return "Run failed ·";
+      if (message.triggerKind === "approval") return "Automation ·";
+      return "Scheduled ·";
+    case "timer":
+      return message.setAt ? "Reminder you set ·" : "Reminder you set";
+    case "outcome":
+      return message.wakeupId || message.automationId ? "Outcome check ·" : "Outcome ·";
+    default:
+      return "Message from";
+  }
+}
+
+/** "2h ago" for a reminder, from when it was set. */
+function formatSetAgo(iso: string): string {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const m = Math.round(ms / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 && h < 6 ? `${h}h ${m % 60}m ago` : `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+/**
  * "Message from …" header above an inbound bubble: a Captain shows its pixel avatar and name,
  * another thread a chat glyph and its title, both linking to the sender; issue comments and
  * connector messages keep their linked chips.
  */
-function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.Element {
+function MessageFromLine({
+  message,
+  section,
+  itemSection,
+  timestamp,
+}: {
+  message: InboundMessage;
+  /** The message section (one line, Show more) for the sender's hover card. */
+  section?: React.ReactNode;
+  /** crew_update: one section per crew item, shown in that chip's card. */
+  itemSection?: (item: MessageSourceItem) => React.ReactNode;
+  timestamp?: string;
+}): React.JSX.Element {
   const captain = useCaptainSender(message);
   const thread = useResolvedThreadRef(
     message.kind === "thread" && !captain ? message.threadId : undefined,
@@ -385,6 +471,8 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
 
   let icon: React.ReactNode = <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
   let from: React.ReactNode;
+  // Whether a sender chip's own hover card carries the message (else the lead opens a card).
+  let carried = false;
   switch (message.kind) {
     case "thread":
       if (captain) {
@@ -401,10 +489,11 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
         const id = message.threadId || (thread ? refId(thread) : undefined);
         icon = null;
         from = id && title ? (
-          <ThreadEntityChip variant="reference" thread={{ id, title, code: message.threadCode }} className={senderLink} />
+          <ThreadEntityChip variant="reference" thread={{ id, title, code: message.threadCode }} className={senderLink} footer={section} />
         ) : (
-          <ThreadRefChip threadId={message.threadId} threadCode={message.threadCode} className={chipClass} />
+          <ThreadRefChip threadId={message.threadId} threadCode={message.threadCode} className={chipClass} footer={section} />
         );
+        carried = Boolean(id || message.threadCode);
       }
       break;
     case "crew_update":
@@ -418,12 +507,14 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
               threadId={it.threadId || undefined}
               threadCode={it.threadCode}
               className={chipClass}
+              footer={itemSection?.(it)}
             />
           ))}
         </span>
       ) : (
         <span>crew</span>
       );
+      carried = message.items.length > 0;
       break;
     case "issue_comment":
       // The issue chip carries its status glyph.
@@ -432,9 +523,30 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
         <span className="inline-flex items-center gap-1">
           {message.author && <span className="text-muted-foreground-1">{message.author}</span>}
           <span>on</span>
-          {message.issueCode ? <IssueRefChip code={message.issueCode} className={chipClass} /> : <span>an issue</span>}
+          {message.issueCode ? <IssueRefChip code={message.issueCode} className={chipClass} footer={section} /> : <span>an issue</span>}
         </span>
       );
+      carried = Boolean(message.issueCode);
+      break;
+    case "automation": {
+      icon = <CalendarClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      const name = message.automationName || message.title || "automation";
+      from = message.automationId ? (
+        <AppLink to={`/automations/${message.automationId}`} className={senderLink}>
+          <span className="truncate">{name}</span>
+        </AppLink>
+      ) : (
+        <span className="truncate text-muted-foreground-1">{name}</span>
+      );
+      break;
+    }
+    case "timer":
+      icon = <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      from = message.setAt ? <span className="tabular-nums">{formatSetAgo(message.setAt)}</span> : null;
+      break;
+    case "outcome":
+      icon = <Target aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      from = <span className="truncate text-muted-foreground-1">{message.metric || message.title || "metric"}</span>;
       break;
     case "connector":
       if (message.via === "lark") icon = <LarkLogo size={14} className="text-muted-foreground-1" />;
@@ -447,22 +559,131 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       );
       break;
   }
-  const lead =
-    message.kind === "crew_update"
-      ? "Crew update from"
-      : message.kind === "issue_comment"
-        ? "Comment from"
-        : "Message from";
+  const lead = wakeLead(message);
+  const leadNode = (
+    <>
+      {icon && <span className="inline-flex shrink-0 items-center">{icon}</span>}
+      <span className="shrink-0">{lead}</span>
+    </>
+  );
+  const stamp = timestamp ? (
+    <span className="ml-1 shrink-0 text-[11.5px] leading-5 text-muted-foreground-3 tabular-nums">{timestamp}</span>
+  ) : null;
   return (
     <span
       data-slot="inbound-message-from"
       data-sender={captain ? "captain" : message.kind}
       className="flex min-w-0 max-w-full items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 whitespace-nowrap text-muted-foreground-2"
     >
-      {icon && <span className="inline-flex shrink-0 items-center">{icon}</span>}
-      <span className="shrink-0">{lead}</span>
-      <span className="flex min-w-0 items-center overflow-hidden">{from}</span>
+      {!carried && section ? (
+        // No sender card (a timer, a schedule, a connector, a captain): the lead opens one
+        // card with just the message.
+        <PreviewCard>
+          <PreviewCardTrigger
+            delay={160}
+            closeDelay={140}
+            render={
+              <span
+                tabIndex={0}
+                role="button"
+                aria-label="Show the message"
+                data-slot="wake-row-lead"
+                className="inline-flex shrink-0 cursor-default items-center gap-x-1.5 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+              />
+            }
+          >
+            {leadNode}
+          </PreviewCardTrigger>
+          <PreviewCardContent side="bottom" align="end" sideOffset={6} className="w-[min(360px,calc(100vw-32px))] overflow-hidden p-0">
+            {section}
+          </PreviewCardContent>
+        </PreviewCard>
+      ) : (
+        leadNode
+      )}
+      {from && <span className="flex min-w-0 items-center overflow-hidden">{from}</span>}
+      {stamp}
     </span>
+  );
+}
+
+/** The one-line height the message section shows before Show more (px). */
+const SECTION_LINE_PX = 20;
+
+/**
+ * The message part of a wake row's hover card: one hairline above, the text clamped to one line
+ * with a soft fade, a quiet Show more that opens it smoothly (height, 180ms ease-out-quint;
+ * reduced motion = instant), attachments in the opened part, and a ghost copy button.
+ */
+export function WakeMessageSection({
+  text,
+  attachments,
+  divider = true,
+}: {
+  text: string;
+  attachments?: React.ReactNode;
+  divider?: boolean;
+}): React.JSX.Element | null {
+  const [open, setOpen] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const innerRef = React.useRef<HTMLDivElement>(null);
+  const [fullPx, setFullPx] = React.useState(SECTION_LINE_PX);
+  React.useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (el) setFullPx(el.scrollHeight);
+  }, [text, attachments]);
+  const trimmed = text.trim();
+  if (!trimmed && !attachments) return null;
+  const overflows = fullPx > SECTION_LINE_PX + 2;
+  const copy = async () => {
+    if (await copyText(trimmed)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }
+  };
+  return (
+    <div
+      data-slot="wake-message"
+      data-open={open ? "true" : "false"}
+      className={cn("px-4 py-2.5", divider && "border-t-[0.5px] border-border-1")}
+    >
+      <div className="flex items-start gap-2">
+        <div
+          className={cn(
+            "relative min-w-0 flex-1 transition-[max-height] duration-[180ms] ease-out-quint motion-reduce:transition-none",
+            open ? "overflow-y-auto" : "overflow-hidden",
+          )}
+          style={{ maxHeight: open ? Math.min(fullPx, 320) : SECTION_LINE_PX }}
+        >
+          <div ref={innerRef} className="flex flex-col gap-2">
+            {trimmed && <p className="text-label leading-5 whitespace-pre-wrap break-words text-foreground/90">{trimmed}</p>}
+            {attachments}
+          </div>
+          {!open && overflows && (
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-gradient-to-b from-transparent to-popover" />
+          )}
+        </div>
+        {trimmed && (
+          <button
+            type="button"
+            onClick={() => void copy()}
+            aria-label={copied ? "Copied" : "Copy message"}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+          >
+            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          </button>
+        )}
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="mt-1 cursor-pointer text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:underline"
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -483,35 +704,15 @@ export function InboundMessageBubble({
   timestamp?: string;
   className?: string;
 }): React.JSX.Element {
-  const [copied, setCopied] = React.useState(false);
-  const fullText =
-    message.kind === "crew_update"
-      ? message.items
-          .map((it) => {
-            const head = [it.threadCode, it.title && `"${it.title}"`, it.status && `[${statusLabel(it.status)}]`]
-              .filter(Boolean)
-              .join(" ");
-            const summary = it.summary?.replace(/^[-*•]\s+/, "").trim();
-            return summary ? `${head}\n${summary}` : head;
-          })
-          .join("\n\n")
-      : message.body;
-  const hasDetail = Boolean(fullText.trim() || attachments);
-  const copy = async () => {
-    if (await copyText(fullText)) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
+  const body = message.kind === "crew_update" ? "" : message.body;
+  const section = body.trim() || attachments ? <WakeMessageSection text={body} attachments={attachments} /> : undefined;
+  const itemSection = (it: MessageSourceItem) => {
+    const head = [it.title && `"${it.title}"`, it.status && `[${statusLabel(it.status)}]`].filter(Boolean).join(" ");
+    const summary = it.summary?.replace(/^[-*•]\s+/, "").trim();
+    const stack = crewStackNote(it);
+    const text = [head, summary, stack].filter(Boolean).join("\n");
+    return text ? <WakeMessageSection text={text} /> : undefined;
   };
-
-  const line = (
-    <span className="flex min-w-0 max-w-full items-center justify-end gap-2">
-      <MessageFromLine message={message} />
-      {timestamp && (
-        <span className="shrink-0 text-[11.5px] leading-5 text-muted-foreground-3 tabular-nums">{timestamp}</span>
-      )}
-    </span>
-  );
   return (
     <div
       data-slot="inbound-message"
@@ -519,46 +720,7 @@ export function InboundMessageBubble({
       data-kind={message.kind}
       className={cn("flex min-w-0 max-w-full flex-col items-end", className)}
     >
-      {hasDetail ? (
-        <PreviewCard>
-          <PreviewCardTrigger
-            delay={160}
-            closeDelay={140}
-            render={
-              <div
-                tabIndex={0}
-                role="button"
-                aria-label="Show the message"
-                className="max-w-full cursor-default rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
-              />
-            }
-          >
-            {line}
-          </PreviewCardTrigger>
-          <PreviewCardContent side="bottom" align="end" sideOffset={6} className="w-[min(420px,calc(100vw-32px))] p-0">
-            <div data-slot="inbound-message-detail" className="flex max-h-[min(420px,60vh)] flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3 text-[13px] leading-[1.58] text-foreground">
-                {attachments}
-                {fullText.trim() && <p className="whitespace-pre-wrap break-words">{fullText}</p>}
-              </div>
-              {fullText.trim() && (
-                <div className="flex shrink-0 items-center justify-end border-t-[0.5px] border-border-1 px-2 py-1">
-                  <button
-                    type="button"
-                    onClick={() => void copy()}
-                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-                  >
-                    {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-                    {copied ? "Copied" : "Copy"}
-                  </button>
-                </div>
-              )}
-            </div>
-          </PreviewCardContent>
-        </PreviewCard>
-      ) : (
-        line
-      )}
+      <MessageFromLine message={message} section={section} itemSection={itemSection} timestamp={timestamp} />
     </div>
   );
 }

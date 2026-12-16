@@ -29,13 +29,14 @@ export const THREADS_STATUS_LABEL: Record<ThreadsStatusFilter, string> = {
   error: "Error",
 };
 
-export type ThreadsFilterKind = "participant" | "project" | "device" | "status" | "captain" | "model";
+export type ThreadsFilterKind = "participant" | "project" | "device" | "status" | "captain" | "model" | "automations";
 export const THREADS_FILTER_KINDS: readonly ThreadsFilterKind[] = [
   "participant",
   "project",
   "device",
   "captain",
   "model",
+  "automations",
   "status",
 ];
 export const THREADS_FILTER_LABEL: Record<ThreadsFilterKind, string> = {
@@ -45,6 +46,7 @@ export const THREADS_FILTER_LABEL: Record<ThreadsFilterKind, string> = {
   status: "Status",
   captain: "Captain",
   model: "Model",
+  automations: "Automations",
 };
 
 /**
@@ -103,6 +105,12 @@ export interface ThreadsNameLookup {
 }
 
 /**
+ * Threads that automation runs started (TON-168), Capy-style: hidden by default (a chip says so;
+ * removing it shows them), or only them, or one automation's runs (its Events → View threads).
+ */
+export type ThreadsAutomationsFilter = "hidden" | "shown" | "only";
+
+/**
  * Active filters. `participant` is "me" or a member's user id; undefined = anyone. On the
  * "mine" view participant is implicitly "me" (shown as a chip; removing it moves to All).
  */
@@ -114,6 +122,10 @@ export interface ThreadsFilters {
   captainId?: string;
   /** Model key (client-side: every listed thread carries it). */
   modelKey?: string;
+  /** Automation-run threads: undefined = hidden (the default). */
+  automations?: Exclude<ThreadsAutomationsFilter, "hidden">;
+  /** One automation's run threads. */
+  automationId?: string;
 }
 
 /** The participant the list is for, after the view's implicit "me". */
@@ -135,6 +147,8 @@ export function threadsQueryParams(view: ThreadsView, filters: ThreadsFilters, l
   if (filters.projectId) params.projectId = filters.projectId;
   if (filters.targetId) params.targetId = filters.targetId;
   if (filters.captainId) params.captainId = filters.captainId;
+  if (filters.automationId) params.automationId = filters.automationId;
+  else if (filters.automations) params.automations = filters.automations;
   return params;
 }
 
@@ -247,6 +261,8 @@ export function activeFilterKinds(view: ThreadsView, filters: ThreadsFilters): T
   if (filters.targetId) out.push("device");
   if (filters.captainId) out.push("captain");
   if (filters.modelKey) out.push("model");
+  // Hidden by default: the chip is always there so people know they exist.
+  if (view !== "archived" || filters.automations || filters.automationId) out.push("automations");
   if (filters.status) out.push("status");
   return out;
 }
@@ -280,8 +296,24 @@ export function removeFilter(
     case "model":
       delete next.modelKey;
       break;
+    case "automations":
+      // × on "Automations are hidden" shows them; on "shown"/"only"/one automation it hides them again.
+      if (!next.automations && !next.automationId) next.automations = "shown";
+      else {
+        delete next.automations;
+        delete next.automationId;
+      }
+      break;
   }
   return { view, filters: next };
+}
+
+/** The chip's operator and value: "Automations are Hidden" / "are Shown" / "are Only" / "is <name>". */
+export function automationsChipValue(filters: ThreadsFilters): string {
+  if (filters.automationId) return "One automation";
+  if (filters.automations === "only") return "Only";
+  if (filters.automations === "shown") return "Shown";
+  return "Hidden";
 }
 
 /**
@@ -306,7 +338,9 @@ export function setParticipant(
 
 /** Which filter Esc removes next: the last chip, but never the My view's implicit Me. */
 export function lastRemovableFilter(view: ThreadsView, filters: ThreadsFilters): ThreadsFilterKind | null {
-  const kinds = activeFilterKinds(view, filters).filter((k) => !(k === "participant" && view === "mine"));
+  const kinds = activeFilterKinds(view, filters).filter(
+    (k) => !(k === "participant" && view === "mine") && !(k === "automations" && !filters.automations && !filters.automationId),
+  );
   return kinds.length > 0 ? kinds[kinds.length - 1]! : null;
 }
 
@@ -319,6 +353,8 @@ export function filtersToSearch(filters: ThreadsFilters): Record<string, string>
   if (filters.status) out.status = filters.status;
   if (filters.captainId) out.captain = filters.captainId;
   if (filters.modelKey) out.model = filters.modelKey;
+  if (filters.automationId) out.automation = filters.automationId;
+  else if (filters.automations) out.automations = filters.automations;
   return out;
 }
 
@@ -333,6 +369,8 @@ export function filtersFromSearch(params: URLSearchParams): ThreadsFilters {
       : undefined,
     captainId: params.get("captain") || undefined,
     modelKey: params.get("model") || undefined,
+    automations: params.get("automations") === "shown" || params.get("automations") === "only" ? (params.get("automations") as "shown" | "only") : undefined,
+    automationId: params.get("automation") || undefined,
   };
 }
 

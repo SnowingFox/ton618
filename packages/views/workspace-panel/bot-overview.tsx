@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
+import { ArrowUpDown, CalendarClock, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -17,6 +17,8 @@ import {
   type Thread,
   type ThreadStreamState,
   type ThreadUsageSummary,
+  useAutomations,
+  type Automation,
 } from "@ton618/core";
 import {
   DotGridLoader,
@@ -35,6 +37,7 @@ import { useNow } from "../machines/use-live-ui";
 import { formatCompactCost } from "../thread/thread-metrics";
 import { crewRowSpend } from "./crew-activity-model";
 import { ThreadEntityChip } from "../entities";
+import { AppLink } from "../navigation";
 import { THREAD_ROW_TITLE_LINE, ThreadGlyph } from "../entities/thread-glyph";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
@@ -444,6 +447,29 @@ function NeedsYouThreadRow({
   );
 }
 
+/** A captain's automation draft waiting for its owner's Approve (TON-168). */
+function NeedsYouAutomationRow({ automation }: { automation: Automation }) {
+  return (
+    <AppLink
+      to={`/automations/${automation.id}`}
+      data-slot="needs-you-automation"
+      className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
+    >
+      <CalendarClock aria-hidden strokeWidth={1.75} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-label font-semibold text-foreground">{automation.name}</span>
+        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+          <IssueStatusIcon status="needs_you" size={12} />
+          <span className="truncate">Approve automation · {automation.whenSummary || "On demand"}</span>
+        </span>
+      </span>
+      <span className="shrink-0 pt-0.5 text-micro text-muted-foreground-3 tabular-nums">
+        {formatRelativeTime(automation.createdAt)}
+      </span>
+    </AppLink>
+  );
+}
+
 function resolveOverviewSubagentStatus(
   entry: ThreadTaskEntry,
   stream: ThreadStreamState | undefined,
@@ -540,6 +566,7 @@ export function BotOverview({
 
   const issuesQuery = useIssues({ captainId: botId, limit: 250 });
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
+  const automationsQuery = useAutomations({ captainId: botId });
   // Time worked and cost per crew thread (same query as the captain's usage popover).
   const crewUsageQuery = useCaptainCrewUsage(botId, { refetchInterval: 10_000 });
   const prsQuery = useBotPRs(botId);
@@ -628,7 +655,8 @@ export function BotOverview({
 
   const issuesLoading = issuesQuery.isLoading;
   const crewLoading = crewQuery.isLoading;
-  const needsYouCount = sections.needsYouIssues.length + sections.needsYouThreads.length;
+  const pendingAutomations = (automationsQuery.data ?? []).filter((a) => a.approval === "pending");
+  const needsYouCount = sections.needsYouIssues.length + sections.needsYouThreads.length + pendingAutomations.length;
   const progressVisible = showAllProgress
     ? sections.inProgress
     : sections.inProgress.slice(0, IN_PROGRESS_LIMIT);
@@ -670,6 +698,9 @@ export function BotOverview({
           />
           <CollapsibleGroup open={!collapsed.has("needs")}>
             <div className="flex flex-col pt-0.5">
+              {pendingAutomations.map((a) => (
+                <NeedsYouAutomationRow key={a.id} automation={a} />
+              ))}
               {sections.needsYouIssues.map((issue) => (
                 <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
               ))}
