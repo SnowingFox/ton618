@@ -40,6 +40,9 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		IncludeArchived: strings.EqualFold(q.Get("archived"), "true"),
 		ArchivedOnly:    strings.EqualFold(q.Get("archived"), "only"),
 		CaptainID:       strings.TrimSpace(q.Get("captainId")),
+		// automations=shown|only and automationId=<id> (TON-168): threads automation runs started.
+		Automations:  strings.TrimSpace(q.Get("automations")),
+		AutomationID: strings.TrimSpace(q.Get("automationId")),
 	}
 	// participant=me|<userId> (TON-161): threads that user created or may edit. Visibility is
 	// unchanged, so another member's private threads stay hidden whatever is asked.

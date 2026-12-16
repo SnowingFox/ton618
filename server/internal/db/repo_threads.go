@@ -50,8 +50,13 @@ type ThreadFilter struct {
 	// ParentThreadID lists that thread's side threads (TON-163). Without it, side threads are
 	// left out: they live in their parent's side panel, not in thread lists.
 	ParentThreadID string
-	Limit          int
-	Offset         int
+	// Automations: "" hides threads an automation run started (the default: the sidebar),
+	// "shown" includes them, "only" lists only them (TON-168). AutomationID lists one
+	// automation's run threads.
+	Automations  string
+	AutomationID string
+	Limit        int
+	Offset       int
 }
 
 const threadSelectCols = `id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
@@ -61,13 +66,17 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id`
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id, automation_id,
+	(SELECT json_build_object('id', w.id, 'fireAt', w.fire_at, 'source', w.source, 'metric', w.metric,
+		'automationId', COALESCE(w.automation_id, ''), 'automationName', COALESCE(a.name, ''))
+		FROM thread_wakeups w LEFT JOIN automations a ON a.id = w.automation_id
+		WHERE w.thread_id = threads.id AND w.status = 'pending' ORDER BY w.fire_at LIMIT 1) AS waiting`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
-	var projectID, createdBy, captainID, integrationBotID, originThreadID, parentThreadID *string
+	var projectID, createdBy, captainID, integrationBotID, originThreadID, parentThreadID, automationID *string
 	var harness, effort, status string
-	var rawLastUsage, rawAvatar, rawBotConfig, rawCheckout []byte
+	var rawLastUsage, rawAvatar, rawBotConfig, rawCheckout, rawWaiting []byte
 	var lastActivityAt, createdAt, updatedAt time.Time
 
 	err := row.Scan(
@@ -77,7 +86,7 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID, &automationID, &rawWaiting,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
@@ -85,6 +94,8 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 	t.IntegrationBotID = derefString(integrationBotID)
 	t.OriginThreadID = derefString(originThreadID)
 	t.ParentThreadID = derefString(parentThreadID)
+	t.AutomationID = derefString(automationID)
+	t.Waiting = decodeThreadWaiting(rawWaiting)
 	if len(rawCheckout) > 0 && string(rawCheckout) != "null" {
 		var cs protocol.ThreadCheckoutStatus
 		if json.Unmarshal(rawCheckout, &cs) == nil && cs.Phase != "" {
@@ -182,7 +193,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids,
-			parent_thread_id
+			parent_thread_id, automation_id
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -191,7 +202,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
 			$30, $30, $30, $32, $33, $34,
-			$35
+			$35, $36
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -200,7 +211,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
 		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
-		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID)))
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -273,11 +284,16 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND ($13 = '' OR origin_thread_id = $13)
 			AND ($15 = '' OR created_by_user_id = $15 OR (NOT $18 AND $15 = ANY(editor_user_ids)) OR ($16 AND COALESCE(created_by_user_id, '') = ''))
 			AND (CASE WHEN $19 = '' THEN parent_thread_id IS NULL ELSE parent_thread_id = $19 END)
+			AND (CASE
+				WHEN $21 <> '' THEN automation_id = $21
+				WHEN $20 = 'only' THEN automation_id IS NOT NULL
+				WHEN $20 = 'shown' THEN TRUE
+				ELSE automation_id IS NULL END)
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
 		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility, strings.TrimSpace(f.ParticipantUserID), f.ParticipantIncludeUnowned, f.ArchivedOnly, f.ParticipantCreatorOnly,
-		strings.TrimSpace(f.ParentThreadID))
+		strings.TrimSpace(f.ParentThreadID), strings.TrimSpace(f.Automations), strings.TrimSpace(f.AutomationID))
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}

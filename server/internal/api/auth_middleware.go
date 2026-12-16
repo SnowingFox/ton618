@@ -378,7 +378,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
 		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
-		hasSegmentPrefix(p, "/attachments"):
+		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
 		hasSegmentPrefix(p, "/prebuilds"), strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/environment"):
@@ -479,6 +479,7 @@ var turnReadPaths = map[string]bool{
 	"/targets": true, "/machines": true, "/machines/config": true, "/billing/account": true,
 	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true, "/flows": true,
 	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
+	"/automations": true, "/wakeups": true,
 }
 
 // turnThreadActions are the thread sub-routes a turn token may call on threads it controls
@@ -490,6 +491,8 @@ var turnThreadActions = map[string]bool{
 	"POST turns/3": true, "POST steer/3": true, "POST cancel/3": true, "DELETE steers/4": true,
 	"POST btw/3": true, "DELETE btw/3": true, "DELETE btw/4": true, "POST worktree/3": true,
 	"POST tasks/5": true, // tasks/{taskId}/stop|resume
+	// `ton wake in|at` / Stop (TON-168): the handler pins a new wake-up to the token's own thread.
+	"POST wakeups/3": true, "DELETE wakeups/3": true,
 }
 
 // TurnTokenMayCall is the /api allowlist for turn tokens (`ton_tt_`, exported to agents inside
@@ -523,6 +526,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // GET /issues, GET /issues/{id}
 		case seg[0] == "flows":
 			return true // GET /flows, GET /flows/{id}, /events
+		case seg[0] == "automations":
+			return true // `ton automations list|show|runs`: the handler shows only visible ones
 		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
 			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
@@ -576,6 +581,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		// `ton prs create|land|restack` from inside a turn: the handler pins the request to the
 		// token's own thread (its project's repository, its creator's identity).
 		return method == http.MethodPost || method == http.MethodPatch
+	case method == http.MethodDelete && seg[0] == "wakeups" && len(seg) == 2:
+		return true // `ton wake cancel`: the handler allows only the token's own thread's wake-ups
 	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
 		own := sc.machine()
 		return own != "" && seg[1] == own
@@ -599,6 +606,9 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 // Still refused for captains: creating or deleting bots, other bots' settings, approvals,
 // plans and questions, sharing, devices, API keys, billing and admin routes.
 func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
+	if len(seg) == 1 && seg[0] == "automations" && method == http.MethodPost {
+		return sc.captain() // `ton automations create`: a draft that waits for approval
+	}
 	if len(seg) < 2 || !sc.captain() {
 		return false
 	}
@@ -614,6 +624,15 @@ func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 			return method == http.MethodPost
 		case len(seg) == 4 && seg[2] == "crew":
 			return method == http.MethodDelete && sc.controls(seg[3])
+		}
+	case "automations":
+		// `ton automations create|update|run|enable|disable` from a captain's own turn: drafts for
+		// itself wait for its owner's approval; the handler checks the captain on every route.
+		switch {
+		case len(seg) == 2 && method == http.MethodPatch:
+			return true
+		case len(seg) == 3 && seg[2] == "run" && method == http.MethodPost:
+			return true
 		}
 	case "issues":
 		switch {

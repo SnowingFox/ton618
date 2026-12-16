@@ -583,6 +583,12 @@ type WorkspaceEvent struct {
 	// flow.created | flow.updated | flow.deleted
 	FlowID string `json:"flowId,omitempty"`
 	Flow   *Flow  `json:"flow,omitempty"`
+	// automation.created | automation.updated | automation.deleted | automation.run (TON-168)
+	AutomationID  string         `json:"automationId,omitempty"`
+	Automation    *Automation    `json:"automation,omitempty"`
+	AutomationRun *AutomationRun `json:"automationRun,omitempty"`
+	// wakeup.changed: a thread's pending wake-ups changed (set, cancelled, fired).
+	Wakeup *ThreadWakeup `json:"wakeup,omitempty"`
 	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
 	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
 	TS     string                  `json:"ts,omitempty"`
@@ -1435,6 +1441,12 @@ type Thread struct {
 	LastActivityAt string                `json:"lastActivityAt"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	// Waiting is the thread's soonest pending wake-up (TON-168): a timer it set, a scheduled
+	// automation or an outcome check. Nil when nothing will wake it.
+	Waiting *ThreadWaiting `json:"waiting,omitempty"`
+	// AutomationID is set on a thread an automation run started (TON-168). Such threads stay out
+	// of the sidebar; the Threads page shows them behind its Automations filter.
+	AutomationID string `json:"automationId,omitempty"`
 }
 
 // CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.
