@@ -54,6 +54,13 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = protocol.TargetKindLocal
 	}
+	if in.Kind == protocol.TargetKindSSH {
+		// TON-160: an SSH host is added from Add a device (or `ton devices add-ssh`) with a key
+		// the server tests and stores; never as a bare target that borrows some computer's
+		// ~/.ssh/config or agent.
+		writeError(w, http.StatusBadRequest, "use_add_ssh_host", "add SSH hosts from Add a device: POST /api/devices/ssh")
+		return
+	}
 	if in.NodeID == "" {
 		in.NodeID = db.DefaultLocalNodeID
 	}
@@ -131,6 +138,11 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DefaultCwd != nil {
 		existing.DefaultCwd = strings.TrimSpace(*in.DefaultCwd)
+	}
+	if in.SSH != nil && existing.Kind == protocol.TargetKindSSH {
+		// An SSH host's address, login and keys change only through its key flow (TON-160).
+		writeError(w, http.StatusBadRequest, "validation_error", "an SSH host's connection can't be edited; remove it and add it again")
+		return
 	}
 	if in.SSH != nil {
 		if existing.SSH == nil {
@@ -411,22 +423,6 @@ func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol
 		})
 	}
 	return updated, uerr
-}
-
-func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
-	// TON-114: only a node the caller may use; no ?nodeId= in jwt mode is no node (never the
-	// first connected daemon of some other tenant).
-	rt, ok := s.resolveCallerNode(r, r.URL.Query().Get("nodeId"))
-	if !ok {
-		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
-		return
-	}
-	hosts, err := rt.DiscoverSSH(r.Context())
-	if err != nil || hosts == nil {
-		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
-		return
-	}
-	writeJSON(w, http.StatusOK, hosts)
 }
 
 func (s *Server) handleDiscoverDocker(w http.ResponseWriter, r *http.Request) {

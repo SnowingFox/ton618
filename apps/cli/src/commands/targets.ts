@@ -224,23 +224,10 @@ export const runTargetsCommand = async (
     case 'discover': {
       const kind = rest[0]?.toLowerCase();
       if (kind === 'ssh') {
-        const hosts = await client.discoverSshHosts(options.node);
-        if (isJsonMode(options)) {
-          writeJson(runtime, hosts);
-          return 0;
-        }
-        const rows = hosts.map((h) => [
-          h.alias,
-          `${h.user ? `${h.user}@` : ''}${h.hostName}${h.port ? `:${h.port}` : ''}`,
-          h.proxyJump || '-',
-        ]);
-        writeLine(
-          runtime,
-          hosts.length === 0
-            ? 'No SSH hosts discovered.'
-            : renderTable(['ALIAS', 'ENDPOINT', 'PROXY_JUMP'], rows, colorize)
+        // TON-160: SSH hosts are never discovered from ~/.ssh/config; add one with its key.
+        throw new SilentError(
+          'SSH hosts are not discovered. Add one with its key: ton devices add-ssh --host <host> --user <user> --key <file>'
         );
-        return 0;
       }
       if (kind === 'docker') {
         const containers = await client.discoverDockerContainers(options.node);
@@ -263,7 +250,7 @@ export const runTargetsCommand = async (
         );
         return 0;
       }
-      throw new SilentError('Usage: ton targets discover <ssh|docker> [--node <id>]');
+      throw new SilentError('Usage: ton targets discover docker [--node <id>]');
     }
 
     case 'docker': {

@@ -89,6 +89,11 @@ func control(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// NewDialer returns a dialer that only connects to public addresses (for raw TCP: SSH hosts).
+func NewDialer() *net.Dialer {
+	return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: control}
+}
+
 // NewTransport returns an HTTP transport that only connects to public addresses. It never
 // uses an environment proxy: the check must see the real destination.
 func NewTransport() *http.Transport {

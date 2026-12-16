@@ -27,6 +27,18 @@ import {
 
 export type DevicesCommandOptions = MachinesCommandOptions & {
   shared?: boolean;
+  /** add-ssh: host name or IP. */
+  host?: string;
+  /** add-ssh: SSH port (default 22). */
+  port?: string | number;
+  /** add-ssh: login name. */
+  user?: string;
+  /** add-ssh, ssh-key: private key file. */
+  key?: string;
+  /** add-ssh, ssh-key: passphrase of an encrypted key (used once; the stored key has none). */
+  passphrase?: string;
+  /** add-ssh: default folder on the host. */
+  cwd?: string;
   /** setup-key: print the command for a host of cloud machines (`--pool`, admins). */
   pool?: boolean;
   /** list: only cloud machines (`--machines`) or only paired devices (`--paired`). */
@@ -35,7 +47,11 @@ export type DevicesCommandOptions = MachinesCommandOptions & {
 };
 
 const USAGE =
-  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args]';
+  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args]';
+
+const ADD_SSH_USAGE =
+  'ton devices add-ssh --host <host> --user <user> --key <private-key-file> [--port 22] [--name <name>] [--shared] [--yes]';
+const SSH_KEY_USAGE = 'ton devices ssh-key <device> --key <private-key-file> [--yes]';
 
 /** Subcommands that are cloud machine lifecycle operations (handled by the machines runner). */
 const MACHINE_SUBCOMMANDS = new Set([
@@ -56,6 +72,40 @@ const MACHINE_SUBCOMMANDS = new Set([
   'config',
 ]);
 
+/**
+ * A device's status in the Devices page's words (TON-146 / TON-160): Online, Offline, and for an
+ * SSH host "Needs a key", "Key not accepted" or "Host key changed".
+ */
+export const deviceStatusWord = (d: PairedDevice): string => {
+  if (d.revokedAt) return 'Revoked';
+  if (d.kind === 'ssh') {
+    if (!d.ssh || d.ssh.needsKey) return 'Needs a key';
+    if (d.online) return 'Online';
+    const err = d.ssh.error?.trim();
+    if (err === 'Key not accepted' || err === 'Host key changed') return err;
+    return 'Offline';
+  }
+  return d.online ? 'Online' : 'Offline';
+};
+
+/** `user@host[:port]` for an SSH host, `os/arch` for a computer. */
+export const deviceWhere = (d: PairedDevice): string => {
+  if (d.kind === 'ssh') {
+    const ssh = d.ssh;
+    if (!ssh) return d.hostname || '-';
+    return `${ssh.user ? `${ssh.user}@` : ''}${ssh.host}${ssh.port && ssh.port !== 22 ? `:${ssh.port}` : ''}`;
+  }
+  return `${d.os}/${d.arch}`;
+};
+
+/** The page's word, coloured like formatStatus colours the matching state. */
+const paintStatusWord = (word: string, colorize: boolean): string => {
+  if (!colorize) return word;
+  if (word === 'Online') return pc.green(word);
+  if (word === 'Offline' || word === 'Revoked') return pc.dim(word);
+  return pc.yellow(word);
+};
+
 export const formatDeviceListText = (
   devices: PairedDevice[],
   colorize: boolean,
@@ -64,30 +114,43 @@ export const formatDeviceListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (devices.length === 0) {
-    return `${bold(`${heading} (0):`)}\n  (no paired devices; pair one with \`ton618-daemon pair --server <url>\`)`;
+    return `${bold(`${heading} (0):`)}\n  (none yet; add one from Add a device, or \`ton devices add-ssh\` for an SSH host)`;
   }
-  const rows = devices.map((d) => [
-    d.nodeId,
-    truncate(d.name, 24),
-    formatStatus(d.revokedAt ? 'revoked' : d.online ? 'online' : 'offline', colorize),
-    d.kind,
-    d.access,
-    `${d.os}/${d.arch}`,
-    truncate(d.hostname || '-', 24),
-    formatRelativeTime(d.lastSeenAt, now),
-  ]);
+  const rows = devices.map((d) => {
+    return [
+      d.nodeId,
+      truncate(d.name, 24),
+      paintStatusWord(deviceStatusWord(d), colorize),
+      d.kind,
+      d.access,
+      d.kind === 'ssh' ? 'SSH' : `${d.os}/${d.arch}`,
+      truncate(d.kind === 'ssh' ? deviceWhere(d) : d.hostname || '-', 32),
+      formatRelativeTime(d.lastSeenAt, now),
+    ];
+  });
   return [
     bold(`${heading} (${devices.length}):`),
-    renderTable(
-      ['NODE', 'NAME', 'STATUS', 'KIND', 'ACCESS', 'PLATFORM', 'HOST', 'SEEN'],
-      rows,
-      colorize
-    ),
+    renderTable(['NODE', 'NAME', 'STATUS', 'KIND', 'ACCESS', 'PLATFORM', 'HOST', 'SEEN'], rows, colorize),
   ].join('\n');
 };
 
 export const formatDeviceDetailText = (d: PairedDevice, colorize: boolean, now: Date): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  if (d.kind === 'ssh') {
+    const word = deviceStatusWord(d);
+    return [
+      `${bold(`SSH host ${d.name}`)}`,
+      `  node:      ${d.nodeId}`,
+      `  status:    ${word}`,
+      `  address:   ${deviceWhere(d)}`,
+      `  host key:  ${d.ssh?.hostKeyFingerprint || '-'}`,
+      `  key:       ${d.ssh?.keyFingerprint || (d.ssh?.needsKey ? 'none' : '-')}`,
+      `  access:    ${d.access === 'shared' ? 'shared with the workspace' : 'personal'}`,
+      word === 'Needs a key' || word === 'Key not accepted' || word === 'Host key changed'
+        ? `  Add a key with \`ton devices ssh-key ${d.nodeId} --key <file>\`.`
+        : `  Remove with \`ton devices rm ${d.nodeId}\`.`,
+    ].join('\n');
+  }
   const status = d.revokedAt ? 'revoked' : d.online ? 'online' : 'offline';
   return [
     `${bold(`Device ${d.name}`)} (paired ${d.kind === 'pool' ? 'pool node' : 'device'}, always on)`,
@@ -258,7 +321,7 @@ const resolveAnyDevice = async (
     ...(devices ?? []).map((d) => ({
       id: d.nodeId,
       names: [d.name, d.hostname],
-      label: `paired device ${d.name}`,
+      label: d.kind === 'ssh' ? `SSH host ${d.name}` : `paired device ${d.name}`,
       found: { kind: 'paired', device: d } as ResolvedDevice,
     })),
   ];
@@ -349,6 +412,17 @@ export const runDevicesCommand = async (
     }
   }
 
+  if (subcommand === 'add-ssh') {
+    return withApiHints({ feature: 'SSH hosts' }, () => addSshHost(options, runtime));
+  }
+  if (subcommand === 'ssh-key') {
+    if (!ref?.trim()) throw new SilentError(`Usage: ${SSH_KEY_USAGE}`);
+    return withApiHints(
+      { feature: 'SSH hosts', noun: 'device', ref, listCommand: 'ton devices list' },
+      () => setSshKey(ref, options, runtime)
+    );
+  }
+
   if (subcommand === 'rm') {
     // `rm` removes whatever the ref names: a cloud machine is deleted, a paired device revoked.
     if (!ref?.trim()) throw new SilentError('Usage: ton devices rm <id|name> [--yes]');
@@ -356,9 +430,21 @@ export const runDevicesCommand = async (
       { feature: 'devices', noun: 'device', ref, listCommand: 'ton devices list' },
       () => resolveAnyDevice(client, ref)
     );
-    return found.kind === 'machine'
-      ? runMachinesCommand(['delete', found.id], options, runtime)
-      : runDevicesCommand(['revoke', found.device.nodeId], options, runtime);
+    if (found.kind === 'machine') return runMachinesCommand(['delete', found.id], options, runtime);
+    if (found.device.kind === 'ssh') {
+      const { nodeId, name } = found.device;
+      await confirmDestructive(
+        runtime,
+        options,
+        `Remove SSH host ${name}? Its stored key is deleted.`,
+        `remove SSH host ${nodeId}`
+      );
+      await withApiHints({ feature: 'SSH hosts', noun: 'device', ref }, () => client.revokeDevice(nodeId));
+      if (json) writeJson(runtime, { ok: true, nodeId, action: 'remove' });
+      else writeLine(runtime, `Removed SSH host ${name}; its stored key was deleted.`);
+      return 0;
+    }
+    return runDevicesCommand(['revoke', found.device.nodeId], options, runtime);
   }
 
   return withApiHints(
@@ -454,6 +540,106 @@ export const runDevicesCommand = async (
   );
 };
 
+/** Read the private key file the user named; never ~/.ssh/config or an agent. */
+const readKeyFile = (runtime: TonCommandRuntime, path: string | undefined, usage: string): string => {
+  const file = optString(path);
+  if (!file) throw new SilentError(`--key <private-key-file> is required. Usage: ${usage}`);
+  let text: string;
+  try {
+    text = runtime.readFile(file);
+  } catch (error) {
+    throw new SilentError(`Can't read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (text.length > 16 * 1024) throw new SilentError(`${file} is too large to be a private key.`);
+  if (!/PRIVATE KEY-----/.test(text)) {
+    throw new SilentError(`${file} is not a private key (it should start with -----BEGIN … PRIVATE KEY-----).`);
+  }
+  return text;
+};
+
+/** The host key confirmation: `--yes` (scripts), else an interactive yes/no. */
+const confirmHostKey = async (
+  runtime: TonCommandRuntime,
+  options: DevicesCommandOptions,
+  fingerprint: string,
+  where: string,
+  changed = false
+): Promise<void> => {
+  const json = isJsonMode(options);
+  if (!json) {
+    writeLine(runtime, `${changed ? 'Host key changed for' : 'Host key of'} ${where}:\n  ${fingerprint}`);
+  }
+  await confirmDestructive(
+    runtime,
+    options,
+    `Trust this host key${changed ? ' (it changed)' : ''}?`,
+    `trust host key ${fingerprint}`
+  );
+};
+
+/** `ton devices add-ssh`: test with the key, confirm the host key, store it (TON-160). */
+const addSshHost = async (options: DevicesCommandOptions, runtime: TonCommandRuntime): Promise<number> => {
+  const host = optString(options.host);
+  const user = optString(options.user);
+  if (!host || !user) throw new SilentError(`--host and --user are required. Usage: ${ADD_SSH_USAGE}`);
+  const port = options.port === undefined ? 22 : Number(options.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new SilentError('--port must be 1-65535.');
+  const privateKey = readKeyFile(runtime, options.key, ADD_SSH_USAGE);
+  const client = runtime.createClient(options);
+  const json = isJsonMode(options);
+  const input = {
+    name: optString(options.name),
+    host,
+    port,
+    user,
+    privateKey,
+    passphrase: optString(options.passphrase),
+    access: options.shared === true ? ('shared' as const) : ('personal' as const),
+    defaultCwd: optString(options.cwd),
+  };
+  const test = await client.testSshHost(input);
+  if (!test.ok || !test.hostKey || !test.hostKeyFingerprint) {
+    throw new SilentError(`${test.error || "Couldn't connect"}: ${user}@${host}:${port}`);
+  }
+  await confirmHostKey(runtime, options, test.hostKeyFingerprint, `${host}:${port}`);
+  const created = await client.createSshHost({ ...input, hostKey: test.hostKey });
+  if (json) {
+    writeJson(runtime, created.device);
+    return 0;
+  }
+  writeLine(runtime, formatDeviceListText([created.device], shouldColorize(options, runtime), runtime.now(), 'Added'));
+  return 0;
+};
+
+/** `ton devices ssh-key <device> --key <file>`: add or replace an SSH host's key. */
+const setSshKey = async (ref: string, options: DevicesCommandOptions, runtime: TonCommandRuntime): Promise<number> => {
+  const privateKey = readKeyFile(runtime, options.key, SSH_KEY_USAGE);
+  const client = runtime.createClient(options);
+  const nodeId = await resolveDeviceNodeId(client, ref);
+  const passphrase = optString(options.passphrase);
+  let result;
+  try {
+    result = await client.setSshHostKey(nodeId, { privateKey, passphrase });
+  } catch (error) {
+    // 422: the host has no pinned key yet (or it changed): show it, confirm, send it back.
+    const details = (error as { status?: number; details?: unknown }).details as
+      | { ok?: boolean; hostKey?: string; hostKeyFingerprint?: string; error?: string }
+      | undefined;
+    if ((error as { status?: number }).status !== 422 || !details?.hostKey || !details.hostKeyFingerprint) {
+      if (details?.error) throw new SilentError(details.error);
+      throw error;
+    }
+    await confirmHostKey(runtime, options, details.hostKeyFingerprint, nodeId, details.error === 'Host key changed');
+    result = await client.setSshHostKey(nodeId, { privateKey, passphrase, hostKey: details.hostKey });
+  }
+  if (isJsonMode(options)) {
+    writeJson(runtime, result.device);
+    return 0;
+  }
+  writeLine(runtime, formatDeviceListText([result.device], shouldColorize(options, runtime), runtime.now(), 'Key saved'));
+  return 0;
+};
+
 /** Flags shared by `ton devices` and its `ton machines` alias. */
 const deviceOptions = (command: ReturnType<CAC['command']>) =>
   command
@@ -468,9 +654,15 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
     .option('--hours <n>', 'Keep-awake hours 1-4 (keep-awake, default 4)')
     .option('--limit <n>', 'Max events (events, default 50)')
-    .option('--shared', 'Share the device with the workspace (approve, setup-key; default personal)')
+    .option('--shared', 'Share the device with the workspace (approve, setup-key, add-ssh; default personal)')
+    .option('--host <host>', 'SSH host name or IP (add-ssh)')
+    .option('--port <port>', 'SSH port (add-ssh, default 22)')
+    .option('--user <user>', 'SSH login (add-ssh)')
+    .option('--key <file>', 'Private key file, sent once and stored encrypted (add-ssh, ssh-key)')
+    .option('--passphrase <passphrase>', 'Passphrase of an encrypted key, used once (add-ssh, ssh-key)')
+    .option('--cwd <path>', 'Default folder on the SSH host (add-ssh)')
     .option('--pool', 'Command for a host of cloud machines (setup-key; admins, always shared)')
-    .option('-y, --yes', 'Skip delete/revoke confirmation (required with --ai)');
+    .option('-y, --yes', 'Skip delete/revoke and host key confirmation (required with --ai)');
 
 /**
  * `ton devices` (alias `device`) is the primary noun for everything on the web Devices page:
@@ -483,7 +675,7 @@ export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => 
     cli
       .command(
         'devices [...args]',
-        'Devices: cloud machines (wake, sleep, keep awake, checkpoints) and paired devices (pairing)'
+        'Devices: cloud machines (wake, sleep, keep awake, checkpoints), paired devices and SSH hosts'
       )
       .alias('device')
       .usage(USAGE)

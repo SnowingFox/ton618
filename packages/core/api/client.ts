@@ -117,7 +117,6 @@ import type {
   ProjectFileContent,
   ProjectOverview,
   ProjectPullRequestsResponse,
-  SSHConfigHost,
   SSHTargetConfig,
   SkillEntry,
   TargetFileEntry,
@@ -144,6 +143,9 @@ import type {
   MachineDetail,
   MachinesConfig,
   PairedDevice,
+  SSHHostCreated,
+  SSHHostInput,
+  SSHHostTest,
   Prebuild,
   UpdateEnvironmentInput,
 } from "../protocol/machines";
@@ -520,7 +522,7 @@ export interface UpdateThreadInput {
   branch?: string;
   /** Linked worktree the thread runs in; "" clears it. */
   worktreePath?: string;
-  /** Switch runtime to a target (local / SSH devbox) or a cloud machine. */
+  /** Switch runtime to a target (local / SSH host) or a cloud machine. */
   targetId?: string;
   machineId?: string;
 }
@@ -1316,17 +1318,6 @@ export class Ton618ApiClient {
     return this.request<ExecutionTarget>(`/api/targets/${enc(id)}/probe`, {
       method: "POST",
     });
-  }
-
-  async discoverSshHosts(
-    nodeId?: string,
-    signal?: AbortSignal,
-  ): Promise<SSHConfigHost[]> {
-    const data = await this.request<unknown>("/api/targets/discover/ssh", {
-      query: { nodeId },
-      signal,
-    });
-    return asArray<SSHConfigHost>(data);
   }
 
   async discoverDockerContainers(
@@ -2369,7 +2360,40 @@ export class Ton618ApiClient {
     });
   }
 
-  /** Revoke the device's token and disconnect it. */
+  /**
+   * Test an SSH host (TON-160): connects once with the key and reports the host key to
+   * confirm. A failure is `ok: false` with a short reason; nothing is stored.
+   */
+  testSshHost(input: SSHHostInput): Promise<SSHHostTest> {
+    return this.request<SSHHostTest>("/api/devices/ssh/test", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /** Add an SSH host with its key and the host key the person confirmed. */
+  createSshHost(input: SSHHostInput): Promise<SSHHostCreated> {
+    return this.request<SSHHostCreated>("/api/devices/ssh", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /**
+   * Add or replace an SSH host's key. Without `hostKey` (a host with none pinned) the server
+   * answers 422 with the host key to confirm.
+   */
+  setSshHostKey(
+    nodeId: string,
+    input: { privateKey: string; passphrase?: string; hostKey?: string },
+  ): Promise<SSHHostCreated> {
+    return this.request<SSHHostCreated>(`/api/devices/${enc(nodeId)}/ssh-key`, {
+      method: "PUT",
+      body: input,
+    });
+  }
+
+  /** Revoke the device's token and disconnect it (an SSH host is removed). */
   revokeDevice(nodeId: string): Promise<void> {
     return this.request<void>(`/api/devices/${enc(nodeId)}`, {
       method: "DELETE",

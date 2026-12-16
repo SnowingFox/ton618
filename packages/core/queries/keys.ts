@@ -61,8 +61,6 @@ export const queryKeys = {
     head: (id: string, cwd: string) => ["targets", id, "head", cwd] as const,
     worktrees: (id: string, cwd: string) =>
       ["targets", id, "worktrees", cwd] as const,
-    discoverSsh: (nodeId?: string) =>
-      ["targets", "discover", "ssh", nodeId ?? ""] as const,
     discoverDocker: (nodeId?: string) =>
       ["targets", "discover", "docker", nodeId ?? ""] as const,
   },

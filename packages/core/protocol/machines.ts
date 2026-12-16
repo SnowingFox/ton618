@@ -1,3 +1,4 @@
+import type { ExecutionTarget } from "./targets";
 /**
  * Cloud machines (control plane) — mirrors server/internal/machines + api handlers_machines.go.
  * Persistent devboxes (SSH, paired devices, this computer) stay ExecutionTarget/NodeInfo.
@@ -219,7 +220,8 @@ export interface PairedDevice {
   hostname: string;
   os: string;
   arch: string;
-  kind: "device" | "pool";
+  /** `ssh`: an SSH host the server connects to with its stored key (TON-160). */
+  kind: "device" | "pool" | "ssh";
   access: "personal" | "shared";
   ownerUserId?: string;
   online: boolean;
@@ -229,9 +231,54 @@ export interface PairedDevice {
   /**
    * How the device is kept online (TON-143): `service` (launchd/systemd unit installed by
    * `ton618-daemon pair`), `desktop` (the desktop app runs it), `terminal` (a foreground run
-   * that stops with its terminal). Absent for older daemons.
+   * that stops with its terminal). Absent for older daemons. `ssh` for an SSH host.
    */
-  runsAs?: "service" | "desktop" | "terminal";
+  runsAs?: "service" | "desktop" | "terminal" | "ssh";
+  /** Set for an SSH host. */
+  ssh?: PairedDeviceSSH;
+}
+
+/** What an SSH host's row shows. The private key itself is write-only. */
+export interface PairedDeviceSSH {
+  targetId?: string;
+  host: string;
+  port?: number;
+  user?: string;
+  hostKeyFingerprint?: string;
+  keyFingerprint?: string;
+  /** No key stored (a host from ~/.ssh/config before TON-160): it doesn't connect until one is added. */
+  needsKey?: boolean;
+  /** Last connection error ("Can't reach host", "Key not accepted", "Host key changed"). */
+  error?: string;
+}
+
+/** Add an SSH host, or test one (`hostKey` omitted). */
+export interface SSHHostInput {
+  name?: string;
+  host: string;
+  port?: number;
+  user: string;
+  privateKey: string;
+  passphrase?: string;
+  access?: "personal" | "shared";
+  defaultCwd?: string;
+  /** The host key the person confirmed after a test. */
+  hostKey?: string;
+}
+
+/** Result of an SSH connection test. `ok: false` carries a short `error`. */
+export interface SSHHostTest {
+  ok: boolean;
+  hostKey?: string;
+  hostKeyFingerprint?: string;
+  keyFingerprint?: string;
+  error?: string;
+  latencyMs?: number;
+}
+
+export interface SSHHostCreated {
+  device: PairedDevice;
+  target: ExecutionTarget;
 }
 
 export interface DevicePairing {

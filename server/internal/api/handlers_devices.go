@@ -799,8 +799,23 @@ type pairedDevice struct {
 	RevokedAt   string `json:"revokedAt,omitempty"`
 	// RunsAs is how the device is kept online (TON-143): what its daemon reports while
 	// connected (service | desktop | terminal); while offline, "desktop" for a computer the
-	// desktop app added, else empty.
+	// desktop app added, else empty. "ssh" for an SSH host (TON-160).
 	RunsAs string `json:"runsAs,omitempty"`
+	// SSH is set for an SSH host (kind "ssh").
+	SSH *pairedDeviceSSH `json:"ssh,omitempty"`
+}
+
+// pairedDeviceSSH is what an SSH host's row shows. The private key itself is never returned.
+type pairedDeviceSSH struct {
+	TargetID           string `json:"targetId,omitempty"`
+	Host               string `json:"host"`
+	Port               int    `json:"port,omitempty"`
+	User               string `json:"user,omitempty"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
+	KeyFingerprint     string `json:"keyFingerprint,omitempty"`
+	// NeedsKey: no key is stored (a host added from ~/.ssh/config before TON-160).
+	NeedsKey bool   `json:"needsKey,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
@@ -820,6 +835,14 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	}
 	if n.Desktop {
 		out.RunsAs = "desktop"
+	}
+	if n.Kind == "ssh" {
+		out.RunsAs = "ssh"
+		if n.RevokedAt != nil {
+			out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
+		}
+		s.sshHostDeviceFields(context.Background(), &out, n)
+		return out
 	}
 	if n.RevokedAt != nil {
 		out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
@@ -1018,6 +1041,17 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.RenameDeviceTarget(r.Context(), updated.NodeID, name)
 		s.ensureDeviceTarget(r.Context(), updated)
 	}
+	if updated.Kind == "ssh" {
+		if tgt, err := s.db.SSHTargetForNode(r.Context(), updated.NodeID); err == nil {
+			if name != "" {
+				tgt.Name = name
+				if renamed, err := s.db.UpdateTarget(r.Context(), tgt); err == nil {
+					tgt = renamed
+				}
+			}
+			s.broadcastSSHHost(tgt, updated)
+		}
+	}
 	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
 }
 
@@ -1029,6 +1063,10 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	n, ok := s.loadManagedDevice(w, r, caller)
 	if !ok {
+		return
+	}
+	if n.Kind == "ssh" {
+		s.deleteSSHHost(w, r, caller, n)
 		return
 	}
 	ctx := r.Context()

@@ -56,6 +56,7 @@ export const RUNS_AS_LABEL: Record<NonNullable<PairedDevice["runsAs"]>, string> 
   service: "Background service",
   desktop: "Desktop app",
   terminal: "Terminal only",
+  ssh: "SSH",
 };
 
 export interface DeviceRowView {
@@ -64,7 +65,10 @@ export interface DeviceRowView {
   /** Muted text after the label: how it runs (online) or when it was last seen (offline). */
   detail?: string;
   /** The one way back, once it has been offline a while: an app to open or a command to run. */
-  fix?: { kind: "open_app"; label: string } | { kind: "command"; command: string };
+  fix?:
+    | { kind: "open_app"; label: string }
+    | { kind: "command"; command: string }
+    | { kind: "add_key"; label: string };
   /** A foreground run stops with its terminal, logout or reboot: say so while it is online. */
   fragile: boolean;
 }
@@ -75,10 +79,11 @@ export interface DeviceRowView {
  * `ton618-daemon start`). Pool hosts keep "Hosts cloud machines".
  */
 export function deviceRowView(
-  device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "kind" | "revokedAt">,
+  device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "kind" | "revokedAt" | "ssh">,
   hint: { lastSeen: string; fix: "Open Ton618" | "ton618-daemon start" } | null,
   seenAgo?: string,
 ): DeviceRowView {
+  if (device.kind === "ssh") return sshHostRowView(device.ssh, device.online);
   const runs = device.runsAs ? RUNS_AS_LABEL[device.runsAs] : undefined;
   if (device.online) {
     return {
@@ -106,4 +111,46 @@ export function deviceRowView(
     detail: seenAgo ? `seen ${seenAgo}` : undefined,
     fragile: false,
   };
+}
+
+/**
+ * An SSH host's row (TON-160): "Online · SSH"; "Needs a key · Add key" for a host with no stored
+ * key (one from ~/.ssh/config before); otherwise the short reason it can't connect, with Replace
+ * key when the key or host key is the problem.
+ */
+export function sshHostRowView(
+  ssh: PairedDevice["ssh"],
+  online: boolean,
+): DeviceRowView {
+  if (!ssh || ssh.needsKey) {
+    return {
+      state: "missing",
+      label: "Needs a key",
+      fix: { kind: "add_key", label: "Add key" },
+      fragile: false,
+    };
+  }
+  if (online) return { state: "connected", label: "Online", detail: "SSH", fragile: false };
+  const err = ssh.error?.trim();
+  if (err === "Key not accepted" || err === "Host key changed") {
+    return { state: "error", label: err, fix: { kind: "add_key", label: "Replace key" }, fragile: false };
+  }
+  return {
+    state: "offline",
+    label: "Offline",
+    detail: err && err !== "ssh connected" ? sshReason(err) : "SSH",
+    fragile: false,
+  };
+}
+
+/** Keep a row's reason to a few words; long transport errors become "can't reach host". */
+function sshReason(err: string): string {
+  if (err === "Can't reach host" || err.length <= 28) return err.toLowerCase().startsWith("can't") ? err.toLowerCase() : err;
+  return "can't reach host";
+}
+
+/** `user@host[:port]` for an SSH host's second line. */
+export function sshHostAddress(ssh: PairedDevice["ssh"]): string {
+  if (!ssh) return "";
+  return `${ssh.user ? `${ssh.user}@` : ""}${ssh.host}${ssh.port && ssh.port !== 22 ? `:${ssh.port}` : ""}`;
 }

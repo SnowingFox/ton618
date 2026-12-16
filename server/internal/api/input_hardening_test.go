@@ -66,18 +66,22 @@ func TestHostileTargetAndProjectInputRefused(t *testing.T) {
 		})
 	}
 
-	// A valid SSH target is created, and PATCH with a hostile field is refused.
-	rec := do("POST", "/api/targets", map[string]any{"name": "devbox " + suffix, "kind": "ssh", "ssh": map[string]any{"host": "devbox.example.com", "user": "first.last", "proxyJump": "bastion:2222"}})
+	// TON-160: an SSH host is never a bare target, however valid its fields.
+	if rec := do("POST", "/api/targets", map[string]any{"name": "devbox " + suffix, "kind": "ssh", "ssh": map[string]any{"host": "devbox.example.com", "user": "first.last"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bare ssh target = %d, want 400: %s", rec.Code, rec.Body)
+	}
+	// A valid docker target is created, and PATCH with a hostile field is refused.
+	rec := do("POST", "/api/targets", map[string]any{"name": "devbox " + suffix, "kind": "docker", "docker": map[string]any{"containerName": "devbox-" + suffix}})
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("valid ssh target: %d %s", rec.Code, rec.Body)
+		t.Fatalf("valid docker target: %d %s", rec.Code, rec.Body)
 	}
 	var tgt protocol.ExecutionTarget
 	_ = json.Unmarshal(rec.Body.Bytes(), &tgt)
 	t.Cleanup(func() {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM execution_targets WHERE id = $1`, tgt.ID)
 	})
-	if rec := do("PATCH", "/api/targets/"+tgt.ID, map[string]any{"ssh": map[string]any{"proxyJump": "x $(id)"}}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("PATCH hostile proxyJump = %d, want 400: %s", rec.Code, rec.Body)
+	if rec := do("PATCH", "/api/targets/"+tgt.ID, map[string]any{"docker": map[string]any{"user": "--privileged"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH hostile docker user = %d, want 400: %s", rec.Code, rec.Body)
 	}
 	if rec := do("PATCH", "/api/targets/"+tgt.ID, map[string]any{"name": "renamed " + suffix}); rec.Code != http.StatusOK {
 		t.Fatalf("PATCH name = %d: %s", rec.Code, rec.Body)

@@ -96,8 +96,9 @@ describe('ton devices', () => {
     const text = plain(output.stdout);
     expect(text).toContain('Paired devices (2):');
     expect(text).not.toContain('Cloud machines');
-    expect(text).toMatch(/node-gpu-01\s+gpu-box\s+online\s+pool\s+shared\s+linux\/amd64\s+gpu01\.lan\s+30s ago/);
-    expect(text).toMatch(/node-mac-02\s+laptop\s+offline\s+device\s+personal\s+darwin\/arm64/);
+    // Status words match the Devices page (TON-160).
+    expect(text).toMatch(/node-gpu-01\s+gpu-box\s+Online\s+pool\s+shared\s+linux\/amd64\s+gpu01\.lan\s+30s ago/);
+    expect(text).toMatch(/node-mac-02\s+laptop\s+Offline\s+device\s+personal\s+darwin\/arm64/);
 
     output.stdout = '';
     expect(await runCli(ton('devices', 'pairings'), '/repo', runtime)).toBe(0);

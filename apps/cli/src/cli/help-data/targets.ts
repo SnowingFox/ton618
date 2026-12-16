@@ -2,7 +2,7 @@ import type { HelpCommand } from './types';
 
 export const TARGETS_GROUP_COMMAND: HelpCommand = {
   name: 'targets',
-  description: 'Inspect execution targets (local, SSH devbox, Docker), git status, files, and branches',
+  description: 'Inspect execution targets (local, SSH host, Docker), git status, files, and branches',
   usageText: 'ton targets <list|probe|git|files|dirs|branches|discover|docker> [...args] [options]',
   subcommands: [
     ['targets list', 'List configured execution targets with health & installed harnesses'],
@@ -11,7 +11,7 @@ export const TARGETS_GROUP_COMMAND: HelpCommand = {
     ['targets files <id> [--cwd <path>] [-q <q>]', 'List files on a target'],
     ['targets dirs <id> [-q <q>] [--limit <n>]', 'Browse directories on a target'],
     ['targets branches <id> [--cwd <path>]', 'List git branches on a target'],
-    ['targets discover <ssh|docker> [--node <id>]', 'Discover SSH config hosts or Docker containers'],
+    ['targets discover docker [--node <id>]', 'Discover Docker containers on a node (SSH hosts: `ton devices add-ssh`)'],
     ['targets docker <id> <start|stop|restart>', 'Control a Docker container target'],
   ],
   options: [
@@ -28,7 +28,7 @@ export const TARGETS_GROUP_COMMAND: HelpCommand = {
         ['ton targets list', 'List local, SSH, and Docker execution targets.'],
         ['ton targets probe local-target', 'Re-probe health and installed CLIs on local-target.'],
         ['ton targets git local-target --cwd /path/to/repo', 'Inspect git branch and dirty file summary.'],
-        ['ton targets discover ssh', 'Discover SSH hosts from ~/.ssh/config.'],
+        ['ton targets discover docker', 'Discover Docker containers on this computer.'],
       ],
     },
   ],

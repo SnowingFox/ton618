@@ -9,10 +9,10 @@ For concepts and workflows, see [Devices & pairing](/docs/workspace/devices).
 
 ## ton devices
 
-Devices (the web app's Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints) and paired always-on devices (pairing, revoke)
+Devices (the web app's Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints), paired always-on devices (pairing, revoke) and SSH hosts (add with a key)
 
 ```bash
-ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args] [options]
+ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args] [options]
 ```
 
 Aliases: `device`.
@@ -21,7 +21,7 @@ Aliases: `device`.
 
 | Usage | Description |
 | --- | --- |
-| `ton devices list [--machines\|--paired] [--project <id>]` | Cloud machines (status, sleep countdown, threads) and paired devices (online, access, platform) |
+| `ton devices list [--machines\|--paired] [--project <id>]` | Cloud machines (status, sleep countdown, threads), paired devices and SSH hosts (Online, Offline, Needs a key) |
 | `ton devices show <id\|name>` | A cloud machine (leases, instance, checkpoints, metrics) or a paired device (node, platform, last seen) |
 | `ton devices wake <id> [--wait]` | Wake a sleeping cloud machine; --wait blocks until it is ready |
 | `ton devices sleep <id>` | Checkpoint and stop a cloud machine now instead of waiting for the idle timeout |
@@ -35,11 +35,13 @@ Aliases: `device`.
 | `ton devices sizes` | Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks |
 | `ton devices config` | Machine providers, lifecycle policy, and the default provider |
 | `ton devices setup-key [--shared] [--pool]` | Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min) |
+| `ton devices add-ssh --host <h> --user <u> --key <file> [--port 22] [--name] [--shared] [--yes]` | Add an SSH host with its private key: tests the connection, shows the host key to trust, stores the key encrypted |
+| `ton devices ssh-key <device> --key <file> [--yes]` | Add or replace the key of an SSH host (a "Needs a key" row) |
 | `ton devices pairings` | Pending pairing requests with their codes |
 | `ton devices approve <code\|pairingId> [--name] [--shared]` | Approve the device showing \<code\> |
 | `ton devices reject <code\|pairingId>` | Reject a pairing request |
 | `ton devices revoke <nodeId> [--yes]` | Revoke a paired device and disconnect it |
-| `ton devices rm <id\|name> [--yes]` | Delete a cloud machine or revoke a paired device, whichever the id names |
+| `ton devices rm <id\|name> [--yes]` | Delete a cloud machine, revoke a paired device or remove an SSH host, whichever the id names |
 
 **Flags**
 
@@ -56,9 +58,15 @@ Aliases: `device`.
 | `--wait-timeout <sec>` | Max seconds to wait (wake --wait, default 600) |
 | `--hours <n>` | Keep-awake hours 1-4 (keep-awake, default 4) |
 | `--limit <n>` | Max events (events, default 50) |
-| `--shared` | Share the device with the workspace (approve, setup-key; default personal) |
+| `--shared` | Share the device with the workspace (approve, setup-key, add-ssh; default personal) |
+| `--host <host>` | SSH host name or IP (add-ssh) |
+| `--port <port>` | SSH port (add-ssh, default 22) |
+| `--user <user>` | SSH login (add-ssh) |
+| `--key <file>` | Private key file, sent once and stored encrypted (add-ssh, ssh-key) |
+| `--passphrase <passphrase>` | Passphrase of an encrypted key, used once (add-ssh, ssh-key) |
+| `--cwd <path>` | Default folder on the SSH host (add-ssh) |
 | `--pool` | Command for a host of cloud machines (setup-key; admins, always shared) |
-| `-y, --yes` | Skip delete/revoke confirmation (required with --ai) |
+| `-y, --yes` | Skip delete/revoke and host key confirmation (required with --ai) |
 
 **Examples**
 
@@ -78,19 +86,20 @@ ton devices create --name api --project ton618 --size medium
 # Delete without a prompt (scripts and agents).
 ton devices delete 3f2a --yes --ai
 
-# On the device: prints a pairing code, then installs the background service.
+# On the device: prints a pairing code.
 ton618-daemon pair --server http://host:8618
-
-# On the device: check, stop or remove the background service.
-ton618-daemon status
-ton618-daemon stop
-ton618-daemon uninstall
 
 # Approve it here by code.
 ton devices approve K7QX-2M9P --name gpu-box --shared
 
 # Revoke by node id, name, or hostname.
 ton devices revoke gpu-box --yes
+
+# Test with the key, trust the host key shown, add the host.
+ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519
+
+# Give a "Needs a key" host its key (scripts: --yes trusts the host key shown).
+ton devices ssh-key cn-devbox --key ./cn_ed25519 --yes
 ```
 
 **Notes**
@@ -99,4 +108,5 @@ ton devices revoke gpu-box --yes
 - Ids accept a unique prefix or the name; paired devices also match their hostname.
 - Cloud machine statuses: starting, active (a run holds it), idle (sleeps after the idle timeout), saving, sleeping, hibernated, reclaimed, waking, error.
 - Cloud machines sleep on their own when idle; agents wake them automatically when a turn starts. Paired devices are always on: no sleep, wake, keep-awake or billing.
+- SSH hosts connect from the server with their own key only: the CLI reads the key file you name and sends it once; it never reads ~/.ssh/config or uses an ssh-agent. The key is stored encrypted and never shown again; the host key is pinned when you add the host.
 - Errors: machine_asleep (409) → wake it; out_of_credits (402) → `ton billing account`.

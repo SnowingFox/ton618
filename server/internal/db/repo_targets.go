@@ -67,6 +67,7 @@ func (d *DB) CreateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 	var rawSSH, rawDocker, rawHarnesses, rawEnv []byte
 	var lastProbedAt *time.Time
 	var createdAt, updatedAt time.Time
+	var hasKey bool
 
 	err = d.pool.QueryRow(ctx, `
 		INSERT INTO execution_targets (
@@ -78,17 +79,18 @@ func (d *DB) CreateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
 			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(ssh_key_enc IS NOT NULL)
 	`, t.ID, t.WorkspaceID, t.NodeID, t.Name, string(t.Kind), string(t.Status), t.DefaultCwd,
 		sshJSON, dockerJSON, harnessesJSON, envJSON, t.Error, t.IsDefault, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID, &hasKey,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, fmt.Errorf("create target: %w", err)
 	}
-	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt), nil
+	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt, hasKey), nil
 }
 
 func (d *DB) GetTarget(ctx context.Context, id string) (protocol.ExecutionTarget, error) {
@@ -97,22 +99,24 @@ func (d *DB) GetTarget(ctx context.Context, id string) (protocol.ExecutionTarget
 	var rawSSH, rawDocker, rawHarnesses, rawEnv []byte
 	var lastProbedAt *time.Time
 	var createdAt, updatedAt time.Time
+	var hasKey bool
 
 	err := d.pool.QueryRow(ctx, `
 		SELECT id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
 			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(ssh_key_enc IS NOT NULL)
 		FROM execution_targets WHERE id = $1
 	`, id).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID, &hasKey,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)
 	}
-	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt), nil
+	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt, hasKey), nil
 }
 
 func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.ExecutionTarget, error) {
@@ -123,7 +127,8 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 		SELECT id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
 			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(ssh_key_enc IS NOT NULL)
 		FROM execution_targets WHERE workspace_id = $1 ORDER BY is_default DESC, created_at ASC
 	`, workspaceID)
 	if err != nil {
@@ -138,14 +143,15 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 		var rawSSH, rawDocker, rawHarnesses, rawEnv []byte
 		var lastProbedAt *time.Time
 		var createdAt, updatedAt time.Time
+		var hasKey bool
 		if err := rows.Scan(
 			&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 			&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-			&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
+			&lastProbedAt, &createdAt, &updatedAt, &t.MachineID, &hasKey,
 		); err != nil {
 			return nil, fmt.Errorf("scan target: %w", err)
 		}
-		out = append(out, hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt))
+		out = append(out, hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt, hasKey))
 	}
 	return out, rows.Err()
 }
@@ -179,6 +185,7 @@ func (d *DB) UpdateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 	var rawSSH, rawDocker, rawHarnesses, rawEnv []byte
 	var lastProbedAt *time.Time
 	var createdAt, updatedAt time.Time
+	var hasKey bool
 
 	err = d.pool.QueryRow(ctx, `
 		UPDATE execution_targets
@@ -188,17 +195,18 @@ func (d *DB) UpdateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
 			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(ssh_key_enc IS NOT NULL)
 	`, t.ID, t.Name, t.NodeID, string(t.Kind), string(t.Status), t.DefaultCwd,
 		sshJSON, dockerJSON, envJSON, t.Error, t.IsDefault, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID, &hasKey,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)
 	}
-	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt), nil
+	return hydrateTarget(t, kind, status, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt, hasKey), nil
 }
 
 // UpdateTargetProbe updates the cached target status, probe error, harness probes, and last_probed_at timestamp.
@@ -217,6 +225,7 @@ func (d *DB) UpdateTargetProbe(ctx context.Context, id string, status protocol.T
 	var rawSSH, rawDocker, rawHarnesses, rawEnv []byte
 	var lastProbedAt *time.Time
 	var createdAt, updatedAt time.Time
+	var hasKey bool
 
 	err = d.pool.QueryRow(ctx, `
 		UPDATE execution_targets
@@ -225,16 +234,17 @@ func (d *DB) UpdateTargetProbe(ctx context.Context, id string, status protocol.T
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
 			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(ssh_key_enc IS NOT NULL)
 	`, id, string(status), probeErr, harnessesJSON, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &st, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID, &hasKey,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)
 	}
-	return hydrateTarget(t, kind, st, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt), nil
+	return hydrateTarget(t, kind, st, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt, hasKey), nil
 }
 
 // DeleteTarget removes a non-default execution target. Any historical threads or projects
@@ -328,12 +338,14 @@ func hydrateTarget(
 	rawSSH, rawDocker, rawHarnesses, rawEnv []byte,
 	lastProbedAt *time.Time,
 	createdAt, updatedAt time.Time,
+	hasKey bool,
 ) protocol.ExecutionTarget {
 	t.Kind = protocol.TargetKind(kind)
 	t.Status = protocol.TargetStatus(status)
 	if len(rawSSH) > 0 && string(rawSSH) != "null" {
 		var s protocol.SSHTargetConfig
 		if json.Unmarshal(rawSSH, &s) == nil {
+			s.HasKey = hasKey
 			t.SSH = &s
 		}
 	}

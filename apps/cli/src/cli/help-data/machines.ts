@@ -3,11 +3,11 @@ import type { HelpCommand } from './types';
 export const DEVICES_GROUP_COMMAND: HelpCommand = {
   name: 'devices',
   description:
-    'Devices (the web app\'s Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints) and paired always-on devices (pairing, revoke)',
+    'Devices (the web app\'s Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints), paired always-on devices (pairing, revoke) and SSH hosts (add with a key)',
   usageText:
-    'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|pairings|approve|reject|revoke|rm> [...args] [options]',
+    'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args] [options]',
   subcommands: [
-    ['devices list [--machines|--paired] [--project <id>]', 'Cloud machines (status, sleep countdown, threads) and paired devices (online, access, platform)'],
+    ['devices list [--machines|--paired] [--project <id>]', 'Cloud machines (status, sleep countdown, threads), paired devices and SSH hosts (Online, Offline, Needs a key)'],
     ['devices show <id|name>', 'A cloud machine (leases, instance, checkpoints, metrics) or a paired device (node, platform, last seen)'],
     ['devices wake <id> [--wait]', 'Wake a sleeping cloud machine; --wait blocks until it is ready'],
     ['devices sleep <id>', 'Checkpoint and stop a cloud machine now instead of waiting for the idle timeout'],
@@ -21,11 +21,13 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
     ['devices sizes', 'Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
     ['devices config', 'Machine providers, lifecycle policy, and the default provider'],
     ['devices setup-key [--shared] [--pool]', 'Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min)'],
+    ['devices add-ssh --host <h> --user <u> --key <file> [--port 22] [--name] [--shared] [--yes]', 'Add an SSH host with its private key: tests the connection, shows the host key to trust, stores the key encrypted'],
+    ['devices ssh-key <device> --key <file> [--yes]', 'Add or replace the key of an SSH host (a "Needs a key" row)'],
     ['devices pairings', 'Pending pairing requests with their codes'],
     ['devices approve <code|pairingId> [--name] [--shared]', 'Approve the device showing <code>'],
     ['devices reject <code|pairingId>', 'Reject a pairing request'],
     ['devices revoke <nodeId> [--yes]', 'Revoke a paired device and disconnect it'],
-    ['devices rm <id|name> [--yes]', 'Delete a cloud machine or revoke a paired device, whichever the id names'],
+    ['devices rm <id|name> [--yes]', 'Delete a cloud machine, revoke a paired device or remove an SSH host, whichever the id names'],
   ],
   optionGroups: [
     {
@@ -50,10 +52,16 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
-      title: 'Pairing',
+      title: 'Pairing and SSH hosts',
       options: [
-        ['--shared', 'Share with the workspace instead of personal (approve)'],
-        ['-y, --yes', 'Skip the delete/revoke prompt; required with --ai or without a TTY'],
+        ['--shared', 'Share with the workspace instead of personal (approve, add-ssh)'],
+        ['--host <host>', 'SSH host name or IP (add-ssh)'],
+        ['--port <port>', 'SSH port (add-ssh, default 22)'],
+        ['--user <user>', 'SSH login (add-ssh)'],
+        ['--key <file>', 'Private key file, sent once and stored encrypted (add-ssh, ssh-key)'],
+        ['--passphrase <passphrase>', 'Passphrase of an encrypted key, used once (add-ssh, ssh-key)'],
+        ['--cwd <path>', 'Default folder on the SSH host (add-ssh)'],
+        ['-y, --yes', 'Skip the delete/revoke and host key prompts; required with --ai or without a TTY'],
       ],
     },
   ],
@@ -77,12 +85,20 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
         ['ton devices revoke gpu-box --yes', 'Revoke by node id, name, or hostname.'],
       ],
     },
+    {
+      title: 'SSH hosts',
+      examples: [
+        ['ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519', 'Test with the key, trust the host key shown, add the host.'],
+        ['ton devices ssh-key cn-devbox --key ./cn_ed25519 --yes', 'Give a "Needs a key" host its key (scripts: --yes trusts the host key shown).'],
+      ],
+    },
   ],
   notes: [
     'Alias: "device". `ton machines` (aliases "machine", "m") is the same command; its `list` and `show` cover cloud machines only.',
     'Ids accept a unique prefix or the name; paired devices also match their hostname.',
     'Cloud machine statuses: starting, active (a run holds it), idle (sleeps after the idle timeout), saving, sleeping, hibernated, reclaimed, waking, error.',
     'Cloud machines sleep on their own when idle; agents wake them automatically when a turn starts. Paired devices are always on: no sleep, wake, keep-awake or billing.',
+    'SSH hosts connect from the server with their own key only: the CLI reads the key file you name and sends it once; it never reads ~/.ssh/config or uses an ssh-agent. The key is stored encrypted and never shown again; the host key is pinned when you add the host.',
     'Errors: machine_asleep (409) → wake it; out_of_credits (402) → `ton billing account`.',
   ],
 };

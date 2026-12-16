@@ -45,7 +45,9 @@ func TestResolveTargetNodeNeverFallsBackForUnknownNode(t *testing.T) {
 		{"unknown node for ssh is unavailable", withEmbedded, protocol.ExecutionTarget{NodeID: "gone", Kind: protocol.TargetKindSSH}, "", true},
 		{"empty local -> embedded", withEmbedded, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "local-node", false},
 		{"empty local without embedded is unavailable", daemonOnly, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "", true},
-		{"empty ssh -> server default node", daemonOnly, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "devbox-1", false},
+		// TON-160: an SSH host runs on its own "ssh-" node; never on whatever node is the default.
+		{"empty ssh is unavailable (no default-node fallback)", daemonOnly, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "", true},
+		{"empty ssh with embedded is unavailable", withEmbedded, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "", true},
 		{"empty docker -> embedded", withEmbedded, protocol.ExecutionTarget{Kind: protocol.TargetKindDocker}, "local-node", false},
 		{"no nodes at all", stubLookup{}, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "", true},
 		{"nil hub", nil, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "", true},

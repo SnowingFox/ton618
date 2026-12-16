@@ -3525,14 +3525,14 @@ func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread
 		// Local mode keeps the built-in Local Machine usable from every workspace of its owner.
 		return fmt.Errorf("%w: node %s belongs to another workspace", ErrNodeNotAllowed, nodeID)
 	}
-	if kind == "device" && !haveRow {
+	if (kind == "device" || kind == "ssh") && !haveRow {
 		// A personal device's owner lives in its row; without it ownership can't be checked.
 		if strict {
 			return fmt.Errorf("%w: device %s is not registered", ErrNodeNotAllowed, nodeID)
 		}
 		return nil
 	}
-	if haveRow && row.Kind == "device" && row.Access != "shared" && strings.TrimSpace(row.OwnerUserID) != "" {
+	if haveRow && (row.Kind == "device" || row.Kind == "ssh") && row.Access != "shared" && strings.TrimSpace(row.OwnerUserID) != "" {
 		actor := strings.TrimSpace(thread.CreatedByUserID)
 		if actor == "" && !strict {
 			return nil // local-mode threads from before creators were recorded

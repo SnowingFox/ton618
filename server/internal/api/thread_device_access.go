@@ -36,7 +36,7 @@ func (s *Server) personalDeviceOwner(ctx context.Context, targetID string) strin
 		return ""
 	}
 	n, err := s.db.GetNode(ctx, tgt.NodeID)
-	if err != nil || n.Kind != "device" || n.Access == deviceAccessShared {
+	if err != nil || (n.Kind != "device" && n.Kind != "ssh") || n.Access == deviceAccessShared {
 		return ""
 	}
 	return strings.TrimSpace(n.OwnerUserID)
