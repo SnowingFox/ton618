@@ -48,6 +48,7 @@ import {
   formatResetTime,
   toast,
   ModelName,
+  buttonVariants,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
@@ -493,7 +494,7 @@ export function ConnectionsSection({
         {isLoading ? (
           Array.from({ length: 2 }, (_, i) => (
             <div key={i} className="flex items-center gap-3 px-4 py-3.5">
-              <Skeleton className="size-9 rounded-xl" />
+              <Skeleton className="mx-2.5 size-4 rounded-[4px]" />
               <div className="flex flex-1 flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-28" />
                 <Skeleton className="h-3 w-44" />
@@ -554,9 +555,9 @@ export function ConnectionsSection({
                 <button
                   type="button"
                   onClick={() => openAddSheet()}
-                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3 text-caption font-medium text-background transition-colors hover:bg-foreground/90"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
                 >
-                  <Plus className="size-3" />
+                  <Plus />
                   <span>Add connection</span>
                 </button>
               </div>
@@ -698,7 +699,7 @@ function SubscriptionConnectionRow({
         <div className="flex min-w-0 items-center gap-3">
           <span
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
+              "flex size-9 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
               !connected && "opacity-50",
             )}
           >
@@ -728,7 +729,7 @@ function SubscriptionConnectionRow({
                 type="button"
                 disabled={reconnecting}
                 onClick={onReconnect}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-foreground px-2.5 text-micro font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-50"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 {reconnecting && <DotGridLoader size={9} />}
                 <span>{reconnecting ? "…" : "Connect"}</span>
@@ -822,7 +823,7 @@ function SubscriptionConnectionRow({
               type="button"
               disabled={reconnecting}
               onClick={onReconnect}
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-2.5 text-caption font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               {reconnecting && <DotGridLoader size={10} />}
               <span>{reconnecting ? "…" : "Connect"}</span>
@@ -889,12 +890,7 @@ function SubscriptionConnectionRow({
               type="button"
               disabled={found && reconnecting}
               onClick={found ? onReconnect : onManage}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
-                found
-                  ? "bg-foreground text-background hover:bg-foreground/90"
-                  : "bg-secondary/75 text-foreground hover:bg-secondary",
-              )}
+              className={buttonVariants({ variant: found ? "outline" : "ghost", size: "sm" })}
             >
               {found && reconnecting && <DotGridLoader size={10} />}
               {signedOut ? "Sign in" : "Connect"}
@@ -1012,7 +1008,7 @@ function ProviderConnectionRow({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
+              "flex size-9 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
               !provider.enabled && "opacity-45",
             )}
           >

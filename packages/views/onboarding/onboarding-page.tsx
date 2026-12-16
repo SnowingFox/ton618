@@ -1096,7 +1096,7 @@ export function OnboardingPage(): React.JSX.Element {
                             stateDetail={row.detail}
                             action={
                               row.action === "connect" ? (
-                                <Button
+                                <Button variant="outline"
                                   type="button"
                                   size="xs"
                                   onClick={() =>
@@ -1737,7 +1737,7 @@ export function OnboardingPage(): React.JSX.Element {
                         className={cn(
                           "relative flex min-w-0 flex-col justify-between gap-5 rounded-[var(--radius-card)] border-[0.5px] p-4 transition-[border-color,box-shadow]",
                           tier.popular
-                            ? "border-ring/40 bg-card shadow-overlay"
+                            ? "border-ring/40 bg-card"
                             : "border-border-2",
                         )}
                       >
@@ -1850,7 +1850,7 @@ export function OnboardingPage(): React.JSX.Element {
                   {!discovery?.desktopRequired && totalSelectedImport > 0 ? (
                     <Button
                       type="button"
-                      variant="default"
+                      variant="plate"
                       disabled={importSkills.isPending || importMcps.isPending}
                       onClick={() => void handleImportSelected()}
                     >
@@ -1867,7 +1867,7 @@ export function OnboardingPage(): React.JSX.Element {
                       )}
                     </Button>
                   ) : (
-                    <Button type="button" variant="default" onClick={goNext}>
+                    <Button type="button" variant="outline" onClick={goNext}>
                       <span>Continue</span>
                       <ArrowRight className="size-3.5" />
                     </Button>
@@ -1899,7 +1899,7 @@ export function OnboardingPage(): React.JSX.Element {
               {step !== 4 && step !== 6 && (
                 <Button
                   type="button"
-                  variant="default"
+                  variant="outline"
                   disabled={!canAdvance}
                   onClick={goNext}
                 >

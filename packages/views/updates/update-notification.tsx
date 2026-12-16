@@ -328,7 +328,7 @@ export function UpdateNotification(): React.JSX.Element | null {
             </Button>
             <Button
               type="button"
-              variant="default"
+              variant="plate"
               size="xs"
               disabled={status.installing}
               onClick={() => void installUpdate()}

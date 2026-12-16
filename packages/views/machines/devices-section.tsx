@@ -195,7 +195,7 @@ export function PairingRequestsBanner({
             >
               Reject
             </Button>
-            <Button size="xs" onClick={() => setApproving(pairing)}>
+            <Button variant="outline" size="xs" onClick={() => setApproving(pairing)}>
               Approve
             </Button>
           </div>
@@ -309,7 +309,7 @@ export function ApproveCodeDialog({
           <Button variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!valid || approve.isPending} onClick={handleApprove}>
+          <Button variant="plate" size="sm" disabled={!valid || approve.isPending} onClick={handleApprove}>
             {approve.isPending ? "Approving…" : "Approve"}
           </Button>
         </DialogFooter>
@@ -442,7 +442,7 @@ function ApprovePairingDialog({
           <Button variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!confirmed || approve.isPending} onClick={handleApprove}>
+          <Button variant="plate" size="sm" disabled={!confirmed || approve.isPending} onClick={handleApprove}>
             {approve.isPending ? "Approving…" : "Approve"}
           </Button>
         </DialogFooter>
@@ -485,7 +485,7 @@ export function ConnectedDeviceRows(): React.JSX.Element | null {
 /** @deprecated Use ConnectedDeviceRows + AddDeviceDialog inside the unified Your devices section. */
 export function PairedDevicesList(): React.JSX.Element {
   return (
-    <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+    <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
       <ConnectedDeviceRows />
     </div>
   );
@@ -537,7 +537,7 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
     <div data-slot="device-row" data-kind={device.kind} className="flex items-center gap-3 px-4 py-3">
       <span
         className={cn(
-          "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1 transition-opacity",
+          "flex size-8 shrink-0 items-center justify-center text-muted-foreground-2 transition-opacity",
           isSsh && device.ssh?.needsKey && "opacity-60",
         )}
       >
@@ -691,7 +691,7 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
 function DeviceRowSkeleton(): React.JSX.Element {
   return (
     <div data-slot="device-row-skeleton" className="flex items-center gap-3 px-4 py-3" aria-hidden="true">
-      <Skeleton className="size-8 shrink-0 rounded-md" />
+      <Skeleton className="mx-2 size-4 shrink-0 rounded-[4px]" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center">
           <LineStrut className="text-label" />
@@ -781,7 +781,7 @@ export function DesktopDownloadCard(): React.JSX.Element {
         <a
           href={download.url}
           data-slot="desktop-download-button"
-          className={buttonVariants({ size: "sm", className: "gap-2" })}
+          className={buttonVariants({ variant: "outline", size: "sm", className: "gap-2" })}
         >
           <DownloadGlyph />
           <span>{download.label}</span>
@@ -886,7 +886,7 @@ function ThisComputerRow({
         dimIcon={view.state === "found" || view.state === "signed_out"}
         action={
           view.action === "add" ? (
-            <Button size="xs" onClick={() => void add()}>
+            <Button variant="outline" size="xs" onClick={() => void add()}>
               {isMac ? "Add this Mac" : "Add this computer"}
             </Button>
           ) : view.action === "sign_in" ? (
@@ -1095,7 +1095,7 @@ function SshHostEntry({ onOpen }: { onOpen: () => void }): React.JSX.Element {
       onClick={onOpen}
       className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border-[0.5px] border-border-2 px-4 py-3 text-left transition-colors hover:bg-row-hover"
     >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
+      <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground-2">
         <Terminal className="size-4" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">

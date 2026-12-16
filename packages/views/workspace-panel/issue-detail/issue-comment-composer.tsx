@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUp } from "lucide-react";
 import { useAddIssueComment, type Issue, type Thread } from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+import { cn, toast, fieldFocusWithin } from "@ton618/ui";
 import { getActiveMentionToken } from "../../composer/composer-logic";
 import { BotAvatar, ThreadChip, type BotIdentity } from "../issue-primitives";
 
@@ -201,7 +201,7 @@ export function IssueCommentComposer({
           e.preventDefault();
           submit();
         }}
-        className="flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card px-2.5 py-1.5 transition-colors focus-within:border-border-3"
+        className={cn("flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-2 bg-card px-2.5 py-1.5", fieldFocusWithin)}
       >
         <textarea
           ref={ref}
@@ -257,10 +257,10 @@ export function IssueCommentComposer({
           aria-label="Post comment"
           title="Post comment (⌘Enter)"
           className={cn(
-            "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
+            "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] transition-[color,background-color,border-color,box-shadow] duration-100 disabled:cursor-not-allowed",
             canSend
-              ? "bg-primary text-primary-foreground hover:opacity-90"
-              : "bg-secondary text-muted-foreground-3",
+              ? "border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
+              : "border-transparent bg-secondary text-muted-foreground-3",
           )}
         >
           <ArrowUp className="size-3.5" />

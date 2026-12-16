@@ -427,7 +427,7 @@ export function FundingSheet({
                 })}
               </div>
 
-              <Button
+              <Button variant="plate"
                 type="submit"
                 disabled={!canTopUp}
                 className="shrink-0 sm:min-w-[104px]"

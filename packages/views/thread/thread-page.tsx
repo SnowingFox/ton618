@@ -2045,6 +2045,33 @@ function ThreadPageContent({
     [thread?.checkoutStatus, target?.machineId, thread?.branch, project?.setupScript],
   );
 
+  const threadTopBarActions = (
+    <ThreadTopBarActions
+      thread={thread}
+      project={project}
+      pullRequests={threadPRs}
+      usage={displayUsageTotals}
+      ownUsage={ownUsageTotals}
+      usageLoading={usageLoading}
+      subagentUsage={subagentUsage}
+      diffStats={diffStats}
+      isStreaming={isStreaming}
+      fileTreeOpen={showingFilesTab || showingFileTab}
+      hasWorkspaceFiles={Boolean(thread?.targetId && effectiveCwd)}
+      onToggleFileTree={handleToggleFileTree}
+      workspacePanelOpen={effectiveWorkspacePanelOpen}
+      workspacePanelAttention={workspacePanelAttention}
+      onToggleWorkspacePanel={handleToggleWorkspacePanel}
+      onRename={startTitleEdit}
+      onPinToggle={handlePinToggle}
+      onPromoteToCaptain={handlePromoteToCaptain}
+      onCompact={handleCompact}
+      onOpenChanges={() => handleOpenDiff()}
+      onArchiveToggle={handleArchiveToggle}
+      onDelete={handleDeleteThread}
+    />
+  );
+
   return (
     <ThreadReadOnlyContext.Provider value={readOnly}>
     <ThreadEntityResolverProvider
@@ -2064,8 +2091,9 @@ function ThreadPageContent({
       {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
       <TopBar
         bordered={!isThreadTabActive}
-        title={
-          editingTitle ? (
+        actions={threadTopBarActions}
+      >
+        {editingTitle ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2128,7 +2156,7 @@ function ThreadPageContent({
                   "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left transition-colors outline-none",
                   hasSecondaryTabs
                     ? isThreadTabActive
-                      ? "border-[0.5px] border-border-1 bg-card text-caption text-foreground shadow-plate"
+                      ? "border-[0.5px] border-border-2 bg-card text-caption text-foreground"
                       : "border-[0.5px] border-transparent text-caption text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                     : "-ml-1.5 text-label hover:bg-secondary",
                 )}
@@ -2253,7 +2281,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingFilesTab
-                      ? "border-border-1 bg-card text-foreground shadow-plate"
+                      ? "border-border-2 bg-card text-foreground"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2319,7 +2347,7 @@ function ThreadPageContent({
                       className={cn(
                         "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card text-foreground shadow-plate"
+                          ? "border-border-2 bg-card text-foreground"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
@@ -2372,7 +2400,7 @@ function ThreadPageContent({
                   className={cn(
                     "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingChangesTab
-                      ? "border-border-1 bg-card text-foreground shadow-plate"
+                      ? "border-border-2 bg-card text-foreground"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                   )}
                 >
@@ -2440,7 +2468,7 @@ function ThreadPageContent({
                       className={cn(
                         "group/tab inline-flex h-7 w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] pr-1 pl-2 text-caption transition-colors outline-none",
                         isActive
-                          ? "border-border-1 bg-card text-foreground shadow-plate"
+                          ? "border-border-2 bg-card text-foreground"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
                       )}
                     >
@@ -2500,35 +2528,8 @@ function ThreadPageContent({
                 </button>
               )}
             </div>
-          )
-        }
-        actions={
-          <ThreadTopBarActions
-            thread={thread}
-            project={project}
-            pullRequests={threadPRs}
-            usage={displayUsageTotals}
-            ownUsage={ownUsageTotals}
-            usageLoading={usageLoading}
-            subagentUsage={subagentUsage}
-            diffStats={diffStats}
-            isStreaming={isStreaming}
-            fileTreeOpen={showingFilesTab || showingFileTab}
-            hasWorkspaceFiles={Boolean(thread?.targetId && effectiveCwd)}
-            onToggleFileTree={handleToggleFileTree}
-            workspacePanelOpen={effectiveWorkspacePanelOpen}
-            workspacePanelAttention={workspacePanelAttention}
-            onToggleWorkspacePanel={handleToggleWorkspacePanel}
-            onRename={startTitleEdit}
-            onPinToggle={handlePinToggle}
-            onPromoteToCaptain={handlePromoteToCaptain}
-            onCompact={handleCompact}
-            onOpenChanges={() => handleOpenDiff()}
-            onArchiveToggle={handleArchiveToggle}
-            onDelete={handleDeleteThread}
-          />
-        }
-      />
+          )}
+      </TopBar>
 
       {/* Main Content: Files tab | Opened File tab | Changes tab | Thread conversation */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">

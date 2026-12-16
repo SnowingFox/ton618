@@ -76,7 +76,7 @@ export function ApprovalQueue({
         return (
           <div
             data-slot="approval-card"
-            className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card text-card-foreground shadow-overlay"
+            className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card text-card-foreground"
           >
             <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -131,7 +131,7 @@ export function ApprovalQueue({
               </Button>
               <Button
                 type="button"
-                variant="default"
+                variant="outline"
                 size="sm"
                 disabled={disabled}
                 onClick={() => handleDecision(item, "approve")}

@@ -239,7 +239,15 @@
     0 6px 18px oklch(0% 0 0 / 0.03),
     0 3px 9px oklch(0% 0 0 / 0.04),
     0 1px 1px oklch(0% 0 0 / 0.05);
-  --sh-composer: none;
+  /* Composer (TON-171, owner-18): a barely-there lift at rest, a touch more on focus. */
+  --sh-composer: 0 1px 2px oklch(0% 0 0 / 0.025);
+  --sh-composer-focus:
+    0 2px 8px oklch(0% 0 0 / 0.035),
+    0 1px 2px oklch(0% 0 0 / 0.03);
+  /* Field focus (TON-171): the hairline darkens and a faint halo fades in over the fast
+   * duration on ease-out-quint. Shared by Input, Textarea, Select and the composer. */
+  --focus-border: oklch(0% 0 0 / 0.2);
+  --focus-halo: 0 0 0 3px oklch(0% 0 0 / 0.04);
   --sh-sheet:
     0 10px 44px oklch(0% 0 0 / 0.08),
     0 4px 20px oklch(0% 0 0 / 0.09),
@@ -354,7 +362,12 @@
     0 3px 8px oklch(0% 0 0 / 0.14),
     0 2px 5px oklch(0% 0 0 / 0.13),
     0 1px 1px oklch(0% 0 0 / 0.13);
-  --sh-composer: none;
+  --sh-composer: 0 1px 2px oklch(0% 0 0 / 0.18);
+  --sh-composer-focus:
+    0 2px 8px oklch(0% 0 0 / 0.22),
+    0 1px 2px oklch(0% 0 0 / 0.18);
+  --focus-border: oklch(100% 0 0 / 0.24);
+  --focus-halo: 0 0 0 3px oklch(100% 0 0 / 0.045);
   --sh-sheet: var(--sh-overlay);
 }
 

@@ -983,8 +983,11 @@ export function ComposerCard({
       data-docked={docked || undefined}
       {...intake.dropZoneProps}
       className={cn(
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-none transition-[border-color,box-shadow] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1)]",
-        "max-sm:rounded-2xl max-sm:border-[0.5px] max-sm:border-border-2 max-sm:shadow-none max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-1)]",
+        // TON-171 (owner-18): one 0.5px hairline on the card and a barely-there lift. Focus
+        // darkens the hairline a step and lets the lift grow softly (no second ring), over
+        // the fast duration on ease-out-quint; instant under reduced motion.
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none",
+        "max-sm:rounded-2xl",
         className,
       )}
     >
@@ -1261,10 +1264,11 @@ export function ComposerCard({
                     data-slot="composer-send-button"
                     data-preparing={intake.isWaitingToSend || undefined}
                     className={cn(
-                      "inline-flex size-7 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
+                      // TON-171: no black fill. Ready = a white plate with a hairline; idle = muted.
+                      "inline-flex size-7 items-center justify-center rounded-full border-[0.5px] transition-[color,background-color,border-color,box-shadow] duration-100 outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
                       canSend || intake.isWaitingToSend
-                        ? "cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
-                        : "cursor-not-allowed bg-secondary text-muted-foreground-3",
+                        ? "cursor-pointer border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
+                        : "cursor-not-allowed border-transparent bg-secondary text-muted-foreground-3",
                     )}
                   />
                 }

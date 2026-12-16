@@ -289,7 +289,7 @@ export function InstructionsMemoryCard({ botId }: { botId: string }): React.JSX.
                   Revert
                 </Button>
               )}
-              <Button
+              <Button variant="plate"
                 type="button"
                 size="xs"
                 disabled={!dirty || saveFile.isPending}
@@ -963,7 +963,7 @@ export function SetupTab({
             >
               Reset
             </Button>
-            <Button
+            <Button variant="plate"
               type="button"
               size="xs"
               disabled={updateCaptain.isPending}

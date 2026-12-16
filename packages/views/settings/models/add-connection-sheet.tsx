@@ -44,6 +44,7 @@ import {
   toast,
   ModelName,
   type SetupStateKind,
+  buttonVariants,
 } from "@ton618/ui";
 import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
@@ -681,12 +682,11 @@ export function AddConnectionSheet({
       type="button"
       disabled={subChecking}
       onClick={() => void handleSubscriptionCheck()}
-      className={cn(
-        "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+      className={
         primary
-          ? "h-9 w-fit px-4 text-[13px] bg-foreground text-background hover:bg-foreground/90"
-          : "h-7 px-3 text-[12.5px] bg-secondary/75 text-foreground hover:bg-secondary",
-      )}
+          ? cn(buttonVariants({ variant: "outline" }), "h-9 w-fit px-4")
+          : buttonVariants({ variant: "soft", size: "sm" })
+      }
     >
       {subChecking && <DotGridLoader size={11} />}
       <span>
@@ -1173,7 +1173,7 @@ export function AddConnectionSheet({
                       type="button"
                       disabled={magpieReconnecting}
                       onClick={() => void handleReconnectMagpie()}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
+                      className={buttonVariants({ variant: "outline" })}
                     >
                       {magpieReconnecting ? (
                         <DotGridLoader size={11} />
@@ -1190,12 +1190,7 @@ export function AddConnectionSheet({
                         type="button"
                         disabled={magpieRefreshing}
                         onClick={() => void handleRefreshMagpie()}
-                        className={cn(
-                          "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
-                          magpieConnected
-                            ? "bg-secondary/75 text-foreground hover:bg-secondary"
-                            : "bg-foreground text-background hover:bg-foreground/90",
-                        )}
+                        className={buttonVariants({ variant: magpieConnected ? "soft" : "outline" })}
                       >
                         <RefreshCw
                           className={cn(
@@ -1867,7 +1862,7 @@ export function AddConnectionSheet({
                 <button
                   type="submit"
                   disabled={!canStart}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-4 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-40"
+                  className={buttonVariants({ variant: "plate" })}
                 >
                   {(isSubmitting || isChecking) && <DotGridLoader size={11} />}
                   <span>

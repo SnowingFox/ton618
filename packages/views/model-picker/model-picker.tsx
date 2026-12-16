@@ -25,6 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
+  buttonVariants,
 } from "@ton618/ui";
 import {
   HARNESS_META,
@@ -915,7 +916,7 @@ export function ModelPicker({
                 type="button"
                 data-slot="model-picker-done"
                 onClick={() => setOpen(false)}
-                className="inline-flex h-8 cursor-pointer items-center rounded-md bg-primary px-3 text-caption font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                className={buttonVariants({ variant: "plate" })}
               >
                 Done
               </button>

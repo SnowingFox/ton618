@@ -135,10 +135,10 @@ export function ComposerChangesPill({
             data-slot="composer-changes-pill"
             className={cn(
               !presentAtMountRef.current && "glass-rise-in",
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 font-mono text-[11.5px] tabular-nums shadow-[var(--sh-card)] outline-none transition-colors",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 font-mono text-[11.5px] tabular-nums outline-none transition-colors",
               active
                 ? "border-border-2 bg-secondary text-foreground"
-                : "border-[var(--card-hairline)] bg-card text-muted-foreground-1 hover:border-border-2 hover:text-foreground",
+                : "border-border-2 bg-card text-muted-foreground-1 hover:border-border-3 hover:text-foreground",
               className,
             )}
           />

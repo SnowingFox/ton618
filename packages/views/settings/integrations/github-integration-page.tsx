@@ -42,7 +42,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
-import { AppLink, useNavigation } from "../../navigation";
+import { useNavigation } from "../../navigation";
 import { defaultManifestBaseUrl, submitManifestForm } from "../github-model";
 import { IntegrationIconTile, IntegrationStatusPill } from "./integration-row";
 import {
@@ -92,25 +92,17 @@ export function GitHubIntegrationPage(): React.JSX.Element {
   const data = query.data;
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-caption text-muted-foreground-2">
-          <AppLink to="/settings/integrations" className="transition-colors hover:text-foreground">
-            Integrations
-          </AppLink>
-          <ChevronRight className="size-3.5 text-muted-foreground-3" />
-          <span className="text-foreground">GitHub</span>
-        </nav>
-        <div className="flex items-center gap-3 pt-1">
-          <IntegrationIconTile>
-            <GitHubLogo />
-          </IntegrationIconTile>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">GitHub</h1>
-            <p className="text-caption text-muted-foreground-2">
-              Repositories, pull requests, and your account. Agents get short-lived tokens for
-              one repository at a time; nothing is stored on machines.
-            </p>
-          </div>
+      {/* The pane's top bar carries "Settings › Integrations › GitHub" (TON-171). */}
+      <div className="flex items-center gap-3">
+        <IntegrationIconTile>
+          <GitHubLogo />
+        </IntegrationIconTile>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h2 className="text-title-sm font-medium tracking-[-0.01em] text-foreground">GitHub</h2>
+          <p className="text-caption text-muted-foreground-2">
+            Repositories, pull requests, and your account. Agents get short-lived tokens for
+            one repository at a time; nothing is stored on machines.
+          </p>
         </div>
       </div>
 

@@ -233,7 +233,7 @@ function ChangePlanDialog({
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" disabled={!selected || selected === currentId || changePlan.isPending} onClick={submit}>
+          <Button variant="plate" type="button" disabled={!selected || selected === currentId || changePlan.isPending} onClick={submit}>
             {changePlan.isPending ? "Switching…" : "Switch plan"}
           </Button>
         </DialogFooter>
@@ -456,7 +456,7 @@ function AddBalanceDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid || topUp.isPending}>
+            <Button variant="plate" type="submit" disabled={!valid || topUp.isPending}>
               {topUp.isPending ? "Adding…" : valid && amount !== null ? `Add ${formatMicrosShort(amount)}` : "Add balance"}
             </Button>
           </DialogFooter>
@@ -633,7 +633,7 @@ function UsageReportSection({ account }: { account: BillingAccount | undefined }
       </div>
 
       <div className={cn("flex flex-col gap-3 transition-opacity duration-200", query.isPlaceholderData && "opacity-70")}>
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @3xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-border-1 @3xl:grid-cols-4">
           {stats.map((s) => (
             <div key={s.key} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
               <span className="text-micro text-muted-foreground-2">{s.label}</span>
@@ -801,7 +801,7 @@ export function AdminBillingPage(): React.JSX.Element {
         description="Plan, credit sources, usage and billing activity for this workspace."
         actions={
           operator ? (
-            <Button type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>
+            <Button variant="outline" type="button" size="sm" disabled={!account} onClick={() => setTopUpOpen(true)}>
               <Plus className="size-3.5" />
               Add balance
             </Button>

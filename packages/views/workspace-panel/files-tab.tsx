@@ -264,7 +264,7 @@ function BotFileDetail({
                   Revert
                 </Button>
               )}
-              <Button
+              <Button variant="plate"
                 type="button"
                 size="xs"
                 disabled={!dirty || saveFile.isPending}

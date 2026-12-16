@@ -306,7 +306,7 @@ export function McpSettings(): React.JSX.Element {
               <Download className="size-3.5" />
               <span>Import local</span>
             </Button>
-            <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
               <Plus className="size-3.5" />
               <span>Add MCP Server</span>
             </Button>
@@ -745,7 +745,7 @@ export function McpSettings(): React.JSX.Element {
                 Close
               </Button>
               {!discovery?.desktopRequired && totalDiscovered > 0 && (
-                <Button
+                <Button variant="plate"
                   type="button"
                   disabled={
                     totalSelected === 0 ||
@@ -884,7 +884,7 @@ export function McpSettings(): React.JSX.Element {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={createMcp.isPending}>
+              <Button variant="plate" type="submit" disabled={createMcp.isPending}>
                 {createMcp.isPending ? "Saving…" : "Add Server"}
               </Button>
             </DialogFooter>

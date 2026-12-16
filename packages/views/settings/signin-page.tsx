@@ -224,7 +224,7 @@ export function SignInPage(): React.JSX.Element {
           </div>
 
           {desktopHandoffUrl ? (
-            <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-5 shadow-card">
+            <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card p-5">
               <div className="flex items-start gap-3">
                 <IconTile>
                   <Check />
@@ -242,7 +242,7 @@ export function SignInPage(): React.JSX.Element {
               <a
                 href={desktopHandoffUrl}
                 className={buttonVariants({
-                  variant: "default",
+                  variant: "plate",
                   size: "lg",
                   className: "w-full",
                 })}
@@ -336,7 +336,7 @@ export function SignInPage(): React.JSX.Element {
                   </div>
                   <Button
                     type="submit"
-                    variant="default"
+                    variant="plate"
                     size="lg"
                     className="w-full"
                     disabled={startOtp.isPending || !email.trim()}
@@ -404,7 +404,7 @@ export function SignInPage(): React.JSX.Element {
 
                   <Button
                     type="submit"
-                    variant="default"
+                    variant="plate"
                     size="lg"
                     className="w-full"
                     disabled={verifyOtp.isPending || code.length !== 6}
@@ -526,7 +526,7 @@ function SignInFormSkeleton(): React.JSX.Element {
 /** The server offers no way to sign in (no GitHub App or OAuth app, no Google, email off). */
 function NoSignInMethods(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-5 shadow-card">
+    <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card p-5">
       <div className="flex items-start gap-3">
         <IconTile>
           <KeyRound />

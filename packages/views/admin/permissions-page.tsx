@@ -108,7 +108,7 @@ function ConnectorCard({ connector }: { connector: ConnectorInfo }): React.JSX.E
     .slice()
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
       <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <ConnectorLogo id={connector.id} />
@@ -179,7 +179,7 @@ function ConnectorCard({ connector }: { connector: ConnectorInfo }): React.JSX.E
 
 function ConnectorSkeleton(): React.JSX.Element {
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card" aria-hidden="true">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card" aria-hidden="true">
       <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2">
         <Skeleton className="h-4 w-40" />
         <Skeleton className="h-6 w-20" />
@@ -397,7 +397,7 @@ function CreateGrantDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid || createGrant.isPending}>
+            <Button variant="plate" type="submit" disabled={!valid || createGrant.isPending}>
               {createGrant.isPending ? "Creating…" : "Create grant"}
             </Button>
           </DialogFooter>

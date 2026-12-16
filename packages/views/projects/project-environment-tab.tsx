@@ -88,7 +88,7 @@ export function ProjectEnvironmentTab({ project }: { project: Project }): React.
   if (envQuery.isLoading) return <EnvironmentSkeleton repos={repoSkeletons} />;
   if (!env) {
     return (
-      <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-12 text-center text-caption text-muted-foreground-2 shadow-card">
+      <div className="rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-6 py-12 text-center text-caption text-muted-foreground-2">
         {envQuery.error?.message ?? "Couldn't load this project's environment."}
       </div>
     );
@@ -159,7 +159,7 @@ function EnvironmentEditor({
     <div className="flex flex-col gap-6">
       {!isAdmin && !repoOwned && <AdminOnlyNote className="-mb-3 px-0.5" />}
       {repoOwned && (
-        <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card">
+        <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-4 py-3">
           <FileCode2 className="size-4 shrink-0 text-muted-foreground-2" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-label font-medium text-foreground">
@@ -413,7 +413,7 @@ function EnvironmentEditor({
         </fieldset>
 
         {!readOnly && (
-          <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card/95 px-3 py-2 shadow-card backdrop-blur-xs">
+          <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card/95 px-3 py-2 backdrop-blur-xs">
             <Input
               aria-label="Version note"
               value={note}
@@ -436,7 +436,7 @@ function EnvironmentEditor({
             >
               Discard
             </Button>
-            <Button type="submit" size="sm" disabled={!dirty || update.isPending}>
+            <Button variant="plate" type="submit" size="sm" disabled={!dirty || update.isPending}>
               {update.isPending ? "Saving…" : "Save new version"}
             </Button>
           </div>

@@ -24,6 +24,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
+import { SettingsPageHeader } from "./settings-page-header";
 
 export function UpdatesSettings(): React.JSX.Element {
   const platform = usePlatform();
@@ -98,15 +99,10 @@ export function UpdatesSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-          Updates
-        </h1>
-        <p className="text-caption text-muted-foreground-2">
-          Check for new TON 618 releases and control automatic background
-          updates.
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="Updates"
+        description="Check for new TON 618 releases and control automatic background updates."
+      />
 
       <SettingsSection title="Application Updates">
         <SettingsCard>
@@ -256,7 +252,7 @@ export function UpdatesSettings(): React.JSX.Element {
                 {status.state === "downloaded" && (
                   <Button
                     type="button"
-                    variant="default"
+                    variant="plate"
                     size="sm"
                     disabled={status.installing}
                     onClick={() => void installUpdate()}
@@ -278,7 +274,7 @@ export function UpdatesSettings(): React.JSX.Element {
                 {status.state === "available" && status.manualOnly && (
                   <Button
                     type="button"
-                    variant="default"
+                    variant="outline"
                     size="sm"
                     onClick={() => void platform.openExternal(releaseUrl)}
                   >
@@ -292,7 +288,7 @@ export function UpdatesSettings(): React.JSX.Element {
                   canInstall && (
                     <Button
                       type="button"
-                      variant="default"
+                      variant="outline"
                       size="sm"
                       onClick={() => void downloadUpdate()}
                     >

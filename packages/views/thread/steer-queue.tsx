@@ -400,7 +400,7 @@ export function SteerQueue({
     <div
       data-slot="steer-queue"
       className={cn(
-        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)] transition-opacity duration-200",
+        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card transition-opacity duration-200",
         allLeaving && "opacity-0",
       )}
     >

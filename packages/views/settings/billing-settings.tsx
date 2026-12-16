@@ -93,7 +93,7 @@ export function BillingSettings(): React.JSX.Element {
                 </Button>
               )}
               {!checkoutUnavailable && (
-                <Button
+                <Button variant="outline"
                   type="button"
                   size="sm"
                   disabled={accountQuery.isLoading || !account}

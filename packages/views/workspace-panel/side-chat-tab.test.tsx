@@ -34,10 +34,12 @@ describe("SideChatTab", () => {
     );
     // No thumbnails strip until something is attached.
     expect(html).not.toContain('data-slot="side-chat-attachments"');
-    // Flat hairline composer parity (no heavy drop shadow) + shared send button slot.
+    // Composer parity with the main composer (TON-171): hairline + the soft composer lift,
+    // and the shared focus transition. Shared send button slot.
     expect(html).toContain('data-slot="side-chat-composer"');
     expect(html).toContain("border-[0.5px]");
-    expect(html).toContain("shadow-none");
+    expect(html).toContain("shadow-composer");
+    expect(html).toContain("focus-within:border-(--focus-border)");
     expect(html).toContain('data-slot="side-chat-send-button"');
   });
 

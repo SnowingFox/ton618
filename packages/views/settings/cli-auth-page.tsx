@@ -235,7 +235,7 @@ export function CliAuthPage(): React.JSX.Element {
               </Button>
               <Button
                 type="button"
-                variant="default"
+                variant="plate"
                 disabled={approve.isPending}
                 onClick={handleApprove}
               >

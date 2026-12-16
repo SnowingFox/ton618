@@ -44,6 +44,7 @@ import {
   useKeysAtMount,
   useMarkdownEntityResolver,
   usePresence,
+  fieldFocusWithin,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
@@ -998,7 +999,7 @@ export const TurnView = React.memo(function TurnView({
           {editingUser ? (
             <div
               data-slot="user-message-editor"
-              className="flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border border-border-2 bg-card px-3.5 py-2.5 shadow-card"
+              className={cn("flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border-[0.5px] border-border-2 bg-card px-3.5 py-2.5", fieldFocusWithin)}
             >
               <input
                 ref={editFileInputRef}
@@ -1110,7 +1111,7 @@ export const TurnView = React.memo(function TurnView({
                       editTurn.isPending
                     }
                     onClick={submitEditedUser}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border-[0.5px] border-border-3 px-3 text-[12px] font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
                   >
                     <span>{editTurn.isPending ? "Saving…" : "Save & Send"}</span>
                     <span className="text-[10.5px] opacity-80">⌘⏎</span>

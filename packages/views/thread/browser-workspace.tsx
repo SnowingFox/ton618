@@ -26,6 +26,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
+  fieldFocusWithin,
 } from "@ton618/ui";
 
 /** Portalled UI that would sit under the native browser view; the view hides while one overlaps. */
@@ -320,7 +321,7 @@ function BrowserToolbar({ tab, workspace }: BrowserToolbarProps): React.JSX.Elem
           run(workspace.navigate(tab.tabId, url));
         }}
       >
-        <div className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 bg-field-bg px-2 focus-within:border-ring">
+        <div className={cn("flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 bg-field-bg px-2", fieldFocusWithin)}>
           {tab.loading ? (
             <DotGridLoader size={10} label="Loading page" className="shrink-0 text-muted-foreground-2" />
           ) : (

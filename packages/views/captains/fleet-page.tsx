@@ -10,8 +10,7 @@ import {
   Button,
   DotGridLoader,
   HarnessLogo,
-  SegmentedControl,
-  SegmentedControlItem,
+  ViewTabs,
   SettingsCard,
   SettingsSection,
   Skeleton,
@@ -81,8 +80,8 @@ export function FleetPage(): React.JSX.Element {
       <TopBar
         title="Fleet"
         actions={
-          <Button size="sm" onClick={openNewCaptainDialog}>
-            <Plus className="size-3.5" />
+          <Button variant="ghost" size="sm" onClick={openNewCaptainDialog}>
+            <Plus />
             New Captain
           </Button>
         }
@@ -196,22 +195,13 @@ export function FleetPage(): React.JSX.Element {
             title="Threads"
             count={summary?.totalThreads ?? 0}
             action={
-              <SegmentedControl
-                aria-label="Filter threads"
-                className="no-scrollbar max-w-full overflow-x-auto max-sm:w-full"
-              >
-                {FILTERS.map((f) => (
-                  <SegmentedControlItem
-                    key={f.id}
-                    size="sm"
-                    active={filter === f.id}
-                    onClick={() => setFilter(f.id)}
-                    className="max-sm:flex-1"
-                  >
-                    {f.label}
-                  </SegmentedControlItem>
-                ))}
-              </SegmentedControl>
+              <ViewTabs
+                label="Filter threads"
+                items={FILTERS}
+                value={filter}
+                onValueChange={setFilter}
+                className="-my-1.5 max-w-full"
+              />
             }
           >
             {threads.length === 0 ? (
@@ -330,7 +320,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
   return (
     <AppLink
       to={`/bots/${captain.id}`}
-      className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card transition-colors hover:bg-card-hover"
+      className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-4 py-3 transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">
         <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={36} />

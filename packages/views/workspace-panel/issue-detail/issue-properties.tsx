@@ -28,6 +28,7 @@ import {
   PopoverContent,
   cn,
   toast,
+  buttonVariants,
 } from "@ton618/ui";
 import {
   ISSUE_PRIORITY_LABEL,
@@ -312,7 +313,7 @@ function LinkPopover({
               <button
                 type="submit"
                 disabled={!value.trim() || addLink.isPending}
-                className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md bg-primary px-2 text-micro font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 {addLink.isPending ? "Linking…" : "Link"}
               </button>

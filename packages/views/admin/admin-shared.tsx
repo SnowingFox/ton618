@@ -6,6 +6,7 @@ import {
   NumberRoll,
   Skeleton,
   TextShimmer,
+  ViewTabs,
   cn,
 } from "@ton618/ui";
 import { AppLink } from "../navigation";
@@ -26,7 +27,7 @@ export function useNow(ms = 1000, enabled = true): number {
 }
 
 // ---------------------------------------------------------------------------
-// Segmented switch (ranges, filters) — the usage page's pill group
+// View switch (ranges, filters): hairline view chips (TON-171, ViewTabs from @ton618/ui)
 // ---------------------------------------------------------------------------
 
 export function Segmented<T extends string>({
@@ -43,31 +44,13 @@ export function Segmented<T extends string>({
   label?: string;
 }): React.JSX.Element {
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className={cn(
-        "no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-0.5",
-        className,
-      )}
-    >
-      {options.map((opt) => (
-        <button
-          key={opt.id}
-          type="button"
-          aria-pressed={value === opt.id}
-          onClick={() => onChange(opt.id)}
-          className={cn(
-            "inline-flex h-7 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-caption font-medium tabular-nums transition-colors",
-            value === opt.id
-              ? "bg-card text-foreground shadow-plate"
-              : "text-muted-foreground-1 hover:text-foreground",
-          )}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
+    <ViewTabs
+      label={label ?? "View"}
+      items={options}
+      value={value}
+      onValueChange={onChange}
+      className={cn("-my-1.5 max-w-full", className)}
+    />
   );
 }
 
@@ -101,7 +84,7 @@ export function KpiGrid({
   return (
     <div
       className={cn(
-        "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2",
+        "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-border-1 @2xs:grid-cols-2",
         columns === 4 ? "@3xl:grid-cols-4" : "@3xl:grid-cols-3",
         // An odd tile count on two columns: the last tile spans the row instead of leaving a hole.
         tiles.length % 2 === 1 && "@2xs:[&>*:last-child]:col-span-2 @3xl:[&>*:last-child]:col-span-1",
@@ -357,7 +340,7 @@ export function AdminTable<T>({
 }): React.JSX.Element {
   const showHeader = title !== undefined || aside !== undefined || actions !== undefined;
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
       {showHeader && (
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -551,7 +534,7 @@ export function AdminNotice({
   children?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-12 text-center shadow-card">
+    <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-6 py-12 text-center">
       <Link2 className="size-4 text-muted-foreground-3" />
       <span className="text-label font-medium text-foreground">{title}</span>
       {children && <span className="max-w-md text-caption text-muted-foreground-2">{children}</span>}

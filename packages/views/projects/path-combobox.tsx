@@ -6,7 +6,7 @@ import {
   type DirEntry,
   type ExecutionTarget,
 } from "@ton618/core";
-import { Button, SpinningLoader, cn } from "@ton618/ui";
+import { Button, SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { useIsPhone } from "../settings/responsive";
 import {
@@ -121,8 +121,8 @@ export function PathCombobox({
       <div
         ref={anchorRef}
         className={cn(
-          "flex h-[var(--h-control-base)] min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-field-bg px-2.5 transition-colors",
-          "focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30",
+          "flex h-[var(--h-control-base)] min-w-0 flex-1 items-center gap-2 rounded-md border-[0.5px] border-input bg-field-bg px-2.5",
+          fieldFocusWithin,
         )}
       >
         <FolderOpen className="size-3.5 shrink-0 text-muted-foreground-2" />

@@ -502,10 +502,10 @@ function FileDiffCard({
       data-slot="review-file-card"
       data-file-path={item.path}
       className={cn(
-        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card shadow-card transition-colors",
+        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card transition-colors",
         highlighted
           ? "border-ring/50 ring-1 ring-ring/20"
-          : "border-card-hairline",
+          : "border-border-2",
         reviewed && "opacity-75",
       )}
     >

@@ -155,7 +155,7 @@ export function SshHostForm({
           Back
         </Button>
         {result?.ok ? (
-          <Button type="submit" size="sm" disabled={create.isPending}>
+          <Button variant="plate" type="submit" size="sm" disabled={create.isPending}>
             {create.isPending ? "Adding…" : "Add"}
           </Button>
         ) : (
@@ -254,7 +254,7 @@ export function SshKeyForm({
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!key.value.trim() || setKey.isPending}>
+        <Button variant="plate" type="submit" size="sm" disabled={!key.value.trim() || setKey.isPending}>
           {setKey.isPending ? "Checking…" : confirming ? "Trust and save" : "Save key"}
         </Button>
       </div>

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { PanelLeft } from "lucide-react";
 import { usePlatform, useShellStore } from "@ton618/core";
-import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { PageTopBar, Tooltip, TooltipContent, TooltipTrigger, cn, type PageCrumb } from "@ton618/ui";
 import { useShellMobile } from "./mobile-context";
 
 /**
@@ -27,6 +27,8 @@ export function TopBarTrailing({
 
 export interface TopBarProps {
   title?: React.ReactNode;
+  /** Breadcrumb trail (muted parent › current); takes precedence over `title`. */
+  crumbs?: readonly PageCrumb[];
   leading?: React.ReactNode;
   actions?: React.ReactNode;
   transparent?: boolean;
@@ -35,8 +37,16 @@ export interface TopBarProps {
   children?: React.ReactNode;
 }
 
+/**
+ * The app's page top bar (TON-171, owner: 「site 的 header」). It renders `PageTopBar` from
+ * `@ton618/ui` (sticky, 44px, panel background, 0.5px bottom hairline, 13px medium title or
+ * breadcrumb, small ghost actions on the right) and adds what only the shell knows: the
+ * mobile menu button, the sidebar toggle while the sidebar is collapsed, the macOS traffic
+ * light inset, and trailing controls a wrapping route injects through `TopBarTrailing`.
+ */
 export function TopBar({
   title,
+  crumbs,
   leading,
   actions,
   transparent = false,
@@ -54,65 +64,53 @@ export function TopBar({
   const needsTrafficLightPad =
     !sidebarOpen && platform.isDesktop && platform.os === "macos";
 
+  const shellLeading = (
+    <>
+      {mobile && (
+        <HeaderIconButton
+          label="Open menu"
+          onClick={mobile.openMobileSidebar}
+          className="md:hidden"
+        >
+          <PanelLeft />
+        </HeaderIconButton>
+      )}
+      {!sidebarOpen && (
+        <HeaderIconButton
+          label="Toggle sidebar"
+          shortcut="⌘B"
+          onClick={toggleSidebar}
+          className="hidden md:inline-flex"
+        >
+          <PanelLeft />
+        </HeaderIconButton>
+      )}
+      {leading}
+    </>
+  );
+
   return (
-    <header
-      data-slot="topbar"
+    <PageTopBar
+      leading={shellLeading}
+      title={title}
+      crumbs={crumbs}
+      actions={
+        actions || trailing ? (
+          <>
+            {actions}
+            {trailing}
+          </>
+        ) : undefined
+      }
       className={cn(
-        "desktop-drag-region sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 px-3 select-none",
-        !transparent && "bg-panel/90 backdrop-blur-xs",
-        bordered && "border-b-[0.5px] border-border-1",
+        transparent && "bg-transparent",
+        !bordered && "border-b-transparent",
         needsTrafficLightPad && "pl-[78px]",
         className,
       )}
     >
-      <div className="desktop-no-drag flex min-w-0 flex-1 items-center gap-2">
-        {mobile && (
-          <button
-            type="button"
-            onClick={mobile.openMobileSidebar}
-            aria-label="Open menu"
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground md:hidden"
-          >
-            <PanelLeft className="size-4" />
-          </button>
-        )}
-
-        {!sidebarOpen && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={toggleSidebar}
-                  aria-label="Open sidebar"
-                  className="hidden size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground md:inline-flex"
-                />
-              }
-            >
-              <PanelLeft className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Toggle sidebar (⌘B)</TooltipContent>
-          </Tooltip>
-        )}
-
-        {leading}
-
-        {title && (
-          <div className="flex min-w-0 items-center gap-2 text-label font-medium text-foreground">
-            {title}
-          </div>
-        )}
-
-        {children}
-      </div>
-
-      {(actions || trailing) && (
-        <div className="desktop-no-drag flex shrink-0 items-center gap-1.5">
-          {actions}
-          {trailing}
-        </div>
-      )}
-    </header>
+      {children}
+    </PageTopBar>
   );
 }
 

@@ -4,7 +4,7 @@ import {
   useEnableTargetBypassPermissions,
   type EnableBypassPermissionsResult,
 } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { toast, buttonVariants } from "@ton618/ui";
 
 const BYPASS_FAILURE_RE =
   /bypasspermissions mode is disabled|disablebypasspermissionsmode|skipdangerousmodepermissionprompt|background-bypass-unconsented|dangerously-skip-permissions.*(cannot be used|disabled|not allowed|denied|refused|prompt)|danger-full-access.*(disabled|not allowed|disallowed|denied|policy|requirements)/i;
@@ -140,7 +140,7 @@ export function BypassPermissionNotice({
                   disabled={enableBypass.isPending}
                   onClick={handleEnable}
                   data-slot="enable-bypass-permissions-btn"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-50"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
                 >
                   <ShieldOff className="size-3.5" />
                   <span>

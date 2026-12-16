@@ -547,7 +547,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                   </Select>
                 </div>
 
-                <Button
+                <Button variant="plate"
                   type="submit"
                   disabled={createInvitation.isPending || !inviteEmail.trim() || !workspaceId}
                 >

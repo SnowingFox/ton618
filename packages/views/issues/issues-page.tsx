@@ -29,7 +29,9 @@ import {
   PopoverTrigger,
   Skeleton,
   Switch,
+  ViewTabs,
   cn,
+  fieldFocus,
   toast,
 } from "@ton618/ui";
 import { ThreadEntityResolverProvider } from "../entities";
@@ -151,9 +153,6 @@ export function filterIssuesByScope(
       return [...issues];
   }
 }
-
-const SCOPE_CHIP =
-  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-caption font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/25";
 
 function SplitPaneHeader({
   issueCodeOrId,
@@ -462,7 +461,7 @@ export function IssuesPage(): React.JSX.Element {
             </span>
           }
           actions={
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <PanelIconButton
                 aria-label="Search issues"
                 title="Search"
@@ -517,51 +516,39 @@ export function IssuesPage(): React.JSX.Element {
 
               <Button
                 type="button"
-                variant="outline"
-                size="xs"
+                variant="ghost"
+                size="sm"
                 onClick={() => setComposerOpen((v) => !v)}
-                className="ml-1"
               >
-                <Plus className="size-3.5" />
+                <Plus />
                 <span>New issue</span>
               </Button>
             </div>
           }
         />
 
-        {/* Scope pill strip */}
-        <div className="flex shrink-0 items-center gap-1.5 border-b-[0.5px] border-border-1 px-4 py-2">
-          <div
-            role="tablist"
-            aria-label="Issue scope"
-            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          >
-            {SCOPE_PILLS.map((pill) => {
-              const active = scope === pill.id;
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setScope(pill.id)}
-                  className={cn(
-                    SCOPE_CHIP,
-                    active
-                      ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
-                      : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
-                  )}
-                >
-                  <span>{pill.label}</span>
-                  {pill.id === "for_you" && (
-                    <span className="min-w-[1ch] text-muted-foreground-2 tabular-nums">
+        {/* Scope view chips */}
+        <div className="flex shrink-0 items-center border-b-[0.5px] border-border-1 px-4 py-0.5">
+          <ViewTabs
+            label="Issue scope"
+            value={scope}
+            onValueChange={setScope}
+            className="flex-1"
+            items={SCOPE_PILLS.map((pill) => ({
+              id: pill.id,
+              label:
+                pill.id === "for_you" ? (
+                  <>
+                    <span>{pill.label}</span>
+                    <span className="min-w-[1ch] text-muted-foreground-3 tabular-nums">
                       {issuesQuery.isLoading ? "–" : forYouCount}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                  </>
+                ) : (
+                  pill.label
+                ),
+            }))}
+          />
         </div>
 
         {/* Scrollable list body */}
@@ -582,7 +569,7 @@ export function IssuesPage(): React.JSX.Element {
                   }}
                   placeholder="Search issues by code, title, or label…"
                   aria-label="Search issues"
-                  className="h-8 w-full rounded-md border-[0.5px] border-border-1 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+                  className={cn("h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3", fieldFocus)}
                 />
                 {search && (
                   <button

@@ -171,7 +171,7 @@ function AllowanceCardView({
   const footer = card ? allowanceFooter(card, planName) : "";
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card">
+    <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card p-4">
       <div className="flex h-6 items-center justify-between gap-2">
         {loading || !card ? (
           <Skeleton className="h-3.5 w-28" />
@@ -389,7 +389,7 @@ function SpendSection({
       />
       <div
         className={cn(
-          "flex min-w-0 flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card transition-opacity duration-200",
+          "flex min-w-0 flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card transition-opacity duration-200",
           stale && "opacity-70",
         )}
       >
