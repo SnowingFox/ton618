@@ -179,3 +179,4 @@ export {
   type SideSheetProps,
   type SideSheetPresentation,
 } from "./side-sheet"
+export { PropertyChip, MetaLine, PROPERTY_CHIP, PROPERTY_CHIP_STATIC } from "./property-chip"
