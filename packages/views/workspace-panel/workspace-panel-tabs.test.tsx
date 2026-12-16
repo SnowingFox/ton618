@@ -66,8 +66,11 @@ describe("WorkspacePanel tab strip accessibility", () => {
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(order).toEqual(["overview", "flows", "outcomes", "issues", "integrations"]);
     expect(strip).not.toContain("Close ");
-    // The strip scrolls sideways with the edge fade on narrow widths.
+    // The strip scrolls sideways with the edge fade on narrow widths, and tabs tighten their
+    // padding under 440px of tab bar so the default 400px panel fits all five and "+".
     expect(strip).toContain("scroll-fade-x");
+    expect(strip).toContain("@max-[440px]/wtabs:px-1.5");
+    expect(strip).toContain('data-slot="wtab-label"');
   });
 
   test("role=tab and aria-selected sit on the focusable select button, not the wrapper", () => {

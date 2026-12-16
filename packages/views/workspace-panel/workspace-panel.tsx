@@ -92,6 +92,7 @@ import { IssueStatusIcon } from "./issue-primitives";
 import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import { panelAddMenuEntries } from "./panel-add-menu-model";
+import { compactLastResidentTab } from "./tab-strip-fit";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
@@ -348,6 +349,9 @@ export function WorkspacePanel({
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const stripRef = React.useRef<HTMLDivElement>(null);
+  const stripWrapRef = React.useRef<HTMLDivElement>(null);
+  /** Integrations shows its icon instead of its label when that is what makes the strip fit. */
+  const [compactIntegrations, setCompactIntegrations] = React.useState(false);
   /** Outcome open in the Outcomes tab's detail view (null = the list). */
   const [outcomeFocus, setOutcomeFocus] = React.useState<string | null>(null);
 
@@ -465,6 +469,36 @@ export function WorkspacePanel({
     strip.scrollTo({ left: Math.max(0, target), behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, [mounted, selectedTab]);
 
+  // At the default panel width the resident tabs and "+" must fit without clipping (TON-176):
+  // if the strip would still overflow after the tighter padding, Integrations (the last resident
+  // tab) shows its icon. The decision uses the tab's full-label width in both forms, so it never
+  // flips back and forth; when even the icon doesn't fit, the strip scrolls with its edge fade.
+  const stripShape = `${panelState.openTabs.join("|")}:${openIssueCount}:${integrationAttention}`;
+  React.useLayoutEffect(() => {
+    const wrap = stripWrapRef.current;
+    const strip = stripRef.current;
+    if (!mounted || !isBot || !wrap || !strip) return;
+    const measure = () => {
+      const tab = strip.querySelector<HTMLElement>('[data-tab="integrations"]');
+      const label = tab?.querySelector<HTMLElement>('[data-slot="wtab-label"]');
+      if (!tab || !label) return;
+      const icon = parseFloat(getComputedStyle(wrap).getPropertyValue("--icon-sm")) || 15;
+      const labelWidth = label.scrollWidth;
+      const tabRight = tab.offsetLeft + tab.offsetWidth;
+      const fullRight = tab.dataset.compact === "true" ? tabRight - icon + labelWidth : tabRight;
+      const plus = wrap.querySelector<HTMLElement>('[data-slot="workspace-panel-add"]');
+      const available = wrap.clientWidth - (plus?.offsetWidth ?? 28) - 4;
+      const next = compactLastResidentTab({ fullRight, labelExtra: labelWidth - icon, available });
+      setCompactIntegrations((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(wrap);
+    strip.querySelectorAll("[data-tab]").forEach((n) => ro.observe(n));
+    return () => ro.disconnect();
+  }, [mounted, isBot, stripShape]);
+
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
@@ -522,7 +556,7 @@ export function WorkspacePanel({
       {/* Hairline h-11 tab bar aligned cleanly with TopBar */}
       <div
         data-slot="workspace-panel-tabbar"
-        className="flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
+        className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
       >
         {isFullscreen && (
           <button
@@ -535,13 +569,13 @@ export function WorkspacePanel({
           </button>
         )}
 
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div ref={stripWrapRef} className="flex min-w-0 flex-1 items-center gap-1">
         <div
           ref={stripRef}
           role="tablist"
           aria-label="Workspace views"
           data-slot="workspace-panel-strip"
-          className="no-scrollbar scroll-fade-x relative flex min-w-0 items-center gap-1 overflow-x-auto [--scroll-fade-ramp:24px]"
+          className="no-scrollbar scroll-fade-x relative flex min-w-0 items-center gap-1 overflow-x-auto [--scroll-fade-ramp:24px] @max-[440px]/wtabs:gap-0"
         >
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
@@ -560,6 +594,7 @@ export function WorkspacePanel({
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
+            const compact = tab === "integrations" && isBot && compactIntegrations;
 
             return (
               <div
@@ -567,9 +602,13 @@ export function WorkspacePanel({
                 role="presentation"
                 data-tab={tab}
                 data-indicator-key={tab}
+                data-compact={compact ? "true" : undefined}
+                title={compact ? label : undefined}
                 className={cn(
                   "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
-                  closeable ? "pl-2 pr-1" : "px-2",
+                  // Under 440px of tab bar (the 400px default panel) the padding tightens so the
+                  // five resident tabs and "+" fit; narrower still, the strip scrolls (TON-176).
+                  closeable ? "pl-2 pr-1 @max-[440px]/wtabs:pl-1.5" : "px-2 @max-[440px]/wtabs:px-1.5",
                   selected
                     ? "text-foreground"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
@@ -591,7 +630,12 @@ export function WorkspacePanel({
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
                   ) : (
-                    <span className="whitespace-nowrap">{label}</span>
+                    <>
+                      {compact && meta && <meta.Icon className="size-(--icon-sm) shrink-0" aria-hidden />}
+                      <span data-slot="wtab-label" className={compact ? "sr-only" : "whitespace-nowrap"}>
+                        {label}
+                      </span>
+                    </>
                   )}
                   {showIssueCount && (
                     <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
