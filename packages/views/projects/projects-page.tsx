@@ -291,12 +291,13 @@ function ProjectRow({
   const age = formatCompactAge(stats?.lastActivityAt ?? project.updatedAt);
 
   return (
-    <div data-flip-key={project.id} data-slot="project-row" className="border-b-[0.5px] border-border-1 bg-card last:border-b-0">
+    <div data-flip-key={project.id} data-slot="project-row" data-project-id={project.id} className="border-b-[0.5px] border-border-1 bg-card last:border-b-0">
       <div className="group/prow flex min-h-12 items-center gap-3 px-3 transition-colors hover:bg-card-hover">
         <button
           type="button"
           aria-label={expanded ? `Hide where ${project.name} lives` : `Show where ${project.name} lives`}
           aria-expanded={expanded}
+          data-slot="project-row-expand"
           onClick={onToggle}
           className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
         >

@@ -132,7 +132,7 @@ export function ComposerProjectPicker({
         <span className="truncate">{selected ? selected.name : "No project"}</span>
         <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-72 gap-0 overflow-hidden p-0" initialFocus={false}>
+      <PopoverContent data-slot="composer-project-picker" align="start" sideOffset={6} className="w-72 gap-0 overflow-hidden p-0" initialFocus={false}>
         <div className="flex h-9 items-center gap-2 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
           <input

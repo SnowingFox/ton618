@@ -45,8 +45,7 @@ describe("layout motion", () => {
   })
 
   test("SlideIndicator starts hidden and unarmed until it is placed", () => {
-    const ref = React.createRef<HTMLDivElement>()
-    const html = renderToStaticMarkup(<SlideIndicator containerRef={ref} activeKey="x" />)
+    const html = renderToStaticMarkup(<SlideIndicator activeKey="x" />)
     expect(html).toContain('data-ready="false"')
     expect(html).toContain("opacity:0")
   })
