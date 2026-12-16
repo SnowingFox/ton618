@@ -2624,6 +2624,7 @@ function ThreadPageContent({
                   }
                   setupView={setupView}
                   setupThread={thread}
+                  waitingThread={thread}
                 />
               )}
 

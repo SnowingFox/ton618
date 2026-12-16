@@ -108,7 +108,9 @@ describe("ThreadsListPage", () => {
     expect(html).toContain("Crew");
     // Crew opens like Captains and Threads (owner, 2026-12-16).
     expect(html).toContain("Crew task");
-    expect(html).not.toContain("threads-filter-chip");
+    // The only chip on All threads is the default "Automations are Hidden" (TON-168).
+    expect(html.match(/data-slot="threads-filter-chip"/g)?.length).toBe(1);
+    expect(html).toContain('data-flip-key="chip:automations"');
   });
 
   test("a thread row's icon says where it runs: a device or the cloud", () => {

@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   Bot,
+  CalendarClock,
   Check,
   ChevronRight,
   CircleDashed,
@@ -89,6 +90,7 @@ import {
   THREADS_VIEWS,
   THREADS_VIEW_LABEL,
   activeFilterKinds,
+  automationsChipValue,
   effectiveParticipant,
   filterThreadsClient,
   filtersFromSearch,
@@ -151,6 +153,7 @@ const FILTER_ICON: Record<ThreadsFilterKind, React.ComponentType<{ className?: s
   device: Monitor,
   captain: Bot,
   model: Cpu,
+  automations: CalendarClock,
   status: CircleDashed,
 };
 
@@ -233,6 +236,14 @@ function filterChoices(
       }));
     case "model":
       return src.models.map((m) => ({ value: m.key, label: m.name, selected: filters.modelKey === m.key }));
+    case "automations": {
+      const cur = filters.automationId ? "one" : filters.automations ?? "hidden";
+      return [
+        { value: "hidden", label: "Hidden", selected: cur === "hidden" },
+        { value: "shown", label: "Shown", selected: cur === "shown" },
+        { value: "only", label: "Only automation runs", selected: cur === "only" },
+      ];
+    }
   }
 }
 
@@ -259,6 +270,8 @@ function chipValueLabel(
       return src.captains.find((c) => c.id === filters.captainId)?.title || "Captain";
     case "model":
       return src.models.find((m) => m.key === filters.modelKey)?.name || filters.modelKey || "Model";
+    case "automations":
+      return automationsChipValue(filters);
   }
 }
 
@@ -305,6 +318,7 @@ function FilterChip({
       data-slot="threads-filter-chip"
       icon={<Icon />}
       field={THREADS_FILTER_LABEL[kind]}
+      op={kind === "automations" ? "are" : "is"}
       value={value}
       removeLabel={`Remove ${THREADS_FILTER_LABEL[kind]} filter`}
       onRemove={onRemove}
@@ -676,6 +690,11 @@ export function ThreadsListPage(): React.JSX.Element {
     if (kind === "status") next.status = value as ThreadsFilters["status"];
     if (kind === "captain") next.captainId = value;
     if (kind === "model") next.modelKey = value;
+    if (kind === "automations") {
+      delete next.automationId;
+      if (value === "shown" || value === "only") next.automations = value;
+      else delete next.automations;
+    }
     go(view, next);
   };
 

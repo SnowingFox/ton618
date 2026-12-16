@@ -33,6 +33,7 @@ import {
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
+import { WaitingLine } from "./waiting-line";
 import {
   resolveSetupAnchor,
   type SetupEnvironmentView,
@@ -172,6 +173,11 @@ export interface TranscriptListProps {
    * It never sits above the conversation.
    */
   setupView?: SetupEnvironmentView | null;
+  /**
+   * The thread, for its last line while it sleeps until a wake-up ("Waiting until 9:00 · Stop",
+   * TON-168). Absent = no waiting line.
+   */
+  waitingThread?: Pick<Thread, "id" | "waiting" | "status">;
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "title">;
   className?: string;
@@ -194,6 +200,7 @@ export function TranscriptList({
   totalTurns,
   onLoadEarlier,
   waitingForRepo,
+  waitingThread,
   setupView,
   setupThread,
   className,
@@ -847,6 +854,8 @@ export function TranscriptList({
               </PrependScrollAnchor>
               {/* Setup no turn owns (a failed prepare after earlier turns): at the end, never on top */}
               {standaloneSetup}
+              {/* The thread sleeps until a wake-up: its last line says until when, with Stop */}
+              {!threadBusy && waitingThread && <WaitingLine thread={waitingThread} className="mt-1" />}
             </>
           )}
         </div>
