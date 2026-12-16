@@ -92,17 +92,23 @@ func TestContextUsageAttachmentsRewindAndTitleSourceAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTurn t2: %v", err)
 	}
+	// The turn's summed counters (many requests, each re-reading the conversation) are far past
+	// the window; the estimate follows the latest request's prompt, stored as contextUsedTokens
+	// (TON-159), round-tripped through turn_usage and threads.last_usage.
 	cw := 400000
+	pct, used := 10.0, int64(40000)
 	if _, err := store.InsertTurnUsage(ctx, protocol.TurnUsage{
-		TurnID:           t2.ID,
-		ThreadID:         thr.ID,
-		Provider:         "openai",
-		ModelKey:         "gpt-6.2-sol",
-		InputTokens:      30000,
-		OutputTokens:     2000,
-		CacheReadTokens:  10000,
-		CacheWriteTokens: 0,
-		ContextWindow:    &cw,
+		TurnID:             t2.ID,
+		ThreadID:           thr.ID,
+		Provider:           "openai",
+		ModelKey:           "gpt-6.2-sol",
+		InputTokens:        300000,
+		OutputTokens:       2000,
+		CacheReadTokens:    4000000,
+		CacheWriteTokens:   0,
+		ContextUsedPercent: &pct,
+		ContextUsedTokens:  &used,
+		ContextWindow:      &cw,
 	}); err != nil {
 		t.Fatalf("InsertTurnUsage: %v", err)
 	}

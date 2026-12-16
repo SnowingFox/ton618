@@ -443,6 +443,7 @@ type StreamEvent struct {
 	TotalTokens        *int64     `json:"totalTokens,omitempty"`
 	CostUSD            *float64   `json:"costUsd,omitempty"`
 	ContextUsedPercent *float64   `json:"contextUsedPercent,omitempty"`
+	ContextUsedTokens  *int64     `json:"contextUsedTokens,omitempty"`
 	ContextWindow      *int       `json:"contextWindow,omitempty"`
 	StopReason         string     `json:"stopReason,omitempty"`
 	// UsageSnapshot is the harness's cumulative session counters after this turn_usage
@@ -1217,19 +1218,23 @@ const (
 
 // TurnUsage matches @ton618/core/protocol TurnUsage.
 type TurnUsage struct {
-	ID                 string   `json:"-"` // internal DB key
-	TurnID             string   `json:"-"` // internal DB fk
-	ThreadID           string   `json:"-"` // internal DB fk
-	Provider           string   `json:"-"` // internal attribution
-	ModelKey           string   `json:"-"` // internal attribution
-	InputTokens        int64    `json:"inputTokens"`
-	OutputTokens       int64    `json:"outputTokens"`
-	CacheReadTokens    int64    `json:"cacheReadTokens,omitempty"`
-	CacheWriteTokens   int64    `json:"cacheWriteTokens,omitempty"`
-	ReasoningTokens    int64    `json:"reasoningTokens,omitempty"`
-	TotalTokens        int64    `json:"totalTokens,omitempty"`
-	CostUSD            float64  `json:"costUsd,omitempty"`
+	ID               string  `json:"-"` // internal DB key
+	TurnID           string  `json:"-"` // internal DB fk
+	ThreadID         string  `json:"-"` // internal DB fk
+	Provider         string  `json:"-"` // internal attribution
+	ModelKey         string  `json:"-"` // internal attribution
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  int64   `json:"reasoningTokens,omitempty"`
+	TotalTokens      int64   `json:"totalTokens,omitempty"`
+	CostUSD          float64 `json:"costUsd,omitempty"`
+	// ContextUsedPercent / ContextUsedTokens: the prompt size of the turn's LATEST model request
+	// (what is in the context window now), never the turn's summed token counters above, which
+	// count the conversation once per request (TON-159).
 	ContextUsedPercent *float64 `json:"contextUsedPercent,omitempty"`
+	ContextUsedTokens  *int64   `json:"contextUsedTokens,omitempty"`
 	ContextWindow      *int     `json:"contextWindow,omitempty"`
 }
 
