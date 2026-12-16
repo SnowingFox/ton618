@@ -3,6 +3,7 @@ export * from "./events";
 export * from "./fleet";
 export * from "./issues";
 export * from "./flows";
+export * from "./automations";
 export * from "./models";
 export * from "./providers";
 export * from "./targets";

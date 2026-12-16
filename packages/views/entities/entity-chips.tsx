@@ -408,6 +408,8 @@ export interface IssueAssigneeInfo {
 
 export interface IssueEntityChipProps {
   issue: Issue;
+  /** Extra section at the bottom of the hover card (a wake row's message, TON-168). */
+  footer?: React.ReactNode;
   assignee?: IssueAssigneeInfo;
   onSelectIssue?: (issue: Issue) => void;
   onNavigateThread?: (threadId: string, isCaptain?: boolean) => void;
@@ -587,6 +589,7 @@ export function IssueHoverCardBody({
 
 export function IssueEntityChip({
   issue,
+  footer,
   assignee,
   onSelectIssue,
   onNavigateThread,
@@ -703,6 +706,7 @@ export function IssueEntityChip({
           onNavigateThread={navigateThread}
           onOpenExternal={handleOpenExternal}
         />
+        {footer}
       </PreviewCardContent>
     </PreviewCard>
   );
@@ -1197,6 +1201,8 @@ export interface ThreadEntityChipProps {
   target?: ExecutionTarget;
   onNavigateThread?: (threadId: string, isCaptain?: boolean) => void;
   onSelectIssue?: (issue: Issue) => void;
+  /** Extra section at the bottom of the hover card (a wake row's message, TON-168). */
+  footer?: React.ReactNode;
   className?: string;
 }
 
@@ -1212,6 +1218,7 @@ export function ThreadEntityChip({
   target,
   onNavigateThread,
   onSelectIssue,
+  footer,
   className,
 }: ThreadEntityChipProps): React.JSX.Element {
   const nav = useOptionalNavigation();
@@ -1306,6 +1313,7 @@ export function ThreadEntityChip({
               : undefined
           }
         />
+        {footer}
       </PreviewCardContent>
     </PreviewCard>
   );

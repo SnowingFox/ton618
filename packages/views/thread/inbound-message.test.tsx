@@ -6,6 +6,7 @@ import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
   crewStackNote,
   InboundMessageBubble,
+  wakeLead,
   inboundPreviewText,
   parseCrewUpdateLine,
   resolveInboundMessage,
@@ -139,7 +140,7 @@ describe("resolveInboundMessage", () => {
 });
 
 describe("InboundMessageBubble", () => {
-  test("shows only the sender line; the text waits behind a hover card", () => {
+  test("shows only the sender line; the message lives in the sender's hover card (one card)", () => {
     const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
       kind: "thread",
       threadId: "bot-1",
@@ -150,10 +151,50 @@ describe("InboundMessageBubble", () => {
     expect(html).toContain('data-variant="line"');
     expect(html).toContain("Message from");
     expect(html).toContain("TH-74");
-    expect(html).toContain('data-slot="preview-card-trigger"');
+    // The sender chip is the only card trigger: no second message card on the row.
+    expect(html).not.toContain('data-slot="wake-row-lead"');
     // The body is not in the transcript until the card opens.
     expect(html).not.toContain(">ping<");
     expect(html).not.toContain("[message from");
+  });
+
+  test("wake rows read per source with a flat icon (TON-168)", () => {
+    const timer = resolveInboundMessage("[wake-up] Reminder you set 2h ago\nCheck the deploy", {
+      kind: "timer",
+      wakeupId: "w1",
+      setAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+    })!;
+    const timerHtml = render(<InboundMessageBubble message={timer} />);
+    expect(timerHtml).toContain("Reminder you set ·");
+    expect(timerHtml).toContain("2h ago");
+    expect(timerHtml).toContain("lucide-alarm-clock");
+    // No sender chip: the lead itself opens the message card.
+    expect(timerHtml).toContain('data-slot="wake-row-lead"');
+    expect(timer.body).toBe("Check the deploy");
+
+    const sched = resolveInboundMessage("[automation] Daily PR sweep · scheduled for 2026-12-17 01:00 UTC\n\nSweep PRs", {
+      kind: "automation",
+      automationId: "a1",
+      automationName: "Daily PR sweep",
+      triggerKind: "schedule",
+    })!;
+    const schedHtml = render(<InboundMessageBubble message={sched} />);
+    expect(schedHtml).toContain("Scheduled ·");
+    expect(schedHtml).toContain("Daily PR sweep");
+    expect(schedHtml).toContain('href="/automations/a1"');
+    expect(schedHtml).toContain("lucide-calendar-clock");
+
+    const check = resolveInboundMessage("[outcome check] CI p90\nMeasure it", { kind: "outcome", metric: "CI p90", wakeupId: "w2" })!;
+    expect(render(<InboundMessageBubble message={check} />)).toContain("Outcome check ·");
+    const decision = resolveInboundMessage("Track goal approved", { kind: "outcome", metric: "CI p90" })!;
+    expect(render(<InboundMessageBubble message={decision} />)).toContain("Outcome ·");
+    expect(wakeLead({ kind: "automation", triggerKind: "manual" })).toBe("Run now ·");
+  });
+
+  test("legacy wake headers without a source still render as wake rows", () => {
+    expect(resolveInboundMessage("[automation] Nightly report · Run now\nDo it")?.kind).toBe("automation");
+    expect(resolveInboundMessage("[wake-up] Reminder you set 1h ago\nx")?.kind).toBe("timer");
+    expect(resolveInboundMessage("[outcome check] Bugs\nx")?.metric).toBe("Bugs");
   });
 
   test("crew update bubble names each crew thread and summarises it in one line", () => {

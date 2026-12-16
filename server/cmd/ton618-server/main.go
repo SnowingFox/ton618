@@ -21,6 +21,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/api"
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
@@ -826,6 +827,12 @@ func main() {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
 	}
 	go connectorManager.Start(watchCtx)
+
+	// TON-168: scheduled automations and durable wake-ups. One leader per database (a Postgres
+	// advisory lock), so a draining peer never double-fires; cancelWatch() stops it on handover.
+	automationSvc := automations.NewService(store, apiServer.AutomationHooks(), automations.Options{Logf: logger.Printf})
+	apiServer.SetAutomations(automationSvc)
+	automationSvc.Start(watchCtx)
 
 	// W6: trace every turn (spans + runs row) and record the boot.
 	coordinator.SetTurnTracer(telemetryRT.Tracer)

@@ -1,3 +1,4 @@
+import type { ThreadWaiting } from "./automations";
 import type { BotConfig, BtwAnswer, CaptainAvatar } from "./fleet";
 import type {
   BackgroundTask,
@@ -471,16 +472,6 @@ export type PermissionMode =
 
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
 
-/** A thread asleep until its next wake-up (TON-168 owns the shape; TON-170 renders it). */
-export interface ThreadWaiting {
-  /** RFC 3339 time the wake-up fires. */
-  until: string;
-  /** Short reason: "Reminder you set", "Scheduled · <automation>", "Outcome check · <metric>". */
-  reason: string;
-  source?: "timer" | "automation" | "outcome";
-  wakeupId?: string;
-}
-
 export type ThreadStatus =
   | "idle"
   | "running"
@@ -567,11 +558,6 @@ export interface Thread {
   archived?: boolean;
   /** The signed-in person marked this thread unread (TON-170, personal; cleared on open). */
   unread?: boolean;
-  /**
-   * The next pending wake-up when the thread sleeps until a timer, automation or outcome check
-   * (TON-168 fills it; TON-170 renders Waiting from it). Absent when nothing is pending.
-   */
-  waiting?: ThreadWaiting;
   /** Captain (bot mode) thread that supervises a crew of other threads. */
   isCaptain?: boolean;
   /** Set on crew threads: the Captain that recruited this thread. */
@@ -593,6 +579,8 @@ export interface Thread {
    * parent's side panel, never in thread lists.
    */
   parentThreadId?: string;
+  /** The soonest pending wake-up (TON-168): a timer, a scheduled automation or an outcome check. */
+  waiting?: ThreadWaiting;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
   botHome?: string;
   botConfig?: BotConfig;
@@ -671,7 +659,17 @@ export type TurnStatus =
   | "cancelled";
 
 /** Who sent a turn's message or a steer when it was not the owner typing it. */
-export type MessageSourceKind = "thread" | "crew_update" | "issue_comment" | "connector";
+export type MessageSourceKind =
+  | "thread"
+  | "crew_update"
+  | "issue_comment"
+  | "connector"
+  /** A scheduled (or Run now) automation woke the thread (TON-168). */
+  | "automation"
+  /** A wake-up the agent set for itself with `ton wake` (TON-168). */
+  | "timer"
+  /** A scheduled outcome check, or an outcome decision (TON-169). */
+  | "outcome";
 
 /** One crew thread in a `crew_update` message. */
 export interface MessageSourceItem {
@@ -714,6 +712,19 @@ export interface MessageSource {
   via?: string;
   /** crew_update: one per crew thread. */
   items?: MessageSourceItem[];
+  /** automation / outcome: the automation that fired (outcome checks run through one too). */
+  automationId?: string;
+  automationName?: string;
+  runId?: string;
+  /** schedule | once | manual | test | failure | approval */
+  triggerKind?: string;
+  /** outcome */
+  outcomeId?: string;
+  metric?: string;
+  /** timer / automation / outcome wake-ups: the wake-up row, when it was set and when it was due (RFC3339). */
+  wakeupId?: string;
+  setAt?: string;
+  scheduledFor?: string;
 }
 
 export interface TurnRecord {

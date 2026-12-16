@@ -23,8 +23,8 @@ ton billing <account|plans|usage|ledger|topup|plan> [...args] [options]
 | `ton billing plans` | Available plans and what they include (\* = current) |
 | `ton billing usage [--from --to --group-by]` | Machine and model spend grouped by day, model, machine, thread, or member |
 | `ton billing ledger [--limit <n>]` | Append-only ledger entries, newest first |
-| `ton billing topup <usd> [--note]` | Add credits to the balance (admin) |
-| `ton billing plan <planId>` | Change the workspace plan (admin) |
+| `ton billing topup <usd> [--note]` | Add credits by hand, no payment (server operator only) |
+| `ton billing plan <planId>` | Change the plan by hand, no payment (server operator only) |
 
 **Flags**
 
@@ -34,7 +34,7 @@ ton billing <account|plans|usage|ledger|topup|plan> [...args] [options]
 | `--to <date>` | Usage window end, YYYY-MM-DD or RFC3339 (usage) |
 | `--group-by <key>` | day \| model \| machine \| thread \| member (usage) |
 | `--limit <n>` | Max ledger entries (ledger, default 50) |
-| `--note <text>` | Ledger note (topup) |
+| `--note <text>` | Ledger note (topup; server operator only) |
 
 **Examples**
 

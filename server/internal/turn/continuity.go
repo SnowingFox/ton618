@@ -309,6 +309,18 @@ func describeSource(src *protocol.MessageSource) string {
 			return "Message from " + a
 		}
 		return "Inbound message"
+	case protocol.MessageSourceAutomation:
+		if n := strings.TrimSpace(src.AutomationName); n != "" {
+			return "Scheduled automation " + n
+		}
+		return "Scheduled automation"
+	case protocol.MessageSourceTimer:
+		return "Reminder the agent set"
+	case protocol.MessageSourceOutcome:
+		if m := strings.TrimSpace(src.Metric); m != "" {
+			return "Outcome check " + m
+		}
+		return "Outcome check"
 	}
 	return "User"
 }
