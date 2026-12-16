@@ -667,6 +667,7 @@ const (
 	carryoverReasonHarness    = "harness"
 	carryoverReasonLost       = "session_lost"
 	carryoverReasonSideChat   = "side_chat"
+	carryoverReasonSideThread = "side_thread"
 )
 
 // assembleCarryover writes the section from the plan and an optional summary of turns[:keepFrom].
@@ -693,6 +694,8 @@ func assembleCarryover(p carryPlan, summary string, reason string) carryoverResu
 		sb.WriteString(" with another agent or model")
 	case carryoverReasonSideChat:
 		sb.WriteString("; you are answering a side question about it")
+	case carryoverReasonSideThread:
+		sb.WriteString(" (the main thread); this side thread was opened beside it to ask about it or explore without derailing it")
 	}
 	sb.WriteString(". It is reproduced below, oldest first, so you can pick up where it left off. ")
 	sb.WriteString("Tool results are abbreviated and attachments are listed by name: re-read files or re-run commands when you need the details, ")

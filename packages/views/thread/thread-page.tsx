@@ -27,6 +27,7 @@ import {
   useCancelTurn,
   useCompactThread,
   useComposerStore,
+  useCreateSideThread,
   useDeleteThread,
   useLoadEarlierTurns,
   useProjects,
@@ -84,9 +85,7 @@ import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import {
   WorkspacePanel,
-  getSideChatStore,
   getWorkspacePanelStore,
-  sendSideChatQuestion,
   useThreadWorkspacePanelState,
   sideChatUploadAttachments,
   type PendingNeedsYou,
@@ -240,6 +239,7 @@ function ThreadPageContent({
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
   const compactThread = useCompactThread();
+  const createSideThread = useCreateSideThread();
   const fundingGate = useFundingGate();
   const [fundingOpen, setFundingOpen] = React.useState(false);
   const [fundingNeeds, setFundingNeeds] = React.useState<FundingNeed[]>([]);
@@ -1558,22 +1558,62 @@ function ThreadPageContent({
     });
   };
 
-  // `/side <question>` (or its `/btw` alias): open a side chat tab in the workspace panel.
+  // `/side <question>` (or its `/btw` alias), the panel's "New side thread": open a side thread
+  // (TON-163) in a panel tab, with the question as its first message. A side thread's own
+  // composer also lands here, so `/side` inside one opens a sibling.
+  const creatingSideRef = React.useRef(false);
   const handleSide = React.useCallback(
-    (question: string) => {
-      if (!threadId) return;
-      const trimmed = question.trim();
+    (question?: string, fromMainComposer = true) => {
+      if (!threadId || creatingSideRef.current) return;
+      const trimmed = (question ?? "").trim();
       // Images pasted into the main composer go with the side question, not the next turn.
-      const sideAttachments = sideChatUploadAttachments(attachments);
-      if (!trimmed && sideAttachments.length === 0) return;
-      const sideChat = getSideChatStore().createSideChat(threadId, trimmed);
-      getWorkspacePanelStore().openSideTab(threadId, sideChat.id, panelDefaults);
+      const sideAttachments = fromMainComposer && trimmed ? sideChatUploadAttachments(attachments) : [];
+      creatingSideRef.current = true;
+      if (fromMainComposer && trimmed) {
+        clearDraft(threadId);
+        for (const att of sideAttachments) removeAttachment(att.id, threadId);
+      }
       openWorkspacePanel();
-      clearDraft(threadId);
-      for (const att of sideAttachments) removeAttachment(att.id, threadId);
-      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed, sideAttachments);
+      createSideThread.mutate(
+        {
+          threadId,
+          input: {
+            message: trimmed || undefined,
+            attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
+          },
+        },
+        {
+          onSuccess: (side) => {
+            creatingSideRef.current = false;
+            if (trimmed || sideAttachments.length > 0) {
+              // The question shows at once while the detail loads (optimistic, CLAUDE.md).
+              useThreadStreamStore.getState().addOptimisticTurn(side.id, {
+                id: `optimistic-${newQueueId()}`,
+                threadId: side.id,
+                userMessage: trimmed,
+                attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
+                harness: side.harness,
+                modelKey: side.modelKey,
+                routeId: side.routeId,
+                effort: side.effort,
+                planMode: false,
+                status: "running",
+                startedAt: new Date().toISOString(),
+              });
+            }
+            getWorkspacePanelStore().openSideTab(threadId, side.id, panelDefaults);
+          },
+          onError: (err) => {
+            creatingSideRef.current = false;
+            if (fromMainComposer && trimmed) {
+              restoreToComposer(`/side ${trimmed}`, sideAttachments.length > 0 ? sideAttachments : undefined);
+            }
+            toast.error(`Couldn't open a side thread: ${err.message}`);
+          },
+        },
+      );
     },
-    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft, attachments, removeAttachment],
+    [threadId, panelDefaults, openWorkspacePanel, clearDraft, attachments, removeAttachment, createSideThread, restoreToComposer],
   );
 
   const handleOpenDiff = React.useCallback(
@@ -2839,11 +2879,12 @@ function ThreadPageContent({
                   ) : (
                   <ComposerCard
                     threadId={threadId}
+                    sideThread={Boolean(thread?.parentThreadId)}
                     docked={threadLayout.isPhone}
                     draftKey={threadId ?? null}
                     onSubmit={handleSend}
                     onSteer={handleSteer}
-                    onSide={handleSide}
+                    onSide={(q) => handleSide(q, true)}
                     onCancel={handleCancel}
                     onCompact={handleCompact}
                     onClear={() => {
@@ -2949,6 +2990,13 @@ function ThreadPageContent({
           onOpenEditBotDialog={
             isBot ? () => openEditCaptainDialog(threadId) : undefined
           }
+          onNewSideThread={
+            readOnly || thread?.parentThreadId ? undefined : (q) => handleSide(q, false)
+          }
+          onFocusMainThread={() => {
+            if (threadLayout.mode !== "docked") closeWorkspacePanel();
+            scrollToBottomRef.current?.("smooth");
+          }}
         />
       )}
 

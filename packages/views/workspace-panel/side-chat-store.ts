@@ -53,6 +53,14 @@ function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${seqCounter.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/**
+ * Old local /btw side chats (before TON-163) have ids `side_…`; a side thread tab holds the
+ * side thread's id (a UUID). Old chats keep their own read view.
+ */
+export function isLegacySideChatId(id: string): boolean {
+  return id.startsWith("side_");
+}
+
 /** Short tab title derived from the first question in a side chat. */
 export function deriveSideChatTitle(question?: string, maxLength = 32): string {
   const clean = (question ?? "").replace(/\s+/g, " ").trim();

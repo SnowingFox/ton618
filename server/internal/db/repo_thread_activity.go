@@ -316,7 +316,7 @@ func (d *DB) ListThreadsOnBranch(ctx context.Context, workspaceID, projectID, ta
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+threadSelectCols+`
 		FROM threads
-		WHERE workspace_id = $1 AND archived = FALSE AND branch = $2 AND id <> $3
+		WHERE workspace_id = $1 AND archived = FALSE AND branch = $2 AND id <> $3 AND parent_thread_id IS NULL
 			AND (CASE WHEN $4 <> '' THEN project_id = $4 ELSE target_id = $5 END)
 		ORDER BY last_activity_at DESC
 		LIMIT $6

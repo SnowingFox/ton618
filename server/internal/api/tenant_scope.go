@@ -163,6 +163,12 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 		// thread's creator (a chat-started turn in a private captain's conversation, TON-134).
 		return true
 	}
+	// A side thread (TON-163) is visible to whoever may see its parent.
+	if parent, ok := s.sideThreadParent(context.Background(), t); ok {
+		return s.canAccessThread(p, parent)
+	} else if strings.TrimSpace(t.ParentThreadID) != "" && s.db != nil {
+		return false // parent gone or unreadable: fail closed
+	}
 	if t.Visibility == "private" {
 		if t.CreatedByUserID == "" {
 			return true // legacy ownerless thread: nobody to hide it from
@@ -191,6 +197,16 @@ func (s *Server) canWriteThread(ctx context.Context, p auth.Principal, t protoco
 	if p.Kind == auth.PrincipalTurn {
 		return s.agentMayWrite(ctx, p, t.ID)
 	}
+	// A side thread (TON-163) is written by whoever may write its parent: the parent's creator
+	// and editors. Viewers of the parent read it only.
+	if parent, ok := s.sideThreadParent(ctx, t); ok {
+		if s.canWriteThread(ctx, p, parent) {
+			return true
+		}
+		return p.Kind == auth.PrincipalLocalOwner && p.ThreadID != "" && s.agentMayWrite(ctx, p, t.ID)
+	} else if strings.TrimSpace(t.ParentThreadID) != "" && s.db != nil {
+		return false
+	}
 	if t.CreatedByUserID == "" {
 		return true
 	}
@@ -202,6 +218,21 @@ func (s *Server) canWriteThread(ctx context.Context, p auth.Principal, t protoco
 	// and names its thread in ActingThreadHeader (see writerPrincipal): it writes what that
 	// thread's agent scope allows, like a turn token.
 	return p.Kind == auth.PrincipalLocalOwner && p.ThreadID != "" && s.agentMayWrite(ctx, p, t.ID)
+}
+
+// sideThreadParent loads the parent of side thread t (TON-163). ok is false for an ordinary
+// thread, and for a side thread whose parent can't be loaded (callers then fail closed). A side
+// thread's parent is never itself a side thread (side threads open beside the main thread).
+func (s *Server) sideThreadParent(ctx context.Context, t protocol.Thread) (protocol.Thread, bool) {
+	pid := strings.TrimSpace(t.ParentThreadID)
+	if pid == "" || s.db == nil || pid == t.ID {
+		return protocol.Thread{}, false
+	}
+	parent, err := s.db.GetThread(ctx, pid)
+	if err != nil || parent.WorkspaceID != t.WorkspaceID || strings.TrimSpace(parent.ParentThreadID) != "" {
+		return protocol.Thread{}, false
+	}
+	return parent, true
 }
 
 // agentMayWrite: an agent thread (p.ThreadID) writes its own thread and its crew, and messages

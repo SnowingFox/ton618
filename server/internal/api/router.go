@@ -825,6 +825,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/checkout/retry", s.handleRetryCheckout)
 		api.Post("/threads/{id}/steer", s.handleSteerTurn)
 		api.Delete("/threads/{id}/steers/{steerId}", s.handleCancelSteer)
+		api.Get("/threads/{id}/side-threads", s.handleListSideThreads)
+		api.Post("/threads/{id}/side-threads", s.handleCreateSideThread)
 		api.Post("/threads/{id}/btw", s.handleAskBtw)
 		api.Delete("/threads/{id}/btw", s.handleClearBtw)
 		api.Delete("/threads/{id}/btw/{btwId}", s.handleDeleteBtw)
@@ -1310,11 +1312,20 @@ func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, mod
 // personal provider: a thread or turn may only pick the caller's own personal routes, and
 // shared ones (TON-107).
 func (s *Server) refuseForeignPersonalRoute(w http.ResponseWriter, r *http.Request, workspaceID, routeID string) bool {
-	if _, foreign := s.foreignPersonalRoute(r.Context(), workspaceID, s.callerUserID(r), routeID); foreign {
-		writeError(w, http.StatusForbidden, turn.ErrorCodePersonalRouteNotYours, "That model uses another member's personal API key. Pick one of your own models.")
+	if st, code, msg := s.foreignPersonalRouteError(r.Context(), r, workspaceID, routeID); st != 0 {
+		writeError(w, st, code, msg)
 		return false
 	}
 	return true
+}
+
+// foreignPersonalRouteError is refuseForeignPersonalRoute as a value: status 0 when routeID is
+// the caller's own or shared.
+func (s *Server) foreignPersonalRouteError(ctx context.Context, r *http.Request, workspaceID, routeID string) (int, string, string) {
+	if _, foreign := s.foreignPersonalRoute(ctx, workspaceID, s.callerUserID(r), routeID); foreign {
+		return http.StatusForbidden, turn.ErrorCodePersonalRouteNotYours, "That model uses another member's personal API key. Pick one of your own models."
+	}
+	return 0, "", ""
 }
 
 // writeTurnBusy writes the 409 for a send or steer the live turn refused: turn_owner_only when

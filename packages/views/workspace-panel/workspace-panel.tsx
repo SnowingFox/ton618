@@ -7,10 +7,10 @@ import {
   CornerDownRight,
   FileDiff,
   FolderTree,
+  GitFork,
   GitPullRequest,
   Globe,
   LayoutGrid,
-  MessageSquarePlus,
   PanelRightClose,
   Play,
   Plug,
@@ -32,6 +32,8 @@ import {
   useShellStore,
   useTargetGit,
   useTargets,
+  useThread,
+  useThreadLiveStatus,
   useThreadPRs,
   useWakeMachine,
   type Flow,
@@ -50,6 +52,7 @@ import {
   DropdownMenuTrigger,
   ErrorBoundary,
   SideSheet,
+  Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -81,8 +84,9 @@ import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
-import { getSideChatStore, useSideChat } from "./side-chat-store";
+import { isLegacySideChatId, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
+import { SideThreadView } from "./side-thread-view";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
@@ -121,6 +125,10 @@ export interface WorkspacePanelProps {
   isCloud?: boolean;
   onNavigateThread?: (threadId: string) => void;
   onOpenEditBotDialog?: () => void;
+  /** Open a new side thread of this thread (TON-163), optionally with its first message. */
+  onNewSideThread?: (question?: string) => void;
+  /** Bring the main thread's conversation into view (the side thread's parent link). */
+  onFocusMainThread?: () => void;
   /** Optional override for the Changes tab content. */
   renderChanges?: () => React.ReactNode;
   /** Optional override for the Subagent tab content. */
@@ -188,7 +196,46 @@ function FlowTabLabelLoaded({ flow }: { flow: Flow }): React.JSX.Element {
   );
 }
 
+/**
+ * A side thread tab (TON-163): its title ("Untitled thread" until auto-titled), with the pixel
+ * loader while it works. Old local /btw side chats (ids `side_…`) keep their own label.
+ */
 function SideTabLabel({
+  threadId,
+  sideId,
+}: {
+  threadId: string;
+  sideId: string;
+}): React.JSX.Element {
+  if (isLegacySideChatId(sideId)) {
+    return <LegacySideChatTabLabel threadId={threadId} sideId={sideId} />;
+  }
+  return <SideThreadTabLabel sideThreadId={sideId} />;
+}
+
+function SideThreadTabLabel({ sideThreadId }: { sideThreadId: string }): React.JSX.Element {
+  const query = useThread(sideThreadId);
+  const side = query.data?.thread;
+  const live = useThreadLiveStatus(sideThreadId, side?.status);
+  const working = Boolean(query.data?.liveActive) || live === "running";
+  const title = side && side.title && side.title !== "New Thread" ? side.title : "Untitled thread";
+  return (
+    <span className="flex max-w-[150px] items-center gap-1" title={title}>
+      {working ? (
+        <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
+      ) : (
+        <GitFork className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      )}
+      {side || !query.isLoading ? (
+        <span key={title} className="animate-crossfade-in truncate whitespace-nowrap">{title}</span>
+      ) : (
+        <Skeleton className="h-3 w-20 rounded-sm" />
+      )}
+    </span>
+  );
+}
+
+function LegacySideChatTabLabel({
   threadId,
   sideId,
 }: {
@@ -229,7 +276,7 @@ const TAB_META: Record<
 };
 
 interface AddMenuViewItem {
-  id: WorkspacePanelTab | "browser" | "new-side-chat";
+  id: WorkspacePanelTab | "browser" | "new-side-thread";
   label: string;
   description: string;
   Icon: React.ComponentType<{ className?: string }>;
@@ -255,6 +302,8 @@ export function WorkspacePanel({
   isCloud = false,
   onNavigateThread,
   onOpenEditBotDialog,
+  onNewSideThread,
+  onFocusMainThread,
   renderChanges,
   renderSubagent,
   className,
@@ -380,10 +429,10 @@ export function WorkspacePanel({
   const menuItems = React.useMemo<AddMenuViewItem[]>(() => {
     const items: AddMenuViewItem[] = [
       {
-        id: "new-side-chat",
-        label: "New side chat",
-        description: "Ask on the side without interrupting (/side)",
-        Icon: MessageSquarePlus,
+        id: "new-side-thread",
+        label: "New side thread",
+        description: "Ask or explore on the side, read-only (/side)",
+        Icon: GitFork,
       },
       {
         id: "overview",
@@ -538,7 +587,7 @@ export function WorkspacePanel({
             const meta =
               issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
             if (!issueRef && !sideRef && !flowRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side chat" : "Tab");
+            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
             const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations" && tab !== "flows";
             const showIssueCount = tab === "issues" && openIssueCount > 0;
@@ -661,7 +710,7 @@ export function WorkspacePanel({
                   const Icon = item.Icon;
                   const isCurrent =
                     item.id !== "browser" &&
-                    item.id !== "new-side-chat" &&
+                    item.id !== "new-side-thread" &&
                     activeTab === item.id;
                   return (
                     <DropdownMenuItem
@@ -671,9 +720,8 @@ export function WorkspacePanel({
                         setMenuSearch("");
                         if (item.id === "browser") {
                           onOpenBrowser?.();
-                        } else if (item.id === "new-side-chat") {
-                          const chat = getSideChatStore().createSideChat(threadId);
-                          openSideTab(threadId, chat.id, defaults);
+                        } else if (item.id === "new-side-thread") {
+                          onNewSideThread?.();
                         } else {
                           openTab(threadId, item.id, defaults);
                         }
@@ -855,13 +903,25 @@ export function WorkspacePanel({
             />
           )}
 
-          {activeSideId && (
+          {activeSideId && isLegacySideChatId(activeSideId) && (
             <SideChatTab
               key={activeSideId}
               threadId={threadId}
               sideId={activeSideId}
               onClose={() => closeSideTab(threadId, activeSideId, defaults)}
             />
+          )}
+
+          {activeSideId && !isLegacySideChatId(activeSideId) && (
+            <ErrorBoundary resetKeys={[activeSideId]} title="Couldn't show this side thread">
+              <SideThreadView
+                key={activeSideId}
+                sideThreadId={activeSideId}
+                parent={thread}
+                onOpenParent={onFocusMainThread}
+                onNewSideThread={onNewSideThread ? (q) => onNewSideThread(q) : undefined}
+              />
+            </ErrorBoundary>
           )}
 
           {activeTab === "files" && (

@@ -38,6 +38,8 @@ var (
 	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
+	// ErrSideThreadHarnessLocked: a side thread (TON-163) runs its parent's harness only.
+	ErrSideThreadHarnessLocked = errors.New("a side thread uses its parent thread's agent")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
 	ErrTaskNotFound = errors.New("task not found")
 )
@@ -919,8 +921,43 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		}
 	}()
 
-	// Apply per-turn overrides onto the thread configuration if provided.
+	// A side thread (TON-163) keeps its parent's harness and never enters plan mode: it is
+	// read-only already (launchTurn forces the harness's read-only mode).
+	isSide := strings.TrimSpace(thread.ParentThreadID) != ""
 	threadDirty := false
+	if isSide {
+		if input.Harness != "" && input.Harness != thread.Harness {
+			return protocol.TurnRecord{}, ErrSideThreadHarnessLocked
+		}
+		input.Harness = ""
+		input.PlanMode = nil
+		thread.PlanMode = false
+		// It runs where its parent runs now (the parent may have moved to a worktree or another
+		// machine since): same target, project, working directory, branch and worktree. A
+		// branch the parent has no worktree for yet is not created here.
+		if parent, pErr := c.store.GetThread(ctx, thread.ParentThreadID); pErr == nil && parent.WorkspaceID == thread.WorkspaceID {
+			branch := parent.Branch
+			if strings.TrimSpace(parent.WorktreePath) == "" {
+				branch = ""
+			}
+			if thread.TargetID != parent.TargetID || thread.ProjectID != parent.ProjectID || thread.Cwd != parent.Cwd ||
+				thread.WorktreePath != parent.WorktreePath || thread.Branch != branch || thread.Harness != parent.Harness {
+				thread.TargetID, thread.ProjectID, thread.Cwd = parent.TargetID, parent.ProjectID, parent.Cwd
+				thread.WorktreePath, thread.Branch = parent.WorktreePath, branch
+				if thread.Harness != parent.Harness {
+					thread.Harness = parent.Harness
+					thread.HarnessSessionID = ""
+				}
+				threadDirty = true
+				// The parent moved: its new device must be usable by the sender too (TON-120).
+				if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+					return protocol.TurnRecord{}, err
+				}
+			}
+		}
+	}
+
+	// Apply per-turn overrides onto the thread configuration if provided.
 	if input.Harness != "" && input.Harness != thread.Harness {
 		thread.Harness = input.Harness
 		// Switching harness invalidates the previous provider-specific session ID.
@@ -1497,6 +1534,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if thread.PlanMode {
 		mode = "plan"
 	}
+	// A side thread (TON-163) is read-only on every turn, whatever the client asked: it shares
+	// its parent's checkout and must never change it.
+	readOnly := strings.TrimSpace(thread.ParentThreadID) != ""
+	if readOnly {
+		mode = "normal"
+	}
 
 	// Messages sent while the repository was being prepared run with this turn.
 	if pending := l.m.drainPending(); len(pending) > 0 {
@@ -1688,7 +1731,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + strings.TrimSpace(extra)
 		}
 	}
-	systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
+	if readOnly {
+		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + harness.ReadOnlySideThreadNote)
+	} else {
+		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
+	}
 
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
 	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
@@ -1709,6 +1756,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		Prompt:             prompt,
 		Attachments:        harnessAttachments,
 		Mode:               mode,
+		ReadOnly:           readOnly,
 		AutoProceedPlans:   autoProceedPlans(thread),
 		Model:              thread.ModelKey,
 		RouteKind:          routeInfo.RouteKind,
@@ -1731,6 +1779,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// move its session file over so the harness resumes natively. When there is no session to
 	// resume (another agent or model, a lost file), carry the transcript into the new session.
 	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, norm)
+	// A side thread's first turn starts with its parent's conversation (TON-163).
+	if readOnly && carry.prefix == "" && strings.TrimSpace(thread.HarnessSessionID) == "" {
+		carry.prefix = c.parentCarryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, norm)
+	}
 	turnReq.Prompt = carry.prefix + turnReq.Prompt
 	turnReq.ResumeFallback = carry.fallback
 	l.m.carried.Store(carry.carried)
@@ -1778,9 +1830,18 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				c.persistSessionID(context.Background(), thread.ID, sessionID)
 			},
 			OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
+				if readOnly {
+					// Second line of defence for side threads (TON-163): whatever the harness
+					// asks to do beyond reading is refused, never shown for approval.
+					return string(protocol.ApprovalDecisionDeny), nil
+				}
 				return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
 			},
 			OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
+				if readOnly {
+					// A side thread asks in its reply: no question tray beside the main one.
+					return nil, true, nil
+				}
 				return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
 			},
 			LookupTask: func(id, title string) *protocol.BackgroundTask {

@@ -185,7 +185,7 @@ func buildClaudeArgs(req TurnRequest) []string {
 
 func resolveClaudePermissionMode(req TurnRequest) string {
 	permMode := NormalizePermissionMode(req.PermissionMode)
-	if req.Mode == "plan" {
+	if req.Mode == "plan" || req.ReadOnly {
 		return "plan"
 	}
 	if permMode == "plan" {

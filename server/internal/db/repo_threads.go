@@ -47,8 +47,11 @@ type ThreadFilter struct {
 	ParticipantCreatorOnly bool
 	// ArchivedOnly returns archived threads only (the Threads page's Archived tab).
 	ArchivedOnly bool
-	Limit        int
-	Offset       int
+	// ParentThreadID lists that thread's side threads (TON-163). Without it, side threads are
+	// left out: they live in their parent's side panel, not in thread lists.
+	ParentThreadID string
+	Limit          int
+	Offset         int
 }
 
 const threadSelectCols = `id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
@@ -58,11 +61,11 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids`
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
-	var projectID, createdBy, captainID, integrationBotID, originThreadID *string
+	var projectID, createdBy, captainID, integrationBotID, originThreadID, parentThreadID *string
 	var harness, effort, status string
 	var rawLastUsage, rawAvatar, rawBotConfig, rawCheckout []byte
 	var lastActivityAt, createdAt, updatedAt time.Time
@@ -74,13 +77,14 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
 	}
 	t.IntegrationBotID = derefString(integrationBotID)
 	t.OriginThreadID = derefString(originThreadID)
+	t.ParentThreadID = derefString(parentThreadID)
 	if len(rawCheckout) > 0 && string(rawCheckout) != "null" {
 		var cs protocol.ThreadCheckoutStatus
 		if json.Unmarshal(rawCheckout, &cs) == nil && cs.Phase != "" {
@@ -177,7 +181,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
-			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids
+			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids,
+			parent_thread_id
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -185,7 +190,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$15, $16, $17, $18, $19, $20, $21, '',
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
-			$30, $30, $30, $32, $33, $34
+			$30, $30, $30, $32, $33, $34,
+			$35
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -194,7 +200,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
 		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
-		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID)))
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -266,10 +272,12 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND ($12 = '' OR integration_bot_id = $12)
 			AND ($13 = '' OR origin_thread_id = $13)
 			AND ($15 = '' OR created_by_user_id = $15 OR (NOT $18 AND $15 = ANY(editor_user_ids)) OR ($16 AND COALESCE(created_by_user_id, '') = ''))
+			AND (CASE WHEN $19 = '' THEN parent_thread_id IS NULL ELSE parent_thread_id = $19 END)
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
-		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility, strings.TrimSpace(f.ParticipantUserID), f.ParticipantIncludeUnowned, f.ArchivedOnly, f.ParticipantCreatorOnly)
+		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility, strings.TrimSpace(f.ParticipantUserID), f.ParticipantIncludeUnowned, f.ArchivedOnly, f.ParticipantCreatorOnly,
+		strings.TrimSpace(f.ParentThreadID))
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}
@@ -384,6 +392,60 @@ func (d *DB) SetThreadEditors(ctx context.Context, id string, editorUserIDs []st
 		return protocol.Thread{}, mapNotFound(err)
 	}
 	return t, nil
+}
+
+// CountSideThreads counts parentID's side threads (TON-163).
+func (d *DB) CountSideThreads(ctx context.Context, parentID string) (int, error) {
+	var n int
+	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM threads WHERE parent_thread_id = $1`, parentID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count side threads: %w", err)
+	}
+	return n, nil
+}
+
+// GetThreadMachineID is the machine a thread was created on (threads.machine_id), "" if none.
+func (d *DB) GetThreadMachineID(ctx context.Context, threadID string) (string, error) {
+	var mid string
+	if err := d.pool.QueryRow(ctx, `SELECT machine_id FROM threads WHERE id = $1`, threadID).Scan(&mid); err != nil {
+		return "", mapNotFound(err)
+	}
+	return mid, nil
+}
+
+// SyncSideThreadSharing gives parent's side threads (TON-163) the parent's sharing: its
+// visibility, and edit access for the parent's creator and editors. Access checks already follow
+// the parent; this keeps the stored columns (realtime audiences, lists) in step after a change.
+func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) error {
+	rows, err := d.pool.Query(ctx, `SELECT id, COALESCE(created_by_user_id, '') FROM threads WHERE parent_thread_id = $1`, parent.ID)
+	if err != nil {
+		return fmt.Errorf("list side threads: %w", err)
+	}
+	type side struct{ id, creator string }
+	var sides []side
+	for rows.Next() {
+		var sd side
+		if err := rows.Scan(&sd.id, &sd.creator); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan side thread: %w", err)
+		}
+		sides = append(sides, sd)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	visibility := parent.Visibility
+	if visibility != "private" {
+		visibility = "workspace"
+	}
+	for _, sd := range sides {
+		editors := NormalizeEditorUserIDs(append([]string{parent.CreatedByUserID}, parent.EditorUserIDs...), sd.creator)
+		if _, err := d.pool.Exec(ctx, `UPDATE threads SET visibility = $2, editor_user_ids = $3, updated_at = $4 WHERE id = $1`,
+			sd.id, visibility, editors, time.Now().UTC()); err != nil {
+			return fmt.Errorf("sync side thread sharing: %w", err)
+		}
+	}
+	return nil
 }
 
 // NormalizeEditorUserIDs trims, dedupes and sorts editor ids, dropping empties and the creator
