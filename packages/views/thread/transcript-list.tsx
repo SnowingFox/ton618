@@ -587,8 +587,11 @@ export function TranscriptList({
       setLanded(true);
       return;
     }
-    if (landedForThreadRef.current) return;
-    landedForThreadRef.current = true;
+    if (landedForThreadRef.current) {
+      landedRef.current = true;
+      setLanded(true);
+      return;
+    }
     pinnedRef.current = true;
     updatePinned(true);
     const initialEl = scrollRef.current;
@@ -601,12 +604,18 @@ export function TranscriptList({
     let frames = 0;
     let lastHeight = -1;
     let stableFrames = 0;
+    let revealTimer = 0;
     const reveal = () => {
+      window.clearTimeout(revealTimer);
+      window.cancelAnimationFrame(raf);
+      // Mark landed only once reveal actually runs: React StrictMode runs cleanup
+      // right after mount, cancelling timers before the second pass.
+      landedForThreadRef.current = true;
       landedRef.current = true;
       setLanded(true);
     };
     // Hard safety cap so content is always visible within ~90ms even if images keep resizing.
-    const revealTimer = window.setTimeout(reveal, 90);
+    revealTimer = window.setTimeout(reveal, 90);
     const settle = () => {
       const el = scrollRef.current;
       if (!el || !pinnedRef.current || Date.now() < userScrollUntilRef.current) {
