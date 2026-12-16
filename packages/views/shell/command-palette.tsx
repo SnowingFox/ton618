@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   ArrowDownCircle,
+  Compass,
   FolderKanban,
   Home,
   MessageSquare,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Target,
   X,
 } from "lucide-react";
 import {
@@ -260,6 +262,20 @@ export function CommandPalette(): React.JSX.Element {
             <CommandItem onSelect={() => runAndClose(() => nav.push("/fleet"))}>
               <Radar className="size-4 text-muted-foreground-1" />
               <span>Fleet overview</span>
+            </CommandItem>
+            <CommandItem
+              value="captains outcomes goals metrics automations"
+              onSelect={() => runAndClose(() => nav.push("/captains"))}
+            >
+              <Compass className="size-4 text-muted-foreground-1" />
+              <span>Captains</span>
+            </CommandItem>
+            <CommandItem
+              value="outcomes goals metrics budget"
+              onSelect={() => runAndClose(() => nav.push("/captains/outcomes"))}
+            >
+              <Target className="size-4 text-muted-foreground-1" />
+              <span>Outcomes</span>
             </CommandItem>
             <CommandItem
               value="devices machines cloud devboxes ssh pair"

@@ -713,6 +713,11 @@ export interface TurnSegment {
   pureTextBlocks: TextBlock[];
   endDiffBlocks: DiffBlock[];
   errorBlocks: ErrorBlock[];
+  /**
+   * Decision cards ton618 added to the turn (outcome / automation requests, TON-169). They
+   * render after the segment's message, never inside the collapsed work group.
+   */
+  actionCardBlocks: ToolCallBlock[];
   subagentTasks: TaskBlock[];
   /** Chronological timeline of work phases and subagent launch waves within this segment. */
   chunks: SegmentChunk[];
@@ -1037,6 +1042,11 @@ export function findFinalTextIndex(
   return -1;
 }
 
+/** A decision card ton618 added to the turn (server-stamped kind, or its tool name). */
+export function isActionCardBlock(block: ToolCallBlock): boolean {
+  return block.toolKind === "action_card" || block.toolName === "ton618_action_card";
+}
+
 function finalizeTurnSegment(
   id: string,
   rawBlocks: ChatBlock[],
@@ -1048,11 +1058,16 @@ function finalizeTurnSegment(
 ): TurnSegment {
   const diffs: DiffBlock[] = [];
   const errors: ErrorBlock[] = [];
+  const cards: ToolCallBlock[] = [];
   const content: ChatBlock[] = [];
 
   for (const block of rawBlocks) {
     if (block.kind === "diff") {
       diffs.push(block);
+      continue;
+    }
+    if (block.kind === "tool_call" && isActionCardBlock(block)) {
+      cards.push(block);
       continue;
     }
     if (block.kind === "error") {
@@ -1088,6 +1103,7 @@ function finalizeTurnSegment(
       liftedTextBlocks: [],
       pureTextBlocks: content.filter((b): b is TextBlock => b.kind === "text"),
       endDiffBlocks: diffs,
+      actionCardBlocks: cards,
       errorBlocks: errors,
       subagentTasks,
       chunks: [],
@@ -1124,6 +1140,7 @@ function finalizeTurnSegment(
       liftedTextBlocks: liftedIdx.map((i) => content[i] as TextBlock),
       pureTextBlocks: [],
       endDiffBlocks: diffs,
+      actionCardBlocks: cards,
       errorBlocks: errors,
       subagentTasks,
       chunks: buildSegmentChunks(id, workBlocks, subagentTasks, startedAtMs, endedAtMs, last),
@@ -1143,6 +1160,7 @@ function finalizeTurnSegment(
     liftedTextBlocks: [],
     pureTextBlocks: [],
     endDiffBlocks: diffs,
+      actionCardBlocks: cards,
     errorBlocks: errors,
     subagentTasks,
     chunks: buildSegmentChunks(id, content, subagentTasks, startedAtMs, endedAtMs, null),

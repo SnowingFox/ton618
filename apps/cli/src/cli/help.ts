@@ -51,6 +51,7 @@ import {
 import { ISSUES_COMMANDS, ISSUES_GROUP_COMMAND } from './help-data/issues';
 import { FLOWS_COMMANDS, FLOWS_GROUP_COMMAND } from './help-data/flows';
 import { AUTOMATIONS_COMMANDS, AUTOMATIONS_GROUP_COMMAND, WAKE_GROUP_COMMAND } from './help-data/automations';
+import { OUTCOMES_COMMANDS, OUTCOMES_GROUP_COMMAND } from './help-data/outcomes';
 import { PRS_COMMANDS, PRS_GROUP_COMMAND } from './help-data/prs';
 import { THREADS_COMMANDS, THREADS_GROUP_COMMAND } from './help-data/threads';
 import type { HelpCommand } from './help-data/types';
@@ -278,6 +279,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...ISSUES_COMMANDS,
   ...FLOWS_COMMANDS,
   ...AUTOMATIONS_COMMANDS,
+  ...OUTCOMES_COMMANDS,
   ...PRS_COMMANDS,
   ...CAPTAINS_COMMANDS,
   ...CONNECTORS_COMMANDS,
@@ -314,6 +316,9 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   automation: AUTOMATIONS_GROUP_COMMAND,
   auto: AUTOMATIONS_GROUP_COMMAND,
   wake: WAKE_GROUP_COMMAND,
+  outcomes: OUTCOMES_GROUP_COMMAND,
+  outcome: OUTCOMES_GROUP_COMMAND,
+  oc: OUTCOMES_GROUP_COMMAND,
   prs: PRS_GROUP_COMMAND,
   pr: PRS_GROUP_COMMAND,
   bots: CAPTAINS_GROUP_COMMAND,

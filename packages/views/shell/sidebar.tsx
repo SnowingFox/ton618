@@ -8,10 +8,12 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Cloud,
+  Compass,
   FolderGit2,
   FolderTree,
   GitBranch,
   Lock,
+  LogOut,
   MessageSquare,
   MoreHorizontal,
   PanelLeftClose,
@@ -136,6 +138,12 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
+  },
+  {
+    to: "/captains",
+    label: "Captains",
+    icon: Compass,
+    match: (p) => p === "/captains" || p.startsWith("/captains/outcomes") || p.startsWith("/captains/automations"),
   },
 ];
 

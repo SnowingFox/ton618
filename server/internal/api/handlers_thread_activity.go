@@ -227,10 +227,14 @@ func messageSourceLabel(src *protocol.MessageSource) string {
 	case protocol.MessageSourceTimer:
 		return "reminder"
 	case protocol.MessageSourceOutcome:
-		if src.Metric != "" {
-			return "outcome check " + src.Metric
+		lead := "outcome · "
+		if src.AutomationID != "" || src.WakeupID != "" {
+			lead = "outcome check "
 		}
-		return "outcome check"
+		if src.Metric != "" {
+			return lead + src.Metric
+		}
+		return strings.TrimSpace(strings.TrimSuffix(lead, " · "))
 	}
 	return string(src.Kind)
 }

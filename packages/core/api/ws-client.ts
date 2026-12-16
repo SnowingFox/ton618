@@ -81,6 +81,10 @@ const workspaceEventEnvelopeSchema = z.object({
     "automation.deleted",
     "automation.run",
     "wakeup.changed",
+    // Captain outcomes (board cards, Outcomes tab, proposal cards).
+    "outcome.created",
+    "outcome.updated",
+    "outcome.deleted",
     // Keepalive reply to our ping, not a workspace event (see the pong deadline below).
     "pong",
   ]),

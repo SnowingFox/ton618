@@ -69,6 +69,7 @@ import {
 } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
+import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -92,6 +93,7 @@ export interface BotOverviewProps {
   onOpenTab?: (tab: "integrations" | "flows") => void;
   /** Opens the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
+  onOpenOutcome?: (outcomeRef?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
   className?: string;
@@ -555,6 +557,7 @@ export function BotOverview({
   onNavigateThread,
   onOpenTab,
   onOpenFlow,
+  onOpenOutcome,
   onJumpToRequest,
   className,
 }: BotOverviewProps): React.JSX.Element {
@@ -656,7 +659,9 @@ export function BotOverview({
   const issuesLoading = issuesQuery.isLoading;
   const crewLoading = crewQuery.isLoading;
   const pendingAutomations = (automationsQuery.data ?? []).filter((a) => a.approval === "pending");
-  const needsYouCount = sections.needsYouIssues.length + sections.needsYouThreads.length + pendingAutomations.length;
+  const outcomeDecisions = useOutcomeDecisions(botId);
+  const needsYouCount =
+    sections.needsYouIssues.length + sections.needsYouThreads.length + pendingAutomations.length + outcomeDecisions.length;
   const progressVisible = showAllProgress
     ? sections.inProgress
     : sections.inProgress.slice(0, IN_PROGRESS_LIMIT);
@@ -676,6 +681,9 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+      {/* Outcome: the captain's open measurable goal, one line */}
+      <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />
+
       {/* Flows: every request as a small card and a window onto the selected plan */}
       <FlowsSummaryRow
         captainId={botId}
@@ -698,6 +706,9 @@ export function BotOverview({
           />
           <CollapsibleGroup open={!collapsed.has("needs")}>
             <div className="flex flex-col pt-0.5">
+              {outcomeDecisions.map((d) => (
+                <OutcomeNeedsYouRow key={d.key} decision={d} onOpen={() => onOpenOutcome?.(d.code)} />
+              ))}
               {pendingAutomations.map((a) => (
                 <NeedsYouAutomationRow key={a.id} automation={a} />
               ))}

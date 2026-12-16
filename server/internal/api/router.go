@@ -52,22 +52,24 @@ var ServerRevision = ""
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	cfg          config.Config
-	db           *db.DB
-	blobs        blobstore.Store
-	nodeHub      *node.NodeHub
-	aggregator   *provider.Aggregator
-	realtimeHub  *realtime.Hub
-	coordinator  *turn.Coordinator
-	warmPool     *harness.WarmSessionPool
-	jobs         *jobs.Manager
-	gateway      *gateway.Relay
-	updates      *updateChecker
-	browserHost  *browserhost.Hub
-	reloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
-	healthMetaFn func() map[string]any
-	workspaceID  string
-	userID       string
+	cfg         config.Config
+	db          *db.DB
+	blobs       blobstore.Store
+	nodeHub     *node.NodeHub
+	aggregator  *provider.Aggregator
+	realtimeHub *realtime.Hub
+	coordinator *turn.Coordinator
+	// outcomeScheduler runs outcome checks (TON-168 automations); nil until wired.
+	outcomeScheduler OutcomeScheduler
+	warmPool         *harness.WarmSessionPool
+	jobs             *jobs.Manager
+	gateway          *gateway.Relay
+	updates          *updateChecker
+	browserHost      *browserhost.Hub
+	reloadFn         func(ctx context.Context) (hotreload.ReloadResult, error)
+	healthMetaFn     func() map[string]any
+	workspaceID      string
+	userID           string
 
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
@@ -294,6 +296,7 @@ func NewServer(deps Dependencies) *Server {
 		}
 		if s.db != nil {
 			s.coordinator.SetOpenIssuesProvider(s.listOpenIssuesForBot)
+			s.coordinator.SetOutcomesProvider(s.listOutcomesForBot)
 			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
 		}
 	}
@@ -779,6 +782,27 @@ func (s *Server) Router() http.Handler {
 		api.Post("/flows/{id}/proposals", s.handleCreateFlowProposal)
 		api.Post("/flows/{id}/proposals/{pid}/accept", s.handleDecideFlowProposal(true))
 		api.Post("/flows/{id}/proposals/{pid}/decline", s.handleDecideFlowProposal(false))
+
+		// Outcomes (a captain's measurable goal: readings, budget, task plan, decisions)
+		api.Get("/outcomes", s.handleListOutcomes)
+		api.Post("/outcomes", s.handleCreateOutcome)
+		api.Get("/outcomes/{id}", s.handleGetOutcome)
+		api.Patch("/outcomes/{id}", s.handleUpdateOutcome)
+		api.Delete("/outcomes/{id}", s.handleDeleteOutcome)
+		api.Post("/outcomes/{id}/track", s.handleOutcomeAction("track"))
+		api.Post("/outcomes/{id}/dismiss", s.handleOutcomeAction("dismiss"))
+		api.Post("/outcomes/{id}/pause", s.handleOutcomeAction("pause"))
+		api.Post("/outcomes/{id}/resume", s.handleOutcomeAction("resume"))
+		api.Post("/outcomes/{id}/stop", s.handleOutcomeAction("stop"))
+		api.Post("/outcomes/{id}/complete", s.handleCompleteOutcome)
+		api.Put("/outcomes/{id}/tasks", s.handleSetOutcomeTasks)
+		api.Post("/outcomes/{id}/readings", s.handleRecordOutcomeReading)
+		api.Patch("/outcomes/{id}/readings/{rid}", s.handleEditOutcomeReading(false))
+		api.Delete("/outcomes/{id}/readings/{rid}", s.handleEditOutcomeReading(true))
+		api.Post("/outcomes/{id}/budget/request", s.handleRequestOutcomeBudget)
+		api.Post("/outcomes/{id}/budget/decide", s.handleDecideOutcomeBudget)
+		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
+		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)

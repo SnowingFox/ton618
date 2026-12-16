@@ -43,7 +43,9 @@ type FlowFilter struct {
 	ThreadID string
 	// IssueID matches flows with a step linked to that issue.
 	IssueID string
-	Limit   int
+	// IDs restricts to these flows (an outcome's plan).
+	IDs   []string
+	Limit int
 }
 
 // FlowStepInput is a resolved step spec (issue/thread are ids; "-" clears on apply).
@@ -142,6 +144,9 @@ func (d *DB) ListFlows(ctx context.Context, filter FlowFilter) ([]protocol.Flow,
 	}
 	if i := strings.TrimSpace(filter.IssueID); i != "" {
 		conds = append(conds, "EXISTS (SELECT 1 FROM flow_steps s WHERE s.flow_id = f.id AND s.issue_id = "+addArg(i)+")")
+	}
+	if len(filter.IDs) > 0 {
+		conds = append(conds, "f.id = ANY("+addArg(filter.IDs)+")")
 	}
 	limit := filter.Limit
 	if limit <= 0 {

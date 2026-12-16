@@ -10,6 +10,7 @@ import {
   Plus,
   Sparkles,
   SquareTerminal,
+  Target,
   Zap,
 } from "lucide-react";
 import type { EffortLevel, ModelCatalogEntry, SkillEntry } from "@ton618/core";
@@ -26,6 +27,7 @@ const COMMAND_ICONS: Record<SlashCommandId, React.ComponentType<{ className?: st
   compact: Minimize2,
   fast: Zap,
   clear: Eraser,
+  outcomes: Target,
 };
 
 export const EFFORT_OPTIONS: readonly { id: EffortLevel; label: string }[] = [

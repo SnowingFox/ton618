@@ -99,6 +99,12 @@ const GROUPS: Group[] = [
     guide: { href: "/docs/agent/automations", label: "Automations & wake-ups" },
   },
   {
+    slug: "outcomes",
+    title: "ton outcomes",
+    description: "Outcomes: a captain's measurable goal with readings, budget and a task plan.",
+    commands: ["outcomes"],
+  },
+  {
     slug: "prs",
     title: "ton prs",
     description: "Pull requests, stacked diffs, and restacking.",

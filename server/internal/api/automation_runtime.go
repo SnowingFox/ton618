@@ -106,8 +106,14 @@ func (s *Server) broadcastScopedAutomationEvent(ev protocol.WorkspaceEvent) {
 	s.emitAutomationEvent(out)
 }
 
-// SetAutomations attaches the automations service (main wires it after both exist).
-func (s *Server) SetAutomations(svc *automations.Service) { s.automations = svc }
+// SetAutomations attaches the automations service (main wires it after both exist). Outcome
+// checks (TON-169) run through it too: one captain-targeted automation per outcome.
+func (s *Server) SetAutomations(svc *automations.Service) {
+	s.automations = svc
+	if svc != nil {
+		s.outcomeScheduler = automationsOutcomeScheduler{svc: svc}
+	}
+}
 
 // broadcastThreadScoped sends thread.updated to whoever may see th (private threads only to
 // their creator and editors).

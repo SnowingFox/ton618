@@ -1,0 +1,153 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// Outcome budget watcher (TON-169): crossing the budget pauses the outcome, flags it as needing
+// the owner and asks for more budget on a card; 80% spent leaves a quiet heads-up line. A new
+// recurring cycle (or more budget) resumes a paused outcome. Runs every minute and after every
+// finished captain or crew turn (OnOutcomeTurnFinished).
+
+// OutcomeBudgetInterval is how often running outcomes are re-priced.
+const OutcomeBudgetInterval = time.Minute
+
+// StartOutcomeBudgetWatcher runs the budget loop until ctx ends (start it under watchCtx).
+func (s *Server) StartOutcomeBudgetWatcher(ctx context.Context) {
+	if s.db == nil {
+		return
+	}
+	go func() {
+		t := time.NewTicker(OutcomeBudgetInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.checkOutcomeBudgets(ctx)
+			}
+		}
+	}()
+}
+
+// OnOutcomeTurnFinished re-checks the budget of the outcome a thread works for (cheap no-op for
+// threads outside any outcome).
+func (s *Server) OnOutcomeTurnFinished(threadID string) {
+	if s.db == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		id, err := s.db.OutcomeForThread(ctx, threadID)
+		if err != nil || id == "" {
+			return
+		}
+		th, err := s.db.GetThread(ctx, threadID)
+		if err != nil {
+			return
+		}
+		st, err := s.db.GetOutcome(ctx, th.WorkspaceID, id)
+		if err != nil {
+			return
+		}
+		s.applyOutcomeBudget(ctx, st)
+	}()
+}
+
+func (s *Server) checkOutcomeBudgets(ctx context.Context) {
+	cctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+	defer cancel()
+	list, err := s.db.OpenOutcomesForSpendCheck(cctx)
+	if err != nil {
+		log.Printf("outcomes: budget check: %v", err)
+		return
+	}
+	for _, st := range list {
+		s.applyOutcomeBudget(cctx, st)
+	}
+}
+
+// applyOutcomeBudget pauses, warns or resumes one outcome by its spend.
+func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
+	o := st.Outcome
+	b, _ := s.outcomeBudgetNow(ctx, st, time.Now())
+	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	switch {
+	case outcomeShouldPause(o.Status, b):
+		// Ask for more on a card, unless the captain already asked (its amount and reason win).
+		suggest := b.TotalUSD * 0.5
+		if suggest < 20 {
+			suggest = 20
+		}
+		ok, reqID, err := s.db.TransitionOutcome(actx, o.ID,
+			[]protocol.OutcomeStatus{protocol.OutcomeRunning, protocol.OutcomeMetMonitoring}, protocol.OutcomePausedBudget, false,
+			[]db.OutcomeEventInput{{Kind: "paused", Summary: "Paused: budget used up",
+				Data: map[string]any{"spentUsd": b.SpentUSD, "totalUsd": b.TotalUSD}}},
+			map[string]any{"oneTimeUsd": round2(suggest), "reason": "Budget used up", "auto": true}, o.CaptainID)
+		if err != nil {
+			log.Printf("outcomes: pause %s: %v", o.Code, err)
+			return
+		}
+		if !ok {
+			return // the other writer (ticker or turn hook) already paused it
+		}
+		if reqID != "" {
+			if rq, err := s.db.GetOutcomeRequest(actx, reqID); err == nil {
+				s.emitOutcomeCard(ctx, o.CaptainID, o, rq)
+			}
+		}
+		s.wakeCaptainOnBudget(o, fmt.Sprintf("%s paused: the budget is used up ($%.2f of $%.2f). Stop starting crew work for it. "+
+			"If more is worth it, ask once with `ton outcomes budget %s request <usd> --reason '...'`; the owner decides on the card.",
+			o.Code, b.SpentUSD, b.TotalUSD, o.Code))
+		s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
+	case outcomeShouldResume(o.Status, b):
+		next := protocol.OutcomeRunning
+		if protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current) {
+			next = protocol.OutcomeMetMonitoring
+		}
+		ok, _, err := s.db.TransitionOutcome(actx, o.ID, []protocol.OutcomeStatus{protocol.OutcomePausedBudget}, next, true,
+			[]db.OutcomeEventInput{{Kind: "resumed", Summary: "New budget cycle"}}, nil, "")
+		if err == nil && ok {
+			s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
+		}
+	case protocol.MayStartCrewWork(o.Status) && outcomeBudgetLevel(b) == "low" && st.BudgetWarnedAt == nil:
+		ok, err := s.db.MarkOutcomeBudgetWarned(actx, o.ID, map[string]any{"spentUsd": b.SpentUSD, "totalUsd": b.TotalUSD})
+		if err == nil && ok {
+			s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
+		}
+	}
+}
+
+func (s *Server) wakeCaptainOnBudget(o protocol.Outcome, msg string) {
+	if s.coordinator == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = s.coordinator.SendOrSteer(ctx, o.CaptainID, turn.StartTurnInput{
+			Message:  "[outcome] " + msg,
+			AutoWake: true,
+			Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
+		})
+	}()
+}
+
+func (s *Server) broadcastOutcomeState(ctx context.Context, workspaceID, id string) {
+	st, err := s.db.GetOutcome(ctx, workspaceID, id)
+	if err != nil {
+		return
+	}
+	o := st.Outcome
+	o.Budget, _ = s.outcomeBudgetNow(ctx, st, time.Now())
+	s.broadcastOutcome("outcome.updated", o)
+}

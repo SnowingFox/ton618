@@ -429,6 +429,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		writeReadOnly(w)
 		return
 	}
+	// Never spend before approval (TON-169): crew on an outcome's plan wait for its budget. Agents
+	// are the captain's turn token AND its local CLI (local owner + acting-thread header), the
+	// same test the crew limit uses.
+	if owningBot != nil && s.isAgentRequestFor(r, *owningBot) {
+		if msg := s.outcomeCrewGate(r.Context(), owningBot.ID, in.FlowID); msg != "" {
+			writeError(w, http.StatusConflict, "outcome_budget_needed", msg)
+			return
+		}
+	}
 	if owningBot != nil {
 		unlock, ok := s.crewLimitAllows(w, r, *owningBot)
 		if !ok {
@@ -589,6 +598,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if flowRef := strings.TrimSpace(in.FlowID); flowRef != "" {
 		s.linkCrewToFlowStep(r, wsID, flowRef, in.FlowStep, created, linkedIssue)
 	}
+	// Crew a captain starts while its outcome runs count toward it (TON-169).
+	s.linkCrewToOutcome(r.Context(), created)
 
 	if s.realtimeHub != nil {
 		cp := created

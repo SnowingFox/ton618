@@ -8,7 +8,8 @@ export type SlashCommandId =
   | "new"
   | "compact"
   | "fast"
-  | "clear";
+  | "clear"
+  | "outcomes";
 
 export interface SlashCommandItem {
   id: SlashCommandId;
@@ -87,6 +88,13 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     aliases: ["btw"],
   },
   {
+    id: "outcomes",
+    command: "/outcomes",
+    label: "Outcomes",
+    description: "This captain's measurable goals; /outcomes new <goal> starts one",
+    aliases: ["goal", "outcome", "metric"],
+  },
+  {
     id: "compact",
     command: "/compact",
     label: "Compact",
@@ -108,6 +116,14 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 
 /** Leading `/plan ` prefix with trailing whitespace. */
 export const PLAN_PREFIX = /^\s*\/plan\s+/i;
+
+/** The plain message `/outcomes new <goal>` sends (no leading slash: harnesses eat unknown commands). */
+export function outcomeKickoffText(goal: string): string {
+  return `New outcome: ${goal.trim()}`;
+}
+
+/** Leading `/outcomes` (or `/outcome`) with its arguments. */
+export const OUTCOMES_PREFIX = /^\/outcomes?(?:\s+([\s\S]*))?$/i;
 
 /** Leading `/side ` (or `/btw `, its alias) prefix with trailing whitespace. */
 export const SIDE_PREFIX = /^\s*\/(?:side|btw)\s+/i;
@@ -440,6 +456,8 @@ export type ComposerSubmitAction =
   | { type: "none" }
   | { type: "slash"; command: SlashCommandItem }
   | { type: "side"; question: string }
+  /** `/outcomes` alone opens the captain's Outcomes; `/outcomes new <goal>` asks the captain. */
+  | { type: "outcomes"; goal: string }
   | { type: "steer"; text: string; planMode: boolean; skills: SkillEntry[] }
   | { type: "submit"; text: string; planMode: boolean; skills: SkillEntry[] };
 
@@ -502,6 +520,19 @@ export function resolveComposerSubmitAction(params: {
     const question = stripLeadingSideToken(trimmed).trim();
     if (!question) return { type: "none" };
     return { type: "side", question };
+  }
+
+  const outcomes = OUTCOMES_PREFIX.exec(trimmed);
+  if (outcomes) {
+    const rest = (outcomes[1] ?? "").trim();
+    // `/outcomes new <goal>` (or `/outcomes <goal>`) goes to the captain as a message: it runs
+    // the guided creation. `/outcomes` alone (or `list`) opens the Outcomes tab.
+    if (!rest || /^(list|ls)$/i.test(rest)) return { type: "outcomes", goal: "" };
+    const goal = rest.replace(/^new\s+/i, "").trim();
+    if (!goal) return { type: "outcomes", goal: "" };
+    const text = outcomeKickoffText(goal);
+    if (params.isStreaming) return { type: "steer", text, planMode: false, skills: [] };
+    return { type: "submit", text, planMode: false, skills: [] };
   }
 
   if (hasLeadingPlanToken(trimmed)) {

@@ -615,6 +615,13 @@ export type WorkspaceEvent =
       threadId?: string;
       wakeup?: import("./automations").ThreadWakeup;
       ts?: string;
+    }
+  | {
+      /** A captain outcome was proposed, changed (reading, budget, status), or deleted. */
+      type: "outcome.created" | "outcome.updated" | "outcome.deleted";
+      outcomeId?: string;
+      outcome?: import("./outcomes").Outcome;
+      ts?: string;
     };
 
 export type WorkspaceEventType = WorkspaceEvent["type"];

@@ -102,6 +102,8 @@ export interface ComposerCardProps {
   onSteer?: (text: string, meta?: ComposerSubmitMeta) => void;
   /** Open a side chat via `/side <question>` (or `/btw`) without interrupting the main turn. */
   onSide?: (question: string) => void;
+  /** `/outcomes` alone: open this captain's Outcomes (the panel tab). */
+  onOpenOutcomes?: () => void;
   onCompact?: () => void;
   onClear?: () => void;
   /** Optional thread id for the context usage indicator & popover. */
@@ -167,6 +169,7 @@ export function ComposerCard({
   onCancel,
   onSteer,
   onSide,
+  onOpenOutcomes,
   onCompact,
   onClear,
   threadId,
@@ -628,6 +631,10 @@ export function ComposerCard({
         onClear?.();
         textareaRef.current?.focus();
         return;
+      case "outcomes":
+        // Leaves `/outcomes ` in the composer: Enter opens the list, a goal after it asks the captain.
+        replaceActiveSlashWithText("/outcomes");
+        return;
     }
   };
 
@@ -766,7 +773,7 @@ export function ComposerCard({
 
   const requiresModel = submitAction.type === "submit";
   const canSend =
-    submitAction.type === "side"
+    submitAction.type === "side" || submitAction.type === "outcomes"
       ? true
       : submitAction.type !== "none" &&
         !isSubmitting &&
@@ -785,6 +792,14 @@ export function ComposerCard({
           onSide(submitAction.question);
         } else {
           toast.info("Open a thread to start a /side chat.");
+        }
+        return;
+      case "outcomes":
+        onChange("");
+        if (onOpenOutcomes) {
+          onOpenOutcomes();
+        } else {
+          nav.push("/captains/outcomes");
         }
         return;
       case "steer":

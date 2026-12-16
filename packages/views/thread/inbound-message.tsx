@@ -548,6 +548,10 @@ function MessageFromLine({
       icon = <Target aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
       from = <span className="truncate text-muted-foreground-1">{message.metric || message.title || "metric"}</span>;
       break;
+    case "outcome":
+      icon = <Target aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      from = <span className="truncate text-muted-foreground-1">{message.metric || message.title || "outcome"}</span>;
+      break;
     case "connector":
       if (message.via === "lark") icon = <LarkLogo size={14} className="text-muted-foreground-1" />;
       else if (message.via === "github") icon = <GitHubLogo size={14} className="text-muted-foreground-1" />;
