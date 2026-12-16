@@ -1,0 +1,92 @@
+import * as React from "react";
+import { CircleDashed } from "lucide-react";
+import { useIssues } from "@ton618/core";
+import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { AppLink, useNavigation } from "../navigation";
+
+/** Count kinds a footer item can show; each is computed once inside SidebarFooterNav. */
+export type SidebarFooterBadgeKind = "issues";
+
+export interface SidebarFooterItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  match: (pathname: string) => boolean;
+  /** Optional count shown as a tiny number on the icon. */
+  badge?: SidebarFooterBadgeKind;
+}
+
+/**
+ * Pages reached from the sidebar's bottom row (TON-160), as small icon buttons between the
+ * account block and Settings. The top nav keeps the pages used every day.
+ */
+export const SIDEBAR_FOOTER_ITEMS: readonly SidebarFooterItem[] = [
+  {
+    to: "/issues",
+    label: "Issues",
+    icon: CircleDashed,
+    match: (p) => p.startsWith("/issues"),
+    badge: "issues",
+  },
+];
+
+/** Issues waiting on the owner (needs_you); 0 while loading. */
+function useIssuesNeedingYou(enabled: boolean): number {
+  const query = useIssues({ status: "needs_you", limit: 50 }, { enabled });
+  return query.data?.length ?? 0;
+}
+
+export function SidebarFooterNav({
+  items = SIDEBAR_FOOTER_ITEMS,
+  onNavigate,
+}: {
+  items?: readonly SidebarFooterItem[];
+  onNavigate?: () => void;
+}): React.JSX.Element | null {
+  const nav = useNavigation();
+  const issuesCount = useIssuesNeedingYou(items.some((i) => i.badge === "issues"));
+  if (items.length === 0) return null;
+  const counts: Record<SidebarFooterBadgeKind, number> = { issues: issuesCount };
+
+  return (
+    <nav aria-label="More" data-slot="sidebar-footer-nav" className="flex shrink-0 items-center gap-0.5">
+      {items.map((item) => {
+        const Icon = item.icon;
+        const active = item.match(nav.pathname);
+        const count = item.badge ? counts[item.badge] : 0;
+        return (
+          <Tooltip key={item.to}>
+            <TooltipTrigger
+              render={
+                <AppLink
+                  to={item.to}
+                  onClick={onNavigate}
+                  aria-label={count > 0 ? `${item.label}, ${count} need you` : item.label}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
+                    active
+                      ? "bg-row-active text-foreground"
+                      : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              <Icon className="size-3.5" />
+              {count > 0 && (
+                <span
+                  data-slot="sidebar-footer-badge"
+                  aria-hidden="true"
+                  className="absolute -top-px -right-px inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-[3px] text-[9px] leading-none font-medium text-background tabular-nums ring-2 ring-chrome"
+                >
+                  {count > 9 ? "9+" : count}
+                </span>
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="top">{item.label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </nav>
+  );
+}

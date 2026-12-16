@@ -9,7 +9,6 @@ import {
   Check,
   ChevronRight,
   ChevronsUpDown,
-  CircleDashed,
   Cloud,
   CreditCard,
   FolderGit2,
@@ -43,7 +42,6 @@ import {
   useComposerStore,
   useDeleteThread,
   useFleetSummary,
-  useIssues,
   useNodes,
   usePlatform,
   usePrefetchThreadOnHover,
@@ -113,6 +111,7 @@ import { usePinnedProjects } from "../projects/project-ui";
 import { PullRequestBadge } from "../git/pr-badge";
 import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
+import { SidebarFooterNav } from "./sidebar-footer-nav";
 import {
   computeProjectMove,
   groupSidebarThreads,
@@ -143,12 +142,6 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/issues",
-    label: "Issues",
-    icon: CircleDashed,
-    match: (p) => p.startsWith("/issues"),
   },
   {
     to: "/projects",
@@ -1128,6 +1121,8 @@ function SidebarAccountFooter({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      <SidebarFooterNav onNavigate={onCloseMobile} />
+
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1182,7 +1177,6 @@ export function MainSidebar({
   const targetsQuery = useTargets();
   const threadsQuery = useThreads({ archived: false, limit: 60 });
   const fleetQuery = useFleetSummary();
-  const needsYouIssuesQuery = useIssues({ status: "needs_you", limit: 50 });
 
   const updateThread = useUpdateThread();
   const updateProject = useUpdateProject();
@@ -1244,12 +1238,6 @@ export function MainSidebar({
         ? { value: fleetQuery.data.workingCount, strong: false }
         : null
     : null;
-
-  const needsYouIssuesCount = needsYouIssuesQuery.data?.length ?? 0;
-  const issuesBadge =
-    needsYouIssuesCount > 0
-      ? { value: needsYouIssuesCount, strong: true }
-      : null;
 
   const handlePinToggle = (thread: Thread) => {
     updateThread.mutate(
@@ -1434,12 +1422,7 @@ export function MainSidebar({
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.match(nav.pathname);
-          const badge =
-            item.to === "/fleet"
-              ? fleetBadge
-              : item.to === "/issues"
-                ? issuesBadge
-                : null;
+          const badge = item.to === "/fleet" ? fleetBadge : null;
           return (
             <AppLink
               key={item.to}
