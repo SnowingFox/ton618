@@ -40,6 +40,9 @@
   --color-tab-hover-foreground: var(--tab-hover-foreground);
   --color-icon-muted: var(--icon-muted);
   --color-primary-ink: var(--primary-ink);
+  --color-tint: var(--tint);
+  --color-tint-soft: var(--tint-soft);
+  --color-tint-text: var(--tint-text);
   --color-primary-soft: var(--primary-soft);
   --color-primary-soft-hover: var(--primary-soft-hover);
   --color-destructive-soft: var(--destructive-soft);

@@ -40,8 +40,8 @@ function SettingsSection({
             {title && (
               <h2
                 className={cn(
-                  "flex items-center gap-1.5 text-label font-medium",
-                  tone === "muted" ? "text-muted-foreground-2" : "text-foreground"
+                  "flex items-center gap-1.5",
+                  tone === "muted" ? "text-caption font-normal text-muted-foreground-2" : "text-label font-medium text-foreground"
                 )}
               >
                 <span>{title}</span>
@@ -65,15 +65,24 @@ function SettingsSection({
 }
 
 /**
- * Grouped settings card: a flat 0.5px hairline frame and 0.5px row dividers, no drop shadow
- * (TON-170, owner: in-page cards are never raised).
+ * The card surface (TON-170, Capy recipe): white card, radius-card, and the edge drawn by
+ * `shadow-card`, a 0.5px ring (11% black in light; in dark a 1px dark ring plus the border-1
+ * hairline). Never a drop shadow, never a border-2 line stacked on a ring. Use it for any in-page
+ * card or callout that is not a SettingsCard.
+ */
+export const CARD_CLASS =
+  "rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
+
+/**
+ * Grouped settings card: the card surface with 0.5px border-1 row dividers.
  */
 function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="settings-card"
       className={cn(
-        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card",
+        "divide-y-[0.5px] divide-border-1 overflow-hidden",
+        CARD_CLASS,
         className
       )}
       {...props}

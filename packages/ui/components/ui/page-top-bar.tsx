@@ -44,9 +44,11 @@ function PageTopBar({
     >
       <div className="desktop-no-drag flex min-w-0 flex-1 items-center gap-1.5 pl-1">
         {leading}
-        <h1 className="flex min-w-0 items-center gap-1 text-label font-medium text-foreground">
-          {crumbs && crumbs.length > 0 ? <Breadcrumb crumbs={crumbs} /> : <span className="truncate">{title}</span>}
-        </h1>
+        {(title || (crumbs && crumbs.length > 0)) && (
+          <h1 className="flex min-w-0 items-center gap-1 overflow-hidden text-label font-medium text-foreground">
+            {crumbs && crumbs.length > 0 ? <Breadcrumb crumbs={crumbs} /> : <span className="truncate">{title}</span>}
+          </h1>
+        )}
         {children}
       </div>
       {actions && <div className="desktop-no-drag ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>}
@@ -56,15 +58,16 @@ function PageTopBar({
 
 function Breadcrumb({ crumbs }: { crumbs: readonly PageCrumb[] }) {
   return (
-    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1">
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 overflow-hidden">
       {crumbs.map((c, i) => {
         const last = i === crumbs.length - 1
+        // Parents give way first (truncate, capped), so the current page keeps its name on phones.
         const parentClass =
-          "shrink-0 cursor-pointer rounded-[3px] text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+          "min-w-0 max-w-[12rem] shrink-[2] cursor-pointer truncate rounded-[3px] text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
         return (
           <React.Fragment key={i}>
             {last ? (
-              <span aria-current="page" className="min-w-0 truncate text-foreground">
+              <span aria-current="page" className="min-w-[3rem] shrink truncate text-foreground">
                 {c.label}
               </span>
             ) : c.href ? (
@@ -76,7 +79,7 @@ function Breadcrumb({ crumbs }: { crumbs: readonly PageCrumb[] }) {
                 {c.label}
               </button>
             ) : (
-              <span className="shrink-0 text-muted-foreground-2">{c.label}</span>
+              <span className="min-w-0 max-w-[12rem] shrink-[2] truncate text-muted-foreground-2">{c.label}</span>
             )}
             {!last && <ChevronRight aria-hidden className="size-(--icon-sm) shrink-0 text-muted-foreground-3" />}
           </React.Fragment>

@@ -3,17 +3,30 @@ import * as React from "react"
 import { cn } from "../../lib/utils"
 
 /**
- * A property chip, the issue-detail style (status, priority, thread, due date): 28px, 6px radius,
- * 0.5px border-2 on card, 12px medium text; hover lifts the border to border-3. Shared by issue,
- * outcome and automation detail pages so they read as one system. Use the class on picker
- * triggers; use <PropertyChip> for static or simple clickable chips.
+ * A property chip (TON-170, Capy chip recipe; shared by issue, outcome and automation detail
+ * pages): 28px, 4px radius, the white button fill, a 0.5px border-2 hairline and a hairline lift
+ * (inset top highlight + plate shadow), 12px medium full-foreground text, colour-only 100ms
+ * hover to button-hover. Use the class on picker triggers; <PropertyChip> for static or simple
+ * clickable chips.
  */
-export const PROPERTY_CHIP =
-  "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption font-medium text-foreground/90 outline-none transition-colors hover:border-border-3 hover:bg-card-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-60"
+const CHIP_BASE =
+  "inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 bg-button px-2 text-caption font-medium text-foreground shadow-[inset_0_1px_0_var(--highlight-top),var(--sh-plate)]"
 
-/** A static chip (no hover lift, default cursor). */
-export const PROPERTY_CHIP_STATIC =
-  "inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption font-medium text-foreground/90"
+export const PROPERTY_CHIP = `${CHIP_BASE} cursor-pointer outline-none transition-colors duration-100 hover:bg-button-hover aria-expanded:bg-button-hover active:brightness-97 focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55`
+
+/** A static chip (no hover, default cursor). */
+export const PROPERTY_CHIP_STATIC = CHIP_BASE
+
+/**
+ * A soft segment chip inside a card row (Capy trigger rows: "Daily", "in UTC"): secondary fill,
+ * no border, xs control height, 12px text. Pair a muted word ("at", "in") before the value.
+ */
+export const SEGMENT_CHIP =
+  "inline-flex h-(--h-control-xs) shrink-0 items-center gap-1 rounded-[4px] bg-secondary px-2 text-caption font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary-hover focus-visible:ring-2 focus-visible:ring-ring/25"
+
+/** A small input field in a card row (time, count): input fill + 0.5px border-2. */
+export const FIELD_CHIP =
+  "inline-flex h-(--h-control-xs) shrink-0 items-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 bg-field-bg px-2 text-caption font-medium text-foreground tabular-nums outline-none focus-within:border-border-3 focus-visible:ring-2 focus-visible:ring-ring/25"
 
 function PropertyChip({
   className,
@@ -54,7 +67,7 @@ function MetaLine({ items, className }: { items: readonly React.ReactNode[]; cla
     >
       {shown.map((item, i) => (
         <React.Fragment key={i}>
-          {i > 0 && <span aria-hidden className="mx-2 h-3 w-[0.5px] shrink-0 bg-border-3" />}
+          {i > 0 && <span aria-hidden className="mx-2 h-3 w-[0.5px] shrink-0 bg-border-2" />}
           <span className="inline-flex min-w-0 items-center gap-1.5">{item}</span>
         </React.Fragment>
       ))}
