@@ -23,7 +23,7 @@ Aliases: `pr`.
 | --- | --- |
 | `ton prs list [options]` | List pull requests with state, stack position, checks, branches, and diff |
 | `ton prs stack [options]` | Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew's layers |
-| `ton prs create --title "..." [options]` | Push HEAD, open a PR through the ton618 GitHub App (gh as fallback), optionally stack on another PR and link an issue |
+| `ton prs create --title "..." [options]` | Push HEAD, open a PR via gh, optionally stack on another PR and link an issue |
 | `ton prs restack [options]` | Rebase stacked layers bottom-up onto their parents, branch chains first, else PR stacks (--dry-run, --push) |
 | `ton prs land [<branch>] [options]` | Merge a finished layer into its parent or batch branch (fast-forward or --squash), then re-parent and restack its children |
 | `ton prs track [<branch>] --base <parent>` | Record a branch as a layer on \<parent\> (done for you by --base on crew/worktree creation) |
@@ -92,7 +92,7 @@ ton prs create --base main --title 'Auth: API + UI'
 **Notes**
 
 - Alias: "pr" (e.g. `ton pr ls`, `ton pr stack`, `ton pr restack --dry-run`).
-- `prs create` runs `git push -u origin HEAD` when needed, then asks the server to open the PR through the ton618 GitHub App (`--json` reports `via`: `user`, `app`, `existing` or `gh`). `gh pr create` runs only when the app doesn't cover the repository.
+- `prs create` runs `git push -u origin HEAD` when needed and calls `gh pr create` in the current working directory.
 - When `--issue <code|id>` or $TON618_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.
 - Layers are git metadata shared by every worktree of a repository: `branch.<name>.ton-parent` (parent branch), `ton-parent-sha` (fork point) and `ton-landed`. They are recorded by `--base` on `ton threads create --crew --worktree` and `ton worktree create`, by `prs create --stack-on`, and by `prs track`.
 - `prs restack` rebases each layer in the worktree that has it checked out (a temporary worktree when none does) and replays only the layer's own commits. A layer with uncommitted changes is skipped, with everything above it.
