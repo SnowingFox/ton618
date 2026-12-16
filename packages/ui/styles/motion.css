@@ -782,6 +782,8 @@
   --motion-fast: 150ms;
   --motion-base: 180ms;
   --motion-slow: 220ms;
+  /* Overlays leave faster than they arrive (TON-170). */
+  --motion-exit: 120ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -882,6 +884,54 @@
   animation: ton-step-in-back var(--motion-base) var(--motion-ease) both;
 }
 
+/* Menu drill-in (TON-170): a submenu panel pushes in from the right, Back pops it from the
+ * left: 8px slide + fade, fast, ease-out-quint. */
+@keyframes ton-menu-push {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ton-menu-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ton-menu-push {
+  animation: ton-menu-push var(--motion-fast) var(--motion-ease) both;
+}
+
+.ton-menu-pop {
+  animation: ton-menu-pop var(--motion-fast) var(--motion-ease) both;
+}
+
+/* A settings pane swapping in (TON-170): fade + 4px rise at the base duration. */
+@keyframes ton-pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ton-pane-in {
+  animation: ton-pane-in var(--motion-base) var(--motion-ease) both;
+}
+
 /* Smooth height for popovers/menus whose content changes (model picker, project picker). */
 .ton-auto-height {
   transition: height var(--motion-base) var(--motion-ease);
@@ -899,7 +949,10 @@
 
   .ton-flip-enter,
   .ton-step-forward,
-  .ton-step-back {
+  .ton-step-back,
+  .ton-menu-push,
+  .ton-menu-pop,
+  .ton-pane-in {
     animation: none !important;
   }
 }

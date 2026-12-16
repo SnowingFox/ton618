@@ -8,6 +8,11 @@ export interface SettingsSectionProps extends Omit<React.ComponentProps<"section
   count?: number
   description?: React.ReactNode
   action?: React.ReactNode
+  /**
+   * `muted` (TON-170, Capy study): the title is a small muted label above the card, the way
+   * captain settings and automation pages read. Default keeps the foreground title.
+   */
+  tone?: "default" | "muted"
 }
 
 /**
@@ -18,6 +23,7 @@ function SettingsSection({
   count,
   description,
   action,
+  tone = "default",
   className,
   children,
   ...props
@@ -32,7 +38,12 @@ function SettingsSection({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-0.5">
           <div className="flex min-w-0 flex-col gap-0.5">
             {title && (
-              <h2 className="flex items-center gap-1.5 text-label font-medium text-foreground">
+              <h2
+                className={cn(
+                  "flex items-center gap-1.5 text-label font-medium",
+                  tone === "muted" ? "text-muted-foreground-2" : "text-foreground"
+                )}
+              >
                 <span>{title}</span>
                 {typeof count === "number" && (
                   <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
@@ -77,6 +88,11 @@ export interface SettingsRowProps extends Omit<React.ComponentProps<"div">, "tit
   control?: React.ReactNode
   /** Stack control underneath title/description for wider controls like swatch grids. */
   stacked?: boolean
+  /**
+   * `roomy` (TON-170): 16px padding and a label-size description, for modal settings cards
+   * (captain settings). Default keeps the compact settings-page row.
+   */
+  size?: "default" | "roomy"
 }
 
 function SettingsRow({
@@ -85,15 +101,18 @@ function SettingsRow({
   icon,
   control,
   stacked = false,
+  size = "default",
   className,
   children,
   ...props
 }: SettingsRowProps) {
+  const roomy = size === "roomy"
   return (
     <div
       data-slot="settings-row"
       className={cn(
-        "flex px-4 py-3 text-label",
+        "flex px-4 text-label",
+        roomy ? "py-4" : "py-3",
         stacked ? "flex-col gap-3" : "items-center justify-between gap-4",
         className
       )}
@@ -108,7 +127,7 @@ function SettingsRow({
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="font-medium text-foreground">{title}</div>
           {description && (
-            <div className="text-caption leading-relaxed text-muted-foreground-2">
+            <div className={cn("leading-relaxed text-muted-foreground-2", roomy ? "text-label" : "text-caption")}>
               {description}
             </div>
           )}

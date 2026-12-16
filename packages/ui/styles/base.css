@@ -16,10 +16,19 @@
   color: var(--shiki-dark) !important;
 }
 
-/* Match the thread preview without changing unrelated menus, dialogs or their motion. */
+/* Legacy alias (TON-82): every overlay now shares one recipe (TON-170): a 0.5px border-2
+ * hairline and the soft overlay lift. Kept so existing call sites need no edit. */
 .flat-overlay {
   border: 0.5px solid var(--border-2);
-  box-shadow: none;
+  box-shadow: var(--sh-overlay);
+}
+
+/* The shared overlay recipe as a class, for bespoke popups that do not use the primitives. */
+.ton-overlay {
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-overlay);
+  background: var(--popover);
+  box-shadow: var(--sh-overlay);
 }
 
 /* Skeleton: 200ms hold to prevent flicker on fast cache hits, then pulse */

@@ -49,7 +49,19 @@ export {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
+  DropdownMenuHint,
+  OVERLAY_MENU_CLASS,
+  MENU_ROW_CLASS,
 } from "./dropdown-menu"
+export { FilterChip, FILTER_CHIP_TRIGGER_CLASS, type FilterChipProps } from "./filter-chip"
+export { SectionLabel, CardEmpty, type SectionLabelProps } from "./section-label"
+export {
+  SettingsDialog,
+  SettingsDialogNav,
+  SettingsDialogPane,
+  SettingsDialogHeader,
+  type SettingsNavItem,
+} from "./settings-dialog"
 export {
   EmptyState,
   PixelIllustration,
