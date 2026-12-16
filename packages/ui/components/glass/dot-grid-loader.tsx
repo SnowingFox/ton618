@@ -122,7 +122,7 @@ export interface DotGridLoaderProps
   shape?: DotGridLoaderShape
   /** Rendered width and height in pixels (10–16 typical). Default: 12. */
   size?: number
-  /** Milliseconds per frame. Default: shape-specific (100–120ms). */
+  /** Milliseconds per frame. Default: shape-specific (100–120ms). 0 = a still frame. */
   intervalMs?: number
   /** Accessible label for screen readers. Default: "Loading". */
   label?: string
@@ -157,7 +157,7 @@ export function DotGridLoader({
 
   React.useEffect(() => {
     setFrameIndex(0)
-    if (reducedMotion || spec.frames.length <= 1) return
+    if (reducedMotion || spec.frames.length <= 1 || effectiveInterval <= 0) return
     const timer = window.setInterval(() => {
       setFrameIndex((prev) => (prev + 1) % spec.frames.length)
     }, effectiveInterval)
@@ -166,7 +166,8 @@ export function DotGridLoader({
 
   const dimension = spec.dimension
   const totalCells = dimension * dimension
-  const activeMask = spec.frames[reducedMotion ? 0 : frameIndex % spec.frames.length] ?? 0
+  const still = reducedMotion || effectiveInterval <= 0
+  const activeMask = spec.frames[still ? 0 : frameIndex % spec.frames.length] ?? 0
 
   const dotSize = 2.2
   const gap = 1.4
@@ -202,7 +203,7 @@ export function DotGridLoader({
             fill="currentColor"
             style={{
               opacity: lit ? 0.85 : 0.16,
-              transition: reducedMotion ? "none" : "opacity 90ms ease",
+              transition: still ? "none" : "opacity 90ms ease",
             }}
           />
         )
