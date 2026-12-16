@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   Archive,
   ArchiveRestore,
+  CalendarClock,
   Check,
   ChevronRight,
   Cloud,
@@ -77,6 +78,7 @@ import {
   THREADS_VIEWS,
   THREADS_VIEW_LABEL,
   activeFilterKinds,
+  automationsChipValue,
   effectiveParticipant,
   filterThreadsClient,
   filtersFromSearch,
@@ -245,6 +247,14 @@ function filterChoices(
         ),
         selected: filters.captainId === c.id,
       }));
+    case "automations": {
+      const cur = filters.automationId ? "one" : filters.automations ?? "hidden";
+      return [
+        { value: "hidden", label: "Hidden", selected: cur === "hidden" },
+        { value: "shown", label: "Shown", selected: cur === "shown" },
+        { value: "only", label: "Only automation runs", selected: cur === "only" },
+      ];
+    }
   }
 }
 
@@ -269,6 +279,8 @@ function chipValueLabel(
       return filters.status ? THREADS_STATUS_LABEL[filters.status] : "";
     case "captain":
       return src.captains.find((c) => c.id === filters.captainId)?.title || "Captain";
+    case "automations":
+      return automationsChipValue(filters);
   }
 }
 
@@ -322,8 +334,9 @@ function FilterChip({
             />
           }
         >
+          {kind === "automations" && <CalendarClock className="size-3 text-muted-foreground-2" aria-hidden />}
           <span className="text-muted-foreground-2">{THREADS_FILTER_LABEL[kind]}</span>
-          <span className="text-muted-foreground-3">·</span>
+          <span className="text-muted-foreground-3">{kind === "automations" ? "are" : "·"}</span>
           <AutoWidth className="max-w-[160px]" innerClassName="font-medium text-foreground">
             <span className="truncate">{value}</span>
           </AutoWidth>
@@ -672,6 +685,11 @@ export function ThreadsListPage(): React.JSX.Element {
     if (kind === "device") next.targetId = value;
     if (kind === "status") next.status = value as ThreadsFilters["status"];
     if (kind === "captain") next.captainId = value;
+    if (kind === "automations") {
+      delete next.automationId;
+      if (value === "shown" || value === "only") next.automations = value;
+      else delete next.automations;
+    }
     go(view, next);
   };
 

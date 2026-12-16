@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Thread } from "@ton618/core";
 import {
   activeFilterKinds,
+  automationsChipValue,
   filterThreadsClient,
   filtersFromSearch,
   groupThreadsForPage,
@@ -113,8 +114,21 @@ describe("groupThreadsForPage", () => {
 
 describe("filter chips", () => {
   test("My view shows an implicit Participant chip; removing it moves to All", () => {
-    expect(activeFilterKinds("mine", {})).toEqual(["participant"]);
+    expect(activeFilterKinds("mine", {})).toEqual(["participant", "automations"]);
     expect(removeFilter("mine", {}, "participant")).toEqual({ view: "all", filters: {} });
+  });
+
+  test("automation runs are hidden by default; × shows them, × again hides them (TON-168)", () => {
+    expect(activeFilterKinds("archived", {})).toEqual([]);
+    expect(automationsChipValue({})).toBe("Hidden");
+    const shown = removeFilter("all", {}, "automations");
+    expect(shown.filters).toEqual({ automations: "shown" });
+    expect(threadsQueryParams("all", shown.filters)).toEqual({ limit: 200, archived: false, automations: "shown" });
+    expect(removeFilter("all", shown.filters, "automations").filters).toEqual({});
+    expect(threadsQueryParams("all", { automationId: "a-1" })).toEqual({ limit: 200, archived: false, automationId: "a-1" });
+    // The default Hidden chip is not something Esc removes.
+    expect(lastRemovableFilter("all", {})).toBeNull();
+    expect(filtersFromSearch(new URLSearchParams(threadsPageHref("all", { automationId: "a-1" }).split("?")[1]))).toMatchObject({ automationId: "a-1" });
   });
 
   test("choosing Me on All switches to My; choosing someone on My switches to All", () => {

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { CircleDashed, FolderKanban, List } from "lucide-react";
+import { CalendarClock, CircleDashed, FolderKanban, List } from "lucide-react";
 import { useIssues } from "@ton618/core";
 import { SlideIndicator, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
@@ -18,7 +18,7 @@ export interface SidebarFooterItem {
 
 /**
  * Pages reached from the sidebar's bottom row (TON-160 / TON-161), as small icon buttons between
- * the account block and Settings: Threads, Issues, Projects. The top nav keeps Devices and Fleet.
+ * the account block and Settings: Threads, Issues, Projects, Automations. The top nav keeps Devices and Fleet.
  */
 export const SIDEBAR_FOOTER_ITEMS: readonly SidebarFooterItem[] = [
   {
@@ -40,6 +40,13 @@ export const SIDEBAR_FOOTER_ITEMS: readonly SidebarFooterItem[] = [
     label: "Projects",
     icon: FolderKanban,
     match: (p) => p.startsWith("/projects"),
+  },
+  {
+    // Scheduled runs (TON-168); also a tab on the Captains page.
+    to: "/automations",
+    label: "Automations",
+    icon: CalendarClock,
+    match: (p) => p.startsWith("/automations") || p.startsWith("/captains/automations"),
   },
 ];
 

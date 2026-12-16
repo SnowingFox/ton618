@@ -2,6 +2,8 @@ import type * as React from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useThread } from "@ton618/core";
 import { AdminLayout } from "./admin/admin-layout";
+import { AutomationDetailPage } from "./automations/automation-detail-page";
+import { AutomationsPage } from "./automations/automations-page";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
@@ -29,6 +31,16 @@ function MachineRedirect(): React.JSX.Element {
   return <Navigate to={machineId ? `/devices/${machineId}` : "/devices"} replace />;
 }
 
+/** /automations/new?template=<id>: the list with the New automation dialog open, prefilled. */
+function NewAutomationRoute(): React.JSX.Element {
+  return <AutomationsPage newFromTemplate />;
+}
+
+function AutomationRoute(): React.JSX.Element {
+  const { automationId } = useParams<{ automationId: string }>();
+  return <AutomationDetailPage key={automationId} automationId={automationId ?? ""} />;
+}
+
 /** Old `/captains/:id` links keep working. */
 function CaptainRedirect(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
@@ -44,6 +56,11 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/threads/:threadId" element={<ThreadRoute />} />
       <Route path="/bots/:threadId" element={<CaptainPage />} />
       <Route path="/bots" element={<Navigate to="/fleet" replace />} />
+      <Route path="/automations" element={<AutomationsPage />} />
+      <Route path="/automations/new" element={<NewAutomationRoute />} />
+      <Route path="/automations/:automationId" element={<AutomationRoute />} />
+      {/* Stopgap until TON-169's /captains shell hosts the Automations tab. */}
+      <Route path="/captains/automations" element={<AutomationsPage />} />
       <Route path="/captains/:threadId" element={<CaptainRedirect />} />
       <Route path="/captains" element={<Navigate to="/fleet" replace />} />
       <Route path="/fleet" element={<FleetPage />} />
