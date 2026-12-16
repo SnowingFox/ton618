@@ -202,7 +202,10 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 	exists, resolved := dirExistsOnTarget(ctx, execTarget, path)
 	switch {
 	case exists:
-		if resolved != "" {
+		// Keep what the person chose ("~/dev/web" reads better than its /Users/… form, and
+		// "~" expands on the device every time); only a relative path is pinned to its
+		// absolute form.
+		if resolved != "" && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
 			path = resolved
 		}
 	case repoURL != "":

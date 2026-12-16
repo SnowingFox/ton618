@@ -283,7 +283,6 @@ export function WorkspacePanel({
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
-  const tabStripRef = React.useRef<HTMLDivElement>(null);
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const [menuSearch, setMenuSearch] = React.useState("");
@@ -523,14 +522,12 @@ export function WorkspacePanel({
         )}
 
         <div
-          ref={tabStripRef}
           role="tablist"
           aria-label="Workspace views"
           className="no-scrollbar relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
-            containerRef={tabStripRef}
             activeKey={activeTab}
             className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
           />

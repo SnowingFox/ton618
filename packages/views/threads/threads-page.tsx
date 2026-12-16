@@ -139,17 +139,14 @@ function ViewTabs({
   view: ThreadsView;
   onChange: (view: ThreadsView) => void;
 }): React.JSX.Element {
-  const ref = React.useRef<HTMLDivElement>(null);
   return (
     <div
-      ref={ref}
       role="tablist"
       aria-label="Threads"
       data-slot="threads-view-tabs"
       className="relative inline-flex w-fit shrink-0 items-center gap-0.5 rounded-md bg-secondary p-0.5"
     >
       <SlideIndicator
-        containerRef={ref}
         activeKey={view}
         className="top-0.5 h-6 rounded-[calc(var(--radius-button)-2px)] bg-card shadow-plate"
       />
@@ -403,15 +400,16 @@ function ThreadsPageRow({
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5 text-caption">
-            <span className="mask-fade-r min-w-0 overflow-hidden whitespace-nowrap">
-              {working ? (
-                <TextShimmer tone="primary" className="font-medium text-clip!">
-                  {title}
-                </TextShimmer>
-              ) : (
-                <span className={cn(needsYou ? "font-medium text-foreground" : "text-foreground/90")}>{title}</span>
-              )}
-            </span>
+            {/* Plain truncate: a fade mask dims the tail of titles that fit. */}
+            {working ? (
+              <TextShimmer tone="primary" className="min-w-0 truncate font-medium">
+                {title}
+              </TextShimmer>
+            ) : (
+              <span className={cn("min-w-0 truncate", needsYou ? "font-medium text-foreground" : "text-foreground/90")}>
+                {title}
+              </span>
+            )}
             {thread.visibility === "private" && (
               <Lock aria-label="Private" className="size-2.5 shrink-0 text-muted-foreground-2" />
             )}

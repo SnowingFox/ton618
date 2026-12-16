@@ -57,7 +57,6 @@ export function SidebarFooterNav({
   onNavigate?: () => void;
 }): React.JSX.Element | null {
   const nav = useNavigation();
-  const navRef = React.useRef<HTMLElement>(null);
   const issuesCount = useIssuesNeedingYou(items.some((i) => i.badge === "issues"));
   if (items.length === 0) return null;
   const counts: Record<SidebarFooterBadgeKind, number> = { issues: issuesCount };
@@ -65,14 +64,12 @@ export function SidebarFooterNav({
 
   return (
     <nav
-      ref={navRef}
       aria-label="More"
       data-slot="sidebar-footer-nav"
       className="relative flex shrink-0 items-center gap-0.5"
     >
       {/* One plate slides to the active page instead of each button lighting up on its own. */}
       <SlideIndicator
-        containerRef={navRef}
         activeKey={activeKey}
         className="top-0 h-7 rounded-md bg-row-active"
       />

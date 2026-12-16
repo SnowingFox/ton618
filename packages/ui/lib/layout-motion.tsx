@@ -306,8 +306,12 @@ export function AutoHeight({ children, className, innerClassName, style, ...rest
 /* -------------------------------------------------------------------------- */
 
 export interface SlideIndicatorProps extends React.HTMLAttributes<HTMLSpanElement> {
-  /** The element that holds the tabs; it must be position: relative. */
-  containerRef: React.RefObject<HTMLElement | null>
+  /**
+   * The element that holds the tabs (position: relative). Optional: by default it is the
+   * indicator's own parent, which is also safer (a parent's ref is attached after a child's
+   * layout effect runs, so a passed ref is still null on mount).
+   */
+  containerRef?: React.RefObject<HTMLElement | null>
   /** `data-indicator-key` of the active tab; null hides the indicator. */
   activeKey: string | null
 }
@@ -323,11 +327,12 @@ export function SlideIndicator({
   style,
   ...rest
 }: SlideIndicatorProps): React.JSX.Element {
+  const selfRef = React.useRef<HTMLSpanElement>(null)
   const [pos, setPos] = React.useState<{ x: number; w: number } | null>(null)
   const [ready, setReady] = React.useState(false)
 
   React.useLayoutEffect(() => {
-    const container = containerRef.current
+    const container = containerRef?.current ?? selfRef.current?.parentElement ?? null
     if (!container) return
     const place = () => {
       if (!activeKey) {
@@ -362,6 +367,7 @@ export function SlideIndicator({
 
   return (
     <span
+      ref={selfRef}
       aria-hidden="true"
       data-slot="slide-indicator"
       data-ready={ready ? "true" : "false"}
