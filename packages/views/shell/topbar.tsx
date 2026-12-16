@@ -115,7 +115,8 @@ export function TopBar({
 }
 
 /**
- * A small flat icon action for a page header (TON-161): 28px, no fill, no border, tooltip below.
+ * A small flat icon action for a page header (TON-161, TON-171): 28px ghost, 4px radius like the
+ * button family, icon-sm muted glyph, no fill or border, tooltip below.
  * Page headers use these instead of filled buttons or search strips: search, +, filter, view.
  * Renders a link when `to` is set, else a button; `pressed` marks a toggle that is on.
  */
@@ -147,10 +148,10 @@ export function HeaderIconButton({
             data-slot={dataSlot}
             onClick={onClick}
             className={cn(
-              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 [&_svg]:size-3.5",
+              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-ring/25 active:brightness-97 [&_svg]:size-(--icon-sm)",
               pressed
-                ? "bg-row-active text-foreground"
-                : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
+                ? "bg-secondary text-foreground"
+                : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
               className,
             )}
           />

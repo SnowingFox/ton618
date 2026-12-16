@@ -986,7 +986,7 @@ export function ComposerCard({
         // TON-171 (owner-18): one 0.5px hairline on the card and a barely-there lift. Focus
         // darkens the hairline a step and lets the lift grow softly (no second ring), over
         // the fast duration on ease-out-quint; instant under reduced motion.
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none",
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-[var(--composer-surface,var(--card))] shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none",
         "max-sm:rounded-2xl",
         className,
       )}

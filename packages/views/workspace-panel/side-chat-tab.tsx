@@ -329,7 +329,7 @@ export function SideChatTab({
             submit();
           }}
           data-slot="side-chat-composer"
-          className="flex flex-col rounded-lg border-[0.5px] border-border-2 bg-card shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none"
+          className="flex flex-col rounded-lg border-[0.5px] border-border-1 bg-card shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none"
         >
           <AttachmentFileInput
             inputRef={intake.fileInputRef}

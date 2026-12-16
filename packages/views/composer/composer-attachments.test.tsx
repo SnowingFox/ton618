@@ -326,7 +326,7 @@ describe("ComposerCard flat border styling", () => {
     );
     expect(html).toContain('data-slot="composer-card"');
     expect(html).toContain("border-[0.5px]");
-    expect(html).toContain("border-border-2");
+    expect(html).toContain("border-border-1");
     // TON-171: hairline + soft lift; focus darkens the hairline and grows the lift (no ring).
     expect(html).toContain("focus-within:border-(--focus-border)");
     expect(html).toContain("shadow-composer");

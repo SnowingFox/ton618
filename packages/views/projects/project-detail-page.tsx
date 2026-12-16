@@ -882,9 +882,15 @@ export function ProjectDetailPage(): React.JSX.Element {
               <TooltipContent side="bottom">Project settings</TooltipContent>
             </Tooltip>
 
-            <Button variant="outline" size="sm" onClick={() => launchThread(project)}>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label="New Thread"
+              onClick={() => launchThread(project)}
+            >
               <MessageSquarePlus />
-              <span>New Thread</span>
+              {/* Narrow screens keep the icon only, like the Capy top bar. */}
+              <span className="max-sm:hidden">New Thread</span>
             </Button>
           </>
         }
