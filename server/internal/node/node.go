@@ -46,7 +46,6 @@ type NodeRuntime interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 	HTTPGetLocal(ctx context.Context, rawURL string) ([]byte, int, error)
 	ProxyHTTP(ctx context.Context, req ProxyHTTPRequest) (*ProxyHTTPResponse, error)
-	DiscoverSSH(ctx context.Context) ([]protocol.SSHConfigHost, error)
 	DiscoverDocker(ctx context.Context) ([]protocol.DockerContainerInfo, error)
 }
 
@@ -71,7 +70,8 @@ var deniedMagpieFiles = map[string]bool{
 }
 
 // ValidateAllowlistedReadPath restricts ReadFile to safe non-secret discovery paths:
-// ~/.config/magpie/*.json (excluding auth/credential files) and ~/.ssh/config (+ ~/.ssh/config.d/*.conf).
+// ~/.config/magpie/*.json (excluding auth/credential files). Nothing under ~/.ssh: SSH hosts
+// connect with their own stored key (TON-160) and no device's ssh config is read.
 func ValidateAllowlistedReadPath(rawPath string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -121,9 +121,6 @@ func ValidateAllowlistedReadPathForHome(homeDir, rawPath string) (string, error)
 	}
 
 	magpieDir := filepath.Join(checkHome, ".config", "magpie")
-	sshDir := filepath.Join(checkHome, ".ssh")
-	sshConfig := filepath.Join(sshDir, "config")
-	sshConfigD := filepath.Join(sshDir, "config.d")
 
 	// 1. ~/.config/magpie/*.json (flat directory, excluding credential/token files)
 	if filepath.Dir(checkPath) == magpieDir {
@@ -132,19 +129,6 @@ func ValidateAllowlistedReadPathForHome(homeDir, rawPath string) (string, error)
 			return checkPath, nil
 		}
 		return "", fmt.Errorf("path %q is not an allowlisted magpie file", rawPath)
-	}
-
-	// 2. ~/.ssh/config
-	if checkPath == sshConfig {
-		return checkPath, nil
-	}
-
-	// 3. ~/.ssh/config.d/*.conf (only .conf/.config files, never private keys)
-	if filepath.Dir(checkPath) == sshConfigD {
-		base := strings.ToLower(filepath.Base(checkPath))
-		if strings.HasSuffix(base, ".conf") || strings.HasSuffix(base, ".config") {
-			return checkPath, nil
-		}
 	}
 
 	return "", fmt.Errorf("path %q is outside allowlisted discovery paths", rawPath)

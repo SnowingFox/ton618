@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { Cloud, Laptop, Plus, Server } from "lucide-react";
+import { Cloud, Laptop, Plus } from "lucide-react";
 import {
   useDevices,
   useMachines,
@@ -12,7 +12,6 @@ import {
 import { Button, SettingsCard, SettingsSection, cn } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
-import { AddDevboxDialog } from "../devboxes/add-devbox-dialog";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import {
@@ -43,8 +42,8 @@ function SectionActionButton({
 }
 
 /**
- * Machines: cloud machines (lifecycle: sleep, wake, checkpoints), always-on SSH devboxes,
- * and your devices (this computer plus any connected workstations/servers).
+ * Devices: cloud machines (lifecycle: sleep, wake, checkpoints) and your devices (this
+ * computer, connected computers and SSH hosts, TON-160: one list, one Add a device).
  */
 export function MachinesPage(): React.JSX.Element {
   const { machineId } = useParams<{ machineId?: string }>();
@@ -57,7 +56,6 @@ export function MachinesPage(): React.JSX.Element {
   const devicesQuery = useDevices();
 
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
-  const [addDevboxOpen, setAddDevboxOpen] = React.useState(false);
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   // `/devices?pair=CODE` (the link `ton618-daemon pair` prints) opens that approval.
   const [searchParams] = useSearchParams();
@@ -79,8 +77,8 @@ export function MachinesPage(): React.JSX.Element {
   const now = useNow(1000, ticking);
 
   const devboxTargets = (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t));
+  // SSH hosts are device rows (ConnectedDeviceRows) since TON-160; their targets aren't listed.
   const localTargets = devboxTargets.filter((t) => t.kind === "local");
-  const remoteTargets = devboxTargets.filter((t) => t.kind === "ssh");
   const embeddedNode = (nodesQuery.data ?? []).find((n) => n.embedded);
   const pairedDevices = (devicesQuery.data ?? []).filter((d) => !d.revokedAt);
   // Paired devices are listed by ConnectedDeviceRows; their own targets would list them twice.
@@ -165,36 +163,6 @@ export function MachinesPage(): React.JSX.Element {
               )}
             </SettingsSection>
 
-            {/* Always-on SSH devboxes */}
-            <SettingsSection
-              title="SSH devboxes"
-              count={remoteTargets.length > 0 ? remoteTargets.length : undefined}
-              description="Always on, never billed: your own remote hosts connected over SSH."
-              action={
-                <SectionActionButton
-                  label="Add SSH"
-                  onClick={() => setAddDevboxOpen(true)}
-                />
-              }
-            >
-              {targetsQuery.isLoading ? (
-                <SettingsCard>
-                  <DevboxRowSkeleton />
-                </SettingsCard>
-              ) : remoteTargets.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-5 text-caption text-muted-foreground-2">
-                  <Server className="size-3.5 shrink-0 text-muted-foreground-3" />
-                  <span>No SSH devboxes yet.</span>
-                </div>
-              ) : (
-                <SettingsCard>
-                  {remoteTargets.map((target) => (
-                    <DevboxRow key={target.id} target={target} />
-                  ))}
-                </SettingsCard>
-              )}
-            </SettingsSection>
-
             {/* Your devices (this computer + any connected machines) */}
             <SettingsSection
               title="Your devices"
@@ -244,11 +212,6 @@ export function MachinesPage(): React.JSX.Element {
       </div>
 
       <NewMachineDialog open={newMachineOpen} onOpenChange={setNewMachineOpen} />
-      <AddDevboxDialog
-        open={addDevboxOpen}
-        onOpenChange={setAddDevboxOpen}
-        defaultNodeId={embeddedNode?.id ?? nodesQuery.data?.[0]?.id}
-      />
       <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
     </div>
   );
@@ -274,8 +237,8 @@ function EmptyMachines({
 }
 
 /**
- * No device yet: one quiet line (same footprint as "No SSH devboxes yet."); the line itself
- * opens Add a device, like the section's own button.
+ * No device yet: one quiet line; the line itself opens Add a device, like the section's own
+ * button.
  */
 export function NoDeviceRow({ onAddDevice }: { onAddDevice: () => void }): React.JSX.Element {
   return (

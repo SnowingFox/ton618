@@ -134,7 +134,6 @@ func (n *fakeJobNode) HTTPGetLocal(context.Context, string) ([]byte, int, error)
 func (n *fakeJobNode) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return nil, errors.New("unused")
 }
-func (n *fakeJobNode) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) { return nil, nil }
 func (n *fakeJobNode) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	return nil, nil
 }

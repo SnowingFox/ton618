@@ -60,7 +60,7 @@ func (s *Server) nodeUsableBy(ctx context.Context, p auth.Principal, nodeID stri
 	if s.cfg.AuthMode == "jwt" {
 		return s.canAccessNode(p, n)
 	}
-	if n.Kind == "device" && n.Access != deviceAccessShared && n.OwnerUserID != "" {
+	if (n.Kind == "device" || n.Kind == "ssh") && n.Access != deviceAccessShared && n.OwnerUserID != "" {
 		uid := p.UserID
 		if uid == "" {
 			uid = s.userID
@@ -88,7 +88,7 @@ func (s *Server) targetOwnedBy(ctx context.Context, p auth.Principal, tgt protoc
 		m, err := s.db.GetMachineByTarget(ctx, tgt.ID)
 		return err == nil && m.OwnerUserID == uid
 	}
-	if tgt.ID == db.DeviceTargetID(tgt.NodeID) {
+	if tgt.ID == db.DeviceTargetID(tgt.NodeID) || (tgt.Kind == protocol.TargetKindSSH && tgt.NodeID == db.SSHNodeID(tgt.ID)) {
 		n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
 		return err == nil && n.OwnerUserID == uid
 	}

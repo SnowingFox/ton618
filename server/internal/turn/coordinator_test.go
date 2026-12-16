@@ -458,7 +458,6 @@ func (n *stubNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, er
 func (n *stubNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *stubNodeRuntime) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error)    { return nil, nil }
 func (n *stubNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
 
 type stubNodeResolver struct {

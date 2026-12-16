@@ -101,7 +101,7 @@ function TargetKindIcon({
 function targetKindLabel(kind: ExecutionTarget["kind"]): string {
   switch (kind) {
     case "ssh":
-      return "SSH Devbox";
+      return "SSH host";
     case "local":
     default:
       return "Local";
@@ -846,7 +846,7 @@ export function TargetFooterPopover({
                           </span>
                           <span className="truncate text-[11px] text-muted-foreground-2">
                             {t.kind === "ssh"
-                              ? t.ssh?.hostAlias || t.ssh?.host || "SSH devbox"
+                              ? t.ssh?.host || t.ssh?.hostAlias || "SSH host"
                               : "This computer"}
                           </span>
                         </div>

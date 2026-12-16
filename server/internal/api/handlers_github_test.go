@@ -61,7 +61,6 @@ func (n *fakeNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, er
 func (n *fakeNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *fakeNodeRuntime) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error)    { return nil, nil }
 func (n *fakeNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
 
 func TestGitHubHandlers(t *testing.T) {

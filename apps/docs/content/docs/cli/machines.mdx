@@ -43,9 +43,15 @@ Aliases: `machine`, `m`.
 | `--wait-timeout <sec>` | Max seconds to wait (wake --wait, default 600) |
 | `--hours <n>` | Keep-awake hours 1-4 (keep-awake, default 4) |
 | `--limit <n>` | Max events (events, default 50) |
-| `--shared` | Share the device with the workspace (approve, setup-key; default personal) |
+| `--shared` | Share the device with the workspace (approve, setup-key, add-ssh; default personal) |
+| `--host <host>` | SSH host name or IP (add-ssh) |
+| `--port <port>` | SSH port (add-ssh, default 22) |
+| `--user <user>` | SSH login (add-ssh) |
+| `--key <file>` | Private key file, sent once and stored encrypted (add-ssh, ssh-key) |
+| `--passphrase <passphrase>` | Passphrase of an encrypted key, used once (add-ssh, ssh-key) |
+| `--cwd <path>` | Default folder on the SSH host (add-ssh) |
 | `--pool` | Command for a host of cloud machines (setup-key; admins, always shared) |
-| `-y, --yes` | Skip delete/revoke confirmation (required with --ai) |
+| `-y, --yes` | Skip delete/revoke and host key confirmation (required with --ai) |
 
 **Examples**
 
@@ -73,6 +79,12 @@ ton devices approve K7QX-2M9P --name gpu-box --shared
 
 # Revoke by node id, name, or hostname.
 ton devices revoke gpu-box --yes
+
+# Test with the key, trust the host key shown, add the host.
+ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519
+
+# Give a "Needs a key" host its key (scripts: --yes trusts the host key shown).
+ton devices ssh-key cn-devbox --key ./cn_ed25519 --yes
 ```
 
 **Notes**

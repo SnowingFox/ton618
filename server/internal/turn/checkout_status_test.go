@@ -245,9 +245,6 @@ func (n testNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, err
 func (n testNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n testNodeRuntime) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) {
-	return nil, nil
-}
 func (n testNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	return nil, nil
 }

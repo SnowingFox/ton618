@@ -806,6 +806,11 @@ type HarnessProbeInfo struct {
 }
 
 // SSHTargetConfig matches @ton618/core/protocol SSHTargetConfig.
+//
+// Since TON-160 an SSH host connects from the server with its own stored key only: Host, Port
+// and User, the private key (sealed at rest, never in JSON) and the host key pinned when it was
+// added. HostAlias, IdentityFile, ProxyJump and ControlMaster are left from hosts imported from
+// ~/.ssh/config before TON-160; they are no longer used to connect.
 type SSHTargetConfig struct {
 	Host          string `json:"host"`
 	HostAlias     string `json:"hostAlias,omitempty"`
@@ -815,6 +820,14 @@ type SSHTargetConfig struct {
 	ProxyJump     string `json:"proxyJump,omitempty"`
 	DefaultCwd    string `json:"defaultCwd,omitempty"`
 	ControlMaster *bool  `json:"controlMaster,omitempty"`
+	// HostKey is the host's public key in authorized_keys form, pinned on first connect.
+	HostKey            string `json:"hostKey,omitempty"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
+	// KeyFingerprint identifies the stored private key ("ED25519 SHA256:…"); the key itself is
+	// write-only.
+	KeyFingerprint string `json:"keyFingerprint,omitempty"`
+	// HasKey: a private key is stored for this host (sealed in its own column, write-only).
+	HasKey bool `json:"hasKey,omitempty"`
 }
 
 // DockerTargetConfig matches @ton618/core/protocol DockerTargetConfig.
@@ -872,17 +885,6 @@ func HarnessMapToSlice(m map[HarnessID]HarnessProbeInfo) []HarnessProbeInfo {
 		}
 	}
 	return out
-}
-
-// SSHConfigHost matches @ton618/core/protocol SSHConfigHost.
-type SSHConfigHost struct {
-	Alias        string `json:"alias"`
-	HostName     string `json:"hostName"`
-	User         string `json:"user,omitempty"`
-	Port         int    `json:"port,omitempty"`
-	IdentityFile string `json:"identityFile,omitempty"`
-	ProxyJump    string `json:"proxyJump,omitempty"`
-	SourceFile   string `json:"sourceFile,omitempty"`
 }
 
 // DockerContainerInfo matches @ton618/core/protocol DockerContainerInfo.

@@ -43,12 +43,14 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
+	"github.com/SnowingFox/ton618/server/internal/netguard"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sdnotify"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -227,6 +229,12 @@ func main() {
 	// paired device): the grants gh_cli source, the GitHub bot connector, environment repo
 	// inspection and /api/github/* would run `gh` (and hand out its token) on that device.
 	nodeHub.SetNoDefaultNode(cfg.AuthMode == "jwt")
+	// TON-160: SSH hosts are served by this server with their stored key. On a multi-tenant
+	// server a typed host must be a public address (no reaching the server's own network).
+	nodeHub.SetSSHHostStore(store)
+	if cfg.AuthMode == "jwt" {
+		target.SetSSHDialer(netguard.NewDialer().DialContext)
+	}
 
 	if cfg.EmbeddedLocalNode {
 		embedded := node.NewEmbeddedLocalNode(
@@ -354,6 +362,13 @@ func main() {
 		if secretBox, err = grants.NewSecretBox(key); err != nil {
 			logger.Printf("warning: connector secret storage disabled: %v", err)
 		}
+	}
+	// TON-160: SSH hosts still on some computer's node (an older binary added them) become
+	// devices of their own, with no key until one is added.
+	if n, err := store.MigrateSSHHostsToDevices(bootCtx); err != nil {
+		logger.Printf("warning: moving ssh hosts to their own devices: %v", err)
+	} else if n > 0 {
+		logger.Printf("moved %d ssh host(s) to their own devices; they need a key", n)
 	}
 	if secretBox != nil {
 		store.SetSecretSealer(secretBox)

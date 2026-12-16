@@ -329,7 +329,7 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID stri
 	if _, err := tx.Exec(ctx, `
 		WITH revoked AS (
 			UPDATE nodes SET revoked_at = COALESCE(revoked_at, NOW()), status = 'offline', updated_at = NOW()
-			WHERE workspace_id = $1 AND owner_user_id = $2 AND owner_user_id <> '' AND kind = 'device' AND revoked_at IS NULL
+			WHERE workspace_id = $1 AND owner_user_id = $2 AND owner_user_id <> '' AND kind IN ('device', 'ssh') AND revoked_at IS NULL
 			RETURNING id
 		)
 		UPDATE node_tokens SET revoked_at = NOW()

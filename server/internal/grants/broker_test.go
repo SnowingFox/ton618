@@ -130,7 +130,6 @@ func (n *fakeNode) HTTPGetLocal(context.Context, string) ([]byte, int, error) { 
 func (n *fakeNode) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *fakeNode) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) { return nil, nil }
 func (n *fakeNode) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	return nil, nil
 }
@@ -549,7 +548,6 @@ func (n *fakeDaemon) HTTPGetLocal(context.Context, string) ([]byte, int, error) 
 func (n *fakeDaemon) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return nil, nil
 }
-func (n *fakeDaemon) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) { return nil, nil }
 func (n *fakeDaemon) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	return nil, nil
 }

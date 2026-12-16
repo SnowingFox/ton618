@@ -8,6 +8,7 @@ import {
   deviceRowView,
   deviceSetupState,
   resolveThisComputerView,
+  sshHostAddress,
 } from "./add-device-model";
 import { DesktopDownloadCard, normalizePairCode } from "./devices-section";
 
@@ -125,5 +126,29 @@ describe("Add a device", () => {
     expect(deviceRowView({ online: false, kind: "device" }, null, "1m ago")).toMatchObject({
       detail: "seen 1m ago",
     });
+  });
+});
+
+describe("SSH host rows (TON-160)", () => {
+  test("an SSH host reads like any device, with its own words", () => {
+    const ssh = { host: "gpu.example.com", port: 2222, user: "dev" };
+    expect(deviceRowView({ online: true, kind: "ssh", runsAs: "ssh", ssh }, null)).toMatchObject({
+      state: "connected",
+      label: "Online",
+      detail: "SSH",
+    });
+    expect(deviceRowView({ online: false, kind: "ssh", ssh: { host: "cn", needsKey: true } }, null)).toMatchObject({
+      state: "missing",
+      label: "Needs a key",
+      fix: { kind: "add_key", label: "Add key" },
+    });
+    expect(
+      deviceRowView({ online: false, kind: "ssh", ssh: { ...ssh, error: "Host key changed" } }, null),
+    ).toMatchObject({ state: "error", label: "Host key changed", fix: { kind: "add_key", label: "Replace key" } });
+    expect(
+      deviceRowView({ online: false, kind: "ssh", ssh: { ...ssh, error: "Can't reach host" } }, null),
+    ).toMatchObject({ state: "offline", label: "Offline", detail: "can't reach host" });
+    expect(sshHostAddress(ssh)).toBe("dev@gpu.example.com:2222");
+    expect(sshHostAddress({ host: "h", port: 22, user: "u" })).toBe("u@h");
   });
 });

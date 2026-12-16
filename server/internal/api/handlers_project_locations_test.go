@@ -64,7 +64,6 @@ func (n *dirNode) HTTPGetLocal(context.Context, string) ([]byte, int, error) {
 func (n *dirNode) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return nil, nil
 }
-func (n *dirNode) DiscoverSSH(context.Context) ([]protocol.SSHConfigHost, error) { return nil, nil }
 func (n *dirNode) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
 	return nil, nil
 }

@@ -1,10 +1,10 @@
 ---
 title: Devices & pairing
-description: Add your own computer in one step, choose who can use it, and install the daemon with one line.
+description: Add your own computer in one step or an SSH host with its key, choose who can use it, and install the daemon with one line.
 icon: Laptop
 ---
 
-A **device** is your own computer connected to ton618. Threads on it use its folders, `~/.ssh/config`, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Other devices** in the new-thread machine picker.
+A **device** is your own computer connected to ton618, or an **SSH host** the server reaches with a key you give it. Threads on a computer use its folders, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Your devices** on the Devices page and in the new-thread machine picker.
 
 ## Add a device
 
@@ -13,6 +13,8 @@ Open **Devices → Add a device** (or **Add a device** in the new-thread machine
 1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
 2. **Download TON 618 Desktop.** The dialog offers the build for your computer: macOS (Apple silicon or Intel) or Linux (AppImage or .deb). Open it, sign in, and choose **Add this Mac** when the app asks (it asks once; signing in alone never adds the computer). The app keeps it connected through a background service, so it stays online with the window closed and after a restart.
 3. **Inside the desktop app**, the dialog shows **This Mac** with **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
+
+4. **SSH host.** Below the desktop card, **SSH host** opens a short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts).
 
 The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on &lt;device&gt;**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
 
@@ -46,6 +48,33 @@ curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install
 ```
 
 Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
+
+## SSH hosts
+
+An SSH host is a server you already reach over SSH, added with its own key. In **Add a device → SSH host**, or from a terminal:
+
+```bash
+ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519 [--port 22] [--name gpu-box] [--shared]
+```
+
+1. **Test connection.** The server connects once with that key and shows the host key fingerprint (`ED25519 SHA256:…`).
+2. **Trust it.** Check the fingerprint against the host (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it), then **Add**. The CLI asks too; `--yes` trusts it in scripts.
+3. The host is a row of **Your devices** (runs as **SSH**). Threads on it run over SSH from the server.
+
+What ton618 uses, and nothing else:
+
+- **Only the key you give it.** It never reads `~/.ssh/config`, never asks an `ssh-agent`, never uses key files of the computer it runs on. The CLI reads the one file you name with `--key` and sends it once.
+- **Stored encrypted, write-only.** The key is sealed with the server's secret key and never shown again, not even to you. **Replace key** swaps it. A key with a passphrase is unlocked once when you add it and stored without it.
+- **Pinned host key.** The host key you trusted is checked on every connection. If the host presents a different one, the row shows **Host key changed** and nothing runs until you replace the key and trust the new host key.
+- **Personal or Shared**, like any device. On a multi-tenant server the host must be a public address.
+
+Hosts added before this change (from `~/.ssh/config` or with an identity file on the server) are kept with their threads and projects, shared with the workspace as before, and show **Needs a key** until someone adds one: **Add key** on the row, or
+
+```bash
+ton devices ssh-key cn-devbox --key ./cn_ed25519
+```
+
+A host that was only a `~/.ssh/config` alias, with no real address or login, has to be removed and added again.
 
 ### Without a setup key: type the code
 
@@ -112,11 +141,11 @@ That means a **Shared** device is a computer you hand to everyone in the workspa
 ### Guards ton618 enforces
 
 - **Who may use a device.** Only its owner can see a personal device's target, start or steer threads on it, browse its folders or run git there. Admins can't either. Teammates get *not found* or "runs on a teammate's personal device". A project on someone else's personal device is previewed through the GitHub App, never by reading files on their device.
-- **No command injection from settings.** Repository URLs must be `https://`, `ssh://` or `git@host:owner/repo`, with no credentials in the URL. `ext::`, `fd::`, `file://`, local paths and values starting with `-` are refused. Branch names follow `git check-ref-format` rules. SSH host, user, port, identity file and ProxyJump fields, Docker container, user and workdir, and environment variable names are allowlisted. Values are checked when you save them and again right before they reach `git`, `ssh` or `docker`. Commands put `--` before every value, and clones pin `GIT_ALLOW_PROTOCOL` so git refuses remote helpers even for a URL stored earlier.
+- **No command injection from settings.** Repository URLs must be `https://`, `ssh://` or `git@host:owner/repo`, with no credentials in the URL. `ext::`, `fd::`, `file://`, local paths and values starting with `-` are refused. Branch names follow `git check-ref-format` rules. SSH host, user and port, Docker container, user and workdir, and environment variable names are allowlisted. Values are checked when you save them and again right before they reach `git`, ssh or `docker`. Commands put `--` before every value, and clones pin `GIT_ALLOW_PROTOCOL` so git refuses remote helpers even for a URL stored earlier.
 - **Paths stay where they belong.** New clones go under `~/.ton618/workbench/<owner>/<repo>` and new worktrees under `~/.ton618/worktrees`. A symlinked workbench, destination or repository folder that leads outside those roots is refused, not followed. Reading a project file never follows a symlink out of the project folder.
 - **Server secrets stay on the server.** Commands on a device never inherit the server's or daemon's own secrets: database URLs, `TON618_*` keys, tokens and passwords, Stripe keys, the node token. A turn gets only its own short-lived `TON618_TOKEN`, which can read the workspace but change only its own thread. Docker targets pass secret environment values by name, so they don't show in the host's process list.
-- **The daemon's own files.** `~/.ton618/daemon.json` and the daemon socket are mode `0600`. The server can read only `~/.ssh/config` and non-secret Magpie settings through the daemon's file API, never keys.
-- **SSH connections stay separate.** Two SSH targets that reach the same `user@host` with different keys never share a ControlMaster connection.
+- **The daemon's own files.** `~/.ton618/daemon.json` and the daemon socket are mode `0600`. The server can read only non-secret Magpie settings through the daemon's file API: nothing under `~/.ssh`.
+- **SSH connections stay separate.** Two SSH hosts that reach the same `user@host` with different keys never share a connection.
 
 ### What ton618 does not isolate
 
@@ -124,10 +153,10 @@ It does not sandbox turns from each other on one device. Turns can read each oth
 
 ## Revoke
 
-**Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect.
+**Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect. **Remove** on an SSH host (or `ton devices rm <name> --yes`) deletes it and its stored key; its threads move to your default device.
 
 ```bash
-ton devices list        # cloud machines and paired devices: state, access, platform
+ton devices list        # cloud machines, devices and SSH hosts: Online, Offline, Needs a key
 ton nodes               # every connected node, embedded included
 ```
 

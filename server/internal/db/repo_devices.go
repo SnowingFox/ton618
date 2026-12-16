@@ -269,7 +269,7 @@ func (d *DB) ListPairedDevices(ctx context.Context, workspaceID string, includeR
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+pairedDeviceColumns+` FROM nodes
-		WHERE workspace_id = $1 AND kind IN ('device', 'pool') AND ($2 OR revoked_at IS NULL)
+		WHERE workspace_id = $1 AND kind IN ('device', 'pool', 'ssh') AND ($2 OR revoked_at IS NULL)
 		ORDER BY (revoked_at IS NOT NULL), created_at ASC, id`, workspaceID, includeRevoked)
 	if err != nil {
 		return nil, fmt.Errorf("list paired devices: %w", err)
@@ -289,7 +289,7 @@ func (d *DB) ListPairedDevices(ctx context.Context, workspaceID string, includeR
 // GetPairedDevice returns one device/pool node.
 func (d *DB) GetPairedDevice(ctx context.Context, nodeID string) (PairedDeviceRow, error) {
 	return scanPairedDevice(d.pool.QueryRow(ctx, `
-		SELECT `+pairedDeviceColumns+` FROM nodes WHERE id = $1 AND kind IN ('device', 'pool')`, nodeID))
+		SELECT `+pairedDeviceColumns+` FROM nodes WHERE id = $1 AND kind IN ('device', 'pool', 'ssh')`, nodeID))
 }
 
 // UpdatePairedDevice changes a device's name and/or access ("" keeps the current value).
@@ -299,7 +299,7 @@ func (d *DB) UpdatePairedDevice(ctx context.Context, nodeID, name, access string
 			name = COALESCE(NULLIF($2, ''), name),
 			access = COALESCE(NULLIF($3, ''), access),
 			updated_at = NOW()
-		WHERE id = $1 AND kind IN ('device', 'pool')
+		WHERE id = $1 AND kind IN ('device', 'pool', 'ssh')
 		RETURNING `+pairedDeviceColumns, nodeID, name, access))
 }
 

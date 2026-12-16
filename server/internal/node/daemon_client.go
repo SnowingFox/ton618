@@ -82,7 +82,7 @@ var DefaultCapabilities = []string{"local", "ssh", "docker", "magpie", "worktree
 var ErrNotConnected = errors.New("not connected to ton618-server")
 
 // DaemonClient connects an edge host to ton618-server over `/ws/nodes`,
-// serving host targets, local Magpie discovery, local CLIs, and ~/.ssh/config.
+// serving host targets, local Magpie discovery and local CLIs.
 type DaemonClient struct {
 	cfg         DaemonConfig
 	factory     *target.Factory
@@ -763,9 +763,6 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameHTTPProxyCancel:
 		s.handleHTTPProxyCancel(f)
 
-	case FrameDiscoverSSH:
-		go s.handleDiscoverSSH(f)
-
 	case FrameDiscoverDocker:
 		go s.handleDiscoverDocker(f)
 
@@ -1177,16 +1174,6 @@ func (s *daemonSession) handleHTTPProxy(f Frame, reqCtx context.Context, reqCanc
 	if err == nil {
 		_ = s.writeFrame(endFrame)
 	}
-}
-
-func (s *daemonSession) handleDiscoverSSH(f Frame) {
-	hosts, err := target.ParseSSHConfig(s.ctx, "~/.ssh/config")
-	if err != nil {
-		s.sendError(f.ID, err.Error())
-		return
-	}
-	out, _ := marshalFrame(f.ID, FrameDiscoverSSHResult, DiscoverSSHResultPayload{Hosts: hosts}, "")
-	_ = s.writeFrame(out)
 }
 
 func (s *daemonSession) handleDiscoverDocker(f Frame) {

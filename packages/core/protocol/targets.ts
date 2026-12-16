@@ -48,6 +48,11 @@ export interface HarnessProbeInfo {
   probedAt?: string;
 }
 
+/**
+ * An SSH host (TON-160). The server connects with the host's own stored key (write-only, never
+ * returned) and checks the host key pinned when it was added. `hostAlias`, `identityFile`,
+ * `proxyJump` and `controlMaster` are left from hosts imported from ~/.ssh/config before.
+ */
 export interface SSHTargetConfig {
   host: string;
   hostAlias?: string;
@@ -57,6 +62,13 @@ export interface SSHTargetConfig {
   proxyJump?: string;
   defaultCwd?: string;
   controlMaster?: boolean;
+  /** Pinned host key (authorized_keys form). */
+  hostKey?: string;
+  hostKeyFingerprint?: string;
+  /** Fingerprint of the stored private key. */
+  keyFingerprint?: string;
+  /** A private key is stored. */
+  hasKey?: boolean;
 }
 
 export interface DockerTargetConfig {
@@ -89,16 +101,6 @@ export interface ExecutionTarget {
   machineId?: string;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface SSHConfigHost {
-  alias: string;
-  hostName: string;
-  user?: string;
-  port?: number;
-  identityFile?: string;
-  proxyJump?: string;
-  sourceFile?: string;
 }
 
 export type DockerContainerState =

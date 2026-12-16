@@ -1,18 +1,17 @@
 ---
 title: Machines
-description: Where agents run. Your computer, SSH devboxes, paired devices, and managed cloud machines that sleep when idle and checkpoint your work.
+description: Where agents run. Your computer, SSH hosts, paired devices, and managed cloud machines that sleep when idle and checkpoint your work.
 icon: Server
 ---
 
 Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
 
-<Screenshot src="machines.webp" alt="The Machines page: cloud machines with sleep and wake status, SSH devboxes, and your devices with pairing controls" />
+<Screenshot src="machines.webp" alt="The Devices page: cloud machines with sleep and wake status, and your devices with pairing controls" />
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
 | **Cloud machines** | Managed Linux containers on Docker or Cloudflare Containers | Sleep, wake, checkpoint, billed by the minute |
-| **SSH devboxes** | Hosts from your `~/.ssh/config` | Always on |
-| **Your devices** | This computer (the embedded node) and any paired laptop, workstation or Docker host | Always on |
+| **Your devices** | This computer (the embedded node), any paired laptop, workstation or Docker host, and SSH hosts added with their key | Always on |
 
 Pick a default target in **Settings → Machines**, or per project and per thread.
 
@@ -102,18 +101,16 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 
 Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants). A [cloud project](/docs/workspace/projects#adding-a-project) is checked out on each machine under `/workspace/<name>` the first time a thread runs there; no device and no `gh` login are involved. See [GitHub](/docs/integrations/github#credentials-for-git-on-machines).
 
-## Add an SSH devbox
+## Add an SSH host
 
-Any host in `~/.ssh/config` can be a target. **Machines → SSH devboxes → Add** lists the hosts it finds (rescan any time), or enter host, user, port, name, identity file and a default folder by hand.
+**Devices → Add a device → SSH host**: host, port, user and a private key. The server tests the connection, shows the host key to trust, and stores the key encrypted. It never reads `~/.ssh/config` or uses an ssh-agent. See [Devices › SSH hosts](/docs/workspace/devices#ssh-hosts).
 
 ```bash
-ton targets discover ssh       # hosts from ~/.ssh/config
-ton targets probe my-devbox    # health and installed agent CLIs
+ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519
+ton targets probe gpu-box      # health and installed agent CLIs
 ```
 
-ton618 uses your system OpenSSH, resolving each alias with `ssh -G`, and shares one connection per host (`ControlMaster=auto`, `ControlPersist=300`). GSSAPI is on, so Kerberos tickets work; `BatchMode` is on, so authentication must not prompt. Control sockets live in `/tmp/ton618-ssh-<uid>` (`TON618_SSH_CONTROL_DIR`).
-
-The agent CLIs must be installed on the devbox; **Settings → Harnesses** can install them.
+The agent CLIs must be installed on the host; **Settings → Harnesses** can install them.
 
 ## Use a Docker container
 

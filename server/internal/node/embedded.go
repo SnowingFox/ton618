@@ -199,10 +199,6 @@ func (e *EmbeddedLocalNode) ProxyHTTP(ctx context.Context, req ProxyHTTPRequest)
 	}, nil
 }
 
-func (e *EmbeddedLocalNode) DiscoverSSH(ctx context.Context) ([]protocol.SSHConfigHost, error) {
-	return target.ParseSSHConfig(ctx, "~/.ssh/config")
-}
-
 func (e *EmbeddedLocalNode) DiscoverDocker(ctx context.Context) ([]protocol.DockerContainerInfo, error) {
 	return target.DiscoverContainers(ctx)
 }

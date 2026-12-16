@@ -16,7 +16,7 @@ icon: ServerCog
 | An agent CLI | `claude`, `codex` or `opencode` | Running agents. Install and sign in to at least one on every computer where agents run; see [Agent CLIs](/docs/get-started/install#agent-clis). |
 | Docker | With Docker Compose | `make db-up`, `docker compose up`, and [cloud machines](/docs/workspace/machines) (the `docker` provider runs them on the server's computer by default) |
 | Node.js | 20.19 or later | Running the built `ton` CLI |
-| `git`, `ssh` | | Worktrees and clones; [SSH devboxes](/docs/workspace/machines#add-an-ssh-devbox). The Docker image includes both. |
+| `git` | | Worktrees and clones. The Docker image includes it. [SSH hosts](/docs/workspace/devices#ssh-hosts) use the server's built-in SSH client. |
 
 From a checkout:
 
@@ -86,7 +86,6 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_EMBEDDED_LOCAL_NODE` | `true` | Run agents on the server's own computer (the embedded local node). Set `false` when agents shouldn't run there, and connect other computers with the [daemon](/docs/workspace/devices). |
 | `TON618_DEFAULT_HARNESS` | `claude-code` | Harness for threads that don't choose one: `claude-code`, `codex` or `opencode`. Other values mean `claude-code`. |
 | `TON618_WORKTREE_ROOT` | `~/.ton618/worktrees` | Where thread worktrees are created on the embedded node. |
-| `TON618_SSH_CONTROL_DIR` | `/tmp/ton618-ssh-<uid>` | OpenSSH control sockets for SSH devboxes. Keep the path short: macOS limits socket paths to 104 bytes. |
 | `TON618_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `TON618_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
 | `TON618_MACHINES_ENABLED` | `true` | Cloud machines on the `docker` provider. Turning it off also makes `loopback` the default `TON618_LOCAL_TRUST`. |
 | `TON618_MACHINE_IMAGE` | `ton618/machine:latest` | Base image for Docker machines (`make machine-image` builds it). |

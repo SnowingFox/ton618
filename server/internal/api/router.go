@@ -681,7 +681,6 @@ func (s *Server) Router() http.Handler {
 		// Execution Targets
 		api.Get("/targets", s.handleListTargets)
 		api.Post("/targets", s.handleCreateTarget)
-		api.Get("/targets/discover/ssh", s.handleDiscoverSSH)
 		api.Get("/targets/discover/docker", s.handleDiscoverDocker)
 		// Someone else's personal device target is 404 on every /targets/{id} route (TON-89).
 		api.Group(func(ta chi.Router) {
@@ -716,6 +715,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/devices", s.handleListDevices)
 		api.Patch("/devices/{nodeId}", s.handleUpdateDevice)
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
+		s.mountSSHHostRoutes(api)
 
 		// GitHub: the platform App first (server-side installation tokens), the `gh` CLI on a
 		// device only as a fallback.
