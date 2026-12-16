@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   Bot,
+  CalendarClock,
   ChevronLeft,
   CircleDot,
   Cloud,
@@ -15,7 +16,6 @@ import {
   Play,
   Plug,
   Plus,
-  Search,
   Settings2,
   Target,
   Workflow,
@@ -34,6 +34,7 @@ import {
   useTargetGit,
   useTargets,
   useThread,
+  useThreadAccess,
   useThreadLiveStatus,
   useThreadPRs,
   useWakeMachine,
@@ -48,9 +49,12 @@ import {
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuHint,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
+  MENU_ROW_CLASS,
   ErrorBoundary,
   SideSheet,
   Skeleton,
@@ -58,6 +62,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
+  prefersReducedMotion,
   toast,
   usePresence,
   type SideSheetPresentation,
@@ -68,14 +73,17 @@ import {
   resolveDisplayStatus,
 } from "../machines/machine-model";
 import { handleTabArrowKey } from "../common/tab-keys";
+import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
+import { collapseSubagentLineages } from "../thread/subagent-view-model";
+import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
 import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
-import { OutcomesTab, useCaptainOutcomes } from "./outcomes-tab";
+import { OutcomesTab } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { integrationAttentionCount } from "./integrations-model";
@@ -83,6 +91,7 @@ import { IntegrationsTab } from "./integrations-tab";
 import { IssueStatusIcon } from "./issue-primitives";
 import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
+import { panelAddMenuEntries } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
@@ -271,6 +280,7 @@ const TAB_META: Record<
   outcomes: { label: "Outcomes", Icon: Target },
   issues: { label: "Issues", Icon: CircleDot },
   integrations: { label: "Integrations", Icon: Plug },
+  automations: { label: "Automations", Icon: CalendarClock },
   files: { label: "Files", Icon: FolderTree },
   setup: { label: "Setup", Icon: Settings2 },
   changes: { label: "Changes", Icon: FileDiff },
@@ -278,13 +288,13 @@ const TAB_META: Record<
   subagent: { label: "Subagent", Icon: Bot },
 };
 
-interface AddMenuViewItem {
-  id: WorkspacePanelTab | "browser" | "new-side-thread";
-  label: string;
-  description: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  badge?: number;
-}
+const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
+
+/** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
+const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "integrations"];
+
+/** Space kept beside a tab scrolled into view, so it clears the strip's edge fade. */
+const TAB_SCROLL_MARGIN = 24;
 
 export function WorkspacePanel({
   threadId,
@@ -337,7 +347,7 @@ export function WorkspacePanel({
   const [menuOpen, setMenuOpen] = React.useState(false);
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
-  const [menuSearch, setMenuSearch] = React.useState("");
+  const stripRef = React.useRef<HTMLDivElement>(null);
   /** Outcome open in the Outcomes tab's detail view (null = the list). */
   const [outcomeFocus, setOutcomeFocus] = React.useState<string | null>(null);
 
@@ -371,9 +381,6 @@ export function WorkspacePanel({
   const integrationAttention = integrationAttentionCount(
     integrationsQuery.data?.conversations ?? [],
   );
-
-  const captainOutcomes = useCaptainOutcomes(threadId, mounted && isBot);
-  const hasOpenOutcome = captainOutcomes.open.length > 0;
 
   const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
   const openIssueCount = openIssuesQuery.data?.length ?? 0;
@@ -412,6 +419,16 @@ export function WorkspacePanel({
     enabled: mounted && Boolean(thread?.targetId && effectiveCwd),
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
+  const hasCheckout = gitQuery.data?.isRepo === true;
+  const access = useThreadAccess(isBot ? thread : undefined);
+
+  // Same count the Overview's Subagents section shows (lineages collapsed).
+  const subagentCount = React.useMemo(
+    () =>
+      collapseSubagentLineages(collectThreadTasks(stream).filter((e) => e.task.kind === "subagent"))
+        .length,
+    [stream],
+  );
 
   // Cloud machine resolution for `+` menu status & Wake action
   const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
@@ -434,104 +451,24 @@ export function WorkspacePanel({
     : undefined;
   const boundMachineMeta = boundMachine ? machineStatusMeta(boundMachine) : undefined;
 
-  const menuItems = React.useMemo<AddMenuViewItem[]>(() => {
-    const items: AddMenuViewItem[] = [
-      {
-        id: "new-side-thread",
-        label: "New side thread",
-        description: "Ask or explore on the side, read-only (/side)",
-        Icon: GitFork,
-      },
-      {
-        id: "overview",
-        label: "Overview",
-        description: isBot ? "Issues, crew threads, and pull requests" : "Subagents, PRs, files, and changes",
-        Icon: LayoutGrid,
-      },
-      ...(isBot
-        ? [
-            {
-              id: "flows" as const,
-              label: "Flows",
-              description: "Every request as a run: steps, who is on each, what needs you",
-              Icon: Workflow,
-            },
-            {
-              id: "outcomes" as const,
-              label: "Outcomes",
-              description: "Measurable goals: metric, budget, the work behind them",
-              Icon: Target,
-            },
-          ]
-        : []),
-      {
-        id: "issues",
-        label: "Issues",
-        description: "Track tasks, sub-issues, and crew runs",
-        Icon: CircleDot,
-        badge: openIssueCount > 0 ? openIssueCount : undefined,
-      },
-      // Subagents rank above Integrations (resident) and the rest.
-      {
-        id: "subagent",
-        label: "Subagents",
-        description: "Inspect subagent timelines and output",
-        Icon: Bot,
-      },
-      {
-        id: "files",
-        label: "Files",
-        description: isBot ? "Captain home files and project files" : "Browse workspace files",
-        Icon: FolderTree,
-      },
-    ];
-    if (isBot) {
-      items.push({
-        id: "setup",
-        label: "Setup",
-        description: "Runtime, crew defaults, SOUL.md & CREW.md",
-        Icon: Settings2,
-      });
-    }
-    items.push({
-      id: "changes",
-      label: "Changes",
-      description: "Git status and unified diff",
-      Icon: FileDiff,
-      badge: changedCount > 0 ? changedCount : undefined,
-    });
-    if (browserAvailable && onOpenBrowser) {
-      items.push({
-        id: "browser",
-        label: "Browser",
-        description: "Open live browser workspace tab",
-        Icon: Globe,
-      });
-    }
-    items.push({
-      id: "prs",
-      label: "Pull requests",
-      description: "Stacked and standalone pull requests",
-      Icon: GitPullRequest,
-      badge: openPRCount > 0 ? openPRCount : undefined,
-    });
-    return items;
-  }, [isBot, openIssueCount, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
-
-  const filteredMenuItems = React.useMemo(() => {
-    const q = menuSearch.trim().toLowerCase();
-    if (!q) return menuItems;
-    return menuItems.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q),
-    );
-  }, [menuItems, menuSearch]);
+  // Keep the selected tab in view when the strip overflows (narrow panels, many issue tabs).
+  const selectedTab = panelState.activeTab;
+  React.useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!mounted || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    const el = strip.querySelector<HTMLElement>(`[data-indicator-key="${CSS.escape(selectedTab)}"]`);
+    if (!el) return;
+    const left = el.offsetLeft - TAB_SCROLL_MARGIN;
+    const right = el.offsetLeft + el.offsetWidth + TAB_SCROLL_MARGIN - strip.clientWidth;
+    const target = left < strip.scrollLeft ? left : right > strip.scrollLeft ? right : null;
+    if (target === null) return;
+    strip.scrollTo({ left: Math.max(0, target), behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }, [mounted, selectedTab]);
 
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, hasOpenOutcome);
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
   const activeTab: WorkspacePanelTabId =
     isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
@@ -541,6 +478,20 @@ export function WorkspacePanel({
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+  const menuEntries = panelAddMenuEntries({
+    isBot,
+    visibleTabs,
+    subagentCount,
+    openPRCount,
+    changedCount,
+    hasCheckout,
+    browserAvailable: browserAvailable && Boolean(onOpenBrowser),
+  });
+  const openMenuPage = (id: (typeof menuEntries)[number]["id"]) => {
+    setMenuOpen(false);
+    if (id === "browser") onOpenBrowser?.();
+    else openTab(threadId, id, defaults);
+  };
 
   const handleJumpToRequest = (flow: Flow) => {
     const target = flow.request.threadId;
@@ -584,10 +535,13 @@ export function WorkspacePanel({
           </button>
         )}
 
+        <div className="flex min-w-0 flex-1 items-center gap-1">
         <div
+          ref={stripRef}
           role="tablist"
           aria-label="Workspace views"
-          className="no-scrollbar relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          data-slot="workspace-panel-strip"
+          className="no-scrollbar scroll-fade-x relative flex min-w-0 items-center gap-1 overflow-x-auto [--scroll-fade-ramp:24px]"
         >
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
@@ -603,12 +557,7 @@ export function WorkspacePanel({
             if (!issueRef && !sideRef && !flowRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
-            const closeable =
-              tab !== "overview" &&
-              tab !== "issues" &&
-              tab !== "integrations" &&
-              tab !== "flows" &&
-              !(tab === "outcomes" && hasOpenOutcome);
+            const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -680,14 +629,10 @@ export function WorkspacePanel({
             );
           })}
 
-          {/* `+` Menu listing every workspace view + Cloud Machine status */}
-          <DropdownMenu
-            open={menuOpen}
-            onOpenChange={(next) => {
-              setMenuOpen(next);
-              if (!next) setMenuSearch("");
-            }}
-          >
+        </div>
+
+          {/* `+`: a short list of pages (TON-176), single-line rows, plus the cloud machine status. */}
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
               render={
                 <button
@@ -701,118 +646,67 @@ export function WorkspacePanel({
             >
               <Plus className="size-3.5" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="bottom" align="start" className="w-64 p-1 flat-overlay">
-              <div
-                className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 pb-1.5 mb-1"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-                <input
-                  autoFocus
-                  value={menuSearch}
-                  onChange={(e) => setMenuSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Escape") e.stopPropagation();
-                  }}
-                  placeholder="Jump to view…"
-                  aria-label="Search workspace views"
-                  className="h-7 min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
-                />
-              </div>
-
-              {filteredMenuItems.length === 0 ? (
-                <div className="px-2 py-3 text-center text-micro text-muted-foreground-3">
-                  No matching views
-                </div>
-              ) : (
-                filteredMenuItems.map((item) => {
-                  const Icon = item.Icon;
-                  const isCurrent =
-                    item.id !== "browser" &&
-                    item.id !== "new-side-thread" &&
-                    activeTab === item.id;
-                  return (
-                    <DropdownMenuItem
-                      key={item.id}
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setMenuSearch("");
-                        if (item.id === "browser") {
-                          onOpenBrowser?.();
-                        } else if (item.id === "new-side-thread") {
-                          onNewSideThread?.();
-                        } else {
-                          openTab(threadId, item.id, defaults);
-                        }
-                      }}
-                      className="flex items-start gap-2 py-1.5"
-                    >
-                      <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="flex items-center gap-1.5 text-caption font-medium text-foreground">
-                          <span className="truncate">{item.label}</span>
-                          {isCurrent && (
-                            <span className="size-1.5 rounded-full bg-foreground" />
-                          )}
-                        </span>
-                        <span className="truncate text-[11px] text-muted-foreground-3">
-                          {item.description}
-                        </span>
-                      </span>
-                      {item.badge !== undefined && (
-                        <span className="mt-0.5 shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground-2 tabular-nums">
-                          {item.badge}
-                        </span>
-                      )}
-                    </DropdownMenuItem>
-                  );
-                })
+            <DropdownMenuContent side="bottom" align="start" className="w-56" data-slot="workspace-panel-add-menu">
+              {onNewSideThread && (
+                <>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNewSideThread();
+                    }}
+                  >
+                    <GitFork aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">New side thread</span>
+                    <DropdownMenuShortcut className="font-mono text-[11px]">/side</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  {menuEntries.length > 0 && <DropdownMenuSeparator />}
+                </>
               )}
+              {menuEntries.map((entry) => {
+                const meta = entry.id === "browser" ? BROWSER_MENU_META : TAB_META[entry.id];
+                const Icon = meta.Icon;
+                return (
+                  <DropdownMenuItem key={entry.id} data-page={entry.id} onClick={() => openMenuPage(entry.id)}>
+                    <Icon aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{entry.id === "subagent" ? "Subagents" : meta.label}</span>
+                    {entry.count !== undefined && <DropdownMenuShortcut>{entry.count}</DropdownMenuShortcut>}
+                  </DropdownMenuItem>
+                );
+              })}
 
               {boundMachine && boundMachineMeta && boundMachineStatus && (
                 <>
                   <DropdownMenuSeparator />
                   <div
-                    className="flex items-center gap-2 px-2 py-1.5"
+                    className={MENU_ROW_CLASS}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-micro font-medium text-foreground">
-                        {boundMachine.name}
-                      </span>
-                      <span className="flex items-center gap-1 text-[10.5px] text-muted-foreground-2">
-                        {boundMachineStatus === "waking" ||
-                        boundMachineStatus === "starting" ? (
-                          <DotGridLoader size={8} label={boundMachineMeta.label} />
-                        ) : (
-                          <span
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              boundMachineMeta.dotClass,
-                            )}
-                          />
-                        )}
-                        <span>{boundMachineMeta.label}</span>
-                      </span>
-                    </div>
-                    {(isMachineAsleep(boundMachineStatus) ||
-                      boundMachineStatus === "error") && (
+                    <Cloud aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{boundMachine.name}</span>
+                    {(isMachineAsleep(boundMachineStatus) || boundMachineStatus === "error") ? (
                       <button
                         type="button"
                         disabled={wakeMachine.isPending}
                         onClick={() => {
                           wakeMachine.mutate(boundMachine.id, {
-                            onSuccess: () =>
-                              toast.success(`Waking ${boundMachine.name}`),
+                            onSuccess: () => toast.success(`Waking ${boundMachine.name}`),
                             onError: (err) => toast.error(err.message),
                           });
                         }}
-                        className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-button px-2 text-[11px] font-medium text-foreground shadow-plate hover:bg-button-hover disabled:opacity-50"
+                        className="ml-auto inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
                       >
                         <Play className="size-2.5 fill-current" />
-                        <span>Wake</span>
+                        Wake
                       </button>
+                    ) : (
+                      <DropdownMenuHint className="flex items-center gap-1.5">
+                        {boundMachineStatus === "waking" || boundMachineStatus === "starting" ? (
+                          <DotGridLoader size={8} label={boundMachineMeta.label} />
+                        ) : (
+                          <span className={cn("size-1.5 shrink-0 rounded-full", boundMachineMeta.dotClass)} />
+                        )}
+                        {boundMachineMeta.label}
+                      </DropdownMenuHint>
                     )}
                   </div>
                 </>
@@ -923,6 +817,12 @@ export function WorkspacePanel({
                 onNavigateThread={onNavigateThread}
                 onOpenIssue={handleOpenIssue}
               />
+            </div>
+          )}
+
+          {activeTab === "automations" && isBot && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+              <CaptainAutomationsPane captainId={threadId} canEdit={access.canEdit} />
             </div>
           )}
 

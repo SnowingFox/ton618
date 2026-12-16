@@ -9,6 +9,7 @@ export type WorkspacePanelTab =
   | "outcomes"
   | "issues"
   | "integrations"
+  | "automations"
   | "files"
   | "setup"
   | "changes"
@@ -32,6 +33,7 @@ export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "outcomes",
   "issues",
   "integrations",
+  "automations",
   "files",
   "setup",
   "changes",
@@ -183,7 +185,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations" || tab === "flows") return prev;
+  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -316,24 +318,27 @@ export function closeSideTabState(
 }
 
 /** Tabs that only exist on captain (bot) panels. */
-export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations", "flows", "outcomes"];
+export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "setup",
+  "integrations",
+  "flows",
+  "outcomes",
+  "automations",
+];
 
 /**
  * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
- * Issues, then an open Subagent tab (it ranks above Integrations), then Integrations. Outcomes
- * is pinned after Flows while the captain has an open outcome (`pinOutcomes`), or once opened
- * from the + menu.
+ * Outcomes, Issues, then an open Subagent tab (it ranks above Integrations), then Integrations
+ * (TON-176: Outcomes is resident whether or not the captain has an outcome yet).
  */
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
   isBot: boolean,
-  pinOutcomes = false,
 ): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
-  const outcomes: WorkspacePanelTabId[] = pinOutcomes || tabs.includes("outcomes") ? ["outcomes"] : [];
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "flows", ...outcomes, "issues", "subagent", "integrations"]
-    : ["overview", "flows", ...outcomes, "issues", "integrations"];
+    ? ["overview", "flows", "outcomes", "issues", "subagent", "integrations"]
+    : ["overview", "flows", "outcomes", "issues", "integrations"];
   return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 

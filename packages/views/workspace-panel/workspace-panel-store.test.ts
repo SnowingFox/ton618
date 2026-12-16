@@ -442,37 +442,67 @@ describe("workspace-panel-store persistence", () => {
 
     const closed = closeWorkspacePanelTabState(opened, "integrations");
     expect(closed).toBe(opened);
-    expect(visiblePanelTabs(["overview", "files"], true)).toEqual(["overview", "flows", "issues", "integrations", "files"]);
+    expect(visiblePanelTabs(["overview", "files"], true)).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "integrations",
+      "files",
+    ]);
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
-      .toEqual(["overview", "flows", "issues", "integrations", "issue:TON-3"]);
+      .toEqual(["overview", "flows", "outcomes", "issues", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("Outcomes is pinned after Flows while the captain has an open outcome", () => {
-    expect(visiblePanelTabs(["overview", "issues"], true, true)).toEqual([
+  test("Outcomes is always resident after Flows on a captain panel, and never closes", () => {
+    // With or without an outcome, and for layouts saved before it was resident (TON-176).
+    expect(visiblePanelTabs(["overview", "issues"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
       "integrations",
     ]);
-    // Opened from the + menu without an open outcome: it stays, still after Flows.
-    expect(visiblePanelTabs(["overview", "issues", "outcomes"], true, false)).toEqual([
+    expect(visiblePanelTabs(["overview", "issues", "outcomes"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
       "integrations",
     ]);
-    expect(visiblePanelTabs(["overview", "issues"], true, false)).not.toContain("outcomes");
+    const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "outcomes");
+    expect(closeWorkspacePanelTabState(opened, "outcomes")).toBe(opened);
     // Never on a plain thread.
-    expect(visiblePanelTabs(["overview", "outcomes"], false, true)).toEqual(["overview"]);
+    expect(visiblePanelTabs(["overview", "outcomes"], false)).toEqual(["overview"]);
+  });
+
+  test("Automations opens as a closable captain-only tab after the resident ones", () => {
+    const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "automations");
+    expect(opened.activeTab).toBe("automations");
+    expect(visiblePanelTabs(opened.openTabs, true)).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "integrations",
+      "automations",
+    ]);
+    expect(isBotOnlyWorkspacePanelTab("automations")).toBe(true);
+    expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
+    const persisted = partializeWorkspacePanelState({ "bot-1": { ...opened, isBot: true } });
+    const restored = sanitizePersistedWorkspacePanel(JSON.parse(JSON.stringify(persisted)));
+    expect(restored["bot-1"]?.openTabs).toContain("automations");
+    const closed = closeWorkspacePanelTabState(opened, "automations");
+    expect(closed.openTabs).not.toContain("automations");
+    expect(closed.activeTab).toBe("issues");
   });
 
   test("an open Subagent tab ranks above Integrations", () => {
     expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true)).toEqual([
       "overview",
       "flows",
+      "outcomes",
       "issues",
       "subagent",
       "integrations",

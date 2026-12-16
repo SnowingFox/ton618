@@ -11,8 +11,8 @@ import { WorkspacePanel } from "./workspace-panel";
  * TON-47: in the workspace panel's tab strip the focusable select button carries
  * role="tab"/aria-selected (the wrapper is presentational) and only the selected tab is a Tab
  * stop (arrow keys move between tabs). Server rendering reads the panel store's initial state,
- * so this renders a bot thread: its resident tabs (Overview selected; Flows, Issues and
- * Integrations not) are always there.
+ * so this renders a bot thread: its resident tabs (Overview selected; Flows, Outcomes, Issues
+ * and Integrations not) are always there.
  */
 
 const STUB_PLATFORM: PlatformAdapter = {
@@ -61,6 +61,15 @@ function tabTags(strip: string, tab: string): string[] {
 }
 
 describe("WorkspacePanel tab strip accessibility", () => {
+  test("captain strip order: Overview, Flows, Outcomes, Issues, Integrations, none closable", () => {
+    const strip = tablist(renderPanel("th-order-bot", true));
+    const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "integrations"]);
+    expect(strip).not.toContain("Close ");
+    // The strip scrolls sideways with the edge fade on narrow widths.
+    expect(strip).toContain("scroll-fade-x");
+  });
+
   test("role=tab and aria-selected sit on the focusable select button, not the wrapper", () => {
     const strip = tablist(renderPanel("th-a11y-bot", true));
 
@@ -73,7 +82,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
     expect(overviewSelect).toContain('aria-selected="true"');
     expect(overviewSelect).toContain('tabindex="0"');
 
-    for (const tab of ["flows", "issues", "integrations"]) {
+    for (const tab of ["flows", "outcomes", "issues", "integrations"]) {
       const [wrapper, select] = tabTags(strip, tab);
       expect(wrapper).toContain('role="presentation"');
       expect(select).toStartWith("<button");
@@ -85,7 +94,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
 
     // Every role="tab" in the strip is a button, and exactly one is a Tab stop.
     const tabRoles = strip.match(/<[a-z]+\b[^>]*role="tab"[^>]*>/g) ?? [];
-    expect(tabRoles).toHaveLength(4);
+    expect(tabRoles).toHaveLength(5);
     for (const tag of tabRoles) expect(tag).toStartWith("<button");
     expect(tabRoles.filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
   });
