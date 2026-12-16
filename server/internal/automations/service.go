@@ -152,9 +152,7 @@ func (s *Service) lead(ctx context.Context) (held bool, err error) {
 		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, LeaderLockID)
 	}()
 	s.logf("automations: scheduler leader")
-	if n, err := s.db.FailStaleAutomationRuns(ctx, s.now().Add(-10*time.Minute)); err == nil && n > 0 {
-		s.logf("automations: marked %d interrupted run(s) failed", n)
-	}
+	s.recoverStale(ctx)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -172,6 +170,24 @@ func (s *Service) lead(ctx context.Context) (held bool, err error) {
 		timer.Reset(s.tick)
 	}
 }
+
+// recoverStale runs when a process becomes leader: runs a dead process left open are failed,
+// and wake-ups it claimed but never delivered go back to pending (they fire on this tick).
+func (s *Service) recoverStale(ctx context.Context) {
+	if n, err := s.db.FailStaleAutomationRuns(ctx, s.now().Add(-10*time.Minute)); err == nil && n > 0 {
+		s.logf("automations: marked %d interrupted run(s) failed", n)
+	}
+	if n, err := s.db.RequeueStaleWakeups(ctx, s.now().Add(-StaleDeliveryAfter)); err == nil && n > 0 {
+		s.logf("automations: re-queued %d wake-up(s) left mid-delivery", n)
+	}
+}
+
+// StaleDeliveryAfter is how long a claimed wake-up may stay delivering before a new leader
+// re-queues it (a delivery starts a turn in well under a minute).
+const StaleDeliveryAfter = 2 * time.Minute
+
+// RecoverStale is recoverStale for tests and callers that take over leadership by hand.
+func (s *Service) RecoverStale(ctx context.Context) { s.recoverStale(ctx) }
 
 // Tick does one round of due work: fire due triggers (missed runs folded into one), deliver due
 // wake-ups, and close runs whose turn finished. Only the leader calls it outside tests.
@@ -369,6 +385,13 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 
 	th, err := s.runThread(ctx, a, isTest)
 	if err != nil {
+		var skip SkipError
+		if errors.As(err, &skip) {
+			_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunSkipped), skip.Error(), "", "")
+			run.Status, run.Reason = string(protocol.AutomationRunSkipped), skip.Error()
+			s.broadcastRun(ctx, a, run.ID)
+			return run, nil
+		}
 		return fail(err.Error())
 	}
 	run.ThreadID = th.ID
@@ -418,6 +441,12 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 	s.broadcastRun(ctx, a, run.ID)
 	return run, nil
 }
+
+// SkipError is returned by hooks when a run should be recorded as skipped (with this reason)
+// rather than failed: e.g. the captain already has its maximum number of crew running.
+type SkipError string
+
+func (e SkipError) Error() string { return string(e) }
 
 // SendFailureReason turns a delivery error into a short visible reason.
 func SendFailureReason(err error) string {

@@ -226,10 +226,12 @@ const (
 type ThreadWakeupStatus string
 
 const (
-	WakeupPending   ThreadWakeupStatus = "pending"
-	WakeupFired     ThreadWakeupStatus = "fired"
-	WakeupCancelled ThreadWakeupStatus = "cancelled"
-	WakeupFailed    ThreadWakeupStatus = "failed"
+	WakeupPending ThreadWakeupStatus = "pending"
+	// WakeupDelivering: claimed by the scheduler, its turn not started yet.
+	WakeupDelivering ThreadWakeupStatus = "delivering"
+	WakeupFired      ThreadWakeupStatus = "fired"
+	WakeupCancelled  ThreadWakeupStatus = "cancelled"
+	WakeupFailed     ThreadWakeupStatus = "failed"
 )
 
 // ThreadWakeup is a future message to a thread.

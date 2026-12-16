@@ -111,8 +111,10 @@ CREATE TABLE IF NOT EXISTS thread_wakeups (
     -- created_by: the person the wake runs as (the sender of the turn that set it).
     created_by_user_id   TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_by_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
-    -- status: pending | fired | cancelled | failed.
+    -- status: pending | delivering | fired | cancelled | failed. A claimed row is delivering
+    -- until its turn starts; rows a dead process left delivering go back to pending.
     status          TEXT NOT NULL DEFAULT 'pending',
+    claimed_at      TIMESTAMPTZ,
     error           TEXT NOT NULL DEFAULT '',
     turn_id         TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -122,8 +124,11 @@ CREATE TABLE IF NOT EXISTS thread_wakeups (
 CREATE INDEX IF NOT EXISTS idx_thread_wakeups_due ON thread_wakeups (fire_at) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_thread_wakeups_thread ON thread_wakeups (thread_id, status, fire_at);
 
--- A thread an automation run started (new-thread mode, Test): hidden from the sidebar and from
--- thread lists by default, shown on the Threads page behind the Automations filter and in the
--- automation's Events. A captain or a standing thread it reuses is not marked.
-ALTER TABLE threads ADD COLUMN IF NOT EXISTS automation_id TEXT REFERENCES automations(id) ON DELETE SET NULL;
+-- A thread an automation run started (new-thread mode, Test): hidden from the sidebar and the
+-- Threads page by default, shown behind the Threads page's Automations filter and in the
+-- automation's Events. A captain or a standing thread it reuses is not marked. automation_run is
+-- the hidden marker and outlives the automation (deleting an automation must not turn its run
+-- threads into ordinary ones); automation_id is a plain reference with no foreign key.
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS automation_run BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS automation_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_threads_automation ON threads (automation_id) WHERE automation_id IS NOT NULL;

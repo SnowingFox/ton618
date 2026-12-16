@@ -366,3 +366,72 @@ func TestEnsureOutcomeCheck(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// Review #12: a wake-up claimed by a process that died before delivering it is not lost: the
+// next leader puts it back and delivers it once.
+func TestWakeupClaimedButNotDeliveredIsRequeued(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	w, err := f.svc.ScheduleWakeup(ctx, automations.WakeupInput{
+		WorkspaceID: db.DefaultWorkspaceID, ThreadID: f.captain.ID, FireAt: f.clock.Add(2 * time.Minute),
+		Message: "Check CI", CreatedBy: db.DefaultUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A process claims it and dies before delivery.
+	claimed, err := f.store.ClaimDueWakeups(ctx, f.clock.Add(3*time.Minute), 10)
+	if err != nil || len(claimed) != 1 || claimed[0].Status != protocol.WakeupDelivering {
+		t.Fatalf("claim = %+v %v", claimed, err)
+	}
+	// It is still waiting from the thread's point of view? No: it is neither pending nor fired.
+	got, _ := f.store.GetWakeup(ctx, w.ID)
+	if got.Status != protocol.WakeupDelivering {
+		t.Fatalf("status after claim = %s", got.Status)
+	}
+	// A new leader, a while later, re-queues and delivers it.
+	later := f.clock.Add(10 * time.Minute)
+	next := automations.NewService(f.store, automations.Hooks{Send: f.send.send}, automations.Options{Now: func() time.Time { return later }, Logf: func(string, ...any) {}})
+	next.RecoverStale(ctx)
+	next.Tick(ctx)
+	next.Tick(ctx)
+	if f.send.count() != 1 {
+		t.Fatalf("deliveries = %d, want 1", f.send.count())
+	}
+	got, _ = f.store.GetWakeup(ctx, w.ID)
+	if got.Status != protocol.WakeupFired || got.TurnID == "" {
+		t.Fatalf("after recovery = %+v", got)
+	}
+}
+
+// Review #5: deleting an automation keeps its run threads marked (hidden), not ordinary.
+func TestRunThreadsKeepTheirMarkerAfterDelete(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a := f.automation(t, db.AutomationRow{})
+	th, err := f.store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "run", AutomationID: a.ID, Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.store.DeleteThread(context.Background(), th.ID) })
+	if err := f.store.DeleteAutomation(ctx, a.WorkspaceID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := f.store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: db.DefaultWorkspaceID, Automations: "hidden", Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range hidden {
+		if x.ID == th.ID {
+			t.Fatal("run thread became an ordinary thread after its automation was deleted")
+		}
+	}
+	only, _ := f.store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: db.DefaultWorkspaceID, Automations: "only", Limit: 500})
+	found := false
+	for _, x := range only {
+		found = found || x.ID == th.ID
+	}
+	if !found {
+		t.Fatal("run thread missing from automations=only")
+	}
+}

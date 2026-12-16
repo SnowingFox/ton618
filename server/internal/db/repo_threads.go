@@ -50,9 +50,9 @@ type ThreadFilter struct {
 	// ParentThreadID lists that thread's side threads (TON-163). Without it, side threads are
 	// left out: they live in their parent's side panel, not in thread lists.
 	ParentThreadID string
-	// Automations: "" hides threads an automation run started (the default: the sidebar),
-	// "shown" includes them, "only" lists only them (TON-168). AutomationID lists one
-	// automation's run threads.
+	// Automations filters threads an automation run started (TON-168): "" includes them (every
+	// internal caller), "hidden" leaves them out (the sidebar and Threads page default),
+	// "shown" includes them, "only" lists only them. AutomationID lists one automation's runs.
 	Automations  string
 	AutomationID string
 	Limit        int
@@ -193,7 +193,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids,
-			parent_thread_id, automation_id
+			parent_thread_id, automation_id, automation_run
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -202,7 +202,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
 			$30, $30, $30, $32, $33, $34,
-			$35, $36
+			$35, $36, $37
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -211,7 +211,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
 		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
-		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID)))
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID), strings.TrimSpace(t.AutomationID) != ""))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -286,9 +286,9 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND (CASE WHEN $19 = '' THEN parent_thread_id IS NULL ELSE parent_thread_id = $19 END)
 			AND (CASE
 				WHEN $21 <> '' THEN automation_id = $21
-				WHEN $20 = 'only' THEN automation_id IS NOT NULL
-				WHEN $20 = 'shown' THEN TRUE
-				ELSE automation_id IS NULL END)
+				WHEN $20 = 'only' THEN automation_run
+				WHEN $20 = 'hidden' THEN NOT automation_run
+				ELSE TRUE END)
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,

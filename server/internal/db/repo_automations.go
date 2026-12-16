@@ -829,8 +829,10 @@ func (d *DB) CancelThreadWakeups(ctx context.Context, threadID string) ([]string
 	return ids, rows.Err()
 }
 
-// ClaimDueWakeups atomically marks up to limit pending wake-ups due at or before now as fired
-// and returns them; a concurrent claimer skips the locked rows, so each fires once.
+// ClaimDueWakeups atomically moves up to limit pending wake-ups due at or before now to
+// delivering (claimed_at = now) and returns them; a concurrent claimer skips the locked rows, so
+// each is delivered once. SetWakeupResult then records fired or failed; RequeueStaleWakeups puts
+// back rows a dead process left delivering.
 func (d *DB) ClaimDueWakeups(ctx context.Context, now time.Time, limit int) ([]WakeupRow, error) {
 	if limit <= 0 {
 		limit = 50
@@ -843,7 +845,7 @@ func (d *DB) ClaimDueWakeups(ctx context.Context, now time.Time, limit int) ([]W
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
-		UPDATE thread_wakeups w SET status = 'fired', fired_at = NOW()
+		UPDATE thread_wakeups w SET status = 'delivering', claimed_at = $1
 		FROM due WHERE w.id = due.id
 		RETURNING w.id
 	`, now, limit)
@@ -878,9 +880,24 @@ func (d *DB) SetWakeupResult(ctx context.Context, id, turnID, errText string) er
 	if errText != "" {
 		status = "failed"
 	}
-	_, err := d.pool.Exec(ctx, `UPDATE thread_wakeups SET status = $2, turn_id = $3, error = $4 WHERE id = $1`,
-		id, status, nullableString(turnID), errText)
+	_, err := d.pool.Exec(ctx, `
+		UPDATE thread_wakeups SET status = $2, turn_id = $3, error = $4, fired_at = NOW()
+		WHERE id = $1 AND status IN ('delivering', 'pending')
+	`, id, status, nullableString(turnID), errText)
 	return err
+}
+
+// RequeueStaleWakeups puts wake-ups a process claimed but never finished (it died or was
+// reloaded mid-delivery) back to pending, so the next tick delivers them; it returns how many.
+func (d *DB) RequeueStaleWakeups(ctx context.Context, claimedBefore time.Time) (int64, error) {
+	tag, err := d.pool.Exec(ctx, `
+		UPDATE thread_wakeups SET status = 'pending', claimed_at = NULL
+		WHERE status = 'delivering' AND claimed_at < $1
+	`, claimedBefore)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // NextPendingWakeups returns each thread's soonest pending wake-up (Thread.waiting).
