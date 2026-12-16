@@ -168,16 +168,28 @@ func (s *Server) automationView(r *http.Request, a db.AutomationRecord) protocol
 	return s.automationViews(r, []db.AutomationRecord{a})[0]
 }
 
-func (s *Server) broadcastAutomation(evType string, a db.AutomationRecord, view *protocol.Automation) {
-	if s.realtimeHub == nil {
+// broadcastAutomation tells clients an automation changed: ids only, to whoever may see its
+// target (see broadcastScopedAutomationEvent). Deleted ones are scoped by the copy we still hold.
+func (s *Server) broadcastAutomation(evType string, a db.AutomationRecord, _ *protocol.Automation) {
+	if s.realtimeHub == nil && s.automationEventSink == nil {
 		return
 	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID:  a.WorkspaceID,
-		Type:         evType,
-		AutomationID: a.ID,
-		Automation:   view,
-	})
+	if evType == "automation.deleted" {
+		ev := protocol.WorkspaceEvent{WorkspaceID: a.WorkspaceID, Type: evType, AutomationID: a.ID}
+		target := a.CaptainID
+		if target == "" {
+			target = a.StandingThreadID
+		}
+		if target != "" {
+			th, err := s.db.GetThread(context.Background(), target)
+			if err != nil || !ev.ScopeToThread(th) {
+				return
+			}
+		}
+		s.emitAutomationEvent(ev)
+		return
+	}
+	s.broadcastScopedAutomationEvent(protocol.WorkspaceEvent{WorkspaceID: a.WorkspaceID, Type: evType, AutomationID: a.ID})
 }
 
 /* -------------------------------------------------------------------------- */
@@ -628,6 +640,14 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 			triggers = automations.RescheduleFrom(a.Triggers, now)
 		}
 	}
+	// A captain's turn may refine its own draft, but anything it changes about what runs, when,
+	// where or on which model goes back to its owner: the automation returns to pending and off,
+	// whatever was approved before (review: approved drafts must not be re-armed by the agent).
+	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn && automationSubstanceChanged(a.AutomationRow, row, in) {
+		row.Approval = string(protocol.AutomationApprovalPending)
+		row.Enabled = false
+		row.DisabledReason = ""
+	}
 	rec, err := s.db.UpdateAutomation(r.Context(), row, triggers)
 	if err != nil {
 		handleDBError(w, err, "update automation failed")
@@ -636,6 +656,19 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 	view := s.automationView(r, rec)
 	s.broadcastAutomation("automation.updated", rec, &view)
 	writeJSON(w, http.StatusOK, view)
+}
+
+// automationSubstanceChanged reports whether an update changes what an automation does: its
+// instructions, triggers, target, thread mode, model, run condition or daily cap.
+func automationSubstanceChanged(before, after db.AutomationRow, in protocol.UpdateAutomationInput) bool {
+	return in.Triggers != nil ||
+		before.Instructions != after.Instructions ||
+		before.Preflight != after.Preflight ||
+		before.TargetKind != after.TargetKind || before.CaptainID != after.CaptainID || before.ProjectID != after.ProjectID ||
+		before.ThreadMode != after.ThreadMode ||
+		before.ModelKey != after.ModelKey || before.RouteID != after.RouteID || before.Harness != after.Harness ||
+		before.MaxRunsPerDay != after.MaxRunsPerDay ||
+		(in.Enabled != nil && *in.Enabled && !before.Enabled)
 }
 
 func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {

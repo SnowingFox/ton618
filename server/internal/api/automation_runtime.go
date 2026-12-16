@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -31,10 +34,76 @@ func (s *Server) AutomationHooks() automations.Hooks {
 	if s.coordinator != nil {
 		h.Send = s.coordinator.SendOrSteer
 	}
-	if s.realtimeHub != nil {
-		h.Broadcast = s.realtimeHub.BroadcastWorkspaceEvent
+	if s.realtimeHub != nil || s.automationEventSink != nil {
+		h.Broadcast = s.broadcastScopedAutomationEvent
 	}
 	return h
+}
+
+// emitAutomationEvent delivers a scoped automation event (the test sink, else the hub).
+func (s *Server) emitAutomationEvent(ev protocol.WorkspaceEvent) {
+	if s.automationEventSink != nil {
+		s.automationEventSink(ev)
+		return
+	}
+	if s.realtimeHub != nil {
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+	}
+}
+
+// broadcastScopedAutomationEvent sends an automation or wake-up event to the people who may see
+// it, and carries ids only (no instructions, no wake message, no run reason): clients refetch
+// through the access-checked API. The audience is the thread the event is about (a wake-up's
+// thread), else the automation's captain or standing thread; a project automation goes to the
+// workspace (projects are visible to every member). Events nobody may see are dropped.
+func (s *Server) broadcastScopedAutomationEvent(ev protocol.WorkspaceEvent) {
+	if (s.realtimeHub == nil && s.automationEventSink == nil) || s.db == nil {
+		return
+	}
+	ctx := context.Background()
+	out := protocol.WorkspaceEvent{
+		WorkspaceID:  ev.WorkspaceID,
+		Type:         ev.Type,
+		AutomationID: ev.AutomationID,
+		ThreadID:     ev.ThreadID,
+	}
+	if ev.AutomationRun != nil && out.AutomationID == "" {
+		out.AutomationID = ev.AutomationRun.AutomationID
+	}
+	if ev.Wakeup != nil && out.ThreadID == "" {
+		out.ThreadID = ev.Wakeup.ThreadID
+	}
+	scopeThread := out.ThreadID
+	if scopeThread == "" && out.AutomationID != "" {
+		a, err := s.db.GetAutomationAnyWorkspace(ctx, out.AutomationID)
+		if err != nil {
+			// Deleted: say so to the workspace by id only (lists drop it on refetch).
+			if ev.Type != "automation.deleted" {
+				return
+			}
+		} else {
+			out.WorkspaceID = a.WorkspaceID
+			switch {
+			case a.CaptainID != "":
+				scopeThread = a.CaptainID
+			case a.StandingThreadID != "":
+				scopeThread = a.StandingThreadID
+			}
+		}
+	}
+	if scopeThread != "" {
+		th, err := s.db.GetThread(ctx, scopeThread)
+		if err != nil || !out.ScopeToThread(th) {
+			return
+		}
+		if out.WorkspaceID == "" {
+			out.WorkspaceID = th.WorkspaceID
+		}
+	}
+	if out.WorkspaceID == "" {
+		return
+	}
+	s.emitAutomationEvent(out)
 }
 
 // SetAutomations attaches the automations service (main wires it after both exist).
@@ -130,9 +199,15 @@ func (s *Server) checkWakeupSender(ctx context.Context, w db.WakeupRow, th proto
 	return nil
 }
 
-// createAutomationRunThread starts the thread a run works in, as the run-as user:
-//   - captain target: a crew thread of the captain, on the captain's crew target and model;
-//   - project target: a thread in the project, on its target and defaults.
+// createAutomationRunThread starts the thread a run works in, as the run-as user, with the
+// same placement rules as POST /api/threads (handleCreateThread):
+//   - captain target: a crew thread of the captain on its crew target, machine and model, in
+//     the captain's project checkout (never the bot home), under its MaxConcurrentCrew (a full
+//     crew is an automations.SkipError, so the run is recorded as skipped with the reason);
+//   - project target: a thread in the project on its target and defaults; a cloud project
+//     (no device) runs on a fresh cloud machine, or fails when machines are off. It never
+//     falls back to this server's own machine;
+//   - visibility follows the captain (crew) or the workspace default, and AllowPrivateThreads.
 func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationRecord, title string) (protocol.Thread, error) {
 	th := protocol.Thread{
 		AutomationID:    a.ID,
@@ -144,53 +219,107 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		Effort:          protocol.EffortHigh,
 		PermissionMode:  "bypassPermissions",
 	}
+	var visibility string
+	var unlock func()
+	var machineID string
+	var proj *protocol.Project
 	switch protocol.AutomationTargetKind(a.TargetKind) {
 	case protocol.AutomationTargetCaptain:
 		cap, err := s.db.GetThread(ctx, a.CaptainID)
 		if err != nil {
 			return protocol.Thread{}, errors.New("The captain was removed")
 		}
+		// Crew limit, under the same per-bot lock as crew started by hand or by the agent.
+		v, _ := crewCreateLocks.LoadOrStore(cap.ID, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		mu.Lock()
+		unlock = mu.Unlock
+		n, err := s.db.CountActiveCrew(ctx, cap.WorkspaceID, cap.ID, "")
+		if err != nil {
+			unlock()
+			return protocol.Thread{}, err
+		}
+		if limit := botMaxConcurrentCrew(cap); n >= limit {
+			unlock()
+			return protocol.Thread{}, automations.SkipError(fmt.Sprintf("%s already has %d running crew (limit %d)", firstNonEmptyStr(cap.Title, "The captain"), n, limit))
+		}
 		d := crewDefaultsFor(cap)
 		th.CaptainID = cap.ID
 		th.ProjectID = cap.ProjectID
-		th.Visibility = cap.Visibility
 		th.EditorUserIDs = append([]string{cap.CreatedByUserID}, cap.EditorUserIDs...)
-		th.TargetID = d.targetID
+		visibility = cap.Visibility
 		th.Harness = d.harness
 		th.ModelKey, th.RouteID = d.modelKey, d.routeID
 		if d.effort != "" {
 			th.Effort = d.effort
 		}
+		th.TargetID = d.targetID
 		if d.machineID != "" {
-			if m, err := s.db.GetMachine(ctx, d.machineID); err == nil && m.TargetID != "" {
-				th.TargetID = m.TargetID
+			m, err := s.db.GetMachine(ctx, d.machineID)
+			if err != nil || m.TargetID == "" {
+				unlock()
+				return protocol.Thread{}, errors.New("The captain's crew machine is gone")
 			}
+			th.TargetID, machineID = m.TargetID, m.ID
 		}
 		if th.TargetID == "" {
 			th.TargetID = cap.TargetID
 		}
-		if th.ProjectID != "" && th.TargetID == cap.TargetID {
-			th.Cwd = ""
+		if cap.ProjectID != "" {
+			if p, err := s.db.GetProject(ctx, cap.ProjectID); err == nil && p.WorkspaceID == a.WorkspaceID {
+				proj = &p
+			}
 		}
-		if th.Cwd == "" && th.TargetID == cap.TargetID {
-			th.Cwd = cap.Cwd
-		}
+		// The crew works in the project checkout, never in the captain's home folder.
+		th.Cwd = ""
 	case protocol.AutomationTargetProject:
-		proj, err := s.db.GetProject(ctx, a.ProjectID)
+		p, err := s.db.GetProject(ctx, a.ProjectID)
 		if err != nil {
 			return protocol.Thread{}, errors.New("The project was removed")
 		}
-		th.ProjectID = proj.ID
-		th.TargetID = proj.TargetID
-		th.Cwd = proj.Cwd
-		th.Harness = proj.DefaultHarness
-		th.ModelKey, th.RouteID = proj.DefaultModelKey, proj.DefaultRouteID
-		th.Visibility = "workspace"
+		proj = &p
+		th.ProjectID = p.ID
+		th.TargetID = p.TargetID
+		th.Harness = p.DefaultHarness
+		th.ModelKey, th.RouteID = p.DefaultModelKey, p.DefaultRouteID
+		if strings.TrimSpace(p.TargetID) == "" {
+			// A cloud project (TON-74): a sleeping cloud machine for this run, like runOn=cloud.
+			if s.machines == nil {
+				return protocol.Thread{}, errors.New("This project runs on cloud machines, which are not enabled on this server")
+			}
+			m, err := s.machines.Create(ctx, lifecycle.CreateInput{
+				WorkspaceID: a.WorkspaceID, OwnerUserID: a.RunAsUserID, Name: firstNonEmptyStr(title, "Automation run"),
+				ProjectID: p.ID, Start: false,
+			})
+			if err != nil {
+				return protocol.Thread{}, fmt.Errorf("Couldn't start a cloud machine: %v", err)
+			}
+			th.TargetID, machineID = m.TargetID, m.ID
+		}
 	default:
 		return protocol.Thread{}, errors.New("unknown automation target")
 	}
-	if th.TargetID == "" {
-		th.TargetID = db.DefaultLocalTargetID
+	if unlock != nil {
+		defer unlock()
+	}
+	if strings.TrimSpace(th.TargetID) == "" {
+		return protocol.Thread{}, errors.New("No device or machine to run on")
+	}
+	if proj != nil {
+		// The project's folder on this target: its own folder on its own target, a recorded
+		// checkout elsewhere, or (a repository on another target) the coordinator clones it at
+		// turn start.
+		switch {
+		case th.TargetID == proj.TargetID:
+			th.Cwd = proj.Cwd
+		default:
+			if recorded := s.projectCwdOnTarget(ctx, *proj, th.TargetID); recorded != "" && strings.TrimSpace(proj.RepoURL) == "" {
+				th.Cwd = recorded
+			}
+		}
+		if th.Harness == "" {
+			th.Harness = proj.DefaultHarness
+		}
 	}
 	if th.Harness == "" {
 		th.Harness = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -200,7 +329,8 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		th.Harness = harnessOrDefault(protocol.HarnessID(a.Harness), string(th.Harness))
 		th.ModelKey, th.RouteID = a.ModelKey, a.RouteID
 	}
-	if p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID); ok {
+	th.Visibility = s.resolveRunVisibility(ctx, a.WorkspaceID, visibility)
+	if p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID); ok && machineID == "" {
 		if tgt, err := s.db.GetTarget(ctx, th.TargetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {
 			return protocol.Thread{}, errors.New("The run would use another member's personal device")
 		}
@@ -208,6 +338,11 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 	created, err := s.db.CreateThread(ctx, th)
 	if err != nil {
 		return protocol.Thread{}, err
+	}
+	if machineID != "" {
+		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
+			return protocol.Thread{}, err
+		}
 	}
 	if s.realtimeHub != nil {
 		cp := created
@@ -217,6 +352,34 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		}
 	}
 	return created, nil
+}
+
+// resolveRunVisibility is handleCreateThread's rule: the requested visibility (a captain's, for
+// its crew), else the workspace default; private only where the workspace allows it.
+func (s *Server) resolveRunVisibility(ctx context.Context, workspaceID, requested string) string {
+	ws, err := s.db.GetWorkspace(ctx, workspaceID)
+	switch requested {
+	case "private":
+		if err == nil && !ws.AllowPrivateThreads {
+			return "workspace"
+		}
+		return "private"
+	case "workspace":
+		return "workspace"
+	}
+	if err == nil && ws.DefaultThreadVisibility == "private" && ws.AllowPrivateThreads {
+		return "private"
+	}
+	return "workspace"
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // startTurnFrom is a StartTurnInput for a message a person caused (an approval decision).

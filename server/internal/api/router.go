@@ -128,6 +128,9 @@ type Server struct {
 
 	// automations runs scheduled automations and wake-ups (TON-168); nil = 503 on their routes.
 	automations *automations.Service
+	// automationEventSink, when set, receives automation and wake-up events instead of the hub
+	// (tests observe the scoping without a socket).
+	automationEventSink func(protocol.WorkspaceEvent)
 }
 
 type cachedDiscoveryEntry struct {
