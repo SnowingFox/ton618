@@ -7,6 +7,7 @@ import type {
   ThreadWakeup,
   UpdateAutomationInput,
 } from '@ton618/core/protocol';
+import { createHash } from 'node:crypto';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -121,11 +122,13 @@ export const parseDuration = (raw: string): number => {
   if (!v) throw new SilentError('Give a duration like 2h, 30m or 1d.');
   let total = 0;
   let rest = v;
-  const re = /^(\d+(?:\.\d+)?)(s|sec|secs|m|min|mins|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)/;
+  // Longest unit names first, so `30min`, `2hours`, `1day` and `90secs` don't stop at m/h/d/s.
+  const re = /^(\d+(?:\.\d+)?)(seconds|second|secs|sec|s|minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day|d|weeks|week|w)(?![a-z])/;
   while (rest) {
     const m = re.exec(rest);
     if (!m) throw new SilentError(`"${raw}" is not a duration (use 2h, 30m, 1d, 1h30m)`);
-    total += Number(m[1]) * UNIT_MS[m[2]![0]!]!;
+    const unit = m[2]!.startsWith('mi') || m[2] === 'm' ? 'm' : m[2]![0]!;
+    total += Number(m[1]) * UNIT_MS[unit]!;
     rest = rest.slice(m[0].length);
   }
   return Math.round(total);
@@ -434,7 +437,9 @@ export const runAutomationsCommand = async (
       if (input.triggers.length === 0 && !options.manualOnly) {
         throw new SilentError('Add a schedule (--every weekday --at 09:00, --cron, or --once), or pass --manual-only for Run now only.');
       }
-      const requestId = `cli-${Buffer.from(`${name}|${input.captainId ?? input.projectId ?? ''}|${JSON.stringify(input.triggers)}`).toString('base64url').slice(0, 40)}`;
+      // One key per distinct request: a retried identical create returns the same automation,
+      // anything that differs (name, target, instructions, schedule, settings) is a new one.
+      const requestId = `cli-${createHash('sha256').update(JSON.stringify(input)).digest('hex')}`;
       const created = await withApiHints(hints(), () => client.createAutomation(input, requestId));
       return print(created, 'Created');
     }

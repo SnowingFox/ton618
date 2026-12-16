@@ -45,6 +45,15 @@ describe('schedule flags', () => {
     expect(parseDuration('1h30m')).toBe(5_400_000);
     expect(parseDuration('1d')).toBe(86_400_000);
     expect(() => parseDuration('soon')).toThrow();
+    // Long unit names (review #11).
+    expect(parseDuration('30min')).toBe(1_800_000);
+    expect(parseDuration('45mins')).toBe(2_700_000);
+    expect(parseDuration('2hours')).toBe(7_200_000);
+    expect(parseDuration('1day')).toBe(86_400_000);
+    expect(parseDuration('90secs')).toBe(90_000);
+    expect(parseDuration('1hour30minutes')).toBe(5_400_000);
+    expect(parseDuration('1week')).toBe(604_800_000);
+    expect(() => parseDuration('2hx')).toThrow();
   });
 
   test('HH:MM is the next such time in the zone (today, else tomorrow)', () => {
@@ -98,6 +107,38 @@ describe('ton automations', () => {
       triggers: [{ kind: 'schedule', cron: '0 9 * * 1-5', timezone: 'Asia/Shanghai' }],
     });
     expect(stripAnsi(output.stdout)).toContain('waits for your owner to approve it');
+  });
+
+  test('idempotency key covers the whole request (review #9)', async () => {
+    const keys: string[] = [];
+    const { runtime } = createTestRuntime(
+      ({ method, path, headers }) => {
+        if (method === 'POST' && path === '/api/automations') {
+          keys.push(headers.get('Idempotency-Key') ?? '');
+          return { status: 201, body: AUTO };
+        }
+        return { status: 404, body: { message: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID }, now: () => NOW }
+    );
+    const base = ['node', 'ton', 'automations', 'create', '--name', 'Same name', '--every', 'day', '--at', '09:00', '--tz', 'UTC'];
+    await runCli([...base, '--instructions', 'first'], '/repo', runtime);
+    await runCli([...base, '--instructions', 'first'], '/repo', runtime);
+    await runCli([...base, '--instructions', 'second'], '/repo', runtime);
+    expect(keys[0]).toMatch(/^cli-[0-9a-f]{64}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  test('wake in accepts long unit names', async () => {
+    const { runtime, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === `/api/threads/${THREAD_ID}/wakeups`) return { status: 201, body: { id: 'w', threadId: THREAD_ID, fireAt: '2026-12-16T12:30:00Z', message: 'x', source: 'timer', status: 'pending', createdAt: NOW.toISOString() } };
+      return { status: 404, body: { message: 'not found' } };
+    }, { env: { TON618_THREAD_ID: THREAD_ID }, now: () => NOW });
+    expect(await runCli(['node', 'ton', 'wake', 'in', '30min', '--message', 'x'], '/repo', runtime)).toBe(0);
+    expect((requests.at(-1)?.body as { fireAt: string }).fireAt).toBe('2026-12-16T12:30:00Z');
+    expect(await runCli(['node', 'ton', 'wake', 'in', '2hours', '--message', 'x'], '/repo', runtime)).toBe(0);
+    expect((requests.at(-1)?.body as { fireAt: string }).fireAt).toBe('2026-12-16T14:00:00Z');
   });
 
   test('create needs a schedule unless --manual-only', async () => {
