@@ -1,0 +1,74 @@
+---
+title: "Automations & wake-ups"
+description: "Run a prompt on a schedule, and let a thread wake itself up later."
+---
+
+ton618 threads can sleep and be woken. Two things wake them: **automations** (stored prompts that
+run on a schedule or on demand) and **wake-ups** (a reminder an agent sets for itself). Crew
+updates and outcome checks wake captains the same way.
+
+## Automations
+
+An automation is a name, instructions, where it runs, and one or more triggers.
+
+- **Where it runs.** A captain (the captain wakes up with the instructions, in its own standing
+  thread or a fresh crew thread per run) or a project (a new project thread per run, or one
+  standing thread that keeps its context).
+- **Triggers.** A schedule: a 5-field cron in an IANA timezone, at most once every 5 minutes, with
+  presets (Daily, Weekdays, Weekly, Hourly) in the editor. Or a one-time run at a set time. Run now
+  is always available.
+- **Run as.** Every run acts as its owner, with their access, devices and models. The owner is
+  re-checked on each run: if they left the workspace or lost access to the captain, the run fails
+  and the automation turns itself off with the reason.
+- **Model.** The thread's current model, or a pinned one. A pinned model is never swapped for
+  another: if it can't run, the run fails visibly.
+- **Daily cap.** With `max runs per day`, a run over the cap is recorded as **skipped** with the
+  reason, so you can see it happened.
+- **Run only when.** An optional plain-language condition. The agent checks it first and, when it
+  does not hold, answers `[skip] <reason>`; the run is recorded as skipped.
+
+Runs that came due while the server was down fold into **one** run, which records how many it
+stands for. Daylight saving time is handled on the wall clock: a 9:00 schedule stays at 9:00 local
+time; a time that doesn't exist on a spring-forward day runs right after the gap; a repeated hour
+runs once.
+
+### Where to find them
+
+- **Automations** in the sidebar's bottom bar (and the Captains page): My automations, All
+  automations and Scheduled, grouped by Needs approval, Active and Off, with templates below.
+- The automation page: triggers, instructions, the run history (ran, skipped and failed with their
+  reasons, folded runs, the thread each run used, its cost) and 30 days of usage.
+- **Captain settings → Automations**: the automations that report to that captain.
+
+Threads that an automation run starts stay out of the sidebar. The Threads page shows them behind
+its **Automations** filter, and each run links to its thread.
+
+### Captains propose, you approve
+
+A captain can draft an automation from chat with `ton automations create`, after confirming the
+name, schedule and instructions with you. A draft stays **off** until you press **Approve** on
+the automation page (or the card in chat); it then runs as you.
+
+```bash
+ton automations create --name "Daily PR sweep" \
+  --instructions "Sweep open PRs, nudge stale ones, post a summary" \
+  --every weekday --at 09:00 --tz Asia/Shanghai --mode single --max-per-day 2
+```
+
+## Wake-ups
+
+An agent that promises to check back later sets a wake-up and ends its turn instead of waiting:
+
+```bash
+ton wake in 2h --message "Check the deploy: health, smoke, error rate"
+ton wake at 09:00 --tz Asia/Shanghai --message "Post the standup summary"
+ton wake list
+ton wake cancel <id>
+```
+
+Wake-ups are at most 7 days out. While one is pending, the thread's last line reads
+**Waiting until 9:00 · Reminder you set** with a **Stop** button, and the thread shows the slower
+Waiting dot grid. When it fires, the transcript shows a quiet wake row (**Reminder you set ·
+2h ago**, **Scheduled · Daily PR sweep**, **Outcome check · CI p90**) above the turn it started.
+
+See the [CLI reference](/docs/cli/automations) for every flag.
