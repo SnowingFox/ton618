@@ -4,7 +4,9 @@ import {
   ArchiveRestore,
   Check,
   ChevronRight,
+  Cloud,
   Filter,
+  Laptop,
   Lock,
   Pin,
   PinOff,
@@ -376,6 +378,9 @@ function ThreadsPageRow({
   const title = thread.title || (thread.isCaptain ? "Captain" : "Untitled thread");
   const project = thread.projectId ? ctx.projectsById.get(thread.projectId) : undefined;
   const target = ctx.targetsById.get(thread.targetId);
+  // Where the thread runs: a cloud machine (or container) vs. a device.
+  const onCloud = Boolean(target && (isMachineTarget(target) || target.kind === "docker"));
+  const EnvIcon = onCloud ? Cloud : Laptop;
   const access = threadAccess(thread, ctx.me);
   const href = thread.isCaptain ? `/bots/${thread.id}` : `/threads/${thread.id}`;
   const model = ctx.modelName(thread);
@@ -397,7 +402,19 @@ function ThreadsPageRow({
           {thread.isCaptain ? (
             <CaptainAvatar avatar={thread.captainAvatar} name={title} seed={thread.id} size={18} />
           ) : (
-            <ThreadGlyph threadId={thread.id} status={thread.status} size={14} />
+            <ThreadGlyph
+              threadId={thread.id}
+              status={thread.status}
+              size={14}
+              title={onCloud ? "Cloud machine" : (target?.name ?? "Device")}
+              restIcon={
+                <EnvIcon
+                  aria-label={onCloud ? "Cloud machine" : "Device"}
+                  strokeWidth={1.75}
+                  className="size-3.5 text-muted-foreground-2"
+                />
+              }
+            />
           )}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">

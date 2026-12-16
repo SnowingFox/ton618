@@ -111,6 +111,29 @@ describe("ThreadsListPage", () => {
     expect(html).not.toContain("threads-filter-chip");
   });
 
+  test("a thread row's icon says where it runs: a device or the cloud", () => {
+    const html = render("/threads?view=all", [
+      [queryKeys.auth.me(), ME],
+      [
+        queryKeys.targets.all,
+        [
+          { id: "local", kind: "local", name: "MacBook Pro" },
+          { id: "vm", kind: "ssh", name: "Cloud box", machineId: "m-1" },
+        ],
+      ],
+      [
+        queryKeys.threads.list(threadsQueryParams("all", {})),
+        [
+          makeThread({ id: "t-dev", title: "On my Mac", targetId: "local" }),
+          makeThread({ id: "t-cloud", title: "On a cloud machine", targetId: "vm" }),
+        ],
+      ],
+    ]);
+    expect(html.split('aria-label="Device"').length - 1).toBe(1);
+    expect(html.split('aria-label="Cloud machine"').length - 1).toBe(1);
+    expect(html).not.toContain("lucide-message-square");
+  });
+
   test("an empty filtered list says so quietly and offers Clear filters", () => {
     const html = render("/threads?view=all&status=error", [
       [queryKeys.auth.me(), ME],
