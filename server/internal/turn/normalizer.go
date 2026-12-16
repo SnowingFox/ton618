@@ -1205,6 +1205,7 @@ func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) 
 			u.CostUSD = *ev.CostUSD
 		}
 		u.ContextUsedPercent = ev.ContextUsedPercent
+		u.ContextUsedTokens = ev.ContextUsedTokens
 		u.ContextWindow = ev.ContextWindow
 	}
 	u.TurnID = n.turnID

@@ -372,7 +372,10 @@ export interface ContextCategory {
 export interface ThreadContextUsage {
   threadId: string;
   harness: HarnessId;
-  /** "harness" = exact breakdown reported by the harness; "estimate" = derived from the last turn's usage */
+  /**
+   * "harness" = exact breakdown reported by the harness; "estimate" = the prompt size of the last
+   * turn's latest model request. An estimate with maxTokens 0 means no reading is known yet.
+   */
   source: "harness" | "estimate";
   usedTokens: number;
   maxTokens: number;

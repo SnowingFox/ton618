@@ -311,12 +311,68 @@ func TestClaudeResultUsageContextFromLastRequest(t *testing.T) {
 	if u.ContextUsedPercent == nil || math.Abs(*u.ContextUsedPercent-21.5) > 1e-9 {
 		t.Fatalf("context %% = %v, want 21.5 (43003 of 200000)", *u.ContextUsedPercent)
 	}
+	if u.ContextUsedTokens == nil || *u.ContextUsedTokens != 43003 {
+		t.Fatalf("context tokens = %v, want 43003 (not the summed counters)", u.ContextUsedTokens)
+	}
 
 	// No request usage seen: omit it.
 	evs = runClaudeReq(t, harness.TurnRequest{Model: opus},
 		resultFrame("sess-c", [4]int64{8, 10, 82000, 3000}, 0.1, map[string]mu{opus: {900000, 10, 5000000, 3000, 0, 0, 0.1, 200000}}))
 	if p := lastUsage(t, evs).ContextUsedPercent; p != nil {
 		t.Fatalf("context %% = %v, want nil without request usage", *p)
+	}
+}
+
+// messageDelta is a gateway-style message_delta that carries the request's prompt tokens.
+func messageDelta(in, cr, cw, out int64) map[string]any {
+	return map[string]any{"type": "stream_event", "event": map[string]any{
+		"type": "message_delta",
+		"delta": map[string]any{"stop_reason": "end_turn"},
+		"usage": map[string]any{
+			"input_tokens": in, "output_tokens": out, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw,
+		},
+	}}
+}
+
+// TON-159: Magpie sends message_start with zero usage and the request's prompt tokens only on
+// message_delta. The context reading is the LATEST request's prompt, never the result's summed
+// counters, and a delta that splits the prompt differently from message_start is not added to it.
+func TestClaudeContextFromMessageDeltaWhenStartIsZero(t *testing.T) {
+	evs := runClaudeReq(t, harness.TurnRequest{Model: opus},
+		messageStart(0, 0, 0),
+		messageDelta(1439, 0, 25046, 4),
+		messageStart(0, 0, 0),
+		messageDelta(2, 26485, 3100, 40),
+		// The turn's counters: two requests' prompts summed, far beyond what one request holds.
+		resultFrame("sess-m", [4]int64{1441, 44, 26485, 28146}, 0.2, map[string]mu{opus: {1441, 44, 26485, 28146, 0, 0, 0.2, 200000}}),
+	)
+	u := lastUsage(t, evs)
+	if u.ContextUsedTokens == nil || *u.ContextUsedTokens != 2+26485+3100 {
+		t.Fatalf("context tokens = %v, want %d (latest request)", u.ContextUsedTokens, 2+26485+3100)
+	}
+	if u.ContextUsedPercent == nil || math.Abs(*u.ContextUsedPercent-14.79) > 1e-9 {
+		t.Fatalf("context %% = %v, want 14.79", u.ContextUsedPercent)
+	}
+
+	// message_start and message_delta split the same prompt differently (seen on the Anthropic
+	// API): 18010 input at start, 90 + 768 + 17152 at delta. One request = one prompt, not two.
+	evs = runClaudeReq(t, harness.TurnRequest{Model: opus},
+		messageStart(18010, 0, 0),
+		messageDelta(90, 768, 17152, 3),
+		resultFrame("sess-n", [4]int64{90, 3, 768, 17152}, 0.1, map[string]mu{opus: {90, 3, 768, 17152, 0, 0, 0.1, 200000}}),
+	)
+	if got := lastUsage(t, evs).ContextUsedTokens; got == nil || *got != 18010 {
+		t.Fatalf("context tokens = %v, want 18010", got)
+	}
+
+	// A delta with only output tokens keeps message_start's reading.
+	evs = runClaudeReq(t, harness.TurnRequest{Model: opus},
+		messageStart(5, 40000, 2000),
+		messageDelta(0, 0, 0, 120),
+		resultFrame("sess-o", [4]int64{5, 120, 40000, 2000}, 0.1, map[string]mu{opus: {5, 120, 40000, 2000, 0, 0, 0.1, 200000}}),
+	)
+	if got := lastUsage(t, evs).ContextUsedTokens; got == nil || *got != 42005 {
+		t.Fatalf("context tokens = %v, want 42005", got)
 	}
 }
 

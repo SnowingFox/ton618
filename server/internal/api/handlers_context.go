@@ -129,23 +129,55 @@ func (s *Server) estimateThreadContextUsage(ctx context.Context, thread protocol
 		}
 	}
 
-	var usedTokens int64
-	if thread.LastUsage != nil {
-		if thread.LastUsage.ContextWindow != nil && *thread.LastUsage.ContextWindow > 0 {
-			maxTokens = int64(*thread.LastUsage.ContextWindow)
-		}
-		usedTokens = thread.LastUsage.InputTokens + thread.LastUsage.CacheReadTokens + thread.LastUsage.CacheWriteTokens
-	} else {
+	last := thread.LastUsage
+	if last == nil {
 		// Fall back to the latest turn_usage row if threads.last_usage isn't hydrated.
 		if usages, err := s.db.ListTurnUsage(ctx, thread.ID); err == nil && len(usages) > 0 {
-			last := usages[len(usages)-1]
-			if last.ContextWindow != nil && *last.ContextWindow > 0 {
-				maxTokens = int64(*last.ContextWindow)
-			}
-			usedTokens = last.InputTokens + last.CacheReadTokens + last.CacheWriteTokens
+			last = &usages[len(usages)-1]
 		}
 	}
+	usedTokens, known := int64(0), true
+	if last != nil {
+		if last.ContextWindow != nil && *last.ContextWindow > 0 {
+			maxTokens = int64(*last.ContextWindow)
+		}
+		usedTokens, known = latestPromptTokens(last)
+	}
+	return contextEstimate(thread, usedTokens, maxTokens, known)
+}
 
+// latestPromptTokens is how many tokens were in the context window after the latest model request
+// the usage row covers: the stored prompt size, else the stored percent × the window it was
+// measured against (rows from before context_used_tokens existed). known is false when the row has
+// neither (old Claude rows, Codex exec, OpenCode builds without usage_update).
+//
+// Never the row's input/cache counters (TON-159): they are summed over every request in the turn,
+// and each request re-reads the whole conversation, so a long turn reports millions of tokens on a
+// 258K window.
+func latestPromptTokens(u *protocol.TurnUsage) (int64, bool) {
+	if u.ContextUsedTokens != nil && *u.ContextUsedTokens > 0 {
+		return *u.ContextUsedTokens, true
+	}
+	if u.ContextUsedPercent != nil && u.ContextWindow != nil && *u.ContextWindow > 0 {
+		return int64(math.Round(*u.ContextUsedPercent / 100 * float64(*u.ContextWindow))), true
+	}
+	return 0, false
+}
+
+// contextEstimate builds the estimate payload. An unknown reading reports maxTokens 0, which the
+// composer reads as "no context data" and hides the ring, rather than guessing a number.
+func contextEstimate(thread protocol.Thread, usedTokens, maxTokens int64, known bool) protocol.ThreadContextUsage {
+	out := protocol.ThreadContextUsage{
+		ThreadID:   thread.ID,
+		Harness:    thread.Harness,
+		Source:     "estimate",
+		Categories: []protocol.ContextCategory{},
+		Model:      thread.ModelKey,
+		UpdatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if !known {
+		return out
+	}
 	if maxTokens <= 0 {
 		maxTokens = defaultContextLimit
 	}
@@ -157,35 +189,28 @@ func (s *Server) estimateThreadContextUsage(ctx context.Context, thread protocol
 		freeTokens = 0
 	}
 	pct := 0.0
-	if maxTokens > 0 && usedTokens > 0 {
+	if usedTokens > 0 {
 		pct = math.Round(float64(usedTokens)/float64(maxTokens)*10000) / 100
 		if pct > 100 {
 			pct = 100
 		}
 	}
-
-	return protocol.ThreadContextUsage{
-		ThreadID:   thread.ID,
-		Harness:    thread.Harness,
-		Source:     "estimate",
-		UsedTokens: usedTokens,
-		MaxTokens:  maxTokens,
-		Percent:    pct,
-		Categories: []protocol.ContextCategory{
-			{
-				ID:     "messages",
-				Label:  "Conversation",
-				Tokens: usedTokens,
-				Kind:   protocol.ContextCategoryUsed,
-			},
-			{
-				ID:     "free_space",
-				Label:  "Free space",
-				Tokens: freeTokens,
-				Kind:   protocol.ContextCategoryFree,
-			},
+	out.UsedTokens = usedTokens
+	out.MaxTokens = maxTokens
+	out.Percent = pct
+	out.Categories = []protocol.ContextCategory{
+		{
+			ID:     "messages",
+			Label:  "Conversation",
+			Tokens: usedTokens,
+			Kind:   protocol.ContextCategoryUsed,
 		},
-		Model:     thread.ModelKey,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		{
+			ID:     "free_space",
+			Label:  "Free space",
+			Tokens: freeTokens,
+			Kind:   protocol.ContextCategoryFree,
+		},
 	}
+	return out
 }

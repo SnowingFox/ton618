@@ -467,7 +467,10 @@ export interface TurnUsage {
   reasoningTokens?: number;
   totalTokens?: number;
   costUsd?: number;
+  /** Context window fill after the turn's LATEST model request (not the summed counters above). */
   contextUsedPercent?: number;
+  /** Prompt tokens of the turn's latest model request: what is in the context window now (TON-159). */
+  contextUsedTokens?: number;
   contextWindow?: number;
 }
 
