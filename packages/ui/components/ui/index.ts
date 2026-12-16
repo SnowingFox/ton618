@@ -54,6 +54,8 @@ export {
   MENU_ROW_CLASS,
 } from "./dropdown-menu"
 export { FilterChip, FILTER_CHIP_TRIGGER_CLASS, type FilterChipProps } from "./filter-chip"
+export { ViewTabs, type ViewTabItem } from "./view-tabs"
+export { PageTopBar, type PageCrumb } from "./page-top-bar"
 export { SectionLabel, CardEmpty, type SectionLabelProps } from "./section-label"
 export {
   SettingsDialog,
