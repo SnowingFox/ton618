@@ -75,6 +75,12 @@ const workspaceEventEnvelopeSchema = z.object({
     "flow.created",
     "flow.updated",
     "flow.deleted",
+    // Automations and wake-ups (TON-168).
+    "automation.created",
+    "automation.updated",
+    "automation.deleted",
+    "automation.run",
+    "wakeup.changed",
     // Keepalive reply to our ping, not a workspace event (see the pong deadline below).
     "pong",
   ]),

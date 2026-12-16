@@ -152,6 +152,8 @@ export * from "./github";
 export * from "./auth";
 export * from "./issues";
 export * from "./flows";
+export * from "./automations";
+export * from "./thread-waiting";
 export * from "./connectors";
 export * from "./model-connections";
 export * from "./dev-auth";

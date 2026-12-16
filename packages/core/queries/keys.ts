@@ -15,6 +15,7 @@ import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
+import type { ListAutomationsParams } from "../protocol/automations";
 import type {
   DevicePairing,
   Environment,
@@ -91,6 +92,15 @@ export const queryKeys = {
     detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
     events: (idOrCode: string, filter?: string) =>
       ["issues", "events", idOrCode, filter ?? "all"] as const,
+  },
+  automations: {
+    all: ["automations"] as const,
+    list: (params?: ListAutomationsParams) => ["automations", "list", params ?? {}] as const,
+    detail: (id: string) => ["automations", "detail", id] as const,
+  },
+  wakeups: {
+    all: ["wakeups"] as const,
+    thread: (threadId: string) => ["wakeups", "thread", threadId] as const,
   },
   flows: {
     all: ["flows"] as const,
@@ -849,6 +859,20 @@ export function applyWorkspaceEventToQueryClient(
       // Details carry the event timeline, which the event does not include.
       void queryClient.invalidateQueries({ queryKey: ["flows", "detail"] });
       if (!event.flow) void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
+      break;
+    }
+
+    case "automation.created":
+    case "automation.updated":
+    case "automation.deleted":
+    case "automation.run": {
+      // Lists carry usage and the last run, details the run history: refetch both.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.automations.all });
+      break;
+    }
+
+    case "wakeup.changed": {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wakeups.all });
       break;
     }
 

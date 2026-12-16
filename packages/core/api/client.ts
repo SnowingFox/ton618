@@ -1,4 +1,14 @@
 import type {
+  Automation,
+  AutomationDetail,
+  AutomationRun,
+  CreateAutomationInput,
+  CreateThreadWakeupInput,
+  ListAutomationsParams,
+  ThreadWakeup,
+  UpdateAutomationInput,
+} from "../protocol/automations";
+import type {
   ApprovalDecision,
   EffortLevel,
   HarnessId,
@@ -462,6 +472,10 @@ export interface ListThreadsParams {
   participantRole?: "creator";
   captainId?: string;
   isCaptain?: boolean;
+  /** Threads automation runs started (TON-168): hidden unless "shown"; "only" lists just them. */
+  automations?: "shown" | "only";
+  /** One automation's run threads. */
+  automationId?: string;
   q?: string;
   limit?: number;
   offset?: number;
@@ -945,6 +959,8 @@ interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
+  /** Extra request headers (e.g. Idempotency-Key). */
+  headers?: Record<string, string>;
   /** Internal: this is the one retry after a csrf_rejected (never retried again). */
   csrfRetried?: boolean;
 }
@@ -1039,6 +1055,7 @@ export class Ton618ApiClient {
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...this.defaultHeaders,
+      ...options.headers,
     };
 
     const token = this.getAuthToken?.();
@@ -1658,6 +1675,8 @@ export class Ton618ApiClient {
             role: params.participantRole,
             captainId: params.captainId,
             isCaptain: params.isCaptain,
+            automations: params.automations,
+            automationId: params.automationId,
             q: params.q,
             limit: params.limit,
             offset: params.offset,
@@ -3046,6 +3065,82 @@ export class Ton618ApiClient {
       method: "PUT",
       body: { path, content, by },
     });
+  }
+
+  // Automations (scheduled runs) and wake-ups (TON-168)
+  async listAutomations(params?: ListAutomationsParams, signal?: AbortSignal): Promise<Automation[]> {
+    const data = await this.request<unknown>("/api/automations", {
+      query: params
+        ? {
+            captainId: params.captainId,
+            projectId: params.projectId,
+            enabled: params.enabled,
+            mine: params.mine ? "true" : undefined,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return asArray<Automation>(data);
+  }
+
+  getAutomation(id: string, signal?: AbortSignal): Promise<AutomationDetail> {
+    return this.request<AutomationDetail>(`/api/automations/${enc(id)}`, { signal });
+  }
+
+  createAutomation(input: CreateAutomationInput, requestId?: string): Promise<Automation> {
+    return this.request<Automation>("/api/automations", {
+      method: "POST",
+      body: input,
+      headers: requestId ? { "Idempotency-Key": requestId } : undefined,
+    });
+  }
+
+  updateAutomation(id: string, patch: UpdateAutomationInput): Promise<Automation> {
+    return this.request<Automation>(`/api/automations/${enc(id)}`, { method: "PATCH", body: patch });
+  }
+
+  deleteAutomation(id: string): Promise<void> {
+    return this.request<void>(`/api/automations/${enc(id)}`, { method: "DELETE" });
+  }
+
+  async listAutomationRuns(id: string, limit?: number, signal?: AbortSignal): Promise<AutomationRun[]> {
+    const data = await this.request<unknown>(`/api/automations/${enc(id)}/runs`, { query: { limit }, signal });
+    return asArray<AutomationRun>(data);
+  }
+
+  runAutomation(id: string, test = false): Promise<AutomationRun> {
+    return this.request<AutomationRun>(`/api/automations/${enc(id)}/${test ? "test" : "run"}`, { method: "POST", body: {} });
+  }
+
+  decideAutomation(id: string, approve: boolean): Promise<Automation> {
+    return this.request<Automation>(`/api/automations/${enc(id)}/${approve ? "approve" : "reject"}`, { method: "POST", body: {} });
+  }
+
+  duplicateAutomation(id: string, to: { captainId?: string; projectId?: string; name?: string }): Promise<Automation> {
+    return this.request<Automation>(`/api/automations/${enc(id)}/duplicate`, { method: "POST", body: to });
+  }
+
+  async listWakeups(params?: { threadId?: string; status?: string }, signal?: AbortSignal): Promise<ThreadWakeup[]> {
+    const data = await this.request<unknown>("/api/wakeups", { query: params, signal });
+    return asArray<ThreadWakeup>(data);
+  }
+
+  async listThreadWakeups(threadId: string, signal?: AbortSignal): Promise<ThreadWakeup[]> {
+    const data = await this.request<unknown>(`/api/threads/${enc(threadId)}/wakeups`, { signal });
+    return asArray<ThreadWakeup>(data);
+  }
+
+  createThreadWakeup(threadId: string, input: CreateThreadWakeupInput): Promise<ThreadWakeup> {
+    return this.request<ThreadWakeup>(`/api/threads/${enc(threadId)}/wakeups`, { method: "POST", body: input });
+  }
+
+  stopThreadWakeups(threadId: string): Promise<{ cancelled: number }> {
+    return this.request<{ cancelled: number }>(`/api/threads/${enc(threadId)}/wakeups`, { method: "DELETE" });
+  }
+
+  cancelWakeup(id: string): Promise<void> {
+    return this.request<void>(`/api/wakeups/${enc(id)}`, { method: "DELETE" });
   }
 
   // Flows (captain plan graphs)
