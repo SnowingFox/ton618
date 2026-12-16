@@ -4,15 +4,15 @@ description: Run and supervise a fleet of coding agents from one workspace, on y
 icon: Rocket
 ---
 
-Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Codex and OpenCode wherever your code lives, and bots keep the work moving and only bring you what needs you.
+Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Codex and OpenCode wherever your code lives, and captains keep the work moving and only bring you what needs you.
 
-<Screenshot src="home-light.webp" alt="The ton618 home page: the composer over the pixel starfield, with projects and threads in the sidebar" />
+<Screenshot src="home-light.webp" alt="The ton618 home page: the composer over the pixel starfield, with Devices, Fleet, Captains and the captains list in the sidebar" />
 
 ## Start a thread from anywhere
 
 <Cards>
   <Card icon={<AppWindow />} title="Desktop" href="/docs/get-started/install#desktop-app">
-    macOS, Windows and Linux, with the embedded browser your agents can drive.
+    macOS and Linux, with the embedded browser your agents can drive.
   </Card>
   <Card icon={<Globe />} title="Web" href="/docs/get-started/install#web-app">
     The same workspace in any browser, down to phone width.
@@ -21,7 +21,7 @@ Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Code
     `ton threads create --message "…"` from a terminal, a script or another agent.
   </Card>
   <Card icon={<LarkLogo />} title="Lark" href="/docs/integrations/lark">
-    Message a bot in a direct chat or @-mention it in a group.
+    Message a captain in a direct chat or @-mention it in a group.
   </Card>
   <Card icon={<Github />} title="GitHub" href="/docs/integrations/github#issue-and-pr-mentions">
     Mention `@ton618` on an issue or pull request.
@@ -34,8 +34,14 @@ Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Code
 ## What ton618 handles
 
 <Cards>
-  <Card title="Bots & crew" href="/docs/agent/bots">
-    A bot runs a crew of threads for you, each in its own worktree, and tells you only what needs you.
+  <Card title="Captains & crew" href="/docs/agent/bots">
+    A captain runs a crew of threads for you, each in its own worktree, and tells you only what needs you.
+  </Card>
+  <Card title="Outcomes" href="/docs/agent/outcomes">
+    A captain owns a number you want moved, with a target, a budget you approve and scheduled checks.
+  </Card>
+  <Card title="Automations" href="/docs/agent/automations">
+    Prompts that run on a schedule, and reminders agents set to wake themselves up.
   </Card>
   <Card title="Machines" href="/docs/workspace/machines">
     Your computer, SSH hosts, paired devices, and cloud machines that sleep when idle.
@@ -44,7 +50,7 @@ Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Code
     Crew open PRs, stack them, and restack the chain when the bottom moves.
   </Card>
   <Card title="Issues" href="/docs/agent/issues">
-    A native tracker your bots file into, with `needs_you` when they are blocked on you.
+    A native tracker your captains file into, with `needs_you` when they are blocked on you.
   </Card>
   <Card title="Integrations" href="/docs/integrations/github">
     GitHub, Lark and MCP servers, configured once for every harness.
@@ -53,6 +59,21 @@ Run a fleet of coding agents from one workspace. ton618 drives Claude Code, Code
     Your subscriptions, Magpie and your own API keys in one catalog.
   </Card>
 </Cards>
+
+## Find your way around
+
+| Where | What's there |
+| --- | --- |
+| **New thread** (⌘N) | The home screen: pick a project, a harness and a model, and send |
+| **Devices** | Your computer, SSH hosts, paired devices and cloud machines |
+| **Fleet** | Every thread grouped by what needs you |
+| **Captains** | Your captains, their [outcomes](/docs/agent/outcomes) and [automations](/docs/agent/automations), and below it the captains list, each with its crew |
+| Bottom bar | Your avatar, then **Threads** (every thread in the workspace, with filters), **Issues**, **Projects** and **Automations** |
+| Avatar menu | Settings (⌘,), Usage, Open desktop app (in the browser), Appearance, Support, Switch workspace and, when you're signed in, Log out |
+
+<Screenshot src="account-menu.webp" alt="The avatar menu open at the bottom of the sidebar, next to the Threads, Issues, Projects and Automations icons" narrow />
+
+⌘K opens the command palette from anywhere: jump to a recent thread or a page, switch the theme, or create a thread or a captain.
 
 ## Keep going
 

@@ -6,7 +6,7 @@ icon: MessagesSquare
 
 A **thread** is a conversation with one coding agent. It has a harness (Claude Code, Codex or OpenCode), a model and route, an effort level, a target and working directory, and optionally its own git branch and worktree. Each message you send starts a **turn**: the harness runs, and its text, thinking, tool calls and file changes stream into the transcript live.
 
-<Screenshot src="thread.webp" alt="A thread transcript with the agent's summary, file change cards, and the composer showing the model and branch" />
+<Screenshot src="thread.webp" alt="A crew thread: the agent's summary, a 2 files changed card, and the composer with the model and the worktree branch" />
 
 Threads keep their session across turns, so the agent remembers the conversation. They survive server restarts, and a thread on a [cloud machine](/docs/workspace/machines) wakes the machine when you send it a message.
 
@@ -19,7 +19,7 @@ ton threads create --project my-app --harness codex --effort high \
   --message "Add rate limiting to the public API"
 ```
 
-Useful `create` flags: `--branch` / `--base` / `--worktree` for an isolated checkout, `--machine` to run on a cloud machine, `--plan-mode`, and `--crew` to hand it to the current [bot](/docs/agent/crew).
+Useful `create` flags: `--branch` / `--base` / `--worktree` for an isolated checkout, `--machine` to run on a cloud machine, `--plan-mode`, and `--crew` to hand it to the current [captain](/docs/agent/crew).
 
 ## Send and steer messages
 
@@ -65,7 +65,15 @@ The three `awaiting_*` states and `error` are what the [Fleet](/docs/agent/fleet
 
 ## Ask on the side
 
-`/side <question>` opens a side chat in the workspace panel and asks there, without interrupting the running turn or adding a turn to the conversation. Claude Code answers on the live session; otherwise ton618 asks a short-lived fork. Each side chat is its own panel tab, so you can keep several and follow up in them. Typing `/btw` does the same.
+A **side thread** lets you ask about a thread, or have the agent look into something, without interrupting the running turn or adding to the main conversation. Type `/side <question>` (or `/btw <question>`) in the composer, or pick **New side thread** from the workspace panel's **+** menu. The side thread opens as its own tab in the workspace panel, and your question is its first message.
+
+<Screenshot src="side-thread.webp" alt="A crew thread with a side thread open in the workspace panel: its own transcript and a composer whose harness reads Read-only" />
+
+- **Read-only.** A side thread can read and search the code, but it can't edit files, commit or push. ton618 enforces this on the server for every harness, and turns down any approval it would need. The main thread's files stay as they are.
+- **Same context.** Its first turn starts with the main thread's conversation, and every turn runs on the main thread's device, folder and worktree, with the main thread's harness. The harness is locked and the composer shows a *Read-only* hint in its place.
+- **Its own conversation.** It has the full composer: pick another model or effort, attach files and images, and send follow-ups; it remembers its own turns.
+- **Several at once.** Each side thread is its own panel tab, so you can keep several open and come back to them. `/side` inside a side thread opens another one.
+- **Shared like its parent.** Whoever can see the main thread can see its side threads. Side threads stay out of the sidebar and thread lists.
 
 ## Watch the context window
 
@@ -97,7 +105,7 @@ Worktrees live under `~/.ton618/worktrees` by default (`TON618_WORKTREE_ROOT`). 
 
 ## Organize threads
 
-The **⋯** menu on a thread has: Pin / Unpin, Rename, Review changes, Browse files, Compact context, Promote to Captain (turns the thread into a [bot](/docs/agent/bots)), Copy link, Copy thread ID, Archive / Unarchive and Delete thread.
+The **⋯** menu on a thread has: **Move to a device** (moves the thread to another of your devices or SSH hosts; not while a turn runs), Pin / Unpin, **Mark as unread** (`U`), Copy link, then Rename, Review changes, Browse files, Compact context, Open *project*, Promote to Captain (turns the thread into a [captain](/docs/agent/bots)), Copy thread ID, Archive / Unarchive (`A`) and Delete thread. While the menu is open, `U` and `A` work as shortcuts. A thread you marked unread stays bold in the sidebar until you open it again.
 
 Threads in a team workspace are visible to the workspace by default; mark one **private** to keep it to yourself.
 

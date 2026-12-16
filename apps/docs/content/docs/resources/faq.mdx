@@ -8,7 +8,7 @@ icon: CircleHelp
 
 ### Does ton618 replace Claude Code, Codex or OpenCode?
 
-No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols. You keep their tools, skills, MCP servers, settings and sign-ins. ton618 adds what one CLI does not have: many threads at once, bots that coordinate them, machines to run them on, issues and pull requests, and one place to watch it all.
+No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols. You keep their tools, skills, MCP servers, settings and sign-ins. ton618 adds what one CLI does not have: many threads at once, captains that coordinate them, machines to run them on, issues and pull requests, and one place to watch it all.
 
 ### Is it open source?
 
@@ -28,7 +28,7 @@ Yes. A signed-in Claude Code or Codex CLI on a target appears as a `subscription
 
 Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a devbox or cloud machine.
 
-## Threads and bots
+## Threads and captains
 
 ### Is a message I send mid-turn going to interrupt the agent?
 
@@ -38,9 +38,9 @@ No. A message sent while a turn runs is a **steer**: it reaches the agent at its
 
 Nothing stops. Turns run on the server and the target, not in your browser. Reopen the app, the web UI or `ton fleet` and pick up where things are.
 
-### What's the difference between a bot and a thread?
+### What's the difference between a captain and a thread?
 
-A thread does work. A bot is a long-lived thread that coordinates: it has a home folder with its soul, memory and crew rules, files issues, starts crew threads in worktrees, and tells you only what needs you. See [Bots](/docs/agent/bots).
+A thread does work. A captain is a long-lived thread that coordinates: it has a home folder with its soul, memory and crew rules, files issues, starts crew threads in worktrees, and tells you only what needs you. See [Captains](/docs/agent/bots).
 
 ### Can agents approve their own plans?
 
@@ -52,7 +52,7 @@ Yes, through the [embedded browser](/docs/workspace/browser) in the desktop app.
 
 ### Are ton618 issues GitHub Issues?
 
-No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub issues into it, and bots can answer mentions on GitHub issues through the [GitHub trigger](/docs/integrations/github#issue-and-pr-mentions).
+No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub issues into it, and captains can answer mentions on GitHub issues through the [GitHub trigger](/docs/integrations/github#issue-and-pr-mentions).
 
 ## Machines and billing
 

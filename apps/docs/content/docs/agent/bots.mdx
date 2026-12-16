@@ -1,77 +1,125 @@
 ---
-title: Bots
+title: Captains
 description: A long-lived agent that runs other threads for you and only brings you what needs you.
 icon: Bot
 ---
 
-A **bot** is a long-lived agent that runs other threads for you. Use one for work that outgrows a single thread, such as a feature that spans several pull requests or a queue of requests from your team. You tell it what it's for; it files the work as issues, starts a crew thread for each piece, reads their reports, and tells you only what needs you.
+A **captain** is a long-lived agent that runs other threads for you. Use one for work that outgrows a single thread, such as a feature that spans several pull requests, a queue of requests from your team, or a number you want kept down. You tell it what it's for; it files the work as issues, starts a crew thread for each piece, reads their reports, and tells you only what needs you.
 
-<Screenshot src="captain.webp" alt="A bot thread reporting status, with its workspace panel showing crew threads, bot files and issues" />
+<Screenshot src="captain.webp" alt="A captain thread with quiet wake rows above its replies, and its workspace panel on the Overview tab showing crew threads, issues and pull requests" />
 
-The threads a bot runs are its [crew](/docs/agent/crew). Each crew thread is a full thread in its own worktree. The bot keeps its role, memory and rules in a home folder, so it picks up where it stopped. Use one bot per area or feature.
+The threads a captain runs are its [crew](/docs/agent/crew). Each crew thread is a full thread in its own worktree. The captain keeps its role, memory and rules in a home folder, so it picks up where it stopped. Use one captain per area or feature.
 
-Bots used to be called **Captains**, and some places still use that name: the **New Captain** button, `ton captains`, `--captain` and `$TON618_CAPTAIN_ID` all mean bots.
+A captain can also own a measurable goal, an [outcome](/docs/agent/outcomes), and run on a schedule with [automations](/docs/agent/automations). The CLI calls captains **bots**: `ton bots` (alias `ton captains`), `--captain` and `$TON618_CAPTAIN_ID` all mean captains.
 
-## Create a bot
+## Create a captain
 
-- **New Captain** in the sidebar's bots section, on the [Fleet](/docs/agent/fleet) page, or in the command palette (⌘K) opens the bot dialog: name, face, description, project, runtime, harness and model.
-- **⋯ → Promote to Captain** turns an existing thread into a bot. It keeps its history.
+- **New Captain** (the **+** next to *Captains* in the sidebar), the **+** on the Captains page, or the command palette (⌘K) opens the captain dialog: name, face, description, project, runtime, harness and model.
+- **⋯ → Promote to Captain** turns an existing thread into a captain. It keeps its history.
 - From a terminal: `ton bots create --name "Ops" --description "Watches deploys and CI" --project my-app`.
 
-The description becomes the first line of the bot's `SOUL.md`. In your first message, tell the bot what it's for and how you like to hear from it; it writes that into its soul and memory.
+The description becomes the first line of the captain's `SOUL.md`. In your first message, tell the captain what it's for and how you like to hear from it; it writes that into its soul and memory.
 
-Every bot gets a pixel face drawn from its id, so renaming it keeps the face. Pick another face, background or glyph in the dialog.
+Every captain gets a pixel face drawn from its id, so renaming it keeps the face. Pick another face, background or glyph in the dialog or in **Captain settings → General**.
 
-## Talk with a bot
+## Talk with a captain
 
-A bot's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
+A captain's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
 
-- When a crew thread finishes, errors or needs input, the bot wakes on its own and decides what to do next. It does not repeat every update to you.
-- When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the bot says exactly what it needs.
+- When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. It does not repeat every update to you.
+- It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each wake shows as a quiet row above the turn it started: **Crew update from TH-…**, **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
+- When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the captain says exactly what it needs. Outcome and automation decisions come as cards in its chat.
 - Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
 
-## The bot panel
+## The Captains page
 
-Opening a bot switches the workspace panel to bot mode:
+**Captains** in the sidebar opens `/captains`, with three tabs:
+
+| Tab | What it shows |
+| --- | --- |
+| **Captains** | One card per captain: its face, latest line, open outcome with current value and target, and up to five crew threads with Needs you, Working or when they last moved |
+| **Outcomes** | The [outcomes](/docs/agent/outcomes) board: a card per outcome with its chart, budget and status, filtered by stage, by who started it and by date range |
+| **Automations** | Every [automation](/docs/agent/automations), with templates to start from |
+
+The **+** in the top bar creates a captain, an outcome or an automation, depending on the tab.
+
+## The captain panel
+
+Opening a captain switches the workspace panel to captain mode:
 
 | Tab | What it holds |
 | --- | --- |
-| **Overview** | The crew with status, branch and last activity, what needs you, its pull requests, and a **Stack** tree when crew branches are stacked (parent, ahead, needs restack) |
-| **Issues** | The bot's issues and sub-issues |
-| **Files** | The bot's home folder, editable in place |
-| **Setup** | Runtime and crew settings, and *Demote to thread* |
+| **Overview** | Its open outcome in one line, **Needs you**, **In progress**, the crew **Threads** with status, branch and last activity, **Pull requests**, and a **Stack** tree when crew branches are stacked |
+| **Flows** | One run per request: the plan's steps, who is on each, and what needs you |
+| **Outcomes** | Its [outcome](/docs/agent/outcomes) as a card, with the full page one click away, and earlier outcomes below. With none yet: *No outcome yet* and **Track a goal** |
+| **Issues** | The captain's issues and sub-issues |
+| **Integrations** | Its Lark conversations and connections |
 
-## Bot settings
+All five stay in the strip and can't be closed. When the panel is narrow, **Integrations** shrinks to its plug icon, and past that the strip scrolls sideways. The **+** after them opens a short menu: **New side thread** (`/side`), then **Automations** (the automations that report to this captain, with **New automation**), **Pull requests**, **Subagents** (when there are any), **Files** (the captain's home folder, editable in place), **Changes** (when it has a git checkout) and **Setup** (runtime, crew defaults and the home files). Each opens as a tab you can close.
 
-The **Setup** tab:
+<Screenshot src="panel-plus.webp" alt="The captain panel's tab strip, Overview, Flows, Outcomes, Issues and the Integrations plug icon, with the + menu open: New side thread, Automations, Pull requests, Files and Setup" />
 
-<Screenshot src="bot-setup.webp" alt="A bot's Setup tab: runtime and crew defaults, and its SOUL.md, CREW.md, NOTES.md and MEMORY.md files" />
+## Captain settings
+
+**⋯ → Captain settings** opens the settings for a captain. The header shows its face, name and who can see it (*Everyone at …* or *Only you*).
+
+<Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain's face and name, a Profile card with Name and Description, Organize with Pin, and Remove with Turn back into a thread, Archive and Delete" />
+
+| Pane | What it holds |
+| --- | --- |
+| **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Remove**: Turn back into a thread, Archive and Delete |
+| **Instructions** | `SOUL.md`, `CREW.md`, `NOTES.md` and `MEMORY.md`, editable in place |
+| **Sharing** | Who can see it and who can edit it: general access (Private, or the workspace can view) and editors |
+| **Integrations** | Its Lark bot: how people message it, and its conversations |
+| **Automations** | The automations that report to this captain, including its outcome checks |
+| **Environment** | Where it runs and its crew defaults (below) |
+
+### Environment
+
+<Screenshot src="captain-settings-environment.webp" alt="Captain settings on the Environment pane: captain runtime, crew placement, crew harness and model, max concurrent crew, branch prefix, draft PRs, auto-wake and environment variables" />
 
 | Setting | What it does |
 | --- | --- |
-| **Captain runtime** | Where the bot itself runs: a local or SSH target, or a cloud machine |
+| **Captain runtime** | Where the captain itself runs: a device, an SSH host, or a cloud machine |
 | **Crew placement** | Where crew threads run |
 | **Crew harness**, **Crew model** | Defaults for new crew; the project's defaults apply when empty |
-| **Max concurrent crew** | 1–20, default 4. Running and waiting crew count; idle and finished ones don't |
+| **Max concurrent crew** | 1–32, default 32. Running and waiting crew count; idle and finished ones don't |
 | **Branch prefix** | Prefix for crew branches |
 | **Open PRs as draft** | Crew open draft pull requests |
-| **Auto-wake on crew finish** | Wake the bot when a crew thread finishes (on by default) |
+| **Auto-wake on crew finish** | Wake the captain when a crew thread finishes (on by default) |
 | **Environment variables** | Non-secret defaults passed to every crew run |
+
+The same settings are in the **Setup** tab of the panel.
+
+## The ⋯ menu
+
+<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Copy link, and Archive with the A shortcut" narrow />
+
+| Item | What it does |
+| --- | --- |
+| **Move to a device ›** | Move the captain to another of your devices or SSH hosts; **Cloud and crew settings** opens Environment. Not while a turn runs |
+| **Captain settings** | The settings above |
+| **Pin** / **Unpin** | Keep it at the top of the sidebar |
+| **Mark as unread** `U` | Show it bold until you open it again |
+| **Copy link** | Copy a link to the captain |
+| **Archive** `A` | Hide it and its crew from the sidebar; restore any time |
+
+`U` and `A` work while the menu is open. Editing items show only to people who can edit the captain.
 
 ## The home folder
 
-Each bot has a home folder on its runtime, `~/.ton618/bots/<name>-<id>/`. It holds notes, never code; code work happens in crew worktrees.
+Each captain has a home folder on its runtime, `~/.ton618/bots/<name>-<id>/`. It holds notes, never code; code work happens in crew worktrees.
 
 | File | What it holds |
 | --- | --- |
-| `SOUL.md` | Who the bot is: role, voice, boundaries. Changes only when you ask |
+| `SOUL.md` | Who the captain is: role, voice, boundaries. Changes only when you ask |
 | `MEMORY.md` | Durable facts, one dated line each, newest first. The first 200 lines load every turn |
 | `memory/` | Details behind memory lines, one file per topic |
 | `CREW.md` | Rules added to every crew thread's instructions |
-| `NOTES.md` | The bot's scratchpad for plans and drafts |
+| `NOTES.md` | The captain's scratchpad for plans and drafts |
 | `reports/`, `renders/` | Reports and visual artifacts to show you |
 
-ton618 creates these once and never overwrites them. Edit them in the **Files** tab, or:
+ton618 creates these once and never overwrites them. Edit them in **Captain settings → Instructions**, the **Files** tab, or:
 
 ```bash
 ton bot soul --set-file ./soul.md
@@ -81,29 +129,30 @@ ton bot notes
 ton bot files
 ```
 
-## What a bot knows each turn
+## What a captain knows each turn
 
-ton618 briefs the bot at the start of every turn: its setup (project, runtime, crew defaults), its soul, its memory as notes to consult, its rules and standard flow, its crew rules and notes, up to 20 of its open issues, and a live snapshot of its crew. Its first rule is to coordinate rather than code.
+ton618 briefs the captain at the start of every turn: its setup (project, runtime, crew defaults), its soul, its memory as notes to consult, its rules and standard flow, its crew rules and notes, up to 20 of its open issues, its open outcome with what you still have to decide, and a live snapshot of its crew. Its first rule is to coordinate rather than code.
 
-## Turn a bot back into a thread
+## Turn a captain back into a thread
 
-**Demote to thread** under *Lifecycle* in the **Setup** tab turns the bot back into an ordinary thread. It keeps its conversation.
+**Captain settings → General → Turn back into a thread** turns the captain back into an ordinary thread. It keeps its chat, and its crew becomes ordinary threads.
 
-To put a bot away without losing anything, archive it:
+To put a captain away without losing anything, archive it (**⋯ → Archive**, or `A`), or from a terminal:
 
 ```bash
 ton bots list
 ton bots update <id> --archive
 ```
 
+**Delete** removes the captain and its integration threads, and archives its crew. It can't be undone.
+
 ## Good to know
 
-- Use one bot per area or feature. A bot with a clear soul and crew rules needs far fewer questions answered.
-- A bot runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another.
-- A bot can run dependent pieces in parallel as [stacked layers](/docs/agent/pull-requests#stacked-diffs), shipped as separate stacked PRs or landed into one batch PR. It decides when stacking is worth it.
-- Bots don't merge pull requests unless you tell them to.
-- Approvals, plans and questions on crew threads always come to you; a bot cannot decide them.
-- To get fewer interruptions, say so: "Decide small choices yourself and tell me what you picked." The bot keeps it in memory.
-
+- Use one captain per area or feature. A captain with a clear soul and crew rules needs far fewer questions answered.
+- A captain runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another.
+- A captain can run dependent pieces in parallel as [stacked layers](/docs/agent/pull-requests#stacked-diffs), shipped as separate stacked PRs or landed into one batch PR. It decides when stacking is worth it.
+- Captains don't merge pull requests unless you tell them to.
+- Approvals, plans and questions on crew threads always come to you, and so do outcome budgets and automation drafts; a captain cannot decide them.
+- To get fewer interruptions, say so: "Decide small choices yourself and tell me what you picked." The captain keeps it in memory.
 
 Full reference: [`ton bots`](/docs/cli/bots).

@@ -38,7 +38,7 @@ Plans move through `proposed` → `approved`, `edited_and_approved` or `changes_
 
 Codex and OpenCode have no explicit "plan ready" event, so ton618 treats a substantial final message (200+ characters, or markdown with headings or lists) as the plan.
 
-## From the CLI or a bot
+## From the CLI or a captain
 
 ```bash
 ton threads show abe88bb5            # the pending plan and its id
@@ -47,4 +47,4 @@ ton threads plan abe88bb5 <planId> request_changes --feedback "Split the migrati
 ton threads plan abe88bb5 <planId> edit_and_approve --markdown "$(cat plan.md)"
 ```
 
-Plan decisions need a human principal: an agent's turn token cannot approve plans, approvals or questions, so a bot cannot rubber-stamp its own crew. Bots escalate instead (see [Crew](/docs/agent/crew#escalation)).
+Plan decisions need a human principal: an agent's turn token cannot approve plans, approvals or questions, so a captain cannot rubber-stamp its own crew. Captains escalate instead (see [Crew](/docs/agent/crew#escalation)).

@@ -5,7 +5,7 @@ description: "Run a prompt on a schedule, and let a thread wake itself up later.
 
 ton618 threads can sleep and be woken. Two things wake them: **automations** (stored prompts that
 run on a schedule or on demand) and **wake-ups** (a reminder an agent sets for itself). Crew
-updates and outcome checks wake captains the same way.
+updates and [outcome checks](/docs/agent/outcomes#scheduled-checks) wake captains the same way.
 
 ## Automations
 
@@ -34,10 +34,15 @@ runs once.
 
 ### Where to find them
 
+<Screenshot src="automations.webp" alt="The Automations page: My automations, All automations and Scheduled, with automations grouped into Active and Off" />
+
 - **Automations** in the sidebar's bottom bar (and the Captains page): My automations, All
   automations and Scheduled, grouped by Needs approval, Active and Off, with templates below.
 - The automation page: triggers, instructions, the run history (ran, skipped and failed with their
   reasons, folded runs, the thread each run used, its cost) and 30 days of usage.
+
+<Screenshot src="automation-detail.webp" alt="An automation's page: its schedule trigger, instructions, run history with a skipped run and its reason, and 30 days of usage" />
+
 - **Captain settings → Automations**: the automations that report to that captain.
 
 Threads that an automation run starts stay out of the sidebar. The Threads page shows them behind
@@ -69,6 +74,6 @@ ton wake cancel <id>
 Wake-ups are at most 7 days out. While one is pending, the thread's last line reads
 **Waiting until 9:00 · Reminder you set** with a **Stop** button, and the thread shows the slower
 Waiting dot grid. When it fires, the transcript shows a quiet wake row (**Reminder you set ·
-2h ago**, **Scheduled · Daily PR sweep**, **Outcome check · CI p90**) above the turn it started.
+2h ago**, **Scheduled · Daily PR sweep**, **Outcome check · PR required-CI p90**) above the turn it started.
 
 See the [CLI reference](/docs/cli/automations) for every flag.
