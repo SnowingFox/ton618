@@ -1,6 +1,6 @@
 import type { BackgroundTask, HarnessId } from "./blocks";
 import type { IssueStatus } from "./issues";
-import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment, TurnStatus } from "./targets";
+import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment, TurnIntent, TurnStatus } from "./targets";
 
 // ---------------------------------------------------------------------------
 // Captains (bot mode) & fleet supervision — mirrors server/internal/protocol
@@ -417,6 +417,8 @@ export interface RewindTurnResult {
   attachments?: TurnAttachment[];
   /** The rewound message was sent in plan mode. */
   planMode?: boolean;
+  /** The rewound message was a command (TON-176): it goes back as `/outcomes new <goal>`. */
+  intent?: TurnIntent;
 }
 
 export interface BtwQuestionInput {

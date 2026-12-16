@@ -174,6 +174,9 @@ type StartTurnInput struct {
 	// update, an issue comment or a connector). It is stored on the turn / steer block so the
 	// UI shows the real sender instead of the owner's bubble. Nil = the owner.
 	Source *protocol.MessageSource
+	// Intent marks a message a person sent as a command (TON-176: "outcome_new"). Stored on the
+	// turn or steer block; the harness only ever sees Message.
+	Intent protocol.TurnIntent
 }
 
 type managedTurn struct {
@@ -233,6 +236,8 @@ type managedTurn struct {
 	// when it consumes the steer carries the same source as the request.
 	steerMu      sync.Mutex
 	steerSources map[string]*protocol.MessageSource
+	// steerIntents maps a steer id to the command it was sent as (TON-176), like steerSources.
+	steerIntents map[string]protocol.TurnIntent
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
 	// the worktree): queued here and folded into the prompt once the repository is ready.
 	pendMu   sync.Mutex
@@ -250,6 +255,36 @@ func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageS
 	}
 	m.steerSources[steerID] = src
 	m.steerMu.Unlock()
+}
+
+func (m *managedTurn) rememberSteerIntent(steerID string, intent protocol.TurnIntent) {
+	if m == nil || intent == "" || strings.TrimSpace(steerID) == "" {
+		return
+	}
+	m.steerMu.Lock()
+	if m.steerIntents == nil {
+		m.steerIntents = make(map[string]protocol.TurnIntent)
+	}
+	m.steerIntents[steerID] = intent
+	m.steerMu.Unlock()
+}
+
+// steerIntent is the intent recorded for steerID or, failing that, for a merged steer.
+func (m *managedTurn) steerIntent(steerID string, merged []string) protocol.TurnIntent {
+	if m == nil {
+		return ""
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if v := m.steerIntents[strings.TrimSpace(steerID)]; v != "" {
+		return v
+	}
+	for _, id := range merged {
+		if v := m.steerIntents[strings.TrimSpace(id)]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // steerSource returns the source recorded for steerID, falling back to the first merged steer
@@ -1045,6 +1080,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		UserMessage: input.Message,
 		Attachments: input.Attachments,
 		Source:      input.Source,
+		Intent:      input.Intent,
 		Harness:     thread.Harness,
 		ModelKey:    thread.ModelKey,
 		RouteID:     thread.RouteID,
@@ -1086,6 +1122,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		UserMessage: input.Message,
 		StartedAt:   turnRecord.StartedAt,
 		Source:      input.Source,
+		Intent:      turnRecord.Intent,
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)
 
@@ -1817,6 +1854,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					if ev.Source == nil {
 						ev.Source = l.m.steerSource(ev.SteerID, ev.MergedSteerIDs)
 					}
+					if ev.Intent == "" {
+						ev.Intent = l.m.steerIntent(ev.SteerID, ev.MergedSteerIDs)
+					}
 					if len(ev.Attachments) > 0 {
 						ev.Attachments = compactBlobAttachmentsForEvent(thread.ID, ev.Attachments)
 					}
@@ -1964,8 +2004,8 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSender(ctx, input.UserID)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source); ok {
+	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -2737,7 +2777,8 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := c.checkTurnInput(threadID, sender); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
-	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source); ok {
+	intent := steerIntentFrom(ctx)
+	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent); ok {
 		return receipt, nil
 	}
 	m, active := c.liveTurn(ctx, threadID)
@@ -2762,6 +2803,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	// Record before handing it to the harness: it may consume the steer and emit turn_steered
 	// before SteerWithOptions returns.
 	m.rememberSteerSource(steerID, source)
+	m.rememberSteerIntent(steerID, intent)
 	if steerable, ok := active.(harness.SteerableTurn); ok {
 		harnessAtts := attachments
 		if len(attachments) > 0 {
@@ -2796,6 +2838,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		if sid != steerID {
 			m.rememberSteerSource(sid, source)
+			m.rememberSteerIntent(sid, intent)
 		}
 		return protocol.SteerReceipt{
 			SteerID: sid,
@@ -2819,6 +2862,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			SteerText:   trimmed,
 			Attachments: compactBlobAttachmentsForEvent(threadID, attachments),
 			Source:      source,
+			Intent:      intent,
 			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	}
@@ -3052,6 +3096,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		UserMessage:    targetTurn.UserMessage,
 		Attachments:    RewoundAttachments(targetTurn.Attachments),
 		PlanMode:       targetTurn.PlanMode,
+		Intent:         targetTurn.Intent,
 	}, nil
 }
 

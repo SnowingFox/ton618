@@ -1,4 +1,4 @@
-import type { MessageSource, TurnAttachment, TurnUsage } from "./targets";
+import type { MessageSource, TurnAttachment, TurnIntent, TurnUsage } from "./targets";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 
@@ -268,6 +268,8 @@ export interface SteerBlock extends ChatBlockBase {
   attachments?: TurnAttachment[];
   /** Set when an agent or integration sent this steer; absent when the owner typed it. */
   source?: MessageSource;
+  /** The steer was sent as a command (TON-176: `/outcomes new` while a turn runs). */
+  intent?: TurnIntent;
 }
 
 export interface ErrorBlock extends ChatBlockBase {

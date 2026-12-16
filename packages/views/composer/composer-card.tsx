@@ -806,6 +806,7 @@ export function ComposerCard({
         (onSteer ?? onSubmit)(submitAction.text, {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
+          intent: submitAction.intent,
         });
         return;
       case "submit":
@@ -816,6 +817,7 @@ export function ComposerCard({
         onSubmit(submitAction.text, {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
+          intent: submitAction.intent,
         });
         return;
     }
@@ -1083,7 +1085,7 @@ export function ComposerCard({
                   data-token-index={idx}
                   data-token-kind={seg.kind}
                   className={cn(
-                    seg.kind === "plan" && "text-token-plan",
+                    (seg.kind === "plan" || seg.kind === "outcomes") && "text-token-plan",
                     seg.kind === "btw" && "text-token-btw",
                     seg.kind === "skill" && "text-token-skill",
                     seg.kind === "mention" &&

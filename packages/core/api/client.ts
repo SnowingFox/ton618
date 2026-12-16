@@ -155,6 +155,7 @@ import type {
   ThreadWorktreeMode,
   ThreadWorktreeResult,
   TurnAttachment,
+  TurnIntent,
   TurnRecord,
   WorktreeInfo,
   WorktreeList,
@@ -575,6 +576,8 @@ export interface SendTurnInput {
   fastMode?: boolean;
   planMode?: boolean;
   permissionMode?: PermissionMode;
+  /** Sent as a command (TON-176); the message text stays what the harness reads. */
+  intent?: TurnIntent;
 }
 
 /** Response returned by `POST /api/attachments/upload`. */
@@ -632,6 +635,8 @@ export interface EditTurnInput {
   fastMode?: boolean;
   planMode?: boolean;
   permissionMode?: PermissionMode;
+  /** Keeps an edited command a command (TON-176). */
+  intent?: TurnIntent;
 }
 
 export interface DecidePlanInput {
@@ -2125,14 +2130,17 @@ export class Ton618ApiClient {
     threadId: string,
     text: string,
     attachments?: TurnAttachment[],
+    intent?: TurnIntent,
   ): Promise<SteerReceipt | undefined> {
     return this.request<SteerReceipt | undefined>(
       `/api/threads/${enc(threadId)}/steer`,
       {
         method: "POST",
-        body: attachments?.length
-          ? { text, attachments: toWireAttachments(attachments) }
-          : { text },
+        body: {
+          text,
+          ...(attachments?.length ? { attachments: toWireAttachments(attachments) } : {}),
+          ...(intent ? { intent } : {}),
+        },
       },
     );
   }

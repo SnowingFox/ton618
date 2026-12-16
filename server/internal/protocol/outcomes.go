@@ -233,6 +233,10 @@ type Outcome struct {
 	Report            *OutcomeReport      `json:"report,omitempty"`
 	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`
 	ProposedTurnID    string              `json:"proposedTurnId,omitempty"`
+	// Kickoff: the person's "new outcome" message it came from (TON-176), when there was one.
+	KickoffThreadID string `json:"kickoffThreadId,omitempty"`
+	KickoffTurnID   string `json:"kickoffTurnId,omitempty"`
+	KickoffSteerID  string `json:"kickoffSteerId,omitempty"`
 	CreatedByKind     IssueActorKind      `json:"createdByKind,omitempty"`
 	CreatedByID       string              `json:"createdById,omitempty"`
 	CreatedByName     string              `json:"createdByName,omitempty"`

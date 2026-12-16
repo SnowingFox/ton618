@@ -147,6 +147,29 @@ describe("composer slash commands, skills & inline tokenization", () => {
     ]);
   });
 
+  test("/outcomes new is a command token in the composer and a marked send (TON-176)", () => {
+    const text = "/outcomes new 把 CI p90 降到 5 分钟 /paper";
+    const segs = tokenizeComposerText(text, SAMPLE_SKILL_NAMES);
+    expect(segs.map((s) => s.text).join("")).toBe(text);
+    // The goal is plain text: no skill tokens inside it.
+    expect(segs.map((s) => ({ kind: s.kind, text: s.text }))).toEqual([
+      { kind: "outcomes", text: "/outcomes new" },
+      { kind: "text", text: " 把 CI p90 降到 5 分钟 /paper" },
+    ]);
+    expect(tokenizeComposerText("/outcomes", SAMPLE_SKILL_NAMES).map((s) => s.kind)).toEqual(["outcomes"]);
+    expect(tokenizeComposerText("/outcomesx", SAMPLE_SKILL_NAMES).map((s) => s.kind)).toEqual(["text"]);
+
+    // The harness reads plain text, never a leading slash; the turn carries the intent.
+    expect(
+      resolveComposerSubmitAction({ value: "/outcomes new Cut CI time", isStreaming: false, hasAttachments: false }),
+    ).toEqual({ type: "submit", text: "New outcome: Cut CI time", planMode: false, skills: [], intent: "outcome_new" });
+    expect(
+      resolveComposerSubmitAction({ value: "/outcomes new Cut CI time", isStreaming: true, hasAttachments: false }),
+    ).toEqual({ type: "steer", text: "New outcome: Cut CI time", planMode: false, skills: [], intent: "outcome_new" });
+    const plain = resolveComposerSubmitAction({ value: "New outcome: typed by hand", isStreaming: false, hasAttachments: false });
+    expect(plain.type === "submit" && plain.intent).toBeFalsy();
+  });
+
   test("extractSkillMentions deduplicates matched skills and getSkillNamesFromAttachments reads skill kinds", () => {
     const matched = extractSkillMentions(
       "/lark-doc compare with /paper and /lark-doc again",

@@ -128,6 +128,15 @@ describe("rewind puts the prompt back (TON-128)", () => {
     assert.equal(rewoundDraftText({ userMessage: "do it" }), "do it");
   });
 
+  it("puts an outcome command back as /outcomes new (TON-176)", () => {
+    assert.equal(
+      rewoundDraftText({ userMessage: "New outcome: cut CI time", intent: "outcome_new" }),
+      "/outcomes new cut CI time",
+    );
+    // Without the marker the text is just text.
+    assert.equal(rewoundDraftText({ userMessage: "New outcome: cut CI time" }), "New outcome: cut CI time");
+  });
+
   it("forgets queued steers sent into the removed turns (TON-129)", () => {
     const store = useThreadInteractionStore.getState();
     store.enqueueSteer("th1", {

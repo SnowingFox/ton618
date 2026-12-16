@@ -1308,6 +1308,8 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		FastMode       *bool                     `json:"fastMode"`
 		PlanMode       *bool                     `json:"planMode"`
 		PermissionMode string                    `json:"permissionMode"`
+		// Intent: the message was sent as a command (TON-176); unknown values are dropped.
+		Intent string `json:"intent"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -1376,6 +1378,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:       in.PlanMode,
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
 		UserID:         callerUserID,
+		Intent:         protocol.NormalizeTurnIntent(in.Intent),
 	})
 	if err != nil {
 		switch {
@@ -1555,6 +1558,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		FastMode       *bool                      `json:"fastMode"`
 		PlanMode       *bool                      `json:"planMode"`
 		PermissionMode string                     `json:"permissionMode"`
+		Intent         string                     `json:"intent"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -1593,6 +1597,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:            in.PlanMode,
 		PermissionMode:      strings.TrimSpace(in.PermissionMode),
 		UserID:              callerUserID,
+		Intent:              protocol.NormalizeTurnIntent(in.Intent),
 	})
 	if err != nil {
 		switch {
@@ -1634,6 +1639,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text        string                    `json:"text"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
+		Intent      string                    `json:"intent"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -1653,7 +1659,8 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
-	receipt, err := s.coordinator.SteerTurnWithAttachments(r.Context(), threadID, in.Text, in.Attachments)
+	steerCtx := turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent))
+	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
 	if err != nil {
 		if errors.Is(err, turn.ErrTurnOwnerOnly) {
 			writeTurnBusy(w, err)

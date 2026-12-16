@@ -727,6 +727,12 @@ export interface MessageSource {
   scheduledFor?: string;
 }
 
+/**
+ * What a person's message was sent as when it was a command rather than plain chat (TON-176).
+ * The harness only ever gets the text; the transcript shows the command token instead.
+ */
+export type TurnIntent = "outcome_new";
+
 export interface TurnRecord {
   id: string;
   threadId: string;
@@ -735,6 +741,8 @@ export interface TurnRecord {
   attachments?: TurnAttachment[];
   /** Set when an agent or integration sent this message; absent when the owner typed it. */
   source?: MessageSource;
+  /** The message was sent as a command (`/outcomes new`); absent for ordinary messages. */
+  intent?: TurnIntent;
   harness: HarnessId;
   modelKey: string;
   routeId: string;
