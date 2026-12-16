@@ -69,7 +69,7 @@ func TestCheckCatalogHarnessList(t *testing.T) {
 	}
 }
 
-// TON-148: a custom relay's models (team-relay, team-relay) carry efforts and context from their
+// TON-148: a custom relay's models (team-relay) carry efforts and context from their
 // model family, whatever prefix the relay uses, so the picker shows the slider and the context.
 func TestBYOKModelEntryUsesModelFamily(t *testing.T) {
 	cfg := protocol.ProviderConfig{ID: "p-team-relay", Name: "team-relay", Kind: "custom", Enabled: true}

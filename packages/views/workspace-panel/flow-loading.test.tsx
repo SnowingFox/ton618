@@ -329,7 +329,7 @@ describe("flow level (TON-151)", () => {
 describe("run header (TON-157/158)", () => {
   const fl12 = flow(
     [
-      step("pmo", "done", { title: "PMO 模板自进化（Team）", position: 1 }),
+      step("pmo", "done", { title: "PMO 模板自进化", position: 1 }),
       step("rsi", "done", { title: "交付工作流 RSI", position: 2 }),
       step("ctx", "in_progress", { title: "Context（含知识包自进化）", position: 3, thread: crew("th-383", "TH-383", "running") }),
       step("quality", "done", { title: "质量是否真的提升", position: 4, after: ["rsi"] }),

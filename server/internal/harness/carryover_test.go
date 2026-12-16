@@ -92,7 +92,7 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 
 func TestClaudeProjectDirName(t *testing.T) {
 	for in, want := range map[string]string{
-		"/Users/dev/dev/ton618":         "-Users-dev-dev-ton618",
+		"/Users/dev/ton618":                   "-Users-dev-ton618",
 		"/private/tmp/t141-a":                 "-private-tmp-t141-a",
 		"/Users/me/.ton618/worktrees/a_b/c.d": "-Users-me--ton618-worktrees-a-b-c-d",
 		"/home/u/项目":                          "-home-u---",

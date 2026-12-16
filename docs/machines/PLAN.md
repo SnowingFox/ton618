@@ -356,4 +356,4 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 - TS: `bun run typecheck`, `bun test packages/core packages/views apps/cli`.
 - Smoke servers: port 8650+N, DB `ton618_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/ton618`, never `docker rm` containers you didn't create.
 - Commit on your branch (`feat/machines-w<N>-<slug>`) with conventional commits, ending with:
-  `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No `[Team]` (GitHub repo).
+  `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
