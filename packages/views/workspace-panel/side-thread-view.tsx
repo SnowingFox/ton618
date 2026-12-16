@@ -3,6 +3,7 @@ import { GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
   isSteeredTurnResponse,
+  newId,
   useCancelTurn,
   useComposerStore,
   useLoadEarlierTurns,
@@ -45,13 +46,6 @@ function errorCode(err: unknown): string | undefined {
     return typeof code === "string" ? code : undefined;
   }
   return undefined;
-}
-
-function newTempId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export function SideThreadView({
@@ -126,7 +120,7 @@ export function SideThreadView({
     clearAttachments(sideThreadId);
 
     // Optimistic: the message shows the moment it is sent (CLAUDE.md).
-    const tempId = `optimistic-${newTempId()}`;
+    const tempId = `optimistic-${newId()}`;
     if (!isStreaming) {
       useThreadStreamStore.getState().addOptimisticTurn(sideThreadId, {
         id: tempId,

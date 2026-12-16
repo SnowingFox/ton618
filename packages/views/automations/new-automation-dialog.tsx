@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCaptains, useCreateAutomation, useProjects } from "@ton618/core";
+import { newId, useCaptains, useCreateAutomation, useProjects } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -37,7 +37,7 @@ export function NewAutomationDialog({
   const [name, setName] = React.useState("");
   const [target, setTarget] = React.useState<string>(captainId ? `captain:${captainId}` : "");
   const [instructions, setInstructions] = React.useState("");
-  const requestId = React.useMemo(() => (open ? crypto.randomUUID() : ""), [open]);
+  const requestId = React.useMemo(() => (open ? newId() : ""), [open]);
 
   React.useEffect(() => {
     if (!open) return;
