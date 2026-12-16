@@ -201,9 +201,19 @@ func markQuotaConnections(quotas []protocol.QuotaStatus, connected map[string]bo
 // combination is rejected when it is chosen, not when it runs. A pair the catalog doesn't list
 // right now (an offline device's Magpie) passes: the turn preflight decides then.
 func (s *Server) refuseIncompatibleModel(w http.ResponseWriter, r *http.Request, h protocol.HarnessID, routeID, modelKey string) bool {
+	if st, code, msg := s.incompatibleModelError(r, h, routeID, modelKey); st != 0 {
+		writeError(w, st, code, msg)
+		return false
+	}
+	return true
+}
+
+// incompatibleModelError is refuseIncompatibleModel as a value: status 0 when the model runs on
+// its route with harness h (or no model is named).
+func (s *Server) incompatibleModelError(r *http.Request, h protocol.HarnessID, routeID, modelKey string) (int, string, string) {
 	modelKey, routeID = strings.TrimSpace(modelKey), strings.TrimSpace(routeID)
 	if modelKey == "" {
-		return true
+		return 0, "", ""
 	}
 	if h == "" {
 		h = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -215,10 +225,9 @@ func (s *Server) refuseIncompatibleModel(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	if mm.OK() {
-		return true
+		return 0, "", ""
 	}
-	writeError(w, http.StatusBadRequest, turn.ErrorCodeRouteMismatch, mm.Reason+". Pick a model to continue.")
-	return false
+	return http.StatusBadRequest, turn.ErrorCodeRouteMismatch, mm.Reason + ". Pick a model to continue."
 }
 
 func harnessOrDefault(h protocol.HarnessID, def string) protocol.HarnessID {

@@ -105,6 +105,7 @@ export const queryKeys = {
     context: (id: string) => ["threads", "context", id] as const,
     git: (id: string) => ["threads", "git", id] as const,
     prs: (id: string) => ["threads", "prs", id] as const,
+    sideThreads: (id: string) => ["threads", "side", id] as const,
   },
   models: {
     all: ["models"] as const,
@@ -421,6 +422,13 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "thread.created": {
+      // A side thread (TON-163) lives in its parent's side panel, never in thread lists.
+      if (event.thread.parentThreadId) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.threads.sideThreads(event.thread.parentThreadId),
+        });
+        break;
+      }
       queryClient.setQueriesData<Thread[]>(
         { queryKey: ["threads", "list"] },
         (prev) => {

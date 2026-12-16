@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -852,6 +853,24 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// TON-163: a side thread keeps its parent's harness, machine, working directory and sharing.
+	// Model, effort and title stay changeable like on any thread.
+	if strings.TrimSpace(existing.ParentThreadID) != "" {
+		if in.Harness != nil && *in.Harness != existing.Harness {
+			writeError(w, http.StatusBadRequest, "side_thread_harness_locked", "a side thread uses its parent thread's agent")
+			return
+		}
+		if in.Visibility != nil || in.EditorUserIDs != nil {
+			writeError(w, http.StatusBadRequest, "side_thread_sharing", "a side thread is shared like its parent thread; change the parent's sharing")
+			return
+		}
+		if in.TargetID != nil || in.MachineID != nil || in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil ||
+			in.IsCaptain != nil || in.CaptainID != nil || (in.PlanMode != nil && *in.PlanMode) {
+			writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
+			return
+		}
+	}
+
 	// TON-116: sharing (visibility, editors) is for the creator and workspace owners/admins;
 	// archiving for those who may write and owners/admins; everything else needs write access.
 	p := writerPrincipal(r)
@@ -1091,6 +1110,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			s.notifyLostThreadAccess(before, updated)
 		}
 	}
+	if changesSharing {
+		// Side threads follow their parent's sharing (TON-163).
+		if err := s.db.SyncSideThreadSharing(r.Context(), updated); err != nil {
+			log.Printf("thread %s: sync side thread sharing: %v", updated.ID, err)
+		}
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -1278,6 +1303,8 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
 			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrSideThreadHarnessLocked):
+			writeError(w, http.StatusBadRequest, "side_thread_harness_locked", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1621,7 +1648,8 @@ func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
+	rewound, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
@@ -1631,6 +1659,10 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+	if strings.TrimSpace(rewound.ParentThreadID) != "" {
+		// A side thread never changed files; restoring would touch its parent's checkout.
+		in.RestoreFiles = false
 	}
 	res, err := s.coordinator.RewindTurn(r.Context(), threadID, turnID, in.RestoreFiles)
 	if err != nil {

@@ -23,12 +23,14 @@ import {
 import {
   AutoHeight,
   DotGridLoader,
+  HarnessLogo,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
   toast,
 } from "@ton618/ui";
+import { HARNESS_META } from "../common/format";
 import { ModelPicker } from "../model-picker/model-picker";
 import {
   filterCompatibleModels,
@@ -128,6 +130,12 @@ export interface ComposerCardProps {
   onAddAttachment?: (attachment: TurnAttachment) => void;
   onRemoveAttachment?: (id: string) => void;
   autoFocus?: boolean;
+  /**
+   * A side thread's composer (TON-163): the harness is its parent's and can't change, the turn
+   * is read-only, and there is no plan mode or `/side` inside it. Shows the harness logo with a
+   * quiet "Read-only" hint instead of the harness menu.
+   */
+  sideThread?: boolean;
   className?: string;
 }
 
@@ -183,6 +191,7 @@ export function ComposerCard({
   onAddAttachment,
   onRemoveAttachment,
   autoFocus = false,
+  sideThread = false,
   className,
 }: ComposerCardProps): React.JSX.Element {
   const { threadId: routeThreadId } = useParams<{ threadId?: string }>();
@@ -300,9 +309,12 @@ export function ComposerCard({
   const filteredCommands = React.useMemo(
     () =>
       slashToken && slashToken.isAtStart
-        ? filterSlashCommands(slashToken.query)
+        ? filterSlashCommands(slashToken.query).filter(
+            // A side thread is read-only (no plan mode); `/side` there opens a sibling.
+            (cmd) => !sideThread || (cmd.id !== "plan" && cmd.id !== "new"),
+          )
         : [],
-    [slashToken],
+    [slashToken, sideThread],
   );
   const filteredSkills = React.useMemo(
     () =>
@@ -1144,7 +1156,18 @@ export function ComposerCard({
             </Tooltip>
           )}
 
-          <MemoHarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
+          {sideThread ? (
+            <span
+              data-slot="composer-harness-locked"
+              title={`${HARNESS_META[harness]?.label ?? "Agent"} · same as the main thread. Read-only: it can look and answer, not change files.`}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-muted-foreground-2"
+            >
+              <HarnessLogo harness={harness} size={15} />
+              <span className="text-[11.5px] whitespace-nowrap @max-[300px]/composer:hidden">Read-only</span>
+            </span>
+          ) : (
+            <MemoHarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
+          )}
 
           <span
             className="h-3.5 w-px shrink-0 bg-border-1 @max-[256px]/composer:hidden"

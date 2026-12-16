@@ -217,6 +217,16 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 		req.Input = map[string]any{}
 	}
 
+	// A read-only turn (side thread, TON-163) never leaves plan mode and never writes: every
+	// permission request other than a question is refused, whatever the tool.
+	if t.req.ReadOnly && req.ToolName != "AskUserQuestion" {
+		_ = t.sendControlResponse(requestID, map[string]any{
+			"behavior": "deny",
+			"message":  ReadOnlyDenyMessage,
+		})
+		return
+	}
+
 	switch req.ToolName {
 	case "ExitPlanMode":
 		// Never fall back to the turn's streamed text: that is interim chatter, not the plan.

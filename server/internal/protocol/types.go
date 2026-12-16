@@ -1422,7 +1422,11 @@ type Thread struct {
 	IntegrationBotID string `json:"integrationBotId,omitempty"`
 	// OriginThreadID is the thread that started this one (e.g. the integration thread that
 	// spawned a crew thread); crew updates go back there.
-	OriginThreadID string     `json:"originThreadId,omitempty"`
+	OriginThreadID string `json:"originThreadId,omitempty"`
+	// ParentThreadID is set on a side thread (TON-163): a read-only thread opened beside its
+	// parent, on the parent's machine and working directory, with the parent's harness and
+	// sharing. It appears only in the parent's side panel, never in thread lists.
+	ParentThreadID string     `json:"parentThreadId,omitempty"`
 	BotHome        string     `json:"botHome,omitempty"` // bot (captain) home folder on its target
 	BotConfig      *BotConfig `json:"botConfig,omitempty"`
 	// CheckoutStatus: the project's repository on this thread's target is being cloned or

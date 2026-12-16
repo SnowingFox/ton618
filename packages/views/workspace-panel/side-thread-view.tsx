@@ -1,0 +1,320 @@
+import * as React from "react";
+import { GitFork } from "lucide-react";
+import {
+  EMPTY_ATTACHMENTS,
+  isSteeredTurnResponse,
+  useCancelTurn,
+  useComposerStore,
+  useLoadEarlierTurns,
+  useSendTurn,
+  useTargets,
+  useThreadAccess,
+  useThreadStream,
+  useThreadStreamStore,
+  useUpdateThread,
+  type ModelCatalogEntry,
+  type Thread,
+  type TurnAttachment,
+} from "@ton618/core";
+import { cn, toast } from "@ton618/ui";
+import { ComposerCard } from "../composer/composer-card";
+import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { TranscriptList } from "../thread/transcript-list";
+import { TranscriptSkeleton } from "../thread/transcript-skeleton";
+import { ThreadReadOnlyContext } from "../thread/thread-read-only";
+
+/**
+ * A side thread in the parent's panel (TON-163): the normal transcript and the full composer
+ * (model + effort, attachments, @ and / menus, context ring, loader, steer/stop, rewind/edit),
+ * with the parent's harness shown locked and read-only. Its model and effort are its own; they
+ * are kept on the side thread, never in the page's composer state (the main thread's).
+ */
+export interface SideThreadViewProps {
+  sideThreadId: string;
+  parent?: Thread;
+  /** Jump back to the parent thread's conversation. */
+  onOpenParent?: () => void;
+  /** `/side` typed inside the side thread opens a sibling side thread. */
+  onNewSideThread?: (question: string) => void;
+  className?: string;
+}
+
+function errorCode(err: unknown): string | undefined {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
+function newTempId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function SideThreadView({
+  sideThreadId,
+  parent,
+  onOpenParent,
+  onNewSideThread,
+  className,
+}: SideThreadViewProps): React.JSX.Element {
+  const { detail, stream, isLoading, error } = useThreadStream(sideThreadId, { secondary: true });
+  const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
+  const thread = detail?.thread;
+  const access = useThreadAccess(thread);
+  const readOnly = Boolean(thread) && !access.canEdit;
+  const targetsQuery = useTargets();
+  const target = React.useMemo(
+    () => (targetsQuery.data ?? []).find((t) => t.id === thread?.targetId),
+    [targetsQuery.data, thread?.targetId],
+  );
+  const sendTurn = useSendTurn();
+  const cancelTurn = useCancelTurn();
+  const updateThread = useUpdateThread();
+
+  // The side thread's own model and effort: local state seeded from the thread, so picking
+  // one never changes the main thread's composer.
+  const [modelKey, setModelKey] = React.useState(thread?.modelKey ?? "");
+  const [routeId, setRouteId] = React.useState(thread?.routeId ?? "");
+  const [effort, setEffort] = React.useState(thread?.effort ?? "high");
+  const [fastMode, setFastMode] = React.useState(Boolean(thread?.fastMode));
+  const seededRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!thread || seededRef.current === thread.id) return;
+    seededRef.current = thread.id;
+    setModelKey(thread.modelKey);
+    setRouteId(thread.routeId);
+    setEffort(thread.effort);
+    setFastMode(Boolean(thread.fastMode));
+  }, [thread]);
+
+  const attachments = useComposerStore((s) => s.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS);
+  const addAttachment = useComposerStore((s) => s.addAttachment);
+  const removeAttachment = useComposerStore((s) => s.removeAttachment);
+  const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearDraft = useComposerStore((s) => s.clearDraft);
+
+  const activeTurnId = stream?.activeTurnId ?? null;
+  const isStreaming =
+    Boolean(detail?.liveActive) ||
+    Boolean(activeTurnId) ||
+    (stream?.status !== undefined && stream.status !== "idle" && stream.status !== "error");
+
+  const patchThread = (patch: Parameters<typeof updateThread.mutate>[0]["patch"]) => {
+    if (!thread || readOnly) return;
+    updateThread.mutate({ id: thread.id, patch }, { onError: (err) => toast.error(err.message) });
+  };
+
+  const send = (text: string, meta?: ComposerSubmitMeta) => {
+    if (!thread) return;
+    const composer = useComposerStore.getState();
+    const uploads = (composer.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS).filter(
+      (a) => a.kind !== "skill",
+    );
+    const skills: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      name: sk.name,
+      path: sk.path,
+    }));
+    const outgoing = [...uploads, ...skills];
+    if (!text.trim() && outgoing.length === 0) return;
+    clearDraft(sideThreadId);
+    clearAttachments(sideThreadId);
+
+    // Optimistic: the message shows the moment it is sent (CLAUDE.md).
+    const tempId = `optimistic-${newTempId()}`;
+    if (!isStreaming) {
+      useThreadStreamStore.getState().addOptimisticTurn(sideThreadId, {
+        id: tempId,
+        threadId: sideThreadId,
+        userMessage: text,
+        attachments: outgoing.length > 0 ? outgoing : undefined,
+        harness: thread.harness,
+        modelKey,
+        routeId,
+        effort,
+        fastMode,
+        planMode: false,
+        status: "running",
+        startedAt: new Date().toISOString(),
+      });
+    }
+    sendTurn.mutate(
+      {
+        threadId: sideThreadId,
+        input: {
+          message: text,
+          attachments: outgoing.length > 0 ? outgoing : undefined,
+          modelKey,
+          routeId,
+          effort,
+          fastMode,
+          planMode: false,
+        },
+      },
+      {
+        onSuccess: (res) => {
+          if (isSteeredTurnResponse(res)) {
+            useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId, res.turnId);
+            if (outgoing.length > 0) {
+              useThreadStreamStore
+                .getState()
+                .rememberSteerAttachments(sideThreadId, [res.steerId, `${res.turnId}:${text.trim()}`], outgoing);
+            }
+            return;
+          }
+          useThreadStreamStore.getState().replaceOptimisticTurn(sideThreadId, tempId, res);
+        },
+        onError: (err) => {
+          useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
+          useComposerStore.getState().restoreDraft(sideThreadId, text, uploads);
+          toast.error(
+            errorCode(err) === "turn_owner_only"
+              ? "Another member's turn is running in this side thread. Send again when it ends."
+              : err.message,
+          );
+        },
+      },
+    );
+  };
+
+  const handleSelectModel = (entry: ModelCatalogEntry) => {
+    setModelKey(entry.key);
+    setRouteId(entry.routeId);
+    patchThread({ modelKey: entry.key, routeId: entry.routeId });
+  };
+
+  return (
+    <ThreadReadOnlyContext.Provider value={readOnly}>
+      <div
+        data-slot="side-thread-view"
+        data-side-thread-id={sideThreadId}
+        className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
+      >
+        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} />
+        {isLoading && !stream ? (
+          <TranscriptSkeleton />
+        ) : error && !stream ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
+            <p className="text-label text-destructive">Couldn't load this side thread</p>
+            <p className="text-caption text-muted-foreground-2">{error.message}</p>
+          </div>
+        ) : (stream?.turnOrder.length ?? 0) === 0 ? (
+          <div
+            data-slot="side-thread-empty"
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
+          >
+            <p className="text-caption text-muted-foreground-1">Ask about the main thread</p>
+            <p className="max-w-[30ch] text-micro text-muted-foreground-3">
+              Starts with its conversation and runs on the same machine. Read-only, so the main
+              thread's files stay as they are.
+            </p>
+          </div>
+        ) : (
+          <TranscriptList
+            key={sideThreadId}
+            threadId={sideThreadId}
+            targetId={thread?.targetId}
+            isCloud={Boolean(target?.machineId)}
+            cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
+            stream={stream}
+            activeTurnId={activeTurnId}
+            hasMoreTurns={hasMoreTurns}
+            loadingEarlier={loadingEarlier}
+            totalTurns={totalTurns}
+            onLoadEarlier={loadEarlier}
+          />
+        )}
+
+        <div className="relative z-10 shrink-0 bg-panel px-3 pt-1 pb-3">
+          {readOnly ? (
+            <div
+              data-slot="side-thread-view-only"
+              className="px-1 py-2 text-caption text-muted-foreground-3"
+            >
+              View only
+            </div>
+          ) : (
+            <ComposerCard
+              threadId={sideThreadId}
+              draftKey={sideThreadId}
+              sideThread
+              onSubmit={send}
+              onSteer={send}
+              onSide={onNewSideThread}
+              onCancel={() => cancelTurn.mutate(sideThreadId, { onError: (err) => toast.error(err.message) })}
+              onClear={() => {
+                clearDraft(sideThreadId);
+                clearAttachments(sideThreadId);
+              }}
+              isStreaming={isStreaming}
+              isSubmitting={sendTurn.isPending}
+              placeholder="Ask anything, @ to mention, / for commands"
+              target={target}
+              cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
+              harness={thread?.harness ?? parent?.harness ?? "claude-code"}
+              onHarnessChange={() => undefined}
+              modelKey={modelKey}
+              routeId={routeId}
+              onSelectModel={handleSelectModel}
+              effort={effort}
+              onEffortChange={(next) => {
+                setEffort(next);
+                patchThread({ effort: next });
+              }}
+              fastMode={fastMode}
+              onFastModeChange={(next) => {
+                setFastMode(next);
+                patchThread({ fastMode: next });
+              }}
+              planMode={false}
+              onPlanModeChange={() => undefined}
+              attachments={attachments}
+              onAddAttachment={(att) => addAttachment(att, sideThreadId)}
+              onRemoveAttachment={(id) => removeAttachment(id, sideThreadId)}
+            />
+          )}
+        </div>
+      </div>
+    </ThreadReadOnlyContext.Provider>
+  );
+}
+
+/** "Side thread of <parent>" with the parent's title as the one link (hairlines both sides). */
+export function SideThreadDivider({
+  parent,
+  onOpenParent,
+}: {
+  parent?: Thread;
+  onOpenParent?: () => void;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="side-thread-divider"
+      className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-1 text-micro text-muted-foreground-2"
+    >
+      <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
+      <span className="flex min-w-0 items-center gap-1.5">
+        <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
+        <span className="shrink-0">Side thread of</span>
+        {parent ? (
+          <button
+            type="button"
+            onClick={onOpenParent}
+            title={parent.title}
+            className="min-w-0 cursor-pointer truncate text-[var(--text-link)] outline-none hover:underline focus-visible:underline"
+          >
+            {parent.title || parent.code || "the main thread"}
+          </button>
+        ) : (
+          <span className="inline-block h-3 w-24 animate-pulse rounded-sm bg-secondary" />
+        )}
+      </span>
+      <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
+    </div>
+  );
+}

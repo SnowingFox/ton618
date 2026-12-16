@@ -59,6 +59,11 @@ type TurnRequest struct {
 	Prompt             string
 	Attachments        []protocol.TurnAttachment
 	Mode               string // "normal" | "plan"
+	// ReadOnly: the agent may read, search and answer but never change files (a side thread,
+	// TON-163). Each harness runs its read-only mode (Claude Code plan mode, Codex read-only
+	// sandbox, OpenCode plan agent) and denies every write or escalation request. Unlike Mode
+	// "plan" there is no plan to review and nothing to build afterwards.
+	ReadOnly bool
 	// AutoProceedPlans: a plan the agent proposes after entering plan mode on its own is not
 	// held for review; the agent carries on (crew threads, where no person is watching).
 	AutoProceedPlans bool
@@ -657,3 +662,11 @@ func (b *cappedBuffer) String() string {
 	defer b.mu.Unlock()
 	return strings.TrimSpace(b.buf.String())
 }
+
+// ReadOnlyDenyMessage is what a read-only turn's agent is told when it tries to change something.
+const ReadOnlyDenyMessage = "This is a read-only side thread: you can read, search and answer, but not edit or write files, commit, push or run commands that change anything. Describe the change instead; the user can continue it in the main thread."
+
+// ReadOnlySideThreadNote is appended to a side thread's system instructions (TON-163).
+const ReadOnlySideThreadNote = `## Side thread (read-only)
+You are in a side thread opened beside the user's main thread to ask a question or explore without derailing it. It shares the main thread's machine and working directory, and starts with its conversation.
+You are read-only here: read files, search, list, look at git status/diff/log, run commands that only read, and answer. Never edit or write files, commit, push, open pull requests, install packages, or run anything that changes the workspace. If a change is needed, describe it precisely so the user can carry it out in the main thread.`

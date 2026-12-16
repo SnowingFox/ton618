@@ -155,7 +155,7 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 		})
 	}
 	agentMode := "build"
-	if req.Mode == "plan" {
+	if req.Mode == "plan" || req.ReadOnly {
 		agentMode = "plan"
 	}
 	_, _ = conn.Call(cfgCtx, "session/set_config_option", map[string]any{
@@ -1074,6 +1074,9 @@ func (t *openCodeACPTurn) handleServerRequest(id json.RawMessage, method string,
 
 		decision := string(protocol.ApprovalDecisionApprove)
 		switch {
+		case t.req.ReadOnly:
+			// Read-only turn (side thread, TON-163): refuse every permission request.
+			decision = string(protocol.ApprovalDecisionDeny)
 		case t.req.Mode != "plan" && IsAutoApprovePermissionMode(t.req.PermissionMode):
 			decision = string(protocol.ApprovalDecisionApproveForSession)
 		case t.cb.OnApproval != nil:
@@ -1162,7 +1165,7 @@ func toMapAny(v any) map[string]any {
 
 func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	args := []string{"run", "--format", "json", "--thinking"}
-	if req.Mode != "plan" && IsAutoApprovePermissionMode(req.PermissionMode) {
+	if req.Mode != "plan" && !req.ReadOnly && IsAutoApprovePermissionMode(req.PermissionMode) {
 		args = append(args, "--auto")
 	}
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
@@ -1175,7 +1178,7 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 		args = append(args, "--model", model)
 	}
 	agent := "build"
-	if req.Mode == "plan" {
+	if req.Mode == "plan" || req.ReadOnly {
 		agent = "plan"
 	}
 	imgPaths, cleanupImgs, imgErr := WriteTempImageFiles(req.Attachments)

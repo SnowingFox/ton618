@@ -15,6 +15,7 @@ import type {
   CreateProjectInput,
   CreateProviderInput,
   CreateTargetInput,
+  CreateSideThreadInput,
   CreateThreadInput,
   CreateWorktreeInput,
   DecidePlanInput,
@@ -882,8 +883,17 @@ export interface UseThreadStreamResult {
   send: (message: WSClientMessage) => boolean;
 }
 
+export interface UseThreadStreamOptions {
+  /**
+   * The thread is shown beside the page's own thread (a side thread in the panel, TON-163): it
+   * streams the same way but doesn't become the store's active thread.
+   */
+  secondary?: boolean;
+}
+
 export function useThreadStream(
   threadId: string | undefined,
+  options?: UseThreadStreamOptions,
 ): UseThreadStreamResult {
   const platform = usePlatform();
   const queryClient = useQueryClient();
@@ -892,17 +902,18 @@ export function useThreadStream(
     threadId ? state.threads[threadId] : undefined,
   );
   const clientRef = useRef<ThreadWSClient | null>(null);
+  const secondary = Boolean(options?.secondary);
 
   // The thread on screen is never evicted from memory; opening it bumps its recency.
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || secondary) return;
     useThreadStreamStore.getState().setActiveThread(threadId);
     return () => {
       if (useThreadStreamStore.getState().activeThreadId === threadId) {
         useThreadStreamStore.getState().setActiveThread(null);
       }
     };
-  }, [threadId]);
+  }, [threadId, secondary]);
 
   // No in-memory state yet: paint the persisted snapshot while the network loads.
   // The server detail then replaces it whatever its seq (shouldHydrateFromServer).
@@ -1093,6 +1104,35 @@ export function useThreadStream(
 }
 
 // ==================== Mutations ====================
+
+/** Side threads of `threadId` (TON-163), kept fresh by `thread.created` / `thread.updated`. */
+export function useSideThreads(
+  threadId: string | undefined,
+  options?: QueryOptionOverrides<Thread[], ReturnType<typeof queryKeys.threads.sideThreads>>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.threads.sideThreads(threadId ?? ""),
+    queryFn: ({ signal }) => api.listSideThreads(threadId ?? "", signal),
+    enabled: Boolean(threadId) && (options?.enabled ?? true),
+  });
+}
+
+/** Open a side thread of a thread (TON-163). */
+export function useCreateSideThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Thread, Error, { threadId: string; input?: CreateSideThreadInput }>({
+    mutationFn: ({ threadId, input }) => api.createSideThread(threadId, input),
+    onSuccess: (created, { threadId }) => {
+      queryClient.setQueryData<Thread[]>(queryKeys.threads.sideThreads(threadId), (prev) =>
+        Array.isArray(prev) && !prev.some((t) => t.id === created.id) ? [created, ...prev] : prev,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.sideThreads(threadId) });
+    },
+  });
+}
 
 export function useCreateThread() {
   const api = useApi();

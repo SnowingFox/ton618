@@ -467,6 +467,15 @@ export interface ListThreadsParams {
   offset?: number;
 }
 
+/** Body of POST /api/threads/{id}/side-threads (TON-163). The harness is always the parent's. */
+export interface CreateSideThreadInput {
+  message?: string;
+  attachments?: TurnAttachment[];
+  modelKey?: string;
+  routeId?: string;
+  effort?: EffortLevel;
+}
+
 export interface CreateThreadInput {
   projectId?: string;
   targetId?: string;
@@ -1661,6 +1670,22 @@ export class Ton618ApiClient {
 
   createThread(input: CreateThreadInput): Promise<Thread> {
     return this.request<Thread>("/api/threads", {
+      method: "POST",
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
+    });
+  }
+
+  /** Side threads of a thread (TON-163), newest activity first. */
+  async listSideThreads(threadId: string, signal?: AbortSignal): Promise<Thread[]> {
+    const data = await this.request<unknown>(`/api/threads/${enc(threadId)}/side-threads`, { signal });
+    return asArray<Thread>(data);
+  }
+
+  /** Open a side thread of `threadId`, optionally with its first message (TON-163). */
+  createSideThread(threadId: string, input: CreateSideThreadInput = {}): Promise<Thread> {
+    return this.request<Thread>(`/api/threads/${enc(threadId)}/side-threads`, {
       method: "POST",
       body: input.attachments
         ? { ...input, attachments: toWireAttachments(input.attachments) }

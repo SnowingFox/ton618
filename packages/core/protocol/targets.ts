@@ -570,6 +570,12 @@ export interface Thread {
   integrationBotId?: string;
   /** The thread that started this one (e.g. the integration thread that spawned this crew). */
   originThreadId?: string;
+  /**
+   * Set on a side thread (TON-163): a read-only thread opened beside its parent, on the parent's
+   * machine and working directory, with the parent's harness and sharing. It lives in the
+   * parent's side panel, never in thread lists.
+   */
+  parentThreadId?: string;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
   botHome?: string;
   botConfig?: BotConfig;

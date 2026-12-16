@@ -158,7 +158,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	approvalPolicy := "on-request"
 	sandboxType := "workspaceWrite"
 	threadSandbox := ""
-	if req.Mode == "plan" {
+	if req.Mode == "plan" || req.ReadOnly {
 		approvalPolicy = "on-request"
 		sandboxType = "readOnly"
 		threadSandbox = "read-only"
@@ -285,7 +285,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	}
 	if resolvedModel != "" {
 		collabMode := "default"
-		if req.Mode == "plan" {
+		if req.Mode == "plan" && !req.ReadOnly {
 			collabMode = "plan"
 		}
 		var collabEffort any
@@ -1461,6 +1461,8 @@ func (t *codexAppServerTurn) handleServerRequest(id json.RawMessage, method stri
 
 		mappedDecision := "decline"
 		switch {
+		case t.req.ReadOnly:
+			// Read-only turn (side thread, TON-163): no write or escalation is ever approved.
 		case t.req.Mode != "plan" && IsAutoApprovePermissionMode(t.req.PermissionMode):
 			mappedDecision = "accept"
 		case t.cb.OnApproval == nil:
@@ -1515,7 +1517,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	}
 	args = append(args, codexRouteProviderArgs(req)...)
 	normPerm := NormalizePermissionMode(req.PermissionMode)
-	if req.Mode == "plan" {
+	if req.Mode == "plan" || req.ReadOnly {
 		args = append(args, "--sandbox", "read-only")
 	} else if normPerm == "bypassPermissions" {
 		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
