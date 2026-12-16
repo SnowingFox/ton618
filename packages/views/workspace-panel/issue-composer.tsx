@@ -280,7 +280,7 @@ export function GitHubImportPopover({
                     className={cn(
                       "mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-[3px] border",
                       checked
-                        ? "border-primary bg-primary text-primary-foreground"
+                        ? "border-tint bg-tint text-tint-text"
                         : "border-border-2 bg-card",
                     )}
                   >

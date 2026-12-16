@@ -613,7 +613,7 @@ export function QuestionTray({
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
                   selected
-                    ? "border-foreground bg-foreground text-background"
+                    ? "border-tint bg-tint text-tint-text"
                     : "border-border-3 bg-transparent",
                 )}
               >

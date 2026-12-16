@@ -1785,8 +1785,8 @@ export function AddConnectionSheet({
                                   className={cn(
                                     "flex size-4 shrink-0 items-center justify-center rounded-[5px] transition-colors",
                                     checked
-                                      ? "bg-foreground text-background"
-                                      : "bg-card ring-1 ring-border-2",
+                                      ? "bg-tint text-tint-text"
+                                      : "bg-card ring-[0.5px] ring-border-3",
                                   )}
                                 >
                                   {checked && <Check className="size-2.5" />}
