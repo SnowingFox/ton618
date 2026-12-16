@@ -10,3 +10,22 @@ export const UI_MOTION_DURATION = {
   standard: 0.2,
   slow: 0.3,
 } as const
+
+/** Shared layout-motion durations in ms (TON-161): 150 / 180 / 220, ease-out, no bounce. */
+export const MOTION_MS = {
+  fast: 150,
+  base: 180,
+  slow: 220,
+} as const
+
+/** Same curve as `--motion-ease` in motion.css. */
+export const MOTION_EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)"
+
+/** True when the user asked the OS for less motion (always false outside the browser). */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+}
