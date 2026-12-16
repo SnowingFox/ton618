@@ -295,7 +295,7 @@ function DropdownMenuHint({
     <span
       data-slot="dropdown-menu-hint"
       className={cn(
-        "ml-auto pl-3 font-mono text-micro text-muted-foreground-3",
+        "ml-auto pl-3 text-caption text-muted-foreground-3",
         className
       )}
       {...props}

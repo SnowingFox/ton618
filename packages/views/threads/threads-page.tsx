@@ -2,20 +2,27 @@ import * as React from "react";
 import {
   Archive,
   ArchiveRestore,
+  Bot,
   Check,
   ChevronRight,
+  CircleDashed,
   Cloud,
+  Cpu,
   Filter,
+  FolderKanban,
   Laptop,
   Lock,
+  Monitor,
   Pin,
   PinOff,
   Plus,
   Search,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import {
+  isThreadWaiting,
   threadAccess,
   useAuthMe,
   useCaptains,
@@ -38,6 +45,7 @@ import {
   Collapse,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuHint,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -45,16 +53,18 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  FILTER_CHIP_TRIGGER_CLASS,
+  FilterChip as FilterChipFrame,
   FlipGroup,
   Kbd,
   ModelName,
   Skeleton,
-  SlideIndicator,
   TextShimmer,
   Ton618Mark,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  ViewTabs,
   cn,
   toast,
 } from "@ton618/ui";
@@ -70,6 +80,7 @@ import { filterMyThreads } from "./thread-ownership";
 import {
   THREADS_FILTER_KINDS,
   THREADS_FILTER_LABEL,
+  THREADS_QUERY_HINT,
   THREADS_GROUPS_COLLAPSED_BY_DEFAULT,
   THREADS_GROUP_LABEL,
   THREADS_STATUS_FILTERS,
@@ -132,47 +143,19 @@ function memberLabel(m: Pick<WorkspaceMember, "name" | "email" | "githubLogin">)
   return m.name || m.githubLogin || m.email || "Member";
 }
 
+/** One flat line icon per filter field (menu rows and chips share it). */
+const FILTER_ICON: Record<ThreadsFilterKind, React.ComponentType<{ className?: string }>> = {
+  participant: UserRound,
+  project: FolderKanban,
+  device: Monitor,
+  captain: Bot,
+  model: Cpu,
+  status: CircleDashed,
+};
+
 /* -------------------------------------------------------------------------- */
 /* View tabs                                                                   */
 /* -------------------------------------------------------------------------- */
-
-function ViewTabs({
-  view,
-  onChange,
-}: {
-  view: ThreadsView;
-  onChange: (view: ThreadsView) => void;
-}): React.JSX.Element {
-  return (
-    <div
-      role="tablist"
-      aria-label="Threads"
-      data-slot="threads-view-tabs"
-      className="relative inline-flex w-fit shrink-0 items-center gap-0.5"
-    >
-      <SlideIndicator
-        activeKey={view}
-        className="top-0 h-7 rounded-md bg-row-active"
-      />
-      {THREADS_VIEWS.map((v) => (
-        <button
-          key={v}
-          type="button"
-          role="tab"
-          aria-selected={view === v}
-          data-indicator-key={v}
-          onClick={() => onChange(v)}
-          className={cn(
-            "relative inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-caption font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
-            view === v ? "text-foreground" : "text-tab-inactive-foreground hover:text-tab-hover-foreground",
-          )}
-        >
-          {THREADS_VIEW_LABEL[v]}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /* -------------------------------------------------------------------------- */
 /* Filter menus                                                                */
@@ -184,6 +167,8 @@ interface FilterSources {
   projects: readonly Project[];
   devices: readonly ExecutionTarget[];
   captains: readonly Thread[];
+  /** Models seen on the fetched threads, with display names. */
+  models: readonly { key: string; name: string }[];
 }
 
 interface FilterChoice {
@@ -245,6 +230,8 @@ function filterChoices(
         ),
         selected: filters.captainId === c.id,
       }));
+    case "model":
+      return src.models.map((m) => ({ value: m.key, label: m.name, selected: filters.modelKey === m.key }));
   }
 }
 
@@ -269,6 +256,8 @@ function chipValueLabel(
       return filters.status ? THREADS_STATUS_LABEL[filters.status] : "";
     case "captain":
       return src.captains.find((c) => c.id === filters.captainId)?.title || "Captain";
+    case "model":
+      return src.models.find((m) => m.key === filters.modelKey)?.name || filters.modelKey || "Model";
   }
 }
 
@@ -280,12 +269,12 @@ function ChoiceItems({
   onPick: (value: string | undefined) => void;
 }): React.JSX.Element {
   if (choices.length === 0) {
-    return <div className="px-2 py-1.5 text-caption text-muted-foreground-2">Nothing to pick</div>;
+    return <DropdownMenuLabel>Nothing to pick</DropdownMenuLabel>;
   }
   return (
     <>
       {choices.map((c, i) => (
-        <DropdownMenuItem key={c.value ?? `__none_${i}`} onClick={() => onPick(c.value)} className="text-caption">
+        <DropdownMenuItem key={c.value ?? `__none_${i}`} onClick={() => onPick(c.value)}>
           <span className="min-w-0 flex-1 truncate">{c.label}</span>
           <Check className={cn("size-3.5 shrink-0", c.selected ? "text-foreground" : "invisible")} />
         </DropdownMenuItem>
@@ -294,6 +283,7 @@ function ChoiceItems({
   );
 }
 
+/** "<Field> is <value> ×": the value cell reopens its picker (Capy ref-10). */
 function FilterChip({
   kind,
   value,
@@ -307,40 +297,29 @@ function FilterChip({
   onPick: (value: string | undefined) => void;
   onRemove: () => void;
 }): React.JSX.Element {
+  const Icon = FILTER_ICON[kind];
   return (
-    <span
+    <FilterChipFrame
       data-flip-key={`chip:${kind}`}
       data-slot="threads-filter-chip"
-      className="inline-flex h-6 shrink-0 items-center rounded-md border-[0.5px] border-border-2 text-caption"
-    >
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              className="inline-flex h-full cursor-pointer items-center gap-1 rounded-l-md pr-1 pl-2 outline-none hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25"
-            />
-          }
-        >
-          <span className="text-muted-foreground-2">{THREADS_FILTER_LABEL[kind]}</span>
-          <span className="text-muted-foreground-3">·</span>
-          <AutoWidth className="max-w-[160px]" innerClassName="font-medium text-foreground">
-            <span className="truncate">{value}</span>
-          </AutoWidth>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto flat-overlay">
-          <ChoiceItems choices={choices} onPick={onPick} />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <button
-        type="button"
-        aria-label={`Remove ${THREADS_FILTER_LABEL[kind]} filter`}
-        onClick={onRemove}
-        className="inline-flex h-full w-5 cursor-pointer items-center justify-center rounded-r-md text-muted-foreground-3 outline-none hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
-      >
-        <X className="size-3" />
-      </button>
-    </span>
+      icon={<Icon />}
+      field={THREADS_FILTER_LABEL[kind]}
+      value={value}
+      removeLabel={`Remove ${THREADS_FILTER_LABEL[kind]} filter`}
+      onRemove={onRemove}
+      renderValue={({ className, children }) => (
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<button type="button" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
+            <AutoWidth className="max-w-[160px]" innerClassName="truncate">
+              {children}
+            </AutoWidth>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            <ChoiceItems choices={choices} onPick={onPick} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    />
   );
 }
 
@@ -405,6 +384,8 @@ function ThreadsPageRow({
             <ThreadGlyph
               threadId={thread.id}
               status={thread.status}
+              waiting={isThreadWaiting(thread)}
+              showFailed
               size={14}
               title={onCloud ? "Cloud machine" : (target?.name ?? "Device")}
               restIcon={
@@ -425,7 +406,7 @@ function ThreadsPageRow({
                 {title}
               </TextShimmer>
             ) : (
-              <span className={cn("min-w-0 truncate", needsYou ? "font-medium text-foreground" : "text-foreground/90")}>
+              <span className={cn("min-w-0 truncate", needsYou || thread.unread ? "font-medium text-foreground" : "text-foreground/90")}>
                 {title}
               </span>
             )}
@@ -434,6 +415,9 @@ function ThreadsPageRow({
             )}
             {thread.pinned && <Pin aria-label="Pinned" className="size-2.5 shrink-0 text-muted-foreground-2" />}
             {needsYou && <span title="Needs you" className="size-1.5 shrink-0 rounded-full bg-foreground" />}
+            {thread.unread && !needsYou && (
+              <span title="Unread" className="size-1.5 shrink-0 rounded-full ring-1 ring-foreground/60 ring-inset" />
+            )}
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
             {thread.code && <span className="shrink-0 font-mono tabular-nums">{thread.code}</span>}
@@ -614,7 +598,6 @@ export function ThreadsListPage(): React.JSX.Element {
   const devices = React.useMemo(() => targets.filter((t) => !isMachineTarget(t) && t.kind !== "docker"), [targets]);
   const captains = React.useMemo(() => (captainsQuery.data ?? []).filter((c) => !c.archived), [captainsQuery.data]);
   const members = membersQuery.data ?? [];
-  const sources: FilterSources = { members, myUserId: me?.userId, projects, devices, captains };
 
   const models = modelsQuery.data;
   const modelName = React.useCallback(
@@ -628,6 +611,16 @@ export function ThreadsListPage(): React.JSX.Element {
     return effectiveParticipant(view, filters) === "me" ? filterMyThreads(list, me) : list;
   }, [threadsQuery.data, view, filters, me]);
   const ids = React.useMemo(() => fetched.map((t) => t.id), [fetched]);
+  // Model choices: the models on the threads in view (a model nobody used is not a filter).
+  const modelChoices = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const t of fetched) {
+      if (t.modelKey && !seen.has(t.modelKey)) seen.set(t.modelKey, modelName(t));
+    }
+    return [...seen].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [fetched, modelName]);
+  const sources: FilterSources = { members, myUserId: me?.userId, projects, devices, captains, models: modelChoices };
+  const captainsById = React.useMemo(() => new Map(captains.map((c) => [c.id, c])), [captains]);
   const live = useThreadLiveStatuses(ids);
 
   const visible = React.useMemo(
@@ -635,10 +628,17 @@ export function ThreadsListPage(): React.JSX.Element {
       filterThreadsClient(fetched, {
         view,
         status: filters.status,
+        modelKey: filters.modelKey,
         query,
         liveStatus: (t) => live.get(t.id),
+        names: {
+          project: (t) => (t.projectId ? projectsById.get(t.projectId)?.name ?? "" : ""),
+          device: (t) => targetsById.get(t.targetId)?.name ?? "",
+          captain: (t) => (t.captainId ? captainsById.get(t.captainId)?.title ?? "" : ""),
+          model: modelName,
+        },
       }),
-    [fetched, view, filters.status, query, live],
+    [fetched, view, filters.status, filters.modelKey, query, live, projectsById, targetsById, captainsById, modelName],
   );
   const groups = React.useMemo(() => groupThreadsForPage(visible), [visible]);
   // Rows in order as they appear (collapsed groups excluded), for ↑/↓.
@@ -672,6 +672,7 @@ export function ThreadsListPage(): React.JSX.Element {
     if (kind === "device") next.targetId = value;
     if (kind === "status") next.status = value as ThreadsFilters["status"];
     if (kind === "captain") next.captainId = value;
+    if (kind === "model") next.modelKey = value;
     go(view, next);
   };
 
@@ -804,7 +805,13 @@ export function ThreadsListPage(): React.JSX.Element {
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
           {/* View tabs, filter on the right (flat, owner follow-up 2) */}
           <div className="flex items-center gap-2">
-            <ViewTabs view={view} onChange={(v) => go(v, v === "mine" ? { ...filters, participant: undefined } : filters)} />
+            <ViewTabs
+              label="Threads"
+              items={THREADS_VIEWS.map((v) => ({ id: v, label: THREADS_VIEW_LABEL[v] }))}
+              value={view}
+              onValueChange={(v) => go(v, v === "mine" ? { ...filters, participant: undefined } : filters)}
+              className="min-w-0 flex-1"
+            />
             <div className="ml-auto flex items-center gap-0.5">
               {addable.length > 0 && (
                 <DropdownMenu>
@@ -814,30 +821,38 @@ export function ThreadsListPage(): React.JSX.Element {
                         type="button"
                         aria-label="Filter"
                         data-slot="threads-filter"
-                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-row-active [&_svg]:size-3.5"
+                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-secondary aria-expanded:text-foreground [&_svg]:size-(--icon-sm)"
                       />
                     }
                   >
                     <Filter />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48 flat-overlay">
-                    <DropdownMenuLabel>Filter by</DropdownMenuLabel>
-                    {addable.map((kind) => (
-                      <DropdownMenuSub key={kind}>
-                        <DropdownMenuSubTrigger className="text-caption">{THREADS_FILTER_LABEL[kind]}</DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent sideOffset={6} className="max-h-72 w-56 overflow-y-auto flat-overlay">
-                          <ChoiceItems
-                            choices={filterChoices(kind, view, filters, sources)}
-                            onPick={(value) => applyFilter(kind, value)}
-                          />
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    ))}
+                  <DropdownMenuContent align="end" className="w-56" data-slot="threads-filter-menu">
+                    {addable.map((kind) => {
+                      const Icon = FILTER_ICON[kind];
+                      const hint = THREADS_QUERY_HINT[kind];
+                      return (
+                        <DropdownMenuSub key={kind}>
+                          <DropdownMenuSubTrigger data-filter={kind}>
+                            <Icon />
+                            <span className="min-w-0 flex-1 truncate">{THREADS_FILTER_LABEL[kind]}</span>
+                            {hint && <DropdownMenuHint className="ml-0">{hint}</DropdownMenuHint>}
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="max-h-72 w-56 overflow-y-auto">
+                            <ChoiceItems
+                              choices={filterChoices(kind, view, filters, sources)}
+                              onPick={(value) => applyFilter(kind, value)}
+                            />
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      );
+                    })}
                     {chips.some((k) => !(k === "participant" && view === "mine")) && (
                       <>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={clearAll} className="text-caption text-muted-foreground-1">
-                          Clear filters
+                        <DropdownMenuItem onClick={clearAll}>
+                          <X />
+                          <span>Clear filters</span>
                         </DropdownMenuItem>
                       </>
                     )}
@@ -867,7 +882,7 @@ export function ThreadsListPage(): React.JSX.Element {
                     nav.push(first.isCaptain ? `/bots/${first.id}` : `/threads/${first.id}`);
                   }
                 }}
-                placeholder="Search threads"
+                placeholder="Search, or status: model: project:"
                 aria-label="Search threads"
                 className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
               />

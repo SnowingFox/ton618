@@ -1770,6 +1770,14 @@ export class Ton618ApiClient {
     });
   }
 
+  /** The caller's personal read state (TON-170): unread=true is "Mark as unread". */
+  setThreadUnread(id: string, unread: boolean): Promise<{ id: string; unread: boolean }> {
+    return this.request<{ id: string; unread: boolean }>(
+      `/api/threads/${enc(id)}/${unread ? "unread" : "read"}`,
+      { method: "POST" },
+    );
+  }
+
   deleteThread(id: string): Promise<void> {
     return this.request<void>(`/api/threads/${enc(id)}`, {
       method: "DELETE",

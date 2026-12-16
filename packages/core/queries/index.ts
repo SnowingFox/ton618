@@ -162,6 +162,7 @@ export * from "./hover-intent";
 export * from "./thread-snapshots";
 export * from "./rewind";
 export * from "./thread-access";
+export * from "./thread-waiting";
 
 type QueryOptionOverrides<
   TData,
@@ -1161,6 +1162,35 @@ export function useUpdateThread() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
       }
+    },
+  });
+}
+
+/**
+ * Mark a thread read or unread for the signed-in person (TON-170). Optimistic: every cached
+ * list and the detail flip at once, and roll back if the server refuses.
+ */
+export function useSetThreadUnread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const patch = (id: string, unread: boolean) => {
+    queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(id), (prev) =>
+      prev && Boolean(prev.thread.unread) !== unread ? { ...prev, thread: { ...prev.thread, unread } } : prev,
+    );
+    queryClient.setQueriesData<Thread[]>({ queryKey: ["threads", "list"] }, (prev) =>
+      Array.isArray(prev) && prev.some((t) => t.id === id && Boolean(t.unread) !== unread)
+        ? prev.map((t) => (t.id === id ? { ...t, unread } : t))
+        : prev,
+    );
+  };
+  return useMutation<{ id: string; unread: boolean }, Error, { id: string; unread: boolean }, { previous: boolean }>({
+    mutationFn: ({ id, unread }) => api.setThreadUnread(id, unread),
+    onMutate: ({ id, unread }) => {
+      patch(id, unread);
+      return { previous: !unread };
+    },
+    onError: (_err, { id }, ctx) => {
+      if (ctx) patch(id, ctx.previous);
     },
   });
 }

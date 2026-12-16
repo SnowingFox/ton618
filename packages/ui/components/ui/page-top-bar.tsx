@@ -44,9 +44,11 @@ function PageTopBar({
     >
       <div className="desktop-no-drag flex min-w-0 flex-1 items-center gap-1.5 pl-1">
         {leading}
-        <h1 className="flex min-w-0 items-center gap-1 text-label font-medium text-foreground">
-          {crumbs && crumbs.length > 0 ? <Breadcrumb crumbs={crumbs} /> : <span className="truncate">{title}</span>}
-        </h1>
+        {(title || (crumbs && crumbs.length > 0)) && (
+          <h1 className="flex min-w-0 items-center gap-1 text-label font-medium text-foreground">
+            {crumbs && crumbs.length > 0 ? <Breadcrumb crumbs={crumbs} /> : <span className="truncate">{title}</span>}
+          </h1>
+        )}
         {children}
       </div>
       {actions && <div className="desktop-no-drag ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>}

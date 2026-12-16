@@ -193,6 +193,11 @@ function SidebarThreadRow({
     statusGlyph = (
       <span title={statusMeta.label} className="size-1.5 shrink-0 rounded-full bg-destructive" />
     );
+  } else if (thread.unread && !active) {
+    // Marked unread (TON-170): a quiet hollow dot, distinct from Needs you's filled one.
+    statusGlyph = (
+      <span title="Unread" className="size-1.5 shrink-0 rounded-full ring-1 ring-foreground/60 ring-inset" />
+    );
   }
 
   return (
@@ -237,7 +242,7 @@ function SidebarThreadRow({
           ) : (
             <span
               className={cn(
-                active || statusMeta.tone === "needs-you"
+                active || statusMeta.tone === "needs-you" || thread.unread
                   ? "font-medium text-foreground"
                   : "font-normal",
               )}

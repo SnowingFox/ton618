@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Thread } from "@ton618/core";
 import {
   activeFilterKinds,
+  parseThreadsQuery,
   filterThreadsClient,
   filtersFromSearch,
   groupThreadsForPage,
@@ -142,6 +143,7 @@ describe("URL round trip", () => {
       targetId: undefined,
       status: "needs-you",
       captainId: undefined,
+      modelKey: undefined,
     });
   });
 
@@ -149,5 +151,38 @@ describe("URL round trip", () => {
     expect(threadsPageHref("mine", {})).toBe("/threads");
     expect(parseThreadsView("bogus")).toBe("mine");
     expect(filtersFromSearch(new URLSearchParams("status=nope")).status).toBeUndefined();
+  });
+});
+
+describe("search tokens and model filter (TON-170)", () => {
+  const list = [
+    t({ id: "a", title: "Fix CI", modelKey: "claude-opus-5-5", status: "running" }),
+    t({ id: "b", title: "Docs", modelKey: "gpt-6.3", status: "idle", projectId: "p1" }),
+  ];
+  test("parseThreadsQuery splits tokens from free text, quotes allowed", () => {
+    expect(parseThreadsQuery('status:working fix project:"web app"')).toEqual({
+      text: "fix",
+      tokens: { status: "working", project: "web app" },
+    });
+    expect(parseThreadsQuery("repo:x hello")).toEqual({ text: "repo:x hello", tokens: {} });
+  });
+  test("tokens narrow like the menu; model filter is exact", () => {
+    expect(filterThreadsClient(list, { view: "all", query: "status:work" }).map((x) => x.id)).toEqual(["a"]);
+    expect(filterThreadsClient(list, { view: "all", query: "model:gpt" }).map((x) => x.id)).toEqual(["b"]);
+    expect(
+      filterThreadsClient(list, {
+        view: "all",
+        query: "project:web",
+        names: { project: (x) => (x.projectId === "p1" ? "Web app" : "") },
+      }).map((x) => x.id),
+    ).toEqual(["b"]);
+    expect(filterThreadsClient(list, { view: "all", modelKey: "claude-opus-5-5" }).map((x) => x.id)).toEqual(["a"]);
+  });
+  test("model chip round-trips through the URL and removes cleanly", () => {
+    const href = threadsPageHref("all", { modelKey: "gpt-6.3" });
+    expect(href).toBe("/threads?view=all&model=gpt-6.3");
+    expect(filtersFromSearch(new URL(`http://x${href}`).searchParams).modelKey).toBe("gpt-6.3");
+    expect(activeFilterKinds("all", { modelKey: "m", status: "idle" })).toEqual(["model", "status"]);
+    expect(removeFilter("all", { modelKey: "m" }, "model")).toEqual({ view: "all", filters: {} });
   });
 });

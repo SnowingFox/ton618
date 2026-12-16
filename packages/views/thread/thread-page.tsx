@@ -42,6 +42,7 @@ import {
   useThreadStreamStore,
   useThreadAccess,
   useUpdateThread,
+  useSetThreadUnread,
   useWorkspaceMembers,
   useWorkingThreadCount,
   type ApprovalBlock,
@@ -364,6 +365,15 @@ function ThreadPageContent({
   }, [threadId]);
 
   const thread = detail?.thread;
+  // Opening a thread reads it (TON-170): clear my unread mark once per open, not per refetch.
+  const setThreadUnread = useSetThreadUnread();
+  const clearedUnreadRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!thread?.unread || clearedUnreadRef.current === thread.id) return;
+    clearedUnreadRef.current = thread.id;
+    setThreadUnread.mutate({ id: thread.id, unread: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread?.id, thread?.unread]);
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
   const access = useThreadAccess(thread);

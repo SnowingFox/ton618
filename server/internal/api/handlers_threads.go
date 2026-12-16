@@ -90,7 +90,56 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	s.fillUnread(r, threads)
 	writeJSON(w, http.StatusOK, threads)
+}
+
+// fillUnread sets Thread.Unread for the caller's own "Mark as unread" marks (TON-170). Best
+// effort: a failed lookup leaves everything read rather than failing the list.
+func (s *Server) fillUnread(r *http.Request, threads []protocol.Thread) {
+	uid := s.callerUserID(r)
+	if uid == "" || len(threads) == 0 {
+		return
+	}
+	ids := make([]string, len(threads))
+	for i := range threads {
+		ids[i] = threads[i].ID
+	}
+	unread, err := s.db.UnreadThreadIDs(r.Context(), uid, ids)
+	if err != nil {
+		return
+	}
+	for i := range threads {
+		threads[i].Unread = unread[threads[i].ID]
+	}
+}
+
+// handleMarkThreadRead / handleMarkThreadUnread: the caller's personal read state (TON-170).
+// Anyone who can see the thread may mark it for themselves (viewers included); it changes
+// nothing for anyone else, so it is not a write to the thread and is never broadcast.
+func (s *Server) handleMarkThreadRead(w http.ResponseWriter, r *http.Request) {
+	s.setThreadUnread(w, r, false)
+}
+
+func (s *Server) handleMarkThreadUnread(w http.ResponseWriter, r *http.Request) {
+	s.setThreadUnread(w, r, true)
+}
+
+func (s *Server) setThreadUnread(w http.ResponseWriter, r *http.Request, unread bool) {
+	th, ok := s.loadAccessibleThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
+	if !ok {
+		return
+	}
+	uid := s.callerUserID(r)
+	if uid == "" || auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+		writeError(w, http.StatusForbidden, "forbidden", "read state belongs to a person")
+		return
+	}
+	if err := s.db.SetThreadUnread(r.Context(), th.ID, uid, unread); err != nil {
+		handleDBError(w, err, "could not update read state")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": th.ID, "unread": unread})
 }
 
 func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
@@ -647,6 +696,13 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
+	}
+	// The caller's own unread mark (TON-170). Reads never clear it (the detail refetches on
+	// focus and events); the client clears it once when the person opens the thread.
+	if uid := s.callerUserID(r); uid != "" {
+		if unread, err := s.db.UnreadThreadIDs(r.Context(), uid, []string{id}); err == nil {
+			detail.Thread.Unread = unread[id]
+		}
 	}
 	if s.coordinator != nil {
 		if activeTurnID := s.coordinator.ActiveTurnID(id); activeTurnID != "" {

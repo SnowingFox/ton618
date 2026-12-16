@@ -816,6 +816,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}/prs", s.handleGetThreadPRs)
 		api.Post("/threads/{id}/worktree", s.handleSetThreadWorktree)
 		api.Patch("/threads/{id}", s.handleUpdateThread)
+		api.Post("/threads/{id}/read", s.handleMarkThreadRead)
+		api.Post("/threads/{id}/unread", s.handleMarkThreadUnread)
 		api.Delete("/threads/{id}", s.handleDeleteThread)
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
