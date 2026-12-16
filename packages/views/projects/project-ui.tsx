@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Folder, FolderGit2 } from "lucide-react";
 import { useComposerStore, type Project } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
@@ -278,5 +279,30 @@ export function ProjectMonogram({
     >
       {projectInitial(name)}
     </span>
+  );
+}
+
+/**
+ * Flat project glyph (TON-161, owner follow-up 2): a plain folder (or repo folder) icon in the
+ * project's colour when it has one, muted otherwise. No boxed letter tile.
+ */
+export function ProjectGlyph({
+  project,
+  size = 14,
+  className,
+}: {
+  project: Pick<Project, "repoUrl" | "color">;
+  size?: number;
+  className?: string;
+}): React.JSX.Element {
+  const Icon = project.repoUrl?.trim() ? FolderGit2 : Folder;
+  return (
+    <Icon
+      aria-hidden="true"
+      data-slot="project-glyph"
+      strokeWidth={1.75}
+      style={{ width: size, height: size, color: project.color || undefined }}
+      className={cn("shrink-0", !project.color && "text-muted-foreground-1", className)}
+    />
   );
 }

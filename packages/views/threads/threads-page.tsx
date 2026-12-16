@@ -49,6 +49,7 @@ import {
   Skeleton,
   SlideIndicator,
   TextShimmer,
+  Ton618Mark,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -61,7 +62,8 @@ import { isMachineTarget } from "../devboxes/devbox-utils";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { findModelEntry } from "../model-picker/model-compat";
 import { AppLink, useNavigation } from "../navigation";
-import { TopBar } from "../shell/topbar";
+import { HeaderIconButton, TopBar } from "../shell/topbar";
+import { openNewThreadPalette } from "./new-thread-palette";
 import { filterMyThreads } from "./thread-ownership";
 import {
   THREADS_FILTER_KINDS,
@@ -144,11 +146,11 @@ function ViewTabs({
       role="tablist"
       aria-label="Threads"
       data-slot="threads-view-tabs"
-      className="relative inline-flex w-fit shrink-0 items-center gap-0.5 rounded-md bg-secondary p-0.5"
+      className="relative inline-flex w-fit shrink-0 items-center gap-0.5"
     >
       <SlideIndicator
         activeKey={view}
-        className="top-0.5 h-6 rounded-[calc(var(--radius-button)-2px)] bg-card shadow-plate"
+        className="top-0 h-7 rounded-md bg-row-active"
       />
       {THREADS_VIEWS.map((v) => (
         <button
@@ -159,7 +161,7 @@ function ViewTabs({
           data-indicator-key={v}
           onClick={() => onChange(v)}
           className={cn(
-            "relative inline-flex h-6 cursor-pointer items-center rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+            "relative inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-caption font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
             view === v ? "text-foreground" : "text-tab-inactive-foreground hover:text-tab-hover-foreground",
           )}
         >
@@ -307,7 +309,7 @@ function FilterChip({
     <span
       data-flip-key={`chip:${kind}`}
       data-slot="threads-filter-chip"
-      className="inline-flex h-6 shrink-0 items-center rounded-md border-[0.5px] border-border-2 bg-card text-caption shadow-plate"
+      className="inline-flex h-6 shrink-0 items-center rounded-md border-[0.5px] border-border-2 text-caption"
     >
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -556,7 +558,19 @@ export function ThreadsListPage(): React.JSX.Element {
   const view = parseThreadsView(nav.searchParams.get("view"));
   const filters = React.useMemo(() => filtersFromSearch(nav.searchParams), [nav.searchParams]);
   const [query, setQuery] = React.useState("");
+  const [searchOpen, setSearchOpen] = React.useState(false);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const openSearch = React.useCallback(() => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    });
+  }, []);
+  const closeSearch = React.useCallback(() => {
+    setQuery("");
+    setSearchOpen(false);
+  }, []);
   const listRef = React.useRef<HTMLDivElement>(null);
   const [focusedId, setFocusedId] = React.useState<string | null>(null);
   const { isCollapsed, toggle } = useCollapsedGroups();
@@ -707,13 +721,12 @@ export function ThreadsListPage(): React.JSX.Element {
       const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
       if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openSearch]);
 
   const handleEscape = (): boolean => {
     if (query) {
@@ -748,29 +761,77 @@ export function ThreadsListPage(): React.JSX.Element {
       <TopBar
         title="Threads"
         actions={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <AppLink
-                  to="/new"
-                  aria-label="New thread"
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
-                />
-              }
+          <>
+            <HeaderIconButton
+              label="Search"
+              shortcut="/"
+              pressed={searchOpen}
+              onClick={() => (searchOpen ? closeSearch() : openSearch())}
+              data-slot="threads-search-toggle"
             >
-              <Plus className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">New thread (⌘N)</TooltipContent>
-          </Tooltip>
+              <Search />
+            </HeaderIconButton>
+            <HeaderIconButton
+              label="New thread"
+              shortcut="⌘N"
+              onClick={() => openNewThreadPalette({ projectId: filters.projectId })}
+              data-slot="threads-new"
+            >
+              <Plus />
+            </HeaderIconButton>
+          </>
         }
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-          {/* View tabs + search */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* View tabs, filter on the right (flat, owner follow-up 2) */}
+          <div className="flex items-center gap-2">
             <ViewTabs view={view} onChange={(v) => go(v, v === "mine" ? { ...filters, participant: undefined } : filters)} />
-            <label className="relative ml-auto flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 bg-field-bg px-2 text-caption transition-colors focus-within:border-ring sm:max-w-[240px]">
+            <div className="ml-auto flex items-center gap-0.5">
+              {addable.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="Filter"
+                        data-slot="threads-filter"
+                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-row-active [&_svg]:size-3.5"
+                      />
+                    }
+                  >
+                    <Filter />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48 flat-overlay">
+                    <DropdownMenuLabel>Filter by</DropdownMenuLabel>
+                    {addable.map((kind) => (
+                      <DropdownMenuSub key={kind}>
+                        <DropdownMenuSubTrigger className="text-caption">{THREADS_FILTER_LABEL[kind]}</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent sideOffset={6} className="max-h-72 w-56 overflow-y-auto flat-overlay">
+                          <ChoiceItems
+                            choices={filterChoices(kind, view, filters, sources)}
+                            onPick={(value) => applyFilter(kind, value)}
+                          />
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ))}
+                    {chips.some((k) => !(k === "participant" && view === "mine")) && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={clearAll} className="text-caption text-muted-foreground-1">
+                          Clear filters
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          </div>
+
+          <Collapse open={searchOpen || Boolean(query)}>
+            <label className="flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-1 text-caption">
               <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
               <input
                 ref={searchRef}
@@ -781,19 +842,19 @@ export function ThreadsListPage(): React.JSX.Element {
                     e.preventDefault();
                     focusRow(0);
                   } else if (e.key === "Escape") {
-                    if (handleEscape()) e.preventDefault();
-                    else searchRef.current?.blur();
+                    e.preventDefault();
+                    if (!handleEscape()) closeSearch();
                   } else if (e.key === "Enter" && navigable[0]) {
                     e.preventDefault();
                     const first = navigable[0];
                     nav.push(first.isCaptain ? `/bots/${first.id}` : `/threads/${first.id}`);
                   }
                 }}
-                placeholder="Search"
+                placeholder="Search threads"
                 aria-label="Search threads"
-                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2"
+                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
               />
-              {query ? (
+              {query && (
                 <button
                   type="button"
                   aria-label="Clear search"
@@ -802,73 +863,35 @@ export function ThreadsListPage(): React.JSX.Element {
                 >
                   <X className="size-3" />
                 </button>
-              ) : (
-                <Kbd className="h-4 min-w-4 text-[10px] pointer-coarse:hidden">/</Kbd>
               )}
             </label>
-          </div>
+          </Collapse>
 
-          {/* Filter chips */}
-          <FlipGroup
-            signature={chips.join(",")}
-            className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 py-0.5"
-          >
-            {chips.map((kind) => (
-              <FilterChip
-                key={kind}
-                kind={kind}
-                value={chipValueLabel(kind, view, filters, sources)}
-                choices={filterChoices(kind, view, filters, sources)}
-                onPick={(value) => applyFilter(kind, value)}
-                onRemove={() => dropFilter(kind)}
-              />
-            ))}
-            {addable.length > 0 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-flip-key="chip:add"
-                      aria-label="Add filter"
-                      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-row-active"
-                    />
-                  }
-                >
-                  <Filter className="size-3.5" />
-                  {chips.length === 0 && <span>Filter</span>}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-48 flat-overlay">
-                  <DropdownMenuLabel>Filter by</DropdownMenuLabel>
-                  {addable.map((kind) => (
-                    <DropdownMenuSub key={kind}>
-                      <DropdownMenuSubTrigger className="text-caption">{THREADS_FILTER_LABEL[kind]}</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent sideOffset={6} className="max-h-72 w-56 overflow-y-auto flat-overlay">
-                        <ChoiceItems
-                          choices={filterChoices(kind, view, filters, sources)}
-                          onPick={(value) => applyFilter(kind, value)}
-                        />
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ))}
-                  {chips.some((k) => !(k === "participant" && view === "mine")) && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onClick={clearAll} className="text-caption text-muted-foreground-1">
-                        Clear filters
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </FlipGroup>
+          {/* Filter chips, each with × (owner follow-up 2) */}
+          {chips.length > 0 && (
+            <FlipGroup
+              signature={chips.join(",")}
+              className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 py-0.5"
+            >
+              {chips.map((kind) => (
+                <FilterChip
+                  key={kind}
+                  kind={kind}
+                  value={chipValueLabel(kind, view, filters, sources)}
+                  choices={filterChoices(kind, view, filters, sources)}
+                  onPick={(value) => applyFilter(kind, value)}
+                  onRemove={() => dropFilter(kind)}
+                />
+              ))}
+            </FlipGroup>
+          )}
 
           {/* Groups */}
           {loading ? (
             <ThreadsPageSkeleton />
           ) : groups.length === 0 ? (
             <div data-slot="threads-page-empty" className="flex flex-col items-center gap-2 py-14 text-center">
+              <Ton618Mark size={20} className="text-muted-foreground-3" />
               <span className="text-caption text-muted-foreground-2">
                 {fetched.length === 0 && chips.length <= 1 && !query
                   ? view === "archived"
