@@ -112,6 +112,7 @@ describe("/outcomes", () => {
       text: "New outcome: keep CI under 5 min",
       planMode: false,
       skills: [],
+      intent: "outcome_new", // shown as the /outcomes new command (TON-176)
     });
     expect(resolveComposerSubmitAction({ ...base, isStreaming: true, value: "/outcomes cut p95 latency" })).toMatchObject({
       type: "steer",

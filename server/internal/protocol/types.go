@@ -349,6 +349,8 @@ type ChatBlock struct {
 	// Source is set when the steer came from another thread, a crew update, an issue comment
 	// or a connector rather than the owner (steer blocks and turn_steered events).
 	Source *MessageSource `json:"source,omitempty"`
+	// Intent: the steer was sent as a command (TON-176), e.g. a new outcome while a turn runs.
+	Intent TurnIntent `json:"intent,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`
@@ -376,6 +378,8 @@ type StreamEvent struct {
 	StartedAt   string      `json:"startedAt,omitempty"`
 	// Source (turn_started / turn_steered): who sent the message when it was not the owner.
 	Source *MessageSource `json:"source,omitempty"`
+	// Intent (turn_started / turn_steered): the message was sent as a command (TON-176).
+	Intent TurnIntent `json:"intent,omitempty"`
 
 	// text_delta / thinking_delta / thinking_done
 	Delta      string `json:"delta,omitempty"`
@@ -1503,6 +1507,26 @@ type FleetSummary struct {
 	Captains            []CaptainCard       `json:"captains"`
 }
 
+// TurnIntent matches @ton618/core/protocol TurnIntent: what a person's message was sent as when
+// it was a command rather than plain chat (TON-176). The harness never sees it; it still gets
+// the message text. Empty = an ordinary message.
+type TurnIntent string
+
+const (
+	// TurnIntentOutcomeNew: the New outcome dialog or `/outcomes new <goal>`.
+	TurnIntentOutcomeNew TurnIntent = "outcome_new"
+)
+
+// NormalizeTurnIntent keeps known intents and drops anything else (a client cannot store
+// arbitrary strings on a turn).
+func NormalizeTurnIntent(v string) TurnIntent {
+	switch TurnIntent(strings.TrimSpace(v)) {
+	case TurnIntentOutcomeNew:
+		return TurnIntentOutcomeNew
+	}
+	return ""
+}
+
 // TurnStatus matches @ton618/core/protocol TurnStatus.
 type TurnStatus string
 
@@ -1523,6 +1547,7 @@ type TurnRecord struct {
 	UserMessage               string           `json:"userMessage"`
 	Attachments               []TurnAttachment `json:"attachments,omitempty"`
 	Source                    *MessageSource   `json:"source,omitempty"`
+	Intent                    TurnIntent       `json:"intent,omitempty"`
 	Harness                   HarnessID        `json:"harness"`
 	ModelKey                  string           `json:"modelKey"`
 	RouteID                   string           `json:"routeId"`
@@ -1875,6 +1900,9 @@ type RewindTurnResult struct {
 	Attachments []TurnAttachment `json:"attachments,omitempty"`
 	// PlanMode is set when the rewound message was sent in plan mode.
 	PlanMode bool `json:"planMode,omitempty"`
+	// Intent is set when the rewound message was a command (TON-176), so the composer gets the
+	// command back (`/outcomes new <goal>`) rather than its plain text.
+	Intent TurnIntent `json:"intent,omitempty"`
 }
 
 // BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.

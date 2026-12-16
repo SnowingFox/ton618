@@ -76,6 +76,16 @@ type NewOutcome struct {
 	// Card placement.
 	ThreadID string
 	TurnID   string
+	// Kickoff: the person's "new outcome" message on the captain thread (TON-176), if any.
+	Kickoff *OutcomeKickoff
+}
+
+// OutcomeKickoff is a person's "new outcome" command message: a turn, or a steer inside one.
+type OutcomeKickoff struct {
+	ThreadID string
+	TurnID   string
+	SteerID  string
+	At       time.Time
 }
 
 // OutcomeRequest is a decision waiting on (or taken by) the owner.
@@ -122,7 +132,8 @@ const outcomeCols = `o.id, o.workspace_id, o.captain_id, o.code, o.title, o.goal
 	o.budget_one_time_usd, o.budget_recurring_usd, o.budget_period, o.budget_approved_at, o.spend_since,
 	o.budget_warned_at, o.report, o.created_by_kind, o.created_by_id, o.created_by_name,
 	o.approved_by_name, o.approved_at, o.created_at, o.updated_at, o.closed_at,
-	COALESCE(c.code, ''), COALESCE(c.title, ''), c.captain_avatar, COALESCE(c.status, '')`
+	COALESCE(c.code, ''), COALESCE(c.title, ''), c.captain_avatar, COALESCE(c.status, ''),
+	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id`
 
 const outcomeFrom = `FROM outcomes o LEFT JOIN threads c ON c.id = o.captain_id`
 
@@ -133,7 +144,8 @@ func scanOutcomeRow(row pgx.Row) (*outcomeRow, error) {
 		&r.o.Unit, &r.o.Direction, &r.o.Baseline, &r.o.Target, &status, &r.o.Cadence, &r.checkAutomationID,
 		&r.flowID, &r.oneTime, &r.rec, &r.period, &r.budgetApprovedAt, &r.spendSince, &r.budgetWarnedAt,
 		&r.report, &r.createdByKind, &r.o.CreatedByID, &r.o.CreatedByName, &r.o.ApprovedByName, &r.approvedAt,
-		&r.createdAt, &r.updatedAt, &r.closedAt, &r.captainCode, &r.captainTitle, &r.captainAvatar, &r.captainStatus)
+		&r.createdAt, &r.updatedAt, &r.closedAt, &r.captainCode, &r.captainTitle, &r.captainAvatar, &r.captainStatus,
+		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID)
 	if err != nil {
 		return nil, err
 	}
@@ -717,6 +729,19 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		// A tracked outcome starts its history at the baseline.
 		if err := insertReadingTx(ctx, tx, id, *in.Baseline, "baseline", "", now, actor); err != nil {
 			return OutcomeState{}, err
+		}
+	}
+	if k := in.Kickoff; k != nil && k.ThreadID != "" && k.TurnID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE outcomes SET kickoff_thread_id = $2, kickoff_turn_id = $3, kickoff_steer_id = $4 WHERE id = $1`,
+			id, k.ThreadID, k.TurnID, k.SteerID); err != nil {
+			return OutcomeState{}, fmt.Errorf("link outcome kickoff: %w", err)
+		}
+		// First in the Activity: when (and where) the person asked for it.
+		data, _ := json.Marshal(map[string]any{"threadId": k.ThreadID, "turnId": k.TurnID, "steerId": k.SteerID})
+		if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
+			actor_name, summary, data, created_at) VALUES ($1,$2,$3,'started_from_chat','user','','','',$4,$5)`,
+			uuid.NewString(), id, in.WorkspaceID, data, k.At); err != nil {
+			return OutcomeState{}, fmt.Errorf("insert outcome kickoff event: %w", err)
 		}
 	}
 	if err := emitOutcomeEventTx(ctx, tx, id, in.WorkspaceID, actor, string(in.Status), "", map[string]any{
@@ -1371,6 +1396,9 @@ func (d *DB) ListOutcomeEvents(ctx context.Context, outcomeID string) ([]protoco
 		if len(data) > 0 {
 			_ = json.Unmarshal(data, &ev.Data)
 		}
+		// Events that point at a conversation carry it in data (started_from_chat, crew_started).
+		ev.ThreadID, _ = ev.Data["threadId"].(string)
+		ev.TurnID, _ = ev.Data["turnId"].(string)
 		out = append(out, ev)
 	}
 	return out, rows.Err()
@@ -1542,4 +1570,39 @@ func (d *DB) OpenOutcomesForSpendCheck(ctx context.Context) ([]OutcomeState, err
 		}
 	}
 	return out, nil
+}
+
+// OutcomeKickoffWindow is how long after a person's "new outcome" message a captain's proposal
+// still counts as its answer.
+const OutcomeKickoffWindow = 7 * 24 * time.Hour
+
+// LatestOutcomeKickoff is the newest "new outcome" command (TON-176) on a captain thread within
+// OutcomeKickoffWindow: a turn marked intent=outcome_new, or a steer block carrying it. A kickoff
+// already claimed by a tracked outcome (anything past proposed/dismissed) is skipped, so a later
+// unrelated proposal never links back to an old request. Nil when there is none.
+func (d *DB) LatestOutcomeKickoff(ctx context.Context, captainID string) (*OutcomeKickoff, error) {
+	since := time.Now().UTC().Add(-OutcomeKickoffWindow)
+	var k OutcomeKickoff
+	err := d.pool.QueryRow(ctx, `
+		SELECT thread_id, turn_id, steer_id, at FROM (
+			SELECT t.thread_id, t.id AS turn_id, '' AS steer_id, t.started_at AS at
+			FROM turns t WHERE t.thread_id = $1 AND t.intent = $2 AND t.started_at >= $3
+			UNION ALL
+			SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
+			FROM thread_blocks b
+			WHERE b.thread_id = $1 AND b.kind = 'steer' AND b.turn_id IS NOT NULL
+				AND b.payload->>'intent' = $2 AND b.created_at >= $3
+		) k
+		WHERE NOT EXISTS (
+			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = k.turn_id
+				AND o.kickoff_steer_id = k.steer_id AND o.status NOT IN ('proposed', 'dismissed'))
+		ORDER BY at DESC LIMIT 1`,
+		captainID, string(protocol.TurnIntentOutcomeNew), since).Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find outcome kickoff: %w", err)
+	}
+	return &k, nil
 }

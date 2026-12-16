@@ -111,6 +111,7 @@ import type {
   ThreadPullRequestsResponse,
   ThreadWorktreeResult,
   TurnAttachment,
+  TurnIntent,
   TurnRecord,
   WorktreeInfo,
   WorktreeList,
@@ -1390,10 +1391,10 @@ export function useSteerTurn() {
   return useMutation<
     SteerReceipt | undefined,
     Error,
-    { threadId: string; text: string; attachments?: TurnAttachment[] }
+    { threadId: string; text: string; attachments?: TurnAttachment[]; intent?: TurnIntent }
   >({
-    mutationFn: ({ threadId, text, attachments }) =>
-      api.steerTurn(threadId, text, attachments),
+    mutationFn: ({ threadId, text, attachments, intent }) =>
+      api.steerTurn(threadId, text, attachments, intent),
   });
 }
 

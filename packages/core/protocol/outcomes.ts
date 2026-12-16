@@ -170,6 +170,10 @@ export interface Outcome {
   /** Where the captain proposed it (the proposal card renders under that turn). */
   proposedThreadId?: string;
   proposedTurnId?: string;
+  /** The person's "new outcome" command it came from (TON-176): its turn (and steer, when sent mid-turn). */
+  kickoffThreadId?: string;
+  kickoffTurnId?: string;
+  kickoffSteerId?: string;
   createdByKind?: IssueActorKind | string;
   createdById?: string;
   createdByName?: string;
@@ -184,6 +188,8 @@ export interface Outcome {
 }
 
 export type OutcomeEventKind =
+  /** First in the Activity when it came from a "new outcome" command (TON-176); links to that turn. */
+  | "started_from_chat"
   | "proposed"
   | "tracked"
   | "dismissed"

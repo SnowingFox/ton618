@@ -46,6 +46,8 @@ import {
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
+import { useOptionalNavigation } from "../navigation";
+import { requestFocusTurn } from "../thread/use-focus-turn";
 import { ThreadEntityChip } from "../entities";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
@@ -153,7 +155,8 @@ export function OutcomeDetailView({
   const canManage = outcome.canManage !== false;
   const from = rangeStartMs(range, now, trackingStart);
   const shownEvents = React.useMemo(
-    () => (events ?? []).filter((e) => from === null || Date.parse(e.createdAt) >= from),
+    // Where it started (the person's command) stays in view whatever the range.
+    () => (events ?? []).filter((e) => from === null || e.kind === "started_from_chat" || Date.parse(e.createdAt) >= from),
     [events, from],
   );
 
@@ -708,6 +711,8 @@ interface ActivityRow {
   icon: ActivityIcon;
   text: React.ReactNode;
   thread?: { id: string; code?: string; title?: string; status?: string };
+  /** The chat message this row points at (opens the captain thread scrolled to it). */
+  turn?: { threadId: string; turnId: string };
   at: string;
 }
 
@@ -757,6 +762,17 @@ export function activityRows(
                 {ev.summary && <span className="text-muted-foreground-3"> · {ev.summary}</span>}
               </>
             ),
+          };
+        }
+        case "started_from_chat": {
+          // The person's `/outcomes new` message (TON-176); same glyph as the command token.
+          const threadId = ev.threadId || (typeof ev.data?.threadId === "string" ? ev.data.threadId : "");
+          const turnId = ev.turnId || (typeof ev.data?.turnId === "string" ? ev.data.turnId : "");
+          return {
+            ...base,
+            icon: Target,
+            text: <>Started from chat</>,
+            turn: threadId && turnId ? { threadId, turnId } : undefined,
           };
         }
         case "check":
@@ -837,6 +853,11 @@ function OutcomeActivity({
   onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const [all, setAll] = React.useState(false);
+  const nav = useOptionalNavigation();
+  const openTurn = (t: { threadId: string; turnId: string }) => {
+    requestFocusTurn(t);
+    nav?.push(`/bots/${t.threadId}`);
+  };
   const rows = React.useMemo(
     () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings),
     [events, outcome, readings],
@@ -859,7 +880,20 @@ function OutcomeActivity({
         return (
           <div key={row.id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5">
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
-            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>
+            {row.turn && nav ? (
+              <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
+                <button
+                  type="button"
+                  data-slot="outcome-activity-turn"
+                  onClick={() => row.turn && openTurn(row.turn)}
+                  className="cursor-pointer rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+                >
+                  {row.text}
+                </button>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>
+            )}
             {row.thread && (
               <ThreadEntityChip
                 variant="reference"

@@ -53,6 +53,7 @@ import {
   type PullRequestInfo,
   type QuestionBlock,
   type TurnAttachment,
+  type TurnIntent,
   type TurnRecord,
 } from "@ton618/core";
 import {
@@ -813,6 +814,8 @@ function ThreadPageContent({
         /** For messages that left the composer earlier (queued steers / skills). */
         attachments?: TurnAttachment[];
         planMode?: boolean;
+        /** Sent as a command (TON-176: `/outcomes new`). */
+        intent?: TurnIntent;
         /** Skip optimistic turn bubble (e.g. flushing an already-visible queued row). */
         skipOptimistic?: boolean;
       } = {
@@ -868,6 +871,7 @@ function ThreadPageContent({
           fastMode: composer.fastMode,
           planMode: effectivePlanMode,
           permissionMode: composer.permissionMode,
+          intent: options.intent,
           status: "running",
           startedAt: new Date().toISOString(),
         });
@@ -887,6 +891,7 @@ function ThreadPageContent({
             fastMode: composer.fastMode,
             planMode: effectivePlanMode,
             permissionMode: composer.permissionMode,
+            intent: options.intent,
           },
         },
         {
@@ -1051,6 +1056,7 @@ function ThreadPageContent({
     sendMessage(text, {
       fromComposer: true,
       planMode: meta?.planMode ?? false,
+      intent: meta?.intent,
       attachments: skillAttachments,
     });
   };
@@ -1144,7 +1150,7 @@ function ThreadPageContent({
       createdAt: Date.now(),
     });
     steerTurn.mutate(
-      { threadId: targetThreadId, text: trimmed, attachments: steerAttachments },
+      { threadId: targetThreadId, text: trimmed, attachments: steerAttachments, intent: meta?.intent },
       {
         onSuccess: (receipt) => {
           if (steerAttachments && receipt?.steerId) {

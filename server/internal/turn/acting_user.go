@@ -17,6 +17,26 @@ import (
 
 type senderKey struct{}
 
+// steerIntentKey carries a send's TurnIntent into SteerTurnFrom when SendOrSteer turns it
+// into a steer (TON-176), the same way WithSender carries the sender.
+type steerIntentKey struct{}
+
+// WithSteerIntent records the intent a steer was sent with ("" leaves ctx unchanged).
+func WithSteerIntent(ctx context.Context, intent protocol.TurnIntent) context.Context {
+	if intent == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, steerIntentKey{}, intent)
+}
+
+func steerIntentFrom(ctx context.Context) protocol.TurnIntent {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(steerIntentKey{}).(protocol.TurnIntent)
+	return v
+}
+
 // WithSender records which user is sending input to the coordinator, for paths without a
 // StartTurnInput (steer, answer, /btw, plan decisions). Without it the request's auth
 // principal decides; with neither, the input is the system's.

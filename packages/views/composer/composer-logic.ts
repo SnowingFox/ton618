@@ -1,4 +1,4 @@
-import type { SkillEntry, TurnAttachment } from "@ton618/core";
+import type { SkillEntry, TurnAttachment, TurnIntent } from "@ton618/core";
 
 export type SlashCommandId =
   | "plan"
@@ -29,6 +29,8 @@ export type SlashMenuEntry =
 export interface ComposerSubmitMeta {
   planMode: boolean;
   skills: SkillEntry[];
+  /** Sent as a command (TON-176: `/outcomes new`); stored on the turn, never shown to the harness. */
+  intent?: TurnIntent;
 }
 
 export type ComposerTextSegment =
@@ -36,6 +38,8 @@ export type ComposerTextSegment =
   | { kind: "plan"; text: string; start: number; end: number }
   /** Leading `/side` (or its `/btw` alias) token. The kind keeps its old name for styling. */
   | { kind: "btw"; text: string; start: number; end: number }
+  /** Leading `/outcomes new` (or `/outcomes`) command token (TON-176). */
+  | { kind: "outcomes"; text: string; start: number; end: number }
   | {
       kind: "skill";
       text: string;
@@ -131,6 +135,8 @@ export const SIDE_PREFIX = /^\s*\/(?:side|btw)\s+/i;
 const LEADING_PLAN_TOKEN_RE = /^(\s*)(\/plan)(?=\s|$)/i;
 /** `/btw` is kept as an alias of `/side` so muscle memory still opens a side chat. */
 const LEADING_SIDE_TOKEN_RE = /^(\s*)(\/(?:side|btw))(?=\s|$)/i;
+/** `/outcomes new` (or `/outcome`, or bare `/outcomes`): the command part, not the goal. */
+const LEADING_OUTCOMES_TOKEN_RE = /^(\s*)(\/outcomes?(?:\s+new)?)(?=\s|$)/i;
 const SLASH_WORD_RE = /(^|\s)(\/([a-zA-Z0-9_.:-]+))(?=\s|$)/g;
 
 export function hasLeadingPlanToken(text: string): boolean {
@@ -246,10 +252,24 @@ export function tokenizeComposerText(
   const segments: ComposerTextSegment[] = [];
   let cursor = 0;
 
-  // 1. Check leading `/plan` or `/side` token.
+  // 1. Check leading `/plan`, `/side` or `/outcomes new` token.
   const planMatch = LEADING_PLAN_TOKEN_RE.exec(text);
   const sideMatch = !planMatch ? LEADING_SIDE_TOKEN_RE.exec(text) : null;
-  if (planMatch) {
+  const outcomesMatch = !planMatch && !sideMatch ? LEADING_OUTCOMES_TOKEN_RE.exec(text) : null;
+  if (outcomesMatch) {
+    const ws = outcomesMatch[1] ?? "";
+    const tok = outcomesMatch[2] ?? "/outcomes";
+    if (ws.length > 0) {
+      segments.push({ kind: "text", text: ws, start: 0, end: ws.length });
+    }
+    segments.push({
+      kind: "outcomes",
+      text: tok,
+      start: ws.length,
+      end: ws.length + tok.length,
+    });
+    cursor = ws.length + tok.length;
+  } else if (planMatch) {
     const ws = planMatch[1] ?? "";
     const tok = planMatch[2] ?? "/plan";
     if (ws.length > 0) {
@@ -277,8 +297,8 @@ export function tokenizeComposerText(
     cursor = ws.length + tok.length;
   }
 
-  // 2. Scan remaining text for known `/<skill>` tokens (outside `/side` questions).
-  if (!sideMatch && knownSkillNames.size > 0 && cursor < text.length) {
+  // 2. Scan remaining text for known `/<skill>` tokens (outside `/side` questions and goals).
+  if (!sideMatch && !outcomesMatch && knownSkillNames.size > 0 && cursor < text.length) {
     const rest = text.slice(cursor);
     SLASH_WORD_RE.lastIndex = 0;
     let lastEmit = 0;
@@ -458,8 +478,8 @@ export type ComposerSubmitAction =
   | { type: "side"; question: string }
   /** `/outcomes` alone opens the captain's Outcomes; `/outcomes new <goal>` asks the captain. */
   | { type: "outcomes"; goal: string }
-  | { type: "steer"; text: string; planMode: boolean; skills: SkillEntry[] }
-  | { type: "submit"; text: string; planMode: boolean; skills: SkillEntry[] };
+  | { type: "steer"; text: string; planMode: boolean; skills: SkillEntry[]; intent?: TurnIntent }
+  | { type: "submit"; text: string; planMode: boolean; skills: SkillEntry[]; intent?: TurnIntent };
 
 export type ComposerPrimaryControl = "stop" | "send";
 
@@ -530,9 +550,12 @@ export function resolveComposerSubmitAction(params: {
     if (!rest || /^(list|ls)$/i.test(rest)) return { type: "outcomes", goal: "" };
     const goal = rest.replace(/^new\s+/i, "").trim();
     if (!goal) return { type: "outcomes", goal: "" };
+    // Marked as a command (TON-176): the transcript shows the `/outcomes new` token, the
+    // captain still reads the plain "New outcome: <goal>" text.
     const text = outcomeKickoffText(goal);
-    if (params.isStreaming) return { type: "steer", text, planMode: false, skills: [] };
-    return { type: "submit", text, planMode: false, skills: [] };
+    const intent = "outcome_new" as const;
+    if (params.isStreaming) return { type: "steer", text, planMode: false, skills: [], intent };
+    return { type: "submit", text, planMode: false, skills: [], intent };
   }
 
   if (hasLeadingPlanToken(trimmed)) {

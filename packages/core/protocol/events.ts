@@ -32,6 +32,7 @@ import type {
   TargetStatus,
   Thread,
   TurnAttachment,
+  TurnIntent,
   TurnUsage,
 } from "./targets";
 
@@ -47,6 +48,8 @@ export interface TurnStartedEvent {
   userMessage?: string;
   /** Set when an agent or integration sent the message that started this turn. */
   source?: MessageSource;
+  /** The message was sent as a command (TON-176). */
+  intent?: TurnIntent;
   startedAt?: string;
 }
 
@@ -283,6 +286,8 @@ export interface TurnSteeredEvent {
   attachments?: TurnAttachment[];
   /** Set when an agent or integration sent this steer. */
   source?: MessageSource;
+  /** The steer was sent as a command (TON-176). */
+  intent?: TurnIntent;
   ts?: string;
 }
 

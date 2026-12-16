@@ -403,12 +403,19 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" {
 		threadID = captain.ID
 	}
+	// The captain answering a person's "new outcome" command links the outcome to it (TON-176).
+	var kickoff *db.OutcomeKickoff
+	if isAgent && acting.ID == captain.ID && status == protocol.OutcomeProposed {
+		if k, err := s.db.LatestOutcomeKickoff(ctx, captain.ID); err == nil {
+			kickoff = k
+		}
+	}
 	st, err := s.db.CreateOutcome(ctx, db.NewOutcome{
 		WorkspaceID: captain.WorkspaceID, CaptainID: captain.ID, Title: in.Title, Goal: in.Goal,
 		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
-		ThreadID: threadID, TurnID: turnID,
+		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff,
 	})
 	if err != nil {
 		writeOutcomeError(w, err, "create outcome failed")

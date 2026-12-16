@@ -3,13 +3,18 @@ import { useComposerStore } from "../stores/composer-store";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 
 const PLAN_TOKEN_RE = /^\s*\/plan(?=\s|$)/i;
+const OUTCOME_KICKOFF_RE = /^\s*New outcome:\s*/i;
 
 /**
  * The text a rewound message goes back into the composer as: plan-mode messages keep their
- * leading `/plan` so resending them plans again (the composer reads plan mode from the text).
+ * leading `/plan` so resending them plans again (the composer reads plan mode from the text);
+ * an outcome command goes back as `/outcomes new <goal>` (TON-176).
  */
-export function rewoundDraftText(result: Pick<RewindTurnResult, "userMessage" | "planMode">): string {
+export function rewoundDraftText(result: Pick<RewindTurnResult, "userMessage" | "planMode" | "intent">): string {
   const text = result.userMessage ?? "";
+  if (result.intent === "outcome_new") {
+    return `/outcomes new ${text.replace(OUTCOME_KICKOFF_RE, "").trim()}`;
+  }
   if (!result.planMode || PLAN_TOKEN_RE.test(text)) return text;
   const body = text.trimStart();
   return body ? `/plan ${body}` : "/plan ";

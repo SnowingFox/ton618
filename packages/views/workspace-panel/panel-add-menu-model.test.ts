@@ -1,0 +1,51 @@
+import { describe, expect, test } from "bun:test";
+import { panelAddMenuEntries, type PanelAddMenuInput } from "./panel-add-menu-model";
+
+const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "integrations"];
+
+function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
+  return {
+    isBot: true,
+    visibleTabs: CAPTAIN_STRIP,
+    subagentCount: 0,
+    openPRCount: 0,
+    changedCount: 0,
+    hasCheckout: false,
+    browserAvailable: false,
+    ...over,
+  };
+}
+
+describe("panel + menu (TON-176)", () => {
+  test("captains: a short page list, never a tab that is always in the strip", () => {
+    const ids = panelAddMenuEntries(input({})).map((e) => e.id);
+    expect(ids).toEqual(["automations", "prs", "files", "setup"]);
+    for (const resident of CAPTAIN_STRIP) expect(ids).not.toContain(resident);
+  });
+
+  test("captains: Subagents only when there are any, Changes only with a checkout, counts only above zero", () => {
+    const entries = panelAddMenuEntries(
+      input({ subagentCount: 2, openPRCount: 3, changedCount: 0, hasCheckout: true }),
+    );
+    expect(entries).toEqual([
+      { id: "automations" },
+      { id: "prs", count: 3 },
+      { id: "subagent", count: 2 },
+      { id: "files" },
+      { id: "changes" },
+      { id: "setup" },
+    ]);
+  });
+
+  test("plain threads: their own set, with Browser when it can open", () => {
+    const ids = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], hasCheckout: true, browserAvailable: true, changedCount: 4 }),
+    );
+    expect(ids).toEqual([{ id: "files" }, { id: "changes", count: 4 }, { id: "prs" }, { id: "browser" }]);
+  });
+
+  test("a plain thread without Issues in its strip keeps a way to it", () => {
+    const ids = panelAddMenuEntries(input({ isBot: false, visibleTabs: ["overview"] })).map((e) => e.id);
+    expect(ids).toEqual(["issues", "files", "prs"]);
+  });
+});

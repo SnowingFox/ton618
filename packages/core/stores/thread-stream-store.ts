@@ -1138,6 +1138,7 @@ function reduceThreadEventInner(
       const existingTurn = prev.turnsById[event.turnId];
       // Replace any pending optimistic placeholder turns once the real turn_started arrives.
       let optimisticAttachments: TurnAttachment[] | undefined;
+      let optimisticIntent: TurnRecord["intent"];
       let nextTurnsById = prev.turnsById;
       let nextTurnOrder = prev.turnOrder;
       const hasOptimistic = prev.turnOrder.some((id) => id.startsWith("optimistic-"));
@@ -1149,6 +1150,7 @@ function reduceThreadEventInner(
           if (opt?.attachments && opt.attachments.length > 0 && !optimisticAttachments) {
             optimisticAttachments = opt.attachments;
           }
+          if (opt?.intent && !optimisticIntent) optimisticIntent = opt.intent;
           delete nextTurnsById[id];
           return false;
         });
@@ -1160,6 +1162,7 @@ function reduceThreadEventInner(
         userMessage: event.userMessage ?? existingTurn?.userMessage ?? "",
         attachments: existingTurn?.attachments ?? optimisticAttachments,
         source: event.source ?? existingTurn?.source,
+        intent: event.intent ?? existingTurn?.intent ?? optimisticIntent,
         harness: event.harness ?? existingTurn?.harness ?? "claude-code",
         modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",
         routeId: event.routeId ?? existingTurn?.routeId ?? "",
@@ -2279,6 +2282,9 @@ function reduceThreadEventInner(
         source:
           event.source ??
           (existingSteer?.kind === "steer" ? existingSteer.source : undefined),
+        intent:
+          event.intent ??
+          (existingSteer?.kind === "steer" ? existingSteer.intent : undefined),
         createdAt: existingSteer?.createdAt ?? ts,
         updatedAt: ts,
       };

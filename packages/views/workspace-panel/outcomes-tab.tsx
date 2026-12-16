@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronLeft, ChevronRight, Plus, Target } from "lucide-react";
+import { ChevronLeft, ChevronRight, Target } from "lucide-react";
 import { isOpenOutcome, useOutcome, useOutcomes, type Outcome } from "@ton618/core";
 import { Button, Skeleton, cn } from "@ton618/ui";
 import { OutcomeCard, OutcomeCardSkeleton } from "../outcomes/outcome-card";
@@ -64,27 +64,33 @@ export function OutcomesTab({
     );
   }
 
+  const dialog = <NewOutcomeDialog open={creating} onOpenChange={setCreating} captainId={captainId} />;
+  const trackButton = (
+    <Button size="sm" variant="ghost" onClick={() => setCreating(true)} data-slot="outcomes-track-goal">
+      <Target aria-hidden />
+      Track a goal
+    </Button>
+  );
+
+  if (!query.isLoading && open.length === 0 && closed.length === 0) {
+    // One quiet line and a way in (TON-176): the tab is resident, so it is often empty.
+    return (
+      <div data-slot="outcomes-tab" data-empty="true" className="flex flex-col items-center gap-2 px-8 pt-16 text-center">
+        <span className="text-caption text-muted-foreground-2">No outcome yet. Give this captain a number to move.</span>
+        {trackButton}
+        {dialog}
+      </div>
+    );
+  }
+
   return (
     <div data-slot="outcomes-tab" className="flex flex-col gap-4 px-3 py-3">
-      <div className="flex items-center justify-between gap-2 px-0.5">
+      <div className="flex min-h-7 items-center justify-between gap-2 px-0.5">
         <h2 className="text-[15px] leading-6 font-semibold text-foreground">Outcomes</h2>
-        {!query.isLoading && open.length === 0 && (
-          <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
-            <Plus className="size-3.5" />
-            New outcome
-          </Button>
-        )}
+        {!query.isLoading && open.length === 0 && trackButton}
       </div>
       {query.isLoading ? (
         <OutcomeCardSkeleton />
-      ) : open.length === 0 && closed.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-dashed border-border-3 bg-popover px-6 py-8 text-center">
-          <Target className="size-4 text-muted-foreground-2" />
-          <span className="text-label font-medium text-foreground">No outcome yet</span>
-          <span className="max-w-xs text-caption text-muted-foreground-2">
-            Give this captain a number to move. Type <span className="font-mono text-foreground/80">/outcomes new</span> in its chat.
-          </span>
-        </div>
       ) : (
         <>
           {open.map((o) => (
@@ -102,7 +108,7 @@ export function OutcomesTab({
           )}
         </>
       )}
-      <NewOutcomeDialog open={creating} onOpenChange={setCreating} captainId={captainId} />
+      {dialog}
     </div>
   );
 }

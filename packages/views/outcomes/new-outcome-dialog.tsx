@@ -68,7 +68,8 @@ export function NewOutcomeDialog({
   const submit = () => {
     if (!canSend || !selected) return;
     send.mutate(
-      { threadId: selected, input: { message: outcomeKickoffMessage(goal) } },
+      // Marked as a command (TON-176): shown as `/outcomes new`, read by the captain as text.
+      { threadId: selected, input: { message: outcomeKickoffMessage(goal), intent: "outcome_new" } },
       {
         onSuccess: () => {
           onOpenChange(false);

@@ -14,6 +14,7 @@ import {
   useComposerStore,
   useEditTurn,
   usePlatform,
+  useThread,
   useRewindTurn,
   type RewindTurnResult,
   type TurnAttachment,
@@ -77,6 +78,12 @@ import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
+import {
+  OutcomeCommandStatus,
+  OutcomeCommandToken,
+  isOutcomeCommand,
+  outcomeCommandGoal,
+} from "./outcome-command";
 import {
   MachineFailureNotice,
   MachineStatusLine,
@@ -225,7 +232,7 @@ function InlineHighlightedText({
             data-slot={`${seg.kind}-token`}
             className={cn(
               "decoration-[1.5px] underline-offset-[3px] hover:underline",
-              seg.kind === "plan" && "text-token-plan",
+              (seg.kind === "plan" || seg.kind === "outcomes") && "text-token-plan",
               seg.kind === "btw" && "text-token-btw",
               seg.kind === "skill" && "text-token-skill",
             )}
@@ -605,13 +612,19 @@ export const TurnView = React.memo(function TurnView({
   const readOnly = useThreadReadOnly();
 
 
+  /** Sent as `/outcomes new` (TON-176): shown as the command token, not as "New outcome:". */
+  const outcomeCommand = isOutcomeCommand(turn.intent);
   const userMessageText = React.useMemo(
     () =>
-      turn.planMode
-        ? turn.userMessage.replace(PLAN_PREFIX_RE, "")
-        : turn.userMessage,
-    [turn.planMode, turn.userMessage],
+      outcomeCommand
+        ? outcomeCommandGoal(turn.userMessage)
+        : turn.planMode
+          ? turn.userMessage.replace(PLAN_PREFIX_RE, "")
+          : turn.userMessage,
+    [outcomeCommand, turn.planMode, turn.userMessage],
   );
+  // The captain's name for the command's status line (the page already holds this thread).
+  const captainTitle = useThread(threadId, { enabled: false }).data?.thread.title;
 
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
   const inboundMessage = React.useMemo(
@@ -729,6 +742,8 @@ export const TurnView = React.memo(function TurnView({
           fastMode,
           planMode: turn.planMode ?? planMode,
           permissionMode,
+          // An edited outcome command stays one; the captain still reads "New outcome: …".
+          ...(outcomeCommand ? { message: `New outcome: ${trimmed}`, intent: turn.intent } : {}),
         },
       },
       {
@@ -773,6 +788,7 @@ export const TurnView = React.memo(function TurnView({
           fastMode,
           planMode: turn.planMode ?? false,
           permissionMode,
+          intent: turn.intent,
         },
       },
       { onError: (err) => toast.error(`Couldn't retry: ${err.message}`) },
@@ -1129,10 +1145,10 @@ export const TurnView = React.memo(function TurnView({
                 {turn.attachments && turn.attachments.length > 0 && (
                   <AttachmentThumbnails attachments={turn.attachments} />
                 )}
-                {(turn.planMode || userMessageText) && (
+                {(turn.planMode || outcomeCommand || userMessageText) && (
                   <CollapsibleMessageText>
                     <p className="whitespace-pre-wrap break-words">
-                      {turn.planMode && <PlanToken />}
+                      {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
                       {userMessageText && (
                         <InlineHighlightedText
                           text={userMessageText}
@@ -1143,6 +1159,16 @@ export const TurnView = React.memo(function TurnView({
                   </CollapsibleMessageText>
                 )}
               </div>
+
+              {outcomeCommand && (
+                <OutcomeCommandStatus
+                  className="mt-1"
+                  captainId={threadId}
+                  captainName={captainTitle}
+                  turnId={turn.id}
+                  ended={turn.status === "failed" || turn.status === "cancelled"}
+                />
+              )}
 
               {/* Actions below the bubble: height always reserved, only opacity changes */}
               <div
@@ -1560,6 +1586,7 @@ export const TurnView = React.memo(function TurnView({
                     seg.steerAfter.text ||
                     ""
                   ).trim();
+                  const steerCommand = isOutcomeCommand(seg.steerAfter.intent);
                   const steerAttachments = seg.steerAfter.attachments ?? [];
                   if (!steerText && steerAttachments.length === 0) return null;
                   const animateSteer =
@@ -1600,17 +1627,28 @@ export const TurnView = React.memo(function TurnView({
                         {steerText && (
                           <CollapsibleMessageText>
                             <p className="whitespace-pre-wrap break-words">
+                              {steerCommand && <OutcomeCommandToken />}
                               <InlineHighlightedText
-                                text={steerText}
+                                text={steerCommand ? outcomeCommandGoal(steerText) : steerText}
                                 attachments={steerAttachments}
                               />
                             </p>
                           </CollapsibleMessageText>
                         )}
                       </div>
-                      <span className="pr-1 text-[11px] text-muted-foreground-3">
-                        Steered mid-turn
-                      </span>
+                      {steerCommand ? (
+                        <OutcomeCommandStatus
+                          captainId={threadId}
+                          captainName={captainTitle}
+                          turnId={turn.id}
+                          steerId={seg.steerAfter.steerId}
+                          ended={turn.status === "failed" || turn.status === "cancelled"}
+                        />
+                      ) : (
+                        <span className="pr-1 text-[11px] text-muted-foreground-3">
+                          Steered mid-turn
+                        </span>
+                      )}
                     </div>
                   );
                 })()}
