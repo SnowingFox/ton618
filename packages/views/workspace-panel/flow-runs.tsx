@@ -26,7 +26,7 @@ import {
   type FlowStep,
   type PullRequestInfo,
 } from "@ton618/core";
-import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, formatDuration, toast } from "@ton618/ui";
+import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
@@ -43,6 +43,7 @@ import {
   type RunLayout,
 } from "./flow-model";
 import { FlowHoverBody, StepHoverBody } from "./flow-hover";
+import { RunHeader } from "./flow-run-header";
 import { useWorkingSteps } from "./flow-live";
 import type { IssueTabRef } from "./workspace-panel-store";
 
@@ -821,23 +822,7 @@ function RunRow({
           </button>
           <PreviewCard open={hover} onOpenChange={setHover}>
             <PreviewCardTrigger delay={360} closeDelay={140} render={<div className="min-w-0 flex-1 cursor-default" />}>
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn("min-w-0 truncate text-label font-medium", finished ? "text-muted-foreground-1" : "text-foreground")}>{flow.title}</span>
-                <NeedsYouCount n={p.needsYou} />
-              </div>
-              {!finished && flow.request.text && (
-                <p className="mt-0.5 truncate text-caption text-muted-foreground-2">“{flow.request.text.replace(/\s+/g, " ").trim()}”</p>
-              )}
-              <div className={cn(META, "mt-1 flex items-center gap-1.5 whitespace-nowrap text-muted-foreground-3")}>
-                <span>{flow.code}</span>
-                <span>·</span>
-                <span>
-                  {p.done + (p.cancelled ?? 0)}/{p.total}
-                </span>
-                <span>·</span>
-                {live && <WorkingMark />}
-                {finished ? <span className="tabular-nums">{formatDuration(ms)}</span> : <DurationRoll ms={ms} />}
-              </div>
+              <RunHeader flow={flow} finished={finished} live={live} ms={ms} badge={<NeedsYouCount n={p.needsYou} />} />
             </PreviewCardTrigger>
             <PreviewCardContent side="bottom" align="start" sideOffset={6} className="w-[320px] overflow-hidden p-0">
               <FlowHoverBody flow={flow} prIndex={prIndex} working={working.size} />
