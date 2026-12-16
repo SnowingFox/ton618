@@ -320,7 +320,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
   return (
     <AppLink
       to={`/bots/${captain.id}`}
-      className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-4 py-3 transition-colors hover:bg-card-hover"
+      className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">
         <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={36} />

@@ -142,7 +142,7 @@ export function HarnessesSettings(): React.JSX.Element {
 
 function HarnessSummary({ targets }: { targets: readonly ExecutionTarget[] }): React.JSX.Element {
   return (
-    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card @lg:grid-cols-3 @lg:divide-x-[0.5px] @lg:divide-y-0">
+    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card @lg:grid-cols-3 @lg:divide-x-[0.5px] @lg:divide-y-0">
       {HARNESS_ORDER.map((harness) => {
         const installed = countInstalled(targets, harness);
         return (
@@ -180,7 +180,7 @@ function HarnessMatrix({
   jobs: readonly BackgroundJob[] | undefined;
 }): React.JSX.Element {
   return (
-    <section className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+    <section className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       <div className="@xl:hidden">
         {targets.map((target, index) => (
           <MatrixRow
@@ -503,7 +503,7 @@ function HarnessCell({
 
 function MatrixSkeleton(): React.JSX.Element {
   return (
-    <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+    <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       {[0, 1, 2].map((i) => (
         <div key={i} className={cn(GRID, "h-14")}>
           <div className="flex items-center gap-2.5 px-4">
@@ -534,7 +534,7 @@ function MatrixMessage({
   action?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col items-start gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-4 py-5">
+    <div className="flex flex-col items-start gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-5 shadow-card">
       <span className="text-label font-medium text-foreground">{title}</span>
       <span className="max-w-md text-caption text-muted-foreground-2">{body}</span>
       {action && <div className="pt-1">{action}</div>}

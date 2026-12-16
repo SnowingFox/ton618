@@ -82,7 +82,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
   );
 
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <h3 className="text-label font-medium text-foreground">Turns</h3>
         <span className="text-caption text-muted-foreground-2 tabular-nums">

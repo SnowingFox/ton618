@@ -76,7 +76,7 @@ export function EndOfTurnSummary({
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card/90 text-card-foreground",
+        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card/90 text-card-foreground shadow-[var(--sh-card)]",
         className
       )}
     >

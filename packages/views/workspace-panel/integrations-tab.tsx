@@ -464,7 +464,7 @@ function FinishedStats({
   return (
     <div
       data-slot="integration-finished-stats"
-      className="grid grid-cols-3 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-border-1"
+      className="grid grid-cols-3 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card"
     >
       {tiles.map((tile) => (
         <div key={tile.label} className="flex min-w-0 flex-col gap-0.5 bg-card px-3 py-2.5">

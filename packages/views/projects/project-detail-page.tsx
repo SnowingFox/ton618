@@ -259,7 +259,7 @@ function ProjectFilesTab({
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
       {/* Left file preview */}
-      <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+      <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         <div className="flex h-10 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-4">
           <div className="flex min-w-0 items-center gap-2">
             <FileText className="size-3.5 shrink-0 text-muted-foreground-3" />
@@ -360,7 +360,7 @@ function ProjectFilesTab({
       </div>
 
       {/* Right file list */}
-      <div className="flex max-h-[600px] flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+      <div className="flex max-h-[600px] flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         <div className="border-b-[0.5px] border-border-1 p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-muted-foreground-3" />
@@ -968,7 +968,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* README tab */}
             <TabsContent value="readme">
-              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
                 <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-5">
                   <span className="font-mono text-caption text-muted-foreground-2">
                     {overview?.readmePath ?? "README.md"}
@@ -1045,7 +1045,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* Threads tab */}
             <TabsContent value="threads">
-              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
                 <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-4">
                   <span className="text-caption font-medium text-muted-foreground-1">
                     {threads.length}{" "}
@@ -1082,7 +1082,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* Commits tab */}
             <TabsContent value="commits">
-              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
                 <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-4">
                   <span className="flex items-center gap-1.5 text-caption font-medium text-muted-foreground-1">
                     <GitCommitHorizontal className="size-3.5 text-muted-foreground-2" />

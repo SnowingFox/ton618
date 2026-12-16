@@ -200,7 +200,7 @@ export function PlanTray({
         <div
           data-slot="plan-tray"
           className={cn(
-            "glass-rise-in flex flex-col gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-3 pt-2 pb-2",
+            "glass-rise-in flex flex-col gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-3 pt-2 pb-2 shadow-[var(--sh-card)]",
             className,
           )}
         >

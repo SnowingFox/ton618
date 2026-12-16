@@ -113,7 +113,7 @@ export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySu
 
 /** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card`, hairline only). */
 export const DOCK_PILL_CLASS =
-  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-2.5 text-[12px] whitespace-nowrap text-muted-foreground-1 outline-none transition-colors hover:text-foreground focus-visible:text-foreground";
+  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-2.5 text-[12px] whitespace-nowrap text-muted-foreground-1 shadow-[var(--sh-card)] outline-none transition-colors hover:text-foreground focus-visible:text-foreground";
 
 export interface ActivityPillsProps {
   summary: ActivitySummary;
@@ -503,7 +503,7 @@ export function ActivityPanel({
         "flex flex-col overflow-hidden text-card-foreground",
         fullscreen
           ? "glass-side-sheet-enter fixed inset-0 z-50 bg-panel pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
-          : "glass-rise-in rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card",
+          : "glass-rise-in rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)]",
       )}
     >
       {/* Header strip only when full-screen (back button) or multiple kinds exist for quick filtering */}

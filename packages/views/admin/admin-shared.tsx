@@ -84,7 +84,7 @@ export function KpiGrid({
   return (
     <div
       className={cn(
-        "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-border-1 @2xs:grid-cols-2",
+        "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2",
         columns === 4 ? "@3xl:grid-cols-4" : "@3xl:grid-cols-3",
         // An odd tile count on two columns: the last tile spans the row instead of leaving a hole.
         tiles.length % 2 === 1 && "@2xs:[&>*:last-child]:col-span-2 @3xl:[&>*:last-child]:col-span-1",
@@ -340,7 +340,7 @@ export function AdminTable<T>({
 }): React.JSX.Element {
   const showHeader = title !== undefined || aside !== undefined || actions !== undefined;
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       {showHeader && (
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -534,7 +534,7 @@ export function AdminNotice({
   children?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-6 py-12 text-center">
+    <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-12 text-center shadow-card">
       <Link2 className="size-4 text-muted-foreground-3" />
       <span className="text-label font-medium text-foreground">{title}</span>
       {children && <span className="max-w-md text-caption text-muted-foreground-2">{children}</span>}

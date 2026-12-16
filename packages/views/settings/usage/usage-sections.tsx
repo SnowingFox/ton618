@@ -54,7 +54,7 @@ export function UsageCard({
   return (
     <section
       className={cn(
-        "flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card p-4",
+        "flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card",
         className,
       )}
     >
@@ -140,7 +140,7 @@ export const UsageStatGrid = React.memo(function UsageStatGrid({
     },
   ];
   return (
-    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-border-1 @2xs:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-6">
+    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-6">
       {stats.map((stat) => (
         <div key={stat.label} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
           <span className="text-micro text-muted-foreground-2">{stat.label}</span>

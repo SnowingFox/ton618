@@ -664,7 +664,7 @@ export function PlanComparisonGrid({
               <div
                 key={i}
                 aria-hidden="true"
-                className="flex min-h-[260px] flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card p-4"
+                className="flex min-h-[260px] flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card"
               >
                 <div className="flex flex-col gap-3">
                   <Skeleton className="h-5 w-16" />
@@ -692,8 +692,8 @@ export function PlanComparisonGrid({
                 <div
                   key={plan.id}
                   className={cn(
-                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 transition-[border-color,box-shadow]",
-                    isCurrent ? "border-ring/45" : "border-border-2",
+                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 shadow-card transition-[border-color,box-shadow]",
+                    isCurrent ? "border-ring/45" : "border-card-hairline",
                   )}
                 >
                   <div className="flex flex-col gap-3">

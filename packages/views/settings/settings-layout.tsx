@@ -340,7 +340,7 @@ function SettingsNavList({
             <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
               {group.label}
             </div>
-            <div className={cn("flex flex-col gap-0.5", touch && "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card")}>
+            <div className={cn("flex flex-col gap-0.5", touch && "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card")}>
               {group.pages.map((page, index) => {
                 const Icon = PAGE_ICONS[page.slug] ?? SlidersHorizontal;
                 const active = activePath === page.path;

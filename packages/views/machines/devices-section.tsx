@@ -485,7 +485,7 @@ export function ConnectedDeviceRows(): React.JSX.Element | null {
 /** @deprecated Use ConnectedDeviceRows + AddDeviceDialog inside the unified Your devices section. */
 export function PairedDevicesList(): React.JSX.Element {
   return (
-    <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card">
+    <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       <ConnectedDeviceRows />
     </div>
   );

@@ -159,8 +159,8 @@ export function PlanCard({
     <div
       data-slot="plan-card"
       className={cn(
-        "mx-[var(--ui-tool-call-card-outdent)] overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card text-card-foreground",
-        isProposed ? "border-border-3" : "border-border-2",
+        "mx-[var(--ui-tool-call-card-outdent)] overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card text-card-foreground shadow-card",
+        isProposed ? "border-border-2" : "border-card-hairline",
         className,
       )}
     >

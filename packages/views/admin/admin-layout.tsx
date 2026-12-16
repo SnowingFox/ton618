@@ -146,7 +146,7 @@ function AdminNavList({ activePath, touch }: { activePath?: string; touch: boole
             <div
               className={cn(
                 "flex flex-col gap-0.5",
-                touch && "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card",
+                touch && "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
               )}
             >
               {pages.map((page, index) => {
