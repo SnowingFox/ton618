@@ -1396,9 +1396,9 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 		cw := p.TokenUsage.ModelContextWindow
 		u.ContextWindow = &cw
 		if last != nil {
-			// The latest request's prompt (input already includes cached input).
-			pct := clampPercent(float64(last.Input) / float64(cw) * 100.0)
-			u.ContextUsedPercent = &pct
+			// The latest request's prompt (input already includes cached input), never the
+			// turn's summed counters (TON-159).
+			u.ContextUsedPercent, u.ContextUsedTokens = contextUsage(last.Input, cw)
 		}
 	}
 
@@ -1416,6 +1416,7 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 		ReasoningTokens:    &u.ReasoningTokens,
 		TotalTokens:        &u.TotalTokens,
 		ContextUsedPercent: u.ContextUsedPercent,
+		ContextUsedTokens:  u.ContextUsedTokens,
 		ContextWindow:      u.ContextWindow,
 		UsageSnapshot:      snap,
 	})

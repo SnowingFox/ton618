@@ -608,6 +608,18 @@ func clampPercent(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
+// contextUsage is how full the context window is after one model request whose prompt was
+// promptTokens: the percent (0..100) and the token count. Callers pass the latest request's
+// prompt, never a turn's summed counters (TON-159). Nil when either side is unknown.
+func contextUsage(promptTokens int64, window int) (*float64, *int64) {
+	if promptTokens <= 0 || window <= 0 {
+		return nil, nil
+	}
+	pct := clampPercent(float64(promptTokens) / float64(window) * 100.0)
+	used := promptTokens
+	return &pct, &used
+}
+
 func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
 }

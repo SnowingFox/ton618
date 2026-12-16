@@ -963,6 +963,15 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 							},
 						},
 					})
+					// ACP usage_update: tokens in the window after the latest step (TON-159).
+					writeJSON(stdout, map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "oc-sess-1",
+							"update":    map[string]any{"sessionUpdate": "usage_update", "used": 52000, "size": 200000, "cost": map[string]any{"amount": 0.01, "currency": "USD"}},
+						},
+					})
 					writeJSON(stdout, map[string]any{
 						"jsonrpc": "2.0",
 						"id":      msg.ID,
@@ -1007,6 +1016,9 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 	if sid != "oc-sess-1" || out.FinalText != "OpenCode ACP response" || out.Usage == nil || out.Usage.TotalTokens != 375 {
 		t.Fatalf("unexpected opencode ACP outcome: sid=%q out=%+v", sid, out)
 	}
+	if u := out.Usage; u.ContextUsedTokens == nil || *u.ContextUsedTokens != 52000 || u.ContextUsedPercent == nil || *u.ContextUsedPercent != 26 || u.ContextWindow == nil || *u.ContextWindow != 200000 {
+		t.Fatalf("opencode ACP context = %+v, want 52000 of 200000 from usage_update", u)
+	}
 
 	// Fallback test (`opencode run --format json --thinking`)
 	mockFallback := &mockExecTarget{
@@ -1017,6 +1029,10 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 			writeJSON(stdout, map[string]any{"type": "reasoning", "sessionID": "oc-run-5", "part": map[string]any{"id": "p1", "text": "**Reason**\nThinking"}})
 			writeJSON(stdout, map[string]any{"type": "text", "sessionID": "oc-run-5", "part": map[string]any{"id": "p2", "text": "OpenCode run fallback"}})
 			writeJSON(stdout, map[string]any{"type": "step_finish", "sessionID": "oc-run-5", "part": map[string]any{"cost": 0.005, "tokens": map[string]any{"input": 100, "output": 20}}})
+			// The second step re-reads the conversation from cache; its prompt is the window
+			// reading, not the turn's summed counters (TON-159).
+			writeJSON(stdout, map[string]any{"type": "step_finish", "sessionID": "oc-run-5", "part": map[string]any{"cost": 0.001, "tokens": map[string]any{
+				"input": 30, "output": 10, "cache": map[string]any{"read": 90000, "write": 500}}}})
 			return nil
 		},
 	}
@@ -1024,9 +1040,10 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 	var fbSid string
 	fbTurn, err := runner.StartTurn(context.Background(), mockFallback, harness.TurnRequest{
 		TurnID: "turn-oc-fb",
-		Prompt: "Hello",
-		Model:  "openai/gpt-5",
-		Effort: protocol.EffortHigh,
+		Prompt:    "Hello",
+		Model:     "openai/gpt-5",
+		Effort:    protocol.EffortHigh,
+		RouteMeta: harness.RouteMeta{ContextWindow: 400000},
 	}, harness.Callbacks{
 		OnSessionID: func(s string) { fbSid = s },
 	})
@@ -1034,8 +1051,11 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 		t.Fatalf("OpenCode fallback failed: %v", err)
 	}
 	fbOut, _ := fbTurn.Wait()
-	if fbSid != "oc-run-5" || fbOut.FinalText != "OpenCode run fallback" || fbOut.Usage == nil || fbOut.Usage.InputTokens != 100 {
+	if fbSid != "oc-run-5" || fbOut.FinalText != "OpenCode run fallback" || fbOut.Usage == nil || fbOut.Usage.InputTokens != 130 || fbOut.Usage.CacheReadTokens != 90000 {
 		t.Fatalf("unexpected opencode fallback outcome: sid=%q out=%+v", fbSid, fbOut)
+	}
+	if u := fbOut.Usage; u.ContextUsedTokens == nil || *u.ContextUsedTokens != 90530 || u.ContextUsedPercent == nil || *u.ContextUsedPercent != 22.63 {
+		t.Fatalf("opencode fallback context = %+v, want the last step's prompt 90530 of 400000", u)
 	}
 }
 

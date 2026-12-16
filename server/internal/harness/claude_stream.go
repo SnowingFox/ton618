@@ -344,6 +344,12 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 				t.liveOutputTokens += ev.Usage.OutputTokens - t.msgOutputTokens
 				t.msgOutputTokens = ev.Usage.OutputTokens
 			}
+			// The same gateways leave message_start at zero, so this request's prompt size for
+			// the context window is known only now (TON-159). Take the delta's own reading as a
+			// whole: it can split the prompt differently from message_start (18010 input there,
+			// 90 input + 768 cache read + 17152 cache write here), so mixing fields double counts.
+			// A delta without prompt tokens keeps message_start's reading.
+			t.noteMainRequestUsageLocked(ev.Usage.InputTokens, ev.Usage.CacheReadInputTokens, ev.Usage.CacheCreationInputTokens)
 			if t.liveOutputTokens > 0 || t.liveInputTokens > 0 || t.liveCacheReadTokens > 0 || t.liveCacheWriteTokens > 0 {
 				total := t.liveInputTokens + t.liveOutputTokens + t.liveCacheReadTokens + t.liveCacheWriteTokens
 				liveUsage = &protocol.TurnUsage{
@@ -354,20 +360,34 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 					ReasoningTokens:  t.thinkingTokens,
 					TotalTokens:      total,
 				}
+				// Mid-turn context reading: the latest request's prompt (the result frame
+				// later re-measures it against the CLI's own window).
+				if t.sawReqUsage {
+					if w := t.req.RouteMeta.ContextWindow; w > 0 {
+						liveUsage.ContextUsedPercent, liveUsage.ContextUsedTokens = contextUsage(t.lastReqContext, w)
+						liveUsage.ContextWindow = &w
+					} else {
+						used := t.lastReqContext
+						liveUsage.ContextUsedTokens = &used
+					}
+				}
 			}
 		}
 		t.stateMu.Unlock()
 		if liveUsage != nil {
 			t.cb.emit(protocol.StreamEvent{
-				Type:             "turn_usage",
-				TurnID:           t.req.TurnID,
-				Usage:            liveUsage,
-				InputTokens:      &liveUsage.InputTokens,
-				OutputTokens:     &liveUsage.OutputTokens,
-				CacheReadTokens:  &liveUsage.CacheReadTokens,
-				CacheWriteTokens: &liveUsage.CacheWriteTokens,
-				ReasoningTokens:  &liveUsage.ReasoningTokens,
-				TotalTokens:      &liveUsage.TotalTokens,
+				Type:               "turn_usage",
+				TurnID:             t.req.TurnID,
+				Usage:              liveUsage,
+				InputTokens:        &liveUsage.InputTokens,
+				OutputTokens:       &liveUsage.OutputTokens,
+				CacheReadTokens:    &liveUsage.CacheReadTokens,
+				CacheWriteTokens:   &liveUsage.CacheWriteTokens,
+				ReasoningTokens:    &liveUsage.ReasoningTokens,
+				TotalTokens:        &liveUsage.TotalTokens,
+				ContextUsedPercent: liveUsage.ContextUsedPercent,
+				ContextUsedTokens:  liveUsage.ContextUsedTokens,
+				ContextWindow:      liveUsage.ContextWindow,
 			})
 		}
 

@@ -233,6 +233,7 @@ function normalizeUsageEvent(event: TurnUsageEvent): TurnUsage {
     totalTokens: event.totalTokens,
     costUsd: event.costUsd,
     contextUsedPercent: event.contextUsedPercent,
+    contextUsedTokens: event.contextUsedTokens,
     contextWindow: event.contextWindow,
   };
 }

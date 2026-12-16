@@ -189,8 +189,9 @@ func baselineSessionMatches(base *protocol.UsageSnapshot, sessionID, resumedID s
 	return sid == strings.TrimSpace(sessionID) || sid == strings.TrimSpace(resumedID)
 }
 
-// noteMainRequestUsage records the prompt size of the latest main-agent API request
-// (message_start usage) for the context-window percentage.
+// noteMainRequestUsage records the prompt size of the latest main-agent API request for the
+// context window: from message_start, or from message_delta when a gateway (Magpie) reports the
+// prompt tokens only there. Never a sum over the turn's requests (TON-159).
 func (t *claudeActiveTurn) noteMainRequestUsageLocked(input, cacheRead, cacheWrite int64) {
 	ctx := input + cacheRead + cacheWrite
 	if ctx <= 0 {
@@ -347,8 +348,7 @@ func (t *claudeActiveTurn) computeResultUsage(rawModelUsage, rawUsage json.RawMe
 		w := window
 		u.ContextWindow = &w
 		if t.sawReqUsage {
-			pct := clampPercent(float64(t.lastReqContext) / float64(window) * 100.0)
-			u.ContextUsedPercent = &pct
+			u.ContextUsedPercent, u.ContextUsedTokens = contextUsage(t.lastReqContext, window)
 		}
 	}
 

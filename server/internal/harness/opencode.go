@@ -252,9 +252,13 @@ type openCodeACPTurn struct {
 	toolInputs       map[string]map[string]any
 	activeTasks      map[string]*protocol.BackgroundTask
 	usage            *protocol.TurnUsage
-	steers           []string
-	queuedSteers     []*queuedOpenCodeSteer
-	cancelled        atomic.Bool
+	// ctxPercent / ctxTokens / ctxWindow: the latest ACP usage_update reading (TON-159).
+	ctxPercent   *float64
+	ctxTokens    *int64
+	ctxWindow    int
+	steers       []string
+	queuedSteers []*queuedOpenCodeSteer
+	cancelled    atomic.Bool
 	// sessionFallback: req.ProviderSessionID could not be loaded (TON-141).
 	sessionFallback bool
 
@@ -506,21 +510,11 @@ func (t *openCodeACPTurn) runPrompt() {
 				applyListPricing(u, t.req.RouteMeta.Pricing)
 				if u.TotalTokens > 0 || u.CostUSD > 0 {
 					t.mu.Lock()
+					t.withContextLocked(u)
 					t.usage = u
 					t.mu.Unlock()
 					out.Usage = u
-					t.cb.emit(protocol.StreamEvent{
-						Type:             "turn_usage",
-						TurnID:           t.req.TurnID,
-						Usage:            u,
-						InputTokens:      &u.InputTokens,
-						OutputTokens:     &u.OutputTokens,
-						CacheReadTokens:  &u.CacheReadTokens,
-						CacheWriteTokens: &u.CacheWriteTokens,
-						ReasoningTokens:  &u.ReasoningTokens,
-						TotalTokens:      &u.TotalTokens,
-						CostUSD:          &u.CostUSD,
-					})
+					t.emitUsage(u)
 				}
 			}
 		}
@@ -587,7 +581,7 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 	}
 	var p struct {
 		SessionID string `json:"sessionId"`
-		Update struct {
+		Update    struct {
 			SessionUpdate string `json:"sessionUpdate"`
 			Type          string `json:"type"`
 			ToolCallID    string `json:"toolCallId"`
@@ -609,6 +603,10 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 				TotalTokens      int64   `json:"totalTokens"`
 				CostUSD          float64 `json:"costUsd"`
 			} `json:"usage"`
+			// ACP usage_update: tokens in the context window after the latest step, and the
+			// window size.
+			Used *int64 `json:"used"`
+			Size *int64 `json:"size"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &p) != nil {
@@ -937,6 +935,9 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 		}
 
 	case "usage", "token_usage", "usage_update":
+		if p.Update.Used != nil && p.Update.Size != nil {
+			t.noteContextUsage(*p.Update.Used, int(*p.Update.Size))
+		}
 		if p.Update.Usage != nil {
 			u := &protocol.TurnUsage{
 				InputTokens:      p.Update.Usage.InputTokens,
@@ -952,22 +953,62 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 			}
 			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.mu.Lock()
+			t.withContextLocked(u)
 			t.usage = u
 			t.mu.Unlock()
-			t.cb.emit(protocol.StreamEvent{
-				Type:             "turn_usage",
-				TurnID:           t.req.TurnID,
-				Usage:            u,
-				InputTokens:      &u.InputTokens,
-				OutputTokens:     &u.OutputTokens,
-				CacheReadTokens:  &u.CacheReadTokens,
-				CacheWriteTokens: &u.CacheWriteTokens,
-				ReasoningTokens:  &u.ReasoningTokens,
-				TotalTokens:      &u.TotalTokens,
-				CostUSD:          &u.CostUSD,
-			})
+			t.emitUsage(u)
 		}
 	}
+}
+
+// noteContextUsage records how full the context window is after the latest step (ACP
+// usage_update used/size) and re-emits the turn's usage with it, so the context estimate follows
+// the latest prompt instead of the turn's summed counters (TON-159).
+func (t *openCodeACPTurn) noteContextUsage(used int64, window int) {
+	pct, tok := contextUsage(used, window)
+	if pct == nil {
+		return
+	}
+	t.mu.Lock()
+	t.ctxPercent, t.ctxTokens, t.ctxWindow = pct, tok, window
+	var u *protocol.TurnUsage
+	if t.usage != nil {
+		cp := *t.usage
+		t.withContextLocked(&cp)
+		t.usage = &cp
+		u = &cp
+	}
+	t.mu.Unlock()
+	if u != nil {
+		t.emitUsage(u)
+	}
+}
+
+// withContextLocked copies the latest context-window reading onto u (t.mu held).
+func (t *openCodeACPTurn) withContextLocked(u *protocol.TurnUsage) {
+	if t.ctxPercent == nil {
+		return
+	}
+	pct, tok, w := *t.ctxPercent, *t.ctxTokens, t.ctxWindow
+	u.ContextUsedPercent, u.ContextUsedTokens, u.ContextWindow = &pct, &tok, &w
+}
+
+func (t *openCodeACPTurn) emitUsage(u *protocol.TurnUsage) {
+	t.cb.emit(protocol.StreamEvent{
+		Type:               "turn_usage",
+		TurnID:             t.req.TurnID,
+		Usage:              u,
+		InputTokens:        &u.InputTokens,
+		OutputTokens:       &u.OutputTokens,
+		CacheReadTokens:    &u.CacheReadTokens,
+		CacheWriteTokens:   &u.CacheWriteTokens,
+		ReasoningTokens:    &u.ReasoningTokens,
+		TotalTokens:        &u.TotalTokens,
+		CostUSD:            &u.CostUSD,
+		ContextUsedPercent: u.ContextUsedPercent,
+		ContextUsedTokens:  u.ContextUsedTokens,
+		ContextWindow:      u.ContextWindow,
+	})
 }
 
 func (t *openCodeACPTurn) handleServerRequest(id json.RawMessage, method string, params json.RawMessage) {
@@ -1199,10 +1240,10 @@ type openCodeRunTurn struct {
 	cancelCtx context.CancelFunc
 	stderr    *cappedBuffer
 
-	sessionID  string
-	finalText  strings.Builder
-	usage      *protocol.TurnUsage
-	errCode    string
+	sessionID   string
+	finalText   strings.Builder
+	usage       *protocol.TurnUsage
+	errCode     string
 	errMessage  string
 	cancelled   atomic.Bool
 	cleanupImgs func()
@@ -1277,10 +1318,10 @@ func (t *openCodeRunTurn) parseLine(line string) {
 		Type      string `json:"type"`
 		SessionID string `json:"sessionID"`
 		Part      *struct {
-			ID     string `json:"id"`
-			CallID string `json:"callID"`
-			Tool   string `json:"tool"`
-			Text   string `json:"text"`
+			ID     string  `json:"id"`
+			CallID string  `json:"callID"`
+			Tool   string  `json:"tool"`
+			Text   string  `json:"text"`
 			Cost   float64 `json:"cost"`
 			State  *struct {
 				Status string         `json:"status"`
@@ -1456,24 +1497,37 @@ func (t *openCodeRunTurn) parseLine(line string) {
 				CacheWriteTokens: prev.CacheWriteTokens,
 				CostUSD:          prev.CostUSD + ev.Part.Cost,
 			}
+			// This step's prompt (OpenCode's input excludes cached input) is what is in the
+			// context window now; the summed counters above are not (TON-159).
+			prompt := ev.Part.Tokens.Input
 			if ev.Part.Tokens.Cache != nil {
 				u.CacheReadTokens += ev.Part.Tokens.Cache.Read
 				u.CacheWriteTokens += ev.Part.Tokens.Cache.Write
+				prompt += ev.Part.Tokens.Cache.Read + ev.Part.Tokens.Cache.Write
 			}
 			u.TotalTokens = u.InputTokens + u.OutputTokens + u.ReasoningTokens + u.CacheReadTokens + u.CacheWriteTokens
+			if pct, tok := contextUsage(prompt, t.req.RouteMeta.ContextWindow); pct != nil {
+				w := t.req.RouteMeta.ContextWindow
+				u.ContextUsedPercent, u.ContextUsedTokens, u.ContextWindow = pct, tok, &w
+			} else if prompt > 0 {
+				u.ContextUsedTokens = &prompt
+			}
 			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
-				Type:             "turn_usage",
-				TurnID:           t.req.TurnID,
-				Usage:            u,
-				InputTokens:      &u.InputTokens,
-				OutputTokens:     &u.OutputTokens,
-				CacheReadTokens:  &u.CacheReadTokens,
-				CacheWriteTokens: &u.CacheWriteTokens,
-				ReasoningTokens:  &u.ReasoningTokens,
-				TotalTokens:      &u.TotalTokens,
-				CostUSD:          &u.CostUSD,
+				Type:               "turn_usage",
+				TurnID:             t.req.TurnID,
+				Usage:              u,
+				InputTokens:        &u.InputTokens,
+				OutputTokens:       &u.OutputTokens,
+				CacheReadTokens:    &u.CacheReadTokens,
+				CacheWriteTokens:   &u.CacheWriteTokens,
+				ReasoningTokens:    &u.ReasoningTokens,
+				TotalTokens:        &u.TotalTokens,
+				CostUSD:            &u.CostUSD,
+				ContextUsedPercent: u.ContextUsedPercent,
+				ContextUsedTokens:  u.ContextUsedTokens,
+				ContextWindow:      u.ContextWindow,
 			})
 		}
 

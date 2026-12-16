@@ -424,35 +424,36 @@ func (d *DB) InsertTurnUsage(ctx context.Context, u protocol.TurnUsage) (protoco
 				total_tokens = $9,
 				cost_usd = $10,
 				context_used_percent = COALESCE($11, context_used_percent),
-				context_window = COALESCE($12, context_window)
+				context_used_tokens = COALESCE($12, context_used_tokens),
+				context_window = COALESCE($13, context_window)
 			WHERE id = $1
 			RETURNING id, turn_id, thread_id, provider, model_key,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
 		`, existingID, u.Provider, u.ModelKey,
 			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens,
-			u.ReasoningTokens, u.TotalTokens, u.CostUSD, u.ContextUsedPercent, u.ContextWindow).Scan(
+			u.ReasoningTokens, u.TotalTokens, u.CostUSD, u.ContextUsedPercent, u.ContextUsedTokens, u.ContextWindow).Scan(
 			&u.ID, &u.TurnID, &u.ThreadID, &u.Provider, &u.ModelKey,
 			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens,
-			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextWindow,
+			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextUsedTokens, &u.ContextWindow,
 		)
 	} else {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO turn_usage (
 				id, turn_id, thread_id, provider, model_key,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window, created_at
+				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window, created_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			RETURNING id, turn_id, thread_id, provider, model_key,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+				reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
 		`, u.ID, u.TurnID, u.ThreadID, u.Provider, u.ModelKey,
 			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens,
-			u.ReasoningTokens, u.TotalTokens, u.CostUSD, u.ContextUsedPercent, u.ContextWindow, now).Scan(
+			u.ReasoningTokens, u.TotalTokens, u.CostUSD, u.ContextUsedPercent, u.ContextUsedTokens, u.ContextWindow, now).Scan(
 			&u.ID, &u.TurnID, &u.ThreadID, &u.Provider, &u.ModelKey,
 			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens,
-			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextWindow,
+			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextUsedTokens, &u.ContextWindow,
 		)
 	}
 	if err != nil {
@@ -481,7 +482,7 @@ func (d *DB) ListTurnUsage(ctx context.Context, threadID string) ([]protocol.Tur
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, turn_id, thread_id, provider, model_key,
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
 		FROM turn_usage
 		WHERE thread_id = $1
 		ORDER BY created_at ASC
@@ -497,7 +498,7 @@ func (d *DB) ListTurnUsage(ctx context.Context, threadID string) ([]protocol.Tur
 		if err := rows.Scan(
 			&u.ID, &u.TurnID, &u.ThreadID, &u.Provider, &u.ModelKey,
 			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens,
-			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextWindow,
+			&u.ReasoningTokens, &u.TotalTokens, &u.CostUSD, &u.ContextUsedPercent, &u.ContextUsedTokens, &u.ContextWindow,
 		); err != nil {
 			return nil, fmt.Errorf("scan turn usage: %w", err)
 		}

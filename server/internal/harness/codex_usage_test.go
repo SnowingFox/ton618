@@ -258,3 +258,32 @@ func TestCodexTokenUsagePricedFromCatalog(t *testing.T) {
 		t.Fatalf("cost = %v, want %v", u.CostUSD, want)
 	}
 }
+
+// TON-159: a long Codex turn's counters are summed over every request (each re-reads the whole
+// conversation), so they run many times past the window. The context reading is the latest
+// request's prompt only, and cached input (already inside input) is not added on top.
+func TestCodexContextFollowsLatestPromptNotTurnCounters(t *testing.T) {
+	evs := runCodexTokenUsage(t, harness.TurnRequest{},
+		map[string]any{"total": codexTok(2_000_000, 1_900_000, 9000, 100), "last": codexTok(120_000, 118_000, 300, 10), "modelContextWindow": 258400},
+		map[string]any{"total": codexTok(7_111_322, 6_641_913, 30616, 2640), "last": codexTok(146_746, 146_000, 400, 20), "modelContextWindow": 258400},
+	)
+	if len(evs) != 2 {
+		t.Fatalf("want 2 turn_usage, got %d", len(evs))
+	}
+	u := evs[1].Usage
+	// The billed counters stay the turn's sums, with cached input split out of input.
+	wantCodexUsage(t, u, 7_111_322-6_641_913, 6_641_913, 30616, 2640, 7_111_322+30616)
+	if u.ContextUsedTokens == nil || *u.ContextUsedTokens != 146_746 {
+		t.Fatalf("context tokens = %v, want 146746 (latest request's input, cached included once)", u.ContextUsedTokens)
+	}
+	if u.ContextUsedPercent == nil || *u.ContextUsedPercent != 56.79 {
+		t.Fatalf("context %% = %v, want 56.79", u.ContextUsedPercent)
+	}
+	if u.ContextWindow == nil || *u.ContextWindow != 258400 {
+		t.Fatalf("context window = %v", u.ContextWindow)
+	}
+	// The flat event fields carry the same reading (the normalizer persists either).
+	if evs[1].ContextUsedTokens == nil || *evs[1].ContextUsedTokens != 146_746 {
+		t.Fatalf("event context tokens = %v", evs[1].ContextUsedTokens)
+	}
+}
