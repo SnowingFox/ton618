@@ -65,14 +65,15 @@ function SettingsSection({
 }
 
 /**
- * Grouped settings card with hairline frame and 0.5px row dividers.
+ * Grouped settings card: a flat 0.5px hairline frame and 0.5px row dividers, no drop shadow
+ * (TON-170, owner: in-page cards are never raised).
  */
 function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="settings-card"
       className={cn(
-        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
+        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card",
         className
       )}
       {...props}

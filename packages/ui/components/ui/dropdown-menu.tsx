@@ -22,7 +22,7 @@ export const OVERLAY_MENU_CLASS =
  * icon with the muted destructive token and the highlight with its soft wash; never a fill.
  */
 export const MENU_ROW_CLASS =
-  "relative flex min-h-(--h-menu-row) cursor-default items-center gap-2 rounded-[4px] px-2 py-1 text-label font-normal text-foreground outline-hidden select-none transition-colors duration-100 data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[popup-open]:bg-popover-hover data-[inset=true]:pl-8 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-(--icon-sm)"
+  "relative flex min-h-(--h-menu-row) cursor-default items-center gap-2 rounded-[4px] px-2 py-1 text-label font-normal text-foreground outline-hidden select-none transition-colors duration-100 data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[popup-open]:bg-popover-hover data-[inset=true]:pl-8 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-(--icon-sm)"
 
 const MENU_ROW_DANGER_CLASS =
   "data-[variant=destructive]:text-destructive data-[variant=destructive]:data-[highlighted]:bg-destructive-soft data-[variant=destructive]:data-[highlighted]:text-destructive data-[variant=destructive]:[&_svg]:text-destructive"

@@ -221,6 +221,7 @@
 
   /* Shadows */
   --sh-plate: 0 1px 2px oklch(0% 0 0 / 0.05);
+  --highlight-top: transparent;
   --card-hairline: transparent;
   --sh-card: 0 0 0 0.5px oklch(0% 0 0 / 0.11);
   /* Soft, low overlay lift: three faint layers, never a hard drop (TON-170). */
@@ -332,6 +333,7 @@
   --chart-8: oklch(80% 0.004 270);
 
   --sh-plate: 0 0.5px 1px 1px oklch(0% 0 0 / 0.3);
+  --highlight-top: oklch(100% 0 0 / 0.04);
   --card-hairline: var(--border-1);
   --sh-card: 0 0 0 1px oklch(0% 0 0 / 0.3);
   --sh-overlay:
