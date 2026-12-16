@@ -1155,7 +1155,8 @@ export function useUpdateThread() {
       if (vars.patch.archived) discardThreadSnapshot(updated.id);
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(updated.id),
-        (prev) => (prev ? { ...prev, thread: updated } : prev),
+        // The PATCH reply has no per-person fields (unread, TON-170): keep the cached ones.
+        (prev) => (prev ? { ...prev, thread: { ...updated, unread: prev.thread.unread } } : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {

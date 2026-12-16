@@ -56,6 +56,7 @@ import {
   useMenuShortcuts,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
+import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import { ThreadSharePopover } from "./thread-share-popover";
@@ -276,14 +277,18 @@ function ThreadOverflowMenu({
   const [open, setOpen] = React.useState(false);
   const setUnread = useSetThreadUnread();
 
-  const toggleUnread = () =>
+  const toggleUnread = () => {
+    const unread = !thread.unread;
+    if (unread) markedUnreadThisVisit(thread.id);
+    else clearedUnreadThisVisit(thread.id);
     setUnread.mutate(
-      { id: thread.id, unread: !thread.unread },
+      { id: thread.id, unread },
       {
         onSuccess: (res) => toast.success(res.unread ? "Marked as unread" : "Marked as read"),
         onError: (err) => toast.error(err.message),
       },
     );
+  };
 
   useMenuShortcuts(
     open,
@@ -309,8 +314,8 @@ function ThreadOverflowMenu({
         <MoreHorizontal className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="end" className="w-56" data-slot="thread-actions-menu">
-        {access.canEdit && <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />}
-        {thread.isCaptain && (
+        {access.canEdit && !thread.parentThreadId && <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />}
+        {thread.isCaptain && access.canEdit && (
           <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
             <Hexagon />
             <span>Captain settings</span>

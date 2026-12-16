@@ -12,6 +12,7 @@ import {
   toast,
   useMenuShortcuts,
 } from "@ton618/ui";
+import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 
 /** `/bots/<id>` for captains, `/threads/<id>` otherwise, on this origin. */
 export function threadLink(thread: Pick<Thread, "id" | "isCaptain">): string {
@@ -43,8 +44,13 @@ export function ThreadRowContextMenu({
 
   const togglePin = () =>
     update.mutate({ id: thread.id, patch: { pinned: !thread.pinned } }, { onError: (e) => toast.error(e.message) });
-  const toggleUnread = () =>
-    setUnread.mutate({ id: thread.id, unread: !thread.unread }, { onError: (e) => toast.error(e.message) });
+  const toggleUnread = () => {
+    const unread = !thread.unread;
+    // If this row is the open thread, the mark must survive the visit (see keep-unread).
+    if (unread) markedUnreadThisVisit(thread.id);
+    else clearedUnreadThisVisit(thread.id);
+    setUnread.mutate({ id: thread.id, unread }, { onError: (e) => toast.error(e.message) });
+  };
   const toggleArchive = () =>
     update.mutate(
       { id: thread.id, patch: { archived: !thread.archived } },
