@@ -49,7 +49,24 @@ export {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
+  DropdownMenuHint,
+  OVERLAY_MENU_CLASS,
+  MENU_ROW_CLASS,
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
 } from "./dropdown-menu"
+export { FilterChip, FILTER_CHIP_TRIGGER_CLASS, type FilterChipProps } from "./filter-chip"
+export { ViewTabs, type ViewTabItem } from "./view-tabs"
+export { PageTopBar, type PageCrumb } from "./page-top-bar"
+export { SectionLabel, CardEmpty, type SectionLabelProps } from "./section-label"
+export {
+  SettingsDialog,
+  SettingsDialogNav,
+  SettingsDialogPane,
+  SettingsDialogHeader,
+  type SettingsNavItem,
+} from "./settings-dialog"
 export {
   EmptyState,
   PixelIllustration,
@@ -146,6 +163,7 @@ export {
 export {
   SettingsSection,
   SettingsCard,
+  CARD_CLASS,
   SettingsRow,
   type SettingsSectionProps,
   type SettingsRowProps,
@@ -165,3 +183,4 @@ export {
   type SideSheetProps,
   type SideSheetPresentation,
 } from "./side-sheet"
+export { PropertyChip, MetaLine, PROPERTY_CHIP, PROPERTY_CHIP_STATIC, SEGMENT_CHIP, FIELD_CHIP } from "./property-chip"

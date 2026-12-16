@@ -1,7 +1,14 @@
 import * as React from "react";
 
 /** Panes of the Captain settings modal, in display order. */
-export const CAPTAIN_SETTINGS_PANES = ["general", "instructions", "sharing", "integrations", "environment"] as const;
+export const CAPTAIN_SETTINGS_PANES = [
+  "general",
+  "instructions",
+  "sharing",
+  "integrations",
+  "automations",
+  "environment",
+] as const;
 export type CaptainSettingsPane = (typeof CAPTAIN_SETTINGS_PANES)[number];
 
 /** Pane ids that older links and callers still use ("lark" became a section of Integrations). */

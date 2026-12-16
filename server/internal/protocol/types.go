@@ -1408,8 +1408,11 @@ type Thread struct {
 	MessageCount int                 `json:"messageCount,omitempty"`
 	Pinned       bool                `json:"pinned,omitempty"`
 	Archived     bool                `json:"archived,omitempty"`
-	IsCaptain    bool                `json:"isCaptain,omitempty"`
-	CaptainID    string              `json:"captainId,omitempty"`
+	// Unread: the caller marked this thread unread (TON-170, per person, thread_reads). Filled
+	// on list and detail reads for the requesting user only; never broadcast.
+	Unread    bool   `json:"unread,omitempty"`
+	IsCaptain bool   `json:"isCaptain,omitempty"`
+	CaptainID string `json:"captainId,omitempty"`
 	// CrewOfCaptain is set when CaptainID names a captain (bot) thread: the thread is that
 	// captain's crew and is managed by it. A helper thread spawned by an ordinary thread has a
 	// CaptainID (its parent may drive it) but is not crew.

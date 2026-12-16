@@ -471,6 +471,16 @@ export type PermissionMode =
 
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
 
+/** A thread asleep until its next wake-up (TON-168 owns the shape; TON-170 renders it). */
+export interface ThreadWaiting {
+  /** RFC 3339 time the wake-up fires. */
+  until: string;
+  /** Short reason: "Reminder you set", "Scheduled · <automation>", "Outcome check · <metric>". */
+  reason: string;
+  source?: "timer" | "automation" | "outcome";
+  wakeupId?: string;
+}
+
 export type ThreadStatus =
   | "idle"
   | "running"
@@ -555,6 +565,13 @@ export interface Thread {
   messageCount?: number;
   pinned?: boolean;
   archived?: boolean;
+  /** The signed-in person marked this thread unread (TON-170, personal; cleared on open). */
+  unread?: boolean;
+  /**
+   * The next pending wake-up when the thread sleeps until a timer, automation or outcome check
+   * (TON-168 fills it; TON-170 renders Waiting from it). Absent when nothing is pending.
+   */
+  waiting?: ThreadWaiting;
   /** Captain (bot mode) thread that supervises a crew of other threads. */
   isCaptain?: boolean;
   /** Set on crew threads: the Captain that recruited this thread. */

@@ -1,9 +1,22 @@
 import * as React from "react";
-import { BookText, Lock, Plug, Server, Settings2, X } from "lucide-react";
 import {
-  useAuthMe,
+  Archive,
+  ArrowDownLeft,
+  BookText,
+  CalendarClock,
+  Database,
+  Globe,
+  Hexagon,
+  Lock,
+  MessagesSquare,
+  Trash2,
+  UserRound,
+} from "lucide-react";
+import {
+  useBootstrap,
   useCaptains,
-  useDeleteThread,
+  useDeleteBot,
+  useThreadAccess,
   useUpdateCaptain,
   useUpdateThread,
   type CaptainAvatar as CaptainAvatarValue,
@@ -13,22 +26,29 @@ import {
   Button,
   Dialog,
   DialogContent,
-  DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogTitle,
   Input,
-  SegmentedControl,
-  SegmentedControlItem,
+  SectionLabel,
+  SettingsCard,
+  SettingsDialog,
+  SettingsDialogHeader,
+  SettingsDialogNav,
+  SettingsDialogPane,
+  SettingsRow,
   Skeleton,
+  Switch,
   Textarea,
-  cn,
   toast,
+  type SettingsNavItem,
 } from "@ton618/ui";
+import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
-import { PHONE_SHEET } from "../settings/responsive";
+import { ThreadSharePanel } from "../thread/thread-share-popover";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
-import { defaultCaptainAvatar } from "./captain-avatar";
+import { CaptainAvatar, defaultCaptainAvatar } from "./captain-avatar";
 import { AvatarEditor } from "./captain-dialog";
 import {
   CAPTAIN_SETTINGS_PANES,
@@ -38,172 +58,191 @@ import {
   type CaptainSettingsPane,
 } from "./captain-settings-store";
 
-const PANE_META: Record<CaptainSettingsPane, { label: string; title: string; icon: React.ReactNode; description: (name: string) => string }> = {
-  general: {
-    label: "General",
-    title: "General",
-    icon: <Settings2 className="size-3.5" />,
-    description: (name) => `How ${name} looks and introduces itself`,
-  },
-  instructions: {
-    label: "Instructions",
-    title: "Instructions",
-    icon: <BookText className="size-3.5" />,
-    description: (name) => `What ${name} is (SOUL), the rules its crew follows (CREW), notes and memory`,
-  },
-  sharing: {
-    label: "Sharing",
-    title: "Sharing",
-    icon: <Lock className="size-3.5" />,
-    description: (name) => `Who in this workspace can see ${name}`,
-  },
-  integrations: {
-    label: "Integrations",
-    title: "Integrations",
-    icon: <Plug className="size-3.5" />,
-    description: (name) => `Connect chat apps so people can message ${name} from them`,
-  },
-  environment: {
-    label: "Environment",
-    title: "Environment",
-    icon: <Server className="size-3.5" />,
-    description: (name) => `Where ${name} and its crew run, and the crew's model`,
-  },
+/** Nav labels and line icons, in Capy's order (TON-170, ref-1). */
+export const CAPTAIN_SETTINGS_NAV: Record<CaptainSettingsPane, { label: string; icon: React.ReactNode }> = {
+  general: { label: "General", icon: <Hexagon /> },
+  instructions: { label: "Instructions", icon: <BookText /> },
+  sharing: { label: "Sharing", icon: <UserRound /> },
+  integrations: { label: "Integrations", icon: <MessagesSquare /> },
+  automations: { label: "Automations", icon: <CalendarClock /> },
+  environment: { label: "Environment", icon: <Database /> },
 };
 
+const NAV_ITEMS: readonly SettingsNavItem<CaptainSettingsPane>[] = CAPTAIN_SETTINGS_PANES.map((id) => ({
+  id,
+  ...CAPTAIN_SETTINGS_NAV[id],
+}));
+
+/** The scope line under the name: who can see this captain. */
+export function captainScopeLabel(visibility: string | undefined, workspaceName: string | undefined): string {
+  if (visibility === "private") return "Only you";
+  return workspaceName ? `Everyone at ${workspaceName}` : "Everyone in this workspace";
+}
+
 /**
- * Captain settings: one modal per captain with a pane list (General, Instructions, Sharing,
- * Integrations, Environment). Integrations holds Lark / Feishu today (GitHub and others later).
- * Opened from the captain header ⋯ menu, the Setup tab and the Lark integration page. Mounted
- * once in the shell.
+ * Captain settings (TON-170, Capy ref-1): one modal per captain. Left nav General / Instructions
+ * / Sharing / Integrations (Lark) / Automations (TON-168) / Environment; the pane opens with the
+ * captain's avatar, name and scope. Opened from the ⋯ menu, the Setup tab and the Lark pages;
+ * mounted once in the shell.
  */
 export function CaptainSettingsHost(): React.JSX.Element {
   const state = useCaptainSettingsState();
   return (
-    <Dialog open={state.open} onOpenChange={(open) => !open && closeCaptainSettings()}>
-      <DialogContent
-        showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:h-[min(640px,calc(100dvh-4rem))] sm:max-w-[820px]")}
-      >
-        {state.open && <CaptainSettings key={state.captainId} captainId={state.captainId} pane={state.pane} />}
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog open={state.open} onOpenChange={(open) => !open && closeCaptainSettings()}>
+      {state.open && <CaptainSettings key={state.captainId} captainId={state.captainId} pane={state.pane} />}
+    </SettingsDialog>
   );
 }
 
 function CaptainSettings({ captainId, pane }: { captainId: string; pane: CaptainSettingsPane }): React.JSX.Element {
   const captainsQuery = useCaptains();
   const captain = (captainsQuery.data ?? []).find((c) => c.id === captainId);
+  const bootstrap = useBootstrap();
+  const access = useThreadAccess(captain);
   const name = captain?.title || "Captain";
-  const meta = PANE_META[pane];
+  const workspaceName = bootstrap.data?.workspace?.name;
+  const isPrivate = captain?.visibility === "private";
 
   return (
-    <div data-slot="captain-settings" className="flex h-full min-h-0 flex-col sm:flex-row">
-      <nav
-        aria-label="Captain settings"
-        className="flex shrink-0 gap-0.5 overflow-x-auto border-b-[0.5px] border-border-1 bg-sidebar/60 p-2 sm:w-[200px] sm:flex-col sm:overflow-visible sm:border-r-[0.5px] sm:border-b-0"
-      >
-        {CAPTAIN_SETTINGS_PANES.map((id) => {
-          const m = PANE_META[id];
-          const active = id === pane;
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              data-pane={id}
-              onClick={() => setCaptainSettingsPane(id)}
-              className={cn(
-                "flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-caption transition-colors",
-                active
-                  ? "bg-secondary font-medium text-foreground"
-                  : "text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
-              )}
-            >
-              <span className="grid size-4 place-items-center text-muted-foreground-1">{m.icon}</span>
-              {m.label}
-            </button>
-          );
-        })}
-      </nav>
-
-      <section className="relative flex min-h-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-start justify-between gap-3 px-6 pt-5 pb-4">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <DialogTitle className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">{meta.title}</DialogTitle>
-            {captain ? (
-              <p className="truncate text-caption text-muted-foreground-2">{meta.description(name)}</p>
-            ) : (
-              <Skeleton className="h-3.5 w-64 rounded-[3px]" />
-            )}
-          </div>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={closeCaptainSettings}>
-            <X className="size-4" />
-          </Button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          {!captain ? (
-            captainsQuery.isLoading ? (
-              <PaneSkeleton />
-            ) : (
-              <p className="text-caption text-muted-foreground-2">This captain no longer exists.</p>
-            )
-          ) : pane === "general" ? (
-            <GeneralPane captain={captain} />
-          ) : pane === "instructions" ? (
-            <InstructionsMemoryCard botId={captainId} />
-          ) : pane === "sharing" ? (
-            <SharingPane captain={captain} />
-          ) : pane === "integrations" ? (
-            <IntegrationsPane captainId={captainId} captainName={name} />
+    <>
+      <SettingsDialogNav
+        label="Captain settings"
+        items={NAV_ITEMS}
+        active={pane}
+        onSelect={(id) => setCaptainSettingsPane(id)}
+      />
+      <SettingsDialogPane paneKey={pane}>
+        {captain ? (
+          <SettingsDialogHeader
+            avatar={<HeaderAvatar captain={captain} canEdit={access.canEdit} />}
+            title={name}
+            scope={
+              <>
+                {isPrivate ? <Lock /> : <Globe />}
+                <span className="truncate">{captainScopeLabel(captain.visibility, workspaceName)}</span>
+              </>
+            }
+          />
+        ) : (
+          <HeaderSkeleton />
+        )}
+        {!captain ? (
+          captainsQuery.isLoading ? (
+            <PaneSkeleton />
           ) : (
-            <SetupTab botId={captainId} only="runtime" className="px-0 py-0" />
-          )}
-        </div>
-      </section>
-    </div>
+            <p className="text-label text-muted-foreground-2">This captain no longer exists.</p>
+          )
+        ) : pane === "general" ? (
+          <GeneralPane captain={captain} canEdit={access.canEdit} canDelete={access.canDelete} canArchive={access.canArchive} />
+        ) : pane === "instructions" ? (
+          <PaneSection label="Files">
+            <InstructionsMemoryCard botId={captainId} />
+          </PaneSection>
+        ) : pane === "sharing" ? (
+          <PaneSection label="People">
+            <SettingsCard>
+              <ThreadSharePanel thread={captain} />
+            </SettingsCard>
+          </PaneSection>
+        ) : pane === "integrations" ? (
+          <div data-slot="captain-integrations-pane">
+            <CaptainLarkPane captainId={captainId} captainName={name} />
+          </div>
+        ) : pane === "automations" ? (
+          <CaptainAutomationsPane captainId={captainId} canEdit={access.canEdit} />
+        ) : (
+          <SetupTab botId={captainId} only="runtime" className="px-0 py-0" />
+        )}
+      </SettingsDialogPane>
+    </>
   );
 }
 
-function IntegrationsPane({ captainId, captainName }: { captainId: string; captainName: string }) {
+/** The header picture: click to pick a face and background; each pick saves at once. */
+function HeaderAvatar({ captain, canEdit }: { captain: CaptainCard; canEdit: boolean }): React.JSX.Element {
+  const update = useUpdateCaptain();
+  const saved = captain.captainAvatar ?? defaultCaptainAvatar(captain.id);
+  const [shown, setShown] = React.useState<CaptainAvatarValue>(saved);
+  const savedKey = JSON.stringify(saved);
+  React.useEffect(() => setShown(JSON.parse(savedKey) as CaptainAvatarValue), [savedKey]);
+  if (!canEdit) return <CaptainAvatar avatar={saved} name={captain.title} seed={captain.id} size={48} />;
   return (
-    <div data-slot="captain-integrations-pane">
-      <CaptainLarkPane captainId={captainId} captainName={captainName} />
+    <AvatarEditor
+      avatar={shown}
+      name={captain.title}
+      size={48}
+      onChange={(avatar) => {
+        setShown(avatar);
+        update.mutate(
+          { id: captain.id, patch: { avatar } },
+          { onError: (err) => { setShown(saved); toast.error(err.message || "Couldn’t change the picture"); } },
+        );
+      }}
+    />
+  );
+}
+
+function PaneSection({ label, action, children }: { label: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <SectionLabel action={action}>{label}</SectionLabel>
+      {children}
+    </section>
+  );
+}
+
+function HeaderSkeleton(): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-3.5" aria-hidden="true">
+      <Skeleton className="size-12 rounded-[12px]" />
+      <div className="flex flex-col gap-1.5">
+        <Skeleton className="h-5 w-36 rounded-[4px]" />
+        <Skeleton className="h-3.5 w-48 rounded-[3px]" />
+      </div>
     </div>
   );
 }
 
 function PaneSkeleton(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-3" aria-hidden="true">
-      <Skeleton className="h-[72px] w-full rounded-lg" />
-      <Skeleton className="h-[120px] w-full rounded-lg" />
+    <div className="flex flex-col gap-6" aria-hidden="true">
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-16 rounded-[3px]" />
+        <Skeleton className="h-[188px] w-full rounded-[var(--radius-card)]" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-20 rounded-[3px]" />
+        <Skeleton className="h-[72px] w-full rounded-[var(--radius-card)]" />
+      </div>
     </div>
   );
 }
 
-function PaneCard({ children, className }: { children: React.ReactNode; className?: string }): React.JSX.Element {
-  return (
-    <section
-      className={cn(
-        "flex flex-col divide-y-[0.5px] divide-border-1 rounded-lg border-[0.5px] border-card-hairline bg-card",
-        className,
-      )}
-    >
-      {children}
-    </section>
-  );
-}
+/* -------------------------------------------------------------------------- */
+/* General                                                                     */
+/* -------------------------------------------------------------------------- */
 
-function GeneralPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
+/**
+ * General (Capy ref-1): the picture lives on the header avatar; Profile (Name, Description),
+ * Organize (Pin), then Remove (turn back into a thread, archive, delete). Owner-only fields are read-only
+ * for viewers; archive is open to anyone who can see it (Capy permissions split, TON-116 rules).
+ * Alias, Folders and Tags have no backend in ton618 yet, so they are not shown.
+ */
+function GeneralPane({
+  captain,
+  canEdit,
+  canDelete,
+  canArchive,
+}: {
+  captain: CaptainCard;
+  canEdit: boolean;
+  canDelete: boolean;
+  canArchive: boolean;
+}): React.JSX.Element {
   const update = useUpdateCaptain();
   const [name, setName] = React.useState(captain.title);
   const [description, setDescription] = React.useState(captain.captainDescription ?? "");
-  const [avatar, setAvatar] = React.useState<CaptainAvatarValue>(captain.captainAvatar ?? defaultCaptainAvatar(captain.id));
-  const dirty =
-    name.trim() !== captain.title ||
-    description.trim() !== (captain.captainDescription ?? "") ||
-    JSON.stringify(avatar) !== JSON.stringify(captain.captainAvatar ?? defaultCaptainAvatar(captain.id));
+  const dirty = name.trim() !== captain.title || description.trim() !== (captain.captainDescription ?? "");
 
   const save = () => {
     const trimmed = name.trim();
@@ -212,135 +251,234 @@ function GeneralPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
       return;
     }
     update.mutate(
-      { id: captain.id, patch: { name: trimmed, description: description.trim(), avatar } },
+      { id: captain.id, patch: { name: trimmed, description: description.trim() } },
       {
-        onSuccess: () => toast.success("Captain updated"),
-        onError: (err) => toast.error(err.message || "Could not update captain"),
+        onSuccess: () => toast.success("Saved"),
+        onError: (err) => toast.error(err.message || "Couldn’t save"),
       },
     );
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <PaneCard>
-        <div className="flex items-center gap-4 px-4 py-4">
-          <AvatarEditor avatar={avatar} name={name} onChange={setAvatar} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <label htmlFor="captain-settings-name" className="text-micro text-muted-foreground-2">
-              Name
-            </label>
-            <Input id="captain-settings-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-          </div>
-        </div>
-        <div className="flex flex-col gap-1.5 px-4 py-3">
-          <label htmlFor="captain-settings-description" className="text-micro text-muted-foreground-2">
-            Description
-          </label>
-          <Textarea
-            id="captain-settings-description"
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="What this captain looks after"
+    <>
+      <PaneSection label="Profile">
+        <SettingsCard>
+          <SettingsRow
+            size="roomy"
+            title="Name"
+            description="How it shows in the sidebar and chats"
+            control={
+              <Input
+                aria-label="Name"
+                value={name}
+                disabled={!canEdit}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && dirty) save();
+                }}
+                maxLength={80}
+                className="w-40 sm:w-60"
+              />
+            }
           />
-        </div>
-      </PaneCard>
-      <div className="flex justify-end gap-2">
-        {dirty && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setName(captain.title);
-              setDescription(captain.captainDescription ?? "");
-              setAvatar(captain.captainAvatar ?? defaultCaptainAvatar(captain.id));
-            }}
-          >
-            Revert
-          </Button>
+          <SettingsRow size="roomy" stacked title="Description" description="Shows under its name everywhere">
+            <Textarea
+              aria-label="Description"
+              rows={3}
+              value={description}
+              disabled={!canEdit}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Whose captain this is and what it looks after"
+              className="-mt-1 min-h-[76px] resize-y"
+            />
+          </SettingsRow>
+        </SettingsCard>
+        {canEdit && (
+          <div className="flex h-7 items-center justify-end gap-1.5">
+            {dirty && (
+              <>
+                <span className="mr-auto text-caption text-muted-foreground-3">Unsaved changes</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setName(captain.title);
+                    setDescription(captain.captainDescription ?? "");
+                  }}
+                >
+                  Revert
+                </Button>
+              </>
+            )}
+            <Button type="button" variant="plate" size="sm" disabled={!dirty || update.isPending} onClick={save}>
+              {update.isPending ? "Saving…" : "Save"}
+            </Button>
+          </div>
         )}
-        <Button type="button" size="sm" disabled={!dirty || update.isPending} onClick={save}>
-          {update.isPending ? "Saving…" : "Save"}
-        </Button>
-      </div>
-      <DeleteCaptain captain={captain} />
-    </div>
+      </PaneSection>
+
+      <OrganizeSection captain={captain} canEdit={canEdit} />
+
+      {(canEdit || canArchive || canDelete) && (
+        <RemoveSection captain={captain} canEdit={canEdit} canArchive={canArchive} canDelete={canDelete} />
+      )}
+    </>
   );
 }
 
-function DeleteCaptain({ captain }: { captain: CaptainCard }) {
-  const [confirm, setConfirm] = React.useState(false);
-  const remove = useDeleteThread();
-  const nav = useNavigation();
-  const deleteCaptain = () => remove.mutate(captain.id, {
-    onSuccess: () => {
-      closeCaptainSettings();
-      if ([`/bots/${captain.id}`, `/threads/${captain.id}`].includes(nav.pathname)) nav.push("/new");
-      toast.success("Captain deleted");
-    },
-    onError: (err) => toast.error(err.message || "Couldn’t delete captain"),
-  });
+function OrganizeSection({ captain, canEdit }: { captain: CaptainCard; canEdit: boolean }): React.JSX.Element {
+  const updateThread = useUpdateThread();
   return (
-    <div className="flex items-center justify-between gap-4 border-t-[0.5px] border-border-1 pt-4">
-      <span className="text-caption text-muted-foreground-2">Deleting this captain archives its crew threads.</span>
-      <Button variant="destructiveGhost" size="sm" onClick={() => setConfirm(true)}>Delete captain</Button>
-      <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent forceBackdrop className="flat-overlay sm:max-w-[380px]">
-          <DialogTitle className="truncate pr-6">Delete {captain.title}?</DialogTitle>
-          <DialogDescription>The captain and its integration threads will be deleted. Its crew will be archived. This can’t be undone.</DialogDescription>
+    <PaneSection label="Organize">
+      <SettingsCard>
+        <SettingsRow
+          size="roomy"
+          title="Pin"
+          description="Keep it at the top of your lists"
+          control={
+            <Switch
+              aria-label="Pin"
+              checked={Boolean(captain.pinned)}
+              disabled={!canEdit || updateThread.isPending}
+              onCheckedChange={(pinned) =>
+                updateThread.mutate(
+                  { id: captain.id, patch: { pinned } },
+                  { onError: (err) => toast.error(err.message) },
+                )
+              }
+            />
+          }
+        />
+      </SettingsCard>
+    </PaneSection>
+  );
+}
+
+type RemoveAction = "demote" | "delete" | null;
+
+function RemoveSection({
+  captain,
+  canEdit,
+  canArchive,
+  canDelete,
+}: {
+  captain: CaptainCard;
+  canEdit: boolean;
+  canArchive: boolean;
+  canDelete: boolean;
+}): React.JSX.Element {
+  const nav = useNavigation();
+  const update = useUpdateCaptain();
+  const remove = useDeleteBot();
+  const [confirm, setConfirm] = React.useState<RemoveAction>(null);
+  const onPage = [`/bots/${captain.id}`, `/threads/${captain.id}`].includes(nav.pathname);
+
+  const archive = () =>
+    update.mutate(
+      { id: captain.id, patch: { archived: !captain.archived } },
+      {
+        onSuccess: () => {
+          toast.success(captain.archived ? "Captain restored" : "Captain archived");
+          if (!captain.archived) closeCaptainSettings();
+        },
+        onError: (err) => toast.error(err.message || "Couldn’t archive"),
+      },
+    );
+  const demote = () =>
+    update.mutate(
+      { id: captain.id, patch: { isCaptain: false } },
+      {
+        onSuccess: () => {
+          setConfirm(null);
+          closeCaptainSettings();
+          toast.success("Turned back into a thread");
+          nav.push(`/threads/${captain.id}`);
+        },
+        onError: (err) => toast.error(err.message || "Couldn’t change it"),
+      },
+    );
+  const destroy = () =>
+    remove.mutate(captain.id, {
+      onSuccess: () => {
+        setConfirm(null);
+        closeCaptainSettings();
+        if (onPage) nav.push("/new");
+        toast.success("Captain deleted");
+      },
+      onError: (err) => toast.error(err.message || "Couldn’t delete"),
+    });
+
+  return (
+    <PaneSection label="Remove">
+      <SettingsCard>
+        {canEdit && (
+          <SettingsRow
+            size="roomy"
+            title="Turn back into a thread"
+            description="Keeps the chat; its crew becomes ordinary threads"
+            control={
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirm("demote")}>
+                <ArrowDownLeft />
+                Turn back
+              </Button>
+            }
+          />
+        )}
+        {canArchive && (
+          <SettingsRow
+            size="roomy"
+            title={captain.archived ? "Restore" : "Archive"}
+            description={captain.archived ? "Bring it back to the sidebar" : "Hide it and its crew; restore any time"}
+            control={
+              <Button type="button" variant="ghost" size="sm" disabled={update.isPending} onClick={archive}>
+                <Archive />
+                {captain.archived ? "Restore" : "Archive"}
+              </Button>
+            }
+          />
+        )}
+        {canDelete && (
+          <SettingsRow
+            size="roomy"
+            title="Delete"
+            description="Deletes it and its integration threads; crew is archived"
+            control={
+              <Button type="button" variant="destructiveGhost" size="sm" onClick={() => setConfirm("delete")}>
+                <Trash2 />
+                Delete
+              </Button>
+            }
+          />
+        )}
+      </SettingsCard>
+
+      <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+        <DialogContent forceBackdrop className="sm:max-w-[380px]">
+          <DialogTitle className="truncate pr-6">
+            {confirm === "delete" ? `Delete ${captain.title}?` : `Turn ${captain.title} back into a thread?`}
+          </DialogTitle>
+          <DialogDescription>
+            {confirm === "delete"
+              ? "The captain and its integration threads are deleted and its crew is archived. This can’t be undone."
+              : "It stops being a captain. The chat stays, and its crew becomes ordinary threads."}
+          </DialogDescription>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={deleteCaptain}>Delete captain</Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
+              Cancel
+            </Button>
+            {confirm === "delete" ? (
+              <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={destroy}>
+                {remove.isPending ? "Deleting…" : "Delete"}
+              </Button>
+            ) : (
+              <Button variant="outline" size="sm" disabled={update.isPending} onClick={demote}>
+                Turn back
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function SharingPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
-  const me = useAuthMe();
-  const update = useUpdateThread();
-  const visibility = captain.visibility ?? "workspace";
-  // Only the creator can change it (the server ignores anyone else).
-  const canEdit = !captain.createdByUserId || captain.createdByUserId === me.data?.userId;
-  const options = [
-    { id: "workspace" as const, label: "Workspace", hint: "Everyone in this workspace can see and message this captain." },
-    { id: "private" as const, label: "Only me", hint: "Only you see this captain and its crew." },
-  ];
-  const current = options.find((o) => o.id === visibility) ?? options[0]!;
-  return (
-    <PaneCard>
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-label font-medium text-foreground">Visibility</span>
-          <span className="text-caption text-muted-foreground-2">{current.hint}</span>
-        </div>
-        <SegmentedControl aria-label="Visibility">
-          {options.map((o) => (
-            <SegmentedControlItem
-              key={o.id}
-              active={visibility === o.id}
-              size="sm"
-              disabled={!canEdit || update.isPending}
-              onClick={() =>
-                visibility !== o.id &&
-                update.mutate(
-                  { id: captain.id, patch: { visibility: o.id } },
-                  {
-                    onSuccess: () => toast.success(`Visibility set to ${o.label}`),
-                    onError: (err) => toast.error(err.message),
-                  },
-                )
-              }
-            >
-              {o.label}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-      </div>
-      {!canEdit && <p className="px-4 py-2.5 text-caption text-muted-foreground-3">Only the person who created this captain can change it.</p>}
-    </PaneCard>
+    </PaneSection>
   );
 }

@@ -20,7 +20,29 @@ export interface ThreadGlyphProps {
   title?: string;
   /** Icon shown at rest instead of the chat square (e.g. the local/cloud device glyph). */
   restIcon?: React.ReactNode;
+  /**
+   * The thread sleeps until a pending wake-up (TON-168, `isThreadWaiting`): the same dot grid,
+   * slower (Capy thread states). Working wins when both are true.
+   */
+  waiting?: boolean;
+  /** Draw a still, muted dot grid when the thread stopped on an error (rows and lists). */
+  showFailed?: boolean;
   className?: string;
+}
+
+/** Frame interval of the Waiting dot grid: about 3x slower than Working's sweep. */
+export const WAITING_DOT_GRID_INTERVAL_MS = 360;
+
+/** Which of the glyph's states to draw: working > waiting > failed > rest. Pure, for tests. */
+export function threadGlyphState(
+  status: ThreadStatus | string | undefined,
+  waiting: boolean | undefined,
+  showFailed = false,
+): "working" | "waiting" | "failed" | "rest" {
+  if (isThreadStatusWorking(status)) return "working";
+  if (waiting) return "waiting";
+  if (showFailed && status === "error") return "failed";
+  return "rest";
 }
 
 /** Title line height of the thread rows (`text-label`): their glyph centers on it. */
@@ -39,24 +61,37 @@ export function ThreadGlyph({
   line,
   title,
   restIcon,
+  waiting,
+  showFailed,
   className,
 }: ThreadGlyphProps): React.JSX.Element {
   const live = useThreadLiveStatus(threadId, status as ThreadStatus | undefined);
-  const working = isThreadStatusWorking(live);
+  const state = threadGlyphState(live, waiting, showFailed);
+  const working = state === "working";
   // The dot grid draws edge to edge; at the icon's box size it reads larger than the
   // outlined square, so it sits a touch smaller inside the same box.
   const loaderSize = Math.max(8, Math.round(size * 0.78));
   return (
     <span
-      aria-hidden={working ? undefined : true}
+      aria-hidden={state === "rest" ? true : undefined}
       data-slot="thread-glyph"
       data-working={working || undefined}
+      data-state={state}
       title={title}
-      className={cn("inline-grid shrink-0 place-items-center text-muted-foreground-2", className)}
+      className={cn(
+        "inline-grid shrink-0 place-items-center text-muted-foreground-2",
+        state === "failed" && "text-destructive/70",
+        className,
+      )}
       style={{ width: size, height: Math.max(size, line ?? size) }}
     >
       {working ? (
         <DotGridLoader size={loaderSize} label="Working" />
+      ) : state === "waiting" ? (
+        <DotGridLoader size={loaderSize} label="Waiting" intervalMs={WAITING_DOT_GRID_INTERVAL_MS} />
+      ) : state === "failed" ? (
+        // A still, muted grid: the thread stopped on an error (no motion, no red fill).
+        <DotGridLoader size={loaderSize} label="Failed" intervalMs={0} className="opacity-80" />
       ) : (
         (restIcon ?? <MessageSquare strokeWidth={1.75} style={{ width: size, height: size }} />)
       )}

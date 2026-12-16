@@ -153,10 +153,13 @@ export function AvatarEditor({
   avatar,
   name,
   onChange,
+  size = 72,
 }: {
   avatar: CaptainAvatarValue;
   name: string;
   onChange: (next: CaptainAvatarValue) => void;
+  /** Avatar size in px (72 in the create dialog, 48 in the settings header). */
+  size?: number;
 }): React.JSX.Element {
   // A legacy preset/emoji avatar stays the preview until a face is picked.
   const background = avatar.background || CAPTAIN_BACKGROUNDS[0]!.value;
@@ -177,12 +180,12 @@ export function AvatarEditor({
           <button
             type="button"
             aria-label="Change avatar"
-            className="group/avatar relative cursor-pointer rounded-[18px] transition-transform duration-150 outline-none hover:scale-[1.02] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
+            className="group/avatar relative cursor-pointer rounded-[14px] transition-transform duration-150 outline-none hover:scale-[1.02] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
           />
         }
       >
-        <CaptainAvatar avatar={avatar} name={name || "Captain"} size={72} />
-        <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border-[0.5px] border-border-2 bg-popover text-muted-foreground-2 shadow-plate transition-colors duration-150 group-hover/avatar:border-border-3 group-hover/avatar:text-foreground">
+        <CaptainAvatar avatar={avatar} name={name || "Captain"} size={size} />
+        <span className="absolute -right-1 -bottom-1 grid size-5 place-items-center sm:size-6 rounded-full border-[0.5px] border-border-2 bg-popover text-muted-foreground-2 shadow-plate transition-colors duration-150 group-hover/avatar:border-border-3 group-hover/avatar:text-foreground">
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
       </PopoverTrigger>

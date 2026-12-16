@@ -71,10 +71,15 @@
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
 
+  /* Hairline: every frame, overlay and row divider is 0.5px (TON-170). */
+  --hairline: 0.5px;
+
   /* Sticky table header layer */
   --z-table-lead: 1;
 
   /* Desktop control dimensions */
+  --icon-lg: 18px;
+  --icon-base: 16px;
   --icon-sm: 14px;
   --icon-xs: 12px;
   --h-control-xs: 24px;
@@ -87,6 +92,8 @@
 /* Touch / coarse-pointer geometry bump */
 @media (max-width: 767px) and (pointer: coarse) {
   :root {
+    --icon-lg: 20px;
+    --icon-base: 18px;
     --icon-sm: 15px;
     --icon-xs: 14px;
     --h-control-xs: 28px;
@@ -146,11 +153,22 @@
   --primary-soft: oklch(0% 0 0 / 0.06);
   --primary-soft-hover: oklch(0% 0 0 / 0.1);
   --primary-text: oklch(99% 0 0);
-  --ring: oklch(24% 0.004 270);
+  /*
+   * The ONE calm accent (TON-170, owner: Capy-like indigo, toned down). Only for: a switch that
+   * is on, a checked box, focus rings, unread / count dots and single-series charts. Buttons and
+   * text stay neutral.
+   */
+  --tint: oklch(56% 0.15 266);
+  --tint-soft: color-mix(in oklch, var(--tint) 12%, transparent);
+  --tint-text: oklch(100% 0 0);
+  --ring: var(--tint);
+  --switch-on: var(--tint);
+  --switch-thumb-on: oklch(100% 0 0);
 
-  --destructive: oklch(55% 0.19 26);
-  --destructive-soft: color-mix(in oklch, var(--destructive) 16%, transparent);
-  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 22%, transparent);
+  /* Muted brick red: danger text and icons read calm, never saturated (TON-170). */
+  --destructive: oklch(54% 0.155 27);
+  --destructive-soft: color-mix(in oklch, var(--destructive) 12%, transparent);
+  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 18%, transparent);
   --destructive-text: oklch(100% 0 0);
 
   --warning: oklch(84% 0.15 92);
@@ -213,11 +231,13 @@
 
   /* Shadows */
   --sh-plate: 0 1px 2px oklch(0% 0 0 / 0.05);
+  --highlight-top: transparent;
   --card-hairline: transparent;
   --sh-card: 0 0 0 0.5px oklch(0% 0 0 / 0.11);
+  /* Soft, low overlay lift: three faint layers, never a hard drop (TON-170). */
   --sh-overlay:
-    0 6px 18px oklch(0% 0 0 / 0.04),
-    0 2px 8px oklch(0% 0 0 / 0.04),
+    0 6px 18px oklch(0% 0 0 / 0.03),
+    0 3px 9px oklch(0% 0 0 / 0.04),
     0 1px 1px oklch(0% 0 0 / 0.05);
   --sh-composer: none;
   --sh-sheet:
@@ -271,11 +291,15 @@
   --primary-text: oklch(14% 0.003 270);
   --primary-soft: oklch(100% 0 0 / 0.09);
   --primary-soft-hover: oklch(100% 0 0 / 0.14);
-  --ring: oklch(78% 0.004 270);
+  --tint: oklch(64% 0.13 266);
+  --tint-soft: color-mix(in oklch, var(--tint) 18%, transparent);
+  --ring: var(--tint);
+  --switch-on: var(--tint);
+  --switch-thumb-on: oklch(100% 0 0);
 
-  --destructive: oklch(58% 0.19 26);
-  --destructive-soft: color-mix(in oklch, var(--destructive) 22%, transparent);
-  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 28%, transparent);
+  --destructive: oklch(66% 0.14 25);
+  --destructive-soft: color-mix(in oklch, var(--destructive) 16%, transparent);
+  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 22%, transparent);
 
   --info: oklch(78% 0.004 270);
   --warning-fg: oklch(86% 0.14 94);
@@ -323,12 +347,13 @@
   --chart-8: oklch(80% 0.004 270);
 
   --sh-plate: 0 0.5px 1px 1px oklch(0% 0 0 / 0.3);
+  --highlight-top: oklch(100% 0 0 / 0.04);
   --card-hairline: var(--border-1);
   --sh-card: 0 0 0 1px oklch(0% 0 0 / 0.3);
   --sh-overlay:
-    0 4px 10px oklch(0% 0 0 / 0.16),
-    0 2px 5px oklch(0% 0 0 / 0.14),
-    0 1px 1px oklch(0% 0 0 / 0.14);
+    0 3px 8px oklch(0% 0 0 / 0.14),
+    0 2px 5px oklch(0% 0 0 / 0.13),
+    0 1px 1px oklch(0% 0 0 / 0.13);
   --sh-composer: none;
   --sh-sheet: var(--sh-overlay);
 }

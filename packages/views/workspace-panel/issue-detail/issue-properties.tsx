@@ -1,5 +1,6 @@
 import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
+import { PROPERTY_CHIP } from "@ton618/ui";
 import {
   CalendarDays,
   CircleDashed,
@@ -51,8 +52,8 @@ import {
   type BotIdentity,
 } from "../issue-primitives";
 
-export const PROPERTY_CHIP =
-  "inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption font-medium text-foreground/90 outline-none transition-colors hover:border-border-3 hover:bg-card-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-60";
+/** The shared property chip style (lifted into @ton618/ui; re-exported for existing imports). */
+export { PROPERTY_CHIP };
 
 export function useIssuePatch(issue: Pick<Issue, "id"> | undefined) {
   const updateIssue = useUpdateIssue();

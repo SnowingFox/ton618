@@ -2,41 +2,31 @@ import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import {
   ArrowDown,
-  ArrowDownCircle,
   ArrowUp,
-  BarChart3,
   Building2,
   Check,
   ChevronRight,
   ChevronsUpDown,
   Cloud,
-  CreditCard,
   FolderGit2,
   FolderTree,
   GitBranch,
   Lock,
   MessageSquare,
-  Monitor,
   MoreHorizontal,
-  Moon,
   PanelLeftClose,
   Pin,
   PinOff,
   Plus,
   Radar,
-  RefreshCw,
   Search,
   Server,
   Settings,
-  LogOut,
-  ShieldCheck,
-  Sun,
   Trash2,
   Users,
 } from "lucide-react";
 import {
   useCreateTargetWorktree,
-  useCreateWorkspace,
   useBootstrap,
   useComposerStore,
   useDeleteThread,
@@ -51,22 +41,17 @@ import {
   useShellStore,
   useSwitchWorkspace,
   useTargets,
-  useThemeStore,
   useThreads,
-  useUpdatePreferences,
   useUpdateProject,
-  useUpdaterStore,
   useUpdateThread,
   useWorkspaceWsStatus,
   useWhoAmI,
   useAuthMe,
-  useLogout,
   isAdminPrincipal,
   type ExecutionTarget,
   type Project,
   type PullRequestInfo,
   type Thread,
-  type ThemeMode,
 } from "@ton618/core";
 import {
   Collapse,
@@ -75,10 +60,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   Button,
   Dialog,
   DialogContent,
@@ -90,7 +72,6 @@ import {
   Input,
   DotGridLoader,
   HarnessLogo,
-  MagpieLogo,
   Skeleton,
   TextShimmer,
   Ton618Mark,
@@ -99,7 +80,6 @@ import {
   TooltipTrigger,
   cn,
   toast,
-  GitHubLogo,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
@@ -112,8 +92,10 @@ import { usePinnedProjects } from "../projects/project-ui";
 import { PullRequestBadge } from "../git/pr-badge";
 import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
+import { CreateWorkspaceDialog, SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
 import { filterMyThreads } from "../threads/thread-ownership";
+import { ThreadRowContextMenu } from "../thread/thread-row-context-menu";
 import {
   computeProjectMove,
   groupSidebarThreads,
@@ -175,6 +157,7 @@ function SidebarThreadRow({
   onDelete,
 }: ThreadRowProps): React.JSX.Element {
   const prefetchThread = usePrefetchThreadOnHover();
+  const nav = useNavigation();
   const statusMeta = getThreadStatusMeta(thread.status);
   const title = thread.title || "Untitled thread";
 
@@ -193,14 +176,26 @@ function SidebarThreadRow({
     statusGlyph = (
       <span title={statusMeta.label} className="size-1.5 shrink-0 rounded-full bg-destructive" />
     );
+  } else if (thread.unread && !active) {
+    // Marked unread (TON-170): a quiet hollow dot, distinct from Needs you's filled one.
+    statusGlyph = (
+      <span title="Unread" className="size-1.5 shrink-0 rounded-full ring-1 ring-foreground/60 ring-inset" />
+    );
   }
 
   return (
+    <ThreadRowContextMenu
+      thread={thread}
+      onDelete={onDelete}
+      onArchived={() => {
+        if (active) nav.push("/new");
+      }}
+    >
     <div
       data-active={active ? "true" : undefined}
       data-flip-key={`thread:${thread.id}`}
       className={cn(
-        "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
+        "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors data-[popup-open]:bg-row-hover",
         active
           ? "bg-row-active text-foreground"
           : "text-foreground/85 hover:bg-row-hover",
@@ -237,7 +232,7 @@ function SidebarThreadRow({
           ) : (
             <span
               className={cn(
-                active || statusMeta.tone === "needs-you"
+                active || statusMeta.tone === "needs-you" || thread.unread
                   ? "font-medium text-foreground"
                   : "font-normal",
               )}
@@ -298,6 +293,7 @@ function SidebarThreadRow({
         </div>
       </div>
     </div>
+    </ThreadRowContextMenu>
   );
 }
 
@@ -892,45 +888,22 @@ function SidebarProjectGroupSection({
   );
 }
 
-function initialsOf(name: string | undefined): string {
-  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
-}
-
-/** Account footer: avatar + name + node status, with a small menu. */
+/**
+ * Account footer (Capy bottom bar, ref-22/26): the avatar with a tiny online dot, then the page
+ * icons. Name, status, Settings, theme, workspaces and log out live in the avatar's menu.
+ */
 function SidebarAccountFooter({
   onCloseMobile,
 }: {
   onCloseMobile?: () => void;
 }): React.JSX.Element {
-  const nav = useNavigation();
-  const bootstrapQuery = useBootstrap();
   const nodesQuery = useNodes();
   const providersQuery = useProviders();
   const quotasQuery = useQuotas();
   const wsStatus = useWorkspaceWsStatus();
   const whoamiQuery = useWhoAmI();
   const isAdmin = isAdminPrincipal(whoamiQuery.data);
-  // W14: the GitHub account behind the session (avatar, login) and sign out.
-  const meQuery = useAuthMe();
-  const logout = useLogout();
-  const me = meQuery.data;
-  const themeMode = useThemeStore((s) => s.mode);
-  const setThemeMode = useThemeStore((s) => s.setMode);
-  const updatePrefs = useUpdatePreferences();
-  const updateStatus = useUpdaterStore((s) => s.status);
-  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
-  const installUpdate = useUpdaterStore((s) => s.installUpdate);
-  const hasReadyUpdate =
-    updateStatus.state === "downloaded" ||
-    (updateStatus.state === "available" && Boolean(updateStatus.manualOnly));
 
-  const bootUser = bootstrapQuery.data?.user;
-  const user = me?.githubLogin
-    ? { ...bootUser, name: me.name || me.githubLogin, avatarUrl: me.avatarUrl || bootUser?.avatarUrl, email: me.email || bootUser?.email }
-    : bootUser;
   const nodes = nodesQuery.data ?? [];
   const onlineNodeCount = nodes.filter((n) => n.status === "online").length;
   const hasMagpie = React.useMemo(() => {
@@ -944,225 +917,31 @@ function SidebarAccountFooter({
 
   const online = onlineNodeCount > 0 || wsStatus === "connected";
   const connecting = wsStatus === "connecting" || wsStatus === "reconnecting";
-  const statusText = online
+  const text = online
     ? onlineNodeCount > 1
       ? `${onlineNodeCount} nodes`
       : "Online"
     : connecting
       ? "Connecting…"
       : "Offline";
-  const statusTitle =
+  const title =
     onlineNodeCount > 0
       ? `${onlineNodeCount} ${onlineNodeCount === 1 ? "node" : "nodes"} online`
       : wsStatus === "connected"
         ? "Local node online"
-        : statusText;
-
-  const go = (to: string) => {
-    nav.push(to);
-    onCloseMobile?.();
-  };
-
-  const applyThemeMode = (mode: ThemeMode) => {
-    setThemeMode(mode);
-    updatePrefs.mutate({ themeMode: mode });
-  };
+        : text;
 
   return (
-    <div className="@container flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              aria-label="Account menu"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-row-hover aria-expanded:bg-row-active"
-            />
-          }
-        >
-          <span className="relative shrink-0">
-            {user?.avatarUrl ? (
-              <img
-                src={user.avatarUrl}
-                alt=""
-                className="size-7 rounded-full object-cover"
-              />
-            ) : (
-              // Flat fallback (owner follow-up 2): the ton618 mark in a hairline circle, not a
-              // filled black disc; the name beside it says who it is.
-              <span
-                title={user?.name ? initialsOf(user.name) : undefined}
-                className="grid size-7 place-items-center rounded-full border-[0.5px] border-border-2 text-foreground/80"
-              >
-                <Ton618Mark size={16} />
-              </span>
-            )}
-            <span
-              className={cn(
-                "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-chrome",
-                online
-                  ? "bg-success"
-                  : connecting
-                    ? "animate-pulse bg-muted-foreground-2"
-                    : "bg-muted-foreground-3",
-              )}
-            />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-caption font-medium text-foreground">
-              {user?.name ?? "Local user"}
-            </span>
-            <span
-              title={statusTitle}
-              className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2"
-            >
-              <span className="truncate">{statusText}</span>
-              {hasMagpie && (
-                <span
-                  title="Magpie local gateway connected"
-                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2 @max-[19rem]:hidden"
-                >
-                  · <MagpieLogo size={9} /> Magpie
-                </span>
-              )}
-            </span>
-          </span>
-          {/* A narrow footer (default sidebar width) gives the room to the bottom-row icons. */}
-          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3 @max-[19rem]:hidden" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="w-56">
-          <DropdownMenuLabel className="truncate">
-            {user?.email ?? user?.name ?? "Account"}
-          </DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => go("/settings/general")}>
-            <Settings className="size-3.5" />
-            Settings
-            <DropdownMenuShortcut>⌘,</DropdownMenuShortcut>
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/settings/workspace")}>
-            <Users className="size-3.5" />
-            Workspace &amp; Members
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/settings/billing")}>
-            <CreditCard className="size-3.5" />
-            Billing
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/settings/usage")}>
-            <BarChart3 className="size-3.5" />
-            Usage &amp; Quotas
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/devices")}>
-            <Server className="size-3.5" />
-            Devices
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/settings/integrations/github")}>
-            <GitHubLogo className="size-3.5" />
-            {me?.githubLogin ? `GitHub · @${me.githubLogin}` : "Connect GitHub"}
-          </DropdownMenuItem>
-          {isAdmin && (
-            <DropdownMenuItem onClick={() => go("/admin/overview")}>
-              <ShieldCheck className="size-3.5" />
-              Admin
-            </DropdownMenuItem>
-          )}
-          {updateStatus.state === "downloaded" ? (
-            <DropdownMenuItem
-              onClick={() => {
-                onCloseMobile?.();
-                void installUpdate();
-              }}
-            >
-              <RefreshCw className="size-3.5 text-success" />
-              <span>Restart to update (v{updateStatus.version})</span>
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem
-              onClick={() => {
-                onCloseMobile?.();
-                void checkForUpdates();
-              }}
-            >
-              <ArrowDownCircle
-                className={cn(
-                  "size-3.5",
-                  hasReadyUpdate && "text-success",
-                )}
-              />
-              <span>
-                {updateStatus.state === "available"
-                  ? `Update available (v${updateStatus.version})`
-                  : "Check for updates"}
-              </span>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={themeMode}
-            onValueChange={(v) => applyThemeMode(v as ThemeMode)}
-          >
-            <DropdownMenuRadioItem value="light">
-              <Sun className="size-3.5" />
-              Light
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="dark">
-              <Moon className="size-3.5" />
-              Dark
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="system">
-              <Monitor className="size-3.5" />
-              System
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-          {me?.signedIn && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() =>
-                  logout.mutate(undefined, {
-                    onSettled: () => {
-                      onCloseMobile?.();
-                      window.location.assign("/signin");
-                    },
-                  })
-                }
-              >
-                <LogOut className="size-3.5" />
-                Sign out
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
+    <div
+      data-slot="sidebar-account-footer"
+      className="flex items-center justify-between gap-1 border-t-[0.5px] border-border-1 px-2 py-2"
+    >
+      <SidebarAccountMenu
+        status={{ online, connecting, text, title, hasMagpie }}
+        isAdmin={isAdmin}
+        onCloseMobile={onCloseMobile}
+      />
       <SidebarFooterNav onNavigate={onCloseMobile} />
-
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <AppLink
-              to="/settings/general"
-              onClick={onCloseMobile}
-              aria-label="Settings"
-              className={cn(
-                "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
-                nav.pathname.startsWith("/settings")
-                  ? "bg-row-active text-foreground"
-                  : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
-              )}
-            />
-          }
-        >
-          <Settings className="size-3.5" />
-          {hasReadyUpdate && (
-            <span
-              aria-label="Update available"
-              className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
-            />
-          )}
-        </TooltipTrigger>
-        <TooltipContent side="top">Settings (⌘,)</TooltipContent>
-      </Tooltip>
     </div>
   );
 }
@@ -1698,10 +1477,7 @@ function SidebarWorkspaceBrand({
   const bootstrapQuery = useBootstrap();
   const meQuery = useAuthMe();
   const switchWorkspace = useSwitchWorkspace();
-  const createWorkspace = useCreateWorkspace();
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [newWsName, setNewWsName] = React.useState("");
-  const [newWsKind, setNewWsKind] = React.useState<"team" | "personal">("team");
 
   const workspaces = meQuery.data?.workspaces ?? [];
   const activeWs =
@@ -1721,29 +1497,6 @@ function SidebarWorkspaceBrand({
       </AppLink>
     );
   }
-
-  const handleCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newWsName.trim();
-    if (!name) return;
-    createWorkspace.mutate(
-      { name, kind: newWsKind },
-      {
-        onSuccess: (created) => {
-          setCreateOpen(false);
-          setNewWsName("");
-          switchWorkspace.mutate(created.id, {
-            onSuccess: () => {
-              toast.success(`Switched to ${created.name}`);
-              nav.push("/new");
-              onCloseMobile?.();
-            },
-          });
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
-  };
 
   return (
     <>
@@ -1806,61 +1559,14 @@ function SidebarWorkspaceBrand({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-[380px]">
-          <DialogHeader>
-            <DialogTitle className="text-[14px]">Create workspace</DialogTitle>
-            <DialogDescription className="text-[12.5px]">
-              Separate repositories, cloud machines, billing, and team members.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreate} className="flex flex-col gap-3">
-            <Input
-              value={newWsName}
-              onChange={(e) => setNewWsName(e.target.value)}
-              placeholder="Acme Engineering"
-              autoFocus
-            />
-            <div className="grid grid-cols-2 gap-2">
-              {(["team", "personal"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setNewWsKind(k)}
-                  className={cn(
-                    "cursor-pointer rounded-md border-[0.5px] px-3 py-2 text-left text-caption transition-colors",
-                    newWsKind === k
-                      ? "border-foreground bg-secondary text-foreground"
-                      : "border-border-2 bg-card text-muted-foreground-1 hover:text-foreground",
-                  )}
-                >
-                  <div className="font-medium capitalize">{k}</div>
-                  <div className="text-micro text-muted-foreground-2">
-                    {k === "team" ? "Shared threads & invites" : "Just for you"}
-                  </div>
-                </button>
-              ))}
-            </div>
-            <DialogFooter className="gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreateOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={createWorkspace.isPending || !newWsName.trim()}
-              >
-                {createWorkspace.isPending ? "Creating…" : "Create"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <CreateWorkspaceDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={() => {
+          nav.push("/new");
+          onCloseMobile?.();
+        }}
+      />
     </>
   );
 }

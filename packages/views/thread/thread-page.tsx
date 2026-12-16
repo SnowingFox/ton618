@@ -42,6 +42,7 @@ import {
   useThreadStreamStore,
   useThreadAccess,
   useUpdateThread,
+  useSetThreadUnread,
   useWorkspaceMembers,
   useWorkingThreadCount,
   type ApprovalBlock,
@@ -131,6 +132,7 @@ import {
   type QueuedSteer,
 } from "./steer-queue";
 import { TargetFooterPopover } from "./target-footer-popover";
+import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
@@ -364,6 +366,16 @@ function ThreadPageContent({
   }, [threadId]);
 
   const thread = detail?.thread;
+  // Opening a thread reads it (TON-170): while it is open, any unread mark that shows up (cached
+  // or freshly fetched, e.g. set from another device) is cleared, unless the person pressed
+  // "Mark as unread" here during this visit; that mark stays until the next open.
+  const setThreadUnread = useSetThreadUnread();
+  const keepUnread = useKeepUnreadWhileOpen(thread?.id);
+  React.useEffect(() => {
+    if (!thread?.unread || keepUnread.current || setThreadUnread.isPending) return;
+    setThreadUnread.mutate({ id: thread.id, unread: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread?.id, thread?.unread]);
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
   const access = useThreadAccess(thread);

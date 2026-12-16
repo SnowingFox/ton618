@@ -1,30 +1,51 @@
 import * as React from "react";
 import {
   Archive,
+  ArchiveRestore,
+  Check,
+  Cloud,
   Copy,
-  ChevronRight,
-  MonitorSmartphone,
   Crown,
   FileDiff,
   FolderGit2,
   FolderTree,
-  Link2,
+  Forward,
+  Hexagon,
+  Laptop,
+  Mail,
+  MailOpen,
   Minimize2,
+  MonitorSmartphone,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
   Pin,
   PinOff,
-  Settings2,
+  Server,
   Trash2,
 } from "lucide-react";
-import { useThreadAccess, type Project, type PullRequestInfo, type Thread } from "@ton618/core";
+import {
+  useSetThreadUnread,
+  useTargets,
+  useThreadAccess,
+  useUpdateCaptain,
+  useUpdateThread,
+  type ExecutionTarget,
+  type Project,
+  type PullRequestInfo,
+  type Thread,
+} from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   Tooltip,
   TooltipContent,
@@ -32,8 +53,10 @@ import {
   cn,
   copyText,
   toast,
+  useMenuShortcuts,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
+import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import { ThreadSharePopover } from "./thread-share-popover";
@@ -101,10 +124,6 @@ export function ThreadTopBarActions({
   onDelete,
   shareOpen,
 }: ThreadTopBarActionsProps): React.JSX.Element {
-  const nav = useNavigation();
-  // TON-116: read-only viewers keep copy/open actions; everything that changes the thread hides.
-  const access = useThreadAccess(thread);
-
   const handleCopyLink = async () => {
     if (!thread) return;
     const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
@@ -135,134 +154,25 @@ export function ThreadTopBarActions({
       {/* Sharing: general access, editors, copy link */}
       {thread && <ThreadSharePopover key={thread.id} thread={thread} defaultOpen={shareOpen} />}
 
-      {/* Overflow thread operations menu (`...`) */}
+      {/* Overflow thread operations menu (`...`), Capy order (TON-170) */}
       {thread && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label="Thread actions"
-                data-slot="thread-actions-trigger"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
-              />
-            }
-          >
-            <MoreHorizontal className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="bottom" align="end" className={cn("w-52", thread.isCaptain && "flat-overlay [&_svg]:stroke-[1.75] [&_svg]:text-muted-foreground-1")}>
-            {thread.isCaptain && access.canEdit && (
-              <>
-                <DropdownMenuItem onClick={() => openCaptainSettings(thread.id, "environment")}>
-                  <MonitorSmartphone className="size-3.5" />
-                  <span className="flex-1">Move to a device</span>
-                  <ChevronRight className="size-3.5" />
-                </DropdownMenuItem>
-                <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
-                  <Settings2 className="size-3.5" />
-                  <span>Captain settings</span>
-                </DropdownMenuItem>
-              </>
-            )}
-
-            {access.canEdit && (
-            <DropdownMenuItem onClick={onPinToggle}>
-              {thread.pinned ? (
-                <>
-                  <PinOff className="size-3.5" />
-                  <span>Unpin</span>
-                </>
-              ) : (
-                <>
-                  <Pin className="size-3.5" />
-                  <span>Pin</span>
-                </>
-              )}
-            </DropdownMenuItem>
-            )}
-
-            {!thread.isCaptain && (
-              <>
-                {access.canEdit && (
-                  <DropdownMenuItem onClick={onRename}>
-                    <Pencil className="size-3.5" />
-                    <span>Rename</span>
-                  </DropdownMenuItem>
-                )}
-
-                <DropdownMenuItem onClick={onOpenChanges}>
-                  <FileDiff className="size-3.5" />
-                  <span className="flex-1">Review changes</span>
-                  {diffStats.fileCount > 0 && (
-                    <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
-                      {diffStats.fileCount}
-                    </span>
-                  )}
-                </DropdownMenuItem>
-
-                {hasWorkspaceFiles && onToggleFileTree && (
-                  <DropdownMenuItem onClick={onToggleFileTree}>
-                    <FolderTree className="size-3.5" />
-                    <span>Browse files</span>
-                  </DropdownMenuItem>
-                )}
-
-                {access.canEdit && (
-                  <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
-                    <Minimize2 className="size-3.5" />
-                    <span>Compact context</span>
-                  </DropdownMenuItem>
-                )}
-
-                <DropdownMenuSeparator />
-
-                {project && (
-                  <DropdownMenuItem
-                    onClick={() => nav.push(`/projects/${project.id}`)}
-                  >
-                    <FolderGit2 className="size-3.5" />
-                    <span className="truncate">Open {project.name}</span>
-                  </DropdownMenuItem>
-                )}
-
-                {access.canEdit && (
-                  <DropdownMenuItem onClick={onPromoteToCaptain}>
-                    <Crown className="size-3.5" />
-                    <span>Promote to Captain</span>
-                  </DropdownMenuItem>
-                )}
-              </>
-            )}
-
-            <DropdownMenuItem onClick={handleCopyLink}>
-              <Link2 className="size-3.5" />
-              <span>Copy link</span>
-            </DropdownMenuItem>
-
-            {!thread.isCaptain && (
-              <DropdownMenuItem onClick={handleCopyId}>
-                <Copy className="size-3.5" />
-                <span>Copy thread ID</span>
-              </DropdownMenuItem>
-            )}
-
-            {(access.canArchive || (access.canDelete && !thread.isCaptain)) && <DropdownMenuSeparator />}
-
-            {access.canArchive && (
-              <DropdownMenuItem onClick={onArchiveToggle}>
-                <Archive className="size-3.5" />
-                <span>{thread.archived ? "Unarchive" : "Archive"}</span>
-              </DropdownMenuItem>
-            )}
-
-            {!thread.isCaptain && access.canDelete && (
-              <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                <Trash2 className="size-3.5" />
-                <span>Delete thread</span>
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ThreadOverflowMenu
+          thread={thread}
+          project={project}
+          diffStats={diffStats}
+          isStreaming={isStreaming}
+          hasWorkspaceFiles={hasWorkspaceFiles}
+          onToggleFileTree={onToggleFileTree}
+          onRename={onRename}
+          onPinToggle={onPinToggle}
+          onPromoteToCaptain={onPromoteToCaptain}
+          onCompact={onCompact}
+          onOpenChanges={onOpenChanges}
+          onArchiveToggle={onArchiveToggle}
+          onDelete={onDelete}
+          onCopyLink={handleCopyLink}
+          onCopyId={handleCopyId}
+        />
       )}
 
       {/* Persistent right workspace panel toggle (`Overview | Issues | Files | Setup`) */}
@@ -309,5 +219,250 @@ export function ThreadTopBarActions({
         </Tooltip>
       )}
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* ⋯ menu (TON-170, Capy ref-2)                                                */
+/* -------------------------------------------------------------------------- */
+
+interface ThreadOverflowMenuProps {
+  thread: Thread;
+  project?: Project;
+  diffStats: DiffChangeStats;
+  isStreaming: boolean;
+  hasWorkspaceFiles?: boolean;
+  onToggleFileTree?: () => void;
+  onRename: () => void;
+  onPinToggle: () => void;
+  onPromoteToCaptain: () => void;
+  onCompact: () => void;
+  onOpenChanges: () => void;
+  onArchiveToggle: () => void;
+  onDelete: () => void;
+  onCopyLink: () => void;
+  onCopyId: () => void;
+}
+
+/** Devices a thread can move to: my devices and SSH hosts (cloud machines are not targets here). */
+export function movableDevices(targets: readonly ExecutionTarget[]): ExecutionTarget[] {
+  return targets.filter((t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"));
+}
+
+/**
+ * The thread / captain ⋯ menu, in Capy's order: Move to a device ›, Captain settings (captains),
+ * Pin, Mark as unread (U), Copy link, then the thread's own tools, a separator, Archive (A).
+ * U and A work while the menu is open. Items hide when the caller may not do them (TON-116).
+ */
+function ThreadOverflowMenu({
+  thread,
+  project,
+  diffStats,
+  isStreaming,
+  hasWorkspaceFiles,
+  onToggleFileTree,
+  onRename,
+  onPinToggle,
+  onPromoteToCaptain,
+  onCompact,
+  onOpenChanges,
+  onArchiveToggle,
+  onDelete,
+  onCopyLink,
+  onCopyId,
+}: ThreadOverflowMenuProps): React.JSX.Element {
+  const nav = useNavigation();
+  // TON-116: read-only viewers keep copy/open actions; everything that changes the thread hides.
+  const access = useThreadAccess(thread);
+  const [open, setOpen] = React.useState(false);
+  const setUnread = useSetThreadUnread();
+
+  const toggleUnread = () => {
+    const unread = !thread.unread;
+    if (unread) markedUnreadThisVisit(thread.id);
+    else clearedUnreadThisVisit(thread.id);
+    setUnread.mutate(
+      { id: thread.id, unread },
+      {
+        onSuccess: (res) => toast.success(res.unread ? "Marked as unread" : "Marked as read"),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  useMenuShortcuts(
+    open,
+    [
+      { key: "u", run: toggleUnread },
+      { key: "a", run: onArchiveToggle, disabled: !access.canArchive },
+    ],
+    () => setOpen(false),
+  );
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label="Thread actions"
+            data-slot="thread-actions-trigger"
+            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
+          />
+        }
+      >
+        <MoreHorizontal className="size-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="bottom" align="end" className="w-56" data-slot="thread-actions-menu">
+        {access.canEdit && !thread.parentThreadId && <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />}
+        {thread.isCaptain && access.canEdit && (
+          <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
+            <Hexagon />
+            <span>Captain settings</span>
+          </DropdownMenuItem>
+        )}
+        {access.canEdit && (
+          <DropdownMenuItem onClick={onPinToggle}>
+            {thread.pinned ? <PinOff /> : <Pin />}
+            <span>{thread.pinned ? "Unpin" : "Pin"}</span>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={toggleUnread} data-slot="mark-unread-item">
+          {thread.unread ? <MailOpen /> : <Mail />}
+          <span>{thread.unread ? "Mark as read" : "Mark as unread"}</span>
+          <DropdownMenuShortcut>U</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onCopyLink}>
+          <Forward />
+          <span>Copy link</span>
+        </DropdownMenuItem>
+
+        {!thread.isCaptain && (
+          <>
+            <DropdownMenuSeparator />
+            {access.canEdit && (
+              <DropdownMenuItem onClick={onRename}>
+                <Pencil />
+                <span>Rename</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={onOpenChanges}>
+              <FileDiff />
+              <span className="flex-1">Review changes</span>
+              {diffStats.fileCount > 0 && <DropdownMenuShortcut>{diffStats.fileCount}</DropdownMenuShortcut>}
+            </DropdownMenuItem>
+            {hasWorkspaceFiles && onToggleFileTree && (
+              <DropdownMenuItem onClick={onToggleFileTree}>
+                <FolderTree />
+                <span>Browse files</span>
+              </DropdownMenuItem>
+            )}
+            {access.canEdit && (
+              <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
+                <Minimize2 />
+                <span>Compact context</span>
+              </DropdownMenuItem>
+            )}
+            {project && (
+              <DropdownMenuItem onClick={() => nav.push(`/projects/${project.id}`)}>
+                <FolderGit2 />
+                <span className="truncate">Open {project.name}</span>
+              </DropdownMenuItem>
+            )}
+            {access.canEdit && (
+              <DropdownMenuItem onClick={onPromoteToCaptain}>
+                <Crown />
+                <span>Promote to Captain</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={onCopyId}>
+              <Copy />
+              <span>Copy thread ID</span>
+            </DropdownMenuItem>
+          </>
+        )}
+
+        {(access.canArchive || (access.canDelete && !thread.isCaptain)) && <DropdownMenuSeparator />}
+        {access.canArchive && (
+          <DropdownMenuItem onClick={onArchiveToggle}>
+            {thread.archived ? <ArchiveRestore /> : <Archive />}
+            <span>{thread.archived ? "Unarchive" : "Archive"}</span>
+            <DropdownMenuShortcut>A</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {!thread.isCaptain && access.canDelete && (
+          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <Trash2 />
+            <span>Delete thread</span>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * Move to a device ›: the caller's devices and SSH hosts, the current one checked. Picking one
+ * moves the thread (PATCH targetId; a captain moves through its own update so its crew config is
+ * untouched). Disabled while a turn runs (the server refuses with thread_running too).
+ */
+function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStreaming: boolean }): React.JSX.Element {
+  const targetsQuery = useTargets();
+  const updateThread = useUpdateThread();
+  const updateCaptain = useUpdateCaptain();
+  const devices = movableDevices(targetsQuery.data ?? []);
+  const pending = updateThread.isPending || updateCaptain.isPending;
+
+  const move = (t: ExecutionTarget) => {
+    if (t.id === thread.targetId || pending) return;
+    const done = {
+      onSuccess: () => toast.success(`Moved to ${t.name}`),
+      onError: (err: Error) => toast.error(err.message),
+    };
+    if (thread.isCaptain) updateCaptain.mutate({ id: thread.id, patch: { targetId: t.id } }, done);
+    else updateThread.mutate({ id: thread.id, patch: { targetId: t.id } }, done);
+  };
+
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-slot="move-to-device-item" disabled={isStreaming}>
+        <MonitorSmartphone />
+        <span className="flex-1">Move to a device</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-56">
+        {isStreaming ? (
+          <DropdownMenuLabel>Wait for the turn to finish</DropdownMenuLabel>
+        ) : targetsQuery.isLoading ? (
+          <DropdownMenuLabel>Loading devices…</DropdownMenuLabel>
+        ) : devices.length === 0 ? (
+          <DropdownMenuLabel>No devices yet</DropdownMenuLabel>
+        ) : (
+          devices.map((t) => {
+            const current = t.id === thread.targetId;
+            const Icon = t.kind === "ssh" ? Server : Laptop;
+            return (
+              <DropdownMenuItem key={t.id} onClick={() => move(t)} disabled={t.status !== "online" && !current}>
+                <Icon />
+                <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                {current ? (
+                  <Check className="size-3.5 text-foreground" />
+                ) : t.status !== "online" ? (
+                  <DropdownMenuShortcut>Offline</DropdownMenuShortcut>
+                ) : null}
+              </DropdownMenuItem>
+            );
+          })
+        )}
+        {thread.isCaptain && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => openCaptainSettings(thread.id, "environment")}>
+              <Cloud />
+              <span>Cloud and crew settings</span>
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }

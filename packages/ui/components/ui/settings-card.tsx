@@ -8,6 +8,11 @@ export interface SettingsSectionProps extends Omit<React.ComponentProps<"section
   count?: number
   description?: React.ReactNode
   action?: React.ReactNode
+  /**
+   * `muted` (TON-170, Capy study): the title is a small muted label above the card, the way
+   * captain settings and automation pages read. Default keeps the foreground title.
+   */
+  tone?: "default" | "muted"
 }
 
 /**
@@ -18,6 +23,7 @@ function SettingsSection({
   count,
   description,
   action,
+  tone = "default",
   className,
   children,
   ...props
@@ -32,7 +38,12 @@ function SettingsSection({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-0.5">
           <div className="flex min-w-0 flex-col gap-0.5">
             {title && (
-              <h2 className="flex items-center gap-1.5 text-label font-medium text-foreground">
+              <h2
+                className={cn(
+                  "flex items-center gap-1.5",
+                  tone === "muted" ? "text-caption font-normal text-muted-foreground-2" : "text-label font-medium text-foreground"
+                )}
+              >
                 <span>{title}</span>
                 {typeof count === "number" && (
                   <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
@@ -54,14 +65,24 @@ function SettingsSection({
 }
 
 /**
- * Grouped settings card with hairline frame and 0.5px row dividers.
+ * The card surface (TON-170, Capy recipe): white card, radius-card, and the edge drawn by
+ * `shadow-card`, a 0.5px ring (11% black in light; in dark a 1px dark ring plus the border-1
+ * hairline). Never a drop shadow, never a border-2 line stacked on a ring. Use it for any in-page
+ * card or callout that is not a SettingsCard.
+ */
+export const CARD_CLASS =
+  "rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
+
+/**
+ * Grouped settings card: the card surface with 0.5px border-1 row dividers.
  */
 function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="settings-card"
       className={cn(
-        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
+        "divide-y-[0.5px] divide-border-1 overflow-hidden",
+        CARD_CLASS,
         className
       )}
       {...props}
@@ -77,6 +98,11 @@ export interface SettingsRowProps extends Omit<React.ComponentProps<"div">, "tit
   control?: React.ReactNode
   /** Stack control underneath title/description for wider controls like swatch grids. */
   stacked?: boolean
+  /**
+   * `roomy` (TON-170): 16px padding and a label-size description, for modal settings cards
+   * (captain settings). Default keeps the compact settings-page row.
+   */
+  size?: "default" | "roomy"
 }
 
 function SettingsRow({
@@ -85,15 +111,18 @@ function SettingsRow({
   icon,
   control,
   stacked = false,
+  size = "default",
   className,
   children,
   ...props
 }: SettingsRowProps) {
+  const roomy = size === "roomy"
   return (
     <div
       data-slot="settings-row"
       className={cn(
-        "flex px-4 py-3 text-label",
+        "flex px-4 text-label",
+        roomy ? "py-4" : "py-3",
         stacked ? "flex-col gap-3" : "items-center justify-between gap-4",
         className
       )}
@@ -108,7 +137,7 @@ function SettingsRow({
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="font-medium text-foreground">{title}</div>
           {description && (
-            <div className="text-caption leading-relaxed text-muted-foreground-2">
+            <div className={cn("leading-relaxed text-muted-foreground-2", roomy ? "text-label" : "text-caption")}>
               {description}
             </div>
           )}

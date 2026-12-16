@@ -16,7 +16,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { ThreadEntityChip } from "./entity-chips";
-import { ThreadGlyph } from "./thread-glyph";
+import { ThreadGlyph, threadGlyphState } from "./thread-glyph";
 
 /*
  * TON-138: a running thread shows the pixel loader wherever its chat icon is drawn (chips in
@@ -102,6 +102,28 @@ describe("ThreadGlyph", () => {
     );
     expect(working(running)).toBe(true);
     expect(running).not.toContain('data-slot="env-glyph"');
+  });
+});
+
+describe("ThreadGlyph states (TON-170)", () => {
+  test("working > waiting > failed > rest", () => {
+    expect(threadGlyphState("running", true, true)).toBe("working");
+    expect(threadGlyphState("idle", true, true)).toBe("waiting");
+    expect(threadGlyphState("error", false, true)).toBe("failed");
+    expect(threadGlyphState("error", false, false)).toBe("rest");
+    expect(threadGlyphState("idle", false, true)).toBe("rest");
+  });
+
+  test("waiting draws the slower dot grid in the same box; failed is a still grid", () => {
+    const waiting = render(<ThreadGlyph status="idle" waiting size={14} />);
+    expect(waiting).toContain('data-state="waiting"');
+    expect(waiting).toContain('aria-label="Waiting"');
+    expect(waiting).toMatch(/style="width:14px;height:14px"/);
+    const failed = render(<ThreadGlyph status="error" showFailed size={14} />);
+    expect(failed).toContain('data-state="failed"');
+    expect(failed).toContain('aria-label="Failed"');
+    const quietError = render(<ThreadGlyph status="error" size={14} />);
+    expect(quietError).toContain("lucide-message-square");
   });
 });
 

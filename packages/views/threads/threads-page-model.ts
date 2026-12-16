@@ -29,13 +29,14 @@ export const THREADS_STATUS_LABEL: Record<ThreadsStatusFilter, string> = {
   error: "Error",
 };
 
-export type ThreadsFilterKind = "participant" | "project" | "device" | "status" | "captain";
+export type ThreadsFilterKind = "participant" | "project" | "device" | "status" | "captain" | "model";
 export const THREADS_FILTER_KINDS: readonly ThreadsFilterKind[] = [
   "participant",
   "project",
   "device",
-  "status",
   "captain",
+  "model",
+  "status",
 ];
 export const THREADS_FILTER_LABEL: Record<ThreadsFilterKind, string> = {
   participant: "Participant",
@@ -43,7 +44,63 @@ export const THREADS_FILTER_LABEL: Record<ThreadsFilterKind, string> = {
   device: "Device",
   status: "Status",
   captain: "Captain",
+  model: "Model",
 };
+
+/**
+ * Search-box tokens that act as filters (TON-170): typing `status:working` or `model:opus`
+ * narrows the list like the menu does. The filter menu shows these as muted hints, so only
+ * kinds the search understands get one.
+ */
+export const THREADS_QUERY_HINT: Partial<Record<ThreadsFilterKind, string>> = {
+  project: "project:",
+  device: "device:",
+  captain: "captain:",
+  model: "model:",
+  status: "status:",
+};
+
+export interface ParsedThreadsQuery {
+  /** Free text left after the tokens are taken out. */
+  text: string;
+  /** `key:value` tokens by kind (lowercased values; quotes allowed: `project:"web app"`). */
+  tokens: Partial<Record<ThreadsFilterKind, string>>;
+}
+
+const TOKEN_KINDS: Record<string, ThreadsFilterKind> = {
+  project: "project",
+  device: "device",
+  captain: "captain",
+  model: "model",
+  status: "status",
+};
+
+/** Splits `status:working fix "a b"` into tokens and the remaining free text. Pure. */
+export function parseThreadsQuery(raw: string): ParsedThreadsQuery {
+  const tokens: Partial<Record<ThreadsFilterKind, string>> = {};
+  const rest: string[] = [];
+  const re = /(\w+):(?:"([^"]*)"|(\S*))|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    const key = m[1]?.toLowerCase();
+    const kind = key ? TOKEN_KINDS[key] : undefined;
+    if (kind) {
+      const value = (m[2] ?? m[3] ?? "").trim().toLowerCase();
+      if (value) tokens[kind] = value;
+    } else {
+      rest.push(m[0]);
+    }
+  }
+  return { text: rest.join(" ").trim(), tokens };
+}
+
+/** Names the search tokens match against; each returns "" when unknown. */
+export interface ThreadsNameLookup {
+  project?: (thread: Thread) => string;
+  device?: (thread: Thread) => string;
+  captain?: (thread: Thread) => string;
+  model?: (thread: Thread) => string;
+}
 
 /**
  * Active filters. `participant` is "me" or a member's user id; undefined = anyone. On the
@@ -55,6 +112,8 @@ export interface ThreadsFilters {
   targetId?: string;
   status?: ThreadsStatusFilter;
   captainId?: string;
+  /** Model key (client-side: every listed thread carries it). */
+  modelKey?: string;
 }
 
 /** The participant the list is for, after the view's implicit "me". */
@@ -94,22 +153,37 @@ export function statusBucket(status: ThreadStatus | string | undefined): Threads
   }
 }
 
-/** Filters a fetched list on the client: archived scope, status (by live status) and search. */
+/**
+ * Filters a fetched list on the client: archived scope, status (by live status), model, and the
+ * search box (free text plus `status:` / `model:` / `project:` / `device:` / `captain:` tokens).
+ */
 export function filterThreadsClient(
   threads: readonly Thread[],
   opts: {
     view: ThreadsView;
     status?: ThreadsStatusFilter;
+    modelKey?: string;
     query?: string;
     liveStatus?: (thread: Thread) => ThreadStatus | undefined;
+    names?: ThreadsNameLookup;
   },
 ): Thread[] {
-  const q = (opts.query ?? "").trim().toLowerCase();
+  const parsed = parseThreadsQuery(opts.query ?? "");
+  const q = parsed.text.toLowerCase();
+  const tok = parsed.tokens;
+  const has = (name: string | undefined, needle: string) => (name ?? "").toLowerCase().includes(needle);
   return threads.filter((t) => {
     // The archived view shows only archived threads, the others never do (guards a server that
     // ignores archived=only, and realtime patches that land in every list).
     if (opts.view === "archived" ? !t.archived : t.archived) return false;
-    if (opts.status && statusBucket(opts.liveStatus?.(t) ?? t.status) !== opts.status) return false;
+    const bucket = statusBucket(opts.liveStatus?.(t) ?? t.status);
+    if (opts.status && bucket !== opts.status) return false;
+    if (opts.modelKey && t.modelKey !== opts.modelKey) return false;
+    if (tok.status && !(bucket.startsWith(tok.status) || has(THREADS_STATUS_LABEL[bucket], tok.status))) return false;
+    if (tok.model && !(has(t.modelKey, tok.model) || has(opts.names?.model?.(t), tok.model))) return false;
+    if (tok.project && !has(opts.names?.project?.(t), tok.project)) return false;
+    if (tok.device && !has(opts.names?.device?.(t), tok.device)) return false;
+    if (tok.captain && !has(opts.names?.captain?.(t), tok.captain)) return false;
     if (q) {
       const hay = `${t.title} ${t.code ?? ""} ${t.modelKey} ${t.branch ?? ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -171,8 +245,9 @@ export function activeFilterKinds(view: ThreadsView, filters: ThreadsFilters): T
   if (effectiveParticipant(view, filters)) out.push("participant");
   if (filters.projectId) out.push("project");
   if (filters.targetId) out.push("device");
-  if (filters.status) out.push("status");
   if (filters.captainId) out.push("captain");
+  if (filters.modelKey) out.push("model");
+  if (filters.status) out.push("status");
   return out;
 }
 
@@ -201,6 +276,9 @@ export function removeFilter(
       break;
     case "captain":
       delete next.captainId;
+      break;
+    case "model":
+      delete next.modelKey;
       break;
   }
   return { view, filters: next };
@@ -240,6 +318,7 @@ export function filtersToSearch(filters: ThreadsFilters): Record<string, string>
   if (filters.targetId) out.device = filters.targetId;
   if (filters.status) out.status = filters.status;
   if (filters.captainId) out.captain = filters.captainId;
+  if (filters.modelKey) out.model = filters.modelKey;
   return out;
 }
 
@@ -253,6 +332,7 @@ export function filtersFromSearch(params: URLSearchParams): ThreadsFilters {
       ? (status as ThreadsStatusFilter)
       : undefined,
     captainId: params.get("captain") || undefined,
+    modelKey: params.get("model") || undefined,
   };
 }
 

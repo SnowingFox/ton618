@@ -40,6 +40,9 @@
   --color-tab-hover-foreground: var(--tab-hover-foreground);
   --color-icon-muted: var(--icon-muted);
   --color-primary-ink: var(--primary-ink);
+  --color-tint: var(--tint);
+  --color-tint-soft: var(--tint-soft);
+  --color-tint-text: var(--tint-text);
   --color-primary-soft: var(--primary-soft);
   --color-primary-soft-hover: var(--primary-soft-hover);
   --color-destructive-soft: var(--destructive-soft);
@@ -142,6 +145,13 @@
   --shadow-composer: var(--sh-composer);
   --shadow-sheet: var(--sh-sheet);
 
+  /* Motion durations (TON-170): duration-fast / -base / -slow / -exit utilities
+   * read the TON-161 motion tokens, so layout motion and overlays share one clock. */
+  --transition-duration-fast: var(--motion-fast);
+  --transition-duration-base: var(--motion-base);
+  --transition-duration-slow: var(--motion-slow);
+  --transition-duration-exit: var(--motion-exit);
+
   /* Radius ladder */
   --radius-xs: var(--radius-inner);
   --radius-sm: var(--radius-kbd);
@@ -154,6 +164,9 @@
 
 /* Role-based desktop typography scale */
 @theme {
+  /* ease-out-quint utility: same curve as the --ease-out-quint token. */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
   --text-micro: 11px;
   --text-micro--line-height: 15px;
   --text-caption: 12px;
@@ -221,8 +234,8 @@
   --button-gap-lg: 0.5rem;
 
   /* Dialog / overlay motion */
-  --dialog-enter-duration: 120ms;
-  --dialog-exit-duration: 100ms;
+  --dialog-enter-duration: var(--motion-base);
+  --dialog-exit-duration: var(--motion-exit);
   --dialog-enter-easing: var(--ease-out-quint);
   --dialog-exit-easing: var(--ease-out);
   --nav-panel-duration: 200ms;
