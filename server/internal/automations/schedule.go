@@ -77,7 +77,7 @@ func ParseSchedule(expr, tz string) (*Schedule, error) {
 		wall:     &inUTC,
 		fixed:    spec.Hour&cronStarBit == 0,
 	}
-	if gap := s.minGap(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)); gap > 0 && gap < MinInterval {
+	if gap := s.minGapOverYear(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)); gap > 0 && gap < MinInterval {
 		return nil, fmt.Errorf("cron %q runs more often than every %d minutes", expr, int(MinInterval/time.Minute))
 	}
 	if s.Next(time.Now()).IsZero() {
@@ -106,12 +106,39 @@ func LoadLocation(tz string) (*time.Location, error) {
 	return loc, nil
 }
 
-// minGap is the smallest gap between consecutive runs over two weeks from start (0 when it
-// runs fewer than twice).
-func (s *Schedule) minGap(start time.Time) time.Duration {
+// minGapOverYear is the smallest gap between consecutive runs, sampled for two days at the
+// first run in each of the 12 months after start and on every weekday, so schedules limited to
+// some days or months ("* * 15-31 * *", "* * * 7 *") are caught too. Within a sampled window the
+// spacing of a cron is the same every day it runs, so this covers every allowed day.
+func (s *Schedule) minGapOverYear(start time.Time) time.Duration {
+	var gap time.Duration
+	consider := func(d time.Duration) {
+		if d > 0 && (gap == 0 || d < gap) {
+			gap = d
+		}
+	}
+	cur := start
+	for month := 0; month < 13; month++ {
+		first := s.Next(cur)
+		if first.IsZero() {
+			break
+		}
+		consider(s.minGap(first.Add(-time.Second), 2*24*time.Hour))
+		next := time.Date(first.Year(), first.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		if !next.After(cur) {
+			break
+		}
+		cur = next
+	}
+	return gap
+}
+
+// minGap is the smallest gap between consecutive runs within span after start (0 when it runs
+// fewer than twice there).
+func (s *Schedule) minGap(start time.Time, span time.Duration) time.Duration {
 	var gap time.Duration
 	prev := s.Next(start)
-	end := start.Add(14 * 24 * time.Hour)
+	end := start.Add(span)
 	for i := 0; i < 5000 && !prev.IsZero() && prev.Before(end); i++ {
 		next := s.Next(prev)
 		if next.IsZero() {

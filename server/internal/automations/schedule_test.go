@@ -35,6 +35,11 @@ func TestParseScheduleRejects(t *testing.T) {
 		{"0 9 * * *", "Local", "ambiguous"},
 		{"0 0 30 2 *", "UTC", "never runs"},
 		{"", "UTC", "needs a cron"},
+		// Restricted to some days or months, still every minute on those (review #3).
+		{"* * 15-31 * *", "UTC", "every 5 minutes"},
+		{"* * * 7 *", "UTC", "every 5 minutes"},
+		{"*/2 * * 12 *", "Asia/Shanghai", "every 5 minutes"},
+		{"* 3 * * 0", "UTC", "every 5 minutes"},
 	} {
 		_, err := ParseSchedule(tc.expr, tc.tz)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -44,6 +49,8 @@ func TestParseScheduleRejects(t *testing.T) {
 	// Exactly every 5 minutes is allowed; so are descriptors.
 	mustSchedule(t, "*/5 * * * *", "UTC")
 	mustSchedule(t, "@daily", "Asia/Shanghai")
+	mustSchedule(t, "*/5 9-17 * 7 1-5", "UTC")
+	mustSchedule(t, "0 9 15-31 * *", "UTC")
 }
 
 func TestScheduleNextInZone(t *testing.T) {
