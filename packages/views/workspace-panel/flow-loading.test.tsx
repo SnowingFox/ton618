@@ -17,6 +17,7 @@ import { StepHoverBody, FlowHoverBody } from "./flow-hover";
 import { workingStepKeys } from "./flow-live";
 import { isStepWorking, layoutRun, stepCrew, stepThreads } from "./flow-model";
 import { JobCard, fitGeo, wantsTallJobs } from "./flow-runs";
+import { RunHeader, SEGMENT_BG } from "./flow-run-header";
 import { FlowsSituation } from "./flows-tab";
 
 /*
@@ -322,5 +323,65 @@ describe("flow level (TON-151)", () => {
     const quiet = render(<FlowsSituation flows={[f]} captainName="Atlas" />, client);
     expect(quiet).not.toContain("running");
     expect(loaders(quiet)).toBe(0);
+  });
+});
+
+describe("run header (TON-157)", () => {
+  const fl12 = flow(
+    [
+      step("pmo", "done", { title: "PMO 模板自进化（Team）", position: 1 }),
+      step("rsi", "done", { title: "交付工作流 RSI", position: 2 }),
+      step("ctx", "in_progress", { title: "Context（含知识包自进化）", position: 3, thread: crew("th-383", "TH-383", "running") }),
+      step("quality", "done", { title: "质量是否真的提升", position: 4, after: ["rsi"] }),
+      step("report", "needs_you", { title: "汇报材料与下一步", position: 5, after: ["pmo", "ctx", "quality"] }),
+    ],
+    {
+      code: "FL-12",
+      title: "Multica 线上数据回收",
+      request: { turnIndex: -1, text: "回收 Multica 线上自进化与 Context 的数据" },
+      progress: { total: 5, done: 3, inProgress: 1, needsYou: 1, todo: 0 },
+    },
+  );
+  const segments = (html: string) => [...html.matchAll(/data-segment="([^"]+)" data-status="([^"]+)"[^>]*class="([^"]*)"/g)];
+
+  test("one segment per step, in plan order, colored by the step's status", () => {
+    const html = render(<RunHeader flow={fl12} finished={false} live ms={60_000} />);
+    const segs = segments(html);
+    expect(segs.length).toBe(5);
+    // Plan order: what waits comes after what it waits on.
+    expect(segs.map((m) => m[1]).indexOf("report")).toBe(4);
+    expect(segs.map((m) => m[1]).indexOf("quality")).toBeGreaterThan(segs.map((m) => m[1]).indexOf("rsi"));
+    for (const [, key, status, cls] of segs) {
+      expect(fl12.steps.find((s) => s.key === key)?.status).toBe(status as FlowStep["status"]);
+      expect(cls).toContain(SEGMENT_BG[status as FlowStep["status"]]);
+    }
+    expect(html).toContain("3/5");
+    expect(html).toContain("Multica 线上数据回收");
+  });
+
+  test("the loader sits beside the time only while a job works", () => {
+    expect(loaders(render(<RunHeader flow={fl12} finished={false} live ms={60_000} />))).toBe(1);
+    expect(loaders(render(<RunHeader flow={fl12} finished={false} live={false} ms={60_000} />))).toBe(0);
+    // Finished runs: a static time, no loader, no ticking roll.
+    const closed = render(<RunHeader flow={fl12} finished live={false} ms={3_600_000} />);
+    expect(loaders(closed)).toBe(0);
+    expect(closed).not.toContain('data-slot="duration-roll"');
+    expect(closed).toContain("1h 0m 0s");
+  });
+
+  test("the quoted request and the FL code are not in the header (they are in the run hover)", () => {
+    const html = render(<RunHeader flow={fl12} finished={false} live ms={60_000} />);
+    expect(html).not.toContain("回收 Multica 线上自进化与 Context 的数据");
+    expect(html).not.toContain("FL-12");
+    const hover = render(<FlowHoverBody flow={fl12} prIndex={new Map()} working={1} />);
+    expect(hover).toContain("回收 Multica 线上自进化与 Context 的数据");
+    expect(hover).toContain("FL-12");
+  });
+
+  test("waiting todo steps are a faded segment", () => {
+    const f = flow([step("a", "in_progress"), step("b", "todo", { after: ["a"], waiting: true })]);
+    const segs = segments(render(<RunHeader flow={f} finished={false} live={false} ms={0} />));
+    expect(segs[1]![3]).toContain("opacity-60");
+    expect(segs[0]![3]).not.toContain("opacity-60");
   });
 });
