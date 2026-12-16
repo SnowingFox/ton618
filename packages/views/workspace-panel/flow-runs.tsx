@@ -737,18 +737,6 @@ function runStatus(flow: Flow): FlowStep["status"] {
   return "todo";
 }
 
-function NeedsYouCount({ n }: { n: number }) {
-  if (n <= 0) return null;
-  return (
-    <span
-      title={`${n} need${n === 1 ? "s" : ""} you`}
-      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-destructive-soft px-1 font-mono text-[10.5px] font-medium tabular-nums text-destructive"
-    >
-      {n}
-    </span>
-  );
-}
-
 /**
  * Two-line jobs when any job has something to say under its title: the loader and the running
  * time, its ref (issue, thread, PR) or a note (TON-157). Plans with nothing linked keep one-line
@@ -822,7 +810,7 @@ function RunRow({
           </button>
           <PreviewCard open={hover} onOpenChange={setHover}>
             <PreviewCardTrigger delay={360} closeDelay={140} render={<div className="min-w-0 flex-1 cursor-default" />}>
-              <RunHeader flow={flow} finished={finished} live={live} ms={ms} badge={<NeedsYouCount n={p.needsYou} />} />
+              <RunHeader flow={flow} finished={finished} live={live} ms={ms} />
             </PreviewCardTrigger>
             <PreviewCardContent side="bottom" align="start" sideOffset={6} className="w-[320px] overflow-hidden p-0">
               <FlowHoverBody flow={flow} prIndex={prIndex} working={working.size} />

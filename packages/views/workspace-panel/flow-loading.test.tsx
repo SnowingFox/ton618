@@ -17,7 +17,7 @@ import { StepHoverBody, FlowHoverBody } from "./flow-hover";
 import { workingStepKeys } from "./flow-live";
 import { isStepWorking, layoutRun, stepCrew, stepThreads } from "./flow-model";
 import { JobCard, fitGeo, wantsTallJobs } from "./flow-runs";
-import { RunHeader, SEGMENT_BG } from "./flow-run-header";
+import { RunHeader } from "./flow-run-header";
 import { FlowsSituation } from "./flows-tab";
 
 /*
@@ -326,7 +326,7 @@ describe("flow level (TON-151)", () => {
   });
 });
 
-describe("run header (TON-157)", () => {
+describe("run header (TON-157/158)", () => {
   const fl12 = flow(
     [
       step("pmo", "done", { title: "PMO 模板自进化（Team）", position: 1 }),
@@ -342,46 +342,47 @@ describe("run header (TON-157)", () => {
       progress: { total: 5, done: 3, inProgress: 1, needsYou: 1, todo: 0 },
     },
   );
-  const segments = (html: string) => [...html.matchAll(/data-segment="([^"]+)" data-status="([^"]+)"[^>]*class="([^"]*)"/g)];
+  const header = (f: Flow, live = true, finished = false, ms = 60_000) => render(<RunHeader flow={f} finished={finished} live={live} ms={ms} />);
+  const fillWidth = (html: string) => html.match(/data-slot="run-progress-fill"[^>]*style="width:\s*([\d.]+)%"/)?.[1];
 
-  test("one segment per step, in plan order, colored by the step's status", () => {
-    const html = render(<RunHeader flow={fl12} finished={false} live ms={60_000} />);
-    const segs = segments(html);
-    expect(segs.length).toBe(5);
-    // Plan order: what waits comes after what it waits on.
-    expect(segs.map((m) => m[1]).indexOf("report")).toBe(4);
-    expect(segs.map((m) => m[1]).indexOf("quality")).toBeGreaterThan(segs.map((m) => m[1]).indexOf("rsi"));
-    for (const [, key, status, cls] of segs) {
-      expect(fl12.steps.find((s) => s.key === key)?.status).toBe(status as FlowStep["status"]);
-      expect(cls).toContain(SEGMENT_BG[status as FlowStep["status"]]);
-    }
+  test("one plain bar filled to done/total: no per-step segments, no status colors", () => {
+    const html = header(fl12);
+    expect(html.split('data-slot="run-progress"').length - 1).toBe(1);
+    expect(html.split('data-slot="run-progress-fill"').length - 1).toBe(1);
+    expect(fillWidth(html)).toBe("60");
+    expect(html).toContain('aria-valuenow="3"');
+    expect(html).toContain('aria-valuemax="5"');
+    expect(html).not.toContain("data-segment");
+    for (const color of ["bg-complete", "bg-success", "bg-warning-fg", "bg-destructive"]) expect(html).not.toContain(color);
     expect(html).toContain("3/5");
+    // Cancelled steps count as finished; empty plans show an empty track.
+    expect(fillWidth(header(flow([step("a", "done"), step("b", "cancelled")], { progress: { total: 2, done: 1, cancelled: 1, inProgress: 0, needsYou: 0, todo: 0 } })))).toBe("100");
+    expect(fillWidth(header(flow([], { progress: { total: 0, done: 0, inProgress: 0, needsYou: 0, todo: 0 } })))).toBe("0");
+  });
+
+  test("no needs-you count badge after the title", () => {
+    const html = header(fl12);
     expect(html).toContain("Multica 线上数据回收");
+    expect(html).not.toContain("bg-destructive-soft");
+    expect(html).not.toMatch(/title="1 needs? you"/);
   });
 
   test("the loader sits beside the time only while a job works", () => {
-    expect(loaders(render(<RunHeader flow={fl12} finished={false} live ms={60_000} />))).toBe(1);
-    expect(loaders(render(<RunHeader flow={fl12} finished={false} live={false} ms={60_000} />))).toBe(0);
+    expect(loaders(header(fl12, true))).toBe(1);
+    expect(loaders(header(fl12, false))).toBe(0);
     // Finished runs: a static time, no loader, no ticking roll.
-    const closed = render(<RunHeader flow={fl12} finished live={false} ms={3_600_000} />);
+    const closed = header(fl12, false, true, 3_600_000);
     expect(loaders(closed)).toBe(0);
     expect(closed).not.toContain('data-slot="duration-roll"');
     expect(closed).toContain("1h 0m 0s");
   });
 
   test("the quoted request and the FL code are not in the header (they are in the run hover)", () => {
-    const html = render(<RunHeader flow={fl12} finished={false} live ms={60_000} />);
+    const html = header(fl12);
     expect(html).not.toContain("回收 Multica 线上自进化与 Context 的数据");
     expect(html).not.toContain("FL-12");
     const hover = render(<FlowHoverBody flow={fl12} prIndex={new Map()} working={1} />);
     expect(hover).toContain("回收 Multica 线上自进化与 Context 的数据");
     expect(hover).toContain("FL-12");
-  });
-
-  test("waiting todo steps are a faded segment", () => {
-    const f = flow([step("a", "in_progress"), step("b", "todo", { after: ["a"], waiting: true })]);
-    const segs = segments(render(<RunHeader flow={f} finished={false} live={false} ms={0} />));
-    expect(segs[1]![3]).toContain("opacity-60");
-    expect(segs[0]![3]).not.toContain("opacity-60");
   });
 });
