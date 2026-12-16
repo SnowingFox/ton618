@@ -17,6 +17,7 @@ import {
   Plus,
   Search,
   Settings2,
+  Target,
   Workflow,
   X,
 } from "lucide-react";
@@ -74,6 +75,7 @@ import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
 import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
+import { OutcomesTab, useCaptainOutcomes } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { integrationAttentionCount } from "./integrations-model";
@@ -266,6 +268,7 @@ const TAB_META: Record<
 > = {
   overview: { label: "Overview", Icon: LayoutGrid },
   flows: { label: "Flows", Icon: Workflow },
+  outcomes: { label: "Outcomes", Icon: Target },
   issues: { label: "Issues", Icon: CircleDot },
   integrations: { label: "Integrations", Icon: Plug },
   files: { label: "Files", Icon: FolderTree },
@@ -335,6 +338,8 @@ export function WorkspacePanel({
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const [menuSearch, setMenuSearch] = React.useState("");
+  /** Outcome open in the Outcomes tab's detail view (null = the list). */
+  const [outcomeFocus, setOutcomeFocus] = React.useState<string | null>(null);
 
   const mounted = presence.value !== null;
 
@@ -366,6 +371,9 @@ export function WorkspacePanel({
   const integrationAttention = integrationAttentionCount(
     integrationsQuery.data?.conversations ?? [],
   );
+
+  const captainOutcomes = useCaptainOutcomes(threadId, mounted && isBot);
+  const hasOpenOutcome = captainOutcomes.open.length > 0;
 
   const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
   const openIssueCount = openIssuesQuery.data?.length ?? 0;
@@ -448,6 +456,12 @@ export function WorkspacePanel({
               description: "Every request as a run: steps, who is on each, what needs you",
               Icon: Workflow,
             },
+            {
+              id: "outcomes" as const,
+              label: "Outcomes",
+              description: "Measurable goals: metric, budget, the work behind them",
+              Icon: Target,
+            },
           ]
         : []),
       {
@@ -517,7 +531,7 @@ export function WorkspacePanel({
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, hasOpenOutcome);
   const activeTab: WorkspacePanelTabId =
     isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
@@ -589,7 +603,12 @@ export function WorkspacePanel({
             if (!issueRef && !sideRef && !flowRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
-            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations" && tab !== "flows";
+            const closeable =
+              tab !== "overview" &&
+              tab !== "issues" &&
+              tab !== "integrations" &&
+              tab !== "flows" &&
+              !(tab === "outcomes" && hasOpenOutcome);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -851,6 +870,10 @@ export function WorkspacePanel({
                   setFlowFocus((f) => ({ code, step, n: f.n + 1 }));
                   openTab(threadId, "flows", defaults);
                 }}
+                onOpenOutcome={(ref) => {
+                  setOutcomeFocus(ref ?? null);
+                  openTab(threadId, "outcomes", defaults);
+                }}
                 onJumpToRequest={handleJumpToRequest}
               />
             </div>
@@ -889,6 +912,18 @@ export function WorkspacePanel({
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}
             />
+          )}
+
+          {activeTab === "outcomes" && isBot && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <OutcomesTab
+                captainId={threadId}
+                focus={outcomeFocus}
+                onFocus={setOutcomeFocus}
+                onNavigateThread={onNavigateThread}
+                onOpenIssue={handleOpenIssue}
+              />
+            </div>
           )}
 
           {(activeTab === "flows" || activeFlowId) && isBot && (

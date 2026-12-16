@@ -4,6 +4,7 @@ export * from "./fleet";
 export * from "./issues";
 export * from "./flows";
 export * from "./automations";
+export * from "./outcomes";
 export * from "./models";
 export * from "./providers";
 export * from "./targets";

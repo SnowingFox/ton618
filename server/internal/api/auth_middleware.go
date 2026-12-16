@@ -528,6 +528,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // GET /flows, GET /flows/{id}, /events
 		case seg[0] == "automations":
 			return true // `ton automations list|show|runs`: the handler shows only visible ones
+		case seg[0] == "outcomes":
+			return true // GET /outcomes, /outcomes/{id}, /requests/{rid} (the handler checks the captain is visible)
 		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
 			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
@@ -569,6 +571,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true
 		}
 		return method == http.MethodPost || method == http.MethodPatch || method == http.MethodPut
+	case seg[0] == "outcomes":
+		return outcomeTurnMayWrite(method, seg)
 	case seg[0] == "bots" && len(seg) == 3 && (seg[2] == "soul" || seg[2] == "memory") && sc.controls(seg[1]):
 		return method == http.MethodPut || method == http.MethodPost
 	case seg[0] == "bots" && len(seg) == 3 && seg[2] == "file" && sc.controls(seg[1]):
@@ -641,6 +645,31 @@ func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 		case len(seg) == 4 && seg[2] == "links" && method == http.MethodDelete:
 			return true
 		}
+	}
+	return false
+}
+
+// outcomeTurnMayWrite: the captain's own agent work on outcomes (TON-169) — propose, adjust the
+// goal, record and edit readings, set the plan, ask for budget, propose completing, link work.
+// The handlers check the caller is the outcome's captain. Decisions (track, dismiss, pause,
+// resume, stop, budget decide, delete) are people's: refused for every turn token.
+func outcomeTurnMayWrite(method string, seg []string) bool {
+	switch {
+	case len(seg) == 1:
+		return method == http.MethodPost // propose
+	case len(seg) == 2:
+		return method == http.MethodPatch // adjust the goal
+	case len(seg) == 3:
+		switch seg[2] {
+		case "readings", "complete", "links":
+			return method == http.MethodPost
+		case "tasks":
+			return method == http.MethodPut
+		}
+	case len(seg) == 4 && seg[2] == "budget" && seg[3] == "request":
+		return method == http.MethodPost
+	case len(seg) == 4 && seg[2] == "readings":
+		return method == http.MethodPatch || method == http.MethodDelete
 	}
 	return false
 }

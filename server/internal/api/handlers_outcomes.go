@@ -1,0 +1,1356 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// Outcomes (TON-169): a captain's measurable goal. Who may do what:
+//   - read: whoever can see the captain thread (TON-116 view rule);
+//   - propose, measure, plan, request budget, propose completion: the captain itself (its turn
+//     token or its local `ton` CLI), and people who may write the captain;
+//   - Track goal / Dismiss, approve or decline budgets, complete, stop, delete: people only, and
+//     only the captain's editors (creator + editors) and workspace admins. Agents never decide.
+
+// OutcomeScheduler runs an outcome's scheduled checks (TON-168's automations.Service). Nil until
+// that lands: cadence is stored and the captain checks when it is woken.
+type OutcomeScheduler interface {
+	EnsureOutcomeCheck(ctx context.Context, in OutcomeCheckSpec) (automationID string, err error)
+	RemoveOutcomeCheck(ctx context.Context, automationID string) error
+	SetEnabled(ctx context.Context, automationID string, on bool) error
+}
+
+// OutcomeCheckSpec is one outcome's scheduled check (a captain-targeted automation).
+type OutcomeCheckSpec struct {
+	WorkspaceID string
+	CaptainID   string
+	OutcomeID   string
+	Metric      string
+	Cron        string
+	TZ          string
+	Prompt      string
+	RunAsUserID string
+}
+
+// SetOutcomeScheduler wires the scheduled-check runner.
+func (s *Server) SetOutcomeScheduler(sch OutcomeScheduler) { s.outcomeScheduler = sch }
+
+// actionCardEmitter is the coordinator's EmitActionCard (a decision card in the captain's turn).
+type actionCardEmitter interface {
+	EmitActionCard(ctx context.Context, threadID string, input map[string]any) bool
+}
+
+type outcomeRole int
+
+const (
+	outcomeRoleNone    outcomeRole = iota // may read
+	outcomeRoleCaptain                    // the captain agent: propose, measure, plan, request
+	outcomeRoleManager                    // a person who may decide (captain editor / admin)
+)
+
+// outcomeCaptain loads the captain of an outcome, 404 when the caller cannot see it.
+func (s *Server) outcomeCaptain(w http.ResponseWriter, r *http.Request, captainID string) (protocol.Thread, bool) {
+	th, err := s.db.GetThread(r.Context(), captainID)
+	if err != nil || !th.IsCaptain {
+		writeError(w, http.StatusNotFound, "not_found", "outcome not found")
+		return protocol.Thread{}, false
+	}
+	if !s.canAccessThread(auth.FromContext(r.Context()), th) {
+		writeError(w, http.StatusNotFound, "not_found", "outcome not found")
+		return protocol.Thread{}, false
+	}
+	return th, true
+}
+
+// outcomeRoleOf: agents acting for the captain (itself, its integration threads) are the
+// captain; crew of that captain and other agents only read. People who may write the captain
+// thread, and workspace admins, manage.
+func (s *Server) outcomeRoleOf(r *http.Request, captain protocol.Thread) outcomeRole {
+	if acting, ok := s.actingThread(r); ok {
+		if captainOf(acting) == captain.ID && (acting.IsCaptain || acting.IntegrationBotID != "") {
+			return outcomeRoleCaptain
+		}
+		return outcomeRoleNone
+	}
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalTurn {
+		return outcomeRoleNone
+	}
+	if isWorkspaceAdmin(p) && s.canAccessThread(p, captain) {
+		return outcomeRoleManager
+	}
+	if s.canWriteThread(r.Context(), p, captain) {
+		return outcomeRoleManager
+	}
+	return outcomeRoleNone
+}
+
+func writeOutcomeError(w http.ResponseWriter, err error, notFound string) {
+	switch {
+	case db.IsOutcomeValidationError(err):
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+	case errors.Is(err, db.ErrOutcomeOpen):
+		writeError(w, http.StatusConflict, "outcome_open", "this captain already has an open outcome; complete or stop it first")
+	case db.IsFlowValidationError(err):
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+	default:
+		handleDBError(w, err, notFound)
+	}
+}
+
+// loadOutcome loads the outcome in the URL and its captain; 404 when the caller can't see it.
+func (s *Server) loadOutcome(w http.ResponseWriter, r *http.Request) (db.OutcomeState, protocol.Thread, bool) {
+	ref := strings.TrimSpace(chi.URLParam(r, "id"))
+	st, err := s.db.GetOutcome(r.Context(), s.callerWorkspaceID(r), ref)
+	if err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return db.OutcomeState{}, protocol.Thread{}, false
+	}
+	captain, ok := s.outcomeCaptain(w, r, st.Outcome.CaptainID)
+	if !ok {
+		return db.OutcomeState{}, protocol.Thread{}, false
+	}
+	return st, captain, true
+}
+
+func (s *Server) requireOutcomeRole(w http.ResponseWriter, r *http.Request, captain protocol.Thread, min outcomeRole) (outcomeRole, bool) {
+	role := s.outcomeRoleOf(r, captain)
+	if role == min || (min == outcomeRoleCaptain && role == outcomeRoleManager) {
+		return role, true
+	}
+	msg := "only the captain's owner, its editors or a workspace admin may decide on outcomes"
+	if min == outcomeRoleCaptain {
+		msg = "only the captain (or its owner) may change this outcome"
+	}
+	if role == outcomeRoleCaptain && min == outcomeRoleManager {
+		msg = "agents can't decide on outcomes; the owner confirms on the card"
+	}
+	s.auditDenied(r, auth.FromContext(r.Context()), "outcome "+msg)
+	writeError(w, http.StatusForbidden, "forbidden", msg)
+	return role, false
+}
+
+/* -------------------------------------------------------------------------- */
+/* Spend and live numbers                                                      */
+/* -------------------------------------------------------------------------- */
+
+func outcomeUsagePrice(modelKey string, c protocol.UsageCounters) (float64, bool) {
+	p := provider.PricingForModelKey(modelKey)
+	if p == nil {
+		return 0, false
+	}
+	return harness.PriceUsage(c, p)
+}
+
+// outcomeSpend prices the outcome's threads since `from` (subscription and Codex rows without a
+// recorded cost are priced at list price): the total, per-thread totals and the timed costs.
+func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time.Time) (float64, map[string]float64, []timedCost) {
+	ids := s.db.OutcomeSpendThreads(ctx, o)
+	byThread := map[string]float64{}
+	if len(ids) == 0 || from.IsZero() {
+		return 0, byThread, nil
+	}
+	rows, err := s.db.OutcomeUsageSince(ctx, ids, from)
+	if err != nil {
+		log.Printf("outcomes: spend of %s: %v", o.Code, err)
+		return 0, byThread, nil
+	}
+	total := 0.0
+	costs := make([]timedCost, 0, len(rows))
+	for _, r := range rows {
+		cost := r.CostUSD
+		if cost == 0 && r.ModelKey != "" {
+			if priced, ok := outcomeUsagePrice(r.ModelKey, r.Counters); ok {
+				cost = priced
+			}
+		}
+		byThread[r.ThreadID] += cost
+		total += cost
+		costs = append(costs, timedCost{At: r.At, USD: cost})
+	}
+	return total, byThread, costs
+}
+
+// outcomeBudgetNow prices the outcome and returns its budget numbers (per recurring cycle) and
+// per-thread spend. Every caller (API, watcher, captain preamble) goes through here.
+func (s *Server) outcomeBudgetNow(ctx context.Context, st db.OutcomeState, now time.Time) (protocol.OutcomeBudget, map[string]float64) {
+	o := st.Outcome
+	in := outcomeBudgetInput{
+		OneTimeUSD: o.Budget.OneTimeUSD, RecurringUSD: o.Budget.RecurringUSD, Period: o.Budget.RecurringPeriod,
+		Approved: o.Budget.Approved, Now: now,
+	}
+	var byThread map[string]float64
+	if st.SpendSince != nil {
+		var costs []timedCost
+		in.SpentLifetime, byThread, costs = s.outcomeSpend(ctx, o, *st.SpendSince)
+		if st.BudgetApprovedAt != nil && o.Budget.RecurringUSD > 0 {
+			in.Anchor = *st.BudgetApprovedAt
+			in.SpentByCycle = bucketSpendByCycle(outcomeCycleBounds(o.Budget.RecurringPeriod, in.Anchor, now), costs)
+		}
+	}
+	b := computeOutcomeBudget(in)
+	b.PendingRequest = o.Budget.PendingRequest
+	return b, byThread
+}
+
+// finishOutcome fills the budget (spend) and the caller's permission on a loaded outcome.
+func (s *Server) finishOutcome(r *http.Request, st db.OutcomeState, captain *protocol.Thread) protocol.Outcome {
+	o := st.Outcome
+	var byThread map[string]float64
+	o.Budget, byThread = s.outcomeBudgetNow(r.Context(), st, time.Now())
+	for i := range o.Links {
+		if c, ok := byThread[o.Links[i].ID]; ok {
+			o.Links[i].CostUSD = round2(c)
+		}
+	}
+	if captain != nil {
+		o.CanManage = s.outcomeRoleOf(r, *captain) == outcomeRoleManager
+		if o.Captain != nil {
+			o.Captain.Status = string(captain.Status)
+			if s.coordinator != nil && s.coordinator.IsTurnActive(captain.ID) {
+				o.Captain.Status = string(protocol.ThreadStatusRunning)
+			}
+		}
+	}
+	return o
+}
+
+/* -------------------------------------------------------------------------- */
+/* Read                                                                        */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleListOutcomes(w http.ResponseWriter, r *http.Request) {
+	wsID := s.callerWorkspaceID(r)
+	q := r.URL.Query()
+	f := db.OutcomeFilter{WorkspaceID: wsID, Status: strings.TrimSpace(q.Get("status"))}
+	if c := strings.TrimSpace(q.Get("captainId")); c != "" {
+		if c == "me" {
+			if acting, ok := s.actingThread(r); ok {
+				c = captainOf(acting)
+			}
+		}
+		th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, c)
+		if err != nil {
+			writeJSON(w, http.StatusOK, []protocol.Outcome{})
+			return
+		}
+		f.CaptainID = th.ID
+	}
+	switch strings.TrimSpace(q.Get("startedBy")) {
+	case "mine":
+		f.CreatedByID = s.callerUserID(r)
+	case "others":
+		f.NotCreatedByID = s.callerUserID(r)
+	}
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			f.Limit = n
+		}
+	}
+	list, err := s.db.ListOutcomes(r.Context(), f)
+	if err != nil {
+		writeOutcomeError(w, err, "list outcomes failed")
+		return
+	}
+	p := auth.FromContext(r.Context())
+	captains := map[string]*protocol.Thread{}
+	out := make([]protocol.Outcome, 0, len(list))
+	for _, st := range list {
+		c, seen := captains[st.Outcome.CaptainID]
+		if !seen {
+			if th, err := s.db.GetThread(r.Context(), st.Outcome.CaptainID); err == nil && s.canAccessThread(p, th) {
+				c = &th
+			}
+			captains[st.Outcome.CaptainID] = c
+		}
+		if c == nil {
+			continue // a private captain the caller can't see
+		}
+		out = append(out, s.finishOutcome(r, st, c))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	readings, err := s.db.ListOutcomeReadings(r.Context(), st.Outcome.ID)
+	if err != nil {
+		handleDBError(w, err, "outcome not found")
+		return
+	}
+	events, err := s.db.ListOutcomeEvents(r.Context(), st.Outcome.ID)
+	if err != nil {
+		handleDBError(w, err, "outcome not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.OutcomeDetail{
+		Outcome: s.finishOutcome(r, st, &captain), Readings: readings, Events: events,
+	})
+}
+
+// outcomeRequestView is a request as a card renders it.
+type outcomeRequestView struct {
+	ID            string         `json:"id"`
+	OutcomeID     string         `json:"outcomeId"`
+	Kind          string         `json:"kind"`
+	State         string         `json:"state"`
+	Payload       map[string]any `json:"payload"`
+	Decision      map[string]any `json:"decision,omitempty"`
+	ThreadID      string         `json:"threadId,omitempty"`
+	FromName      string         `json:"fromName,omitempty"`
+	DecidedByName string         `json:"decidedByName,omitempty"`
+	CreatedAt     string         `json:"createdAt"`
+	DecidedAt     string         `json:"decidedAt,omitempty"`
+}
+
+func requestView(rq db.OutcomeRequest) outcomeRequestView {
+	v := outcomeRequestView{
+		ID: rq.ID, OutcomeID: rq.OutcomeID, Kind: rq.Kind, State: rq.State, Payload: rq.Payload,
+		Decision: rq.Decision, ThreadID: rq.ThreadID, FromName: rq.FromName, DecidedByName: rq.DecidedByName,
+		CreatedAt: formatOutcomeTS(rq.CreatedAt),
+	}
+	if rq.DecidedAt != nil {
+		v.DecidedAt = formatOutcomeTS(*rq.DecidedAt)
+	}
+	return v
+}
+
+// handleGetOutcomeRequest is GET /api/outcomes/{id}/requests/{rid}: one card's state.
+func (s *Server) handleGetOutcomeRequest(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	rq, err := s.db.GetOutcomeRequest(r.Context(), strings.TrimSpace(chi.URLParam(r, "rid")))
+	if err != nil || rq.OutcomeID != st.Outcome.ID {
+		writeError(w, http.StatusNotFound, "not_found", "request not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"request": requestView(rq),
+		"outcome": s.finishOutcome(r, st, &captain),
+	})
+}
+
+/* -------------------------------------------------------------------------- */
+/* Create (propose / track)                                                    */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
+	var in protocol.CreateOutcomeRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	ctx := s.issueActorContext(r)
+	wsID := s.callerWorkspaceID(r)
+	acting, isAgent := s.actingThread(r)
+	captainRef := strings.TrimSpace(in.CaptainID)
+	if captainRef == "" && isAgent {
+		captainRef = captainOf(acting)
+	}
+	if captainRef == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "captainId is required (or run inside a captain thread)")
+		return
+	}
+	captainTh, err := s.db.GetThreadByIDOrCode(ctx, wsID, captainRef)
+	if err != nil || !captainTh.IsCaptain {
+		writeError(w, http.StatusBadRequest, "validation_error", "captain "+captainRef+" not found")
+		return
+	}
+	captain, ok := s.outcomeCaptain(w, r, captainTh.ID)
+	if !ok {
+		return
+	}
+	role, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain)
+	if !ok {
+		return
+	}
+	status := protocol.OutcomeStatus(strings.TrimSpace(in.Status))
+	if status == "" {
+		status = protocol.OutcomeProposed
+	}
+	if status == protocol.OutcomeScoping && role != outcomeRoleManager {
+		// Agents propose; only the owner tracks.
+		status = protocol.OutcomeProposed
+	}
+	threadID, turnID := "", ""
+	if isAgent {
+		threadID = acting.ID
+		if s.coordinator != nil {
+			turnID = s.coordinator.ActiveTurnID(acting.ID)
+		}
+	}
+	if threadID == "" {
+		threadID = captain.ID
+	}
+	st, err := s.db.CreateOutcome(ctx, db.NewOutcome{
+		WorkspaceID: captain.WorkspaceID, CaptainID: captain.ID, Title: in.Title, Goal: in.Goal,
+		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Baseline: in.Baseline, Target: in.Target,
+		Cadence: in.Cadence, Status: status,
+		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
+		ThreadID: threadID, TurnID: turnID,
+	})
+	if err != nil {
+		writeOutcomeError(w, err, "create outcome failed")
+		return
+	}
+	if status == protocol.OutcomeProposed {
+		if reqs, err := s.db.ListOutcomeRequests(ctx, st.Outcome.ID); err == nil {
+			for _, rq := range reqs {
+				if rq.Kind == "track" && rq.State == "pending" {
+					s.emitOutcomeCard(ctx, threadID, st.Outcome, rq)
+				}
+			}
+		}
+	} else {
+		s.syncOutcomeCheck(ctx, r, st.Outcome)
+	}
+	out := s.finishOutcome(r, st, &captain)
+	s.broadcastOutcome("outcome.created", out)
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// emitOutcomeCard puts the request's card in the captain's live turn (when there is one).
+func (s *Server) emitOutcomeCard(ctx context.Context, threadID string, o protocol.Outcome, rq db.OutcomeRequest) {
+	em, ok := any(s.coordinator).(actionCardEmitter)
+	if !ok || s.coordinator == nil || threadID == "" {
+		return
+	}
+	em.EmitActionCard(ctx, threadID, map[string]any{
+		"domain": "outcome", "entityId": o.ID, "requestId": rq.ID, "kind": rq.Kind, "code": o.Code,
+	})
+}
+
+/* -------------------------------------------------------------------------- */
+/* Update                                                                      */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain); !ok {
+		return
+	}
+	var in protocol.UpdateOutcomeRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if protocol.IsClosedOutcome(st.Outcome.Status) {
+		writeError(w, http.StatusConflict, "outcome_closed", st.Outcome.Code+" is closed; its history is read-only")
+		return
+	}
+	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
+		Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence}
+	data := map[string]any{}
+	if in.Target != nil {
+		data["target"] = *in.Target
+	}
+	if in.Baseline != nil {
+		data["baseline"] = *in.Baseline
+	}
+	if len(data) > 0 {
+		u.Events = append(u.Events, db.OutcomeEventInput{Kind: "goal_set", Data: data})
+	}
+	if in.Cadence != nil {
+		u.Events = append(u.Events, db.OutcomeEventInput{Kind: "cadence", Summary: protocol.NormalizeOutcomeCadence(*in.Cadence)})
+	}
+	if err := s.db.UpdateOutcome(s.issueActorContext(r), st.Outcome.ID, u); err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	s.respondOutcome(w, r, st.Outcome.ID, &captain, func(o protocol.Outcome) {
+		if in.Cadence != nil {
+			s.syncOutcomeCheck(r.Context(), r, o)
+		}
+	})
+}
+
+// respondOutcome reloads, broadcasts and writes the outcome (after is called with it first).
+func (s *Server) respondOutcome(w http.ResponseWriter, r *http.Request, id string, captain *protocol.Thread, after func(protocol.Outcome)) {
+	st, err := s.db.GetOutcome(r.Context(), s.callerWorkspaceID(r), id)
+	if err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	out := s.finishOutcome(r, st, captain)
+	if after != nil {
+		after(out)
+	}
+	s.broadcastOutcome("outcome.updated", out)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// outcomeEvent builds the realtime event of an outcome scoped to whoever can see its captain
+// (TON-116): a private captain's outcome reaches only its creator and editors. ok=false (send
+// nothing) when the captain can't be loaded or its audience is empty; never fall back to the
+// whole workspace.
+func (s *Server) outcomeEvent(ctx context.Context, evType string, o protocol.Outcome) (protocol.WorkspaceEvent, bool) {
+	ev := protocol.WorkspaceEvent{WorkspaceID: o.WorkspaceID, Type: evType, OutcomeID: o.ID}
+	if evType != "outcome.deleted" {
+		cp := o
+		cp.CanManage = false // per-caller; clients refetch for it
+		ev.Outcome = &cp
+	}
+	if s.db == nil {
+		return ev, false
+	}
+	th, err := s.db.GetThread(ctx, o.CaptainID)
+	if err != nil {
+		return ev, false
+	}
+	if !ev.ScopeToThread(th) {
+		return ev, false
+	}
+	return ev, true
+}
+
+func (s *Server) broadcastOutcome(evType string, o protocol.Outcome) {
+	if s.realtimeHub == nil {
+		return
+	}
+	if ev, ok := s.outcomeEvent(context.Background(), evType, o); ok {
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+	}
+}
+
+func (s *Server) broadcastOutcomeByID(ctx context.Context, r *http.Request, id string) {
+	if s.db == nil {
+		return
+	}
+	st, err := s.db.GetOutcome(ctx, s.callerWorkspaceID(r), id)
+	if err != nil {
+		return
+	}
+	s.broadcastOutcome("outcome.updated", s.finishOutcome(r, st, nil))
+}
+
+/* -------------------------------------------------------------------------- */
+/* Lifecycle: track, dismiss, pause, resume, stop, complete                    */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		st, captain, ok := s.loadOutcome(w, r)
+		if !ok {
+			return
+		}
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		_ = decodeJSON(r, &in)
+		o := st.Outcome
+		ctx := s.issueActorContext(r)
+		min := outcomeRoleManager
+		if _, ok := s.requireOutcomeRole(w, r, captain, min); !ok {
+			return
+		}
+		var wake string
+		switch action {
+		case "track":
+			if o.Status != protocol.OutcomeProposed {
+				writeError(w, http.StatusConflict, "not_proposed", o.Code+" is already "+string(o.Status))
+				return
+			}
+			next := protocol.OutcomeScoping
+			u := db.OutcomeUpdate{Status: &next, Approved: true, Events: []db.OutcomeEventInput{{Kind: "tracked"}}}
+			if err := s.decidePending(ctx, o.ID, "track", true, nil, u); err != nil {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			// The baseline starts the history when the captain hasn't recorded any readings yet
+			// (a reading it already took is the history; re-adding the baseline would become the
+			// newest value).
+			if o.Baseline != nil && len(o.Readings) == 0 {
+				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, "baseline", "baseline", time.Now().UTC())
+			}
+			wake = "The owner clicked Track goal on " + o.Code + " (" + o.Metric + "). Measure and plan now: set the target, the task plan " +
+				"(`ton outcomes set-tasks`) and send the goal and budget for approval (`ton outcomes budget " + o.Code + " request <usd>`). " +
+				"No crew work until the budget is approved."
+		case "dismiss":
+			if o.Status != protocol.OutcomeProposed {
+				writeError(w, http.StatusConflict, "not_proposed", o.Code+" is already "+string(o.Status))
+				return
+			}
+			next := protocol.OutcomeDismissed
+			u := db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "dismissed", Summary: in.Reason}}}
+			if err := s.decidePending(ctx, o.ID, "track", false, nil, u); err != nil {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "dismissed")
+			wake = "The owner dismissed the proposed outcome " + o.Code + " (" + o.Metric + "). Don't propose it again unless asked."
+		case "pause":
+			if !protocol.MayStartCrewWork(o.Status) {
+				writeError(w, http.StatusConflict, "not_running", o.Code+" is not running")
+				return
+			}
+			// A manual pause has its own status: the budget watcher only resumes budget pauses.
+			next := protocol.OutcomePaused
+			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "paused", Summary: firstNonEmpty(in.Reason, "Paused by the owner")}}}); err != nil {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			wake = "The owner paused " + o.Code + ". Don't start crew work for it until it is resumed."
+		case "resume":
+			if !protocol.IsPausedOutcome(o.Status) && o.PendingCompletion == nil {
+				writeError(w, http.StatusConflict, "not_paused", o.Code+" is not paused")
+				return
+			}
+			u := db.OutcomeUpdate{Events: []db.OutcomeEventInput{{Kind: "resumed"}}}
+			if protocol.IsPausedOutcome(o.Status) {
+				next := protocol.OutcomeRunning
+				if protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current) {
+					next = protocol.OutcomeMetMonitoring
+				}
+				u.Status = &next
+			}
+			if o.PendingCompletion != nil {
+				// "Keep monitoring" on a completion card.
+				if err := s.decidePending(ctx, o.ID, "complete", false, nil, u); err != nil {
+					writeOutcomeError(w, err, "outcome not found")
+					return
+				}
+				wake = "The owner chose to keep monitoring " + o.Code + " instead of completing it."
+				break
+			}
+			if err := s.db.UpdateOutcome(ctx, o.ID, u); err != nil {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			wake = "The owner resumed " + o.Code + "."
+		case "stop":
+			if protocol.IsClosedOutcome(o.Status) {
+				writeError(w, http.StatusConflict, "outcome_closed", o.Code+" is already "+string(o.Status))
+				return
+			}
+			next := protocol.OutcomeStopped
+			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "stopped", Summary: in.Reason}}}); err != nil {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "stopped")
+			s.removeOutcomeCheck(ctx, o)
+			wake = "The owner stopped " + o.Code + " (" + o.Metric + "). Stop its crew work; the history stays."
+		default:
+			writeError(w, http.StatusNotFound, "not_found", "unknown action")
+			return
+		}
+		s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
+			if action == "track" || action == "resume" {
+				s.syncOutcomeCheck(r.Context(), r, out)
+			}
+			if action == "pause" && out.CheckAutomationID != "" && s.outcomeScheduler != nil {
+				_ = s.outcomeScheduler.SetEnabled(r.Context(), out.CheckAutomationID, true) // checks continue while paused
+			}
+			s.wakeCaptainForOutcome(r, out, wake)
+		})
+	}
+}
+
+// decidePending decides the pending request of kind (if any) and applies u; without one it just
+// applies u.
+func (s *Server) decidePending(ctx context.Context, outcomeID, kind string, accept bool, decision map[string]any, u db.OutcomeUpdate) error {
+	reqs, err := s.db.ListOutcomeRequests(ctx, outcomeID)
+	if err != nil {
+		return err
+	}
+	for _, rq := range reqs {
+		if rq.Kind == kind && rq.State == "pending" {
+			_, err := s.db.DecideOutcomeRequest(ctx, rq.ID, accept, decision, u)
+			return err
+		}
+	}
+	return s.db.UpdateOutcome(ctx, outcomeID, u)
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// handleCompleteOutcome: people complete (closing it with the report); the captain proposes
+// completing (a card the owner confirms).
+func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	role, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain)
+	if !ok {
+		return
+	}
+	var in protocol.CompleteOutcomeRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	o := st.Outcome
+	if protocol.IsClosedOutcome(o.Status) || o.Status == protocol.OutcomeProposed {
+		writeError(w, http.StatusConflict, "outcome_closed", o.Code+" is "+string(o.Status))
+		return
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "an acceptance report needs a summary")
+		return
+	}
+	ctx := s.issueActorContext(r)
+	evidence := make([]any, 0, len(in.Evidence))
+	for _, e := range in.Evidence {
+		if e = strings.TrimSpace(e); e != "" {
+			evidence = append(evidence, e)
+		}
+	}
+	if role != outcomeRoleManager {
+		threadID, turnID := s.outcomeCardPlacement(r, captain)
+		rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "complete", map[string]any{"summary": summary, "evidence": evidence},
+			threadID, turnID, &db.OutcomeEventInput{Kind: "complete_requested", Summary: summary})
+		if err != nil {
+			writeOutcomeError(w, err, "outcome not found")
+			return
+		}
+		s.emitOutcomeCard(ctx, threadID, o, rq)
+		s.respondOutcome(w, r, o.ID, &captain, nil)
+		return
+	}
+	report := &protocol.OutcomeReport{Summary: summary, At: formatOutcomeTS(time.Now())}
+	for _, e := range evidence {
+		report.Evidence = append(report.Evidence, e.(string))
+	}
+	next := protocol.OutcomeCompleted
+	u := db.OutcomeUpdate{Status: &next, Report: report, Events: []db.OutcomeEventInput{{Kind: "completed", Summary: summary}}}
+	if err := s.decidePending(ctx, o.ID, "complete", true, nil, u); err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "completed")
+	s.removeOutcomeCheck(ctx, o)
+	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
+		s.wakeCaptainForOutcome(r, out, "The owner completed "+o.Code+" ("+o.Metric+"). Wrap up its crew work.")
+	})
+}
+
+// outcomeCardPlacement is where a card raised by this request shows: the acting captain thread
+// and its live turn, else the captain's main chat.
+func (s *Server) outcomeCardPlacement(r *http.Request, captain protocol.Thread) (string, string) {
+	threadID := captain.ID
+	if acting, ok := s.actingThread(r); ok && (acting.IsCaptain || acting.IntegrationBotID != "") {
+		threadID = acting.ID
+	}
+	turnID := ""
+	if s.coordinator != nil {
+		turnID = s.coordinator.ActiveTurnID(threadID)
+	}
+	return threadID, turnID
+}
+
+/* -------------------------------------------------------------------------- */
+/* Budget                                                                      */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleRequestOutcomeBudget(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain); !ok {
+		return
+	}
+	var in protocol.RequestOutcomeBudgetRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	o := st.Outcome
+	if protocol.IsClosedOutcome(o.Status) || o.Status == protocol.OutcomeProposed {
+		writeError(w, http.StatusConflict, "outcome_closed", "track "+o.Code+" before asking for a budget")
+		return
+	}
+	period := protocol.NormalizeBudgetPeriod(in.RecurringPeriod)
+	if period == "invalid" {
+		writeError(w, http.StatusBadRequest, "validation_error", "recurring period is weekly or monthly")
+		return
+	}
+	if in.OneTimeUSD < 0 || in.RecurringUSD < 0 || in.OneTimeUSD > 1_000_000 || in.RecurringUSD > 1_000_000 ||
+		(in.OneTimeUSD == 0 && in.RecurringUSD == 0) {
+		writeError(w, http.StatusBadRequest, "validation_error", "ask for a one-time and/or recurring amount between $0 and $1,000,000")
+		return
+	}
+	if in.RecurringUSD > 0 && period == "" {
+		period = "monthly"
+	}
+	ctx := s.issueActorContext(r)
+	threadID, turnID := s.outcomeCardPlacement(r, captain)
+	payload := map[string]any{"oneTimeUsd": in.OneTimeUSD, "recurringUsd": in.RecurringUSD, "recurringPeriod": period,
+		"reason": strings.TrimSpace(in.Reason)}
+	if o.Target != nil {
+		payload["target"] = *o.Target
+	}
+	rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "budget", payload, threadID, turnID, &db.OutcomeEventInput{
+		Kind: "budget_requested", Summary: strings.TrimSpace(in.Reason),
+		Data: map[string]any{"oneTimeUsd": in.OneTimeUSD, "recurringUsd": in.RecurringUSD, "recurringPeriod": period},
+	})
+	if err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	if o.Status == protocol.OutcomeScoping {
+		next := protocol.OutcomeAwaitingApproval
+		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next})
+	}
+	s.emitOutcomeCard(ctx, threadID, o, rq)
+	s.respondOutcome(w, r, o.ID, &captain, nil)
+}
+
+func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+		return
+	}
+	var in protocol.DecideOutcomeBudgetRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	o := st.Outcome
+	req := o.Budget.PendingRequest
+	if req == nil {
+		writeError(w, http.StatusConflict, "no_request", "there is no budget request to decide")
+		return
+	}
+	ctx := s.issueActorContext(r)
+	if !in.Approve {
+		u := db.OutcomeUpdate{Events: []db.OutcomeEventInput{{Kind: "budget_rejected"}}}
+		if o.Status == protocol.OutcomeAwaitingApproval && !o.Budget.Approved {
+			// A first budget declined: back to scoping (the captain may re-plan and ask again).
+			next := protocol.OutcomeScoping
+			u.Status = &next
+		}
+		if _, err := s.db.DecideOutcomeRequest(ctx, req.ID, false, nil, u); err != nil {
+			writeOutcomeError(w, err, "request not found")
+			return
+		}
+		s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
+			s.wakeCaptainForOutcome(r, out, "The owner declined the budget request on "+o.Code+". Don't start crew work for it; re-plan or ask for less.")
+		})
+		return
+	}
+	oneTime, rec := req.OneTimeUSD, req.RecurringUSD
+	if in.OneTimeUSD != nil {
+		oneTime = *in.OneTimeUSD
+	}
+	if in.RecurringUSD != nil {
+		rec = *in.RecurringUSD
+	}
+	if oneTime < 0 || rec < 0 || oneTime > 1_000_000 || rec > 1_000_000 {
+		writeError(w, http.StatusBadRequest, "validation_error", "amounts are between $0 and $1,000,000")
+		return
+	}
+	// More budget adds to the one-time amount; the recurring amount is replaced.
+	newOneTime := o.Budget.OneTimeUSD + oneTime
+	period := req.RecurringPeriod
+	if rec == 0 {
+		rec = o.Budget.RecurringUSD
+		period = o.Budget.RecurringPeriod
+	}
+	u := db.OutcomeUpdate{
+		BudgetOneTime: &newOneTime, BudgetRecurring: &rec, BudgetPeriod: &period, BudgetApproved: true, ClearWarned: true,
+		Events: []db.OutcomeEventInput{{Kind: "budget_approved", Data: map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}}},
+	}
+	switch o.Status {
+	case protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval, protocol.OutcomePausedBudget:
+		// A manual pause stays paused: more budget does not overrule the owner's pause.
+		next := protocol.OutcomeRunning
+		if protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current) {
+			next = protocol.OutcomeMetMonitoring
+		}
+		u.Status = &next
+		if o.Status == protocol.OutcomeAwaitingApproval || o.Status == protocol.OutcomeScoping {
+			u.Events = append(u.Events, db.OutcomeEventInput{Kind: "approved"})
+		} else {
+			u.Events = append(u.Events, db.OutcomeEventInput{Kind: "resumed", Summary: "Budget added"})
+		}
+	}
+	decision := map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}
+	if _, err := s.db.DecideOutcomeRequest(ctx, req.ID, true, decision, u); err != nil {
+		writeOutcomeError(w, err, "request not found")
+		return
+	}
+	less := ""
+	if oneTime < req.OneTimeUSD {
+		less = fmt.Sprintf(" (approved $%.0f of the $%.0f asked)", oneTime, req.OneTimeUSD)
+	}
+	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
+		s.syncOutcomeCheck(r.Context(), r, out)
+		s.wakeCaptainForOutcome(r, out, "The owner approved the budget for "+o.Code+less+". You may start crew work for it now "+
+			"(`ton threads create --flow <FL> --step <key>` links each crew to the plan).")
+	})
+}
+
+/* -------------------------------------------------------------------------- */
+/* Readings, tasks, links                                                      */
+/* -------------------------------------------------------------------------- */
+
+func (s *Server) handleRecordOutcomeReading(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain); !ok {
+		return
+	}
+	var in protocol.RecordOutcomeReadingRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	o := st.Outcome
+	if in.Value == nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "value is required")
+		return
+	}
+	if o.Status == protocol.OutcomeDismissed || o.Status == protocol.OutcomeStopped || o.Status == protocol.OutcomeCompleted {
+		writeError(w, http.StatusConflict, "outcome_closed", o.Code+" is closed; its history is read-only")
+		return
+	}
+	at := time.Now().UTC()
+	if raw := strings.TrimSpace(in.MeasuredAt); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			if d, err2 := time.Parse("2006-01-02", raw); err2 == nil {
+				t = d
+			} else {
+				writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is RFC3339 or YYYY-MM-DD")
+				return
+			}
+		}
+		if t.After(time.Now().Add(time.Hour)) {
+			writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is in the future")
+			return
+		}
+		at = t.UTC()
+	}
+	ctx := s.issueActorContext(r)
+	rd, err := s.db.RecordOutcomeReading(ctx, o.ID, *in.Value, in.Note, in.Source, at)
+	if err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	// A proposal's first reading is its baseline.
+	if o.Baseline == nil && (o.Status == protocol.OutcomeProposed || o.Status == protocol.OutcomeScoping) {
+		v := *in.Value
+		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Baseline: &v})
+	}
+	// Target met → keep monitoring (ongoing); met → missed again → running. Decided from the
+	// NEWEST reading after this insert: a backfilled reading (--at in the past) doesn't flip it.
+	if after, err := s.db.GetOutcome(ctx, o.WorkspaceID, o.ID); err == nil {
+		s.applyTargetTransition(ctx, after.Outcome)
+	}
+	s.broadcastOutcomeByID(ctx, r, o.ID)
+	writeJSON(w, http.StatusCreated, rd)
+}
+
+// applyTargetTransition moves a running outcome to met_monitoring when its newest reading meets
+// the target, and back to running when it no longer does (compare-and-set, so concurrent
+// readings don't both write the event).
+func (s *Server) applyTargetTransition(ctx context.Context, o protocol.Outcome) {
+	if o.Target == nil || o.Current == nil {
+		return
+	}
+	met := protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current)
+	switch {
+	case o.Status == protocol.OutcomeRunning && met:
+		_, _, _ = s.db.TransitionOutcome(ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeRunning}, protocol.OutcomeMetMonitoring, false,
+			[]db.OutcomeEventInput{{Kind: "met"}}, nil, "")
+	case o.Status == protocol.OutcomeMetMonitoring && !met:
+		_, _, _ = s.db.TransitionOutcome(ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeMetMonitoring}, protocol.OutcomeRunning, false,
+			[]db.OutcomeEventInput{{Kind: "missed", Summary: "Off target again"}}, nil, "")
+	}
+}
+
+func (s *Server) handleEditOutcomeReading(del bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		st, captain, ok := s.loadOutcome(w, r)
+		if !ok {
+			return
+		}
+		if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain); !ok {
+			return
+		}
+		rid := strings.TrimSpace(chi.URLParam(r, "rid"))
+		var in protocol.EditOutcomeReadingRequest
+		if !del {
+			if err := decodeJSON(r, &in); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+				return
+			}
+		}
+		var at *time.Time
+		if raw := strings.TrimSpace(in.MeasuredAt); raw != "" {
+			t, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is RFC3339")
+				return
+			}
+			at = &t
+		}
+		if err := s.db.EditOutcomeReading(r.Context(), st.Outcome.ID, rid, in.Value, in.Note, at, del); err != nil {
+			writeOutcomeError(w, err, "reading not found")
+			return
+		}
+		kind := "reading_edited"
+		if del {
+			kind = "reading_deleted"
+		}
+		_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{Kind: kind})
+		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
+			s.applyTargetTransition(s.issueActorContext(r), after.Outcome)
+		}
+		s.respondOutcome(w, r, st.Outcome.ID, &captain, nil)
+	}
+}
+
+// handleSetOutcomeTasks replaces the task plan. The plan is a flow of the captain: the first
+// call creates it (title = the outcome), later calls reshape it. Once running, a plan change from
+// the captain goes through a flow proposal the owner accepts (the old plan keeps running).
+// normalizeOutcomeTasks validates every task BEFORE anything is written (a bad cost must not leave
+// a half-written plan) and stores keys the way flow steps do (NormalizeFlowStepKey, falling back to
+// the title), so a task's effect and cost always find their step. Duplicate keys are refused.
+func normalizeOutcomeTasks(tasks []protocol.OutcomeTask) ([]db.FlowStepInput, []protocol.FlowStepSpec, error) {
+	steps := make([]db.FlowStepInput, 0, len(tasks))
+	specs := make([]protocol.FlowStepSpec, 0, len(tasks))
+	seen := map[string]bool{}
+	for i := range tasks {
+		t := &tasks[i]
+		t.Title = strings.TrimSpace(t.Title)
+		if t.Title == "" {
+			return nil, nil, errors.New("every task needs a title")
+		}
+		key := db.NormalizeFlowStepKey(t.Key)
+		if key == "" {
+			key = db.NormalizeFlowStepKey(t.Title)
+		}
+		if key == "" {
+			key = fmt.Sprintf("task-%d", i+1)
+		}
+		if seen[key] {
+			return nil, nil, fmt.Errorf("two tasks share the key %q", key)
+		}
+		seen[key] = true
+		t.Key = key
+		if math.IsNaN(t.CostUSD) || math.IsInf(t.CostUSD, 0) || t.CostUSD < 0 || t.CostUSD > 1_000_000 {
+			return nil, nil, fmt.Errorf("task %q: cost is between $0 and $1,000,000", t.Title)
+		}
+		if len(t.Effect) > 200 {
+			return nil, nil, fmt.Errorf("task %q: keep the effect short", t.Title)
+		}
+		steps = append(steps, db.FlowStepInput{Key: key, Title: t.Title})
+		specs = append(specs, protocol.FlowStepSpec{Key: key, Title: t.Title})
+	}
+	return steps, specs, nil
+}
+
+func (s *Server) handleSetOutcomeTasks(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	role, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain)
+	if !ok {
+		return
+	}
+	var in protocol.SetOutcomeTasksRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	o := st.Outcome
+	if protocol.IsClosedOutcome(o.Status) {
+		writeError(w, http.StatusConflict, "outcome_closed", o.Code+" is closed")
+		return
+	}
+	if len(in.Tasks) == 0 || len(in.Tasks) > 30 {
+		writeError(w, http.StatusBadRequest, "validation_error", "a plan has 1 to 30 tasks")
+		return
+	}
+	ctx := s.issueActorContext(r)
+	steps, specs, err := normalizeOutcomeTasks(in.Tasks)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	running := protocol.MayStartCrewWork(o.Status) || protocol.IsPausedOutcome(o.Status)
+	switch {
+	case st.FlowID == "":
+		f, err := s.db.CreateFlow(ctx, db.NewFlow{
+			WorkspaceID: o.WorkspaceID, CaptainID: o.CaptainID, Title: o.Title,
+			Summary: "Plan for " + o.Code + ": " + o.Metric, RequestText: o.Goal, Steps: steps,
+		})
+		if err != nil {
+			writeOutcomeError(w, err, "create plan failed")
+			return
+		}
+		fid := f.ID
+		if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{FlowID: &fid, Events: []db.OutcomeEventInput{{Kind: "tasks_set", Summary: f.Code}}}); err != nil {
+			writeOutcomeError(w, err, "outcome not found")
+			return
+		}
+		s.broadcastFlowChanged(r, f.ID)
+	case running && role != outcomeRoleManager:
+		summary := firstNonEmpty(in.Summary, "Plan change for "+o.Code)
+		spec := protocol.ApplyFlowSpecRequest{Steps: specs, Prune: true}
+		if _, err := s.db.CreateFlowProposal(ctx, st.FlowID, protocol.CreateFlowProposalRequest{
+			Kind: "other", Summary: summary, Spec: &spec,
+		}); err != nil {
+			writeOutcomeError(w, err, "plan change failed")
+			return
+		}
+		_ = s.db.AddOutcomeEvent(ctx, o.ID, o.WorkspaceID, db.OutcomeEventInput{Kind: "plan_change", Summary: summary})
+		s.broadcastFlowChanged(r, st.FlowID)
+	default:
+		if err := s.db.ApplyFlowSpec(ctx, st.FlowID, nil, nil, steps, true); err != nil {
+			writeOutcomeError(w, err, "update plan failed")
+			return
+		}
+		_ = s.db.AddOutcomeEvent(ctx, o.ID, o.WorkspaceID, db.OutcomeEventInput{Kind: "tasks_set"})
+		s.broadcastFlowChanged(r, st.FlowID)
+	}
+	if err := s.db.SetOutcomeTaskMeta(ctx, o.ID, in.Tasks, !running || role == outcomeRoleManager); err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	s.respondOutcome(w, r, o.ID, &captain, nil)
+}
+
+func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleCaptain); !ok {
+		return
+	}
+	var in protocol.LinkOutcomeRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	wsID := s.callerWorkspaceID(r)
+	threadID, issueID := "", ""
+	summary := ""
+	if ref := strings.TrimSpace(in.Thread); ref != "" {
+		th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, ref)
+		if err != nil || !s.canAccessThread(auth.FromContext(r.Context()), th) {
+			writeError(w, http.StatusBadRequest, "validation_error", "thread "+ref+" not found")
+			return
+		}
+		threadID = th.ID
+		summary = firstNonEmpty(th.Code, th.ID)
+	}
+	if ref := strings.TrimSpace(in.Issue); ref != "" {
+		iss, err := s.db.GetIssue(r.Context(), wsID, ref)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "issue "+ref+" not found")
+			return
+		}
+		issueID = iss.ID
+		summary = iss.Code
+	}
+	if err := s.db.LinkOutcome(r.Context(), st.Outcome.ID, threadID, issueID, "linked", in.Unlink); err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	kind := "linked"
+	if in.Unlink {
+		kind = "unlinked"
+	}
+	_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
+		Kind: kind, Summary: summary, Data: map[string]any{"threadId": threadID, "issueId": issueID},
+	})
+	s.respondOutcome(w, r, st.Outcome.ID, &captain, nil)
+}
+
+func (s *Server) handleDeleteOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+		return
+	}
+	s.removeOutcomeCheck(r.Context(), st.Outcome)
+	if err := s.db.DeleteOutcome(r.Context(), st.Outcome.ID); err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	if s.realtimeHub != nil {
+		ev := protocol.WorkspaceEvent{WorkspaceID: st.Outcome.WorkspaceID, Type: "outcome.deleted", OutcomeID: st.Outcome.ID}
+		if ev.ScopeToThread(captain) {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+/* -------------------------------------------------------------------------- */
+/* Crew gate, auto-link, wakes, checks                                          */
+/* -------------------------------------------------------------------------- */
+
+// outcomeCrewGate refuses crew work for an outcome that may not spend: a captain whose open
+// outcome is proposed, scoping, awaiting approval or paused on budget may still start threads
+// for other things, but not ones linked to the outcome's plan. Returns "" when allowed.
+func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef string) string {
+	if s.db == nil || captainID == "" {
+		return ""
+	}
+	st, err := s.db.GetOpenOutcomeForCaptain(ctx, captainID)
+	if err != nil {
+		return ""
+	}
+	if strings.TrimSpace(flowRef) == "" || st.FlowID == "" {
+		return ""
+	}
+	if f, err := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef); err != nil || f.ID != st.FlowID {
+		return ""
+	}
+	switch st.Outcome.Status {
+	case protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval:
+		return st.Outcome.Code + " has no approved budget yet: measure and plan only, then `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+	case protocol.OutcomePausedBudget:
+		return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+	case protocol.OutcomePaused:
+		return st.Outcome.Code + " is paused by the owner: no crew work for it until they resume it"
+	}
+	return ""
+}
+
+// linkCrewToOutcome links a crew thread the captain started for its open outcome (via started):
+// crew on the plan flow link through the flow already; others link when the outcome is running.
+func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread) {
+	if s.db == nil || created.CaptainID == "" || created.IsCaptain {
+		return
+	}
+	st, err := s.db.GetOpenOutcomeForCaptain(ctx, created.CaptainID)
+	if err != nil || !protocol.MayStartCrewWork(st.Outcome.Status) {
+		return
+	}
+	if err := s.db.LinkOutcome(ctx, st.Outcome.ID, created.ID, "", "started", false); err != nil {
+		log.Printf("outcomes: link crew %s to %s: %v", created.ID, st.Outcome.Code, err)
+		return
+	}
+	_ = s.db.AddOutcomeEvent(ctx, st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
+		Kind: "crew_started", Summary: firstNonEmpty(created.Title, created.Code),
+		Data: map[string]any{"threadId": created.ID, "threadCode": created.Code},
+	})
+}
+
+// wakeCaptainForOutcome tells the captain about an owner decision (Track goal, budget, stop…).
+func (s *Server) wakeCaptainForOutcome(r *http.Request, o protocol.Outcome, msg string) {
+	if s.coordinator == nil || strings.TrimSpace(msg) == "" {
+		return
+	}
+	_, callerUserID := s.machineWorkspace(r)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = s.coordinator.SendOrSteer(ctx, o.CaptainID, turn.StartTurnInput{
+			Message:  "[outcome] " + msg,
+			UserID:   callerUserID,
+			AutoWake: true,
+			Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
+		})
+	}()
+}
+
+// syncOutcomeCheck keeps the scheduled check in step with the outcome's cadence and status.
+func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protocol.Outcome) {
+	if s.outcomeScheduler == nil || o.Cadence == "" || protocol.IsClosedOutcome(o.Status) || o.Status == protocol.OutcomeProposed {
+		return
+	}
+	cron := protocol.CadenceCron(o.Cadence)
+	if cron == "" {
+		return
+	}
+	runAs := ""
+	if r != nil {
+		runAs = s.callerUserID(r)
+	}
+	id, err := s.outcomeScheduler.EnsureOutcomeCheck(ctx, OutcomeCheckSpec{
+		WorkspaceID: o.WorkspaceID, CaptainID: o.CaptainID, OutcomeID: o.ID, Metric: o.Metric, Cron: cron, TZ: "UTC",
+		Prompt: "Outcome check for " + o.Code + " (" + o.Metric + "): measure it and record the value with " +
+			"`ton outcomes measure " + o.Code + " <value> --note '<how>'`. If the target is met, say so; if the plan needs to change, propose it.",
+		RunAsUserID: runAs,
+	})
+	if err != nil {
+		log.Printf("outcomes: schedule check for %s: %v", o.Code, err)
+		return
+	}
+	if id != "" && id != o.CheckAutomationID {
+		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{CheckID: &id})
+	}
+}
+
+func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
+	if s.outcomeScheduler == nil || o.CheckAutomationID == "" {
+		return
+	}
+	if err := s.outcomeScheduler.RemoveOutcomeCheck(ctx, o.CheckAutomationID); err != nil {
+		log.Printf("outcomes: remove check for %s: %v", o.Code, err)
+	}
+}
+
+// listOutcomesForBot feeds the captain preamble: its open (or proposed) outcome with numbers.
+func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]protocol.Outcome, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	th, err := s.db.GetThread(ctx, captainID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.db.ListOutcomes(ctx, db.OutcomeFilter{WorkspaceID: th.WorkspaceID, CaptainID: captainID, Status: "any", Limit: 5})
+	if err != nil {
+		return nil, err
+	}
+	out := []protocol.Outcome{}
+	for _, st := range list {
+		o := st.Outcome
+		if !protocol.IsOpenOutcome(o.Status) && o.Status != protocol.OutcomeProposed {
+			continue
+		}
+		// The same per-cycle numbers the cards show (a recurring budget's "left" is this cycle's).
+		o.Budget, _ = s.outcomeBudgetNow(ctx, st, time.Now())
+		out = append(out, o)
+	}
+	return out, nil
+}

@@ -6,6 +6,7 @@ import { createStore } from "zustand/vanilla";
 export type WorkspacePanelTab =
   | "overview"
   | "flows"
+  | "outcomes"
   | "issues"
   | "integrations"
   | "files"
@@ -28,6 +29,7 @@ export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | F
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
   "flows",
+  "outcomes",
   "issues",
   "integrations",
   "files",
@@ -314,17 +316,24 @@ export function closeSideTabState(
 }
 
 /** Tabs that only exist on captain (bot) panels. */
-export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations", "flows"];
+export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations", "flows", "outcomes"];
 
 /**
  * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
- * Issues, then an open Subagent tab (it ranks above Integrations), then Integrations.
+ * Issues, then an open Subagent tab (it ranks above Integrations), then Integrations. Outcomes
+ * is pinned after Flows while the captain has an open outcome (`pinOutcomes`), or once opened
+ * from the + menu.
  */
-export function visiblePanelTabs(tabs: readonly WorkspacePanelTabId[], isBot: boolean): WorkspacePanelTabId[] {
+export function visiblePanelTabs(
+  tabs: readonly WorkspacePanelTabId[],
+  isBot: boolean,
+  pinOutcomes = false,
+): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
+  const outcomes: WorkspacePanelTabId[] = pinOutcomes || tabs.includes("outcomes") ? ["outcomes"] : [];
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "flows", "issues", "subagent", "integrations"]
-    : ["overview", "flows", "issues", "integrations"];
+    ? ["overview", "flows", ...outcomes, "issues", "subagent", "integrations"]
+    : ["overview", "flows", ...outcomes, "issues", "integrations"];
   return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 

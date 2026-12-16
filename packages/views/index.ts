@@ -72,6 +72,7 @@ export {
   useCaptainDialogState,
   type CaptainAvatarProps,
 } from "./captains";
+export * from "./outcomes";
 export {
   FloatingJobsIndicator,
   JobProgressBar,

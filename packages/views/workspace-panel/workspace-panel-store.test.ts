@@ -448,6 +448,27 @@ describe("workspace-panel-store persistence", () => {
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
+  test("Outcomes is pinned after Flows while the captain has an open outcome", () => {
+    expect(visiblePanelTabs(["overview", "issues"], true, true)).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "integrations",
+    ]);
+    // Opened from the + menu without an open outcome: it stays, still after Flows.
+    expect(visiblePanelTabs(["overview", "issues", "outcomes"], true, false)).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "integrations",
+    ]);
+    expect(visiblePanelTabs(["overview", "issues"], true, false)).not.toContain("outcomes");
+    // Never on a plain thread.
+    expect(visiblePanelTabs(["overview", "outcomes"], false, true)).toEqual(["overview"]);
+  });
+
   test("an open Subagent tab ranks above Integrations", () => {
     expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true)).toEqual([
       "overview",

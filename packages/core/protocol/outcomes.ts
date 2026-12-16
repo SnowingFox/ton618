@@ -1,0 +1,343 @@
+// ---------------------------------------------------------------------------
+// Outcomes — a captain's measurable, ongoing goal (mirrors server/internal/protocol/outcomes.go)
+//
+// One metric with a baseline and a target, readings the captain records on its own cadence,
+// a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain has
+// at most one open outcome. Nothing is created or spent before the owner says yes.
+// ---------------------------------------------------------------------------
+
+import type { IssueActorKind, IssueStatus } from "./issues";
+
+/**
+ * Lifecycle:
+ * - `proposed`: the captain suggested it in chat; nothing exists until Track goal.
+ * - `scoping`: tracked; the captain measures the baseline and drafts target, tasks and budget.
+ *   It may measure and plan but not start crew work.
+ * - `awaiting_approval`: goal and budget sent for approval.
+ * - `running`: approved; crew work counts against the budget.
+ * - `met_monitoring`: the target is met; checks keep running (ongoing outcomes).
+ * - `paused_budget`: the budget ran out; new crew work waits for more budget.
+ * - `paused`: the owner paused it by hand; only they resume it.
+ * - `completed`: closed with an acceptance report.
+ * - `stopped`: stopped tracking; history stays, read-only.
+ * - `dismissed`: a proposal the owner declined.
+ */
+export type OutcomeStatus =
+  | "proposed"
+  | "scoping"
+  | "awaiting_approval"
+  | "running"
+  | "met_monitoring"
+  | "paused_budget"
+  | "paused"
+  | "completed"
+  | "stopped"
+  | "dismissed";
+
+/** Lower is better (CI time, latency, bug count) or higher is better (pass rate, coverage). */
+export type OutcomeDirection = "lower" | "higher";
+
+export type OutcomeCadence = "hourly" | "daily" | "weekly";
+
+/** Recurring top-up on top of the one-time amount; "" = none. */
+export type OutcomeBudgetPeriod = "" | "weekly" | "monthly";
+
+export interface OutcomeBudget {
+  /** One-time startup amount (USD). */
+  oneTimeUsd: number;
+  /** Optional recurring amount (USD) per period. */
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  /** Total available so far: one-time + every recurring period started since approval. */
+  totalUsd: number;
+  /** Estimated cost of the turns in linked threads since the outcome started. */
+  spentUsd: number;
+  /** totalUsd - spentUsd, never below 0. */
+  leftUsd: number;
+  /** Start of the current recurring period (RFC3339), when recurring. */
+  periodStart?: string;
+  /** When the next recurring amount lands (RFC3339). */
+  nextResetAt?: string;
+  /** Approved at least once (crew work may run). */
+  approved: boolean;
+  /** A budget request waiting for an approver (amounts the captain asked for). */
+  pendingRequest?: OutcomeBudgetRequest;
+}
+
+export interface OutcomeBudgetRequest {
+  id: string;
+  oneTimeUsd: number;
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  reason?: string;
+  requestedByName?: string;
+  requestedAt: string;
+}
+
+export interface OutcomeReading {
+  id: string;
+  value: number;
+  note?: string;
+  source?: string;
+  measuredAt: string;
+  recordedByName?: string;
+}
+
+export interface OutcomeTask {
+  key: string;
+  title: string;
+  /** Expected effect on the metric, in the captain's words ("-1.5 min"). */
+  effect?: string;
+  /** Estimated cost (USD). */
+  costUsd?: number;
+  /** todo | in_progress | done | cancelled (issue words). */
+  status: IssueStatus;
+}
+
+export type OutcomeLinkKind = "thread" | "issue";
+
+export interface OutcomeThreadLink {
+  kind: "thread";
+  id: string;
+  code?: string;
+  title?: string;
+  status: string;
+  costUsd?: number;
+  lastActivityAt?: string;
+  /** started = crew the captain started for this outcome; linked = attached by hand. */
+  via?: "started" | "linked";
+}
+
+export interface OutcomeIssueLink {
+  kind: "issue";
+  id: string;
+  code: string;
+  title: string;
+  status: IssueStatus;
+}
+
+export type OutcomeLink = OutcomeThreadLink | OutcomeIssueLink;
+
+export interface OutcomeCaptainRef {
+  id: string;
+  code?: string;
+  title: string;
+  avatar?: { kind: string; value: string; background?: string } | null;
+  status?: string;
+}
+
+export interface OutcomeReport {
+  summary: string;
+  evidence?: string[];
+  at: string;
+}
+
+export interface Outcome {
+  id: string;
+  workspaceId?: string;
+  code: string;
+  captainId: string;
+  captain?: OutcomeCaptainRef;
+  title: string;
+  /** The owner's words this outcome answers. */
+  goal?: string;
+  metric: string;
+  unit?: string;
+  direction: OutcomeDirection;
+  baseline?: number | null;
+  target?: number | null;
+  /** Latest reading, when any. */
+  current?: number | null;
+  /** Change over the last 7 days (current - value 7 days ago), when there are readings. */
+  weekChange?: number | null;
+  /** 0..1: how far from baseline to target the current value is (clamped). */
+  progress?: number | null;
+  status: OutcomeStatus;
+  cadence?: OutcomeCadence;
+  /** The TON-168 automation that runs the scheduled check (when wired). */
+  checkAutomationId?: string;
+  nextCheckAt?: string;
+  budget: OutcomeBudget;
+  tasks: OutcomeTask[];
+  /** Recent readings, oldest first (the card chart). */
+  readings: OutcomeReading[];
+  links: OutcomeLink[];
+  /** Plan change waiting for approval (the running plan keeps going). */
+  pendingPlan?: { summary: string; requestedAt: string } | null;
+  report?: OutcomeReport | null;
+  /** The captain proposed Complete with this acceptance report; the owner confirms on the card. */
+  pendingCompletion?: OutcomeReport | null;
+  /** Where the captain proposed it (the proposal card renders under that turn). */
+  proposedThreadId?: string;
+  proposedTurnId?: string;
+  createdByKind?: IssueActorKind | string;
+  createdById?: string;
+  createdByName?: string;
+  /** The person who said yes (Track goal / approve). */
+  approvedByName?: string;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string;
+  /** The caller may approve budgets / complete / stop (captain editor or admin). */
+  canManage?: boolean;
+}
+
+export type OutcomeEventKind =
+  | "proposed"
+  | "tracked"
+  | "dismissed"
+  | "goal_set"
+  | "tasks_set"
+  | "budget_requested"
+  | "budget_approved"
+  | "budget_rejected"
+  | "approved"
+  | "reading"
+  | "paused"
+  | "resumed"
+  | "met"
+  | "plan_change"
+  | "report"
+  | "completed"
+  | "stopped"
+  | "linked"
+  | "budget_warning"
+  | "complete_requested";
+
+export interface OutcomeEvent {
+  id: string;
+  outcomeId?: string;
+  kind: OutcomeEventKind | string;
+  /** The captain turn that raised it (budget request, completion), for transcript cards. */
+  threadId?: string;
+  turnId?: string;
+  actorKind: IssueActorKind | string;
+  actorId?: string;
+  actorName?: string;
+  summary?: string;
+  data?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface OutcomeDetail {
+  outcome: Outcome;
+  /** Every reading, oldest first. */
+  readings: OutcomeReading[];
+  events: OutcomeEvent[];
+}
+
+/** Open = proposed..paused (not completed, stopped or dismissed). */
+export const OPEN_OUTCOME_STATUSES: readonly OutcomeStatus[] = [
+  "proposed",
+  "scoping",
+  "awaiting_approval",
+  "running",
+  "met_monitoring",
+  "paused_budget",
+  "paused",
+];
+
+export function isOpenOutcome(status: OutcomeStatus): boolean {
+  return (OPEN_OUTCOME_STATUSES as readonly string[]).includes(status);
+}
+
+export interface ListOutcomesParams {
+  captainId?: string;
+  /** open | closed | all | a single status (default all but dismissed). */
+  status?: OutcomeStatus | "open" | "closed" | "all";
+  /** mine = started by me; others = started by someone else. */
+  startedBy?: "mine" | "others";
+  limit?: number;
+}
+
+export interface OutcomeProposalInput {
+  captainId?: string;
+  title?: string;
+  goal?: string;
+  metric: string;
+  unit?: string;
+  direction: OutcomeDirection;
+  baseline?: number | null;
+  target?: number | null;
+  cadence?: OutcomeCadence;
+  budgetOneTimeUsd?: number;
+  budgetRecurringUsd?: number;
+  budgetRecurringPeriod?: OutcomeBudgetPeriod;
+}
+
+export interface CreateOutcomeInput extends OutcomeProposalInput {
+  /** proposed (card in chat, default for agents) or scoping (tracked right away, people only). */
+  status?: "proposed" | "scoping";
+}
+
+export interface UpdateOutcomeInput {
+  title?: string;
+  metric?: string;
+  unit?: string;
+  direction?: OutcomeDirection;
+  baseline?: number | null;
+  target?: number | null;
+  cadence?: OutcomeCadence;
+  goal?: string;
+  /** Plan change summary (needs approval once running). */
+  planChange?: string;
+}
+
+export interface SetOutcomeTasksInput {
+  tasks: Array<Pick<OutcomeTask, "title"> & Partial<Pick<OutcomeTask, "key" | "effect" | "costUsd" | "status">>>;
+}
+
+export interface RecordOutcomeReadingInput {
+  value: number;
+  note?: string;
+  source?: string;
+  measuredAt?: string;
+}
+
+export interface RequestOutcomeBudgetInput {
+  oneTimeUsd: number;
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  reason?: string;
+}
+
+export interface DecideOutcomeBudgetInput {
+  approve: boolean;
+  /** Approve less than asked. */
+  oneTimeUsd?: number;
+  recurringUsd?: number;
+}
+
+export interface CompleteOutcomeInput {
+  summary: string;
+  evidence?: string[];
+}
+
+export interface LinkOutcomeInput {
+  thread?: string;
+  issue?: string;
+  unlink?: boolean;
+}
+
+/** One decision card's state (GET /api/outcomes/{id}/requests/{rid}). */
+export interface OutcomeRequestView {
+  id: string;
+  outcomeId: string;
+  /** track | budget | complete */
+  kind: string;
+  /** pending | accepted | declined */
+  state: string;
+  payload: Record<string, unknown>;
+  decision?: Record<string, unknown>;
+  threadId?: string;
+  fromName?: string;
+  decidedByName?: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+export interface OutcomeRequestDetail {
+  request: OutcomeRequestView;
+  outcome: Outcome;
+}

@@ -13,6 +13,7 @@ import { registerBrowserCommand } from './browser';
 import { registerConnectorsCommand } from './connectors';
 import { registerFleetCommand } from './fleet';
 import { registerFlowsCommand } from './flows';
+import { registerOutcomesCommand } from './outcomes';
 import { registerGitHubCommands } from './github';
 import { registerGrantsCommands } from './grants';
 import { registerHelpCommand } from './help';
@@ -45,6 +46,7 @@ export const registerCoreCommands = (
   registerIssuesCommand(cli, runtime);
   registerFlowsCommand(cli, runtime);
   registerAutomationsCommands(cli, runtime);
+  registerOutcomesCommand(cli, runtime);
   registerPRsCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
   registerBotCommand(cli, runtime);

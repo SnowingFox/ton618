@@ -67,6 +67,7 @@ var toolTable = func() map[string]ToolInfo {
 	add(ToolCategoryOther, ToolKindCarryover, quiet, CarryoverToolName)
 	add(ToolCategoryOther, ToolKindImageView, quiet, "imageview", "image_view", "view_image")
 	add(ToolCategoryOther, ToolKindSchedule, quiet, "schedulewakeup", "schedule_wakeup")
+	add(ToolCategoryOther, ToolKindActionCard, card, ActionCardToolName)
 	return m
 }()
 

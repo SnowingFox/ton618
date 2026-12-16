@@ -74,6 +74,7 @@ import { queuedForCheckoutHint } from "./checkout-status-model";
 import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
+import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
   MachineFailureNotice,
@@ -1466,6 +1467,11 @@ export const TurnView = React.memo(function TurnView({
                   </WorkGroup>
                 </div>
               )}
+
+              {/* Decision cards ton618 added to this turn (outcomes, automations) */}
+              {seg.actionCardBlocks.map((block) => (
+                <ActionCardRow key={block.id} block={block} threadId={threadId} />
+              ))}
 
               {/* Diff snapshots in this segment */}
               {seg.endDiffBlocks.map((block) => {

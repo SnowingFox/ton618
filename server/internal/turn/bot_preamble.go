@@ -2,6 +2,7 @@ package turn
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
@@ -21,6 +22,8 @@ type BotPreambleInput struct {
 	Notes     string
 	// OpenIssues lists open tracked issues relevant to this bot or its project.
 	OpenIssues []protocol.Issue
+	// Outcomes are the bot's open (or proposed) outcomes with live numbers (TON-169).
+	Outcomes []protocol.Outcome
 	// FilesErr is set when SOUL.md / MEMORY.md could not be read this turn.
 	FilesErr string
 	Fleet    *protocol.FleetSummary
@@ -299,6 +302,10 @@ const BotWakeTool = "- Later/scheduled: `ton wake in 2h|at 09:00 --message '...'
 
 const botWakeRule = "- To check back later, `ton wake` then end the turn. Create an automation only after your owner confirms it (it waits for their Approve). If `Run only when` fails, reply `[skip] <reason>`."
 
+// BotOutcomesTool is the Tools entry for outcomes: a measurable, ongoing goal you own (TON-169).
+const BotOutcomesTool = "- Outcomes: on an ongoing measurable goal or a `New outcome:` message, measure it, then " +
+	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N`; the owner tracks it, then approves a budget (`ton help outcomes`)."
+
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.
 const BotConnectorTool = "- Lark & GitHub connectors: `ton connectors list`, `ton connectors reply <conversationId> '...' [--file <path>] [--attach <path>]`, `ton connectors file <conversationId> <key> [-o <path>]` (chat apps reach you, not crew)."
@@ -315,6 +322,7 @@ func botTools(hasConnectors bool) []string {
 		BotIssuesTool,
 		BotFlowsTool,
 		BotWakeTool,
+		BotOutcomesTool,
 		"- Pull requests & stacked branches (optional): `ton prs list|create|stack|restack|land|track` (`ton prs create` links `$TON618_ISSUE_CODE` and moves it to `in_review`; use `--base <branch>` / `stack|restack|land` only when stacking helps; `ton help prs` for details).",
 		"- Your files & bots: `ton bot soul|memory|crew-rules|notes|files` (`ton bot memory add '<fact>'`), `ton bots list|create|update|show`.",
 		"- Desktop browser: `ton browser open|goto|tabs|snapshot|click|fill|type|press|read|eval|screenshot|close` (`--tab <id>`, `ton help browser` for details).",
@@ -422,6 +430,9 @@ func BuildBotPreamble(in BotPreambleInput) string {
 	if issuesSec := openIssuesSection(in.OpenIssues); issuesSec != "" {
 		sections = append(sections, issuesSec)
 	}
+	if outSec := outcomesSection(in.Outcomes); outSec != "" {
+		sections = append(sections, outSec)
+	}
 	if in.FirstRun {
 		sections = append(sections, "## First run\n\n"+strings.Join(botFirstRunRules, "\n"))
 	}
@@ -429,6 +440,51 @@ func BuildBotPreamble(in BotPreambleInput) string {
 		sections = append(sections, snap)
 	}
 	return strings.Join(sections, "\n\n")
+}
+
+// outcomesSection lists the bot's open outcome: its numbers, budget and what the owner must decide.
+func outcomesSection(list []protocol.Outcome) string {
+	if len(list) == 0 {
+		return ""
+	}
+	num := func(v *float64, unit string) string {
+		if v == nil {
+			return "?"
+		}
+		s := strconv.FormatFloat(*v, 'f', -1, 64)
+		if unit != "" {
+			s += " " + unit
+		}
+		return s
+	}
+	var sb strings.Builder
+	sb.WriteString("## Your outcome\nOnly measure and plan until the owner approves a budget; record a reading on every check (`ton outcomes measure`); keep monitoring at the target and propose completing with a report (`ton outcomes complete`).\n")
+	for _, o := range list {
+		fmt.Fprintf(&sb, "- %s \"%s\" [%s]: %s now %s, baseline %s, target %s (%s is better)",
+			o.Code, o.Title, o.Status, o.Metric, num(o.Current, o.Unit), num(o.Baseline, o.Unit), num(o.Target, o.Unit), o.Direction)
+		if o.Cadence != "" {
+			fmt.Fprintf(&sb, ", checks %s", o.Cadence)
+		}
+		if o.Budget.Approved {
+			fmt.Fprintf(&sb, "; budget $%.2f left of $%.2f", o.Budget.LeftUSD, o.Budget.TotalUSD)
+		} else {
+			sb.WriteString("; no budget approved yet (measure and plan only)")
+		}
+		if o.Budget.PendingRequest != nil {
+			sb.WriteString("; your budget request waits for the owner")
+		}
+		if o.Status == protocol.OutcomeProposed {
+			sb.WriteString("; proposed, waiting for Track goal")
+		}
+		if o.Status == protocol.OutcomePausedBudget {
+			sb.WriteString("; PAUSED: no new crew work until the owner adds budget")
+		}
+		if o.Status == protocol.OutcomePaused {
+			sb.WriteString("; PAUSED by the owner: no crew work until they resume it")
+		}
+		sb.WriteString("\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func openIssuesSection(issues []protocol.Issue) string {

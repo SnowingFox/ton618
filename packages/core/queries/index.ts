@@ -154,6 +154,7 @@ export * from "./issues";
 export * from "./flows";
 export * from "./automations";
 export * from "./thread-waiting";
+export * from "./outcomes";
 export * from "./connectors";
 export * from "./model-connections";
 export * from "./dev-auth";

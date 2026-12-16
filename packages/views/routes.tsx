@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useThread } from "@ton618/core";
 import { AdminLayout } from "./admin/admin-layout";
 import { AutomationDetailPage } from "./automations/automation-detail-page";
-import { AutomationsPage } from "./automations/automations-page";
+import { AutomationsBoard, AutomationsPage } from "./automations/automations-page";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
@@ -14,6 +14,7 @@ import { ProjectsPage } from "./projects/projects-page";
 import { SettingsLayout } from "./settings/settings-layout";
 import { ThreadPage } from "./thread/thread-page";
 import { ThreadsListPage } from "./threads/threads-page";
+import { CaptainsPage } from "./outcomes/captains-page";
 
 /** A bot (captain) IS a thread; opening one through /threads/:id lands on its bot view. */
 function ThreadRoute(): React.JSX.Element {
@@ -47,6 +48,12 @@ function CaptainRedirect(): React.JSX.Element {
   return <Navigate to={threadId ? `/bots/${threadId}` : "/fleet"} replace />;
 }
 
+/** `/captains/outcomes/:ref`: one outcome's detail inside the Captains page. */
+function OutcomeDetailRoute(): React.JSX.Element {
+  const { outcomeRef } = useParams<{ outcomeRef: string }>();
+  return <CaptainsPage tab="outcomes" outcomeRef={outcomeRef} />;
+}
+
 export function Ton618Routes(): React.JSX.Element {
   return (
     <Routes>
@@ -59,10 +66,11 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/automations" element={<AutomationsPage />} />
       <Route path="/automations/new" element={<NewAutomationRoute />} />
       <Route path="/automations/:automationId" element={<AutomationRoute />} />
-      {/* Stopgap until TON-169's /captains shell hosts the Automations tab. */}
-      <Route path="/captains/automations" element={<AutomationsPage />} />
+      <Route path="/captains" element={<CaptainsPage tab="captains" />} />
+      <Route path="/captains/outcomes" element={<CaptainsPage tab="outcomes" />} />
+      <Route path="/captains/outcomes/:outcomeRef" element={<OutcomeDetailRoute />} />
+      <Route path="/captains/automations" element={<CaptainsPage tab="automations" automationsBoard={<AutomationsBoard showTemplates />} />} />
       <Route path="/captains/:threadId" element={<CaptainRedirect />} />
-      <Route path="/captains" element={<Navigate to="/fleet" replace />} />
       <Route path="/fleet" element={<FleetPage />} />
       <Route path="/issues" element={<IssuesPage />} />
       <Route path="/projects" element={<ProjectsPage />} />

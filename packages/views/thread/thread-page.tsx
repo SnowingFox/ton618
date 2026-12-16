@@ -92,6 +92,7 @@ import {
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
+import { useDraftParam } from "./use-draft-param";
 import {
   ActivityPanel,
   ActivityPills,
@@ -1674,6 +1675,9 @@ function ThreadPageContent({
   // aborts an in-flight lookup (also on thread switch, so no tab opens on the wrong bot).
   const [searchParams, setSearchParams] = useSearchParams();
   const issueParam = searchParams.get("issue");
+
+  // `?draft=<text>` (e.g. an outcome's "Edit in chat") seeds this thread's composer once.
+  useDraftParam(threadId, searchParams, setSearchParams);
   React.useEffect(() => {
     if (!threadId || !issueParam) return;
     const ref = issueParam.trim();
@@ -2898,6 +2902,14 @@ function ThreadPageContent({
                     onSubmit={handleSend}
                     onSteer={handleSteer}
                     onSide={(q) => handleSide(q, true)}
+                    onOpenOutcomes={
+                      isBot && threadId
+                        ? () => {
+                            getWorkspacePanelStore().openTab(threadId, "outcomes", panelDefaults);
+                            openWorkspacePanel();
+                          }
+                        : undefined
+                    }
                     onCancel={handleCancel}
                     onCompact={handleCompact}
                     onClear={() => {

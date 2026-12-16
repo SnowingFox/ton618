@@ -94,6 +94,21 @@ import type {
   UpdateFlowStepInput,
 } from "../protocol/flows";
 import type {
+  CompleteOutcomeInput,
+  CreateOutcomeInput,
+  DecideOutcomeBudgetInput,
+  LinkOutcomeInput,
+  ListOutcomesParams,
+  Outcome,
+  OutcomeDetail,
+  OutcomeReading,
+  OutcomeRequestDetail,
+  RecordOutcomeReadingInput,
+  RequestOutcomeBudgetInput,
+  SetOutcomeTasksInput,
+  UpdateOutcomeInput,
+} from "../protocol/outcomes";
+import type {
   BootstrapResponse,
   DiscoveredProvider,
   MCPServer,
@@ -3218,6 +3233,92 @@ export class Ton618ApiClient {
 
   deleteFlow(idOrCode: string): Promise<void> {
     return this.request<void>(`/api/flows/${enc(idOrCode)}`, { method: "DELETE" });
+  }
+
+  // Outcomes (a captain's measurable goal: readings, budget, task plan)
+  async listOutcomes(params?: ListOutcomesParams, signal?: AbortSignal): Promise<Outcome[]> {
+    const data = await this.request<unknown>("/api/outcomes", {
+      query: params
+        ? {
+            captainId: params.captainId,
+            status: params.status,
+            startedBy: params.startedBy,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return asArray<Outcome>(data);
+  }
+
+  getOutcome(idOrCode: string, signal?: AbortSignal): Promise<OutcomeDetail> {
+    return this.request<OutcomeDetail>(`/api/outcomes/${enc(idOrCode)}`, { signal });
+  }
+
+  createOutcome(input: CreateOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>("/api/outcomes", { method: "POST", body: input });
+  }
+
+  updateOutcome(idOrCode: string, patch: UpdateOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}`, { method: "PATCH", body: patch });
+  }
+
+  /** Lifecycle actions: track (a proposal), dismiss, pause, resume, stop, reopen. */
+  outcomeAction(
+    idOrCode: string,
+    action: "track" | "dismiss" | "pause" | "resume" | "stop" | "approve-plan" | "reject-plan",
+    body?: { reason?: string },
+  ): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/${action}`, {
+      method: "POST",
+      body: body ?? {},
+    });
+  }
+
+  completeOutcome(idOrCode: string, input: CompleteOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/complete`, { method: "POST", body: input });
+  }
+
+  setOutcomeTasks(idOrCode: string, input: SetOutcomeTasksInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/tasks`, { method: "PUT", body: input });
+  }
+
+  recordOutcomeReading(idOrCode: string, input: RecordOutcomeReadingInput): Promise<OutcomeReading> {
+    return this.request<OutcomeReading>(`/api/outcomes/${enc(idOrCode)}/readings`, { method: "POST", body: input });
+  }
+
+  editOutcomeReading(
+    idOrCode: string,
+    readingId: string,
+    input: Partial<RecordOutcomeReadingInput> & { delete?: boolean },
+  ): Promise<OutcomeReading | void> {
+    if (input.delete) {
+      return this.request<void>(`/api/outcomes/${enc(idOrCode)}/readings/${enc(readingId)}`, { method: "DELETE" });
+    }
+    return this.request<OutcomeReading>(`/api/outcomes/${enc(idOrCode)}/readings/${enc(readingId)}`, {
+      method: "PATCH",
+      body: input,
+    });
+  }
+
+  requestOutcomeBudget(idOrCode: string, input: RequestOutcomeBudgetInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/budget/request`, { method: "POST", body: input });
+  }
+
+  decideOutcomeBudget(idOrCode: string, input: DecideOutcomeBudgetInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/budget/decide`, { method: "POST", body: input });
+  }
+
+  linkOutcome(idOrCode: string, input: LinkOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/links`, { method: "POST", body: input });
+  }
+
+  getOutcomeRequest(idOrCode: string, requestId: string, signal?: AbortSignal): Promise<OutcomeRequestDetail> {
+    return this.request<OutcomeRequestDetail>(`/api/outcomes/${enc(idOrCode)}/requests/${enc(requestId)}`, { signal });
+  }
+
+  deleteOutcome(idOrCode: string): Promise<void> {
+    return this.request<void>(`/api/outcomes/${enc(idOrCode)}`, { method: "DELETE" });
   }
 
   // Issues, sub-issues, links & comments

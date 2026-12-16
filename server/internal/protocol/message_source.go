@@ -18,7 +18,8 @@ const (
 	MessageSourceAutomation MessageSourceKind = "automation"
 	// MessageSourceTimer: a wake-up the agent set for itself with `ton wake` (TON-168).
 	MessageSourceTimer MessageSourceKind = "timer"
-	// MessageSourceOutcome: a scheduled outcome check woke the captain (TON-169).
+	// MessageSourceOutcome: a scheduled outcome check woke the captain, or the owner decided on an
+	// outcome card (Track goal, budget, complete) (TON-169).
 	MessageSourceOutcome MessageSourceKind = "outcome"
 )
 

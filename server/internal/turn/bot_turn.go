@@ -194,7 +194,15 @@ func (c *Coordinator) prepareBotTurn(
 
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider
+	outcomesFn := c.outcomesProvider
 	c.cfgMu.RUnlock()
+	if outcomesFn != nil {
+		ocCtx, cancelOc := context.WithTimeout(ctx, 3*time.Second)
+		if list, err := outcomesFn(ocCtx, thread.ID); err == nil && len(list) > 0 {
+			in.Outcomes = list
+		}
+		cancelOc()
+	}
 	if issuesFn != nil {
 		issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
 		if openIssues, err := issuesFn(issCtx, thread.WorkspaceID, thread.ProjectID, thread.ID); err == nil && len(openIssues) > 0 {

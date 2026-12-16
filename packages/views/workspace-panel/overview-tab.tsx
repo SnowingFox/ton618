@@ -74,6 +74,8 @@ export interface OverviewTabProps {
   onNavigateThread?: (threadId: string) => void;
   /** Captain Overview: open the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
+  /** Open the Outcomes tab (optionally on one outcome). */
+  onOpenOutcome?: (outcomeRef?: string) => void;
   onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
@@ -122,6 +124,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
+        onOpenOutcome={props.onOpenOutcome}
         onJumpToRequest={props.onJumpToRequest}
         className={props.className}
       />

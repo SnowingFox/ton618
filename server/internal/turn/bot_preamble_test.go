@@ -582,3 +582,31 @@ func TestBuildWorkspaceCLIBriefCrewAndConditionalStackLine(t *testing.T) {
 		t.Fatalf("threads without a bot are not crew:\n%s", solo)
 	}
 }
+
+func TestBuildBotPreambleOutcomeSection(t *testing.T) {
+	base, target, cur := 7.9, 5.0, 6.4
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:  testBot(),
+		Home: "/home/dev/.ton618/bots/ops-cap1",
+		Outcomes: []protocol.Outcome{{
+			Code: "OC-3", Title: "Keep required CI under 5 minutes", Metric: "PR required-CI p90", Unit: "min",
+			Direction: "lower", Baseline: &base, Target: &target, Current: &cur, Status: protocol.OutcomePausedBudget,
+			Cadence: "daily", Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 248, LeftUSD: 0},
+		}},
+	})
+	for _, want := range []string{
+		"`ton outcomes propose --metric",
+		"## Your outcome",
+		"OC-3 \"Keep required CI under 5 minutes\" [paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min",
+		"PAUSED: no new crew work until the owner adds budget",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("preamble missing %q", want)
+		}
+	}
+	// Without an outcome only the one tool line is added.
+	plain := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1"})
+	if strings.Contains(plain, "## Your outcome") {
+		t.Fatal("no outcome section without outcomes")
+	}
+}

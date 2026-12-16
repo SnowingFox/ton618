@@ -16,6 +16,7 @@ import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { ListAutomationsParams } from "../protocol/automations";
+import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
   DevicePairing,
   Environment,
@@ -106,6 +107,12 @@ export const queryKeys = {
     all: ["flows"] as const,
     list: (params?: ListFlowsParams) => ["flows", "list", params ?? {}] as const,
     detail: (idOrCode: string) => ["flows", "detail", idOrCode] as const,
+  },
+  outcomes: {
+    all: ["outcomes"] as const,
+    list: (params?: ListOutcomesParams) => ["outcomes", "list", params ?? {}] as const,
+    detail: (idOrCode: string) => ["outcomes", "detail", idOrCode] as const,
+    request: (idOrCode: string, requestId: string) => ["outcomes", "request", idOrCode, requestId] as const,
   },
   threads: {
     all: ["threads"] as const,
@@ -884,6 +891,21 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
+      break;
+    }
+
+    case "outcome.created":
+    case "outcome.updated":
+    case "outcome.deleted": {
+      // Patch the cards in place (no flash), then refetch: lists filter by status and starter,
+      // and details carry readings and the event timeline the event does not include.
+      const outcome = event.outcome;
+      if (outcome && event.type !== "outcome.deleted") {
+        queryClient.setQueriesData<Outcome[]>({ queryKey: ["outcomes", "list"] }, (prev) =>
+          Array.isArray(prev) ? prev.map((item) => (item.id === outcome.id ? outcome : item)) : prev,
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.outcomes.all });
       break;
     }
   }

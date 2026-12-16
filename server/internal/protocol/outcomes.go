@@ -1,0 +1,374 @@
+package protocol
+
+import (
+	"math"
+	"strings"
+)
+
+// Outcomes (TON-169): a captain's measurable, ongoing goal. Mirrors packages/core/protocol/outcomes.ts.
+
+// OutcomeStatus is an outcome's lifecycle.
+type OutcomeStatus string
+
+const (
+	OutcomeProposed         OutcomeStatus = "proposed"
+	OutcomeScoping          OutcomeStatus = "scoping"
+	OutcomeAwaitingApproval OutcomeStatus = "awaiting_approval"
+	OutcomeRunning          OutcomeStatus = "running"
+	OutcomeMetMonitoring    OutcomeStatus = "met_monitoring"
+	OutcomePausedBudget     OutcomeStatus = "paused_budget"
+	// OutcomePaused: the owner paused it by hand. Only they resume it (the budget watcher never does).
+	OutcomePaused    OutcomeStatus = "paused"
+	OutcomeCompleted OutcomeStatus = "completed"
+	OutcomeStopped   OutcomeStatus = "stopped"
+	OutcomeDismissed OutcomeStatus = "dismissed"
+)
+
+// OpenOutcomeStatuses are tracked and not closed (a captain has at most one; proposals don't count).
+var OpenOutcomeStatuses = []OutcomeStatus{
+	OutcomeScoping, OutcomeAwaitingApproval, OutcomeRunning, OutcomeMetMonitoring, OutcomePausedBudget, OutcomePaused,
+}
+
+// IsOpenOutcome reports whether s is tracked and not closed.
+func IsOpenOutcome(s OutcomeStatus) bool {
+	for _, o := range OpenOutcomeStatuses {
+		if o == s {
+			return true
+		}
+	}
+	return false
+}
+
+// IsClosedOutcome reports whether s is final (completed, stopped, dismissed).
+func IsClosedOutcome(s OutcomeStatus) bool {
+	return s == OutcomeCompleted || s == OutcomeStopped || s == OutcomeDismissed
+}
+
+// IsValidOutcomeStatus reports whether s is a canonical status.
+func IsValidOutcomeStatus(s OutcomeStatus) bool {
+	switch s {
+	case OutcomeProposed, OutcomeScoping, OutcomeAwaitingApproval, OutcomeRunning, OutcomeMetMonitoring,
+		OutcomePausedBudget, OutcomePaused, OutcomeCompleted, OutcomeStopped, OutcomeDismissed:
+		return true
+	}
+	return false
+}
+
+// IsPausedOutcome reports a paused outcome (on budget or by the owner).
+func IsPausedOutcome(s OutcomeStatus) bool { return s == OutcomePausedBudget || s == OutcomePaused }
+
+// MayStartCrewWork: only an approved, running outcome spends (met-monitoring keeps checking).
+func MayStartCrewWork(s OutcomeStatus) bool {
+	return s == OutcomeRunning || s == OutcomeMetMonitoring
+}
+
+// NormalizeOutcomeDirection canonicalizes a direction ("down", "lower", "min" → lower).
+func NormalizeOutcomeDirection(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "higher", "up", "max", "increase", "higher_is_better", "higher-is-better":
+		return "higher"
+	case "", "lower", "down", "min", "decrease", "lower_is_better", "lower-is-better":
+		return "lower"
+	default:
+		return ""
+	}
+}
+
+// NormalizeOutcomeCadence canonicalizes a check cadence ("" stays "").
+func NormalizeOutcomeCadence(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "hourly", "hour", "1h":
+		return "hourly"
+	case "daily", "day", "1d":
+		return "daily"
+	case "weekly", "week", "1w", "7d":
+		return "weekly"
+	case "":
+		return ""
+	default:
+		return "invalid"
+	}
+}
+
+// NormalizeBudgetPeriod canonicalizes a recurring period ("" = none).
+func NormalizeBudgetPeriod(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "weekly", "week", "wk", "w":
+		return "weekly"
+	case "monthly", "month", "mo", "m":
+		return "monthly"
+	case "", "none", "once", "one-time", "onetime":
+		return ""
+	default:
+		return "invalid"
+	}
+}
+
+// CadenceCron compiles a cadence to a 5-field cron for the scheduled check.
+func CadenceCron(cadence string) string {
+	switch cadence {
+	case "hourly":
+		return "0 * * * *"
+	case "weekly":
+		return "0 9 * * 1"
+	case "daily":
+		return "0 9 * * *"
+	default:
+		return ""
+	}
+}
+
+// OutcomeBudgetRequest is a budget request waiting for an approver.
+type OutcomeBudgetRequest struct {
+	ID              string  `json:"id"`
+	OneTimeUSD      float64 `json:"oneTimeUsd"`
+	RecurringUSD    float64 `json:"recurringUsd,omitempty"`
+	RecurringPeriod string  `json:"recurringPeriod,omitempty"`
+	Reason          string  `json:"reason,omitempty"`
+	RequestedByName string  `json:"requestedByName,omitempty"`
+	RequestedAt     string  `json:"requestedAt"`
+	ThreadID        string  `json:"threadId,omitempty"`
+	TurnID          string  `json:"turnId,omitempty"`
+}
+
+// OutcomeBudget is what the outcome may spend and has spent.
+type OutcomeBudget struct {
+	OneTimeUSD      float64               `json:"oneTimeUsd"`
+	RecurringUSD    float64               `json:"recurringUsd,omitempty"`
+	RecurringPeriod string                `json:"recurringPeriod,omitempty"`
+	TotalUSD        float64               `json:"totalUsd"`
+	SpentUSD        float64               `json:"spentUsd"`
+	LeftUSD         float64               `json:"leftUsd"`
+	PeriodStart     string                `json:"periodStart,omitempty"`
+	NextResetAt     string                `json:"nextResetAt,omitempty"`
+	Approved        bool                  `json:"approved"`
+	PendingRequest  *OutcomeBudgetRequest `json:"pendingRequest,omitempty"`
+	// Suggested amounts from the proposal (before anything is approved).
+	SuggestedOneTimeUSD   float64 `json:"suggestedOneTimeUsd,omitempty"`
+	SuggestedRecurringUSD float64 `json:"suggestedRecurringUsd,omitempty"`
+	SuggestedPeriod       string  `json:"suggestedPeriod,omitempty"`
+}
+
+// OutcomeReading is one recorded value of the metric.
+type OutcomeReading struct {
+	ID             string  `json:"id"`
+	Value          float64 `json:"value"`
+	Note           string  `json:"note,omitempty"`
+	Source         string  `json:"source,omitempty"`
+	MeasuredAt     string  `json:"measuredAt"`
+	RecordedByName string  `json:"recordedByName,omitempty"`
+}
+
+// OutcomeTask is one item of the task plan.
+type OutcomeTask struct {
+	Key     string      `json:"key"`
+	Title   string      `json:"title"`
+	Effect  string      `json:"effect,omitempty"`
+	CostUSD float64     `json:"costUsd,omitempty"`
+	Status  IssueStatus `json:"status"`
+}
+
+// OutcomeLink is a thread or issue that works for the outcome.
+type OutcomeLink struct {
+	Kind           string      `json:"kind"` // thread | issue
+	ID             string      `json:"id"`
+	Code           string      `json:"code,omitempty"`
+	Title          string      `json:"title,omitempty"`
+	Status         string      `json:"status"`
+	CostUSD        float64     `json:"costUsd,omitempty"`
+	LastActivityAt string      `json:"lastActivityAt,omitempty"`
+	Via            string      `json:"via,omitempty"`
+	IssueStatus    IssueStatus `json:"-"`
+}
+
+// OutcomeCaptainRef is the owning captain, as much as a card shows.
+type OutcomeCaptainRef struct {
+	ID     string         `json:"id"`
+	Code   string         `json:"code,omitempty"`
+	Title  string         `json:"title"`
+	Avatar *CaptainAvatar `json:"avatar,omitempty"`
+	Status string         `json:"status,omitempty"`
+}
+
+// OutcomeReport is an acceptance report (completing, or proposing to complete).
+type OutcomeReport struct {
+	Summary  string   `json:"summary"`
+	Evidence []string `json:"evidence,omitempty"`
+	At       string   `json:"at"`
+}
+
+// OutcomePendingPlan is a plan change waiting for approval.
+type OutcomePendingPlan struct {
+	Summary     string        `json:"summary"`
+	Tasks       []OutcomeTask `json:"tasks,omitempty"`
+	RequestedAt string        `json:"requestedAt"`
+}
+
+// Outcome is a captain's measurable goal with its live numbers.
+type Outcome struct {
+	ID                string              `json:"id"`
+	WorkspaceID       string              `json:"workspaceId,omitempty"`
+	Code              string              `json:"code"`
+	CaptainID         string              `json:"captainId"`
+	Captain           *OutcomeCaptainRef  `json:"captain,omitempty"`
+	Title             string              `json:"title"`
+	Goal              string              `json:"goal,omitempty"`
+	Metric            string              `json:"metric"`
+	Unit              string              `json:"unit,omitempty"`
+	Direction         string              `json:"direction"`
+	Baseline          *float64            `json:"baseline"`
+	Target            *float64            `json:"target"`
+	Current           *float64            `json:"current"`
+	WeekChange        *float64            `json:"weekChange"`
+	Progress          *float64            `json:"progress"`
+	Status            OutcomeStatus       `json:"status"`
+	Cadence           string              `json:"cadence,omitempty"`
+	CheckAutomationID string              `json:"checkAutomationId,omitempty"`
+	Budget            OutcomeBudget       `json:"budget"`
+	Tasks             []OutcomeTask       `json:"tasks"`
+	Readings          []OutcomeReading    `json:"readings"`
+	Links             []OutcomeLink       `json:"links"`
+	PendingPlan       *OutcomePendingPlan `json:"pendingPlan,omitempty"`
+	PendingCompletion *OutcomeReport      `json:"pendingCompletion,omitempty"`
+	Report            *OutcomeReport      `json:"report,omitempty"`
+	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`
+	ProposedTurnID    string              `json:"proposedTurnId,omitempty"`
+	CreatedByKind     IssueActorKind      `json:"createdByKind,omitempty"`
+	CreatedByID       string              `json:"createdById,omitempty"`
+	CreatedByName     string              `json:"createdByName,omitempty"`
+	ApprovedByName    string              `json:"approvedByName,omitempty"`
+	ApprovedAt        string              `json:"approvedAt,omitempty"`
+	CreatedAt         string              `json:"createdAt"`
+	UpdatedAt         string              `json:"updatedAt"`
+	ClosedAt          string              `json:"closedAt,omitempty"`
+	// CanManage: the caller may approve budgets, complete or stop (captain editor or admin).
+	CanManage bool `json:"canManage"`
+}
+
+// OutcomeEvent is one entry of an outcome's activity.
+type OutcomeEvent struct {
+	ID        string         `json:"id"`
+	OutcomeID string         `json:"outcomeId,omitempty"`
+	Kind      string         `json:"kind"`
+	ActorKind IssueActorKind `json:"actorKind"`
+	ActorID   string         `json:"actorId,omitempty"`
+	ActorName string         `json:"actorName,omitempty"`
+	Summary   string         `json:"summary,omitempty"`
+	Data      map[string]any `json:"data,omitempty"`
+	ThreadID  string         `json:"threadId,omitempty"`
+	TurnID    string         `json:"turnId,omitempty"`
+	CreatedAt string         `json:"createdAt"`
+}
+
+// OutcomeDetail is an outcome with every reading and its activity.
+type OutcomeDetail struct {
+	Outcome  Outcome          `json:"outcome"`
+	Readings []OutcomeReading `json:"readings"`
+	Events   []OutcomeEvent   `json:"events"`
+}
+
+// CreateOutcomeRequest proposes (agents) or tracks (people) an outcome.
+type CreateOutcomeRequest struct {
+	CaptainID             string   `json:"captainId,omitempty"`
+	Title                 string   `json:"title,omitempty"`
+	Goal                  string   `json:"goal,omitempty"`
+	Metric                string   `json:"metric"`
+	Unit                  string   `json:"unit,omitempty"`
+	Direction             string   `json:"direction,omitempty"`
+	Baseline              *float64 `json:"baseline,omitempty"`
+	Target                *float64 `json:"target,omitempty"`
+	Cadence               string   `json:"cadence,omitempty"`
+	BudgetOneTimeUSD      float64  `json:"budgetOneTimeUsd,omitempty"`
+	BudgetRecurringUSD    float64  `json:"budgetRecurringUsd,omitempty"`
+	BudgetRecurringPeriod string   `json:"budgetRecurringPeriod,omitempty"`
+	// proposed (default) | scoping (people only: tracked right away)
+	Status string `json:"status,omitempty"`
+}
+
+// UpdateOutcomeRequest adjusts the goal. Nil fields are unchanged; ClearTarget/ClearBaseline clear.
+type UpdateOutcomeRequest struct {
+	Title      *string  `json:"title,omitempty"`
+	Goal       *string  `json:"goal,omitempty"`
+	Metric     *string  `json:"metric,omitempty"`
+	Unit       *string  `json:"unit,omitempty"`
+	Direction  *string  `json:"direction,omitempty"`
+	Baseline   *float64 `json:"baseline,omitempty"`
+	Target     *float64 `json:"target,omitempty"`
+	Cadence    *string  `json:"cadence,omitempty"`
+	PlanChange *string  `json:"planChange,omitempty"`
+}
+
+// SetOutcomeTasksRequest replaces the task plan.
+type SetOutcomeTasksRequest struct {
+	Tasks []OutcomeTask `json:"tasks"`
+	// Summary explains a plan change once running (it then needs approval).
+	Summary string `json:"summary,omitempty"`
+}
+
+// RecordOutcomeReadingRequest records a metric value.
+type RecordOutcomeReadingRequest struct {
+	Value      *float64 `json:"value"`
+	Note       string   `json:"note,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	MeasuredAt string   `json:"measuredAt,omitempty"`
+}
+
+// EditOutcomeReadingRequest edits a reading.
+type EditOutcomeReadingRequest struct {
+	Value      *float64 `json:"value,omitempty"`
+	Note       *string  `json:"note,omitempty"`
+	MeasuredAt string   `json:"measuredAt,omitempty"`
+}
+
+// RequestOutcomeBudgetRequest asks for (more) budget.
+type RequestOutcomeBudgetRequest struct {
+	OneTimeUSD      float64 `json:"oneTimeUsd"`
+	RecurringUSD    float64 `json:"recurringUsd,omitempty"`
+	RecurringPeriod string  `json:"recurringPeriod,omitempty"`
+	Reason          string  `json:"reason,omitempty"`
+}
+
+// DecideOutcomeBudgetRequest approves (possibly less) or rejects the pending budget request.
+type DecideOutcomeBudgetRequest struct {
+	Approve      bool     `json:"approve"`
+	OneTimeUSD   *float64 `json:"oneTimeUsd,omitempty"`
+	RecurringUSD *float64 `json:"recurringUsd,omitempty"`
+}
+
+// CompleteOutcomeRequest closes an outcome with an acceptance report (people), or proposes
+// completing it (agents: the owner confirms on the card).
+type CompleteOutcomeRequest struct {
+	Summary  string   `json:"summary"`
+	Evidence []string `json:"evidence,omitempty"`
+}
+
+// LinkOutcomeRequest links (or unlinks) a thread or issue.
+type LinkOutcomeRequest struct {
+	Thread string `json:"thread,omitempty"`
+	Issue  string `json:"issue,omitempty"`
+	Unlink bool   `json:"unlink,omitempty"`
+}
+
+// OutcomeProgress is how far from baseline to target the current value is (0..1), or nil.
+func OutcomeProgress(baseline, target, current *float64) *float64 {
+	if baseline == nil || target == nil || current == nil {
+		return nil
+	}
+	span := *target - *baseline
+	if span == 0 {
+		return nil
+	}
+	p := math.Max(0, math.Min(1, (*current-*baseline)/span))
+	return &p
+}
+
+// OutcomeTargetMet reports whether current reached the target in the metric's direction.
+func OutcomeTargetMet(direction string, target, current *float64) bool {
+	if target == nil || current == nil {
+		return false
+	}
+	if direction == "higher" {
+		return *current >= *target
+	}
+	return *current <= *target
+}

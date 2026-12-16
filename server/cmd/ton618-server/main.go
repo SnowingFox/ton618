@@ -813,6 +813,7 @@ func main() {
 	})
 	coordinator.SetOnTurnFinished(func(threadID string) {
 		apiServer.InvalidateThreadContextCache(threadID)
+		apiServer.OnOutcomeTurnFinished(threadID)
 		if d := activeDrain.Load(); d != nil {
 			d.PublishTurnFinished(threadID)
 		} else if gitWatcher != nil {
@@ -822,6 +823,7 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	apiServer.StartAttachmentCleanup(watchCtx)
+	apiServer.StartOutcomeBudgetWatcher(watchCtx)
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops

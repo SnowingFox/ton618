@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"log"
 	"sort"
 	"strconv"
@@ -317,10 +318,14 @@ func describeSource(src *protocol.MessageSource) string {
 	case protocol.MessageSourceTimer:
 		return "Reminder the agent set"
 	case protocol.MessageSourceOutcome:
-		if m := strings.TrimSpace(src.Metric); m != "" {
-			return "Outcome check " + m
+		lead := "Outcome · "
+		if src.AutomationID != "" || src.WakeupID != "" {
+			lead = "Outcome check "
 		}
-		return "Outcome check"
+		if m := strings.TrimSpace(src.Metric); m != "" {
+			return lead + m
+		}
+		return strings.TrimSpace(strings.TrimSuffix(lead, " · "))
 	}
 	return "User"
 }
@@ -923,6 +928,35 @@ func emitCarryoverStatus(ctx context.Context, norm *Normalizer, turnID string, i
 		Type: "tool_call_completed", TurnID: turnID, CallID: callID,
 		ToolName: protocol.CarryoverToolName, Status: string(protocol.ToolCallCompleted), CompletedAt: now,
 	})
+}
+
+// EmitActionCard adds a decision card (protocol.ActionCardToolName) to the thread's live turn,
+// so it renders inline in the transcript. False when the thread has no live turn here (the card
+// then shows through the pending request in the panel and the next wake turn).
+func (c *Coordinator) EmitActionCard(ctx context.Context, threadID string, input map[string]any) bool {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m == nil || m.normalizer == nil {
+		return false
+	}
+	reqID, _ := input["requestId"].(string)
+	callID := "action-card-" + reqID
+	if reqID == "" {
+		callID = "action-card-" + uuid.NewString()
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := m.normalizer.Emit(ctx, protocol.StreamEvent{
+		Type: "tool_call_started", TurnID: m.turnID, CallID: callID,
+		ToolName: protocol.ActionCardToolName, Input: input, StartedAt: now,
+	}); err != nil {
+		return false
+	}
+	_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+		Type: "tool_call_completed", TurnID: m.turnID, CallID: callID,
+		ToolName: protocol.ActionCardToolName, Status: string(protocol.ToolCallCompleted), CompletedAt: now,
+	})
+	return true
 }
 
 // carryoverReasonFor says why thread has no native session to resume. prevHarness is the

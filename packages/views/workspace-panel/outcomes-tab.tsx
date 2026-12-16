@@ -1,0 +1,294 @@
+import * as React from "react";
+import { ChevronLeft, ChevronRight, Plus, Target } from "lucide-react";
+import { isOpenOutcome, useOutcome, useOutcomes, type Outcome } from "@ton618/core";
+import { Button, Skeleton, cn } from "@ton618/ui";
+import { OutcomeCard, OutcomeCardSkeleton } from "../outcomes/outcome-card";
+import { OutcomeDetailSkeleton, OutcomeDetailView } from "../outcomes/outcome-detail";
+import { useOutcomeActionHandler } from "../outcomes/outcome-actions";
+import { NewOutcomeDialog } from "../outcomes/new-outcome-dialog";
+import { useOutcomeRange } from "../outcomes/use-outcome-range";
+import {
+  formatMetricValue,
+  formatUsd,
+  formatWeekChange,
+  isTowardTarget,
+  outcomeNeedsYou,
+  outcomeStatusMeta,
+  sortOutcomes,
+} from "../outcomes/outcome-model";
+import { StatusDot } from "../outcomes/outcome-card";
+import type { IssueTabRef } from "./workspace-panel-store";
+
+export function useCaptainOutcomes(captainId: string, enabled = true) {
+  const query = useOutcomes({ captainId, status: "all" }, { enabled: enabled && Boolean(captainId) });
+  const list = React.useMemo(
+    () => sortOutcomes((query.data ?? []).filter((o) => o.status !== "dismissed" && o.status !== "proposed")),
+    [query.data],
+  );
+  const open = list.filter((o) => isOpenOutcome(o.status));
+  const closed = list.filter((o) => !isOpenOutcome(o.status));
+  return { query, list, open, closed };
+}
+
+/**
+ * The captain's Outcomes tab: its open outcome as a card (one at a time), earlier ones below,
+ * and the detail view in place when a card is opened.
+ */
+export function OutcomesTab({
+  captainId,
+  focus,
+  onFocus,
+  onNavigateThread,
+  onOpenIssue,
+}: {
+  captainId: string;
+  /** Outcome (id or code) open in the detail view; null = the list. */
+  focus: string | null;
+  onFocus: (ref: string | null) => void;
+  onNavigateThread?: (threadId: string) => void;
+  onOpenIssue?: (issue: IssueTabRef) => void;
+}): React.JSX.Element {
+  const { query, open, closed } = useCaptainOutcomes(captainId);
+  const [creating, setCreating] = React.useState(false);
+
+  if (focus) {
+    return (
+      <div data-slot="outcomes-tab" className="flex flex-col px-3 py-3">
+        <PanelOutcomeDetail
+          refId={focus}
+          onBack={() => onFocus(null)}
+          onNavigateThread={onNavigateThread}
+          onOpenIssue={onOpenIssue}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div data-slot="outcomes-tab" className="flex flex-col gap-4 px-3 py-3">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h2 className="text-[15px] leading-6 font-semibold text-foreground">Outcomes</h2>
+        {!query.isLoading && open.length === 0 && (
+          <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
+            <Plus className="size-3.5" />
+            New outcome
+          </Button>
+        )}
+      </div>
+      {query.isLoading ? (
+        <OutcomeCardSkeleton />
+      ) : open.length === 0 && closed.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-dashed border-border-3 bg-popover px-6 py-8 text-center">
+          <Target className="size-4 text-muted-foreground-2" />
+          <span className="text-label font-medium text-foreground">No outcome yet</span>
+          <span className="max-w-xs text-caption text-muted-foreground-2">
+            Give this captain a number to move. Type <span className="font-mono text-foreground/80">/outcomes new</span> in its chat.
+          </span>
+        </div>
+      ) : (
+        <>
+          {open.map((o) => (
+            <OutcomeCard key={o.id} outcome={o} showCaptain={false} onOpen={(x) => onFocus(x.code || x.id)} />
+          ))}
+          {closed.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <span className="px-0.5 text-caption font-medium text-muted-foreground-2">Earlier</span>
+              <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+                {closed.map((o) => (
+                  <OutcomeRow key={o.id} outcome={o} onOpen={() => onFocus(o.code || o.id)} />
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <NewOutcomeDialog open={creating} onOpenChange={setCreating} captainId={captainId} />
+    </div>
+  );
+}
+
+function PanelOutcomeDetail({
+  refId,
+  onBack,
+  onNavigateThread,
+  onOpenIssue,
+}: {
+  refId: string;
+  onBack: () => void;
+  onNavigateThread?: (threadId: string) => void;
+  onOpenIssue?: (issue: IssueTabRef) => void;
+}): React.JSX.Element {
+  const detail = useOutcome(refId);
+  const { onAction, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
+  const [range, setRange] = useOutcomeRange();
+  const back = (
+    <button
+      type="button"
+      onClick={onBack}
+      className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+    >
+      <ChevronLeft className="size-3.5" />
+      Outcomes
+    </button>
+  );
+  if (!detail.data) {
+    return (
+      <div className="flex flex-col gap-3">
+        {back}
+        {detail.error ? <span className="text-caption text-muted-foreground-2">Outcome not found</span> : <OutcomeDetailSkeleton />}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {back}
+      <OutcomeDetailView
+        outcome={detail.data.outcome}
+        readings={detail.data.readings}
+        events={detail.data.events}
+        onAction={onAction}
+        pendingAction={pending}
+        inlineActions
+        range={range}
+        onRangeChange={setRange}
+        onNavigateThread={onNavigateThread}
+        onOpenIssue={onOpenIssue}
+      />
+      {dialogs}
+    </div>
+  );
+}
+
+function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }): React.JSX.Element {
+  const status = outcomeStatusMeta(outcome.status);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-card-hover"
+    >
+      <StatusDot tone={status.tone} />
+      <span className="min-w-0 flex-1 truncate text-label text-foreground">{outcome.metric}</span>
+      <span className="shrink-0 text-caption text-muted-foreground-1 tabular-nums">
+        {formatMetricValue(outcome.current, outcome.unit)}
+      </span>
+      <span className="shrink-0 text-micro text-muted-foreground-3">{status.label}</span>
+    </button>
+  );
+}
+
+/**
+ * Overview summary: one quiet line for the captain's open outcome (metric, value, weekly change,
+ * budget left) that opens the Outcomes tab. Hidden when there is no open outcome.
+ */
+export function OutcomesSummaryRow({
+  captainId,
+  onOpen,
+}: {
+  captainId: string;
+  onOpen: (ref?: string) => void;
+}): React.JSX.Element | null {
+  const { query, open } = useCaptainOutcomes(captainId);
+  if (query.error || (!query.isLoading && open.length === 0)) return null;
+  const o = open[0];
+  const change = o ? formatWeekChange(o.weekChange, o.unit) : null;
+  const toward = o?.weekChange != null && isTowardTarget(o.weekChange, o.direction);
+  const needsYou = o ? outcomeNeedsYou(o) : false;
+  return (
+    <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        onClick={() => onOpen()}
+        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
+      >
+        <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
+        Outcome
+        <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
+      </button>
+      {query.isLoading || !o ? (
+        <div className="flex h-[52px] items-center gap-3 px-2.5" aria-hidden="true">
+          <Skeleton className="h-4 w-40 rounded-[3px]" />
+          <Skeleton className="ml-auto h-4 w-16 rounded-[3px]" />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onOpen(o.code || o.id)}
+          data-outcome={o.code}
+          className="flex min-h-[52px] w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50"
+        >
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 truncate text-label text-foreground">{o.metric}</span>
+            <span className="ml-auto shrink-0 text-label font-medium text-foreground tabular-nums">
+              {formatMetricValue(o.current, o.unit)}
+            </span>
+            {o.target != null && (
+              <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">
+                → {formatMetricValue(o.target, o.unit)}
+              </span>
+            )}
+          </span>
+          <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground-2 tabular-nums">
+            <span className={cn("inline-flex items-center gap-1.5", needsYou && "font-medium text-foreground")}>
+              <StatusDot tone={outcomeStatusMeta(o.status).tone} needsYou={needsYou} />
+              {outcomeStatusMeta(o.status).label}
+            </span>
+            {change && (
+              <span className={cn(toward ? "text-[var(--chart-6)]" : "")}>
+                {change.arrow} {change.text}
+              </span>
+            )}
+            {o.budget.approved && (
+              <span className="ml-auto shrink-0">{formatUsd(o.budget.leftUsd)} left</span>
+            )}
+          </span>
+        </button>
+      )}
+    </section>
+  );
+}
+
+export interface OutcomeDecision {
+  key: string;
+  code: string;
+  title: string;
+  kind: "track" | "budget" | "paused" | "complete";
+}
+
+/** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
+export function useOutcomeDecisions(captainId: string): OutcomeDecision[] {
+  // status=all (everything but dismissed): `open` leaves out `proposed`, and a proposal is
+  // exactly what the owner must answer (Track goal / Dismiss).
+  const query = useOutcomes({ captainId, status: "all" }, { enabled: Boolean(captainId) });
+  return React.useMemo(() => outcomeDecisions(query.data ?? []), [query.data]);
+}
+
+/** The decisions the owner owes on these outcomes (pure; used by BotOverview's Needs you). */
+export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
+  const out: OutcomeDecision[] = [];
+  for (const o of list) {
+    if (o.canManage === false) continue;
+    if (o.status === "proposed") out.push({ key: `${o.id}:track`, code: o.code, title: `Track ${o.metric}?`, kind: "track" });
+    if (o.status === "paused_budget") out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused" });
+    else if (o.budget.pendingRequest) {
+      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(o.budget.pendingRequest.oneTimeUsd)} budget`, kind: "budget" });
+    }
+    if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
+  }
+  return out;
+}
+
+export function OutcomeNeedsYouRow({ decision, onOpen }: { decision: OutcomeDecision; onOpen: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-slot="outcome-needs-you"
+      className="flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors duration-100 hover:bg-secondary/50 focus-visible:bg-secondary/60"
+    >
+      <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
+      <span className="min-w-0 flex-1 truncate text-label text-foreground">{decision.title}</span>
+      <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{decision.code}</span>
+    </button>
+  );
+}

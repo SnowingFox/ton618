@@ -48,3 +48,7 @@ type SessionOrigin struct {
 	// thread's newest finished turn (no turns ran elsewhere since).
 	LastTurnID string `json:"lastTurnId,omitempty"`
 }
+
+// ActionCardToolName is the synthetic tool_call that shows a decision card (outcome or
+// automation request) in a captain's transcript. Input: {domain, entityId, requestId, kind}.
+const ActionCardToolName = "ton618_action_card"

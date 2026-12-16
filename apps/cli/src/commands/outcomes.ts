@@ -1,0 +1,627 @@
+import type {
+  Outcome,
+  OutcomeDetail,
+  OutcomeEvent,
+  OutcomeReading,
+  OutcomeStatus,
+} from '@ton618/core/protocol';
+import type { CAC } from 'cac';
+import pc from 'picocolors';
+import { isJsonMode, shouldColorize } from '../cli/ai-mode';
+import { withApiHints } from '../cli/api-errors';
+import { writeJson, writeLine } from '../cli/ai-output';
+import { optInt, optList, optString } from '../cli/args';
+import { SilentError } from '../errors';
+import { resolveCaptainRef, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
+import { formatRelativeTime, truncate } from '../ui/format';
+
+export type OutcomesCommandOptions = GlobalCliOptions & {
+  metric?: string;
+  unit?: string;
+  direction?: string;
+  baseline?: string | number;
+  target?: string | number;
+  goal?: string;
+  title?: string;
+  cadence?: string;
+  budget?: string;
+  oneTime?: string | number;
+  recurring?: string | number;
+  period?: string;
+  amount?: string | number;
+  reason?: string;
+  note?: string;
+  source?: string;
+  at?: string;
+  task?: string | string[];
+  summary?: string;
+  report?: string;
+  evidence?: string | string[];
+  thread?: string | number;
+  issue?: string | number;
+  unlink?: boolean;
+  status?: string;
+  mine?: boolean;
+  others?: boolean;
+  range?: string;
+  edit?: string;
+  delete?: string;
+  limit?: number | string;
+};
+
+const USAGE = `outcomes <command> [options]
+
+An outcome is one measurable, ongoing goal a captain owns: a metric with a baseline and a
+target, readings it records on its own cadence, a USD budget and a task plan. The owner decides
+on cards in the captain's chat: Track goal, then the goal and budget. Nothing is created or
+spent before those clicks.
+
+Commands (the captain's sequence):
+  propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N]
+          [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
+  measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (the first is the baseline)
+  set-goal <OC-n> --target N                      Set or move the target
+  set-tasks <OC-n> --task 'key:Title:effect:cost' ...   The plan (a flow; crew join with --flow --step)
+  propose-budget <OC-n> --one-time 240 [--recurring 8 --period monthly] [--reason '...']
+  request-budget <OC-n> --amount N --reason '...'   More budget (paused, or running low)
+  complete <OC-n> --report '...' [--evidence <url|path> ...]   Acceptance report (the owner confirms)
+  readings <OC-n> [--edit <id> <value>] [--delete <id>]
+  link <OC-n> --thread <TH-n> | --issue <code> [--unlink]
+  update <OC-n> [--title] [--unit] [--cadence] [--summary '<plan change>']
+
+Read:
+  list [--captain <id|me>] [--status <s>] [--mine|--others]
+  show <OC-n> [--range 7d|30d|90d|all]
+
+People (cards do the same in the UI):
+  track | dismiss | pause | resume | stop <OC-n>`;
+
+const STATUSES = ['proposed', 'scoping', 'awaiting_approval', 'running', 'met_monitoring', 'paused_budget', 'paused', 'completed', 'stopped', 'open', 'closed', 'all'];
+
+const STATUS_LABEL: Record<string, string> = {
+  proposed: 'proposed',
+  scoping: 'scoping',
+  awaiting_approval: 'awaiting approval',
+  running: 'running',
+  met_monitoring: 'target met · monitoring',
+  paused_budget: 'paused · budget',
+  paused: 'paused',
+  completed: 'completed',
+  stopped: 'stopped',
+  dismissed: 'dismissed',
+};
+
+/* -------------------------------------------------------------------------- */
+/* Parsing                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const parseNumber = (raw: string | number | undefined, flag: string): number | undefined => {
+  if (raw === undefined || raw === '') return undefined;
+  const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/[$,\s]/g, ''));
+  if (!Number.isFinite(n)) throw new SilentError(`${flag} must be a number (got "${raw}")`);
+  return n;
+};
+
+/** `--budget 240`, `240+8/mo`, `240+20/wk`, `8/mo` → amounts. */
+export const parseBudget = (
+  raw: string | undefined
+): { oneTimeUsd: number; recurringUsd?: number; recurringPeriod?: 'weekly' | 'monthly' } | undefined => {
+  const text = raw?.trim();
+  if (!text) return undefined;
+  const parts = text.split('+').map((p) => p.trim()).filter(Boolean);
+  let oneTime = 0;
+  let recurring: number | undefined;
+  let period: 'weekly' | 'monthly' | undefined;
+  for (const part of parts) {
+    const m = /^\$?([\d.,]+)\s*(?:\/\s*(mo|month|monthly|m|wk|week|weekly|w))?$/i.exec(part);
+    if (!m) throw new SilentError(`--budget "${raw}": use 240, 240+8/mo or 240+20/wk`);
+    const value = Number(m[1]!.replace(/,/g, ''));
+    if (!Number.isFinite(value)) throw new SilentError(`--budget "${raw}": ${m[1]} is not a number`);
+    if (m[2]) {
+      recurring = value;
+      period = /^w/i.test(m[2]) ? 'weekly' : 'monthly';
+    } else {
+      oneTime += value;
+    }
+  }
+  return { oneTimeUsd: oneTime, recurringUsd: recurring, recurringPeriod: period };
+};
+
+/** `--task 'key:Title:effect:cost'` (key, effect and cost optional; `|` separates too). */
+export const parseTaskSpec = (raw: string): { key?: string; title: string; effect?: string; costUsd?: number } => {
+  const text = raw.trim();
+  if (!text) throw new SilentError('Empty --task');
+  const sep = text.includes('|') ? '|' : ':';
+  const parts = text.split(sep).map((p) => p.trim());
+  let key: string | undefined;
+  if (parts.length > 1 && /^[a-z0-9][a-z0-9_-]{0,31}$/i.test(parts[0]!) && sep === ':') {
+    key = parts.shift()!.toLowerCase();
+  } else if (sep === '|' && parts.length === 4) {
+    key = parts.shift()!.toLowerCase() || undefined;
+  }
+  const [title = '', effect, cost] = parts;
+  if (!title) throw new SilentError(`--task "${raw}": the title is empty`);
+  const costUsd = cost ? parseNumber(cost, '--task cost') : undefined;
+  return { key, title, effect: effect || undefined, costUsd };
+};
+
+const outcomeRef = (raw: string | undefined, usage: string): string => {
+  const ref = raw?.trim();
+  if (!ref) throw new SilentError(`Usage: ton outcomes ${usage}`);
+  return /^\d+$/.test(ref) ? `OC-${ref}` : ref;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Formatting                                                                 */
+/* -------------------------------------------------------------------------- */
+
+const fmtNum = (v: number | null | undefined): string => {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '–';
+  if (Number.isInteger(v) || Math.abs(v) >= 100) return String(Math.round(v));
+  return String(Math.round(v * 100) / 100);
+};
+
+export const fmtValue = (v: number | null | undefined, unit?: string): string => {
+  const n = fmtNum(v);
+  if (n === '–') return n;
+  const u = (unit ?? '').trim();
+  if (!u) return n;
+  if (u === '%') return `${n}%`;
+  return `${n} ${u}`;
+};
+
+const fmtUsd = (v: number | undefined): string => {
+  if (v === undefined || !Number.isFinite(v)) return '$0';
+  return v < 10 && !Number.isInteger(v) ? `$${v.toFixed(2)}` : `$${Math.round(v)}`;
+};
+
+const towards = (change: number, direction: string) => (direction === 'higher' ? change > 0 : change < 0);
+
+export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
+  const p = pc.createColors(colorize);
+  const status = STATUS_LABEL[o.status] ?? o.status;
+  const value = o.current != null ? fmtValue(o.current, o.unit) : 'no readings';
+  const target = o.target != null ? ` → ${fmtValue(o.target, o.unit)}` : '';
+  let change = '';
+  if (o.weekChange) {
+    const arrow = o.weekChange < 0 ? '↓' : '↑';
+    const text = `${arrow}${fmtNum(Math.abs(o.weekChange))} wk`;
+    change = ` ${towards(o.weekChange, o.direction) ? p.green(text) : p.dim(text)}`;
+  }
+  const budget = o.budget.approved
+    ? `${fmtUsd(o.budget.leftUsd)}/${fmtUsd(o.budget.totalUsd)} left`
+    : o.budget.pendingRequest
+      ? `budget ${fmtUsd(o.budget.pendingRequest.oneTimeUsd)} requested`
+      : 'no budget';
+  const captain = o.captain?.title ? p.dim(` · ${o.captain.title}`) : '';
+  return `${p.bold(o.code.padEnd(6))} ${truncate(o.metric, 34).padEnd(34)} ${value}${target}${change}  ${p.dim(status)} · ${budget}${captain}`;
+};
+
+export const formatOutcomeList = (list: readonly Outcome[], colorize: boolean): string => {
+  if (list.length === 0) return 'No outcomes. Propose one with `ton outcomes propose --metric ... --unit ... --direction lower|higher`.';
+  return list.map((o) => formatOutcomeLine(o, colorize)).join('\n');
+};
+
+/** Readings inside a range (`7d`, `30d`, `90d`, `all`). */
+export const readingsInRange = (readings: readonly OutcomeReading[], range: string | undefined, now: Date): OutcomeReading[] => {
+  const r = (range ?? '30d').toLowerCase();
+  if (r === 'all') return [...readings];
+  const days = Number(/^(\d+)d$/.exec(r)?.[1]);
+  if (!Number.isFinite(days) || days <= 0) throw new SilentError(`--range must be 7d, 30d, 90d or all (got "${range}")`);
+  const from = now.getTime() - days * 86400000;
+  return readings.filter((x) => Date.parse(x.measuredAt) >= from);
+};
+
+/** A one-line ascii sparkline (8 levels) for the terminal. */
+export const sparkline = (values: readonly number[]): string => {
+  if (values.length === 0) return '';
+  const bars = '▁▂▃▄▅▆▇█';
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  return values.map((v) => bars[Math.min(7, Math.floor(((v - min) / span) * 7.999))]).join('');
+};
+
+export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean, range?: string): string => {
+  const p = pc.createColors(colorize);
+  const o = d.outcome;
+  const lines: string[] = [];
+  lines.push(`${p.bold(o.title)}  ${p.dim(o.code)}`);
+  lines.push(
+    `${STATUS_LABEL[o.status] ?? o.status}${o.captain?.title ? ` · ${o.captain.title}` : ''}${o.cadence ? ` · checks ${o.cadence}` : ''}`
+  );
+  lines.push('');
+  const inRange = readingsInRange(d.readings, range, now);
+  lines.push(
+    `${o.metric}: ${p.bold(fmtValue(o.current, o.unit))}  baseline ${fmtValue(o.baseline, o.unit)} · target ${fmtValue(o.target, o.unit)} (${o.direction} is better)` +
+      (o.progress != null ? ` · ${Math.round(o.progress * 100)}% of the way` : '')
+  );
+  if (inRange.length > 0) {
+    const first = inRange[0]!;
+    const delta = (inRange[inRange.length - 1]!.value - first.value);
+    lines.push(
+      `${sparkline(inRange.map((r) => r.value))}  ${inRange.length} readings in ${range ?? '30d'}` +
+        (inRange.length > 1 ? ` · ${delta < 0 ? '↓' : '↑'}${fmtNum(Math.abs(delta))} since ${first.measuredAt.slice(0, 10)}` : '')
+    );
+  }
+  const b = o.budget;
+  lines.push(
+    b.approved
+      ? `Budget: ${fmtUsd(b.leftUsd)} left of ${fmtUsd(b.totalUsd)} · ${fmtUsd(b.spentUsd)} spent` +
+          (b.recurringUsd ? ` · +${fmtUsd(b.recurringUsd)}/${b.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : '') +
+          (b.nextResetAt ? ` · resets ${b.nextResetAt.slice(0, 10)}` : '')
+      : 'Budget: none approved (measure and plan only)'
+  );
+  if (b.pendingRequest) {
+    lines.push(
+      p.yellow(`  Waiting for the owner: ${fmtUsd(b.pendingRequest.oneTimeUsd)}${b.pendingRequest.recurringUsd ? ` + ${fmtUsd(b.pendingRequest.recurringUsd)}/${b.pendingRequest.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : ''}${b.pendingRequest.reason ? ` · ${b.pendingRequest.reason}` : ''}`)
+    );
+  }
+  if (o.pendingCompletion) lines.push(p.yellow(`  Completion proposed: ${o.pendingCompletion.summary}`));
+  if (o.tasks.length > 0) {
+    lines.push('', 'Plan:');
+    for (const t of o.tasks) {
+      const mark = t.status === 'done' ? '●' : t.status === 'in_progress' ? '◐' : t.status === 'cancelled' ? '⊘' : '○';
+      lines.push(`  ${mark} ${t.title}${t.effect ? p.dim(`  ${t.effect}`) : ''}${t.costUsd ? p.dim(`  ~${fmtUsd(t.costUsd)}`) : ''}  ${p.dim(`[${t.key}]`)}`);
+    }
+  }
+  if (o.links.length > 0) {
+    lines.push('', 'Work:');
+    for (const l of o.links) {
+      if (l.kind === 'thread') {
+        lines.push(`  ${l.code ?? l.id.slice(0, 8)} ${truncate(l.title ?? '', 48)} ${p.dim(l.status)}${l.costUsd ? p.dim(` · ${fmtUsd(l.costUsd)}`) : ''}`);
+      } else {
+        lines.push(`  ${l.code} ${truncate(l.title, 48)} ${p.dim(l.status)}`);
+      }
+    }
+  }
+  if (d.events.length > 0) {
+    lines.push('', 'Activity:');
+    for (const ev of d.events.slice(-8).reverse()) {
+      lines.push(`  ${p.dim(formatRelativeTime(ev.createdAt, now).padEnd(8))} ${describeOutcomeEvent(ev, o.unit)}`);
+    }
+  }
+  return lines.join('\n');
+};
+
+export const describeOutcomeEvent = (ev: OutcomeEvent, unit?: string): string => {
+  const who = ev.actorName || ev.actorKind;
+  const n = (k: string) => (typeof ev.data?.[k] === 'number' ? (ev.data[k] as number) : undefined);
+  switch (ev.kind) {
+    case 'reading':
+      return `${who} recorded ${fmtValue(n('value'), unit)}${ev.summary ? ` · ${ev.summary}` : ''}`;
+    case 'budget_requested':
+      return `${who} asked for ${fmtUsd(n('oneTimeUsd'))}${ev.summary ? ` · ${ev.summary}` : ''}`;
+    case 'budget_approved':
+      return `${who} approved ${fmtUsd(n('oneTimeUsd'))}`;
+    case 'budget_rejected':
+      return `${who} declined the budget`;
+    case 'goal_set':
+      return `${who} set the target to ${fmtValue(n('target'), unit)}`;
+    default:
+      return `${who} ${String(ev.kind).replace(/_/g, ' ')}${ev.summary ? ` · ${ev.summary}` : ''}`;
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/* Command                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const hints = (ref?: string) => ({ feature: 'outcomes', noun: 'outcome', ref, listCommand: 'ton outcomes list' });
+
+export const runOutcomesCommand = async (
+  args: string[],
+  options: OutcomesCommandOptions,
+  runtime: TonCommandRuntime
+): Promise<number> => {
+  const [subcommand, ...rest] = args;
+  const client = runtime.createClient(options);
+  const colorize = shouldColorize(options, runtime);
+  const now = runtime.now();
+
+  const print = (o: Outcome, verb: string): number => {
+    if (isJsonMode(options)) {
+      writeJson(runtime, o);
+      return 0;
+    }
+    writeLine(runtime, `${verb} ${o.code}`);
+    writeLine(runtime, formatOutcomeLine(o, colorize));
+    return 0;
+  };
+
+  switch (subcommand) {
+    case undefined:
+    case 'list':
+    case 'ls': {
+      const captainRaw = optString(options.captain);
+      const captainId = captainRaw ? await resolveCaptainRef(client, captainRaw, runtime, options) : undefined;
+      let status = optString(options.status);
+      if (status === 'budget') status = 'paused_budget';
+      if (status && !STATUSES.includes(status)) throw new SilentError(`--status must be one of ${STATUSES.join(', ')}`);
+      const list = await withApiHints(hints(), () =>
+        client.listOutcomes({
+          captainId,
+          status: status as never,
+          startedBy: options.mine ? 'mine' : options.others ? 'others' : undefined,
+          limit: optInt(options.limit, '--limit', 1, 200),
+        })
+      );
+      if (isJsonMode(options)) {
+        writeJson(runtime, list);
+        return 0;
+      }
+      writeLine(runtime, formatOutcomeList(list, colorize));
+      return 0;
+    }
+
+    case 'show':
+    case 'get': {
+      const ref = outcomeRef(rest[0], 'show <OC-n>');
+      const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
+      if (isJsonMode(options)) {
+        writeJson(runtime, detail);
+        return 0;
+      }
+      writeLine(runtime, formatOutcomeShow(detail, now, colorize, optString(options.range)));
+      return 0;
+    }
+
+    case 'propose':
+    case 'track-metric':
+    case 'create': {
+      const metric = optString(options.metric) ?? (rest.join(' ').trim() || undefined);
+      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N]");
+      const direction = optString(options.direction) ?? 'lower';
+      if (!['lower', 'higher', 'down', 'up'].includes(direction)) throw new SilentError('--direction is lower or higher');
+      const budget = parseBudget(optString(options.budget));
+      const captainRaw = optString(options.captain);
+      const captainId = captainRaw ? await resolveCaptainRef(client, captainRaw, runtime, options) : undefined;
+      const created = await withApiHints(hints(), () =>
+        client.createOutcome({
+          captainId,
+          metric,
+          unit: optString(options.unit),
+          direction: (direction === 'up' ? 'higher' : direction === 'down' ? 'lower' : direction) as 'lower' | 'higher',
+          baseline: parseNumber(options.baseline, '--baseline') ?? null,
+          target: parseNumber(options.target, '--target') ?? null,
+          cadence: optString(options.cadence) as never,
+          title: optString(options.title),
+          goal: optString(options.goal),
+          budgetOneTimeUsd: budget?.oneTimeUsd,
+          budgetRecurringUsd: budget?.recurringUsd,
+          budgetRecurringPeriod: budget?.recurringPeriod,
+        })
+      );
+      if (isJsonMode(options)) {
+        writeJson(runtime, created);
+        return 0;
+      }
+      writeLine(
+        runtime,
+        created.status === 'proposed'
+          ? `Proposed ${created.code}: a Track goal / Dismiss card is in the chat. Nothing is tracked until the owner clicks Track goal.`
+          : `Tracking ${created.code}.`
+      );
+      writeLine(runtime, formatOutcomeLine(created, colorize));
+      return 0;
+    }
+
+    case 'measure':
+    case 'record': {
+      const ref = outcomeRef(rest[0], 'measure <OC-n> <value> [--note ...]');
+      const value = parseNumber(rest[1], '<value>');
+      if (value === undefined) throw new SilentError('Usage: ton outcomes measure <OC-n> <value> [--note ...]');
+      const reading = await withApiHints(hints(ref), () =>
+        client.recordOutcomeReading(ref, {
+          value,
+          note: optString(options.note),
+          source: optString(options.source),
+          measuredAt: optString(options.at),
+        })
+      );
+      if (isJsonMode(options)) {
+        writeJson(runtime, reading);
+        return 0;
+      }
+      writeLine(runtime, `Recorded ${fmtNum(reading.value)} on ${ref}${reading.note ? ` (${reading.note})` : ''}`);
+      return 0;
+    }
+
+    case 'readings': {
+      const ref = outcomeRef(rest[0], 'readings <OC-n> [--edit <id> <value>] [--delete <id>]');
+      const editId = optString(options.edit);
+      const delId = optString(options.delete);
+      if (editId || delId) {
+        const id = (editId ?? delId)!;
+        const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
+        const match = detail.readings.find((r) => r.id === id || r.id.startsWith(id));
+        if (!match) throw new SilentError(`No reading ${id} on ${ref}`);
+        if (delId) {
+          await client.editOutcomeReading(detail.outcome.id, match.id, { delete: true });
+          writeLine(runtime, `Deleted reading ${match.id.slice(0, 8)}`);
+          return 0;
+        }
+        const value = parseNumber(rest[1], '<value>');
+        await client.editOutcomeReading(detail.outcome.id, match.id, { value, note: optString(options.note) });
+        writeLine(runtime, `Edited reading ${match.id.slice(0, 8)}`);
+        return 0;
+      }
+      const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
+      const list = readingsInRange(detail.readings, optString(options.range) ?? 'all', now);
+      if (isJsonMode(options)) {
+        writeJson(runtime, list);
+        return 0;
+      }
+      if (list.length === 0) {
+        writeLine(runtime, `No readings on ${ref} yet.`);
+        return 0;
+      }
+      for (const r of list) {
+        writeLine(runtime, `${r.id.slice(0, 8)}  ${r.measuredAt.slice(0, 16).replace('T', ' ')}  ${fmtValue(r.value, detail.outcome.unit).padEnd(12)} ${r.note ?? ''}`);
+      }
+      return 0;
+    }
+
+    case 'set-goal':
+    case 'goal': {
+      const ref = outcomeRef(rest[0], 'set-goal <OC-n> --target N');
+      const target = parseNumber(options.target ?? rest[1], '--target');
+      if (target === undefined) throw new SilentError('Usage: ton outcomes set-goal <OC-n> --target N');
+      return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, { target })), 'Target set on');
+    }
+
+    case 'set-tasks':
+    case 'tasks':
+    case 'plan': {
+      const ref = outcomeRef(rest[0], "set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
+      const specs = optList(options.task);
+      if (specs.length === 0) throw new SilentError("Usage: ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
+      const tasks = specs.map(parseTaskSpec);
+      const o = await withApiHints(hints(ref), () => client.setOutcomeTasks(ref, { tasks }));
+      return print(o, `Plan (${tasks.length} tasks) set on`);
+    }
+
+    case 'propose-budget':
+    case 'request-budget':
+    case 'budget': {
+      let args2 = rest;
+      if (subcommand === 'budget' && rest[1] === 'request') args2 = [rest[0]!, ...rest.slice(2)];
+      const ref = outcomeRef(args2[0], 'propose-budget <OC-n> --one-time N [--recurring N --period monthly|weekly] [--reason ...]');
+      const oneTime = parseNumber(options.oneTime ?? options.amount ?? args2[1], '--one-time') ?? 0;
+      const recurring = parseNumber(options.recurring, '--recurring');
+      if (oneTime <= 0 && !recurring) throw new SilentError('Give --one-time <usd> and/or --recurring <usd>');
+      const period = optString(options.period) ?? (recurring ? 'monthly' : undefined);
+      if (period && !['monthly', 'weekly'].includes(period)) throw new SilentError('--period is monthly or weekly');
+      const o = await withApiHints(hints(ref), () =>
+        client.requestOutcomeBudget(ref, {
+          oneTimeUsd: oneTime,
+          recurringUsd: recurring,
+          recurringPeriod: period as never,
+          reason: optString(options.reason),
+        })
+      );
+      if (!isJsonMode(options)) {
+        writeLine(runtime, `Budget card sent for ${o.code}; the owner approves it in the chat. No crew work for it until then.`);
+      }
+      return print(o, 'Waiting on');
+    }
+
+    case 'complete': {
+      const ref = outcomeRef(rest[0], "complete <OC-n> --report '<acceptance report>' [--evidence ...]");
+      const summary = optString(options.report) ?? optString(options.summary);
+      if (!summary) throw new SilentError("Usage: ton outcomes complete <OC-n> --report '<acceptance report>'");
+      const o = await withApiHints(hints(ref), () =>
+        client.completeOutcome(ref, { summary, evidence: optList(options.evidence) })
+      );
+      if (!isJsonMode(options) && o.status !== 'completed') {
+        writeLine(runtime, `Completion card sent for ${o.code}; the owner confirms it. Monitoring continues until then.`);
+      }
+      return print(o, o.status === 'completed' ? 'Completed' : 'Proposed completing');
+    }
+
+    case 'link':
+    case 'unlink': {
+      const ref = outcomeRef(rest[0], 'link <OC-n> --thread <TH-n> | --issue <code>');
+      const thread = optString(options.thread);
+      const issue = optString(options.issue);
+      if (!thread && !issue) throw new SilentError('Give --thread <TH-n> or --issue <code>');
+      const o = await withApiHints(hints(ref), () =>
+        client.linkOutcome(ref, { thread, issue, unlink: subcommand === 'unlink' || Boolean(options.unlink) })
+      );
+      return print(o, subcommand === 'unlink' || options.unlink ? 'Unlinked from' : 'Linked to');
+    }
+
+    case 'update':
+    case 'adjust': {
+      const ref = outcomeRef(rest[0], 'update <OC-n> [--title] [--metric] [--unit] [--cadence] [--target] [--baseline]');
+      const patch = {
+        title: optString(options.title),
+        metric: optString(options.metric),
+        unit: optString(options.unit),
+        direction: optString(options.direction) as never,
+        cadence: optString(options.cadence) as never,
+        target: parseNumber(options.target, '--target'),
+        baseline: parseNumber(options.baseline, '--baseline'),
+        goal: optString(options.goal),
+      };
+      const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      if (Object.keys(clean).length === 0 && !optString(options.summary)) {
+        throw new SilentError('Nothing to change. Pass --title, --unit, --cadence, --target… (plan changes: set-tasks --summary)');
+      }
+      return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, clean)), 'Updated');
+    }
+
+    case 'track':
+    case 'dismiss':
+    case 'pause':
+    case 'resume':
+    case 'stop': {
+      const ref = outcomeRef(rest[0], `${subcommand} <OC-n>`);
+      const o = await withApiHints(hints(ref), () =>
+        client.outcomeAction(ref, subcommand, optString(options.reason) ? { reason: optString(options.reason) } : undefined)
+      );
+      const verbs: Record<string, string> = { track: 'Tracking', dismiss: 'Dismissed', pause: 'Paused', resume: 'Resumed', stop: 'Stopped' };
+      return print(o, verbs[subcommand]!);
+    }
+
+    case 'events':
+    case 'activity': {
+      const ref = outcomeRef(rest[0], 'events <OC-n>');
+      const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
+      if (isJsonMode(options)) {
+        writeJson(runtime, detail.events);
+        return 0;
+      }
+      const p = pc.createColors(colorize);
+      for (const ev of [...detail.events].reverse()) {
+        writeLine(runtime, `${p.dim(formatRelativeTime(ev.createdAt, now).padEnd(8))} ${describeOutcomeEvent(ev, detail.outcome.unit)}`);
+      }
+      return 0;
+    }
+
+    default:
+      throw new SilentError(`Unknown outcomes subcommand "${subcommand}". Run \`ton outcomes -h\`.`);
+  }
+};
+
+export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
+  cli
+    .command('outcomes [...args]', "Outcomes: a captain's measurable goal (metric, readings, budget, plan)")
+    .alias('outcome')
+    .alias('oc')
+    .usage(USAGE)
+    .option('--metric <name>', 'Metric name (propose, update)')
+    .option('--unit <unit>', 'Unit: min, ms, %, $, tests… (counts: leave empty)')
+    .option('--direction <dir>', 'lower | higher (is better)')
+    .option('--baseline <n>', 'Current value (propose: the baseline you measured)')
+    .option('--target <n>', 'Target value (propose, set-goal, update)')
+    .option('--goal <text>', "The owner's goal in their words (propose)")
+    .option('--title <text>', 'Short title (propose, update)')
+    .option('--cadence <c>', 'Check cadence: hourly | daily | weekly')
+    .option('--budget <spec>', 'Suggested budget on the proposal: 240, 240+8/mo, 240+20/wk')
+    .option('--one-time <usd>', 'One-time amount (propose-budget)')
+    .option('--recurring <usd>', 'Recurring amount per period (propose-budget)')
+    .option('--period <p>', 'monthly | weekly (propose-budget)')
+    .option('--amount <usd>', 'Amount (request-budget)')
+    .option('--reason <text>', 'Why (budget requests, pause, stop)')
+    .option('--note <text>', 'How you measured it (measure)')
+    .option('--source <text>', 'Where the value came from (measure)')
+    .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')
+    .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost' (set-tasks)")
+    .option('--summary <text>', 'Plan change summary / report (set-tasks, complete)')
+    .option('--report <text>', 'Acceptance report (complete)')
+    .option('--evidence <ref>', 'Evidence link or screenshot path, repeatable (complete)')
+    .option('--thread <id>', 'Thread TH-n / id (link)')
+    .option('--issue <code>', 'Issue code (link)')
+    .option('--unlink', 'Remove the link (link)')
+    .option('--status <s>', `Filter: ${STATUSES.join('|')} (list)`)
+    .option('--mine', 'Only outcomes started by you (list)')
+    .option('--others', 'Only outcomes started by others (list)')
+    .option('--range <r>', '7d | 30d | 90d | all (show, readings)')
+    .option('--edit <readingId>', 'Edit a reading (readings)')
+    .option('--delete <readingId>', 'Delete a reading (readings)')
+    .option('--limit <n>', 'Max outcomes (list)')
+    .action((args: string[] | undefined, options: OutcomesCommandOptions) =>
+      runOutcomesCommand((args ?? []).map(String), options, runtime)
+    );
+};

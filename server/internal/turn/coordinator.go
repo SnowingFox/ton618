@@ -126,6 +126,9 @@ type FleetSnapshotProvider func(ctx context.Context, workspaceID, viewerUserID s
 // OpenIssuesProvider returns open issues relevant to a bot or its project for preamble injection.
 type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error)
 
+// OutcomesProvider returns a captain's open (or proposed) outcomes with live numbers (TON-169).
+type OutcomesProvider func(ctx context.Context, captainID string) ([]protocol.Outcome, error)
+
 // RelatedThreadsProvider returns up to limit threads related to a thread (its captain, fellow
 // crew, threads on the same/parent/child issues and branch), running first, for the crew turn
 // brief.
@@ -312,6 +315,7 @@ type Coordinator struct {
 	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
 	fleetProvider      FleetSnapshotProvider
 	openIssuesProvider OpenIssuesProvider
+	outcomesProvider   OutcomesProvider
 	relatedProvider    RelatedThreadsProvider
 	relayResolver      GatewayRelayURLResolver
 	onTurnStarted      func(threadID, turnID string)
@@ -549,6 +553,13 @@ func (c *Coordinator) SetOpenIssuesProvider(fn OpenIssuesProvider) {
 	c.cfgMu.Lock()
 	c.openIssuesProvider = fn
 	c.cfgMu.Unlock()
+}
+
+// SetOutcomesProvider wires the captain preamble's "Your outcome" section.
+func (c *Coordinator) SetOutcomesProvider(fn OutcomesProvider) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	c.outcomesProvider = fn
 }
 
 // SetRelatedThreadsProvider configures the provider of related threads injected into crew turn

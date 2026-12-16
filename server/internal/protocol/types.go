@@ -74,7 +74,11 @@ const (
 	ToolKindCarryover ToolKind = "carryover"
 	ToolKindImageView ToolKind = "image_view"
 	ToolKindSchedule  ToolKind = "schedule"
-	ToolKindOther     ToolKind = "other"
+	// ToolKindActionCard: a decision card ton618 adds to a captain's turn (outcome Track goal,
+	// budget approval, completion; automation approval). Its state lives server-side; the card
+	// fetches it and its buttons call the API (TON-169).
+	ToolKindActionCard ToolKind = "action_card"
+	ToolKindOther      ToolKind = "other"
 )
 
 // ToolDisplay says how the transcript shows a tool call.
@@ -589,6 +593,9 @@ type WorkspaceEvent struct {
 	AutomationRun *AutomationRun `json:"automationRun,omitempty"`
 	// wakeup.changed: a thread's pending wake-ups changed (set, cancelled, fired).
 	Wakeup *ThreadWakeup `json:"wakeup,omitempty"`
+	// outcome.created | outcome.updated | outcome.deleted
+	OutcomeID string   `json:"outcomeId,omitempty"`
+	Outcome   *Outcome `json:"outcome,omitempty"`
 	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
 	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
 	TS     string                  `json:"ts,omitempty"`
