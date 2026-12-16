@@ -58,6 +58,9 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		} else {
 			filter.ParticipantUserID = part
 		}
+		// role=creator: only threads that user created (the sidebar, TON-161); default is
+		// creator or editor (the Threads page's My threads).
+		filter.ParticipantCreatorOnly = strings.EqualFold(strings.TrimSpace(q.Get("role")), "creator")
 	}
 	if rawCap := strings.TrimSpace(q.Get("isCaptain")); rawCap != "" {
 		b := strings.EqualFold(rawCap, "true") || rawCap == "1"

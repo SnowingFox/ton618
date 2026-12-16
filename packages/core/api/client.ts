@@ -456,6 +456,8 @@ export interface ListThreadsParams {
    * visibility: another member's private threads stay hidden.
    */
   participant?: string;
+  /** With `participant`: "creator" keeps only threads that user created (the sidebar). */
+  participantRole?: "creator";
   captainId?: string;
   isCaptain?: boolean;
   q?: string;
@@ -1653,6 +1655,7 @@ export class Ton618ApiClient {
             status: params.status,
             archived: params.archived,
             participant: params.participant,
+            role: params.participantRole,
             captainId: params.captainId,
             isCaptain: params.isCaptain,
             q: params.q,

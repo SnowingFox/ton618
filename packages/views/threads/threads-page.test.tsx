@@ -90,7 +90,7 @@ describe("ThreadsListPage", () => {
     expect(html).not.toContain("Teammate");
   });
 
-  test("All threads groups captains, threads and crew; crew starts collapsed", () => {
+  test("All threads groups captains, threads and crew; every group starts open", () => {
     const html = render("/threads?view=all", [
       [queryKeys.auth.me(), ME],
       [
@@ -106,8 +106,8 @@ describe("ThreadsListPage", () => {
     expect(html).toContain("Teammate work");
     expect(html).toContain("TH-7");
     expect(html).toContain("Crew");
-    // Crew is collapsed: its rows are not rendered until opened.
-    expect(html).not.toContain("Crew task");
+    // Crew opens like Captains and Threads (owner, 2026-12-16).
+    expect(html).toContain("Crew task");
     expect(html).not.toContain("threads-filter-chip");
   });
 
