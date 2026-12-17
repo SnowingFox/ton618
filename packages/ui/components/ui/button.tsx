@@ -18,6 +18,10 @@ import { cn } from "../../lib/utils"
  * - soft (alias secondary): a secondary fill.
  * - destructive: soft red wash + muted red text; destructiveGhost: muted red text only.
  * - default / brand map to outline, brandSubtle to soft: nothing renders as a black block.
+ * - primary: the ONE exception (owner, TON-181): a solid graphite fill (inverted to light in dark
+ *   mode), no border, for the single primary action of a decision card or row ("Approve",
+ *   "Track goal", "Complete", "Add $20"). Rounder than the family: pass `shape` (r8 | pill).
+ *   Don't use it anywhere else.
  */
 const INTENT_VARS =
   "[--intent-fg:var(--fg)] [--intent-muted:var(--muted-foreground-1)] [--intent-hover:var(--secondary)] data-[intent=danger]:[--intent-fg:var(--destructive)] data-[intent=danger]:[--intent-muted:var(--destructive)] data-[intent=danger]:[--intent-hover:var(--destructive-soft)]"
@@ -55,6 +59,14 @@ const buttonVariants = cva(
         destructiveGhost:
           "bg-transparent text-destructive hover:bg-destructive-soft focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
         link: "border-0 text-primary-ink underline-offset-4 hover:underline",
+        primary:
+          "border-transparent bg-primary text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] aria-expanded:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+      },
+      /** Corner shape: the family's 4px, a rounder 8px, or a full pill (decision primaries). */
+      shape: {
+        default: "",
+        r8: "rounded-lg",
+        pill: "rounded-full px-3.5 md:px-3.5",
       },
       size: {
         // 32px for existing call sites (TON-171 moves screens to sm screen by screen).
@@ -73,6 +85,7 @@ const buttonVariants = cva(
     defaultVariants: {
       variant: "default",
       size: "default",
+      shape: "default",
     },
   }
 )
@@ -88,6 +101,7 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  shape = "default",
   intent,
   ...props
 }: ButtonProps) {
@@ -95,7 +109,8 @@ function Button({
     <ButtonPrimitive
       data-slot="button"
       data-intent={intent === "danger" ? "danger" : undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
+      data-variant={variant === "primary" ? "primary" : undefined}
+      className={cn(buttonVariants({ variant, size, shape, className }))}
       {...props}
     />
   )

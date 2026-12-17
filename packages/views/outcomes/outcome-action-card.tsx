@@ -8,6 +8,7 @@ import {
   type OutcomeRequestView,
 } from "@ton618/core";
 import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
+import { decisionPrimary } from "./decision-primary";
 import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
 import {
   formatBudgetShape,
@@ -160,7 +161,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
       footer={
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
+            <Button {...decisionPrimary()} size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
               {busy === "track" && <DotGridLoader size={9} label="Tracking" />}
               Track goal
             </Button>
@@ -281,7 +282,7 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
             <Button
-              variant="outline"
+              {...decisionPrimary()}
               size="sm"
               disabled={busy !== null}
               onClick={() => run("complete", complete.mutateAsync({ id: outcome.id, input: { summary: report, evidence } }))}

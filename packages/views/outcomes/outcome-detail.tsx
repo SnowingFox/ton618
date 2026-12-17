@@ -47,6 +47,7 @@ import {
   ViewTabs,
   cn,
 } from "@ton618/ui";
+import { decisionPrimary } from "./decision-primary";
 import { formatRelativeTime } from "../common/format";
 import { useOptionalNavigation } from "../navigation";
 import { requestFocusTurn } from "../thread/use-focus-turn";
@@ -594,7 +595,7 @@ export function OutcomeDecisionCards({
         title="Paused · budget used up"
         body={formatBudgetSpent(outcome.budget).text}
         actions={
-          <Button variant="outline" size="sm" onClick={() => onAction("request-budget")}>
+          <Button {...decisionPrimary()} size="sm" onClick={() => onAction("request-budget")}>
             Add budget
           </Button>
         }
@@ -613,7 +614,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("reject-plan")}>
               Keep current
             </Button>
-            <Button variant="outline" size="sm" onClick={() => onAction("approve-plan")}>
+            <Button {...decisionPrimary()} size="sm" onClick={() => onAction("approve-plan")}>
               Approve
             </Button>
           </>
@@ -636,7 +637,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("resume")}>
               Keep monitoring
             </Button>
-            <Button variant="outline" size="sm" onClick={() => onAction("complete")}>
+            <Button {...decisionPrimary()} size="sm" onClick={() => onAction("complete")}>
               Complete
             </Button>
           </>

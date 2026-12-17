@@ -14,6 +14,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { decisionPrimary } from "./decision-primary";
 import { formatBudgetShape, formatMetricNumber, formatUsd, metricUnitSuffix } from "./outcome-model";
 
 /** What the captain asked for (the pending budget request). */
@@ -235,7 +236,7 @@ export function DecisionActions({
   return (
     <div data-slot="budget-decision" className={cn("flex items-center gap-1", className)}>
       <Button
-        variant="outline"
+        {...decisionPrimary()}
         size="sm"
         disabled={d.busy || (d.mode === "change" && !d.valid)}
         onClick={() => d.submit(!declining)}
