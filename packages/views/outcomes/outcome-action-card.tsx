@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Check, Flag, Repeat, Target } from "lucide-react";
 import {
-  useDecideOutcomeBudget,
   useOutcomeAction,
   useOutcomeRequest,
   useCompleteOutcome,
@@ -9,6 +8,8 @@ import {
   type OutcomeRequestView,
 } from "@ton618/core";
 import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
+import { decisionPrimary } from "./decision-primary";
+import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
 import {
   formatBudgetShape,
   formatMetricNumber,
@@ -160,7 +161,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
       footer={
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
+            <Button {...decisionPrimary} size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
               {busy === "track" && <DotGridLoader size={9} label="Tracking" />}
               Track goal
             </Button>
@@ -203,69 +204,56 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
 }
 
 function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {
-  const decide = useDecideOutcomeBudget();
-  const { busy, run } = useDecide();
   const decided = decidedState(request);
   const pending = request.state === "pending";
   const canManage = outcome.canManage !== false;
-  const oneTime = num(request.decision?.oneTimeUsd) ?? num(request.payload.oneTimeUsd) ?? 0;
-  const recurring = num(request.payload.recurringUsd);
+  const askedOneTime = num(request.payload.oneTimeUsd) ?? 0;
+  const askedRecurring = num(request.payload.recurringUsd);
   const period = String(request.payload.recurringPeriod ?? "");
-  const reason = typeof request.payload.reason === "string" ? request.payload.reason : "";
+  const ask = { oneTimeUsd: askedOneTime, recurringUsd: askedRecurring, recurringPeriod: period };
+  const grantedOneTime = num(request.decision?.oneTimeUsd) ?? askedOneTime;
+  const grantedRecurring = request.decision ? num(request.decision.recurringUsd) ?? askedRecurring : askedRecurring;
+  const note = typeof request.decision?.note === "string" ? request.decision.note : "";
+  const changed =
+    decided === "accepted" && (grantedOneTime !== askedOneTime || (askedRecurring ?? 0) !== (grantedRecurring ?? 0));
   const target = num(request.payload.target) ?? outcome.target ?? undefined;
+  const d = useBudgetDecision(outcome.id, ask);
   return (
     <CardShell
-      title={outcome.budget.approved && !decided ? "More budget" : "Goal and budget"}
+      title={outcome.title}
       decided={decided === "declined" ? null : decided}
       quiet={request.decidedByName === "superseded"}
       footer={
         pending && canManage ? (
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy !== null}
-              onClick={() => run("approve", decide.mutateAsync({ id: outcome.id, input: { approve: true } }))}
-            >
-              {busy === "approve" && <DotGridLoader size={9} label="Approving" />}
-              Approve
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy !== null}
-              onClick={() => run("decline", decide.mutateAsync({ id: outcome.id, input: { approve: false } }))}
-            >
-              Decline
-            </Button>
+          <div className="flex flex-col gap-2.5">
+            <DecisionNote d={d} placeholder={d.mode === "decline" ? "Why not? (optional)" : "A note for the captain (optional)"} />
+            <DecisionActions d={d} />
           </div>
         ) : pending ? (
           <span className="text-caption text-muted-foreground-3">Waiting for the captain's owner</span>
         ) : request.decidedByName === "superseded" ? (
           <span className="text-caption text-muted-foreground-3">Replaced by a newer request</span>
         ) : (
-          <span className="text-caption text-muted-foreground-3">
-            {decided === "accepted" ? "Approved" : "Declined"}
-            {request.decidedByName ? ` by ${request.decidedByName}` : ""}
+          <span data-slot="budget-decided-line" className="text-caption text-muted-foreground-3">
+            {budgetDecidedLine({
+              approved: decided === "accepted",
+              granted: changed ? formatBudgetShape(grantedOneTime, grantedRecurring, period) : null,
+              asked: formatBudgetShape(askedOneTime, askedRecurring, period),
+              requester: request.fromName,
+              decider: request.decidedByName,
+              note,
+            })}
           </span>
         )
       }
     >
-      <div className="flex flex-wrap gap-x-8 gap-y-2">
-        {target != null && (
-          <div className="flex flex-col gap-0.5">
-            <span className="text-caption text-muted-foreground-2">Goal</span>
-            <span className="flex items-baseline gap-1.5">
-              <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-foreground tabular-nums">
-                {formatMetricValue(target, outcome.unit)}
-              </span>
-              <span className="truncate text-label text-muted-foreground-2">{outcome.metric}</span>
-            </span>
-          </div>
-        )}
-        <Figure label={recurring ? "One-time + recurring" : "One-time"} value={formatBudgetShape(oneTime, recurring, period)} />
-      </div>
-      {reason && <span className="text-caption text-muted-foreground-2">{reason}</span>}
+      <BudgetFigures
+        outcome={outcome}
+        ask={ask}
+        d={pending ? d : undefined}
+        target={target}
+        granted={decided === "accepted" ? { oneTimeUsd: grantedOneTime, recurringUsd: grantedRecurring } : undefined}
+      />
     </CardShell>
   );
 }
@@ -294,7 +282,7 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
             <Button
-              variant="outline"
+              {...decisionPrimary}
               size="sm"
               disabled={busy !== null}
               onClick={() => run("complete", complete.mutateAsync({ id: outcome.id, input: { summary: report, evidence } }))}

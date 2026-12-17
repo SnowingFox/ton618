@@ -14,9 +14,12 @@ import {
   periodChange,
   rangeOptions,
   readingsInRange,
+  formatBudgetSpent,
   outcomeKindLabel,
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
+import { planProgress } from "../workspace-panel/outcomes-tab";
+import { budgetDecidedLine } from "./budget-decision";
 
 const DAY = 86_400_000;
 const now = Date.parse("2026-12-16T10:00:00Z");
@@ -70,6 +73,34 @@ describe("goal kind (TON-179)", () => {
     const o = { status: "met_monitoring", kind: "one_time", budget: { approved: true, totalUsd: 70, spentUsd: 18, leftUsd: 52, oneTimeUsd: 70 },
       pendingCompletion: { summary: "", at: "2026-12-17T00:00:00Z" } } as Outcome;
     expect(outcomeNeedsYou(o)).toBe(true);
+  });
+});
+
+describe("plan progress on the Overview row (TON-182)", () => {
+  test("done and skipped count as finished; needs-you is called out; no plan → null", () => {
+    const t = (status: Outcome["tasks"][number]["status"]) => ({ key: status, title: status, status });
+    expect(planProgress([t("done"), t("done"), t("cancelled"), t("in_progress"), t("needs_you")])).toEqual({ done: 3, total: 5, needsYou: 1 });
+    expect(planProgress([])).toBeNull();
+  });
+});
+
+describe("decided budget line (TON-181)", () => {
+  test("the ask is the captain's, the decision the person's", () => {
+    expect(
+      budgetDecidedLine({ approved: true, granted: "$40 + $5/mo", asked: "$80 + $10/mo", requester: "Release captain", decider: "Alex Kim", note: "start with caching" }),
+    ).toBe("Approved $40 + $5/mo of $80 + $10/mo asked by Release captain · Alex Kim: “start with caching”");
+    expect(budgetDecidedLine({ approved: true, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim" })).toBe("Approved by Alex Kim");
+    expect(budgetDecidedLine({ approved: false, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim", note: "re-plan" })).toBe(
+      "Declined by Alex Kim · “re-plan”",
+    );
+  });
+});
+
+describe("budget wording (TON-179/181)", () => {
+  test("one 'spent $x of $y' phrase, never 'left'; over budget is flagged", () => {
+    expect(formatBudgetSpent({ spentUsd: 48, totalUsd: 40 })).toEqual({ text: "spent $48 of $40", over: true });
+    expect(formatBudgetSpent({ spentUsd: 18.5, totalUsd: 70 })).toEqual({ text: "spent $19 of $70", over: false });
+    expect(formatBudgetSpent({ spentUsd: 0.4, totalUsd: 70 }).text).toBe("spent $0.40 of $70");
   });
 });
 

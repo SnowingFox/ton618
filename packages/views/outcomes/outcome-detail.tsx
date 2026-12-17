@@ -47,6 +47,7 @@ import {
   ViewTabs,
   cn,
 } from "@ton618/ui";
+import { decisionPrimary } from "./decision-primary";
 import { formatRelativeTime } from "../common/format";
 import { useOptionalNavigation } from "../navigation";
 import { requestFocusTurn } from "../thread/use-focus-turn";
@@ -55,6 +56,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
+import { BudgetFigures, DecisionActions, DecisionNote, useBudgetDecision } from "./budget-decision";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -76,6 +78,7 @@ import {
   readingsInRange,
   type OutcomeRange,
   outcomeKindLabel,
+  formatBudgetSpent,
 } from "./outcome-model";
 
 export type OutcomeDetailAction =
@@ -198,19 +201,9 @@ export function OutcomeDetailView({
             {outcome.kind === "ongoing" ? <Repeat className="text-muted-foreground-2" /> : <Flag className="text-muted-foreground-2" />}
             {outcomeKindLabel(outcome.kind)}
           </PropertyChip>
-          <PropertyChip onClick={canManage && onAction ? () => onAction("adjust") : undefined}>
-            <Clock className="text-muted-foreground-2" />
-            {outcome.cadence ? `Checks ${outcome.cadence}` : "No checks"}
-          </PropertyChip>
           <PropertyChip onClick={canManage && onAction ? () => onAction("request-budget") : undefined}>
             <BudgetRing leftFraction={budgetLeftFraction(outcome.budget)} level={level} size={13} />
-            {level === "none"
-              ? "No budget"
-              : `${formatUsd(outcome.budget.leftUsd)} / ${formatUsd(outcome.budget.totalUsd)} left`}
-          </PropertyChip>
-          <PropertyChip onClick={canManage && onAction ? () => onAction("adjust") : undefined}>
-            <Target className="text-muted-foreground-2" />
-            Target {formatMetricValue(outcome.target, outcome.unit)}
+            {level === "none" ? "No budget" : budgetChipLabel(outcome.budget)}
           </PropertyChip>
         </div>
         {inlineActions && canManage && onAction && (
@@ -272,8 +265,9 @@ export function OutcomeDetailView({
           <div className="grid grid-cols-3 gap-3 border-t-[0.5px] border-border-1 pt-3">
             <Figure label="Baseline" value={formatMetricValue(outcome.baseline, outcome.unit)} />
             <Figure label="Target" value={formatMetricValue(outcome.target, outcome.unit)}>
-              <span className="text-micro text-muted-foreground-3">
+              <span data-slot="outcome-target-meta" className="text-micro text-muted-foreground-3">
                 {outcome.direction === "lower" ? "Lower is better" : "Higher is better"}
+                {outcome.cadence ? ` · checks ${outcome.cadence}` : ""}
               </span>
             </Figure>
             <Figure label="Progress" value={progress == null ? "–" : `${Math.round(progress * 100)}%`}>
@@ -301,20 +295,20 @@ export function OutcomeDetailView({
                 ) : (
                   <>
                     {outcome.budget.recurringUsd ? "This cycle · " : "Lifetime · "}
-                    <span className={cn(level === "out" && "font-medium")}>{formatUsd(outcome.budget.leftUsd)}</span>
+                    <span className={cn(level === "out" && "font-medium")}>{formatBudgetSpent(outcome.budget).text}</span>
                     <span className="text-muted-foreground-2">
                       {" "}
-                      / {formatUsd(outcome.budget.totalUsd)} ({Math.round(budgetLeftFraction(outcome.budget) * 100)}%) left
+                      ({Math.round((outcome.budget.totalUsd > 0 ? outcome.budget.spentUsd / outcome.budget.totalUsd : 0) * 100)}%)
                     </span>
                   </>
                 )}
               </span>
-              <span className="text-caption text-muted-foreground-2 tabular-nums">
-                {formatUsd(outcome.budget.spentUsd, { cents: outcome.budget.spentUsd < 100 })} spent
-                {" · "}
-                {formatBudgetShape(outcome.budget.oneTimeUsd, outcome.budget.recurringUsd, outcome.budget.recurringPeriod)}
-                {outcome.budget.nextResetAt && ` · resets ${formatShortDate(outcome.budget.nextResetAt)}`}
-              </span>
+              {(outcome.budget.recurringUsd ?? 0) > 0 && (
+                <span className="text-caption text-muted-foreground-2 tabular-nums">
+                  {formatBudgetShape(outcome.budget.oneTimeUsd, outcome.budget.recurringUsd, outcome.budget.recurringPeriod)}
+                  {outcome.budget.nextResetAt && ` · resets ${formatShortDate(outcome.budget.nextResetAt)}`}
+                </span>
+              )}
             </div>
           </div>
           {level === "low" && (
@@ -517,6 +511,12 @@ export function OutcomeHeaderActions({
   );
 }
 
+/** The header's budget chip: "Spent $48 of $40" (same words as the board card and the captain). */
+function budgetChipLabel(budget: Outcome["budget"]): string {
+  const t = formatBudgetSpent(budget).text;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 /** A small inline confirm: the action never runs on the first click. */
 export function ConfirmButton({
   label,
@@ -585,54 +585,19 @@ export function OutcomeDecisionCards({
 }): React.JSX.Element | null {
   const cards: React.ReactNode[] = [];
   const req = outcome.budget.pendingRequest;
-  const approveBtn = (label: string) => (
-    <Button variant="outline" size="sm" onClick={() => onAction("approve-budget")} disabled={pending === "approve-budget"}>
-      {pending === "approve-budget" && <DotGridLoader size={9} label="Approving" />}
-      {label}
-    </Button>
-  );
-  const declineBtn = (
-    <Button variant="ghost" size="sm" onClick={() => onAction("reject-budget")} disabled={pending === "reject-budget"}>
-      Decline
-    </Button>
-  );
-  if (outcome.status === "paused_budget") {
+  if (req) {
+    cards.push(<BudgetRequestRow key="budget" outcome={outcome} ask={req} />);
+  } else if (outcome.status === "paused_budget") {
     cards.push(
       <DecisionCallout
         key="paused"
         icon={<CirclePause />}
-        title="Paused: budget used up"
-        body={
-          req
-            ? `${outcome.captain?.title ?? "The captain"} asks for ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)} more${req.reason ? `: ${req.reason}` : "."}`
-            : `${formatUsd(outcome.budget.spentUsd)} of ${formatUsd(outcome.budget.totalUsd)} spent. New crew work waits for more budget.`
-        }
+        title="Paused · budget used up"
+        body={formatBudgetSpent(outcome.budget).text}
         actions={
-          req ? (
-            <>
-              {declineBtn}
-              {approveBtn(`Approve ${formatUsd(req.oneTimeUsd)}`)}
-            </>
-          ) : (
-            <Button variant="outline" size="sm" onClick={() => onAction("request-budget")}>
-              Add budget
-            </Button>
-          )
-        }
-      />,
-    );
-  } else if (req) {
-    cards.push(
-      <DecisionCallout
-        key="budget"
-        icon={<CircleDollarSign />}
-        title={outcome.budget.approved ? "More budget requested" : "Goal and budget"}
-        body={`${outcome.target != null ? `Target ${formatMetricValue(outcome.target, outcome.unit)} · ` : ""}${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)}${req.reason ? ` · ${req.reason}` : ""}`}
-        actions={
-          <>
-            {declineBtn}
-            {approveBtn("Approve")}
-          </>
+          <Button {...decisionPrimary} size="sm" onClick={() => onAction("request-budget")}>
+            Add budget
+          </Button>
         }
       />,
     );
@@ -649,7 +614,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("reject-plan")}>
               Keep current
             </Button>
-            <Button variant="outline" size="sm" onClick={() => onAction("approve-plan")}>
+            <Button {...decisionPrimary} size="sm" onClick={() => onAction("approve-plan")}>
               Approve
             </Button>
           </>
@@ -672,7 +637,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("resume")}>
               Keep monitoring
             </Button>
-            <Button variant="outline" size="sm" onClick={() => onAction("complete")}>
+            <Button {...decisionPrimary} size="sm" onClick={() => onAction("complete")}>
               Complete
             </Button>
           </>
@@ -682,6 +647,41 @@ export function OutcomeDecisionCards({
   }
   if (cards.length === 0) return null;
   return <div className="flex flex-col">{cards}</div>;
+}
+
+/**
+ * A pending budget decision on the outcome page, in the Overview row style: a glyph, one title,
+ * a muted line ("Spent $48 of $40", or the captain's reason), and at the right ONE outline action
+ * ("Add $20", "Approve $80") with a ⋯ for Change amount / Decline. Change turns the amounts into
+ * inline inputs under the row; the note appears only when asked for.
+ */
+function BudgetRequestRow({ outcome, ask }: { outcome: Outcome; ask: NonNullable<Outcome["budget"]["pendingRequest"]> }): React.JSX.Element {
+  const d = useBudgetDecision(outcome.id, ask);
+  const paused = outcome.status === "paused_budget";
+  const shape = formatBudgetShape(ask.oneTimeUsd, ask.recurringUsd, ask.recurringPeriod);
+  const who = ask.auto ? "" : ask.requestedByName || outcome.captain?.title || "The captain";
+  const title = paused ? "Paused · budget used up" : outcome.budget.approved ? "More budget" : "Goal and budget";
+  const body = paused
+    ? formatBudgetSpent(outcome.budget).text
+    : `${who ? `${who} asks for ${shape}` : shape}${ask.reason ? ` · ${ask.reason}` : ""}`;
+  return (
+    <div data-slot="outcome-decision" data-kind="budget" className="flex flex-col gap-2 border-y-[0.5px] border-border-1 py-1.5">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="text-muted-foreground-2 [&_svg]:size-(--icon-sm)">{paused ? <CirclePause /> : <CircleDollarSign />}</span>
+        <span className="min-w-0 flex-1 basis-56 text-caption text-muted-foreground-1">
+          <span className="font-medium text-foreground">{title}</span>
+          <span className="text-muted-foreground-2"> · {body}</span>
+        </span>
+        <DecisionActions d={d} primaryLabel={paused ? `Add ${shape}` : `Approve ${shape}`} className="ml-auto shrink-0" />
+      </div>
+      {d.mode !== "idle" && (
+        <div className="flex flex-col gap-2.5 pb-1.5 pl-[calc(var(--icon-sm)+0.75rem)]">
+          {d.mode === "change" && <BudgetFigures outcome={outcome} ask={ask} d={d} />}
+          <DecisionNote d={d} placeholder={d.mode === "decline" ? "Why not? (optional)" : "A note for the captain (optional)"} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 function DecisionCallout({
@@ -808,10 +808,25 @@ export function activityRows(
               </>
             ),
           };
-        case "budget_approved":
-          return { ...base, icon: CircleDollarSign, text: <>{who(ev)} approved {formatUsd(num(ev, "oneTimeUsd") ?? 0)}</> };
+        case "budget_approved": {
+          const period = String(ev.data?.recurringPeriod ?? "");
+          const got = formatBudgetShape(num(ev, "oneTimeUsd") ?? 0, num(ev, "recurringUsd"), period);
+          const askedOne = num(ev, "askedOneTimeUsd");
+          const asked = askedOne != null ? formatBudgetShape(askedOne, num(ev, "askedRecurringUsd"), period) : null;
+          return {
+            ...base,
+            icon: CircleDollarSign,
+            text: (
+              <>
+                {who(ev)} approved {got}
+                {asked && asked !== got ? ` of ${asked} asked` : ""}
+                {ev.summary ? ` · “${ev.summary}”` : ""}
+              </>
+            ),
+          };
+        }
         case "budget_rejected":
-          return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget</> };
+          return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
         case "budget_warning":
           return { ...base, icon: TriangleAlert, text: <>80% of the budget spent</> };
         case "paused":

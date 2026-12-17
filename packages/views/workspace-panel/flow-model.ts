@@ -59,6 +59,27 @@ export function stepRef(step: Pick<FlowStep, "thread" | "issue" | "prs">): strin
   return step.thread?.code || step.issue?.code || (pr ? `#${pr}` : "");
 }
 
+/**
+ * The needs-you tone on Flows (owner rule: no saturated red text): the status glyph keeps its
+ * blocked shape in foreground, like the Needs you rows' emphasis.
+ */
+export const NEEDS_YOU_QUIET = "text-foreground";
+
+/** Class for a status glyph on Flows: needs-you is quiet, the rest keep their tone. */
+export function quietGlyphClass(status: string): string | undefined {
+  return status === "needs_you" ? NEEDS_YOU_QUIET : undefined;
+}
+
+/**
+ * A flow with no dependencies between its steps (TON-182): nothing to draw as a graph, so it reads
+ * as a checklist. One step, or any edge, keeps the graph.
+ */
+export function isChecklistFlow(steps: readonly Pick<FlowStep, "key" | "after">[]): boolean {
+  if (steps.length < 2) return false;
+  const known = new Set(steps.map((s) => s.key));
+  return steps.every((s) => !s.after.some((a) => known.has(a)));
+}
+
 /** Short state word for a step (waiting todo steps say so). */
 export function stepStateLabel(step: Pick<FlowStep, "status" | "waiting">): string {
   if (step.status === "todo" && step.waiting) return "Waiting";

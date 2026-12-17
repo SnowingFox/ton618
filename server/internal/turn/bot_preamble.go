@@ -306,7 +306,8 @@ const botWakeRule = "- To check back later, `ton wake` then end the turn. Create
 // or ongoing (TON-179).
 const BotOutcomesTool = "- Outcomes: on a measurable goal or a `New outcome:` message, measure it, then " +
 	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N --kind one-time|ongoing` " +
-	"(\"cut it in half\" is one-time, \"keep it under 2%\" ongoing); the owner tracks it, then approves a budget (`ton help outcomes`)."
+	"(\"cut it in half\" is one-time, \"keep it under 2%\" ongoing); the owner tracks it, then approves a budget. " +
+	"In `ton outcomes set-tasks`, mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.

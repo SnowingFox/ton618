@@ -16,7 +16,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     ["outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N] [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]", 'Captain: a Track goal / Dismiss card (nothing exists until the owner clicks)'],
     ["outcomes measure <OC-n> <value> [--note '...'] [--at <time>]", 'Record a reading (the first is the baseline)'],
     ['outcomes set-goal <OC-n> --target N', 'Set or move the target'],
-    ["outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...", 'The task plan, kept as a flow (crew join with --flow --step)'],
+    ["outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]", 'The task plan, kept as a flow (crew join with --flow --step); mark tasks that wait on others'],
     ["outcomes propose-budget <OC-n> --one-time N [--recurring N --period monthly|weekly] [--reason '...']", 'Captain: a Goal and budget card for the owner'],
     ["outcomes request-budget <OC-n> --amount N --reason '...'", 'Captain: ask for more (paused or running low)'],
     ["outcomes complete <OC-n> --report '...' [--evidence <url|path> ...]", 'Captain: the acceptance report (fills the completion card of a one-time goal at its target; the owner confirms)'],
@@ -42,7 +42,8 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Plan and budget',
       options: [
-        ["--task 'key:Title:effect:cost'", "One plan task: 'cache-deps:Cache dependencies:-1.5 min:60'"],
+        ["--task 'key:Title:effect:cost'", "One plan task: 'cache-deps:Cache dependencies:-1.5 min:60'; 'shard-e2e<cache-deps:Shard e2e:-1 min:90' waits on cache-deps"],
+        ['--after <key>=<dep>[,<dep>]', 'The same dependency as a flag. Only real dependencies; tasks without one are independent'],
         ['--one-time N / --recurring N --period monthly|weekly', 'Budget request amounts (USD)'],
         ["--reason '<why>'", 'One line the owner reads on the card'],
       ],

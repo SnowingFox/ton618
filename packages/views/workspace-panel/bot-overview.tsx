@@ -70,6 +70,7 @@ import {
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
+import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -707,7 +708,15 @@ export function BotOverview({
           <CollapsibleGroup open={!collapsed.has("needs")}>
             <div className="flex flex-col pt-0.5">
               {outcomeDecisions.map((d) => (
-                <OutcomeNeedsYouRow key={d.key} decision={d} onOpen={() => onOpenOutcome?.(d.code)} />
+                <OutcomeNeedsYouRow
+                  key={d.key}
+                  decision={d}
+                  onOpen={() => {
+                    // A budget decision links to its card in the chat (same controls there).
+                    if (d.card) requestFocusTurn(d.card);
+                    onOpenOutcome?.(d.code);
+                  }}
+                />
               ))}
               {pendingAutomations.map((a) => (
                 <NeedsYouAutomationRow key={a.id} automation={a} />

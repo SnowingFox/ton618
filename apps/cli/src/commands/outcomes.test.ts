@@ -8,6 +8,7 @@ import {
   formatOutcomeLine,
   formatOutcomeShow,
   parseBudget,
+  parseAfterSpecs,
   parseKind,
   parseTaskSpec,
   readingsInRange,
@@ -69,6 +70,13 @@ describe('parsing', () => {
     expect(parseKind('Ongoing')).toBe('ongoing');
     expect(parseKind(undefined)).toBeUndefined();
     expect(() => parseKind('weekly')).toThrow('--kind is one-time or ongoing');
+  });
+  test('task dependencies (TON-182)', () => {
+    expect(parseTaskSpec('shard-e2e<cache-deps,drop-checks:Shard the e2e job:-1 min:25')).toEqual({
+      key: 'shard-e2e', title: 'Shard the e2e job', effect: '-1 min', costUsd: 25, after: ['cache-deps', 'drop-checks'],
+    });
+    expect(parseAfterSpecs(['shard-e2e=cache-deps', 'shard-e2e=drop-checks']).get('shard-e2e')).toEqual(['cache-deps', 'drop-checks']);
+    expect(() => parseAfterSpecs(['shard-e2e'])).toThrow('--after');
   });
   test('task specs', () => {
     expect(parseTaskSpec('cache-deps:Cache dependencies:-1.5 min:60')).toEqual({
@@ -182,6 +190,20 @@ describe('ton outcomes', () => {
     expect(await runCli(['node', 'ton', 'outcomes', 'propose-budget', 'OC-1', '--one-time', '240', '--recurring', '8',
       '--reason', 'two plan tasks', '--json'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ oneTimeUsd: 240, recurringUsd: 8, recurringPeriod: 'monthly', reason: 'two plan tasks' });
+  });
+
+  test('set-tasks sends dependencies from the key and from --after', async () => {
+    const { runtime, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'PUT' && path === '/api/outcomes/OC-1/tasks') return { status: 200, body: OUTCOME };
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', 'set-tasks', 'OC-1', '--task', 'cache-deps:Cache dependencies',
+      '--task', 'drop-checks:Drop checks', '--task', 'shard-e2e<cache-deps:Shard e2e', '--after', 'shard-e2e=drop-checks', '--ai'], '/repo', runtime)).toBe(0);
+    const body = requests.at(-1)?.body as { tasks: Array<{ key?: string; after?: string[] }> };
+    expect(body.tasks.map((t) => [t.key, t.after ?? []])).toEqual([
+      ['cache-deps', []], ['drop-checks', []], ['shard-e2e', ['cache-deps', 'drop-checks']],
+    ]);
+    expect(await runCli(['node', 'ton', 'outcomes', 'set-tasks', 'OC-1', '--task', 'a:A', '--after', 'zz=a', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
   test('complete sends the acceptance report and evidence', async () => {

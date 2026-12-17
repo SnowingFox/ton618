@@ -152,9 +152,11 @@ type OutcomeBudgetRequest struct {
 	RecurringPeriod string  `json:"recurringPeriod,omitempty"`
 	Reason          string  `json:"reason,omitempty"`
 	RequestedByName string  `json:"requestedByName,omitempty"`
-	RequestedAt     string  `json:"requestedAt"`
-	ThreadID        string  `json:"threadId,omitempty"`
-	TurnID          string  `json:"turnId,omitempty"`
+	// Auto: ton618 suggested it when the budget ran out (not the captain's own ask).
+	Auto        bool   `json:"auto,omitempty"`
+	RequestedAt string `json:"requestedAt"`
+	ThreadID    string `json:"threadId,omitempty"`
+	TurnID      string `json:"turnId,omitempty"`
 }
 
 // OutcomeBudget is what the outcome may spend and has spent.
@@ -192,6 +194,12 @@ type OutcomeTask struct {
 	Effect  string      `json:"effect,omitempty"`
 	CostUSD float64     `json:"costUsd,omitempty"`
 	Status  IssueStatus `json:"status"`
+	// After: keys of the plan items this one depends on (TON-182). Empty = independent.
+	After []string `json:"after,omitempty"`
+	// Thread working on it (the step's crew), for the checklist.
+	ThreadCode string `json:"threadCode,omitempty"`
+	ThreadID   string `json:"threadId,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 // OutcomeLink is a thread or issue that works for the outcome.
@@ -363,11 +371,13 @@ type RequestOutcomeBudgetRequest struct {
 	Reason          string  `json:"reason,omitempty"`
 }
 
-// DecideOutcomeBudgetRequest approves (possibly less) or rejects the pending budget request.
+// DecideOutcomeBudgetRequest approves (the full amount or a different one) or declines the
+// pending budget request, with an optional one-line note for the captain (TON-181).
 type DecideOutcomeBudgetRequest struct {
 	Approve      bool     `json:"approve"`
 	OneTimeUSD   *float64 `json:"oneTimeUsd,omitempty"`
 	RecurringUSD *float64 `json:"recurringUsd,omitempty"`
+	Note         string   `json:"note,omitempty"`
 }
 
 // CompleteOutcomeRequest closes an outcome with an acceptance report (people), or proposes

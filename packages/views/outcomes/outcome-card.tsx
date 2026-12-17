@@ -10,6 +10,7 @@ import {
   chartKindFor,
   formatMetricNumber,
   formatPeriodChange,
+  formatBudgetSpent,
   formatUsd,
   isTargetMet,
   isTowardTarget,
@@ -137,13 +138,9 @@ export function OutcomeCard({
               <>No budget yet</>
             )
           ) : (
-            <>
-              <span className={cn(level === "out" ? "font-medium text-foreground" : "text-foreground/80")}>
-                {formatUsd(outcome.budget.leftUsd)}
-              </span>
-              {" / "}
-              {formatUsd(outcome.budget.totalUsd)} left
-            </>
+            <span data-slot="outcome-budget-spent" className={cn(level === "out" && "font-medium text-foreground")}>
+              {capitalize(formatBudgetSpent(outcome.budget).text)}
+            </span>
           )}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -189,6 +186,8 @@ export function OutcomeCard({
     </div>
   );
 }
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function StatusDot({
   tone,

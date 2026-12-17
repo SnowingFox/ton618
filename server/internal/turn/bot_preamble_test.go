@@ -597,6 +597,7 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 	for _, want := range []string{
 		"`ton outcomes propose --metric",
 		"--kind one-time|ongoing",
+		"mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel",
 		"## Your outcome",
 		"OC-3 \"Keep required CI under 5 minutes\" [ongoing, paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min",
 		"spent $248.00 of $248.00",

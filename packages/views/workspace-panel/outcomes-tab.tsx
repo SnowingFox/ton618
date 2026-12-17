@@ -15,6 +15,7 @@ import {
   outcomeNeedsYou,
   outcomeStatusMeta,
   sortOutcomes,
+  formatBudgetSpent,
 } from "../outcomes/outcome-model";
 import { StatusDot } from "../outcomes/outcome-card";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -187,6 +188,18 @@ function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void 
  * Overview summary: one quiet line for the captain's open outcome (metric, value, weekly change,
  * budget left) that opens the Outcomes tab. Hidden when there is no open outcome.
  */
+/** "4/5 plan · 1 needs you": done (or skipped) items over all items; null without a plan. */
+export function planProgress(tasks: readonly Outcome["tasks"][number][]): { done: number; total: number; needsYou: number } | null {
+  if (tasks.length === 0) return null;
+  let done = 0;
+  let needsYou = 0;
+  for (const t of tasks) {
+    if (t.status === "done" || t.status === "cancelled") done++;
+    if (t.status === "needs_you") needsYou++;
+  }
+  return { done, total: tasks.length, needsYou };
+}
+
 export function OutcomesSummaryRow({
   captainId,
   onOpen,
@@ -200,6 +213,7 @@ export function OutcomesSummaryRow({
   const change = o ? formatWeekChange(o.weekChange, o.unit) : null;
   const toward = o?.weekChange != null && isTowardTarget(o.weekChange, o.direction);
   const needsYou = o ? outcomeNeedsYou(o) : false;
+  const plan = o ? planProgress(o.tasks) : null;
   return (
     <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
       <button
@@ -244,8 +258,14 @@ export function OutcomesSummaryRow({
                 {change.arrow} {change.text}
               </span>
             )}
-            {o.budget.approved && (
-              <span className="ml-auto shrink-0">{formatUsd(o.budget.leftUsd)} left</span>
+            {plan && (
+              <span data-slot="outcome-plan-progress" className="ml-auto shrink-0">
+                {plan.done}/{plan.total} plan
+                {plan.needsYou > 0 && <span className="text-foreground"> · {plan.needsYou} needs you</span>}
+              </span>
+            )}
+            {!plan && o.budget.approved && (
+              <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
             )}
           </span>
         </button>
@@ -259,6 +279,8 @@ export interface OutcomeDecision {
   code: string;
   title: string;
   kind: "track" | "budget" | "paused" | "complete";
+  /** The decision's card in the captain's chat, when known (Needs you scrolls to it). */
+  card?: { threadId: string; turnId: string };
 }
 
 /** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
@@ -275,9 +297,12 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
   for (const o of list) {
     if (o.canManage === false) continue;
     if (o.status === "proposed") out.push({ key: `${o.id}:track`, code: o.code, title: `Track ${o.metric}?`, kind: "track" });
-    if (o.status === "paused_budget") out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused" });
-    else if (o.budget.pendingRequest) {
-      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(o.budget.pendingRequest.oneTimeUsd)} budget`, kind: "budget" });
+    const req = o.budget.pendingRequest;
+    const card = req?.threadId && req.turnId ? { threadId: req.threadId, turnId: req.turnId } : undefined;
+    if (o.status === "paused_budget") {
+      out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
+    } else if (req) {
+      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
     if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
   }

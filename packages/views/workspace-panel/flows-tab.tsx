@@ -52,7 +52,7 @@ export function FlowsSituation({ flows, captainName }: { flows: Flow[]; captainN
   const proposals = flows.reduce((n, f) => n + (f.proposals?.length ?? 0), 0);
   const parts = [
     needsYou > 0 ? (
-      <span key="n" className="text-destructive">
+      <span key="n" data-slot="flows-needs-you" className="font-medium text-foreground">
         {needsYou} need{needsYou === 1 ? "s" : ""} you
       </span>
     ) : null,

@@ -35,6 +35,7 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   source?: string;
   at?: string;
   task?: string | string[];
+  after?: string | string[];
   summary?: string;
   report?: string;
   evidence?: string | string[];
@@ -63,7 +64,8 @@ Commands (the captain's sequence):
           [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
   measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (the first is the baseline)
   set-goal <OC-n> --target N                      Set or move the target
-  set-tasks <OC-n> --task 'key:Title:effect:cost' ...   The plan (a flow; crew join with --flow --step)
+  set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]   The plan (a flow; crew join
+          with --flow --step). Mark only real dependencies; independent tasks run in parallel.
   propose-budget <OC-n> --one-time 240 [--recurring 8 --period monthly] [--reason '...']
   request-budget <OC-n> --amount N --reason '...'   More budget (paused, or running low)
   complete <OC-n> --report '...' [--evidence <url|path> ...]   Acceptance report (the owner confirms)
@@ -140,10 +142,22 @@ export const parseBudget = (
   return { oneTimeUsd: oneTime, recurringUsd: recurring, recurringPeriod: period };
 };
 
-/** `--task 'key:Title:effect:cost'` (key, effect and cost optional; `|` separates too). */
-export const parseTaskSpec = (raw: string): { key?: string; title: string; effect?: string; costUsd?: number } => {
-  const text = raw.trim();
+/**
+ * `--task 'key:Title:effect:cost'` (key, effect and cost optional; `|` separates too). A key may
+ * name what it waits on like a flow step: `'shard-e2e<cache-deps,drop-checks:Shard e2e:-1 min:25'`.
+ */
+export const parseTaskSpec = (
+  raw: string
+): { key?: string; title: string; effect?: string; costUsd?: number; after?: string[] } => {
+  let text = raw.trim();
   if (!text) throw new SilentError('Empty --task');
+  // `key<pred,pred:...`: dependencies in the key, as in `ton flows create --step`.
+  let after: string[] | undefined;
+  const dep = /^([a-z0-9][a-z0-9_-]{0,31})<([a-z0-9_,\s-]+?)([:|])/i.exec(text);
+  if (dep) {
+    after = dep[2]!.split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
+    text = `${dep[1]}${dep[3]}${text.slice(dep[0].length)}`;
+  }
   const sep = text.includes('|') ? '|' : ':';
   const parts = text.split(sep).map((p) => p.trim());
   let key: string | undefined;
@@ -155,7 +169,20 @@ export const parseTaskSpec = (raw: string): { key?: string; title: string; effec
   const [title = '', effect, cost] = parts;
   if (!title) throw new SilentError(`--task "${raw}": the title is empty`);
   const costUsd = cost ? parseNumber(cost, '--task cost') : undefined;
-  return { key, title, effect: effect || undefined, costUsd };
+  if (after?.length && !key) throw new SilentError(`--task "${raw}": a task with dependencies needs a key ('key<dep:Title')`);
+  return after?.length ? { key, title, effect: effect || undefined, costUsd, after } : { key, title, effect: effect || undefined, costUsd };
+};
+
+/** `--after shard-e2e=cache-deps,drop-checks` (repeatable): dependencies by task key. */
+export const parseAfterSpecs = (raw: readonly string[]): Map<string, string[]> => {
+  const out = new Map<string, string[]>();
+  for (const spec of raw) {
+    const m = /^\s*([a-z0-9][a-z0-9_-]{0,31})\s*=\s*([a-z0-9_,\s-]+)$/i.exec(spec);
+    if (!m) throw new SilentError(`--after "${spec}": use <task-key>=<key>[,<key>]`);
+    const deps = m[2]!.split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
+    out.set(m[1]!.toLowerCase(), [...(out.get(m[1]!.toLowerCase()) ?? []), ...deps]);
+  }
+  return out;
 };
 
 const outcomeRef = (raw: string | undefined, usage: string): string => {
@@ -491,6 +518,12 @@ export const runOutcomesCommand = async (
       const specs = optList(options.task);
       if (specs.length === 0) throw new SilentError("Usage: ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
       const tasks = specs.map(parseTaskSpec);
+      const afterByKey = parseAfterSpecs(optList(options.after));
+      for (const [key, deps] of afterByKey) {
+        const task = tasks.find((t) => t.key === key);
+        if (!task) throw new SilentError(`--after ${key}=…: no task has the key "${key}"`);
+        task.after = [...(task.after ?? []), ...deps];
+      }
       const o = await withApiHints(hints(ref), () => client.setOutcomeTasks(ref, { tasks }));
       return print(o, `Plan (${tasks.length} tasks) set on`);
     }
@@ -623,7 +656,8 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--note <text>', 'How you measured it (measure)')
     .option('--source <text>', 'Where the value came from (measure)')
     .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')
-    .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost' (set-tasks)")
+    .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost', or 'key<dep:Title:...' when it waits on another task (set-tasks)")
+    .option('--after <spec>', 'Dependency, repeatable: <task-key>=<key>[,<key>] (set-tasks)')
     .option('--summary <text>', 'Plan change summary / report (set-tasks, complete)')
     .option('--report <text>', 'Acceptance report (complete)')
     .option('--evidence <ref>', 'Evidence link or screenshot path, repeatable (complete)')

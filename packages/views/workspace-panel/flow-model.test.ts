@@ -10,6 +10,7 @@ import {
   orderFlows,
   stepStateLabel,
   topoSteps,
+  isChecklistFlow,
 } from "./flow-model";
 
 let pos = 0;
@@ -116,5 +117,19 @@ describe("PRs + order", () => {
     const fs = [flow({ code: "FL-1" }), flow({ code: "FL-2" }), flow({ code: "FL-3" })];
     expect(applyFlowOrder(fs, ["FL-3", "FL-1", "FL-9"]).map((f) => f.code)).toEqual(["FL-2", "FL-3", "FL-1"]);
     expect(applyFlowOrder(fs, undefined).map((f) => f.code)).toEqual(["FL-1", "FL-2", "FL-3"]);
+  });
+});
+
+describe("checklist flows (TON-182)", () => {
+  const st = (key: string, after: string[] = []) => ({ key, after });
+  test("steps with no dependencies read as a checklist", () => {
+    expect(isChecklistFlow([st("a"), st("b"), st("c")])).toBe(true);
+  });
+  test("any edge (or a single step) keeps the graph", () => {
+    expect(isChecklistFlow([st("a"), st("b", ["a"])])).toBe(false);
+    expect(isChecklistFlow([st("a")])).toBe(false);
+  });
+  test("an edge to a step that no longer exists doesn't count", () => {
+    expect(isChecklistFlow([st("a", ["gone"]), st("b")])).toBe(true);
   });
 });
