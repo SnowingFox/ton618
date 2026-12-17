@@ -617,7 +617,7 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 
 // TON-179: the outcome section trusts the captain's judgment. It says it owns the outcome and
 // names what is wrong (pacing to a cadence/budget/date, waiting for the next check, holding back
-// spend, leaving a met one-time goal open). It sets no pace or cost rules and never frames the
+// spend, measuring differently from earlier readings (TON-192), leaving a met one-time goal open). It sets no pace or cost rules and never frames the
 // budget as something to save.
 func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
 	base, target, cur := 7.9, 5.0, 4.6
@@ -638,6 +638,7 @@ func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
 		"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);",
 		"- waiting for the next check when you already know the next step;",
 		"- holding back spend that would reach the target sooner;",
+		"- measuring differently from earlier readings (another window, statistic or population); keep the same or a comparable method, and say so in the note if it had to change;",
 		"- leaving a one-time outcome open after its target is met",
 		"[one-time, met_monitoring]",
 		"spent $18.50 of $70.00",

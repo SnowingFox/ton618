@@ -446,13 +446,15 @@ func BuildBotPreamble(in BotPreambleInput) string {
 }
 
 // OutcomeOwnership opens the "Your outcome" section (TON-179): ownership and trust, then what is
-// wrong. No pacing or cost rules on purpose; everything else is the captain's judgment.
+// wrong. No pacing or cost rules on purpose; everything else is the captain's judgment. TON-192:
+// readings are only comparable when measured the same way, so changing the method is on the list.
 const OutcomeOwnership = "## Your outcome\n" +
 	"You own this outcome; how you reach the target is your call. Only measure and plan until the owner approves a budget. " +
 	"Only crew working for it count toward its budget: start them on its plan (`--flow <plan> --step <key>`) or with `--outcome <OC-n>`; crew for other work never use its plan flow. What's wrong:\n" +
 	"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);\n" +
 	"- waiting for the next check when you already know the next step;\n" +
 	"- holding back spend that would reach the target sooner;\n" +
+	"- measuring differently from earlier readings (another window, statistic or population); keep the same or a comparable method, and say so in the note if it had to change;\n" +
 	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report)."
 
 // OutcomeOngoingHold is the one line an ongoing outcome gets.

@@ -195,10 +195,13 @@ func TestOutcomeGoalKindTransitions(t *testing.T) {
 }
 
 // TestOutcomeCheckPromptIsNeutral (TON-179): the scheduled check asks for the reading and leaves
-// the next step to the captain, with no pacing words.
+// the next step to the captain, with no pacing words. TON-192: measured the same way as the
+// previous readings, with the window and sample size noted.
 func TestOutcomeCheckPromptIsNeutral(t *testing.T) {
 	got := OutcomeCheckPrompt(protocol.Outcome{Code: "OC-7", Metric: "Flaky tests"})
-	want := "Outcome check for OC-7 (Flaky tests): record the reading with `ton outcomes measure OC-7 <value> --note '<how>'`, then decide what, if anything, to do next."
+	want := "Outcome check for OC-7 (Flaky tests): measure it the same way as the previous readings (same window and statistic) " +
+		"and note the window and sample size: `ton outcomes measure OC-7 <value> --note '<how; window; sample size>'`. " +
+		"Then decide what, if anything, to do next."
 	if got != want {
 		t.Fatalf("prompt = %q\nwant      %q", got, want)
 	}
