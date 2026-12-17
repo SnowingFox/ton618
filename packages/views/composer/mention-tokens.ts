@@ -219,9 +219,17 @@ function isMentionStart(text: string, at: number): boolean {
   return !/[A-Za-z0-9_.+-]/.test(text[at - 1] ?? "");
 }
 
-/** A mention ends at the end, or before anything that would extend an ASCII token. */
-function isMentionEnd(text: string, end: number): boolean {
-  if (end >= text.length) return true;
+/** A composer chip (`@` + icon slot + name): one unit, whatever is typed right after it. */
+function isChipKey(key: string): boolean {
+  return key.startsWith(`@${MENTION_ICON_SLOT}`);
+}
+
+/**
+ * A mention ends at the end, or before anything that would extend an ASCII token. A chip needs
+ * no boundary: typing `-` right after it must not turn it back into text and drop the mention.
+ */
+function isMentionEnd(text: string, end: number, key: string): boolean {
+  if (end >= text.length || isChipKey(key)) return true;
   return !/[A-Za-z0-9_\-/]/.test(text[end] ?? "");
 }
 
@@ -245,7 +253,7 @@ export function findMentions(
   while (i >= 0) {
     let next = i + 1;
     if (isMentionStart(text, i)) {
-      const key = sorted.find((k) => text.startsWith(k, i) && isMentionEnd(text, i + k.length));
+      const key = sorted.find((k) => text.startsWith(k, i) && isMentionEnd(text, i + k.length, k));
       if (key) {
         // The n-th occurrence of a shared string is the n-th attachment written that way.
         const infos = keys.get(key)!;
@@ -303,18 +311,29 @@ export function toWireText(text: string, attachments: readonly TurnAttachment[] 
   const matches = findMentions(text, mentionKeyMap(attachments, "composer"));
   const wire = replaceMentions(text, matches, (m) => {
     const att = m.attachmentId ? byId.get(m.attachmentId) : undefined;
-    return att ? `@${mentionWireToken(att)}` : m.text;
+    if (!att) return m.text;
+    // `ton618` + a typed `-` would read as `@captain:ton618-`: keep the token whole.
+    const glued = m.end < text.length && /[A-Za-z0-9_\-/]/.test(text[m.end] ?? "");
+    return `@${mentionWireToken(att)}${glued ? " " : ""}`;
   });
   return wire.split(`@${MENTION_ICON_SLOT}`).join("@");
 }
 
-/** Message text → composer text: wire and legacy tokens of known attachments become chips. */
+/**
+ * Message text → composer text (a rewound or restored message): the wire tokens of its
+ * attachments, and the old unprefixed tokens of attachments sent before tokens, become chips.
+ * Chips already in the text are kept as they are (an `@TH-2` inside a chip's title is not a
+ * mention), so running it again changes nothing.
+ */
 export function toDisplayText(text: string, attachments: readonly TurnAttachment[] | undefined): string {
+  if (!text.includes("@")) return text;
   const byId = new Map((attachments ?? []).map((a) => [a.id, a]));
-  const keys = mentionKeyMap(attachments, "any");
-  for (const att of attachments ?? []) keys.delete(mentionDisplayText(att));
+  const keys = mentionKeyMap(attachments, "message");
+  const chips = mentionKeyMap(attachments, "composer");
+  for (const [key, infos] of chips) keys.set(key, infos);
   const matches = findMentions(text, keys);
   return replaceMentions(text, matches, (m) => {
+    if (isChipKey(m.text)) return m.text;
     const att = m.attachmentId ? byId.get(m.attachmentId) : undefined;
     return att ? mentionDisplayText(att) : m.text;
   });

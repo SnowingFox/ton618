@@ -925,8 +925,6 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186).
-	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
 		c.crewWaker.ResetBot(thread.ID)
 	}
@@ -941,6 +939,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
+	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
+	// resolved as the user the turn acts for.
+	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())

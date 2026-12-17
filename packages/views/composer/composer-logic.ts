@@ -181,7 +181,9 @@ export function getActiveMentionToken(
   // The caret sits just after a chip's `@` (its icon slot follows): that is not a new mention.
   if (text[caretPos] === MENTION_ICON_SLOT) return null;
   const before = text.slice(0, caretPos);
-  const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+  // A new mention starts after a real space, not after the no-break spaces inside a chip's name
+  // (a thread titled "Reply to @bob" must not reopen the menu at the chip's end).
+  const match = /(?:^|[^\S\u00a0\u2007])@([^\s@]*)$/.exec(before);
   if (!match) return null;
   const query = match[1] ?? "";
   const start = caretPos - query.length - 1;

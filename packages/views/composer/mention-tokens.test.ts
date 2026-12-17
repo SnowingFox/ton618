@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TurnAttachment } from "@ton618/core";
-import { splitMentionSegments, tokenizeComposerText } from "./composer-logic";
+import { getActiveMentionToken, splitMentionSegments, tokenizeComposerText } from "./composer-logic";
 import {
   MENTION_ICON_SLOT,
   findMentions,
@@ -105,6 +105,34 @@ describe("mentions that read the same", () => {
   test("the same entity twice is one attachment", () => {
     const twice = `${mentionDisplayText(ops)} and ${mentionDisplayText(ops)}`;
     expect(toWireText(twice, [ops])).toBe("@captain:ops and @captain:ops");
+  });
+});
+
+describe("review findings (TON-186)", () => {
+  const ops: TurnAttachment = { id: "captain:o", kind: "captain", name: "ops", ref: "TH-5", token: "captain:ops" };
+  const al: TurnAttachment = { id: "person:a", kind: "person", name: "Al", ref: "al@example.com", token: "person:al" };
+  test("a half-typed @ops / @Al stays text (only sent tokens and old tokens of untokened attachments convert)", () => {
+    expect(toDisplayText(`${mentionDisplayText(ops)} and @ops`, [ops])).toBe(`${mentionDisplayText(ops)} and @ops`);
+    expect(toDisplayText("hi @Al", [al])).toBe("hi @Al");
+    expect(toDisplayText("hi @captain:ops", [ops])).toBe(`hi ${mentionDisplayText(ops)}`);
+  });
+  test("restoring is stable: an @TH-2 inside a chip's title is not a mention", () => {
+    const a: TurnAttachment = { id: "thread:a", kind: "thread", name: "see @TH-2", ref: "TH-1" };
+    const b: TurnAttachment = { id: "thread:b", kind: "thread", name: "see @TH-1", ref: "TH-2" };
+    const once = toDisplayText("@TH-1 and @TH-2", [a, b]);
+    expect(once).toBe(`${mentionDisplayText(a)} and ${mentionDisplayText(b)}`);
+    expect(toDisplayText(once, [a, b])).toBe(once);
+  });
+  test("typing - right after a chip keeps the mention and sends a whole token", () => {
+    const draft = `${mentionDisplayText(ops)}-bot`;
+    expect(pruneMentionAttachments(draft, [ops]).map((x) => x.id)).toEqual(["captain:o"]);
+    expect(toWireText(draft, [ops])).toBe("@captain:ops -bot");
+  });
+  test("an @ inside a chip's name never reopens the picker; a real space does", () => {
+    const t: TurnAttachment = { id: "thread:r", kind: "thread", name: "Reply to @bob", ref: "TH-7" };
+    const draft = `see ${mentionDisplayText(t)}`;
+    expect(getActiveMentionToken(draft, draft.length)).toBeNull();
+    expect(getActiveMentionToken(`${draft} @bo`, draft.length + 4)).toEqual({ start: draft.length + 1, query: "bo" });
   });
 });
 

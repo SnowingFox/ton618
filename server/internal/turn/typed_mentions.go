@@ -17,7 +17,8 @@ import (
 // attachment: resolveTypedMentions adds one, so the agent sees the same line either way.
 
 // typedMentionRE matches `@kind:value` at the start of the text or after a non-word character.
-var typedMentionRE = regexp.MustCompile(`(?:^|[^\w.+-])@(captain|thread|issue):([^\s@]+)`)
+// The value stops at separators (`,` `;` brackets, quotes), so `@captain:a,@captain:b` is two.
+var typedMentionRE = regexp.MustCompile(`(?:^|[^\w.+-])@(captain|thread|issue):([^\s@,;()\[\]{}<>"'，。！？；：、（）【】「」『』]+)`)
 
 // trailingMentionPunct is punctuation that ends a sentence, not the token.
 const trailingMentionPunct = ".,!?;:)]}'\"…。，！？；：、）】」』"
@@ -195,7 +196,7 @@ func (c *Coordinator) withTypedMentions(
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	viewer := TurnActingUser(thread, senderUserID)
+	viewer := c.typedMentionViewer(lookupCtx, thread, senderUserID)
 	extra := ResolveTypedMentions(lookupCtx, store, thread.WorkspaceID, viewer, text, atts)
 	if len(extra) == 0 {
 		return atts
@@ -203,6 +204,20 @@ func (c *Coordinator) withTypedMentions(
 	out := make([]protocol.TurnAttachment, 0, len(atts)+len(extra))
 	out = append(out, atts...)
 	return append(out, extra...)
+}
+
+// typedMentionViewer is whose visibility resolves typed mentions: the sender, else whom the turn
+// acts for. An integration thread with no sender (a system wake) acts for the last person who
+// wrote in that chat, never for the captain's owner, so the owner's private threads stay out
+// (TON-134); with nobody known, only workspace threads resolve.
+func (c *Coordinator) typedMentionViewer(ctx context.Context, thread protocol.Thread, senderUserID string) string {
+	if s := strings.TrimSpace(senderUserID); s != "" {
+		return s
+	}
+	if thread.IntegrationBotID != "" && !thread.IsCaptain {
+		return c.lastIntegrationSender(ctx, thread.ID)
+	}
+	return TurnActingUser(thread, "")
 }
 
 // withTypedMentionsFor is withTypedMentions for a thread id: the thread is loaded only when the

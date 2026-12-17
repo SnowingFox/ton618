@@ -57,6 +57,10 @@ func TestParseTypedMentions(t *testing.T) {
 			t.Fatalf("token %d = %q, want %q", i, tm.Token(), want[i])
 		}
 	}
+	pair := ParseTypedMentions("@captain:a,@captain:b; (@thread:TH-1)")
+	if len(pair) != 3 || pair[0].Value != "a" || pair[1].Value != "b" || pair[2].Value != "TH-1" {
+		t.Fatalf("separators end a token: %+v", pair)
+	}
 	if ParseTypedMentions("plain @TH-74 and @someone") != nil {
 		t.Fatal("unprefixed tokens are not typed mentions")
 	}
@@ -117,5 +121,29 @@ func TestResolveTypedMentions(t *testing.T) {
 	mine := ResolveTypedMentions(context.Background(), store, "ws", "u-other", "@thread:TH-99", nil)
 	if len(mine) != 1 || mine[0].Ref != "TH-99" {
 		t.Fatalf("creator should resolve their private thread: %+v", mine)
+	}
+}
+
+// A system wake on an integration thread (no sender) resolves typed mentions as the chat's last
+// sender, never as the captain's owner: the owner's private threads stay out of its prompt.
+func TestTypedMentionViewerOnIntegrationThread(t *testing.T) {
+	store := newCheckoutTestStore()
+	store.threads["int-1"] = protocol.Thread{ID: "int-1", IntegrationBotID: "cap-1", CreatedByUserID: "u-owner"}
+	store.threads["plain"] = protocol.Thread{ID: "plain", CreatedByUserID: "u-owner"}
+	c := NewCoordinator(store, nil, nil, nil, nil)
+	ctx := context.Background()
+
+	if got := c.typedMentionViewer(ctx, store.threads["int-1"], ""); got != "" {
+		t.Fatalf("no chat sender yet: want nobody (workspace threads only), got %q", got)
+	}
+	store.turns["t1"] = protocol.TurnRecord{ID: "t1", ThreadID: "int-1", TurnIndex: 1, UserID: "u-chat"}
+	if got := c.typedMentionViewer(ctx, store.threads["int-1"], ""); got != "u-chat" {
+		t.Fatalf("system wake: want the last chat sender, got %q", got)
+	}
+	if got := c.typedMentionViewer(ctx, store.threads["int-1"], "u-sender"); got != "u-sender" {
+		t.Fatalf("an explicit sender wins, got %q", got)
+	}
+	if got := c.typedMentionViewer(ctx, store.threads["plain"], ""); got != "u-owner" {
+		t.Fatalf("a plain thread acts for its owner, got %q", got)
 	}
 }

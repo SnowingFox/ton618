@@ -211,8 +211,11 @@ export function ComposerCard({
   );
   const setStoreDraft = useComposerStore((s) => s.setDraft);
   const value = valueProp ?? storeDraft;
+  /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
+  const ownValueRef = React.useRef<string | undefined>(undefined);
   const onChange = React.useCallback(
     (next: string) => {
+      ownValueRef.current = next;
       if (onChangeProp) onChangeProp(next);
       else if (draftKey) setStoreDraft(draftKey, next);
     },
@@ -764,21 +767,32 @@ export function ComposerCard({
     return true;
   };
 
-  /** A collapsed caret never rests inside a chip: it moves to the edge it was heading to. */
+  /** The arrow key that moved the caret last, so it steps over a chip the way it was going. */
+  const caretKeyRef = React.useRef<string | null>(null);
+
+  /**
+   * A collapsed caret never rests inside a chip: Left/Right step over it, anything else (a
+   * click) lands on the nearer edge.
+   */
   const snapCaretOutOfChip = (el: HTMLTextAreaElement): number => {
+    const key = caretKeyRef.current;
+    caretKeyRef.current = null;
     const pos = el.selectionStart ?? 0;
     if (pos !== el.selectionEnd) return pos;
     const seg = segments.find((s) => s.kind === "mention" && s.attachmentId && pos > s.start && pos < s.end);
     if (!seg) return pos;
     const target =
-      caretPos <= seg.start ? seg.end : caretPos >= seg.end ? seg.start : pos - seg.start < seg.end - pos ? seg.start : seg.end;
+      key === "ArrowLeft" ? seg.start : key === "ArrowRight" ? seg.end : pos - seg.start < seg.end - pos ? seg.start : seg.end;
     el.setSelectionRange(target, target);
     return target;
   };
 
-  // A draft put back in the composer (a rewind, a failed send) holds the sent `@captain:ton618`
-  // tokens: show them as chips again.
+  // A draft put back in the composer from outside (a rewind, a failed send) holds the sent
+  // `@captain:ton618` tokens: show them as chips again. Never while typing: a half-typed `@op`
+  // must stay text.
   React.useEffect(() => {
+    if (value === ownValueRef.current) return;
+    ownValueRef.current = value;
     if (!value.includes("@") || mentionTokens.size === 0) return;
     const display = toDisplayText(value, attachments);
     if (display !== value) onChange(display);
@@ -987,6 +1001,7 @@ export function ComposerCard({
     }
 
     if (deleteChip(event)) return;
+    caretKeyRef.current = event.key === "ArrowLeft" || event.key === "ArrowRight" ? event.key : null;
 
     if (event.key === "Escape" && intake.isWaitingToSend) {
       event.preventDefault();
