@@ -412,7 +412,7 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.db.CreateOutcome(ctx, db.NewOutcome{
 		WorkspaceID: captain.WorkspaceID, CaptainID: captain.ID, Title: in.Title, Goal: in.Goal,
-		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Baseline: in.Baseline, Target: in.Target,
+		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Kind: in.Kind, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
 		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff,
@@ -470,7 +470,7 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
-		Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence}
+		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence}
 	data := map[string]any{}
 	if in.Target != nil {
 		data["target"] = *in.Target
@@ -484,9 +484,19 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 	if in.Cadence != nil {
 		u.Events = append(u.Events, db.OutcomeEventInput{Kind: "cadence", Summary: protocol.NormalizeOutcomeCadence(*in.Cadence)})
 	}
+	kindChanged := in.Kind != nil && protocol.NormalizeOutcomeKind(*in.Kind) != st.Outcome.Kind
+	if kindChanged {
+		u.Events = append(u.Events, db.OutcomeEventInput{Kind: "goal_kind", Summary: protocol.NormalizeOutcomeKind(*in.Kind)})
+	}
 	if err := s.db.UpdateOutcome(s.issueActorContext(r), st.Outcome.ID, u); err != nil {
 		writeOutcomeError(w, err, "outcome not found")
 		return
+	}
+	if kindChanged || in.Target != nil || in.Direction != nil {
+		// A one-time goal already at its (new) target gets its completion card now.
+		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
+			s.applyTargetTransition(s.issueActorContext(r), r, after.Outcome)
+		}
 	}
 	s.respondOutcome(w, r, st.Outcome.ID, &captain, func(o protocol.Outcome) {
 		if in.Cadence != nil {
@@ -634,9 +644,11 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 				}
 				u.Status = &next
 			}
-			if o.PendingCompletion != nil {
-				// "Keep monitoring" on a completion card.
-				if err := s.decidePending(ctx, o.ID, "complete", false, nil, u); err != nil {
+			if o.PendingCompletion != nil && !protocol.IsPausedOutcome(o.Status) {
+				// "Keep monitoring" on a completion card (resuming a paused outcome only un-pauses it
+				// and leaves its completion card waiting): remembered, so a one-time outcome that meets
+				// its target again doesn't get another card (the captain can still propose one).
+				if err := s.decidePending(ctx, o.ID, "complete", false, map[string]any{"keep": true}, u); err != nil {
 					writeOutcomeError(w, err, "outcome not found")
 					return
 				}
@@ -668,6 +680,9 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 		s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
 			if action == "track" || action == "resume" {
 				s.syncOutcomeCheck(r.Context(), r, out)
+			}
+			if action == "resume" && out.Status == protocol.OutcomeMetMonitoring {
+				s.offerOutcomeCompletion(r.Context(), r, out) // a one-time goal resumed at its target
 			}
 			if action == "pause" && out.CheckAutomationID != "" && s.outcomeScheduler != nil {
 				_ = s.outcomeScheduler.SetEnabled(r.Context(), out.CheckAutomationID, true) // checks continue while paused
@@ -737,8 +752,31 @@ func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
 	}
 	if role != outcomeRoleManager {
 		threadID, turnID := s.outcomeCardPlacement(r, captain)
-		rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "complete", map[string]any{"summary": summary, "evidence": evidence},
-			threadID, turnID, &db.OutcomeEventInput{Kind: "complete_requested", Summary: summary})
+		payload := map[string]any{"summary": summary, "evidence": evidence}
+		ev := &db.OutcomeEventInput{Kind: "complete_requested", Summary: summary}
+		// The report fills the completion card the server posted at the target (TON-179) rather
+		// than replacing it; that card is emitted again only when it never reached a transcript.
+		if auto := s.pendingAutoCompletion(ctx, o.ID); auto != nil {
+			payload["auto"] = true
+			placeThread, placeTurn := "", ""
+			if auto.TurnID == "" {
+				placeThread, placeTurn = threadID, turnID
+			}
+			rq, err := s.db.FillOutcomeRequest(ctx, auto.ID, payload, placeThread, placeTurn, ev)
+			if err == nil {
+				if auto.TurnID == "" {
+					s.emitOutcomeCard(ctx, threadID, o, rq)
+				}
+				s.respondOutcome(w, r, o.ID, &captain, nil)
+				return
+			}
+			if !errors.Is(err, db.ErrNotFound) {
+				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			// Decided meanwhile: fall through to a fresh card.
+		}
+		rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "complete", payload, threadID, turnID, ev)
 		if err != nil {
 			writeOutcomeError(w, err, "outcome not found")
 			return
@@ -919,6 +957,9 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 	}
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
 		s.syncOutcomeCheck(r.Context(), r, out)
+		if out.Status == protocol.OutcomeMetMonitoring {
+			s.offerOutcomeCompletion(r.Context(), r, out) // approved (or topped up) already at a one-time target
+		}
 		s.wakeCaptainForOutcome(r, out, "The owner approved the budget for "+o.Code+less+". You may start crew work for it now "+
 			"(`ton threads create --flow <FL> --step <key>` links each crew to the plan).")
 	})
@@ -978,10 +1019,11 @@ func (s *Server) handleRecordOutcomeReading(w http.ResponseWriter, r *http.Reque
 		v := *in.Value
 		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Baseline: &v})
 	}
-	// Target met → keep monitoring (ongoing); met → missed again → running. Decided from the
-	// NEWEST reading after this insert: a backfilled reading (--at in the past) doesn't flip it.
+	// Target met → met_monitoring (a one-time goal also gets its completion card); met → missed
+	// again → running. Decided from the NEWEST reading after this insert: a backfilled reading
+	// (--at in the past) doesn't flip it.
 	if after, err := s.db.GetOutcome(ctx, o.WorkspaceID, o.ID); err == nil {
-		s.applyTargetTransition(ctx, after.Outcome)
+		s.applyTargetTransition(ctx, r, after.Outcome)
 	}
 	s.broadcastOutcomeByID(ctx, r, o.ID)
 	writeJSON(w, http.StatusCreated, rd)
@@ -989,19 +1031,103 @@ func (s *Server) handleRecordOutcomeReading(w http.ResponseWriter, r *http.Reque
 
 // applyTargetTransition moves a running outcome to met_monitoring when its newest reading meets
 // the target, and back to running when it no longer does (compare-and-set, so concurrent
-// readings don't both write the event).
-func (s *Server) applyTargetTransition(ctx context.Context, o protocol.Outcome) {
+// readings don't both write the event). A one-time goal at its target also gets its completion
+// card (TON-179); an ongoing goal just keeps being checked. r places the card (nil: the captain's
+// main chat).
+func (s *Server) applyTargetTransition(ctx context.Context, r *http.Request, o protocol.Outcome) {
 	if o.Target == nil || o.Current == nil {
 		return
 	}
 	met := protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current)
 	switch {
 	case o.Status == protocol.OutcomeRunning && met:
-		_, _, _ = s.db.TransitionOutcome(ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeRunning}, protocol.OutcomeMetMonitoring, false,
-			[]db.OutcomeEventInput{{Kind: "met"}}, nil, "")
+		ok, _, _ := s.db.TransitionOutcome(ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeRunning}, protocol.OutcomeMetMonitoring, false,
+			[]db.OutcomeEventInput{{Kind: "met", Data: map[string]any{"kind": o.Kind}}}, nil, "")
+		if ok {
+			o.Status = protocol.OutcomeMetMonitoring
+			s.offerOutcomeCompletion(ctx, r, o)
+		}
+	case o.Status == protocol.OutcomeMetMonitoring && met:
+		// Already there (the kind or target just changed): the card, if it is still owed.
+		s.offerOutcomeCompletion(ctx, r, o)
 	case o.Status == protocol.OutcomeMetMonitoring && !met:
 		_, _, _ = s.db.TransitionOutcome(ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeMetMonitoring}, protocol.OutcomeRunning, false,
 			[]db.OutcomeEventInput{{Kind: "missed", Summary: "Off target again"}}, nil, "")
+	}
+}
+
+// offerOutcomeCompletion posts the completion card of a one-time outcome at its target (a pending
+// "complete" request without a report yet) and wakes the captain to write the acceptance report.
+// The owner still confirms Complete. Nothing happens for an ongoing goal, while a completion card
+// is pending, or after a person chose "Keep monitoring" (the outcome then stays met and checked).
+func (s *Server) offerOutcomeCompletion(ctx context.Context, r *http.Request, o protocol.Outcome) {
+	if s.db == nil || protocol.IsOngoingOutcome(o.Kind) || o.Target == nil || o.Current == nil {
+		return
+	}
+	threadID, turnID := o.CaptainID, ""
+	if r != nil {
+		if captain, err := s.db.GetThread(ctx, o.CaptainID); err == nil {
+			threadID, turnID = s.outcomeCardPlacement(r, captain)
+		}
+	} else if s.coordinator != nil {
+		turnID = s.coordinator.ActiveTurnID(threadID)
+	}
+	reached, target := formatOutcomeNumber(*o.Current, o.Unit), formatOutcomeNumber(*o.Target, o.Unit)
+	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	rq, created, err := s.db.PostOutcomeCompletionCard(actx, o.ID, map[string]any{
+		"summary": "", "auto": true, "value": *o.Current, "target": *o.Target,
+	}, threadID, turnID)
+	if err != nil {
+		log.Printf("outcomes: completion card for %s: %v", o.Code, err)
+		return
+	}
+	if !created {
+		return
+	}
+	_ = s.db.AddOutcomeEvent(actx, o.ID, o.WorkspaceID, db.OutcomeEventInput{Kind: "complete_offered",
+		Summary: reached + " (target " + target + ")", Data: map[string]any{"value": *o.Current, "target": *o.Target}})
+	s.emitOutcomeCard(ctx, threadID, o, rq)
+	msg := o.Code + " (" + o.Metric + ") is at its target: " + reached + " (target " + target + "). It is a one-time goal, so a " +
+		"completion card is waiting in your chat: write the acceptance report into it with `ton outcomes complete " + o.Code +
+		" --report '...' [--evidence <url|path>]`. The owner confirms."
+	if r != nil {
+		s.wakeCaptainForOutcome(r, o, msg)
+	} else {
+		s.wakeCaptainOnBudget(o, msg)
+	}
+}
+
+// pendingAutoCompletion is the completion card the server posted at the target that the captain
+// hasn't written its report into yet (nil when there is none).
+func (s *Server) pendingAutoCompletion(ctx context.Context, outcomeID string) *db.OutcomeRequest {
+	reqs, err := s.db.ListOutcomeRequests(ctx, outcomeID)
+	if err != nil {
+		return nil
+	}
+	for i := range reqs {
+		rq := reqs[i]
+		if rq.Kind != "complete" || rq.State != "pending" {
+			continue
+		}
+		auto, _ := rq.Payload["auto"].(bool)
+		summary, _ := rq.Payload["summary"].(string)
+		if auto && strings.TrimSpace(summary) == "" {
+			return &rq
+		}
+	}
+	return nil
+}
+
+// formatOutcomeNumber renders a metric value with its unit ("4.6 min", "96%", "12").
+func formatOutcomeNumber(v float64, unit string) string {
+	n := strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+	switch u := strings.TrimSpace(unit); u {
+	case "":
+		return n
+	case "%":
+		return n + "%"
+	default:
+		return n + " " + u
 	}
 }
 
@@ -1041,7 +1167,7 @@ func (s *Server) handleEditOutcomeReading(del bool) http.HandlerFunc {
 		}
 		_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{Kind: kind})
 		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
-			s.applyTargetTransition(s.issueActorContext(r), after.Outcome)
+			s.applyTargetTransition(s.issueActorContext(r), r, after.Outcome)
 		}
 		s.respondOutcome(w, r, st.Outcome.ID, &captain, nil)
 	}
@@ -1314,8 +1440,7 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 	}
 	id, err := s.outcomeScheduler.EnsureOutcomeCheck(ctx, OutcomeCheckSpec{
 		WorkspaceID: o.WorkspaceID, CaptainID: o.CaptainID, OutcomeID: o.ID, Metric: o.Metric, Cron: cron, TZ: "UTC",
-		Prompt: "Outcome check for " + o.Code + " (" + o.Metric + "): measure it and record the value with " +
-			"`ton outcomes measure " + o.Code + " <value> --note '<how>'`. If the target is met, say so; if the plan needs to change, propose it.",
+		Prompt:      OutcomeCheckPrompt(o),
 		RunAsUserID: runAs,
 	})
 	if err != nil {
@@ -1325,6 +1450,14 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 	if id != "" && id != o.CheckAutomationID {
 		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{CheckID: &id})
 	}
+}
+
+// OutcomeCheckPrompt is what the scheduled check tells the captain. Neutral on purpose (TON-179):
+// how fast to move is the captain's call (its preamble says what is wrong); the check asks for the
+// reading and leaves the next step to its judgment. Migration 053 rewrote older prompts to this.
+func OutcomeCheckPrompt(o protocol.Outcome) string {
+	return "Outcome check for " + o.Code + " (" + o.Metric + "): record the reading with `ton outcomes measure " + o.Code +
+		" <value> --note '<how>'`, then decide what, if anything, to do next."
 }
 
 func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {

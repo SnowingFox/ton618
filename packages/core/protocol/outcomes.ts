@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Outcomes — a captain's measurable, ongoing goal (mirrors server/internal/protocol/outcomes.go)
+// Outcomes — a captain's measurable goal, one-time or ongoing (mirrors server/internal/protocol/outcomes.go)
 //
 // One metric with a baseline and a target, readings the captain records on its own cadence,
 // a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain has
@@ -15,7 +15,9 @@ import type { IssueActorKind, IssueStatus } from "./issues";
  *   It may measure and plan but not start crew work.
  * - `awaiting_approval`: goal and budget sent for approval.
  * - `running`: approved; crew work counts against the budget.
- * - `met_monitoring`: the target is met; checks keep running (ongoing outcomes).
+ * - `met_monitoring`: the newest reading meets the target; checks keep running. A one-time goal
+ *   gets a completion card here (the captain writes the report, the owner confirms Complete); an
+ *   ongoing goal is held here and goes back to `running` when it drifts.
  * - `paused_budget`: the budget ran out; new crew work waits for more budget.
  * - `paused`: the owner paused it by hand; only they resume it.
  * - `completed`: closed with an acceptance report.
@@ -33,6 +35,12 @@ export type OutcomeStatus =
   | "completed"
   | "stopped"
   | "dismissed";
+
+/**
+ * One-time: reach the target once, then complete ("cut flaky failures in half").
+ * Ongoing: reach the target and keep it there ("keep the flaky rate below 2%").
+ */
+export type OutcomeKind = "one_time" | "ongoing";
 
 /** Lower is better (CI time, latency, bug count) or higher is better (pass rate, coverage). */
 export type OutcomeDirection = "lower" | "higher";
@@ -144,6 +152,8 @@ export interface Outcome {
   metric: string;
   unit?: string;
   direction: OutcomeDirection;
+  /** One-time (reach it, then complete) or ongoing (reach it, then hold it). */
+  kind: OutcomeKind;
   baseline?: number | null;
   target?: number | null;
   /** Latest reading, when any. */
@@ -203,6 +213,9 @@ export type OutcomeEventKind =
   | "paused"
   | "resumed"
   | "met"
+  /** A one-time goal reached its target: the completion card was posted (TON-179). */
+  | "complete_offered"
+  | "goal_kind"
   | "plan_change"
   | "report"
   | "completed"
@@ -264,6 +277,8 @@ export interface OutcomeProposalInput {
   metric: string;
   unit?: string;
   direction: OutcomeDirection;
+  /** Default one_time. */
+  kind?: OutcomeKind;
   baseline?: number | null;
   target?: number | null;
   cadence?: OutcomeCadence;
@@ -282,6 +297,7 @@ export interface UpdateOutcomeInput {
   metric?: string;
   unit?: string;
   direction?: OutcomeDirection;
+  kind?: OutcomeKind;
   baseline?: number | null;
   target?: number | null;
   cadence?: OutcomeCadence;

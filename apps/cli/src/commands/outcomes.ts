@@ -19,6 +19,7 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   metric?: string;
   unit?: string;
   direction?: string;
+  kind?: string;
   baseline?: string | number;
   target?: string | number;
   goal?: string;
@@ -51,14 +52,15 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
 
 const USAGE = `outcomes <command> [options]
 
-An outcome is one measurable, ongoing goal a captain owns: a metric with a baseline and a
-target, readings it records on its own cadence, a USD budget and a task plan. The owner decides
-on cards in the captain's chat: Track goal, then the goal and budget. Nothing is created or
-spent before those clicks.
+An outcome is one measurable goal a captain owns: a metric with a baseline and a target,
+readings it records on its own cadence, a USD budget and a task plan. One-time goals are reached
+once, then completed; ongoing goals are reached, then held. The owner decides on cards in the
+captain's chat: Track goal, then the goal and budget. Nothing is created or spent before those
+clicks.
 
 Commands (the captain's sequence):
   propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N]
-          [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
+          [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
   measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (the first is the baseline)
   set-goal <OC-n> --target N                      Set or move the target
   set-tasks <OC-n> --task 'key:Title:effect:cost' ...   The plan (a flow; crew join with --flow --step)
@@ -67,7 +69,7 @@ Commands (the captain's sequence):
   complete <OC-n> --report '...' [--evidence <url|path> ...]   Acceptance report (the owner confirms)
   readings <OC-n> [--edit <id> <value>] [--delete <id>]
   link <OC-n> --thread <TH-n> | --issue <code> [--unlink]
-  update <OC-n> [--title] [--unit] [--cadence] [--summary '<plan change>']
+  update <OC-n> [--title] [--unit] [--kind] [--cadence] [--summary '<plan change>']
 
 Read:
   list [--captain <id|me>] [--status <s>] [--mine|--others]
@@ -94,6 +96,17 @@ const STATUS_LABEL: Record<string, string> = {
 /* -------------------------------------------------------------------------- */
 /* Parsing                                                                    */
 /* -------------------------------------------------------------------------- */
+
+/** `--kind one-time|ongoing` (also one_time, once, keep, hold) → the protocol value. */
+export const parseKind = (raw: string | undefined): 'one_time' | 'ongoing' | undefined => {
+  const text = raw?.trim().toLowerCase();
+  if (!text) return undefined;
+  if (['one-time', 'one_time', 'onetime', 'once', 'one'].includes(text)) return 'one_time';
+  if (['ongoing', 'keep', 'hold', 'continuous'].includes(text)) return 'ongoing';
+  throw new SilentError(`--kind is one-time or ongoing (got "${raw}")`);
+};
+
+const KIND_LABEL: Record<string, string> = { one_time: 'one-time', ongoing: 'ongoing' };
 
 export const parseNumber = (raw: string | number | undefined, flag: string): number | undefined => {
   if (raw === undefined || raw === '') return undefined;
@@ -189,7 +202,7 @@ export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
     change = ` ${towards(o.weekChange, o.direction) ? p.green(text) : p.dim(text)}`;
   }
   const budget = o.budget.approved
-    ? `${fmtUsd(o.budget.leftUsd)}/${fmtUsd(o.budget.totalUsd)} left`
+    ? `spent ${fmtUsd(o.budget.spentUsd)} of ${fmtUsd(o.budget.totalUsd)}`
     : o.budget.pendingRequest
       ? `budget ${fmtUsd(o.budget.pendingRequest.oneTimeUsd)} requested`
       : 'no budget';
@@ -228,7 +241,7 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
   const lines: string[] = [];
   lines.push(`${p.bold(o.title)}  ${p.dim(o.code)}`);
   lines.push(
-    `${STATUS_LABEL[o.status] ?? o.status}${o.captain?.title ? ` · ${o.captain.title}` : ''}${o.cadence ? ` · checks ${o.cadence}` : ''}`
+    `${STATUS_LABEL[o.status] ?? o.status} · ${KIND_LABEL[o.kind] ?? 'one-time'}${o.captain?.title ? ` · ${o.captain.title}` : ''}${o.cadence ? ` · checks ${o.cadence}` : ''}`
   );
   lines.push('');
   const inRange = readingsInRange(d.readings, range, now);
@@ -247,7 +260,7 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
   const b = o.budget;
   lines.push(
     b.approved
-      ? `Budget: ${fmtUsd(b.leftUsd)} left of ${fmtUsd(b.totalUsd)} · ${fmtUsd(b.spentUsd)} spent` +
+      ? `Budget: spent ${fmtUsd(b.spentUsd)} of ${fmtUsd(b.totalUsd)}` +
           (b.recurringUsd ? ` · +${fmtUsd(b.recurringUsd)}/${b.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : '') +
           (b.nextResetAt ? ` · resets ${b.nextResetAt.slice(0, 10)}` : '')
       : 'Budget: none approved (measure and plan only)'
@@ -382,6 +395,7 @@ export const runOutcomesCommand = async (
           metric,
           unit: optString(options.unit),
           direction: (direction === 'up' ? 'higher' : direction === 'down' ? 'lower' : direction) as 'lower' | 'higher',
+          kind: parseKind(optString(options.kind)),
           baseline: parseNumber(options.baseline, '--baseline') ?? null,
           target: parseNumber(options.target, '--target') ?? null,
           cadence: optString(options.cadence) as never,
@@ -533,12 +547,13 @@ export const runOutcomesCommand = async (
 
     case 'update':
     case 'adjust': {
-      const ref = outcomeRef(rest[0], 'update <OC-n> [--title] [--metric] [--unit] [--cadence] [--target] [--baseline]');
+      const ref = outcomeRef(rest[0], 'update <OC-n> [--title] [--metric] [--unit] [--kind] [--cadence] [--target] [--baseline]');
       const patch = {
         title: optString(options.title),
         metric: optString(options.metric),
         unit: optString(options.unit),
         direction: optString(options.direction) as never,
+        kind: parseKind(optString(options.kind)),
         cadence: optString(options.cadence) as never,
         target: parseNumber(options.target, '--target'),
         baseline: parseNumber(options.baseline, '--baseline'),
@@ -546,7 +561,7 @@ export const runOutcomesCommand = async (
       };
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       if (Object.keys(clean).length === 0 && !optString(options.summary)) {
-        throw new SilentError('Nothing to change. Pass --title, --unit, --cadence, --target… (plan changes: set-tasks --summary)');
+        throw new SilentError('Nothing to change. Pass --title, --unit, --kind, --cadence, --target… (plan changes: set-tasks --summary)');
       }
       return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, clean)), 'Updated');
     }
@@ -593,6 +608,7 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--metric <name>', 'Metric name (propose, update)')
     .option('--unit <unit>', 'Unit: min, ms, %, $, tests… (counts: leave empty)')
     .option('--direction <dir>', 'lower | higher (is better)')
+    .option('--kind <kind>', 'one-time (reach it, then complete; default) | ongoing (reach it, then hold it) (propose, update)')
     .option('--baseline <n>', 'Current value (propose: the baseline you measured)')
     .option('--target <n>', 'Target value (propose, set-goal, update)')
     .option('--goal <text>', "The owner's goal in their words (propose)")

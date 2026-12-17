@@ -6,7 +6,7 @@ icon: Target
 
 New to outcomes? Follow the [walkthrough](/docs/agent/outcomes-walkthrough): one outcome from start to finish, with a screenshot for each step.
 
-An **outcome** is a measurable, ongoing goal that a [captain](/docs/agent/bots) owns: "keep required CI under 5 minutes", "get flaky tests under 5", "bring the open bug backlog under 80". It is a number to move, not a task list. The captain measures it on a schedule, plans the work, runs crew against a budget you approve, and keeps watching after the target is met.
+An **outcome** is a measurable goal that a [captain](/docs/agent/bots) owns: "cut required CI to 5 minutes", "get flaky tests under 5", "keep the open bug backlog under 80". It is a number to move, not a task list. The captain measures it, plans the work and runs crew against a budget you approve. A **one-time** outcome is done when the target is reached; an **ongoing** one is reached and then held.
 
 <Screenshot src="outcomes.webp" alt="The Outcomes board: four outcome cards, each with its metric, change over 30 days, a chart against a dashed target line, budget left and status" />
 
@@ -14,8 +14,9 @@ An **outcome** is a measurable, ongoing goal that a [captain](/docs/agent/bots) 
 | --- | --- |
 | **Metric** | A name and a unit, such as `PR required-CI p90` in `min`, or `Flaky tests on main` as a count |
 | **Direction** | Lower is better, or higher is better |
+| **Kind** | **One-time** (reach the target, then complete it) or **Ongoing** (reach it, then hold it). See [One-time and ongoing](#one-time-and-ongoing) |
 | **Baseline** | The value the captain measured before tracking started |
-| **Target** | The value to reach and hold |
+| **Target** | The value to reach (and, for an ongoing outcome, to hold) |
 | **Readings** | Every value the captain records, with when and how it measured it |
 | **Budget** | A one-time amount plus an optional weekly or monthly amount, in USD of estimated cost |
 | **Plan** | The tasks the captain intends to run, each with its expected effect and cost, kept as a [flow](/docs/cli/flows) |
@@ -30,9 +31,22 @@ You say what to move; the captain proposes the metric. There are three ways to s
 
 - **New outcome** on the Captains page's **Outcomes** tab (`/captains/outcomes`), or **Track a goal** in a captain's **Outcomes** tab. Describe the goal, pick a captain under **Assign to** and press **Continue in chat**. Captains that already have an open outcome show *Already working on an outcome* and can't be picked.
 - **`/outcomes new <goal>`** in a captain's chat. `/outcomes` on its own opens the captain's **Outcomes** tab. See [Slash commands](/docs/agent/slash-commands).
-- **State an ongoing goal** in the chat ("main-to-production lead time keeps creeping up; I want it under 2 hours and to stay there"). The captain recognizes a measurable, ongoing goal and offers to track it.
+- **State a measurable goal** in the chat ("main-to-production lead time keeps creeping up; I want it under 2 hours and to stay there"). The captain recognizes it and offers to track it.
 
-In each case the captain measures the current value first, then posts a **Track outcome** card in its chat with the baseline, a suggested target, a suggested budget and how often it will check. Press **Track goal** to start tracking, or **Dismiss**. Nothing is tracked and nothing is spent before you press Track goal.
+In each case the captain measures the current value first, then posts a **Track outcome** card in its chat with the baseline, a suggested target, a suggested budget, how often it will check, and a **One-time** or **Ongoing** chip. Press **Track goal** to start tracking, or **Dismiss**. Nothing is tracked and nothing is spent before you press Track goal.
+
+## One-time and ongoing
+
+The captain picks the kind from your words, and the card shows it as a chip:
+
+| Kind | Your words sound like | At the target |
+| --- | --- | --- |
+| **One-time** | "Cut flaky failures in half", "get CI under 5 minutes" | A **Target met · ready to complete** card appears in the captain's chat, and the captain writes its acceptance report into it. You confirm **Complete**. |
+| **Ongoing** | "Keep the flaky rate below 2%", "keep it under 2 hours" | It stays **Target met** and checks keep running. When the value drifts, it goes back to **Running** and the captain acts. |
+
+New outcomes are one-time unless the captain proposes ongoing. Change the kind with **Adjust** on the outcome page, or ask the captain. If you choose **Keep monitoring** on a one-time outcome's card, it stays at **Target met** and is still checked. No new card appears when it meets the target again; complete it whenever you like.
+
+The captain owns how it gets there. The check cadence, a recurring budget period or a date are limits, not a schedule: if the target can be reached in one go, the captain does it in one go, and it doesn't wait for the next check when it already knows the next step.
 
 <Screenshot src="outcome-proposal.webp" alt="A captain's reply with a Track outcome card: baseline 6.5 h, target 2 h, suggested budget $180 + $15/mo, checks daily, and Track goal and Dismiss buttons" />
 
@@ -46,7 +60,7 @@ The [walkthrough](/docs/agent/outcomes-walkthrough) shows one outcome going thro
 | **Scoping** | You pressed Track goal. The captain sets the target, writes the plan and sends a **Goal and budget** card. It measures and plans, but starts no crew work. |
 | **Awaiting approval** | The Goal and budget card waits for you. If you decline it, the outcome goes back to Scoping. |
 | **Running** | The budget is approved. The captain starts crew on the plan and records a reading on every check. |
-| **Target met** | The latest reading meets the target. Checks keep running, and if the value slips back it returns to Running. |
+| **Target met** | The latest reading meets the target. A one-time outcome gets its **Target met · ready to complete** card; an ongoing one is held. Checks keep running either way, and if the value slips back it returns to Running. |
 | **Paused · budget** | The budget is used up. New crew work stops until more budget is approved or a new cycle starts. |
 | **Paused** | You paused it. Only you resume it. |
 | **Completed** | You confirmed it done, with an acceptance report. |
@@ -60,7 +74,7 @@ Tracking a goal and paying for the work are two separate decisions. After Track 
 
 - **What counts.** The estimated cost of the turns in the threads working for the outcome: the crew on its plan and any thread linked to it. Turns on a subscription count at their estimated list price, even though they don't cost you extra. The captain's own chat doesn't count, so measuring and planning are free.
 - **Nothing before approval.** Until a budget is approved, ton618 refuses crew on the outcome's plan. The captain can still measure and plan.
-- **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the one-time amount. Cards show the current cycle: *$156 / $248 left*.
+- **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the one-time amount. Cards show the current cycle: *$156 / $248 left*. A budget is a limit, not something to use up: an outcome that reaches its target early simply spends less.
 - **80%.** A quiet *80% of the budget spent* line in the outcome's activity, and the budget ring turns to its low state. Nothing stops.
 - **100%.** The outcome moves to **Paused · budget** and shows as needing you. A *Paused: budget used up* row on the outcome offers **Approve** with the amount the captain asked for (or a suggested top-up), and the captain is told to stop starting crew work for it. Approving more budget, or the start of a new recurring cycle, resumes it.
 
@@ -82,7 +96,7 @@ The outcome page lists the **Threads and issues** behind it, with each thread's 
 
 ## Scheduled checks
 
-Each tracked outcome gets one [automation](/docs/agent/automations) on its captain, named **Outcome check · *metric***. It wakes the captain to measure the metric and record a reading:
+Each tracked outcome gets one [automation](/docs/agent/automations) on its captain, named **Outcome check · *metric***. It wakes the captain to record a reading and then decide what, if anything, to do next. The captain doesn't wait for a check to keep working; checks make sure the number is looked at even when nothing else is happening.
 
 | Checks | When (UTC) |
 | --- | --- |
@@ -98,7 +112,7 @@ Open a card on the board, or the outcome in the captain's **Outcomes** tab.
 
 <Screenshot src="outcome-detail.webp" alt="An outcome page: the title and property chips, the metric chart with its target line and range control, baseline, target and progress, the budget, the plan, and the threads and issues behind it" />
 
-- **Header.** The title, its `OC-n` code, who started it and since when it is tracked, and chips for status, captain, check cadence, budget left and target. **Edit in chat** opens the captain's chat with a draft that names the outcome, so you can ask for a change in your own words; **Adjust** changes the title, target and check cadence; **⋯** holds **Pause** or **Resume**, **Complete…** and **Stop tracking…**.
+- **Header.** The title, its `OC-n` code, who started it and since when it is tracked, and chips for status, captain, kind, check cadence, budget left and target. **Edit in chat** opens the captain's chat with a draft that names the outcome, so you can ask for a change in your own words; **Adjust** changes the title, target, kind and check cadence; **⋯** holds **Pause** or **Resume**, **Complete…** and **Stop tracking…**.
 - **Metric.** The current value, a chart of the readings against the target line, and the baseline, target and progress toward it. Pick the range with **7D**, **30D**, **90D** or **All**; **Since start** appears when tracking began between one week and 30 days ago. The choice is remembered.
 - **Budget.** What is left of the current cycle (or the lifetime budget without a recurring amount) and what was spent.
 - **Plan**, and **Threads and issues**: the tasks, and the work behind them.
@@ -110,7 +124,9 @@ In a captain's thread, the **Outcomes** tab in its panel shows the same card, an
 
 ## Complete an outcome
 
-When the target has held, the captain proposes completing with an **acceptance report**: what changed, how it measured it, and evidence such as CI runs, dashboards or screenshots. A **Ready to complete** card shows the baseline, the current value, how far toward the target it got, the report and the evidence. Press **Complete** to close it, or **Keep monitoring** to leave it running.
+A **one-time** outcome is ready to complete as soon as a reading meets the target. ton618 posts a **Target met · ready to complete** card in the captain's chat and wakes the captain, which writes its **acceptance report** into the card: what changed, how it measured it, and evidence such as CI runs, dashboards or screenshots. The card shows the baseline, the current value, how far toward the target it got, the report and the evidence. Press **Complete** to close it, or **Keep monitoring** to leave it running.
+
+An **ongoing** outcome has no completion card. Complete it when you no longer need the number held; the captain can also propose completing it with a report.
 
 You can also complete it yourself with **⋯ → Complete…**. Checks stop, and the outcome closes with its report; the history stays. **Stop tracking…** ends it without a report: checks and crew work for it stop, and the readings and activity stay, read-only.
 
@@ -122,7 +138,7 @@ An outcome follows its captain's sharing. Whoever can see the captain sees its o
 
 - Write the goal as a number with a direction: "under 5 minutes", "fewer than 5 flaky tests". The captain still proposes the exact metric and baseline for you to confirm.
 - The captain measures with whatever it can reach: `gh`, CI logs, a script in the repo, an API. Ask it to note how it measured; the note is kept with each reading.
-- Monitoring continues after the target is met. Complete the outcome when you no longer need the number watched.
+- Checks continue after the target is met, for both kinds. A one-time outcome asks to be completed; an ongoing one is held until you complete or stop it.
 - A captain can work on other requests while it has an open outcome. Only crew on the outcome's plan wait for its budget.
 - Stop keeps the history: readings, activity and the report stay readable.
 - Captains drive outcomes with [`ton outcomes`](/docs/cli/outcomes): `propose`, `measure`, `set-tasks`, `propose-budget`, `complete` and more.

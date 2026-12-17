@@ -9,11 +9,13 @@ import {
   CircleX,
   Clock,
   FileText,
+  Flag,
   GitBranch,
   Gauge,
   MessageSquare,
   MoreHorizontal,
   Pencil,
+  Repeat,
   Square,
   Target,
   TriangleAlert,
@@ -73,6 +75,7 @@ import {
   rangeStartMs,
   readingsInRange,
   type OutcomeRange,
+  outcomeKindLabel,
 } from "./outcome-model";
 
 export type OutcomeDetailAction =
@@ -191,6 +194,10 @@ export function OutcomeDetailView({
               <span className="truncate">{outcome.captain.title}</span>
             </PropertyChip>
           )}
+          <PropertyChip onClick={canManage && onAction ? () => onAction("adjust") : undefined}>
+            {outcome.kind === "ongoing" ? <Repeat className="text-muted-foreground-2" /> : <Flag className="text-muted-foreground-2" />}
+            {outcomeKindLabel(outcome.kind)}
+          </PropertyChip>
           <PropertyChip onClick={canManage && onAction ? () => onAction("adjust") : undefined}>
             <Clock className="text-muted-foreground-2" />
             {outcome.cadence ? `Checks ${outcome.cadence}` : "No checks"}
@@ -656,7 +663,10 @@ export function OutcomeDecisionCards({
         key="complete"
         icon={<CircleCheck />}
         title="Ready to complete"
-        body={outcome.pendingCompletion.summary}
+        body={
+          outcome.pendingCompletion.summary ||
+          `Target met: ${formatMetricValue(outcome.current, outcome.unit)} (target ${formatMetricValue(outcome.target, outcome.unit)}). The captain is writing the acceptance report.`
+        }
         actions={
           <>
             <Button variant="ghost" size="sm" onClick={() => onAction("resume")}>
@@ -817,7 +827,15 @@ export function activityRows(
         case "plan_change":
           return { ...base, icon: FileText, text: <>{who(ev)} proposed a plan change{ev.summary ? ` · ${ev.summary}` : ""}</> };
         case "met":
-          return { ...base, icon: Target, text: <>Target met · monitoring continues</> };
+          return {
+            ...base,
+            icon: Target,
+            text: ev.data?.kind === "ongoing" ? <>Target met · holding it</> : <>Target met</>,
+          };
+        case "complete_offered":
+          return { ...base, icon: CircleCheck, text: <>Ready to complete{ev.summary ? ` · ${ev.summary}` : ""}</> };
+        case "goal_kind":
+          return { ...base, icon: ev.summary === "ongoing" ? Repeat : Flag, text: <>{who(ev)} made it {ev.summary === "ongoing" ? "ongoing" : "one-time"}</> };
         case "missed":
           return { ...base, icon: TriangleAlert, text: <>Off target again</> };
         case "complete_requested":

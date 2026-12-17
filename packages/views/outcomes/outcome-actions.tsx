@@ -276,12 +276,14 @@ function AdjustOutcomeDialog({
   const [target, setTarget] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [cadence, setCadence] = React.useState(outcome.cadence ?? "daily");
+  const [kind, setKind] = React.useState(outcome.kind ?? "one_time");
 
   React.useEffect(() => {
     if (!open) return;
     setTarget(outcome.target != null ? String(outcome.target) : "");
     setTitle(outcome.title);
     setCadence(outcome.cadence ?? "daily");
+    setKind(outcome.kind ?? "one_time");
   }, [open, outcome]);
 
   const t = target.trim() ? Number(target) : null;
@@ -291,7 +293,7 @@ function AdjustOutcomeDialog({
     try {
       await update.mutateAsync({
         id: outcome.id,
-        patch: { title: title.trim(), target: t, cadence },
+        patch: { title: title.trim(), target: t, cadence, ...(kind !== outcome.kind ? { kind } : {}) },
       });
       onOpenChange(false);
     } catch (err) {
@@ -316,6 +318,16 @@ function AdjustOutcomeDialog({
           </span>
           <Input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
         </label>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-caption font-medium text-muted-foreground-2">Kind</span>
+          <SegmentedControl aria-label="Goal kind">
+            {([["one_time", "One-time"], ["ongoing", "Ongoing"]] as const).map(([k, label]) => (
+              <SegmentedControlItem key={k} size="sm" active={kind === k} onClick={() => setKind(k)}>
+                {label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-caption font-medium text-muted-foreground-2">Checks</span>
           <SegmentedControl aria-label="Check cadence">
