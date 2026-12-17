@@ -121,6 +121,17 @@ export function useAuthProviders(
   });
 }
 
+/** This server's desktop download source (TON-190): every download button reads it. */
+export function useDesktopDownloadInfo() {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10 * 60_000,
+    retry: 1,
+    queryKey: queryKeys.desktopDownload(),
+    queryFn: ({ signal }) => api.desktopDownload(signal),
+  });
+}
+
 /** Where the caller is signed in: browsers, the desktop app, the CLI (TON-118). */
 export function useAuthSessions(
   options?: Overrides<AuthSession[], ReturnType<typeof queryKeys.auth.sessions>>,

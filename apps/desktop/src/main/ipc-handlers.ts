@@ -30,6 +30,7 @@ import type { AuthManager } from "./auth-manager";
 import type { DaemonManager } from "./daemon-manager";
 import { probeLocalAuth, scanLocalSkillsAndMCP } from "./local-probe";
 import type { ServerManager } from "./server-manager";
+import { DESKTOP_PROFILE } from "../shared/profile";
 
 const FALLBACK_DARK_BG = "#121214";
 const FALLBACK_LIGHT_BG = "#f4f4f6";
@@ -127,6 +128,9 @@ export function registerIpcHandlers({
       isPackaged: app.isPackaged,
       serverManaged: serverManager.isManaged(),
       daemonStatus: daemonManager.getStatus(),
+      productName: DESKTOP_PROFILE.productName,
+      serverName: DESKTOP_PROFILE.serverName,
+      serverUrl: DESKTOP_PROFILE.serverUrl,
     };
     event.returnValue = config;
   });
@@ -302,6 +306,19 @@ export function registerIpcHandlers({
   trustedHandle(
     IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN,
     async (): Promise<void> => authManager.startBrowserSignIn(),
+  );
+
+  trustedHandle(
+    IPC_CHANNELS.AUTH_BEGIN_INAPP_SIGNIN,
+    async (): Promise<string> => authManager.beginInAppSignIn(),
+  );
+
+  trustedHandle(
+    IPC_CHANNELS.AUTH_COMPLETE_INAPP_SIGNIN,
+    async (_event, callbackUrl: unknown): Promise<{ ok: boolean; error?: string }> => {
+      const res = await authManager.completeInAppSignIn(typeof callbackUrl === "string" ? callbackUrl : "");
+      return res.ok ? { ok: true } : { ok: false, error: res.error ?? "Sign-in failed" };
+    },
   );
 
   trustedHandle(

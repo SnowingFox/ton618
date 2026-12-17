@@ -1,12 +1,12 @@
 import * as React from "react";
 import { ChevronRight, KeyRound, Laptop, MoreHorizontal, Server, Terminal, Trash2 } from "lucide-react";
 import {
-  DESKTOP_RELEASES_URL,
   detectDesktopArch,
   detectDesktopPlatform,
   resolveDesktopDownload,
   useApprovePairing,
   useAuthMe,
+  useDesktopDownloadInfo,
   useDevicePairings,
   useDevices,
   usePlatform,
@@ -58,7 +58,8 @@ import {
 } from "./add-device-model";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
-import { SshHostForm, SshKeyForm } from "./ssh-host-form";
+import { SshKeyForm } from "./ssh-host-form";
+import { AddDevicePicker, WatchLine } from "./add-device-picker";
 
 type Access = PairedDevice["access"];
 
@@ -726,7 +727,7 @@ const SCOPE_HINT: Record<Access, string> = {
 
 
 /** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
-function useDesktopDownload(): DesktopDownload {
+function useDesktopDownload(): DesktopDownload | null {
   const [platform, setPlatform] = React.useState<{ os: DesktopOS; arch: DesktopArch }>(() =>
     typeof navigator === "undefined"
       ? { os: "macos", arch: "arm64" }
@@ -741,7 +742,11 @@ function useDesktopDownload(): DesktopDownload {
       live = false;
     };
   }, []);
-  return React.useMemo(() => resolveDesktopDownload(platform.os, platform.arch), [platform]);
+  const info = useDesktopDownloadInfo();
+  return React.useMemo(
+    () => (info.data ? resolveDesktopDownload(info.data, platform.os, platform.arch) : null),
+    [info.data, platform],
+  );
 }
 
 /** Pixel down-arrow in the mark's 1-bit style (same glyph as the site's download button). */
@@ -763,6 +768,8 @@ function DownloadGlyph(): React.JSX.Element {
  */
 export function DesktopDownloadCard(): React.JSX.Element {
   const download = useDesktopDownload();
+  const info = useDesktopDownloadInfo();
+  const name = info.data?.productName?.trim() || "TON 618";
   return (
     <div
       data-slot="desktop-download"
@@ -771,37 +778,48 @@ export function DesktopDownloadCard(): React.JSX.Element {
       <div className="flex items-center gap-3">
         <Ton618AppIcon size={40} />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-label font-medium text-foreground">TON 618 Desktop</span>
+          <span className="text-label font-medium text-foreground">{name} Desktop</span>
           <span className="text-caption text-muted-foreground-2">
             Sign in once. This computer is added and stays connected.
           </span>
         </div>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <a
-          href={download.url}
-          data-slot="desktop-download-button"
-          className={buttonVariants({ variant: "outline", size: "sm", className: "gap-2" })}
-        >
-          <DownloadGlyph />
-          <span>{download.label}</span>
-        </a>
-        <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-          <span className="tabular-nums">{download.note}</span>
-          {download.alternates.map((alt) => (
-            <React.Fragment key={alt.url}>
-              <span aria-hidden="true" className="text-muted-foreground-3">
-                ·
-              </span>
-              <a
-                href={alt.url}
-                className="text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
-              >
-                {alt.label}
-              </a>
-            </React.Fragment>
-          ))}
-        </span>
+      <div className="flex min-h-[var(--h-control-sm,28px)] min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        {download ? (
+          <>
+            <a
+              href={download.url}
+              data-slot="desktop-download-button"
+              className={buttonVariants({ variant: "outline", size: "sm", className: "gap-2" })}
+            >
+              <DownloadGlyph />
+              <span>{download.label}</span>
+            </a>
+            <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
+              <span className="tabular-nums">{download.note}</span>
+              {download.alternates.map((alt) => (
+                <React.Fragment key={alt.url}>
+                  <span aria-hidden="true" className="text-muted-foreground-3">
+                    ·
+                  </span>
+                  <a
+                    href={alt.url}
+                    className="text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {alt.label}
+                  </a>
+                </React.Fragment>
+              ))}
+            </span>
+          </>
+        ) : info.isError ? (
+          <span className="text-caption text-muted-foreground-2">Couldn't load the download. Try again later.</span>
+        ) : (
+          <span aria-hidden="true" className="flex items-center gap-3">
+            <Skeleton className="h-7 w-40 rounded-md" />
+            <Skeleton className="h-3 w-32" />
+          </span>
+        )}
       </div>
     </div>
   );
@@ -947,162 +965,78 @@ function useNewDeviceWatcher(open: boolean, access: Access): PairedDevice | null
 }
 
 /**
- * Add a device (TON-146): desktop first. On the web, download TON 618 Desktop (logo, one button
- * for this OS and CPU); signing in to it adds the computer. In the desktop app, add this
- * computer in one click. Terminal setup for headless servers and cloud-machine hosts lives in
- * the docs only; a code started without a key is approved from the Devices page.
+ * Add a device (TON-146, picker since TON-190): see add-device-picker.tsx. The Desktop step is
+ * "Add this Mac" in the app and the download (from this server's download source) on the web;
+ * the Command line step and SSH host carry this server's endpoint and a single-use pair code.
  */
 export function AddDeviceDialog({
   open,
   onOpenChange,
-  initialMode = "computer",
+  initialMode,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Open straight on the SSH form (`ton devices add-ssh` docs link, empty state). */
-  initialMode?: "computer" | "ssh";
+  /** Open straight on a step (`ton devices add-ssh` docs link, empty state). */
+  initialMode?: "computer" | "ssh" | "cli";
 }): React.JSX.Element {
   const platform = usePlatform();
   const canShare = useCanShareDevices();
-  const [access, setAccess] = React.useState<Access>("personal");
   const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
-  const fresh = useNewDeviceWatcher(open, access);
-  const [linkCopied, setLinkCopied] = React.useState(false);
-  // TON-160: the second way in is an SSH host, added with its key in this same dialog.
-  const [mode, setMode] = React.useState<"computer" | "ssh">(initialMode);
-
-  React.useEffect(() => {
-    if (!open) {
-      setLinkCopied(false);
-      setMode(initialMode);
-    }
-  }, [open, initialMode]);
+  const [watchAccess, setWatchAccess] = React.useState<Access>("personal");
+  const fresh = useNewDeviceWatcher(open, watchAccess);
+  const info = useDesktopDownloadInfo();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-[480px]">
-        <DialogHeader>
-          <DialogTitle>Add a device</DialogTitle>
-          <DialogDescription>
-            {mode === "ssh" ? "A server you reach over SSH, with its key." : "Run threads on your own computer."}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex min-w-0 flex-col gap-4 pt-1">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="text-caption text-muted-foreground-1">Scope</span>
-            <SegmentedControl aria-label="Scope">
-              {(["personal", "shared"] as const).map((id) => (
-                <SegmentedControlItem
-                  key={id}
-                  size="sm"
-                  active={access === id}
-                  disabled={id === "shared" && !canShare}
-                  title={id === "shared" && !canShare ? "Only admins can share devices" : undefined}
-                  onClick={() => access !== id && setAccess(id)}
-                >
-                  {id === "personal" ? "Personal" : "Shared"}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            <span className="min-w-0 truncate text-micro text-muted-foreground-2">
-              {SCOPE_HINT[access]}
-            </span>
-          </div>
-
-          {mode === "ssh" ? (
-            <div key="ssh" className="ton-step-forward min-w-0">
-              <SshHostForm
-                access={access}
-                onAdded={() => onOpenChange(false)}
-                onCancel={() => setMode("computer")}
-              />
-            </div>
-          ) : (
-            <div key="computer" className={cn("flex min-w-0 flex-col gap-4", initialMode === "ssh" || "ton-step-back")}>
-              {desktop ? (
-                <>
-                  <ThisComputerRow access={access} onAdded={() => onOpenChange(false)} />
-                  <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
-                    <span className="min-w-0 text-muted-foreground-2">
-                      Another computer: install TON 618 Desktop there and sign in.
-                    </span>
-                    <SetupStateAction
-                      className="shrink-0 text-caption"
-                      onClick={() =>
-                        void copyText(DESKTOP_RELEASES_URL).then((ok) => {
-                          if (ok) setLinkCopied(true);
-                        })
-                      }
-                    >
-                      {linkCopied ? "Link copied" : "Copy link"}
-                    </SetupStateAction>
-                  </div>
-                </>
-              ) : (
-                <DesktopDownloadCard />
-              )}
-
-              <SshHostEntry onOpen={() => setMode("ssh")} />
-
-              {!desktop && (
-                <SetupState
-                  data-slot="device-watch"
-                  size="micro"
-                  live
-                  state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
-                  label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to sign in"}
-                  detail={
-                    fresh
-                      ? fresh.access === "shared" || access === "shared"
-                        ? "Shared"
-                        : "Personal"
-                      : undefined
-                  }
-                />
-              )}
-            </div>
-          )}
-        </div>
-
-        {mode === "computer" ? (
-          <DialogFooter className="items-center sm:justify-between">
-            <a
-              href={DEVICE_TERMINAL_DOCS_URL}
-              target="_blank"
-              rel="noreferrer"
-              data-slot="terminal-docs"
-              className="text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline max-sm:order-last max-sm:self-center"
-            >
-              Headless server? Set it up from a terminal
-            </a>
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-              Done
-            </Button>
-          </DialogFooter>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <AddDevicePicker
+      open={open}
+      onOpenChange={onOpenChange}
+      initialWay={initialMode === "ssh" ? "ssh" : initialMode === "cli" ? "cli" : undefined}
+      canShare={canShare}
+      renderDesktop={(access, close) =>
+        desktop ? (
+          <>
+            <ThisComputerRow access={access} onAdded={close} />
+            <AnotherComputerLine url={info.data?.pageUrl} name={info.data?.productName} />
+          </>
+        ) : (
+          <DesktopDownloadCard />
+        )
+      }
+      watcher={(access) => {
+        if (access !== watchAccess) queueMicrotask(() => setWatchAccess(access));
+        if (desktop) return null;
+        return (
+          <WatchLine
+            state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
+            label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to connect"}
+            detail={fresh ? (fresh.access === "shared" || access === "shared" ? "Shared" : "Personal") : undefined}
+          />
+        );
+      }}
+    />
   );
 }
 
-/** The compact second way in (TON-160): one hairline row that opens the SSH form. */
-function SshHostEntry({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+/** In the desktop app: the link for another computer, from this server's download source. */
+function AnotherComputerLine({ url, name }: { url?: string; name?: string }): React.JSX.Element {
+  const [copied, setCopied] = React.useState(false);
   return (
-    <button
-      type="button"
-      data-slot="ssh-host-entry"
-      onClick={onOpen}
-      className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border-[0.5px] border-border-2 px-4 py-3 text-left transition-colors hover:bg-row-hover"
-    >
-      <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground-2">
-        <Terminal className="size-4" />
+    <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
+      <span className="min-w-0 text-muted-foreground-2">
+        Another computer: install {name?.trim() || "TON 618"} Desktop there and sign in.
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-label font-medium text-foreground">SSH host</span>
-        <span className="truncate text-caption text-muted-foreground-2">Host, user and a private key.</span>
-      </span>
-      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
-    </button>
+      <SetupStateAction
+        className="shrink-0 text-caption"
+        disabled={!url}
+        onClick={() =>
+          url &&
+          void copyText(url).then((ok) => {
+            if (ok) setCopied(true);
+          })
+        }
+      >
+        {copied ? "Link copied" : "Copy link"}
+      </SetupStateAction>
+    </div>
   );
 }

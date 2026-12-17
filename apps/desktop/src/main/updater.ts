@@ -17,6 +17,7 @@ import {
   saveUpdaterPreferences,
   updaterPreferencesPath,
 } from "./updater-preferences";
+import { DESKTOP_PROFILE, updateFeedUrl } from "../shared/profile";
 
 export const STARTUP_CHECK_DELAY_MS = 5_000;
 export const PERIODIC_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -542,6 +543,55 @@ export async function fetchLatestGitHubRelease(
   }
 }
 
+/** Where "View release" points: the GitHub release, or the server's download page (TON-190). */
+function releasePageUrl(version?: string): string {
+  const feed = updateFeedUrl();
+  return feed ? `${feed}/` : getReleaseNotesUrl(version);
+}
+
+/** What GET /api/desktop/download answers (the server's desktop download source, TON-190). */
+interface ServerDesktopDownload {
+  version?: string;
+  pageUrl?: string;
+  notesUrl?: string;
+  publishedAt?: string;
+}
+
+/**
+ * Check this build's own server for a newer desktop version (builds whose profile says
+ * `updates.provider: "server"`): GET <server>/api/desktop/download, the same answer the web's
+ * download buttons use. A newer version points the user at the server's download page.
+ */
+export async function fetchLatestServerRelease(
+  currentVersion: string,
+  fetchFn: UpdaterFetchFn,
+  serverUrl: string = DESKTOP_PROFILE.serverUrl,
+): Promise<DevReleaseCheckOutcome> {
+  const base = serverUrl.replace(/\/+$/, "");
+  try {
+    const res = await fetchFn(`${base}/api/desktop/download`, {
+      headers: { Accept: "application/json", "User-Agent": `ton618-desktop/${normalizeVersion(currentVersion)}` },
+      signal: AbortSignal.timeout(DEV_GITHUB_FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) return { ok: false, error: `Update check failed (HTTP ${res.status}).` };
+    const data = (await res.json()) as ServerDesktopDownload;
+    const latestVersion = normalizeVersion(typeof data.version === "string" ? data.version : "");
+    const pageUrl = typeof data.pageUrl === "string" && /^https?:\/\//.test(data.pageUrl) ? data.pageUrl : `${base}/downloads/desktop/`;
+    if (!latestVersion) {
+      return { ok: true, latestVersion: normalizeVersion(currentVersion), available: false, releaseUrl: pageUrl };
+    }
+    return {
+      ok: true,
+      latestVersion,
+      available: isNewerVersion(latestVersion, currentVersion),
+      releaseUrl: typeof data.notesUrl === "string" && /^https?:\/\//.test(data.notesUrl) ? data.notesUrl : pageUrl,
+      publishedAt: typeof data.publishedAt === "string" ? data.publishedAt : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export function setupAutoUpdater(
   options: SetupAutoUpdaterOptions,
 ): AutoUpdaterHandle {
@@ -591,7 +641,9 @@ export function setupAutoUpdater(
   const fetchDevLatestRelease =
     options.fetchDevLatestRelease ??
     ((version: string) =>
-      fetchLatestGitHubRelease(version, fetchFn, {
+      updateFeedUrl()
+        ? fetchLatestServerRelease(version, fetchFn)
+        : fetchLatestGitHubRelease(version, fetchFn, {
         platform,
         arch,
         appImage: Boolean(process.env.APPIMAGE),
@@ -655,7 +707,7 @@ export function setupAutoUpdater(
     updater.on("update-available", (info) => {
       lastCheckAt = Date.now();
       const version = normalizeVersion(info.version);
-      const releaseUrl = getReleaseNotesUrl(version);
+      const releaseUrl = releasePageUrl(version);
       const releaseNotes = extractReleaseNotesText(info.releaseNotes);
       const userInitiated = pendingUserInitiated;
       pendingUserInitiated = false;
@@ -706,7 +758,7 @@ export function setupAutoUpdater(
 
     updater.on("update-downloaded", (info) => {
       const version = normalizeVersion(info.version);
-      const releaseUrl = getReleaseNotesUrl(version);
+      const releaseUrl = releasePageUrl(version);
       const releaseNotes =
         extractReleaseNotesText(info.releaseNotes) ?? activeReleaseNotes;
       activeTargetVersion = version;
@@ -892,7 +944,7 @@ export function setupAutoUpdater(
       // Trust electron-updater's own availability decision (honors staged
       // rollouts, channels, and minimumSystemVersion gates).
       const available = result?.isUpdateAvailable ?? false;
-      const releaseUrl = getReleaseNotesUrl(latestVersion);
+      const releaseUrl = releasePageUrl(latestVersion);
       const releaseNotes = extractReleaseNotesText(
         result?.updateInfo?.releaseNotes,
       );

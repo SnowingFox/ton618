@@ -124,6 +124,12 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
           signOut: () => desktop.desktopAuth.signOut(),
           enrollRelay: () => desktop.desktopAuth.enrollRelay(),
           declineEnroll: () => desktop.desktopAuth.declineEnroll(),
+          beginInAppSignIn: desktop.desktopAuth.beginInAppSignIn
+            ? () => desktop.desktopAuth.beginInAppSignIn()
+            : undefined,
+          completeInAppSignIn: desktop.desktopAuth.completeInAppSignIn
+            ? (url) => desktop.desktopAuth.completeInAppSignIn(url)
+            : undefined,
         }
       : undefined;
 

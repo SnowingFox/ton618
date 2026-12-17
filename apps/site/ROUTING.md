@@ -85,7 +85,7 @@ carries it.
   - 401 (signed out): **Sign in** plus **Continue in web**, both linking to
     `/signin?return=/new`.
   - While the check runs, both slots keep their size.
-- **Hero and CTA:** **Download the desktop app** (the macOS dmg of `DESKTOP_RELEASE` in
+- **Hero and CTA:** **Download the desktop app** (the macOS dmg the server names in `GET /api/desktop/download`, see
   `lib/site.ts`, Apple silicon or Intel by client hints; other platforms get
   `/releases/latest`) next to **Continue in web**,
   which links to `/new` when signed in and `/signin?return=/new` otherwise. The label never

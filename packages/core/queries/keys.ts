@@ -202,6 +202,7 @@ export const queryKeys = {
     providers: () => ["auth", "providers"] as const,
     sessions: () => ["auth", "sessions"] as const,
   },
+  desktopDownload: () => ["desktop", "download"] as const,
   apiKeys: {
     all: ["apiKeys"] as const,
   },

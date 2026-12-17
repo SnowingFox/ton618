@@ -9,6 +9,7 @@ import {
   useCore,
   usePasswordLogin,
   useStartEmailOtp,
+  usePlatform,
   useThemeStore,
   useVerifyEmailOtp,
 } from "@ton618/core";
@@ -58,6 +59,12 @@ export function SignInPage(): React.JSX.Element {
   const urlError = resolveSignInError(params.get("error"));
   const returnTo = params.get("return") || "/";
   const desktopNonce = params.get("desktop_nonce")?.trim() || undefined;
+  // TON-190: inside the desktop app, password and email-code sign-in finish in the app (one-time
+  // nonce + code exchange, same as the browser hand-off); GitHub/Google go through the browser.
+  const desktopAuth = usePlatform().desktopAuth;
+  const inApp = !desktopNonce && Boolean(desktopAuth?.beginInAppSignIn && desktopAuth.completeInAppSignIn);
+  const inAppNonce = async (): Promise<string | undefined> =>
+    inApp ? await desktopAuth!.beginInAppSignIn!() : desktopNonce;
 
   const providers = useAuthProviders({ retry: false });
   const startOtp = useStartEmailOtp();
@@ -141,6 +148,18 @@ export function SignInPage(): React.JSX.Element {
   };
 
   const finishSignIn = async (res: { desktopUrl?: string; return?: string }) => {
+    if (res.desktopUrl && inApp) {
+      const done = await desktopAuth!.completeInAppSignIn!(res.desktopUrl);
+      if (!done.ok) {
+        setFormError(done.error ?? "Sign-in failed. Try again.");
+        return;
+      }
+      // The app reloads or leaves /signin once its session changes (DesktopAuthSync).
+      queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
+      await queryClient.invalidateQueries();
+      navigate(returnTo && returnTo !== "/signin" ? returnTo : "/", { replace: true });
+      return;
+    }
     if (res.desktopUrl) {
       setDesktopHandoffUrl(res.desktopUrl);
       window.location.href = res.desktopUrl;
@@ -155,15 +174,22 @@ export function SignInPage(): React.JSX.Element {
     else navigate(next, { replace: true });
   };
 
-  const handlePasswordSignIn = (e: React.FormEvent) => {
+  const handlePasswordSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) {
       setFormError("Enter your username and password.");
       return;
     }
     setFormError(null);
+    let nonce: string | undefined;
+    try {
+      nonce = await inAppNonce();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Sign-in failed. Try again.");
+      return;
+    }
     passwordLogin.mutate(
-      { username: username.trim(), password, desktopNonce, return: returnTo },
+      { username: username.trim(), password, desktopNonce: nonce, return: returnTo },
       {
         onSuccess: (res) => {
           setPassword("");
@@ -174,7 +200,7 @@ export function SignInPage(): React.JSX.Element {
     );
   };
 
-  const handleVerifyCode = (e: React.FormEvent) => {
+  const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const digits = code.replace(/\D/g, "").slice(0, 6);
     if (digits.length !== 6) {
@@ -182,11 +208,18 @@ export function SignInPage(): React.JSX.Element {
       return;
     }
     setFormError(null);
+    let nonce: string | undefined;
+    try {
+      nonce = await inAppNonce();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Sign-in failed. Try again.");
+      return;
+    }
     verifyOtp.mutate(
       {
         email: email.trim(),
         code: digits,
-        desktopNonce,
+        desktopNonce: nonce,
         return: returnTo,
       },
       {
@@ -303,6 +336,14 @@ export function SignInPage(): React.JSX.Element {
                   {hasGitHub && (
                     <a
                       href={api.githubLoginUrl(returnTo, desktopNonce)}
+                      onClick={
+                        inApp
+                          ? (e) => {
+                              e.preventDefault();
+                              void desktopAuth!.startBrowserSignIn();
+                            }
+                          : undefined
+                      }
                       className={buttonVariants({
                         variant: "outline",
                         size: "lg",
@@ -316,6 +357,14 @@ export function SignInPage(): React.JSX.Element {
                   {hasGoogle && (
                     <a
                       href={api.googleLoginUrl(returnTo, desktopNonce)}
+                      onClick={
+                        inApp
+                          ? (e) => {
+                              e.preventDefault();
+                              void desktopAuth!.startBrowserSignIn();
+                            }
+                          : undefined
+                      }
                       className={buttonVariants({
                         variant: "outline",
                         size: "lg",
@@ -342,7 +391,7 @@ export function SignInPage(): React.JSX.Element {
 
               {/* Username + password (TON618_PASSWORD_SIGNIN: a testing convenience) */}
               {hasPassword && step === "email" && (
-                <form onSubmit={handlePasswordSignIn} className="flex flex-col gap-3">
+                <form onSubmit={(e) => void handlePasswordSignIn(e)} className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="signin-username" className="text-caption text-muted-foreground-1">
                       Username or email
@@ -450,7 +499,7 @@ export function SignInPage(): React.JSX.Element {
               )}
 
               {hasEmail && step === "code" && (
-                <form onSubmit={handleVerifyCode} className="flex flex-col gap-4">
+                <form onSubmit={(e) => void handleVerifyCode(e)} className="flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-2 rounded-md bg-section px-3 py-2 text-caption">
                     <span className="truncate font-medium text-foreground">{email}</span>
                     <button

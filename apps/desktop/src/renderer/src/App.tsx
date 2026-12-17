@@ -75,13 +75,14 @@ export function App(): React.JSX.Element {
   const activeTab = useTabStore(getActiveTab);
   const activeNavigateRef = React.useRef<((to: string) => void) | null>(null);
 
-  // Sync OS window title with active tab title
+  // Sync OS window title with active tab title (the build profile's app name, TON-190)
   React.useEffect(() => {
     if (typeof document !== "undefined") {
+      const appName = window.ton618Desktop?.runtimeConfig.productName || "TON 618";
       document.title =
-        activeTab.title && activeTab.title !== "TON 618"
-          ? `${activeTab.title} — TON 618`
-          : "TON 618";
+        activeTab.title && activeTab.title !== "TON 618" && activeTab.title !== appName
+          ? `${activeTab.title} — ${appName}`
+          : appName;
     }
   }, [activeTab.title]);
 

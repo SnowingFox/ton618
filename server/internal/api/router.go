@@ -663,6 +663,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/health", s.handleHealth)
 		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
+		api.Get("/desktop/download", s.handleDesktopDownload)
 		api.Get("/updates", s.handleGetUpdates)
 		api.Post("/updates/check", s.handleCheckUpdates)
 
@@ -957,6 +958,13 @@ func (s *Server) Router() http.Handler {
 		api.Post("/browser/tabs/{id}/exec", s.handleExecBrowserTab)
 		api.Delete("/browser/tabs/{id}", s.handleCloseBrowserTab)
 	})
+
+	// Desktop and daemon downloads of this server (TON-190).
+	r.Get("/install.sh", s.handleInstallScript)
+	if strings.TrimSpace(s.cfg.DownloadsDir) != "" {
+		r.Handle("/downloads", s.downloadsHandler())
+		r.Handle("/downloads/*", s.downloadsHandler())
+	}
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).
 	if webDist := strings.TrimSpace(s.cfg.WebDist); webDist != "" {

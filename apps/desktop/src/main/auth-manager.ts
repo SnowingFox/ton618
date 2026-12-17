@@ -12,8 +12,10 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { PlatformDesktopConnection } from "@ton618/core";
 import type { DaemonStatus, DesktopSignOutResult } from "../shared/ipc-types";
+import { DESKTOP_PROFILE } from "../shared/profile";
 
-export const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
+/** The server this build signs in to by default (its build profile, TON-190). */
+export const DEFAULT_REMOTE_URL = DESKTOP_PROFILE.serverUrl;
 const NONCE_TTL_MS = 15 * 60 * 1000;
 const EXCHANGE_TIMEOUT_MS = 15_000;
 const LOGOUT_TIMEOUT_MS = 5_000;
@@ -79,6 +81,8 @@ export interface AuthManagerOptions {
   fetchImpl?: typeof globalThis.fetch;
   now?: () => number;
   onModeTransition?: (mode: "local" | "remote") => Promise<void> | void;
+  /** Mode of a fresh install (no connection.json yet). Default: the build profile's. */
+  defaultMode?: "local" | "remote";
 }
 
 export interface DeepLinkHandleResult {
@@ -214,6 +218,7 @@ export class AuthManager extends EventEmitter {
   private sessionToken: string | undefined;
   private nodeToken: string | undefined;
   private pendingNonce: PendingDesktopNonce | null = null;
+  private readonly defaultMode: "local" | "remote";
 
   constructor(options: AuthManagerOptions) {
     super();
@@ -228,9 +233,10 @@ export class AuthManager extends EventEmitter {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.now = options.now ?? (() => Date.now());
     this.onModeTransition = options.onModeTransition;
+    this.defaultMode = options.defaultMode ?? DESKTOP_PROFILE.defaultMode;
 
     this.state = {
-      mode: "local",
+      mode: this.defaultMode,
       remoteUrl: this.defaultRemoteUrl,
       fingerprint: "",
     };
@@ -296,7 +302,7 @@ export class AuthManager extends EventEmitter {
     }
 
     const mode: "local" | "remote" =
-      parsed?.mode === "remote" ? "remote" : "local";
+      parsed?.mode === "remote" || parsed?.mode === "local" ? parsed.mode : this.defaultMode;
     const remoteUrl =
       normalizeHttpUrl(parsed?.remoteUrl) ?? this.defaultRemoteUrl;
     const existingFp =
@@ -532,6 +538,24 @@ export class AuthManager extends EventEmitter {
     };
     const signInUrl = `${remote}/signin?desktop_nonce=${encodeURIComponent(nonce)}`;
     await this.openExternal(signInUrl);
+  }
+
+  /**
+   * In-app sign-in (TON-190): the app's own sign-in page (password, email code) asks for a
+   * nonce, sends it with the credentials, and hands the `ton618://auth/callback` URL the server
+   * answers back through completeInAppSignIn. Same one-time code + nonce exchange as the
+   * browser flow, without leaving the app or needing the URL scheme registered.
+   */
+  beginInAppSignIn(): string {
+    const nonce = randomBytes(24).toString("hex");
+    this.pendingNonce = { nonce, expiresAt: this.now() + NONCE_TTL_MS };
+    return nonce;
+  }
+
+  async completeInAppSignIn(rawUrl: string): Promise<DeepLinkHandleResult> {
+    if (typeof rawUrl !== "string") return { handled: false, ok: false, error: "Invalid callback URL" };
+    const res = await this.handleDeepLink(rawUrl);
+    return res.handled ? res : { handled: true, ok: false, error: "Invalid callback URL" };
   }
 
   async handleDeepLink(rawUrl: string): Promise<DeepLinkHandleResult> {

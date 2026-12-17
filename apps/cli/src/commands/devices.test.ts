@@ -6,6 +6,7 @@ import {
   INSTALL_COMMAND,
   deviceStatusWord,
   formatDeviceListText,
+  formatInstallAndPairCommand,
   formatPairCommand,
   formatSetupKeyText,
 } from './devices';
@@ -26,6 +27,14 @@ describe('ton devices setup-key', () => {
     expect(text).toContain(INSTALL_COMMAND);
     expect(text).toContain(command);
     expect(text).toContain('Single use');
+  });
+
+  test('one line installs from the key\'s own server and pairs', () => {
+    expect(formatInstallAndPairCommand('https://int.example/', 'ton_dk_abc')).toBe(
+      'curl -fsSL https://int.example/install.sh | sh -s -- --server https://int.example --key ton_dk_abc'
+    );
+    const text = formatSetupKeyText('pair', '2026-12-15T10:15:00Z', false, new Date('2026-12-15T10:00:00Z'), 'curl -fsSL https://int.example/install.sh | sh', 'ONE');
+    expect(text).toContain('  ONE\nOr in two steps:\n  curl -fsSL https://int.example/install.sh | sh');
   });
 });
 
