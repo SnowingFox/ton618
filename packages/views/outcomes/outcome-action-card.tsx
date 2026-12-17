@@ -8,7 +8,7 @@ import {
   type OutcomeRequestView,
 } from "@ton618/core";
 import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
-import { BudgetDecisionControls } from "./budget-decision";
+import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
 import {
   formatBudgetShape,
   formatMetricNumber,
@@ -208,25 +208,26 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
   const canManage = outcome.canManage !== false;
   const askedOneTime = num(request.payload.oneTimeUsd) ?? 0;
   const askedRecurring = num(request.payload.recurringUsd);
-  const oneTime = num(request.decision?.oneTimeUsd) ?? askedOneTime;
-  const recurring = request.decision ? num(request.decision.recurringUsd) ?? askedRecurring : askedRecurring;
   const period = String(request.payload.recurringPeriod ?? "");
-  const reason = typeof request.payload.reason === "string" ? request.payload.reason : "";
+  const ask = { oneTimeUsd: askedOneTime, recurringUsd: askedRecurring, recurringPeriod: period };
+  const grantedOneTime = num(request.decision?.oneTimeUsd) ?? askedOneTime;
+  const grantedRecurring = request.decision ? num(request.decision.recurringUsd) ?? askedRecurring : askedRecurring;
   const note = typeof request.decision?.note === "string" ? request.decision.note : "";
-  const changed = decided === "accepted" && (oneTime !== askedOneTime || (askedRecurring ?? 0) !== (recurring ?? 0));
+  const changed =
+    decided === "accepted" && (grantedOneTime !== askedOneTime || (askedRecurring ?? 0) !== (grantedRecurring ?? 0));
   const target = num(request.payload.target) ?? outcome.target ?? undefined;
+  const d = useBudgetDecision(outcome.id, ask);
   return (
     <CardShell
-      title={outcome.budget.approved && !decided ? "More budget" : "Goal and budget"}
+      title={outcome.title}
       decided={decided === "declined" ? null : decided}
       quiet={request.decidedByName === "superseded"}
       footer={
         pending && canManage ? (
-          <BudgetDecisionControls
-            outcome={outcome}
-            ask={{ oneTimeUsd: askedOneTime, recurringUsd: askedRecurring, recurringPeriod: period }}
-            className="flex-row-reverse justify-end"
-          />
+          <div className="flex flex-col gap-2.5">
+            <DecisionNote d={d} placeholder={d.mode === "decline" ? "Why not? (optional)" : "A note for the captain (optional)"} />
+            <DecisionActions d={d} />
+          </div>
         ) : pending ? (
           <span className="text-caption text-muted-foreground-3">Waiting for the captain's owner</span>
         ) : request.decidedByName === "superseded" ? (
@@ -235,7 +236,7 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
           <span data-slot="budget-decided-line" className="text-caption text-muted-foreground-3">
             {budgetDecidedLine({
               approved: decided === "accepted",
-              granted: changed ? formatBudgetShape(oneTime, recurring, period) : null,
+              granted: changed ? formatBudgetShape(grantedOneTime, grantedRecurring, period) : null,
               asked: formatBudgetShape(askedOneTime, askedRecurring, period),
               requester: request.fromName,
               decider: request.decidedByName,
@@ -245,55 +246,15 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
         )
       }
     >
-      <div className="flex flex-wrap gap-x-8 gap-y-2">
-        {target != null && (
-          <div className="flex flex-col gap-0.5">
-            <span className="text-caption text-muted-foreground-2">Goal</span>
-            <span className="flex items-baseline gap-1.5">
-              <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-foreground tabular-nums">
-                {formatMetricValue(target, outcome.unit)}
-              </span>
-              <span className="truncate text-label text-muted-foreground-2">{outcome.metric}</span>
-            </span>
-          </div>
-        )}
-        <Figure label={recurring ? "Lifetime + recurring" : "Lifetime"} value={formatBudgetShape(oneTime, recurring, period)} />
-      </div>
-      {reason && <span className="text-caption text-muted-foreground-2">{reason}</span>}
+      <BudgetFigures
+        outcome={outcome}
+        ask={ask}
+        d={pending ? d : undefined}
+        target={target}
+        granted={decided === "accepted" ? { oneTimeUsd: grantedOneTime, recurringUsd: grantedRecurring } : undefined}
+      />
     </CardShell>
   );
-}
-
-/**
- * The decided budget card's one line, attributing the ask to the requester (the captain) and the
- * decision to the person (TON-181): "Approved $40 + $5/mo of $80 + $10/mo asked by Release
- * captain · Alex Kim: “note”"; "Approved by Alex Kim"; "Declined by Alex Kim: “note”".
- */
-export function budgetDecidedLine({
-  approved,
-  granted,
-  asked,
-  requester,
-  decider,
-  note,
-}: {
-  approved: boolean;
-  /** What was granted when it differs from the ask (null: the full amount). */
-  granted: string | null;
-  asked: string;
-  requester?: string;
-  decider?: string;
-  note?: string;
-}): string {
-  const quoted = note ? `“${note}”` : "";
-  const verb = approved ? "Approved" : "Declined";
-  if (approved && granted) {
-    const ask = `${verb} ${granted} of ${asked} asked${requester ? ` by ${requester}` : ""}`;
-    const who = [decider, quoted].filter(Boolean).join(": ");
-    return who ? `${ask} · ${who}` : ask;
-  }
-  const head = decider ? `${verb} by ${decider}` : verb;
-  return quoted ? `${head}: ${quoted}` : head;
 }
 
 function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {

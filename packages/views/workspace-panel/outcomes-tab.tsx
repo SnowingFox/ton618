@@ -279,6 +279,8 @@ export interface OutcomeDecision {
   code: string;
   title: string;
   kind: "track" | "budget" | "paused" | "complete";
+  /** The decision's card in the captain's chat, when known (Needs you scrolls to it). */
+  card?: { threadId: string; turnId: string };
 }
 
 /** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
@@ -295,9 +297,12 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
   for (const o of list) {
     if (o.canManage === false) continue;
     if (o.status === "proposed") out.push({ key: `${o.id}:track`, code: o.code, title: `Track ${o.metric}?`, kind: "track" });
-    if (o.status === "paused_budget") out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused" });
-    else if (o.budget.pendingRequest) {
-      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(o.budget.pendingRequest.oneTimeUsd)} budget`, kind: "budget" });
+    const req = o.budget.pendingRequest;
+    const card = req?.threadId && req.turnId ? { threadId: req.threadId, turnId: req.turnId } : undefined;
+    if (o.status === "paused_budget") {
+      out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
+    } else if (req) {
+      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
     if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
   }

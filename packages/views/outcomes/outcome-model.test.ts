@@ -19,7 +19,7 @@ import {
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
 import { planProgress } from "../workspace-panel/outcomes-tab";
-import { budgetDecidedLine } from "./outcome-action-card";
+import { budgetDecidedLine } from "./budget-decision";
 
 const DAY = 86_400_000;
 const now = Date.parse("2026-12-16T10:00:00Z");
@@ -91,7 +91,7 @@ describe("decided budget line (TON-181)", () => {
     ).toBe("Approved $40 + $5/mo of $80 + $10/mo asked by Release captain · Alex Kim: “start with caching”");
     expect(budgetDecidedLine({ approved: true, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim" })).toBe("Approved by Alex Kim");
     expect(budgetDecidedLine({ approved: false, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim", note: "re-plan" })).toBe(
-      "Declined by Alex Kim: “re-plan”",
+      "Declined by Alex Kim · “re-plan”",
     );
   });
 });

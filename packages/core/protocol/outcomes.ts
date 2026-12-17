@@ -82,6 +82,9 @@ export interface OutcomeBudgetRequest {
   /** ton618 suggested it when the budget ran out (not the captain's own ask). */
   auto?: boolean;
   requestedAt: string;
+  /** Where its card is (the captain's chat and the turn that raised it). */
+  threadId?: string;
+  turnId?: string;
 }
 
 export interface OutcomeReading {

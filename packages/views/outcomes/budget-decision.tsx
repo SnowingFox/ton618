@@ -1,7 +1,20 @@
 import * as React from "react";
+import { CircleDollarSign, MoreHorizontal, Repeat, Target } from "lucide-react";
 import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@ton618/core";
-import { Button, DotGridLoader, Input, Popover, PopoverContent, PopoverTrigger, cn, toast } from "@ton618/ui";
-import { formatBudgetShape, formatUsd } from "./outcome-model";
+import {
+  Button,
+  DotGridLoader,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { formatBudgetShape, formatMetricNumber, formatUsd, metricUnitSuffix } from "./outcome-model";
 
 /** What the captain asked for (the pending budget request). */
 export interface BudgetAsk {
@@ -17,200 +30,328 @@ function parseUsd(raw: string): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : null;
 }
 
-const periodWord = (p?: string) => (p === "weekly" ? "week" : "month");
+const periodNoun = (p?: string) => (p === "weekly" ? "week" : "month");
+const periodTitle = (p?: string) => (p === "weekly" ? "Weekly" : "Monthly");
 
-/**
- * The owner's budget decision (TON-181, Devin parity): approve the full amount (one click, as
- * before), approve a different amount, or decline. The two popovers take an optional one-line note
- * the captain reads; the amount popover opens prefilled with the full ask, so "approve the full
- * amount with a note" is that popover unchanged. Used on the transcript card, the outcome page's
- * request row and the paused row.
- */
-export function BudgetDecisionControls({
-  outcome,
-  ask,
-  approveLabel = "Approve",
-  size = "sm",
-  className,
+/* -------------------------------------------------------------------------- */
+/* Figures: a small soft icon tile, a muted label, a big number + muted unit  */
+/* (ref: Devin's budget card)                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function FigureRow({
+  icon,
+  label,
+  hint,
+  children,
 }: {
-  outcome: Pick<Outcome, "id">;
-  ask: BudgetAsk;
-  approveLabel?: string;
-  size?: "sm";
-  className?: string;
+  icon: React.ReactNode;
+  label: string;
+  /** The explanation lives in a tooltip on the label, never in it. */
+  hint?: string;
+  children: React.ReactNode;
 }): React.JSX.Element {
-  const decide = useDecideOutcomeBudget();
-  const [busy, setBusy] = React.useState<"approve" | "amount" | "decline" | null>(null);
-  const run = (key: "approve" | "amount" | "decline", input: Parameters<typeof decide.mutateAsync>[0]["input"], close?: () => void) => {
-    setBusy(key);
-    decide
-      .mutateAsync({ id: outcome.id, input })
-      .then(() => close?.())
-      .catch((err: Error) => toast.error(err.message || "That didn't work"))
-      .finally(() => setBusy(null));
-  };
+  const labelEl = <span className="text-label text-foreground">{label}</span>;
   return (
-    <div data-slot="budget-decision" className={cn("flex items-center gap-1.5", className)}>
-      <NotePopover
-        label="Decline"
-        title="Decline the request"
-        hint="The captain doesn't start crew work for it and may re-plan or ask for less."
-        confirmLabel="Decline"
-        busy={busy === "decline"}
-        disabled={busy !== null}
-        onConfirm={(note, close) => run("decline", { approve: false, note: note || undefined }, close)}
-      />
-      <AmountPopover
-        ask={ask}
-        busy={busy === "amount"}
-        disabled={busy !== null}
-        onConfirm={(oneTimeUsd, recurringUsd, note, close) =>
-          run("amount", { approve: true, oneTimeUsd, recurringUsd, note: note || undefined }, close)
-        }
-      />
-      <Button variant="outline" size={size} disabled={busy !== null} onClick={() => run("approve", { approve: true })}>
-        {busy === "approve" && <DotGridLoader size={9} label="Approving" />}
-        {approveLabel}
-      </Button>
+    <div data-slot="budget-figure" className="flex items-start gap-2.5">
+      <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] bg-secondary text-muted-foreground-1 [&_svg]:size-3">
+        {icon}
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {hint ? (
+          <Tooltip>
+            <TooltipTrigger render={<span className="w-fit cursor-default" />}>{labelEl}</TooltipTrigger>
+            <TooltipContent side="top">{hint}</TooltipContent>
+          </Tooltip>
+        ) : (
+          labelEl
+        )}
+        <span className="flex min-w-0 items-baseline gap-1.5">{children}</span>
+      </div>
     </div>
   );
 }
 
-function NoteField({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter: () => void }) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-caption text-muted-foreground-2">Note for the captain (optional)</span>
-      <Input
-        value={value}
-        maxLength={280}
-        placeholder="One line"
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            onEnter();
-          }
-        }}
-      />
-    </label>
-  );
-}
+const NUMBER = "text-[20px] leading-6 font-medium tracking-[-0.01em] text-foreground tabular-nums";
+const UNIT = "truncate text-label text-muted-foreground-2";
 
-function NotePopover({
+/** A big number that becomes a borderless numeric input of the same size while editing. */
+function MoneyFigure({
+  value,
+  editing,
+  draft,
+  onDraft,
+  suffix,
+  autoFocus,
   label,
-  title,
-  hint,
-  confirmLabel,
-  busy,
-  disabled,
-  onConfirm,
 }: {
+  value: number;
+  editing: boolean;
+  draft: string;
+  onDraft: (v: string) => void;
+  suffix?: string;
+  autoFocus?: boolean;
   label: string;
-  title: string;
-  hint?: string;
-  confirmLabel: string;
-  busy: boolean;
-  disabled: boolean;
-  onConfirm: (note: string, close: () => void) => void;
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  const [note, setNote] = React.useState("");
-  React.useEffect(() => {
-    if (open) setNote("");
-  }, [open]);
-  const confirm = () => onConfirm(note.trim(), () => setOpen(false));
+  if (!editing) {
+    return (
+      <>
+        <span className={NUMBER}>{formatUsd(value)}</span>
+        {suffix && <span className={UNIT}>{suffix}</span>}
+      </>
+    );
+  }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="sm" disabled={disabled} />}>
-        {busy && <DotGridLoader size={9} label={label} />}
-        {label}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72" data-slot="budget-decision-popover">
-        <div className="flex flex-col gap-1">
-          <span className="text-label font-medium text-foreground">{title}</span>
-          {hint && <span className="text-caption text-muted-foreground-2">{hint}</span>}
-        </div>
-        <NoteField value={note} onChange={setNote} onEnter={confirm} />
-        <div className="flex justify-end gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button variant="outline" size="sm" disabled={busy} onClick={confirm}>
-            {busy && <DotGridLoader size={9} label={confirmLabel} />}
-            {confirmLabel}
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <>
+      <span className={cn(NUMBER, "text-muted-foreground-2")}>$</span>
+      <input
+        data-slot="budget-inline-input"
+        aria-label={label}
+        inputMode="decimal"
+        autoFocus={autoFocus}
+        value={draft}
+        onChange={(e) => onDraft(e.target.value)}
+        size={Math.max(2, draft.length)}
+        className={cn(
+          NUMBER,
+          "-ml-1 min-w-0 border-0 bg-transparent p-0 outline-none underline decoration-border-3 decoration-dotted underline-offset-4 focus:decoration-foreground/40",
+        )}
+      />
+      {suffix && <span className={UNIT}>{suffix}</span>}
+    </>
   );
 }
 
-function AmountPopover({
-  ask,
-  busy,
-  disabled,
-  onConfirm,
-}: {
-  ask: BudgetAsk;
-  busy: boolean;
-  disabled: boolean;
-  onConfirm: (oneTimeUsd: number, recurringUsd: number | undefined, note: string, close: () => void) => void;
-}): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
-  const [oneTime, setOneTime] = React.useState("");
-  const [recurring, setRecurring] = React.useState("");
-  const [note, setNote] = React.useState("");
+/* -------------------------------------------------------------------------- */
+/* The decision itself                                                         */
+/* -------------------------------------------------------------------------- */
+
+type Mode = "idle" | "change" | "decline";
+
+/**
+ * Owner's budget decision state (TON-181): approve the ask as is (one quiet Approve), change the
+ * amounts inline and approve those, or decline. Change and decline sit behind one ⋯ menu; both
+ * take an optional one-line note that appears only when asked for.
+ */
+export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
+  const decide = useDecideOutcomeBudget();
   const hasRecurring = (ask.recurringUsd ?? 0) > 0;
-  React.useEffect(() => {
-    if (!open) return;
+  const [mode, setMode] = React.useState<Mode>("idle");
+  const [oneTime, setOneTime] = React.useState(String(ask.oneTimeUsd));
+  const [recurring, setRecurring] = React.useState(hasRecurring ? String(ask.recurringUsd) : "");
+  const [noteOpen, setNoteOpen] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const reset = React.useCallback(() => {
+    setMode("idle");
     setOneTime(String(ask.oneTimeUsd));
     setRecurring(hasRecurring ? String(ask.recurringUsd) : "");
+    setNoteOpen(false);
     setNote("");
-  }, [open, ask.oneTimeUsd, ask.recurringUsd, hasRecurring]);
+  }, [ask.oneTimeUsd, ask.recurringUsd, hasRecurring]);
   const o = parseUsd(oneTime);
   const r = hasRecurring ? parseUsd(recurring) : 0;
   const valid = o !== null && r !== null && (o > 0 || (r ?? 0) > 0);
-  const confirm = () => {
-    if (!valid) return;
-    onConfirm(o!, hasRecurring ? r! : undefined, note.trim(), () => setOpen(false));
+  const changed = mode === "change" && valid && (o !== ask.oneTimeUsd || (hasRecurring && r !== ask.recurringUsd));
+  const submit = (approve: boolean) => {
+    if (approve && mode === "change" && !valid) return;
+    setBusy(true);
+    const trimmed = note.trim() || undefined;
+    const input = !approve
+      ? { approve: false, note: trimmed }
+      : mode === "change"
+        ? { approve: true, oneTimeUsd: o!, recurringUsd: hasRecurring ? r! : undefined, note: trimmed }
+        : { approve: true, note: trimmed };
+    decide
+      .mutateAsync({ id: outcomeId, input })
+      .then(reset)
+      .catch((err: Error) => toast.error(err.message || "That didn't work"))
+      .finally(() => setBusy(false));
   };
+  const approveLabel =
+    mode === "change" && valid
+      ? `Approve ${formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? ""))}`
+      : "Approve";
+  return {
+    mode, setMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
+    noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel,
+  };
+}
+export type BudgetDecision = ReturnType<typeof useBudgetDecision>;
+
+/** The optional note: a quiet "Add a note" link that becomes a borderless one-line field. */
+export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholder: string }): React.JSX.Element | null {
+  if (d.mode === "idle") return null;
+  if (!d.noteOpen) {
+    return (
+      <button
+        type="button"
+        onClick={() => d.setNoteOpen(true)}
+        className="w-fit cursor-pointer text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:text-foreground"
+      >
+        Add a note
+      </button>
+    );
+  }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="sm" disabled={disabled} />}>
-        {busy && <DotGridLoader size={9} label="Approving" />}
-        Different amount
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72" data-slot="budget-amount-popover">
-        <div className="flex flex-col gap-1">
-          <span className="text-label font-medium text-foreground">Approve a different amount</span>
-          <span className="text-caption text-muted-foreground-2">
-            Asked: {formatBudgetShape(ask.oneTimeUsd, ask.recurringUsd, String(ask.recurringPeriod ?? ""))}
-          </span>
-        </div>
-        <label className="flex flex-col gap-1">
-          <span className="text-caption text-muted-foreground-2">Lifetime (one-time, never resets)</span>
-          <Input inputMode="decimal" value={oneTime} onChange={(e) => setOneTime(e.target.value)} />
-        </label>
-        {hasRecurring && (
-          <label className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground-2">
-              Recurring (per {periodWord(String(ask.recurringPeriod ?? ""))}, resets each cycle from the first approval)
-            </span>
-            <Input inputMode="decimal" value={recurring} onChange={(e) => setRecurring(e.target.value)} />
-          </label>
-        )}
-        <NoteField value={note} onChange={setNote} onEnter={confirm} />
-        <div className="flex justify-end gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button variant="outline" size="sm" disabled={!valid || busy} onClick={confirm}>
-            {busy && <DotGridLoader size={9} label="Approving" />}
-            Approve {valid ? formatUsd(o!) : ""}
-            {valid && hasRecurring && r ? ` + ${formatUsd(r)}/${ask.recurringPeriod === "weekly" ? "wk" : "mo"}` : ""}
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <textarea
+      data-slot="budget-note"
+      autoFocus
+      rows={1}
+      maxLength={280}
+      value={d.note}
+      placeholder={placeholder}
+      onChange={(e) => {
+        d.setNote(e.target.value.replace(/\n/g, " "));
+        e.target.style.height = "auto";
+        e.target.style.height = `${e.target.scrollHeight}px`;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          d.submit(d.mode !== "decline");
+        }
+        if (e.key === "Escape") d.reset();
+      }}
+      className="field-sizing-content w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
+    />
   );
+}
+
+/**
+ * The action line: ONE quiet outline primary and a ghost ⋯ (Change amount, Decline). While
+ * changing or declining, the ⋯ gives way to Cancel.
+ */
+export function DecisionActions({
+  d,
+  primaryLabel,
+  className,
+}: {
+  d: BudgetDecision;
+  /** The idle primary ("Approve", "Add $20"). */
+  primaryLabel?: string;
+  className?: string;
+}): React.JSX.Element {
+  const declining = d.mode === "decline";
+  return (
+    <div data-slot="budget-decision" className={cn("flex items-center gap-1", className)}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={d.busy || (d.mode === "change" && !d.valid)}
+        onClick={() => d.submit(!declining)}
+      >
+        {d.busy && <DotGridLoader size={9} label={declining ? "Declining" : "Approving"} />}
+        {declining ? "Decline" : d.mode === "change" ? d.approveLabel : (primaryLabel ?? "Approve")}
+      </Button>
+      {d.mode === "idle" ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More budget choices" disabled={d.busy} />}>
+            <MoreHorizontal />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-44">
+            <DropdownMenuItem onClick={() => d.setMode("change")}>Change amount</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => d.setMode("decline")}>Decline</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <Button variant="ghost" size="sm" disabled={d.busy} onClick={d.reset}>
+          Cancel
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Target + Lifetime + Monthly figures of a budget ask; the money turns editable in Change. */
+export function BudgetFigures({
+  outcome,
+  ask,
+  d,
+  target,
+  granted,
+}: {
+  outcome: Pick<Outcome, "metric" | "unit">;
+  ask: BudgetAsk;
+  d?: BudgetDecision;
+  target?: number | null;
+  /** A decided card shows what was granted. */
+  granted?: { oneTimeUsd: number; recurringUsd?: number };
+}): React.JSX.Element {
+  const editing = d?.mode === "change";
+  const oneTime = granted?.oneTimeUsd ?? ask.oneTimeUsd;
+  const recurring = granted ? granted.recurringUsd : ask.recurringUsd;
+  const period = String(ask.recurringPeriod ?? "");
+  const unit = metricUnitSuffix(outcome.unit);
+  return (
+    <div className="flex flex-col gap-3">
+      {target != null && (
+        <FigureRow icon={<Target />} label="Target">
+          <span className={NUMBER}>{formatMetricNumber(target)}</span>
+          <span className={UNIT}>
+            {unit ? `${unit} · ` : ""}
+            {outcome.metric}
+          </span>
+        </FigureRow>
+      )}
+      {(oneTime > 0 || editing) && (
+        <FigureRow icon={<CircleDollarSign />} label="Lifetime budget" hint="One-time. It never resets; more budget later adds to it.">
+          <MoneyFigure
+            label="Lifetime budget"
+            value={oneTime}
+            editing={editing}
+            draft={d?.oneTime ?? ""}
+            onDraft={(v) => d?.setOneTime(v)}
+            autoFocus
+          />
+        </FigureRow>
+      )}
+      {(recurring ?? 0) > 0 && (
+        <FigureRow
+          icon={<Repeat />}
+          label={`${periodTitle(period)} budget`}
+          hint={`Every ${periodNoun(period)}, counted from the first approval. Unused money doesn't roll over.`}
+        >
+          <MoneyFigure
+            label={`${periodTitle(period)} budget`}
+            value={recurring ?? 0}
+            editing={editing}
+            draft={d?.recurring ?? ""}
+            onDraft={(v) => d?.setRecurring(v)}
+          />
+        </FigureRow>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The decided budget card's one muted line (TON-181): "Approved by Alex Kim · “note”"; when the
+ * amount differs, "Approved $40 + $5/mo of $80 + $10/mo asked by Release captain · Alex Kim:
+ * “note”"; "Declined by Alex Kim · “note”". The ask is the captain's, the decision the person's.
+ */
+export function budgetDecidedLine({
+  approved,
+  granted,
+  asked,
+  requester,
+  decider,
+  note,
+}: {
+  approved: boolean;
+  /** What was granted when it differs from the ask (null: the full amount). */
+  granted: string | null;
+  asked: string;
+  requester?: string;
+  decider?: string;
+  note?: string;
+}): string {
+  const quoted = note ? `“${note}”` : "";
+  const verb = approved ? "Approved" : "Declined";
+  if (approved && granted) {
+    const ask = `${verb} ${granted} of ${asked} asked${requester ? ` by ${requester}` : ""}`;
+    const who = [decider, quoted].filter(Boolean).join(": ");
+    return who ? `${ask} · ${who}` : ask;
+  }
+  const head = decider ? `${verb} by ${decider}` : verb;
+  return quoted ? `${head} · ${quoted}` : head;
 }
