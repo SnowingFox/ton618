@@ -26,7 +26,7 @@ Aliases: `outcome`, `oc`.
 | `ton outcomes propose --metric '<name>' --unit <u> --direction lower\|higher [--baseline N] [--target N] [--kind one-time\|ongoing] [--cadence daily] [--budget 240+8/mo]` | Captain: a Track goal / Dismiss card (nothing exists until the owner clicks) |
 | `ton outcomes measure <OC-n> <value> [--note '...'] [--at <time>]` | Record a reading (the first is the baseline) |
 | `ton outcomes set-goal <OC-n> --target N` | Set or move the target |
-| `ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...` | The task plan, kept as a flow (crew join with --flow --step) |
+| `ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]` | The task plan, kept as a flow (crew join with --flow --step); mark tasks that wait on others |
 | `ton outcomes propose-budget <OC-n> --one-time N [--recurring N --period monthly\|weekly] [--reason '...']` | Captain: a Goal and budget card for the owner |
 | `ton outcomes request-budget <OC-n> --amount N --reason '...'` | Captain: ask for more (paused or running low) |
 | `ton outcomes complete <OC-n> --report '...' [--evidence <url\|path> ...]` | Captain: the acceptance report (fills the completion card of a one-time goal at its target; the owner confirms) |
@@ -58,7 +58,8 @@ Aliases: `outcome`, `oc`.
 | `--note <text>` | How you measured it (measure) |
 | `--source <text>` | Where the value came from (measure) |
 | `--at <time>` | When it was measured: RFC3339 or YYYY-MM-DD (measure) |
-| `--task <spec>` | Plan task, repeatable: 'key:Title:effect:cost' (set-tasks) |
+| `--task <spec>` | Plan task, repeatable: 'key:Title:effect:cost', or 'key\<dep:Title:...' when it waits on another task (set-tasks) |
+| `--after <spec>` | Dependency, repeatable: \<task-key\>=\<key\>[,\<key\>] (set-tasks) |
 | `--summary <text>` | Plan change summary / report (set-tasks, complete) |
 | `--report <text>` | Acceptance report (complete) |
 | `--evidence <ref>` | Evidence link or screenshot path, repeatable (complete) |

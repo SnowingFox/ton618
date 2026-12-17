@@ -108,6 +108,8 @@ export interface Flow {
   updatedAt: string;
   closedAt?: string;
   lastActivityAt: string;
+  /** This flow is the task plan of that outcome (OC-n). */
+  outcomeCode?: string;
 }
 
 export type FlowProposalState = "pending" | "accepted" | "declined";

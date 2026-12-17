@@ -59,6 +59,16 @@ export function stepRef(step: Pick<FlowStep, "thread" | "issue" | "prs">): strin
   return step.thread?.code || step.issue?.code || (pr ? `#${pr}` : "");
 }
 
+/**
+ * A flow with no dependencies between its steps (TON-182): nothing to draw as a graph, so it reads
+ * as a checklist. One step, or any edge, keeps the graph.
+ */
+export function isChecklistFlow(steps: readonly Pick<FlowStep, "key" | "after">[]): boolean {
+  if (steps.length < 2) return false;
+  const known = new Set(steps.map((s) => s.key));
+  return steps.every((s) => !s.after.some((a) => known.has(a)));
+}
+
 /** Short state word for a step (waiting todo steps say so). */
 export function stepStateLabel(step: Pick<FlowStep, "status" | "waiting">): string {
   if (step.status === "todo" && step.waiting) return "Waiting";

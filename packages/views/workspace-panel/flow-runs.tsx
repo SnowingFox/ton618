@@ -32,6 +32,7 @@ import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
 import {
   flowElapsedMs,
+  isChecklistFlow,
   isStepFinished,
   layoutRun,
   stageMoveAfter,
@@ -43,6 +44,7 @@ import {
   type RunLayout,
 } from "./flow-model";
 import { FlowHoverBody, StepHoverBody } from "./flow-hover";
+import { FlowChecklist } from "./flow-checklist";
 import { RunHeader } from "./flow-run-header";
 import { useWorkingSteps } from "./flow-live";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -786,6 +788,8 @@ function RunRow({
   const [hover, setHover] = React.useState(false);
   const p = flow.progress;
   const live = !finished && working.size > 0;
+  // No dependencies between steps: a checklist, not a graph of floating cards (TON-182).
+  const checklist = isChecklistFlow(flow.steps) && dnd.liveGhost(flow.id).length === 0;
   return (
     <div
       className={cn("group/run relative transition-colors", dragging && "rounded-xl bg-card ring-[0.5px] ring-border-2")}
@@ -824,21 +828,25 @@ function RunRow({
               "[mask-image:linear-gradient(to_right,black_86%,transparent)]",
           )}
         >
-          <PipelineGraph
-            flow={flow}
-            base={base}
-            layout={layout}
-            geo={geo}
-            now={now}
-            working={working}
-            selectedKey={openKey}
-            onSelect={(k) => onOpen(openKey === k ? undefined : k)}
-            dnd={dnd}
-            captain={captain}
-            prIndex={prIndex}
-            onOpenThread={onOpenThread}
-            onOpenIssue={onOpenIssue}
-          />
+          {checklist ? (
+            <FlowChecklist flow={flow} working={working} selectedKey={openKey} onSelect={(k) => onOpen(openKey === k ? undefined : k)} />
+          ) : (
+            <PipelineGraph
+              flow={flow}
+              base={base}
+              layout={layout}
+              geo={geo}
+              now={now}
+              working={working}
+              selectedKey={openKey}
+              onSelect={(k) => onOpen(openKey === k ? undefined : k)}
+              dnd={dnd}
+              captain={captain}
+              prIndex={prIndex}
+              onOpenThread={onOpenThread}
+              onOpenIssue={onOpenIssue}
+            />
+          )}
           {!finished && proposals.length > 0 && (
             <ul className="mt-3 flex flex-col items-start gap-1.5">
               {proposals.map((pr) => (

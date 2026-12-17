@@ -78,7 +78,8 @@ type NewFlow struct {
 const flowSelectCols = `f.id, f.workspace_id, f.captain_id, f.code, f.number, f.title, f.summary,
 	f.request_text, f.request_thread_id, f.request_turn_id, f.request_turn_index, f.request_at,
 	f.state, f.created_by_kind, f.created_by_id, f.created_by_name, f.created_at, f.updated_at, f.closed_at,
-	COALESCE(rt.code, ''), COALESCE(rt.title, ''), (rt.integration_bot_id IS NOT NULL)`
+	COALESCE(rt.code, ''), COALESCE(rt.title, ''), (rt.integration_bot_id IS NOT NULL),
+	COALESCE((SELECT o.code FROM outcomes o WHERE o.flow_id = f.id ORDER BY o.created_at DESC LIMIT 1), '')`
 
 const flowFromJoin = `FROM flows f LEFT JOIN threads rt ON rt.id = f.request_thread_id`
 
@@ -91,7 +92,7 @@ func scanFlow(row pgx.Row) (protocol.Flow, error) {
 	err := row.Scan(&f.ID, &f.WorkspaceID, &f.CaptainID, &f.Code, &f.Number, &f.Title, &f.Summary,
 		&f.Request.Text, &reqThreadID, &f.Request.TurnID, &f.Request.TurnIndex, &reqAt,
 		&state, &createdByKind, &f.CreatedByID, &f.CreatedByName, &createdAt, &updatedAt, &closedAt,
-		&f.Request.ThreadCode, &f.Request.ThreadTitle, &f.Request.Integration)
+		&f.Request.ThreadCode, &f.Request.ThreadTitle, &f.Request.Integration, &f.OutcomeCode)
 	if err != nil {
 		return protocol.Flow{}, err
 	}

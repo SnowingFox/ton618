@@ -18,7 +18,7 @@ An **outcome** is a measurable goal that a [captain](/docs/agent/bots) owns: "cu
 | **Baseline** | The value the captain measured before tracking started |
 | **Target** | The value to reach (and, for an ongoing outcome, to hold) |
 | **Readings** | Every value the captain records, with when and how it measured it |
-| **Budget** | A one-time amount plus an optional weekly or monthly amount, in USD of estimated cost |
+| **Budget** | A lifetime (one-time) amount plus an optional weekly or monthly recurring amount, in USD of estimated cost |
 | **Plan** | The tasks the captain intends to run, each with its expected effect and cost, kept as a [flow](/docs/cli/flows) |
 | **Checks** | How often the captain measures: hourly, daily or weekly |
 | **Status** | Where it is in its lifecycle (below) |
@@ -70,13 +70,26 @@ The Outcomes board filters by the four main stages, **Scoping**, **Awaiting appr
 
 ## Budget and approval
 
-Tracking a goal and paying for the work are two separate decisions. After Track goal, the captain proposes a budget on a **Goal and budget** card: the target, a one-time amount and, optionally, a recurring amount per week or month. Press **Approve** or **Decline**.
+Tracking a goal and paying for the work are two separate decisions. After Track goal, the captain proposes a budget on a **Goal and budget** card: the target, a lifetime amount and, optionally, a recurring amount per week or month.
+
+| Amount | What it is |
+| --- | --- |
+| **Lifetime** | A one-time amount for the whole outcome. It never resets. Approving more budget later adds to it. |
+| **Recurring** | An amount per week or month. It resets every cycle, and the cycle starts at the first approval (it is not your billing cycle). Unused money doesn't roll over. |
+
+On the card (and on the outcome page) you can:
+
+- **Approve** the full amount the captain asked for, in one click;
+- **Different amount**: approve a different lifetime and recurring amount, prefilled with what was asked;
+- **Decline** the request.
+
+**Different amount** and **Decline** take an optional one-line note. The captain reads it when it is woken ("approved $40 of the $80 asked: start with caching"), and it shows in the outcome's Activity and under the decided card.
 
 - **What counts.** The estimated cost of the turns in the threads working for the outcome: the crew on its plan and any thread linked to it. Turns on a subscription count at their estimated list price, even though they don't cost you extra. The captain's own chat doesn't count, so measuring and planning are free.
 - **Nothing before approval.** Until a budget is approved, ton618 refuses crew on the outcome's plan. The captain can still measure and plan.
-- **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the one-time amount. Cards show the current cycle: *$156 / $248 left*. A budget is a limit, not something to use up: an outcome that reaches its target early simply spends less.
+- **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the lifetime amount. Cards show the current cycle: *$156 / $248 left*. A budget is a limit, not something to use up: an outcome that reaches its target early simply spends less.
 - **80%.** A quiet *80% of the budget spent* line in the outcome's activity, and the budget ring turns to its low state. Nothing stops.
-- **100%.** The outcome moves to **Paused · budget** and shows as needing you. A *Paused: budget used up* row on the outcome offers **Approve** with the amount the captain asked for (or a suggested top-up), and the captain is told to stop starting crew work for it. Approving more budget, or the start of a new recurring cycle, resumes it.
+- **100%.** The outcome moves to **Paused · budget** and shows as needing you. A *Paused: budget used up* row on the outcome offers the same three choices for the amount the captain asked for (or a suggested top-up), and the captain is told to stop starting crew work for it. Approving more budget, or the start of a new recurring cycle, resumes it.
 
 <Screenshot src="outcome-paused.webp" alt="An outcome paused on budget: the Paused: budget used up row with Decline and Approve buttons under the outcome's title and property chips" />
 
@@ -88,7 +101,7 @@ Track goal, Dismiss, budget approvals, pause, resume, complete and stop are deci
 
 ## The plan and the work behind it
 
-The plan is a [flow](/docs/cli/flows): one step per task, each with its expected effect ("-1.5 min") and a cost estimate. It shows in the captain's **Flows** tab like any other request. Crew the captain starts on a plan step are linked to the step and to the outcome, so you can see which threads and issues each task produced.
+The plan is a [flow](/docs/cli/flows): one step per task, each with its expected effect ("-1.5 min") and a cost estimate. The captain marks only real dependencies ("shard the e2e job after caching dependencies"); tasks without one are independent and can run in parallel. A plan without dependencies shows as a checklist in the **Flows** tab; one with dependencies shows as a graph. The captain's **Overview** doesn't repeat the plan under Flows: the **Outcome** row shows its progress instead (*4/5 plan · 1 needs you*). Crew the captain starts on a plan step are linked to the step and to the outcome, so you can see which threads and issues each task produced.
 
 When the captain wants to change the plan, a **Plan change** row appears on the outcome with **Approve** and **Keep current**. The current plan keeps running until you decide.
 

@@ -55,6 +55,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
+import { BudgetDecisionControls } from "./budget-decision";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -585,17 +586,6 @@ export function OutcomeDecisionCards({
 }): React.JSX.Element | null {
   const cards: React.ReactNode[] = [];
   const req = outcome.budget.pendingRequest;
-  const approveBtn = (label: string) => (
-    <Button variant="outline" size="sm" onClick={() => onAction("approve-budget")} disabled={pending === "approve-budget"}>
-      {pending === "approve-budget" && <DotGridLoader size={9} label="Approving" />}
-      {label}
-    </Button>
-  );
-  const declineBtn = (
-    <Button variant="ghost" size="sm" onClick={() => onAction("reject-budget")} disabled={pending === "reject-budget"}>
-      Decline
-    </Button>
-  );
   if (outcome.status === "paused_budget") {
     cards.push(
       <DecisionCallout
@@ -609,10 +599,7 @@ export function OutcomeDecisionCards({
         }
         actions={
           req ? (
-            <>
-              {declineBtn}
-              {approveBtn(`Approve ${formatUsd(req.oneTimeUsd)}`)}
-            </>
+            <BudgetDecisionControls outcome={outcome} ask={req} approveLabel={`Approve ${formatUsd(req.oneTimeUsd)}`} />
           ) : (
             <Button variant="outline" size="sm" onClick={() => onAction("request-budget")}>
               Add budget
@@ -628,12 +615,7 @@ export function OutcomeDecisionCards({
         icon={<CircleDollarSign />}
         title={outcome.budget.approved ? "More budget requested" : "Goal and budget"}
         body={`${outcome.target != null ? `Target ${formatMetricValue(outcome.target, outcome.unit)} · ` : ""}${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)}${req.reason ? ` · ${req.reason}` : ""}`}
-        actions={
-          <>
-            {declineBtn}
-            {approveBtn("Approve")}
-          </>
-        }
+        actions={<BudgetDecisionControls outcome={outcome} ask={req} />}
       />,
     );
   }
@@ -808,10 +790,25 @@ export function activityRows(
               </>
             ),
           };
-        case "budget_approved":
-          return { ...base, icon: CircleDollarSign, text: <>{who(ev)} approved {formatUsd(num(ev, "oneTimeUsd") ?? 0)}</> };
+        case "budget_approved": {
+          const period = String(ev.data?.recurringPeriod ?? "");
+          const got = formatBudgetShape(num(ev, "oneTimeUsd") ?? 0, num(ev, "recurringUsd"), period);
+          const askedOne = num(ev, "askedOneTimeUsd");
+          const asked = askedOne != null ? formatBudgetShape(askedOne, num(ev, "askedRecurringUsd"), period) : null;
+          return {
+            ...base,
+            icon: CircleDollarSign,
+            text: (
+              <>
+                {who(ev)} approved {got}
+                {asked && asked !== got ? ` of ${asked} asked` : ""}
+                {ev.summary ? ` · “${ev.summary}”` : ""}
+              </>
+            ),
+          };
+        }
         case "budget_rejected":
-          return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget</> };
+          return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
         case "budget_warning":
           return { ...base, icon: TriangleAlert, text: <>80% of the budget spent</> };
         case "paused":

@@ -100,6 +100,13 @@ export interface OutcomeTask {
   costUsd?: number;
   /** todo | in_progress | done | cancelled (issue words). */
   status: IssueStatus;
+  /** Keys of the plan items this one depends on (empty: independent). */
+  after?: string[];
+  /** The crew thread on it, when there is one. */
+  threadId?: string;
+  threadCode?: string;
+  /** The step's one-line note. */
+  note?: string;
 }
 
 export type OutcomeLinkKind = "thread" | "issue";
@@ -307,7 +314,7 @@ export interface UpdateOutcomeInput {
 }
 
 export interface SetOutcomeTasksInput {
-  tasks: Array<Pick<OutcomeTask, "title"> & Partial<Pick<OutcomeTask, "key" | "effect" | "costUsd" | "status">>>;
+  tasks: Array<Pick<OutcomeTask, "title"> & Partial<Pick<OutcomeTask, "key" | "effect" | "costUsd" | "status" | "after">>>;
 }
 
 export interface RecordOutcomeReadingInput {
@@ -326,9 +333,11 @@ export interface RequestOutcomeBudgetInput {
 
 export interface DecideOutcomeBudgetInput {
   approve: boolean;
-  /** Approve less than asked. */
+  /** Approve a different amount than asked (lifetime / recurring). */
   oneTimeUsd?: number;
   recurringUsd?: number;
+  /** Optional one-line note for the captain (shown in Activity and in its wake). */
+  note?: string;
 }
 
 export interface CompleteOutcomeInput {

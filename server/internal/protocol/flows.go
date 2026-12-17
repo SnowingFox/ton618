@@ -173,6 +173,9 @@ type Flow struct {
 	ClosedAt      string         `json:"closedAt,omitempty"`
 	// LastActivityAt is the newest of the flow's own update and its linked threads' activity.
 	LastActivityAt string `json:"lastActivityAt"`
+	// OutcomeCode: this flow is the task plan of that outcome (TON-182). The captain Overview
+	// shows its progress on the Outcome row instead of a second Flows entry.
+	OutcomeCode string `json:"outcomeCode,omitempty"`
 }
 
 // FlowEventKind names an entry of a flow's timeline.

@@ -12,7 +12,8 @@ const OVERVIEW_RUNS = 1;
 
 /**
  * Flows on the captain Overview: the top run as an Actions pipeline (a small part of the
- * Flows tab) and a way into the tab. Hidden when the captain has never drawn a flow.
+ * Flows tab) and a way into the tab. Hidden when the captain has never drawn a flow. An
+ * outcome's task plan is left out: the Outcome row above already shows its progress (TON-182).
  */
 export function FlowsSummaryRow({
   captainId,
@@ -30,7 +31,8 @@ export function FlowsSummaryRow({
   onOpenIssue?: (issue: IssueTabRef) => void;
   onJumpToRequest?: (flow: Flow) => void;
 }) {
-  const { query, active, saveOrder } = useCaptainFlows(captainId, "active");
+  const { query, active: all, saveOrder } = useCaptainFlows(captainId, "active");
+  const active = React.useMemo(() => all.filter((f) => !f.outcomeCode), [all]);
   const prIndex = useCaptainPRIndex(captainId);
   if (query.error || (!query.isLoading && active.length === 0)) return null;
   const more = active.length - OVERVIEW_RUNS;

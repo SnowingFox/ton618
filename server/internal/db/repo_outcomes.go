@@ -400,7 +400,12 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 				continue
 			}
 			for _, st := range f.Steps {
-				t := protocol.OutcomeTask{Key: st.Key, Title: st.Title, Status: st.Status}
+				t := protocol.OutcomeTask{Key: st.Key, Title: st.Title, Status: st.Status, After: st.After, Note: st.Note}
+				if th := st.Thread; th != nil {
+					t.ThreadID, t.ThreadCode = th.ID, th.Code
+				} else if st.Issue != nil && st.Issue.Assignee != nil {
+					t.ThreadID, t.ThreadCode = st.Issue.Assignee.ID, st.Issue.Assignee.Code
+				}
 				if e, ok := effects[r.o.ID][st.Key]; ok {
 					t.Effect, _ = e[0].(string)
 					t.CostUSD, _ = e[1].(float64)

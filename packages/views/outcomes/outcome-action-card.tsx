@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Check, Flag, Repeat, Target } from "lucide-react";
 import {
-  useDecideOutcomeBudget,
   useOutcomeAction,
   useOutcomeRequest,
   useCompleteOutcome,
@@ -9,6 +8,7 @@ import {
   type OutcomeRequestView,
 } from "@ton618/core";
 import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
+import { BudgetDecisionControls } from "./budget-decision";
 import {
   formatBudgetShape,
   formatMetricNumber,
@@ -203,15 +203,17 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
 }
 
 function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {
-  const decide = useDecideOutcomeBudget();
-  const { busy, run } = useDecide();
   const decided = decidedState(request);
   const pending = request.state === "pending";
   const canManage = outcome.canManage !== false;
-  const oneTime = num(request.decision?.oneTimeUsd) ?? num(request.payload.oneTimeUsd) ?? 0;
-  const recurring = num(request.payload.recurringUsd);
+  const askedOneTime = num(request.payload.oneTimeUsd) ?? 0;
+  const askedRecurring = num(request.payload.recurringUsd);
+  const oneTime = num(request.decision?.oneTimeUsd) ?? askedOneTime;
+  const recurring = request.decision ? num(request.decision.recurringUsd) ?? askedRecurring : askedRecurring;
   const period = String(request.payload.recurringPeriod ?? "");
   const reason = typeof request.payload.reason === "string" ? request.payload.reason : "";
+  const note = typeof request.decision?.note === "string" ? request.decision.note : "";
+  const changed = decided === "accepted" && (oneTime !== askedOneTime || (askedRecurring ?? 0) !== (recurring ?? 0));
   const target = num(request.payload.target) ?? outcome.target ?? undefined;
   return (
     <CardShell
@@ -220,25 +222,11 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
       quiet={request.decidedByName === "superseded"}
       footer={
         pending && canManage ? (
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy !== null}
-              onClick={() => run("approve", decide.mutateAsync({ id: outcome.id, input: { approve: true } }))}
-            >
-              {busy === "approve" && <DotGridLoader size={9} label="Approving" />}
-              Approve
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy !== null}
-              onClick={() => run("decline", decide.mutateAsync({ id: outcome.id, input: { approve: false } }))}
-            >
-              Decline
-            </Button>
-          </div>
+          <BudgetDecisionControls
+            outcome={outcome}
+            ask={{ oneTimeUsd: askedOneTime, recurringUsd: askedRecurring, recurringPeriod: period }}
+            className="flex-row-reverse justify-end"
+          />
         ) : pending ? (
           <span className="text-caption text-muted-foreground-3">Waiting for the captain's owner</span>
         ) : request.decidedByName === "superseded" ? (
@@ -246,7 +234,9 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
         ) : (
           <span className="text-caption text-muted-foreground-3">
             {decided === "accepted" ? "Approved" : "Declined"}
+            {changed ? ` ${formatBudgetShape(oneTime, recurring, period)} of ${formatBudgetShape(askedOneTime, askedRecurring, period)} asked` : ""}
             {request.decidedByName ? ` by ${request.decidedByName}` : ""}
+            {note ? ` · “${note}”` : ""}
           </span>
         )
       }
@@ -263,7 +253,7 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
             </span>
           </div>
         )}
-        <Figure label={recurring ? "One-time + recurring" : "One-time"} value={formatBudgetShape(oneTime, recurring, period)} />
+        <Figure label={recurring ? "Lifetime + recurring" : "Lifetime"} value={formatBudgetShape(oneTime, recurring, period)} />
       </div>
       {reason && <span className="text-caption text-muted-foreground-2">{reason}</span>}
     </CardShell>

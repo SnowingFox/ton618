@@ -802,6 +802,30 @@ func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// budgetDecisionWake is what the captain is told about a budget decision (TON-181): the amounts
+// when they differ from its ask, and the owner's note, quoted.
+func budgetDecisionWake(code string, approve bool, ask protocol.OutcomeBudgetRequest, oneTime, rec float64, note string) string {
+	quoted := ""
+	if note != "" {
+		quoted = " Their note: \"" + note + "\"."
+	}
+	if !approve {
+		return "The owner declined the budget request on " + code + "." + quoted + " Don't start crew work for it; re-plan or ask for less."
+	}
+	var diff []string
+	if oneTime != ask.OneTimeUSD {
+		diff = append(diff, fmt.Sprintf("$%.0f of the $%.0f asked", oneTime, ask.OneTimeUSD))
+	}
+	if ask.RecurringUSD > 0 && rec != ask.RecurringUSD {
+		diff = append(diff, fmt.Sprintf("recurring $%.0f of the $%.0f asked", rec, ask.RecurringUSD))
+	}
+	msg := "The owner approved the budget for " + code
+	if len(diff) > 0 {
+		msg += " (" + strings.Join(diff, ", ") + ")"
+	}
+	return msg + "." + quoted + " You may start crew work for it now (`ton threads create --flow <FL> --step <key>` links each crew to the plan)."
+}
+
 // outcomeCardPlacement is where a card raised by this request shows: the acting captain thread
 // and its live turn, else the captain's main chat.
 func (s *Server) outcomeCardPlacement(r *http.Request, captain protocol.Thread) (string, string) {
@@ -894,19 +918,28 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ctx := s.issueActorContext(r)
+	note := strings.Join(strings.Fields(in.Note), " ")
+	if len(note) > 280 {
+		writeError(w, http.StatusBadRequest, "validation_error", "keep the note to one line (280 characters)")
+		return
+	}
 	if !in.Approve {
-		u := db.OutcomeUpdate{Events: []db.OutcomeEventInput{{Kind: "budget_rejected"}}}
+		u := db.OutcomeUpdate{Events: []db.OutcomeEventInput{{Kind: "budget_rejected", Summary: note}}}
 		if o.Status == protocol.OutcomeAwaitingApproval && !o.Budget.Approved {
 			// A first budget declined: back to scoping (the captain may re-plan and ask again).
 			next := protocol.OutcomeScoping
 			u.Status = &next
 		}
-		if _, err := s.db.DecideOutcomeRequest(ctx, req.ID, false, nil, u); err != nil {
+		var decision map[string]any
+		if note != "" {
+			decision = map[string]any{"note": note}
+		}
+		if _, err := s.db.DecideOutcomeRequest(ctx, req.ID, false, decision, u); err != nil {
 			writeOutcomeError(w, err, "request not found")
 			return
 		}
 		s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
-			s.wakeCaptainForOutcome(r, out, "The owner declined the budget request on "+o.Code+". Don't start crew work for it; re-plan or ask for less.")
+			s.wakeCaptainForOutcome(r, out, budgetDecisionWake(o.Code, false, *req, 0, 0, note))
 		})
 		return
 	}
@@ -928,9 +961,14 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		rec = o.Budget.RecurringUSD
 		period = o.Budget.RecurringPeriod
 	}
+	approvedData := map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}
+	if oneTime != req.OneTimeUSD || (req.RecurringUSD > 0 && rec != req.RecurringUSD) {
+		approvedData["askedOneTimeUsd"] = req.OneTimeUSD
+		approvedData["askedRecurringUsd"] = req.RecurringUSD
+	}
 	u := db.OutcomeUpdate{
 		BudgetOneTime: &newOneTime, BudgetRecurring: &rec, BudgetPeriod: &period, BudgetApproved: true, ClearWarned: true,
-		Events: []db.OutcomeEventInput{{Kind: "budget_approved", Data: map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}}},
+		Events: []db.OutcomeEventInput{{Kind: "budget_approved", Summary: note, Data: approvedData}},
 	}
 	switch o.Status {
 	case protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval, protocol.OutcomePausedBudget:
@@ -947,21 +985,19 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	decision := map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}
+	if note != "" {
+		decision["note"] = note
+	}
 	if _, err := s.db.DecideOutcomeRequest(ctx, req.ID, true, decision, u); err != nil {
 		writeOutcomeError(w, err, "request not found")
 		return
-	}
-	less := ""
-	if oneTime < req.OneTimeUSD {
-		less = fmt.Sprintf(" (approved $%.0f of the $%.0f asked)", oneTime, req.OneTimeUSD)
 	}
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
 		s.syncOutcomeCheck(r.Context(), r, out)
 		if out.Status == protocol.OutcomeMetMonitoring {
 			s.offerOutcomeCompletion(r.Context(), r, out) // approved (or topped up) already at a one-time target
 		}
-		s.wakeCaptainForOutcome(r, out, "The owner approved the budget for "+o.Code+less+". You may start crew work for it now "+
-			"(`ton threads create --flow <FL> --step <key>` links each crew to the plan).")
+		s.wakeCaptainForOutcome(r, out, budgetDecisionWake(o.Code, true, *req, oneTime, rec, note))
 	})
 }
 
@@ -1209,6 +1245,28 @@ func normalizeOutcomeTasks(tasks []protocol.OutcomeTask) ([]db.FlowStepInput, []
 		}
 		steps = append(steps, db.FlowStepInput{Key: key, Title: t.Title})
 		specs = append(specs, protocol.FlowStepSpec{Key: key, Title: t.Title})
+	}
+	// Dependencies (TON-182): `after` names other tasks of this plan by key (or title). Unknown
+	// keys and self-references are refused; the flow layer rejects cycles. Every step states its
+	// edges (HasAfter), so re-planning can also remove one.
+	for i := range tasks {
+		var after []string
+		for _, raw := range tasks[i].After {
+			k := db.NormalizeFlowStepKey(raw)
+			if k == "" {
+				continue
+			}
+			if !seen[k] {
+				return nil, nil, fmt.Errorf("task %q: --after %q is not a task of this plan", tasks[i].Title, raw)
+			}
+			if k == tasks[i].Key {
+				return nil, nil, fmt.Errorf("task %q can't depend on itself", tasks[i].Title)
+			}
+			after = append(after, k)
+		}
+		tasks[i].After = after
+		steps[i].After, steps[i].HasAfter = after, true
+		specs[i].After = after
 	}
 	return steps, specs, nil
 }

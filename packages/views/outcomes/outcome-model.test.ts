@@ -17,6 +17,7 @@ import {
   outcomeKindLabel,
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
+import { planProgress } from "../workspace-panel/outcomes-tab";
 
 const DAY = 86_400_000;
 const now = Date.parse("2026-12-16T10:00:00Z");
@@ -70,6 +71,14 @@ describe("goal kind (TON-179)", () => {
     const o = { status: "met_monitoring", kind: "one_time", budget: { approved: true, totalUsd: 70, spentUsd: 18, leftUsd: 52, oneTimeUsd: 70 },
       pendingCompletion: { summary: "", at: "2026-12-17T00:00:00Z" } } as Outcome;
     expect(outcomeNeedsYou(o)).toBe(true);
+  });
+});
+
+describe("plan progress on the Overview row (TON-182)", () => {
+  test("done and skipped count as finished; needs-you is called out; no plan → null", () => {
+    const t = (status: Outcome["tasks"][number]["status"]) => ({ key: status, title: status, status });
+    expect(planProgress([t("done"), t("done"), t("cancelled"), t("in_progress"), t("needs_you")])).toEqual({ done: 3, total: 5, needsYou: 1 });
+    expect(planProgress([])).toBeNull();
   });
 });
 
