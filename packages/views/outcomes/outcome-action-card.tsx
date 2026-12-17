@@ -161,7 +161,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
       footer={
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
-            <Button {...decisionPrimary()} size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
+            <Button {...decisionPrimary} size="sm" disabled={busy !== null} onClick={() => run("track", act.mutateAsync({ id: outcome.id, action: "track" }))}>
               {busy === "track" && <DotGridLoader size={9} label="Tracking" />}
               Track goal
             </Button>
@@ -282,7 +282,7 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
         pending && canManage ? (
           <div className="flex items-center gap-1.5">
             <Button
-              {...decisionPrimary()}
+              {...decisionPrimary}
               size="sm"
               disabled={busy !== null}
               onClick={() => run("complete", complete.mutateAsync({ id: outcome.id, input: { summary: report, evidence } }))}

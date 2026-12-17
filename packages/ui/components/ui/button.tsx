@@ -20,7 +20,7 @@ import { cn } from "../../lib/utils"
  * - default / brand map to outline, brandSubtle to soft: nothing renders as a black block.
  * - primary: the ONE exception (owner, TON-181): a solid graphite fill (inverted to light in dark
  *   mode), no border, for the single primary action of a decision card or row ("Approve",
- *   "Track goal", "Complete", "Add $20"). Rounder than the family: pass `shape` (r8 | pill).
+ *   "Track goal", "Complete", "Add $20"), as a pill (`shape="pill"`).
  *   Don't use it anywhere else.
  */
 const INTENT_VARS =
@@ -62,10 +62,9 @@ const buttonVariants = cva(
         primary:
           "border-transparent bg-primary text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] aria-expanded:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] focus-visible:ring-offset-1 focus-visible:ring-offset-background",
       },
-      /** Corner shape: the family's 4px, a rounder 8px, or a full pill (decision primaries). */
+      /** Corner shape: the family's 4px, or a full pill (decision primaries). */
       shape: {
         default: "",
-        r8: "rounded-lg",
         pill: "rounded-full px-3.5 md:px-3.5",
       },
       size: {

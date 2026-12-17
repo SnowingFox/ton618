@@ -236,7 +236,7 @@ export function DecisionActions({
   return (
     <div data-slot="budget-decision" className={cn("flex items-center gap-1", className)}>
       <Button
-        {...decisionPrimary()}
+        {...decisionPrimary}
         size="sm"
         disabled={d.busy || (d.mode === "change" && !d.valid)}
         onClick={() => d.submit(!declining)}

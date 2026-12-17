@@ -595,7 +595,7 @@ export function OutcomeDecisionCards({
         title="Paused · budget used up"
         body={formatBudgetSpent(outcome.budget).text}
         actions={
-          <Button {...decisionPrimary()} size="sm" onClick={() => onAction("request-budget")}>
+          <Button {...decisionPrimary} size="sm" onClick={() => onAction("request-budget")}>
             Add budget
           </Button>
         }
@@ -614,7 +614,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("reject-plan")}>
               Keep current
             </Button>
-            <Button {...decisionPrimary()} size="sm" onClick={() => onAction("approve-plan")}>
+            <Button {...decisionPrimary} size="sm" onClick={() => onAction("approve-plan")}>
               Approve
             </Button>
           </>
@@ -637,7 +637,7 @@ export function OutcomeDecisionCards({
             <Button variant="ghost" size="sm" onClick={() => onAction("resume")}>
               Keep monitoring
             </Button>
-            <Button {...decisionPrimary()} size="sm" onClick={() => onAction("complete")}>
+            <Button {...decisionPrimary} size="sm" onClick={() => onAction("complete")}>
               Complete
             </Button>
           </>
