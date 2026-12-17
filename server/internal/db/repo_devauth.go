@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -19,6 +21,11 @@ import (
 // when it does not exist yet (true when it created it). `make dev-mock` uses it so the
 // throwaway ton618_dev database appears on first run.
 func CreateDatabaseIfMissing(ctx context.Context, dsn string) (bool, error) {
+	if testing.Testing() {
+		if err := config.CheckTestDatabaseURL(dsn); err != nil { // TON-193
+			return false, fmt.Errorf("refusing to create a non-test database from a test binary: %w", err)
+		}
+	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return false, fmt.Errorf("parse database url: %w", err)

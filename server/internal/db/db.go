@@ -8,10 +8,13 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
 //go:embed migrations/*.sql
@@ -26,8 +29,15 @@ type DB struct {
 	sealer SecretSealer // set once at startup (SetSecretSealer); nil = plaintext
 }
 
-// Open creates a pooled PostgreSQL connection and verifies connectivity.
+// Open creates a pooled PostgreSQL connection and verifies connectivity. Inside a test binary it
+// refuses any database that is not a test database (config.CheckTestDatabaseURL, TON-193), before
+// connecting, so no test can migrate or write the live local database.
 func Open(ctx context.Context, dsn string) (*DB, error) {
+	if testing.Testing() {
+		if err := config.CheckTestDatabaseURL(dsn); err != nil {
+			return nil, fmt.Errorf("refusing to open a non-test database from a test binary: %w", err)
+		}
+	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)

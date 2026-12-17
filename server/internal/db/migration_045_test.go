@@ -8,16 +8,14 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-144 migration 045: CLI subscriptions need an explicit Connect from now on. A user who
 // already ran a turn on a CLI subscription keeps it (a personal Connect row is recorded); a user
 // who never used it starts as found; old opt-out rows for CLI subscriptions are dropped.
 func TestMigration045KeepsUsedSubscriptionsConnected(t *testing.T) {
-	dsn := os.Getenv("TON618_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TON618_TEST_DATABASE_URL not set (never runs on the live database)")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

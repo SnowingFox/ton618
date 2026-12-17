@@ -9,16 +9,14 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-192 migration 055 (data only): untouched outcome check prompts (053's wording) are rewritten
 // to ask for the same method as the previous readings and the window and sample size; an edited
 // prompt stays. Runs in a scratch schema holding just the two tables it touches.
 func TestMigration055CheckPromptSameMethod(t *testing.T) {
-	dsn := os.Getenv("TON618_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TON618_TEST_DATABASE_URL not set (never runs on the live database)")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

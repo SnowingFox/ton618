@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
 	"github.com/SnowingFox/ton618/server/internal/officialgw"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // End to end (TON-66): caller -> ton618-server (auth, tier, signed principal) ->
@@ -43,10 +43,7 @@ type e2e struct {
 
 func newE2E(t *testing.T) *e2e {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" || !strings.Contains(dsn, "test") {
-		t.Skip("set DATABASE_URL to a *test* database for the Official end-to-end test")
-	}
+	dsn := testdb.DSN(t)
 	ctx := context.Background()
 	store, err := db.Open(ctx, dsn)
 	if err != nil {
