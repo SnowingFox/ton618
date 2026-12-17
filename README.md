@@ -122,7 +122,7 @@ ton login --server https://ton618.ai-skills.sh
 ton status
 ```
 
-On the same computer as a local server, `ton` needs no login: it reads `~/.ton618/local-secret`. Every thread ton618 starts already has `ton` on its `PATH`. The npm package follows releases; `ton outcomes`, `ton automations` and `ton wake` arrive with the next one, so build from a checkout (`make link-cli`) to use them today.
+On the same computer as a local server, `ton` needs no login: it reads `~/.ton618/local-secret`. Every thread ton618 starts already has `ton` on its `PATH`.
 
 ### Run your own server
 

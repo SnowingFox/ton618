@@ -88,6 +88,18 @@ describe('buildCli & runCli core behavior', () => {
     expect(output.stdout).toMatch(/^ton v\d+\.\d+\.\d+\n$/);
   });
 
+  test('--version is the version in apps/cli/package.json, not the 0.1.0 fallback', async () => {
+    // getCliVersion() looks for the package by name; a rename that misses it would ship 0.1.0.
+    const pkg = (await import('../../package.json', { with: { type: 'json' } })).default as {
+      name: string;
+      version: string;
+    };
+    expect(pkg.name).toBe('@ton618io/cli');
+    const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    expect(await runCli(['node', 'ton', '--version'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toBe(`ton v${pkg.version}\n`);
+  });
+
   test('unknown command exits 1 with usage hint on stderr', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
     const code = await runCli(['node', 'ton', 'not-a-command'], '/repo', runtime);

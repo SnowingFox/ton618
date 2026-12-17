@@ -3,6 +3,43 @@
 All notable changes to ton618 are listed here. Versions follow [semver](https://semver.org/); the
 desktop app, the `ton` CLI and `ton618-server` ship in lockstep.
 
+## `ton` CLI 0.2.2 (2026-12-17)
+
+A CLI-only release, published to npm as [`@ton618io/cli`](https://www.npmjs.com/package/@ton618io/cli):
+`npm i -g @ton618io/cli` (Node.js 20.19+). The desktop app and `ton618-server` stay at v0.2.1.
+`@ton618io/cli` 0.2.1 was built before most of the changes below.
+
+### New commands
+- **`ton outcomes`** (`outcome`, `oc`): list and show a captain's outcomes, and from a captain turn
+  propose one, record readings, set the target and task plan, ask for a budget, link threads and
+  issues, and propose completion with a report. One-time and ongoing goals (#130, #137).
+- **`ton automations`** (`automation`, `auto`): scheduled runs. List, show, create, update, run or
+  test now, enable/disable, delete, and see run history including skipped runs and why. A
+  captain's drafts wait for approval (#132).
+- **`ton wake`**: wake this thread later (`ton wake in 2h`, `ton wake at 09:00 --tz …`), list and
+  cancel pending wake-ups (#132).
+- **`ton flows`**: every request to a captain as an Actions run: list, show, create, apply, step,
+  note, rename, close, events (#74).
+- **`ton devices add-ssh` / `ssh-key`**: add an SSH host as a key-only device. `ton targets discover
+  ssh` is gone; SSH hosts are no longer read from `~/.ssh/config` (#127).
+- **`ton devices setup-key`**: the install line and `ton618-daemon pair --key …` for a computer
+  without a desktop (#107). `ton devices approve` takes the code shown on the device (#95).
+- `ton threads peek` and `ton threads related`; `ton issues assign`, `status`, `children` and
+  `unlink`; `ton devices` is the primary noun, `ton machines` an alias.
+
+### Fixes
+- All-digit flag values (`--captain 54060114`, `--thread 00123456`) keep the exact text you typed
+  instead of becoming numbers (#120).
+- `--json` keeps exit code 1 when `browser open`/`goto` or `machines checkpoint` fail, and `ton github
+  login --json` prints the sign-in link to stderr (#120).
+- The saved login token is sent only to the server it was saved for; a 401 says which server needs
+  `ton login` (#111). `ton logout` says when the server did not confirm the session ended (#96).
+- `ton` no longer prints a `localStorage` ExperimentalWarning on Node 25+.
+- A proxy's plain-text or HTML error page, or a 2xx that isn't JSON, is reported as an API error
+  with a snippet of the body instead of a raw `SyntaxError`; `Retry-After` is kept on 429/503 (#120).
+- Bundles the current `@ton618/core`, including the `newId()` helper that no longer crashes on
+  plain-HTTP origins without `crypto.randomUUID` (#133).
+
 ## v0.2.1 (2026-12-15)
 
 Devices that stay online, a desktop app that ships its own daemon and server, and a large
