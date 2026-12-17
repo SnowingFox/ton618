@@ -232,11 +232,15 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
         ) : request.decidedByName === "superseded" ? (
           <span className="text-caption text-muted-foreground-3">Replaced by a newer request</span>
         ) : (
-          <span className="text-caption text-muted-foreground-3">
-            {decided === "accepted" ? "Approved" : "Declined"}
-            {changed ? ` ${formatBudgetShape(oneTime, recurring, period)} of ${formatBudgetShape(askedOneTime, askedRecurring, period)} asked` : ""}
-            {request.decidedByName ? ` by ${request.decidedByName}` : ""}
-            {note ? ` · “${note}”` : ""}
+          <span data-slot="budget-decided-line" className="text-caption text-muted-foreground-3">
+            {budgetDecidedLine({
+              approved: decided === "accepted",
+              granted: changed ? formatBudgetShape(oneTime, recurring, period) : null,
+              asked: formatBudgetShape(askedOneTime, askedRecurring, period),
+              requester: request.fromName,
+              decider: request.decidedByName,
+              note,
+            })}
           </span>
         )
       }
@@ -258,6 +262,38 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
       {reason && <span className="text-caption text-muted-foreground-2">{reason}</span>}
     </CardShell>
   );
+}
+
+/**
+ * The decided budget card's one line, attributing the ask to the requester (the captain) and the
+ * decision to the person (TON-181): "Approved $40 + $5/mo of $80 + $10/mo asked by Release
+ * captain · Alex Kim: “note”"; "Approved by Alex Kim"; "Declined by Alex Kim: “note”".
+ */
+export function budgetDecidedLine({
+  approved,
+  granted,
+  asked,
+  requester,
+  decider,
+  note,
+}: {
+  approved: boolean;
+  /** What was granted when it differs from the ask (null: the full amount). */
+  granted: string | null;
+  asked: string;
+  requester?: string;
+  decider?: string;
+  note?: string;
+}): string {
+  const quoted = note ? `“${note}”` : "";
+  const verb = approved ? "Approved" : "Declined";
+  if (approved && granted) {
+    const ask = `${verb} ${granted} of ${asked} asked${requester ? ` by ${requester}` : ""}`;
+    const who = [decider, quoted].filter(Boolean).join(": ");
+    return who ? `${ask} · ${who}` : ask;
+  }
+  const head = decider ? `${verb} by ${decider}` : verb;
+  return quoted ? `${head}: ${quoted}` : head;
 }
 
 function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {

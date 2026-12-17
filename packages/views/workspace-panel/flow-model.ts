@@ -60,6 +60,17 @@ export function stepRef(step: Pick<FlowStep, "thread" | "issue" | "prs">): strin
 }
 
 /**
+ * The needs-you tone on Flows (owner rule: no saturated red text): the status glyph keeps its
+ * blocked shape in foreground, like the Needs you rows' emphasis.
+ */
+export const NEEDS_YOU_QUIET = "text-foreground";
+
+/** Class for a status glyph on Flows: needs-you is quiet, the rest keep their tone. */
+export function quietGlyphClass(status: string): string | undefined {
+  return status === "needs_you" ? NEEDS_YOU_QUIET : undefined;
+}
+
+/**
  * A flow with no dependencies between its steps (TON-182): nothing to draw as a graph, so it reads
  * as a checklist. One step, or any edge, keeps the graph.
  */

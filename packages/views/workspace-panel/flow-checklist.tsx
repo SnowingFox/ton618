@@ -2,7 +2,7 @@ import * as React from "react";
 import type { Flow } from "@ton618/core";
 import { DotGridLoader, cn } from "@ton618/ui";
 import { IssueStatusGlyph } from "../entities";
-import { isStepFinished, stepRef } from "./flow-model";
+import { isStepFinished, quietGlyphClass, stepRef } from "./flow-model";
 
 /**
  * A flow whose steps don't depend on each other (TON-182), e.g. an outcome's task plan: one quiet
@@ -40,11 +40,12 @@ export function FlowChecklist({
                 selectedKey === step.key && "bg-secondary/60",
               )}
             >
-              <IssueStatusGlyph status={step.status} size={13} />
+              <IssueStatusGlyph status={step.status} size={13} className={quietGlyphClass(step.status)} />
               <span
                 className={cn(
                   "min-w-0 shrink truncate text-caption",
                   finished ? "text-muted-foreground-2" : "text-foreground",
+                  step.status === "needs_you" && "font-medium",
                 )}
                 title={step.title}
               >

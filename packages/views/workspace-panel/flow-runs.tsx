@@ -34,6 +34,7 @@ import {
   flowElapsedMs,
   isChecklistFlow,
   isStepFinished,
+  quietGlyphClass,
   layoutRun,
   stageMoveAfter,
   stepElapsedMs,
@@ -174,7 +175,7 @@ export function JobCard({
           selected ? "border-foreground/45 ring-[3px] ring-foreground/[0.08]" : "border-border-2",
         )}
       >
-        <IssueStatusGlyph status={step.status} size={13} />
+        <IssueStatusGlyph status={step.status} size={13} className={quietGlyphClass(step.status)} />
       </div>
     );
   }
@@ -183,17 +184,18 @@ export function JobCard({
   const tone = waiting ? "text-muted-foreground-2" : finished ? "text-muted-foreground-1" : "text-foreground";
   const ms = working && step.startedAt ? stepElapsedMs(step, now) : 0;
   const ref = stepRef(step);
+  // Needs-you jobs stand out by weight, not saturated red (owner rule).
   const border =
     step.status === "needs_you"
       ? selected
-        ? "border-destructive ring-[3px] ring-destructive/15"
-        : "border-destructive/45"
+        ? "border-foreground/55 ring-[3px] ring-foreground/[0.08]"
+        : "border-foreground/35"
       : selected
         ? "border-foreground/45 ring-[3px] ring-foreground/[0.08]"
         : "border-border-2";
   const glyph = (
     <span key={step.status} className={cn("inline-flex shrink-0", waiting && "opacity-60")}>
-      <IssueStatusGlyph status={step.status} size={13} />
+      <IssueStatusGlyph status={step.status} size={13} className={quietGlyphClass(step.status)} />
     </span>
   );
   // The title is always one line (TON-157); the full title is in the hover.
@@ -808,7 +810,7 @@ function RunRow({
             )}
           >
             <span className={cn(!finished && "group-hover/run:hidden")}>
-              <IssueStatusGlyph status={status} size={14} />
+              <IssueStatusGlyph status={status} size={14} className={quietGlyphClass(status)} />
             </span>
             {!finished && <GripVertical className="hidden size-3.5 text-muted-foreground-2 group-hover/run:block" />}
           </button>

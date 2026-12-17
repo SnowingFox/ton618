@@ -511,6 +511,7 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 			br.RecurringUSD, _ = rq.Payload["recurringUsd"].(float64)
 			br.RecurringPeriod, _ = rq.Payload["recurringPeriod"].(string)
 			br.Reason, _ = rq.Payload["reason"].(string)
+			br.Auto, _ = rq.Payload["auto"].(bool)
 			r.o.Budget.PendingRequest = br
 		case "complete":
 			rep := &protocol.OutcomeReport{At: formatTS(rq.CreatedAt)}

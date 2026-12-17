@@ -594,7 +594,9 @@ export function OutcomeDecisionCards({
         title="Paused: budget used up"
         body={
           req
-            ? `${outcome.captain?.title ?? "The captain"} asks for ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)} more${req.reason ? `: ${req.reason}` : "."}`
+            ? req.auto
+              ? `${formatUsd(outcome.budget.spentUsd)} of ${formatUsd(outcome.budget.totalUsd)} spent. Suggested top-up ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)}.`
+              : `${req.requestedByName || outcome.captain?.title || "The captain"} asks for ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)} more${req.reason ? `: ${req.reason}` : "."}`
             : `${formatUsd(outcome.budget.spentUsd)} of ${formatUsd(outcome.budget.totalUsd)} spent. New crew work waits for more budget.`
         }
         actions={

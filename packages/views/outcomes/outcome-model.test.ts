@@ -18,6 +18,7 @@ import {
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
 import { planProgress } from "../workspace-panel/outcomes-tab";
+import { budgetDecidedLine } from "./outcome-action-card";
 
 const DAY = 86_400_000;
 const now = Date.parse("2026-12-16T10:00:00Z");
@@ -79,6 +80,18 @@ describe("plan progress on the Overview row (TON-182)", () => {
     const t = (status: Outcome["tasks"][number]["status"]) => ({ key: status, title: status, status });
     expect(planProgress([t("done"), t("done"), t("cancelled"), t("in_progress"), t("needs_you")])).toEqual({ done: 3, total: 5, needsYou: 1 });
     expect(planProgress([])).toBeNull();
+  });
+});
+
+describe("decided budget line (TON-181)", () => {
+  test("the ask is the captain's, the decision the person's", () => {
+    expect(
+      budgetDecidedLine({ approved: true, granted: "$40 + $5/mo", asked: "$80 + $10/mo", requester: "Release captain", decider: "Alex Kim", note: "start with caching" }),
+    ).toBe("Approved $40 + $5/mo of $80 + $10/mo asked by Release captain · Alex Kim: “start with caching”");
+    expect(budgetDecidedLine({ approved: true, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim" })).toBe("Approved by Alex Kim");
+    expect(budgetDecidedLine({ approved: false, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim", note: "re-plan" })).toBe(
+      "Declined by Alex Kim: “re-plan”",
+    );
   });
 });
 
