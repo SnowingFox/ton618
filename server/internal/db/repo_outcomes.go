@@ -1364,6 +1364,34 @@ func (d *DB) PostOutcomeCompletionCard(ctx context.Context, outcomeID string, pa
 	return rq, err == nil, err
 }
 
+// WithdrawAutoBudgetRequest resolves a pending AUTOMATIC budget request as "withdrawn" (its
+// reason is gone: spend fell back under the total) with an Activity line. A captain-made request
+// is never touched (payload.auto must be true). ok=false when nothing was withdrawn.
+func (d *DB) WithdrawAutoBudgetRequest(ctx context.Context, outcomeID, requestID, why string) (bool, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var ws string
+	if err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'withdrawn',
+			decision = jsonb_build_object('withdrawn', true, 'reason', $3::text)
+		WHERE id = $1 AND outcome_id = $2 AND kind = 'budget' AND state = 'pending' AND (payload->>'auto') = 'true'
+		RETURNING workspace_id`, requestID, outcomeID, why).Scan(&ws); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := emitOutcomeEventTx(ctx, tx, outcomeID, ws, issueActorFromContext(ctx), "budget_withdrawn", "Budget request withdrawn: "+why, nil); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
 // CancelPendingOutcomeRequests declines every pending request (stop / complete / dismiss).
 func (d *DB) CancelPendingOutcomeRequests(ctx context.Context, outcomeID, reason string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = $2

@@ -523,6 +523,8 @@ export interface CreateThreadInput {
   /** Link the new crew thread to this step of its captain's flow (FL-n + step key). */
   flowId?: string;
   flowStep?: string;
+  /** The outcome (OC-n) this crew works for when it is not on the plan flow (TON-185). */
+  outcomeId?: string;
   title?: string;
   harness?: HarnessId;
   modelKey?: string;

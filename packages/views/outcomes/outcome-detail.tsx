@@ -825,6 +825,8 @@ export function activityRows(
             ),
           };
         }
+        case "budget_withdrawn":
+          return { ...base, icon: CircleSlash, text: <>{ev.summary || "Budget request withdrawn"}</> };
         case "budget_rejected":
           return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
         case "budget_warning":

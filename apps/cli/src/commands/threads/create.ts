@@ -67,6 +67,7 @@ export const runThreadsCreateCommand = async (
     ? await resolveIssueUuid(client, issueRaw)
     : undefined;
 
+  const outcomeRef = (raw: string | undefined) => (raw ? (/^\d+$/.test(raw) ? `OC-${raw}` : raw) : undefined);
   const flowRaw = optRef(options.flow);
   const flowRef = flowRaw ? (/^\d+$/.test(flowRaw) ? `FL-${flowRaw}` : flowRaw) : undefined;
   const initialMessage = options.message?.trim() || positionalMessage?.trim();
@@ -83,6 +84,7 @@ export const runThreadsCreateCommand = async (
     issueId,
     flowId: flowRef,
     flowStep: flowRef ? optString(options.step)?.toLowerCase() : undefined,
+    outcomeId: outcomeRef(optRef(options.outcome)),
     harness: options.harness,
     modelKey: options.model?.trim() || undefined,
     routeId: options.route?.trim() || undefined,

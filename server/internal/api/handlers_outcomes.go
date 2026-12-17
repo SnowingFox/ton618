@@ -1388,6 +1388,13 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 	_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
 		Kind: kind, Summary: summary, Data: map[string]any{"threadId": threadID, "issueId": issueID},
 	})
+	if in.Unlink {
+		// Spend may have dropped below the total: withdraw a stale automatic top-up request and
+		// resume a budget pause (TON-185).
+		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
+			s.applyOutcomeBudget(r.Context(), after)
+		}
+	}
 	s.respondOutcome(w, r, st.Outcome.ID, &captain, nil)
 }
 
@@ -1445,14 +1452,34 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef string)
 	return ""
 }
 
-// linkCrewToOutcome links a crew thread the captain started for its open outcome (via started):
-// crew on the plan flow link through the flow already; others link when the outcome is running.
-func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread) {
+// linkCrewToOutcome records a crew thread that works for its captain's open outcome (TON-185):
+// one started on the outcome's plan flow (it also links through the flow step), or one named
+// explicitly with --outcome. Any other crew of the captain is not the outcome's and never counts
+// toward its budget (TON-169 linked every crew, so unrelated work ate the budget).
+func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread, flowRef, outcomeRef string) {
 	if s.db == nil || created.CaptainID == "" || created.IsCaptain {
+		return
+	}
+	flowRef, outcomeRef = strings.TrimSpace(flowRef), strings.TrimSpace(outcomeRef)
+	if flowRef == "" && outcomeRef == "" {
 		return
 	}
 	st, err := s.db.GetOpenOutcomeForCaptain(ctx, created.CaptainID)
 	if err != nil || !protocol.MayStartCrewWork(st.Outcome.Status) {
+		return
+	}
+	belongs := false
+	if outcomeRef != "" {
+		o := st.Outcome
+		belongs = strings.EqualFold(outcomeRef, o.Code) || outcomeRef == o.ID ||
+			(isDigits(outcomeRef) && strings.EqualFold("OC-"+outcomeRef, o.Code))
+	}
+	if !belongs && flowRef != "" && st.FlowID != "" {
+		if f, err := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef); err == nil && f.ID == st.FlowID {
+			belongs = true
+		}
+	}
+	if !belongs {
 		return
 	}
 	if err := s.db.LinkOutcome(ctx, st.Outcome.ID, created.ID, "", "started", false); err != nil {
@@ -1463,6 +1490,18 @@ func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread)
 		Kind: "crew_started", Summary: firstNonEmpty(created.Title, created.Code),
 		Data: map[string]any{"threadId": created.ID, "threadCode": created.Code},
 	})
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // wakeCaptainForOutcome tells the captain about an owner decision (Track goal, budget, stop…).
