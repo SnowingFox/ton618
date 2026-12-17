@@ -7,6 +7,7 @@ import {
   useApi,
   useAuthProviders,
   useCore,
+  usePasswordLogin,
   useStartEmailOtp,
   useThemeStore,
   useVerifyEmailOtp,
@@ -40,7 +41,8 @@ function resolveSignInError(code: string | null | undefined): string | null {
 /**
  * /signin: two-column TON 618 sign-in surface. GitHub and Google are the two equal choices
  * (GitHub first); the 6-digit email code form appears only when the server offers it
- * (TON618_EMAIL_SIGNIN, see signInLayout). `desktop_nonce` hands the session to the desktop
+ * (TON618_EMAIL_SIGNIN, see signInLayout), and the username + password form only with
+ * TON618_PASSWORD_SIGNIN (a testing convenience). `desktop_nonce` hands the session to the desktop
  * app through every method.
  */
 export function SignInPage(): React.JSX.Element {
@@ -60,6 +62,7 @@ export function SignInPage(): React.JSX.Element {
   const providers = useAuthProviders({ retry: false });
   const startOtp = useStartEmailOtp();
   const verifyOtp = useVerifyEmailOtp();
+  const passwordLogin = usePasswordLogin();
 
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
@@ -67,6 +70,8 @@ export function SignInPage(): React.JSX.Element {
 
   const [step, setStep] = React.useState<"email" | "code">("email");
   const [email, setEmail] = React.useState("");
+  const [username, setUsername] = React.useState("");
+  const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [cooldown, setCooldown] = React.useState(0);
   const [formError, setFormError] = React.useState<string | null>(null);
@@ -96,6 +101,7 @@ export function SignInPage(): React.JSX.Element {
   const hasGitHub = layout.github;
   const hasGoogle = layout.google;
   const hasEmail = layout.email;
+  const hasPassword = layout.password;
   const hasOAuth = hasGitHub || hasGoogle;
   const isDevLogEmail = layout.devLogNote;
 
@@ -134,6 +140,40 @@ export function SignInPage(): React.JSX.Element {
     });
   };
 
+  const finishSignIn = async (res: { desktopUrl?: string; return?: string }) => {
+    if (res.desktopUrl) {
+      setDesktopHandoffUrl(res.desktopUrl);
+      window.location.href = res.desktopUrl;
+      return;
+    }
+    queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
+    await queryClient.invalidateQueries({ queryKey: ["auth"] });
+    const next = res.return && res.return !== "/signin" ? res.return : "/";
+    // A server route (e.g. the GitHub connect handoff a desktop-started connection opens
+    // in this browser) needs a real navigation, not an in-app route change.
+    if (next.startsWith("/api/")) window.location.assign(next);
+    else navigate(next, { replace: true });
+  };
+
+  const handlePasswordSignIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!username.trim() || !password) {
+      setFormError("Enter your username and password.");
+      return;
+    }
+    setFormError(null);
+    passwordLogin.mutate(
+      { username: username.trim(), password, desktopNonce, return: returnTo },
+      {
+        onSuccess: (res) => {
+          setPassword("");
+          void finishSignIn(res);
+        },
+        onError: (err) => setFormError(err.message),
+      },
+    );
+  };
+
   const handleVerifyCode = (e: React.FormEvent) => {
     e.preventDefault();
     const digits = code.replace(/\D/g, "").slice(0, 6);
@@ -150,20 +190,7 @@ export function SignInPage(): React.JSX.Element {
         return: returnTo,
       },
       {
-        onSuccess: async (res) => {
-          if (res.desktopUrl) {
-            setDesktopHandoffUrl(res.desktopUrl);
-            window.location.href = res.desktopUrl;
-            return;
-          }
-          queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
-          await queryClient.invalidateQueries({ queryKey: ["auth"] });
-          const next = res.return && res.return !== "/signin" ? res.return : "/";
-          // A server route (e.g. the GitHub connect handoff a desktop-started connection opens
-          // in this browser) needs a real navigation, not an in-app route change.
-          if (next.startsWith("/api/")) window.location.assign(next);
-          else navigate(next, { replace: true });
-        },
+        onSuccess: (res) => void finishSignIn(res),
         onError: (err) => {
           setFormError(err.message);
         },
@@ -311,6 +338,67 @@ export function SignInPage(): React.JSX.Element {
                   </span>
                   <div className="h-[0.5px] flex-1 bg-border-2" />
                 </div>
+              )}
+
+              {/* Username + password (TON618_PASSWORD_SIGNIN: a testing convenience) */}
+              {hasPassword && step === "email" && (
+                <form onSubmit={handlePasswordSignIn} className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="signin-username" className="text-caption text-muted-foreground-1">
+                      Username or email
+                    </Label>
+                    <Input
+                      id="signin-username"
+                      type="text"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={username}
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      className="h-[var(--h-control-lg)] px-3 text-body"
+                      required
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="signin-password" className="text-caption text-muted-foreground-1">
+                      Password
+                    </Label>
+                    <Input
+                      id="signin-password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      className="h-[var(--h-control-lg)] px-3 text-body"
+                      required
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="plate"
+                    size="lg"
+                    className="w-full"
+                    disabled={passwordLogin.isPending || !username.trim() || !password}
+                  >
+                    {passwordLogin.isPending ? (
+                      <>
+                        <DotGridLoader size={12} label="Signing in" />
+                        <span>Signing in…</span>
+                      </>
+                    ) : (
+                      <span>Sign in</span>
+                    )}
+                  </Button>
+                  <p className="text-micro text-muted-foreground-2">
+                    Test sign-in. Accounts are set up by whoever runs this server.
+                  </p>
+                </form>
               )}
 
               {/* Email OTP Flow */}

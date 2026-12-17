@@ -56,6 +56,34 @@ never used to link. A GitHub account without a verified primary address gets its
 the `…@users.noreply.github.com` address, and a verified sign-in never takes over an existing
 account whose own address was never verified (`/signin?error=email_in_use`).
 
+### Password sign-in, for testing (`TON618_PASSWORD_SIGNIN`)
+
+A testing convenience for a self-hosted server that has no other way to sign several people in
+(no GitHub App, Google client or mail provider). It is not a production sign-in method and is off
+by default; the hosted server never turns it on.
+
+- `TON618_PASSWORD_SIGNIN=1` mounts `POST /api/auth/password/login` and `/change`, reports
+  `"password": true` from `GET /api/auth/providers`, and shows a username + password form on the
+  sign-in page, marked *Test sign-in*. Without it the routes answer 404 and the form is hidden.
+  Use it with `TON618_AUTH_MODE=jwt` so each person gets their own user and personal workspace.
+- `TON618_PASSWORD_ALLOWLIST=alice,bob` (optional) lets only those usernames sign in. Other
+  password accounts get the same error as a wrong password.
+- There is no sign-up. Accounts are created on the server host, against the server's database:
+
+  ```sh
+  ton618-server password-user create --username alice [--email alice@example.com]   # prints a random password once
+  ton618-server password-user reset --username alice [--password-stdin]               # new password, ends all sessions
+  ton618-server password-user disable --username alice                                # or enable
+  ton618-server password-user list
+  ```
+
+  A signed-in user changes their own password under Settings → Account (their other sessions end).
+- Passwords are argon2id hashes, compared in constant time. Every failure answers the same
+  `incorrect username or password` (unknown user, wrong password, disabled, not on the allowlist).
+  A login locks for 15 minutes after 8 failures, and one client address gets 40 attempts per
+  15 minutes. The login POST refuses cross-site requests, and the session cookie is HttpOnly,
+  SameSite=Lax and Secure behind HTTPS. Passwords are never logged or sent in a URL.
+
 ### Developer mock sign-in (`make dev-mock`)
 
 To walk through sign-in, invitations and the 6-step onboarding without real GitHub/Google

@@ -29,6 +29,7 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/google/callback":  true,
 	"/api/auth/email/start":      true,
 	"/api/auth/email/verify":     true,
+	"/api/auth/password/login":   true, // 404 unless TON618_PASSWORD_SIGNIN (not mounted)
 	"/api/auth/desktop/exchange": true,
 	"/api/auth/cli/exchange":     true,
 	"/api/auth/logout":           true,

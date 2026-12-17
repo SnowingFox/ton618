@@ -94,6 +94,15 @@ type Config struct {
 	// DevAuthError reports a problem, and every consumer checks DevAuthEnabled. See
 	// docs/auth-and-product-setup.md "Developer mock sign-in".
 	DevAuth bool
+	// PasswordSignIn (TON618_PASSWORD_SIGNIN=1, default off) turns on username + password
+	// sign-in (/api/auth/password/*). It is a testing convenience for self-hosted servers with
+	// no other sign-in method, not a production sign-in: accounts are created on the server host
+	// (`ton618-server password-user create`), there is no sign-up, and the hosted server never
+	// sets it. See docs/auth-and-product-setup.md "Password sign-in (testing)".
+	PasswordSignIn bool
+	// PasswordAllowlist (TON618_PASSWORD_ALLOWLIST, comma-separated usernames): when set, only
+	// these password accounts may sign in; empty = every enabled password account.
+	PasswordAllowlist []string
 	// Env (TON618_ENV) names the deployment: development (default) | production.
 	Env string
 
@@ -418,6 +427,8 @@ func Load() Config {
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
 
 	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)
+	cfg.PasswordSignIn = envBool("TON618_PASSWORD_SIGNIN", false)
+	cfg.PasswordAllowlist = SplitList(os.Getenv("TON618_PASSWORD_ALLOWLIST"))
 	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("TON618_ENV")))
 
 	cfg.AllowedOrigins = strings.TrimSpace(os.Getenv("TON618_ALLOWED_ORIGINS"))
@@ -725,4 +736,9 @@ func normalizeHarness(v string) string {
 	default:
 		return "claude-code"
 	}
+}
+
+// SplitList splits a comma- or whitespace-separated env value, dropping empty items.
+func SplitList(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
 }

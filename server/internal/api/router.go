@@ -109,6 +109,7 @@ type Server struct {
 	googleOAuth *auth.GoogleOAuth
 	mailer      auth.Mailer
 	otpSvc      *auth.OTPService
+	passwordSvc *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
 	kv          kv.Store
 	flowState   *kv.Memory
 
@@ -265,6 +266,11 @@ func NewServer(deps Dependencies) *Server {
 	// stored, mailed or logged, and /api/auth/email/* are not mounted (404).
 	if on, _ := deps.Config.EmailSignIn(); on && deps.DB != nil && s.authSvc != nil {
 		s.otpSvc = auth.NewOTPService(deps.DB, s.authSvc, s.mailer, s.kvValues())
+	}
+	// Password sign-in (TON618_PASSWORD_SIGNIN, testing only): without the service the
+	// /api/auth/password/* routes are not mounted (404) and providers reports password:false.
+	if deps.Config.PasswordSignIn && deps.DB != nil && s.authSvc != nil {
+		s.passwordSvc = auth.NewPasswordService(deps.DB, s.kvValues(), s.kvCounters(), deps.Config.PasswordAllowlist)
 	}
 	if deps.Config.GoogleClientID != "" && deps.Config.GoogleClientSecret != "" {
 		s.googleOAuth = &auth.GoogleOAuth{

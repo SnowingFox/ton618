@@ -4,6 +4,7 @@ import {
   Ton618ApiError,
   useAuthMe,
   useAuthSessions,
+  useChangePassword,
   useLogout,
   useRevokeAuthSession,
   useRevokeOtherAuthSessions,
@@ -17,6 +18,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Input,
+  Label,
   SettingsCard,
   SettingsSection,
   Skeleton,
@@ -43,6 +46,8 @@ export function AccountSettings(): React.JSX.Element {
   const others = sessions.filter((s) => !s.current).length;
   const loading = me.isLoading || (signedIn && sessionsQuery.isLoading);
   const skeletons = useSkeletonCount("account-sessions", sessionsQuery.data ? sessions.length : undefined, 2, 6);
+  const hasPassword = signedIn && (me.data?.identities ?? []).includes("password");
+  const [changingPassword, setChangingPassword] = React.useState(false);
 
   return (
     <div className="flex flex-col gap-6">
@@ -82,6 +87,19 @@ export function AccountSettings(): React.JSX.Element {
         </SettingsCard>
       </SettingsSection>
 
+      {hasPassword && (
+        <SettingsSection
+          title="Password"
+          description="You sign in to this server with a username and password."
+          action={
+            <Button size="xs" variant="outline" onClick={() => setChangingPassword(true)}>
+              Change password
+            </Button>
+          }
+        />
+      )}
+      <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
+
       <Dialog open={confirmOthers} onOpenChange={setConfirmOthers}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -117,6 +135,97 @@ export function AccountSettings(): React.JSX.Element {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Current + new password; a successful change ends the user's other sessions (TON-189). */
+function ChangePasswordDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}): React.JSX.Element {
+  const change = useChangePassword();
+  const [current, setCurrent] = React.useState("");
+  const [next, setNext] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const close = (o: boolean) => {
+    if (!o) {
+      setCurrent("");
+      setNext("");
+      setError(null);
+    }
+    onOpenChange(o);
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    change.mutate(
+      { currentPassword: current, newPassword: next },
+      {
+        onSuccess: (res) => {
+          close(false);
+          toast.success(
+            res.revokedSessions > 0 ? "Password changed. Other sessions were signed out" : "Password changed",
+          );
+        },
+        onError: (err) => setError(err.message),
+      },
+    );
+  };
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle>Change password</DialogTitle>
+            <DialogDescription>At least 10 characters. Your other sessions are signed out.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pw-current" className="text-caption text-muted-foreground-1">
+              Current password
+            </Label>
+            <Input
+              id="pw-current"
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+              required
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pw-new" className="text-caption text-muted-foreground-1">
+              New password
+            </Label>
+            <Input
+              id="pw-new"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+              required
+            />
+          </div>
+          <p
+            role="alert"
+            className={`min-h-[1lh] text-micro text-destructive ${error ? "" : "opacity-0 select-none"}`}
+          >
+            {error || " "}
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => close(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="plate" size="sm" disabled={change.isPending || !current || next.length < 10}>
+              {change.isPending ? "Saving…" : "Change password"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

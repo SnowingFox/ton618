@@ -159,6 +159,8 @@ export interface AuthProviders {
   google?: boolean;
   email?: boolean;
   emailProvider?: string;
+  /** Username + password sign-in (TON618_PASSWORD_SIGNIN, a testing convenience; off by default). */
+  password?: boolean;
   stripeEnabled?: boolean;
   /** Self-serve checkout on this server (see BillingAccount.checkout). */
   billingCheckout?: "stripe" | "instant" | "unavailable";

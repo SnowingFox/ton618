@@ -75,6 +75,15 @@ func (s *Server) requireGitHubAppAdmin(w http.ResponseWriter, r *http.Request) b
 }
 
 // kvValues is the short-lived value store for flow state (memory when no kv is wired).
+// kvCounters is the store for fixed-window counters (rate limits): the shared kv when
+// configured, else this process's flow-state memory.
+func (s *Server) kvCounters() kv.Store {
+	if s.kv != nil {
+		return s.kv
+	}
+	return s.flowState
+}
+
 func (s *Server) kvValues() kv.ValueStore {
 	if vs, ok := s.kv.(kv.ValueStore); ok {
 		return vs
@@ -306,7 +315,9 @@ type AuthProviders struct {
 	Google        bool   `json:"google"`
 	Email         bool   `json:"email"`
 	EmailProvider string `json:"emailProvider,omitempty"`
-	StripeEnabled bool   `json:"stripeEnabled"`
+	// Password: username + password sign-in is on (TON618_PASSWORD_SIGNIN, testing only).
+	Password      bool `json:"password"`
+	StripeEnabled bool `json:"stripeEnabled"`
 	// BillingCheckout is how self-serve checkout works here: stripe | instant (dev only) |
 	// unavailable (no payment provider; checkout is 503 billing_unavailable).
 	BillingCheckout string `json:"billingCheckout"`
@@ -322,6 +333,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		LocalMode:       s.cfg.AuthMode != "jwt",
 		Google:          s.googleOAuth != nil && s.googleOAuth.Enabled(),
 		Email:           s.otpSvc != nil,
+		Password:        s.passwordSvc != nil,
 		StripeEnabled:   s.stripe != nil && s.stripe.Enabled(),
 		BillingCheckout: s.checkoutMode(),
 		DevAuth:         s.devAuth,
@@ -835,6 +847,12 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		if idents, err := s.db.ListUserIdentities(ctx, p.UserID); err == nil {
 			for _, id := range idents {
 				out.Identities = append(out.Identities, id.Provider)
+			}
+		}
+		// Password sign-in (TON-189): only reported while the server offers it.
+		if s.passwordSvc != nil {
+			if _, err := s.db.GetPasswordAccount(ctx, p.UserID); err == nil {
+				out.Identities = append(out.Identities, "password")
 			}
 		}
 	}
