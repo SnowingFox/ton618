@@ -57,6 +57,7 @@ export const registerThreadsCommand = (
     .option('--issue <code|id>', 'Issue code or ID to link and assign (create)')
     .option('--flow <FL-n>', "Flow whose step this crew takes (create; with --step <key>, added if new)")
     .option('--step <key>', 'Flow step key the crew takes (create, with --flow)')
+    .option('--outcome <OC-n>', "Outcome this crew works for, when it is not on the outcome's plan flow (create; only such crew count toward its budget)")
     .option('--machine <id>', 'Cloud machine ID, prefix, or name to run on (create)')
     .option('--harness <id>', 'Harness: claude-code | codex | opencode')
     .option('--model <key>', 'Model key')

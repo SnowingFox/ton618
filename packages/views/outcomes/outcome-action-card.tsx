@@ -222,7 +222,7 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
     <CardShell
       title={outcome.title}
       decided={decided === "declined" ? null : decided}
-      quiet={request.decidedByName === "superseded"}
+      quiet={request.decidedByName === "superseded" || request.decidedByName === "withdrawn"}
       footer={
         pending && canManage ? (
           <div className="flex flex-col gap-2.5">
@@ -233,6 +233,8 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
           <span className="text-caption text-muted-foreground-3">Waiting for the captain's owner</span>
         ) : request.decidedByName === "superseded" ? (
           <span className="text-caption text-muted-foreground-3">Replaced by a newer request</span>
+        ) : request.decidedByName === "withdrawn" ? (
+          <span className="text-caption text-muted-foreground-3">No longer needed: spend is back under the budget</span>
         ) : (
           <span data-slot="budget-decided-line" className="text-caption text-muted-foreground-3">
             {budgetDecidedLine({

@@ -220,6 +220,8 @@ export type OutcomeEventKind =
   | "budget_requested"
   | "budget_approved"
   | "budget_rejected"
+  /** An automatic top-up request withdrawn: spend fell back under the total (TON-185). */
+  | "budget_withdrawn"
   | "approved"
   | "reading"
   | "paused"

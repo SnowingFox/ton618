@@ -37,6 +37,8 @@ export type ThreadsCreateOptions = GlobalCliOptions & {
   /** Flow code (FL-n) whose step the new crew thread takes (create, with --step). */
   flow?: string | number;
   step?: string;
+  /** Outcome (OC-n) this crew works for when it is not on the plan flow (create). */
+  outcome?: string | number;
   harness?: HarnessId;
   model?: string;
   route?: string;

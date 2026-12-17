@@ -155,6 +155,20 @@ describe('threads command group', () => {
     expect('projectId' in body).toBe(false);
   });
 
+  test('`ton threads create --outcome` names the outcome this crew works for (TON-185)', async () => {
+    const { runtime, requests } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'POST' && path === '/api/threads') return { status: 201, body: THREAD_A };
+        return { status: 404, body: { error: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: 'b0b-1111-1111-1111-111111111111' } }
+    );
+    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '--outcome', '3', '-m', 'measure CI'], '/repo', runtime)).toBe(0);
+    expect((requests[0]?.body as Record<string, unknown>).outcomeId).toBe('OC-3');
+    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '-m', 'other work'], '/repo', runtime)).toBe(0);
+    expect('outcomeId' in (requests[1]?.body as Record<string, unknown>)).toBe(false);
+  });
+
   test('`ton threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
     const ISSUE_UUID = 'aaaa1111-0000-4000-8000-000000000012';
     const MACHINE_UUID = 'dddd4444-0000-4000-8000-000000000001';

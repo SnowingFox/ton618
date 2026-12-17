@@ -81,6 +81,17 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	o := st.Outcome
 	b, _ := s.outcomeBudgetNow(ctx, st, time.Now())
 	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	// An automatic top-up request ("Budget used up") is stale once spend is below the total again
+	// (a link was removed, a new cycle started): withdraw it, keep any request the captain made
+	// (TON-185).
+	if req := o.Budget.PendingRequest; req != nil && req.Auto && b.SpentUSD < b.TotalUSD {
+		if ok, err := s.db.WithdrawAutoBudgetRequest(actx, o.ID, req.ID, fmt.Sprintf("spent $%.2f of $%.2f", b.SpentUSD, b.TotalUSD)); err != nil {
+			log.Printf("outcomes: withdraw auto request on %s: %v", o.Code, err)
+		} else if ok {
+			o.Budget.PendingRequest = nil
+			defer s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
+		}
+	}
 	switch {
 	case outcomeShouldPause(o.Status, b):
 		// Ask for more on a card, unless the captain already asked (its amount and reason win).

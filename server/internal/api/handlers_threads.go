@@ -173,6 +173,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		// IssueID the step also links that issue. A step key that does not exist yet is added.
 		FlowID             string                    `json:"flowId"`
 		FlowStep           string                    `json:"flowStep"`
+		// OutcomeID (OC-n or id): this crew works for that outcome of its captain, though it is
+		// not on the plan flow (TON-185). Without it (or the plan flow) a crew never counts.
+		OutcomeID string `json:"outcomeId"`
 		Title              string                    `json:"title"`
 		Harness            protocol.HarnessID        `json:"harness"`
 		ModelKey           string                    `json:"modelKey"`
@@ -598,8 +601,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if flowRef := strings.TrimSpace(in.FlowID); flowRef != "" {
 		s.linkCrewToFlowStep(r, wsID, flowRef, in.FlowStep, created, linkedIssue)
 	}
-	// Crew a captain starts while its outcome runs count toward it (TON-169).
-	s.linkCrewToOutcome(r.Context(), created)
+	// Only crew that work for the outcome count toward it: on its plan flow, or named with
+	// --outcome (TON-185). Other crew of the captain never do.
+	s.linkCrewToOutcome(r.Context(), created, in.FlowID, in.OutcomeID)
 
 	if s.realtimeHub != nil {
 		cp := created
