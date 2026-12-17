@@ -1,0 +1,171 @@
+---
+title: "Outcomes: a walkthrough"
+description: One outcome from start to finish, step by step. What you click, then what you see.
+icon: Footprints
+---
+
+This page follows one outcome from the first click to the end. Each step says what to do, then shows what you see. For every option and status, see the [Outcomes reference](/docs/agent/outcomes).
+
+**The example.** Pull requests in the `storefront` repository wait almost 8 minutes for required CI. You ask the **Release captain** to get that under 5 minutes and keep it there. Along the way the captain:
+
+- measures a baseline of **7.9 min**;
+- tracks the metric **PR required-CI p90** with a target of **5 min**, checked daily;
+- spends against a budget of **$60 one-time + $10/mo**.
+
+The screenshots come from a demo workspace where the captain's replies are scripted; the cards, numbers and history are the app's own.
+
+<Steps>
+<Step>
+
+### Start a new outcome
+
+Open **Captains → Outcomes**. With no outcomes yet, the board shows an empty state. Press **New outcome**.
+
+<Screenshot src="outcome-step-empty.webp" alt="The Outcomes tab of the Captains page with no outcomes yet and a New outcome button" caption="The empty board. The New outcome button is also in the page header (the + icon)." />
+
+Type the goal in your own words, pick the captain under **Assign to**, and press **Continue in chat** (or ⌘↵).
+
+<Screenshot src="outcome-step-dialog.webp" alt="The New outcome dialog: the goal typed in, and Release captain selected under Assign to" caption="Write the goal as a number to move. You don't pick the metric here; the captain proposes it." />
+
+</Step>
+<Step>
+
+### The captain measures and proposes
+
+You land in the captain's chat. Your message is marked as the `/outcomes new` command, with one line under it. The captain measures the current value first, then replies with a **Track outcome** card.
+
+<Screenshot src="outcome-step-kickoff.webp" alt="The /outcomes new message, the line Proposed OC-1 · PR required-CI p90 under it, the captain's reply with the baseline, and the Track outcome card with Track goal and Dismiss" caption="The line under your message reads “will propose a metric” while the captain works, then links to OC-1. The card shows the baseline, target, suggested budget and check cadence." />
+
+You can do the same from any captain's chat: type `/outcomes new Keep required CI under 5 minutes`.
+
+</Step>
+<Step>
+
+### Track the goal
+
+Check the baseline and the target on the card, then press **Track goal**. To drop the idea, press **Dismiss**. Nothing is tracked or spent before you press one of them.
+
+<Screenshot src="outcome-step-tracked.webp" alt="The Track outcome card after Track goal: a check mark and Tracked by Alex Kim" caption="The card becomes a record: a check mark and who tracked it. The outcome is now OC-1, in Scoping." />
+
+</Step>
+<Step>
+
+### Approve the goal and budget
+
+Tracking wakes the captain (the *Outcome · PR required-CI p90* row). It works out where the time goes, sets the target, writes a three-task plan and asks for a budget on a **Goal and budget** card. Read the reason, then press **Approve**. **Decline** sends the outcome back to Scoping, and the captain can re-plan and ask again.
+
+<Screenshot src="outcome-step-budget.webp" alt="The captain's plan reply under an Outcome wake row, and the Goal and budget card: goal 5 min, $60 + $10/mo, the reason, and Approve and Decline buttons" caption="The card shows the goal, the one-time and monthly amounts, and why. No crew work starts until you approve." />
+
+<Screenshot src="outcome-step-budget-approved.webp" alt="The Goal and budget card after approval: a check mark and Approved by Alex Kim" caption="After Approve: the outcome is Running, and the captain may start crew on the plan." />
+
+</Step>
+<Step>
+
+### Watch the work
+
+The captain starts crew for the plan's tasks. Open the captain's **Flows** tab, or its **Overview**: the plan is a flow, one step per task, and each step shows the crew thread working on it.
+
+<Screenshot src="outcome-step-flow.webp" alt="The FL-1 flow in the captain's panel: Cache Go modules done on TH-4, Drop dup checks in progress on TH-5, Shard e2e into four still to do" caption="Each plan step links to its crew thread (TH-4, TH-5) and shows its latest note. The third task waits until the first two land." />
+
+On **Captains → Outcomes** the outcome is now a card: the latest value, the change in the chosen range, the chart against the dashed target line, and what's left of the budget.
+
+<Screenshot src="outcome-step-board.webp" alt="The outcome card on the board: 6.4 min, down 1.5 in 30 days, a chart above the dashed 5 min target, $35 of $70 left, Running" caption="Budget left counts the estimated cost of the crew turns: $35 of this cycle's $70 is spent." />
+
+</Step>
+<Step>
+
+### Scheduled checks record readings
+
+Every day at 09:00 UTC the captain's **Outcome check · PR required-CI p90** automation wakes it to measure. The check shows as a quiet row above the turn. The captain records the value with `ton outcomes measure OC-1 6.1 --note "..."`. You don't need to do anything. To run a check right away, open the automation from **Automations** and press **Run now**.
+
+<Screenshot src="outcome-step-check.webp" alt="An Outcome check · PR required-CI p90 wake row, the captain's two commands expanded (gh run list, then ton outcomes measure OC-1 6.1 with its note), and its reply" caption="Open Worked for and Ran 2 commands to see how it measured. The note is stored with the reading." />
+
+Each reading becomes a point on the outcome's chart.
+
+<Screenshot src="outcome-step-chart.webp" alt="The metric chart from Dec 8 to Dec 17 falling from 7.9 to 6.1 min, above the dashed target line" caption="The chart after the check: daily readings from the 7.9 min baseline down to 6.1 min. The dashed line is the 5 min target." />
+
+</Step>
+<Step>
+
+### Read the outcome page
+
+Click the card on the board (or the outcome in the captain's **Outcomes** tab) to open its page. Switch the chart's range with **7D**, **Since start**, **30D**, **90D** or **All**. **Since start** appears once tracking is between one week and 30 days old.
+
+<Screenshot src="outcome-step-range.webp" alt="The metric card on the outcome page with Since start selected: 6.1 min, down 1.7 since start, the chart, baseline 7.9 min, target 5 min, progress 62%" caption="The change next to the value follows the range: “↓ 1.7 since start”. Progress is how far from the baseline toward the target you are." />
+
+Scroll to **Activity** for the full history, newest first; the *… more* row at the bottom shows older entries. The oldest entry is **Started from chat**; click it to jump to the message that started the outcome.
+
+<Screenshot src="outcome-step-activity.webp" alt="The Activity list: readings, two Crew started rows linked to TH-4 and TH-5, budget approved, goal approved, budget requested, plan updated, target set, tracking started, the baseline reading, proposed, and Started from chat" caption="Every decision shows who made it: the captain proposes and plans, and you track and approve." />
+
+</Step>
+<Step>
+
+### When the budget runs out
+
+When the crew spend reaches the budget, the outcome pauses itself: the status becomes **Paused · budget**, and the outcome page shows a **Paused: budget used up** row. The captain stops starting crew work for it and asks once for what the remaining work needs.
+
+<Screenshot src="outcome-step-paused.webp" alt="The outcome header: Paused · budget, $0 / $70 left, and a Paused: budget used up row where the captain asks for $40 more to shard the e2e job, with Decline and Approve $40" caption="The row shows what the captain asks for and why. The same request is a More budget card in its chat." />
+
+<Screenshot src="outcome-step-paused-chat.webp" alt="The captain's reply after the pause and a More budget card: goal 5 min, one-time $40, with Approve and Decline" caption="In the chat, the captain explains what is left and asks once." />
+
+Press **Approve $40** to add the money and resume the outcome. **Decline** keeps it paused: the captain starts no crew for it and may re-plan or ask for less. The next monthly cycle adds the $10 and resumes it.
+
+<Screenshot src="outcome-step-resumed.webp" alt="The outcome header after approval: Running, $39 / $110 left" caption="Approved: Running again, with the $40 added to this cycle ($39 of $110 left)." />
+
+</Step>
+<Step>
+
+### Complete the outcome
+
+With the last task done, the value drops under the target and the status becomes **Target met** (checks keep running). Once it has held, the captain proposes completing it with an acceptance report and evidence on a **Ready to complete** card. Read the report and press **Complete**, or **Keep monitoring** to leave it running.
+
+<Screenshot src="outcome-step-complete.webp" alt="The Ready to complete card: baseline 7.9 min, now 4.6 min, 100% of the way, the acceptance report and four evidence lines, with Complete and Keep monitoring" caption="The report says what changed and how it was measured; the evidence lists the CI workflow and the three PRs." />
+
+<Screenshot src="outcome-step-completed.webp" alt="The Ready to complete card after Complete: a check mark and Completed · Alex Kim" caption="After Complete: the daily check is removed and the crew work wraps up." />
+
+The board shows it under **Completed**, with its history kept: the readings, the report, the spend.
+
+<Screenshot src="outcome-step-final.webp" alt="The board filtered to Completed: the outcome card at 4.6 min, down 3.3 in 30 days, its line under the target, $39 / $110 left, Completed" caption="Once the target is met, the chart turns green. A completed outcome stays readable." />
+
+</Step>
+</Steps>
+
+## The same from the CLI
+
+You can follow the same outcome from the terminal. People read it with `ton outcomes list` and `show`; captains use `measure` and the other commands in [`ton outcomes`](/docs/cli/outcomes). This is the finished example:
+
+```bash
+$ ton outcomes list --status all
+OC-1   PR required-CI p90                 4.6 min → 5 min ↓1.5 wk  completed · $39/$110 left · Release captain
+
+$ ton outcomes show OC-1
+Keep required CI under 5 minutes  OC-1
+completed · Release captain · checks daily
+
+PR required-CI p90: 4.6 min  baseline 7.9 min · target 5 min (lower is better) · 100% of the way
+██▇▇▆▆▅▅▅▄▃▂▁▁▁▁▁  17 readings in 30d · ↓3.3 since 2026-12-08
+Budget: $39 left of $110 · $71 spent · +$10/mo · resets 2027-01-08
+
+Plan:
+  ● Cache Go modules  -1.5 min  ~$18  [cache-deps]
+  ● Drop dup checks  -0.8 min  ~$12  [drop-checks]
+  ● Shard e2e into four  -1.2 min  ~$30  [shard-e2e]
+
+Work:
+  TH-4 Cache Go modules in required CI idle · $21
+  TH-5 Drop redundant required checks idle · $14
+  TH-6 Shard the e2e job into four idle · $36
+```
+
+A scheduled check runs this in the captain's turn:
+
+```bash
+$ ton outcomes measure OC-1 6.1 --note 'gh run list, last 50 required runs on main'
+Recorded 6.1 on OC-1 (gh run list, last 50 required runs on main)
+```
+
+## Next
+
+- [Outcomes](/docs/agent/outcomes): every status, the budget rules, who may decide what.
+- [Automations](/docs/agent/automations): the scheduled checks behind an outcome.
+- [`ton outcomes`](/docs/cli/outcomes): the commands a captain uses.
