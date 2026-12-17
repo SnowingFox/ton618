@@ -13,7 +13,7 @@ import (
 )
 
 // TON-192 migration 055: existing outcomes get definition v1 derived from the title/metric/unit
-// (the arch OC-1 title "… p90（14 天滚动）" → p90 over a rolling 14-day window), a version row,
+// (a title like "… p90（14 天滚动）" → p90 over a rolling 14-day window), a version row,
 // and readings that recorded no window stay "unknown" (on the chart, "window not recorded").
 // Untouched TON-179 check prompts are rewritten; edited ones stay. Runs in a scratch schema.
 func TestMigration055DerivesDefinitions(t *testing.T) {
@@ -53,10 +53,11 @@ func TestMigration055DerivesDefinitions(t *testing.T) {
 	exec(`CREATE TABLE automations (id TEXT PRIMARY KEY, outcome_id TEXT, instructions TEXT NOT NULL DEFAULT '',
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
 	exec(`INSERT INTO outcomes (id, code, title, metric, unit, baseline, approved_by_name) VALUES
-		('o1', 'OC-1', 'tmates-multica MR CI push→绿灯 p90（14 天滚动）', 'tmates-multica MR CI push→绿灯 p90（14 天滚动）', 's', 366, 'Owner'),
+		('o1', 'OC-1', 'web-app MR CI push→绿灯 p90（14 天滚动）', 'web-app MR CI push→绿灯 p90（14 天滚动）', 's', 366, 'Owner'),
 		('o2', 'OC-2', 'Flaky test rate', 'Flaky rate', '%', NULL, ''),
 		('o3', 'OC-3', 'Open bugs', 'Open bugs', 'bugs', NULL, ''),
-		('o4', 'OC-4', 'Weekly deploys', 'Deploys per week', 'count', NULL, '')`)
+		('o4', 'OC-4', 'Weekly deploys', 'Deploys per week', 'count', NULL, ''),
+		('o5', 'OC-5', 'Zero incidents in 10000000000 days', 'Incidents', 'count', NULL, '')`)
 	exec(`INSERT INTO outcome_measurements (id, outcome_id, value) VALUES ('m1', 'o1', 366), ('m2', 'o1', 302)`)
 	exec(`INSERT INTO automations (id, outcome_id, instructions) VALUES
 		('a1', 'o3', 'Outcome check for OC-3 (Open bugs): record the reading with ` + "`ton outcomes measure OC-3 <value> --note ''<how>''`" + `, then decide what, if anything, to do next.'),
@@ -99,8 +100,12 @@ func TestMigration055DerivesDefinitions(t *testing.T) {
 	var rows int
 	var baseline *float64
 	var by string
-	if err := conn.QueryRow(ctx, `SELECT COUNT(*) FROM outcome_definitions`).Scan(&rows); err != nil || rows != 4 {
+	if err := conn.QueryRow(ctx, `SELECT COUNT(*) FROM outcome_definitions`).Scan(&rows); err != nil || rows != 5 {
 		t.Fatalf("version rows = %d (%v)", rows, err)
+	}
+	// A huge day count doesn't overflow the cast (no rolling window from it).
+	if d := def("o5"); d["window"].(map[string]any)["kind"] == "rolling" {
+		t.Fatalf("OC-5 = %+v", d)
 	}
 	if err := conn.QueryRow(ctx, `SELECT baseline, approved_by_name FROM outcome_definitions WHERE outcome_id = 'o1'`).Scan(&baseline, &by); err != nil ||
 		baseline == nil || *baseline != 366 || by != "Owner" {
@@ -123,7 +128,7 @@ func TestMigration055DerivesDefinitions(t *testing.T) {
 	}
 	// Idempotent.
 	exec(string(sqlBytes))
-	if err := conn.QueryRow(ctx, `SELECT COUNT(*) FROM outcome_definitions`).Scan(&rows); err != nil || rows != 4 {
+	if err := conn.QueryRow(ctx, `SELECT COUNT(*) FROM outcome_definitions`).Scan(&rows); err != nil || rows != 5 {
 		t.Fatalf("version rows after a rerun = %d (%v)", rows, err)
 	}
 }

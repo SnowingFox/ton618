@@ -69,7 +69,7 @@ UPDATE outcomes o
 SET definition = jsonb_build_object(
         'statistic', p.statistic,
         'window', CASE
-            WHEN p.days IS NOT NULL AND p.days::int BETWEEN 1 AND 3650 THEN jsonb_build_object('kind', 'rolling', 'days', p.days::int)
+            WHEN p.days IS NOT NULL AND length(p.days) <= 4 AND p.days::int BETWEEN 1 AND 3650 THEN jsonb_build_object('kind', 'rolling', 'days', p.days::int)
             WHEN p.period <> '' THEN jsonb_build_object('kind', 'calendar', 'period', p.period)
             ELSE jsonb_build_object('kind', 'point')
         END,

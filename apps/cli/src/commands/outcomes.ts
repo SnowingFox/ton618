@@ -61,7 +61,7 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   windowStart?: string;
   windowEnd?: string;
   n?: number | string;
-  version?: number | string;
+  under?: number | string;
   approve?: boolean;
   decline?: boolean;
 };
@@ -572,7 +572,7 @@ export const runOutcomesCommand = async (
       const ref = outcomeRef(rest[0], 'measure <OC-n> <value> [--note ...]');
       const value = parseNumber(rest[1], '<value>');
       if (value === undefined) throw new SilentError('Usage: ton outcomes measure <OC-n> <value> [--note ...]');
-      const version = optInt(options.version, '--version', 1);
+      const version = optInt(options.under, '--under', 1);
       const reading = await withApiHints(hints(ref), () =>
         client.recordOutcomeReading(ref, {
           value,
@@ -823,7 +823,7 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--window-start <t>', 'Start of the period measured: RFC3339 or YYYY-MM-DD (measure, readings --edit)')
     .option('--window-end <t>', 'End of the period measured (measure, readings --edit)')
     .option('--n <n>', 'Sample size behind the value (measure, readings --edit; propose: the baseline)')
-    .option('--version <v>', 'Definition version it was measured under (measure; default the current one)')
+    .option('--under <v>', 'Definition version it was measured under, for a backfill (measure; default the current one)')
     .option('--approve', 'Approve the definition change (decide-definition)')
     .option('--decline', 'Keep the current definition (decide-definition)')
     .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')

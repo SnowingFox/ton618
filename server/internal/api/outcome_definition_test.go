@@ -43,7 +43,7 @@ func TestCheckOutcomeReadingEdges(t *testing.T) {
 		{"+10% edge", 15.4, intPtr(360), 1, ""},
 		{"-10% edge", 12.6, intPtr(100), 0, ""},
 		{"just over +10%", 15.5, intPtr(360), 0, "window was 15.5 days, the definition is rolling 14 days"},
-		{"one day (the arch OC-1 302 reading)", 1, intPtr(32), 0, "window was 1 day"},
+		{"one day (a 302 s reading over ~1 day)", 1, intPtr(32), 0, "window was 1 day"},
 		{"below min n", 14, intPtr(32), 0, "n=32 is below the minimum of 100"},
 		{"no n", 14, nil, 0, "no sample size recorded"},
 		{"old version", 14, intPtr(360), 2, "measured under definition v2; the current one is v1"},
@@ -104,7 +104,7 @@ func TestNormalizeOutcomeDefinition(t *testing.T) {
 			t.Errorf("%+v: want an error", bad)
 		}
 	}
-	derived := protocol.DeriveOutcomeDefinition("tmates-multica MR CI push→绿灯 p90（14 天滚动）", "", "s")
+	derived := protocol.DeriveOutcomeDefinition("web-app MR CI push→绿灯 p90（14 天滚动）", "", "s")
 	if derived.Statistic != "p90" || derived.Window != (protocol.OutcomeWindow{Kind: "rolling", Days: 14}) || !derived.Derived {
 		t.Fatalf("derived = %+v", derived)
 	}
@@ -197,7 +197,7 @@ func TestOutcomeMeasurementDefinitionFlow(t *testing.T) {
 		return rd, rec.Code
 	}
 
-	// 2. A reading over ~1 day with n=32 (the arch OC-1 302 s) is off-definition: stored, flagged,
+	// 2. A reading over ~1 day with n=32 (a 302 s fake dip) is off-definition: stored, flagged,
 	// off the numbers. Even below the 150 s target it doesn't move the status.
 	off, code := record(140, protocol.ReadingWindowInput{WindowDays: 1, SampleSize: intPtr(32)}, now.Add(time.Minute))
 	if code != http.StatusCreated || off.Conformance != protocol.ReadingConformanceOff ||
@@ -333,3 +333,110 @@ func TestOutcomeCheckPromptFollowsDefinition(t *testing.T) {
 		}
 	}
 }
+
+// TestOutcomeDefinitionReviewEdges (TON-192 review): a baseline set in the same update as a
+// definition bump belongs to the new version; a proposal's rewritten definition reaches its Track
+// goal card; a direct change withdraws a pending definition card and a stale one can't bump again;
+// a backfill under an older version is checked against that version; a baseline with only a
+// sample stays on the chart; rewriting a proposal's definition re-checks windowless readings.
+func TestOutcomeDefinitionReviewEdges(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode: %v (%s)", err, raw)
+		}
+		return o
+	}
+	readings := func(id string) []protocol.OutcomeReading {
+		t.Helper()
+		var d protocol.OutcomeDetail
+		_ = json.Unmarshal(f.do(f.creatorTok, ws, "GET", "/api/outcomes/"+id, nil).Body.Bytes(), &d)
+		return d.Readings
+	}
+	newCaptain := func() (protocol.Thread, string) {
+		t.Helper()
+		c := f.thread("workspace", true)
+		tok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, c.ID, "tu-rev-"+randomHex(3), "", "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, tok
+	}
+	def14 := &protocol.OutcomeDefinitionInput{Statistic: "p90", Window: "14d", Population: "merged MRs", MinSample: 100}
+
+	// A baseline with only a sample (no window) is the approved baseline: unknown, not off.
+	_, tok := newCaptain()
+	base := 366.0
+	o := decode(f.do(tok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90", Unit: "s", Baseline: &base,
+		Definition: def14, BaselineWindow: &protocol.ReadingWindowInput{SampleSize: intPtr(339)}}).Body.Bytes())
+	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/track", nil)
+	if rs := readings(o.ID); len(rs) != 1 || rs[0].Conformance != protocol.ReadingConformanceUnknown {
+		t.Fatalf("baseline with only n = %+v, want unknown", rs)
+	}
+
+	// A person's update that bumps the definition and sets a baseline: the baseline is v2's.
+	rec := f.do(f.creatorTok, ws, "PATCH", "/api/outcomes/"+o.ID, protocol.UpdateOutcomeRequest{
+		Definition: &protocol.OutcomeDefinitionInput{Statistic: "p95", Window: "7d", Population: "merged MRs"}, Baseline: floatPtr(30),
+	})
+	o = decode(rec.Body.Bytes())
+	if o.DefinitionVersion != 2 || len(o.Definitions) != 2 || o.Definitions[1].Baseline == nil || *o.Definitions[1].Baseline != 30 ||
+		o.Definitions[0].Baseline == nil || *o.Definitions[0].Baseline != 366 {
+		t.Fatalf("bump + baseline: v%d %+v", o.DefinitionVersion, o.Definitions)
+	}
+
+	// A backfill under v1 is checked against v1 (14 days, n ≥ 100), not v2.
+	v := 360.0
+	in := protocol.RecordOutcomeReadingRequest{Value: &v, DefinitionVersion: 1}
+	in.WindowDays, in.SampleSize = 14, intPtr(300)
+	var rd protocol.OutcomeReading
+	_ = json.Unmarshal(f.do(tok, ws, "POST", "/api/outcomes/"+o.ID+"/readings", in).Body.Bytes(), &rd)
+	if rd.DefinitionVersion != 1 || rd.Conformance != protocol.ReadingConformanceOK {
+		t.Fatalf("v1 backfill = %+v, want ok under v1", rd)
+	}
+
+	// A stale definition card: the captain proposes, the owner changes it directly, the card is
+	// withdrawn and can't bump the version again.
+	_ = f.do(tok, ws, "PATCH", "/api/outcomes/"+o.ID, protocol.UpdateOutcomeRequest{
+		Definition: &protocol.OutcomeDefinitionInput{Statistic: "p90", Window: "14d", Population: "merged MRs"},
+	})
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/outcomes/"+o.ID, protocol.UpdateOutcomeRequest{
+		Definition: &protocol.OutcomeDefinitionInput{Statistic: "p50", Window: "7d", Population: "merged MRs"},
+	})
+	if o = decode(rec.Body.Bytes()); o.DefinitionVersion != 3 || o.PendingDefinition != nil {
+		t.Fatalf("direct change: v%d pending %+v, want v3 with the card withdrawn", o.DefinitionVersion, o.PendingDefinition)
+	}
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/definition/decide", protocol.DecideOutcomeDefinitionRequest{Approve: true}); rec.Code != http.StatusConflict {
+		t.Fatalf("deciding a withdrawn card: %d", rec.Code)
+	}
+	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil)
+
+	// A proposal: the captain rewrites its definition; the Track goal card shows the new one, and a
+	// reading recorded windowless under the old point-in-time definition is checked again.
+	_, tok2 := newCaptain()
+	p := decode(f.do(tok2, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "Flaky tests", Definition: testOutcomeDefinition()}).Body.Bytes())
+	nine := 9.0
+	_ = f.do(tok2, ws, "POST", "/api/outcomes/"+p.ID+"/readings", protocol.RecordOutcomeReadingRequest{Value: &nine})
+	if rs := readings(p.ID); len(rs) != 1 || rs[0].Conformance != protocol.ReadingConformanceOK {
+		t.Fatalf("point-in-time reading = %+v", rs)
+	}
+	_ = f.do(tok2, ws, "PATCH", "/api/outcomes/"+p.ID, protocol.UpdateOutcomeRequest{Definition: def14})
+	if rs := readings(p.ID); rs[0].Conformance != protocol.ReadingConformanceOff {
+		t.Fatalf("windowless reading after the definition became 14d = %+v, want off", rs[0])
+	}
+	reqs, _ := f.store.ListOutcomeRequests(ctx, p.ID)
+	var card map[string]any
+	for _, rq := range reqs {
+		if rq.Kind == "track" && rq.State == "pending" {
+			card, _ = rq.Payload["definition"].(map[string]any)
+		}
+	}
+	if card == nil || card["statistic"] != "p90" {
+		t.Fatalf("Track goal card definition = %+v, want the rewritten p90", card)
+	}
+}
+
+func floatPtr(v float64) *float64 { return &v }

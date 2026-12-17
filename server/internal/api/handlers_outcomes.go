@@ -545,6 +545,10 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 			writeOutcomeError(w, err, "outcome not found")
 			return
 		}
+	} else if newDef != nil {
+		// Set directly: the proposal's Track goal card shows what the owner approves, and a pending
+		// definition card no longer applies.
+		s.syncDefinitionRequests(s.issueActorContext(r), st.Outcome, *newDef)
 	}
 	if kindChanged || in.Target != nil || in.Direction != nil {
 		// A one-time goal already at its (new) target gets its completion card now.

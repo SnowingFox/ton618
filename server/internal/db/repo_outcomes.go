@@ -902,7 +902,9 @@ func readingConformance(def *protocol.OutcomeDefinition, current int, r NewOutco
 	if def == nil {
 		return protocol.ReadingConformanceUnknown, ""
 	}
-	if r.Baseline && r.WindowStart == nil && r.SampleSize == nil {
+	if r.Baseline && r.WindowStart == nil {
+		// The approved proposal's baseline without a window: kept on the chart, never off (the
+		// owner approved that number); "window not recorded".
 		return protocol.ReadingConformanceUnknown, ""
 	}
 	why := protocol.CheckOutcomeReading(*def, current, protocol.OutcomeReadingCheck{
@@ -955,12 +957,14 @@ func scanReading(row pgx.Row, extra ...any) (protocol.OutcomeReading, error) {
 	return rd, nil
 }
 
-// recheckReadingsTx re-checks the current version's readings that recorded a window or a sample
-// against def (readings without either stay "unknown").
+// recheckReadingsTx re-checks the current version's readings against def (an "unknown" reading with
+// neither a window nor a sample stays unknown).
 func recheckReadingsTx(ctx context.Context, tx pgx.Tx, outcomeID string, def protocol.OutcomeDefinition) error {
+	// Every reading of the current version, except those with nothing to check that were never
+	// checked ("unknown": from before definitions, or an approved baseline without a window).
 	rows, err := tx.Query(ctx, `SELECT `+readingCols+` FROM outcome_measurements m WHERE m.outcome_id = $1
 		AND m.definition_version = (SELECT definition_version FROM outcomes WHERE id = $1)
-		AND (m.window_start IS NOT NULL OR m.sample_size IS NOT NULL)`, outcomeID)
+		AND NOT (m.conformance = 'unknown' AND m.window_start IS NULL AND m.sample_size IS NULL)`, outcomeID)
 	if err != nil {
 		return fmt.Errorf("recheck readings: %w", err)
 	}
@@ -1269,27 +1273,22 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		if err := validNumber(u.Baseline, "baseline"); err != nil {
 			return err
 		}
-		set("baseline", *u.Baseline)
-		// The baseline under the current definition (a new version starts without one).
-		if _, err := tx.Exec(ctx, `UPDATE outcome_definitions SET baseline = $2 WHERE outcome_id = $1
-			AND version = (SELECT definition_version FROM outcomes WHERE id = $1)`, outcomeID, *u.Baseline); err != nil {
-			return fmt.Errorf("update definition baseline: %w", err)
-		}
 	}
+	// The version the baseline belongs to: a bump in this same update writes it to the new row.
+	bumpedTo := 0
 	if u.Definition != nil {
 		raw, _ := json.Marshal(u.Definition)
 		set("definition", raw)
 		if u.BumpDefinition {
-			var next int
-			if err := tx.QueryRow(ctx, `SELECT definition_version + 1 FROM outcomes WHERE id = $1`, outcomeID).Scan(&next); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT definition_version + 1 FROM outcomes WHERE id = $1`, outcomeID).Scan(&bumpedTo); err != nil {
 				return err
 			}
-			set("definition_version", next)
+			set("definition_version", bumpedTo)
 			if u.Baseline == nil {
 				sets = append(sets, "baseline = NULL")
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO outcome_definitions (outcome_id, version, definition, approved_by_name)
-				VALUES ($1, $2, $3, $4)`, outcomeID, next, raw, issueActorFromContext(ctx).Name); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_definitions (outcome_id, version, definition, baseline, approved_by_name)
+				VALUES ($1, $2, $3, $4, $5)`, outcomeID, bumpedTo, raw, u.Baseline, issueActorFromContext(ctx).Name); err != nil {
 				return fmt.Errorf("insert outcome definition: %w", err)
 			}
 		} else {
@@ -1302,6 +1301,16 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 			// window or sample are checked again against it.
 			if err := recheckReadingsTx(ctx, tx, outcomeID, *u.Definition); err != nil {
 				return err
+			}
+		}
+	}
+	if u.Baseline != nil {
+		set("baseline", *u.Baseline)
+		if bumpedTo == 0 {
+			// The baseline under the current definition.
+			if _, err := tx.Exec(ctx, `UPDATE outcome_definitions SET baseline = $2 WHERE outcome_id = $1
+				AND version = (SELECT definition_version FROM outcomes WHERE id = $1)`, outcomeID, *u.Baseline); err != nil {
+				return fmt.Errorf("update definition baseline: %w", err)
 			}
 		}
 	}
@@ -1648,6 +1657,14 @@ func (d *DB) WithdrawAutoBudgetRequest(ctx context.Context, outcomeID, requestID
 	return true, tx.Commit(ctx)
 }
 
+// CancelOutcomeRequest declines one pending request with a reason in decided_by_name
+// ("superseded": the card reads "Replaced by a newer request").
+func (d *DB) CancelOutcomeRequest(ctx context.Context, requestID, reason string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = $2
+		WHERE id = $1 AND state = 'pending'`, requestID, reason)
+	return err
+}
+
 // CancelPendingOutcomeRequests declines every pending request (stop / complete / dismiss).
 func (d *DB) CancelPendingOutcomeRequests(ctx context.Context, outcomeID, reason string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = $2
@@ -1683,6 +1700,22 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, in NewO
 	if count >= MaxOutcomeReadings {
 		return protocol.OutcomeReading{}, outcomeInvalid("this outcome has %d readings; edit or delete old ones first", count)
 	}
+	if in.Version > version {
+		return protocol.OutcomeReading{}, outcomeInvalid("definition version %d doesn't exist (the current one is v%d)", in.Version, version)
+	}
+	checkVersion := version
+	if in.Version > 0 && in.Version != version {
+		// A reading backfilled under an older version is checked against that version's definition.
+		var old []byte
+		if err := tx.QueryRow(ctx, `SELECT definition FROM outcome_definitions WHERE outcome_id = $1 AND version = $2`,
+			outcomeID, in.Version).Scan(&old); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return protocol.OutcomeReading{}, outcomeInvalid("definition version %d doesn't exist", in.Version)
+			}
+			return protocol.OutcomeReading{}, err
+		}
+		defRaw, checkVersion = old, in.Version
+	}
 	var def *protocol.OutcomeDefinition
 	if len(defRaw) > 0 {
 		var dd protocol.OutcomeDefinition
@@ -1690,7 +1723,7 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, in NewO
 			def = &dd
 		}
 	}
-	conf, why := readingConformance(def, version, in)
+	conf, why := readingConformance(def, checkVersion, in)
 	actor := issueActorFromContext(ctx)
 	id, err := insertReadingTx(ctx, tx, outcomeID, in, version, conf, why, actor)
 	if err != nil {

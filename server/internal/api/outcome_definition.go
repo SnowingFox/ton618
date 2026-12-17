@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -144,6 +145,15 @@ func (s *Server) handleDecideOutcomeDefinition(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusConflict, "outcome_closed", o.Code+" is closed; its history is read-only")
 		return
 	}
+	if rq, err := s.db.GetOutcomeRequest(r.Context(), pd.RequestID); err == nil {
+		if from, ok := rq.Payload["fromVersion"].(float64); ok && int(from) != o.DefinitionVersion {
+			// The definition moved on since the captain asked (changed directly): a stale card.
+			_ = s.db.CancelOutcomeRequest(s.issueActorContext(r), pd.RequestID, "superseded")
+			writeError(w, http.StatusConflict, "stale_request", "this change was proposed against v"+strconv.Itoa(int(from))+
+				"; the definition is v"+strconv.Itoa(o.DefinitionVersion)+" now")
+			return
+		}
+	}
 	note := strings.Join(strings.Fields(in.Note), " ")
 	if len(note) > 280 {
 		writeError(w, http.StatusBadRequest, "validation_error", "keep the note to one line (280 characters)")
@@ -247,4 +257,29 @@ func baselineWindowFromPayload(v any) (*time.Time, *time.Time, *int) {
 		n = &x
 	}
 	return start, end, n
+}
+
+// syncDefinitionRequests follows a definition set directly (not through a card): a proposal's
+// pending Track goal card carries the new definition (the owner approves what it shows), and a
+// pending definition-change card is withdrawn as replaced.
+func (s *Server) syncDefinitionRequests(ctx context.Context, o protocol.Outcome, def protocol.OutcomeDefinition) {
+	reqs, err := s.db.ListOutcomeRequests(ctx, o.ID)
+	if err != nil {
+		return
+	}
+	for _, rq := range reqs {
+		if rq.State != "pending" {
+			continue
+		}
+		switch rq.Kind {
+		case "track":
+			payload := rq.Payload
+			payload["definition"] = def
+			if _, err := s.db.FillOutcomeRequest(ctx, rq.ID, payload, "", "", nil); err != nil {
+				log.Printf("outcomes: sync track card definition of %s: %v", o.Code, err)
+			}
+		case "definition":
+			_ = s.db.CancelOutcomeRequest(ctx, rq.ID, "superseded")
+		}
+	}
 }
