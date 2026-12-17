@@ -54,7 +54,7 @@ func TestOutcomeChecksRunAsAutomations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "Flaky tests", Unit: "count", Direction: "lower", Cadence: "daily"})
+	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Definition: testOutcomeDefinition(), Metric: "Flaky tests", Unit: "count", Direction: "lower", Cadence: "daily"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
 	}

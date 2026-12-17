@@ -30,7 +30,8 @@ func TestOutcomeGoalKindTransitions(t *testing.T) {
 		t.Helper()
 		base, target := 7.9, 5.0
 		rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
-			Metric: "PR required-CI p90", Unit: "min", Direction: "lower", Baseline: &base, Target: &target, Kind: kind,
+			Definition: testOutcomeDefinition(),
+			Metric:     "PR required-CI p90", Unit: "min", Direction: "lower", Baseline: &base, Target: &target, Kind: kind,
 		})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("propose: %d %s", rec.Code, rec.Body)
@@ -198,9 +199,8 @@ func TestOutcomeGoalKindTransitions(t *testing.T) {
 // the next step to the captain, with no pacing words.
 func TestOutcomeCheckPromptIsNeutral(t *testing.T) {
 	got := OutcomeCheckPrompt(protocol.Outcome{Code: "OC-7", Metric: "Flaky tests"})
-	want := "Outcome check for OC-7 (Flaky tests): record the reading with `ton outcomes measure OC-7 <value> --note '<how>'`, then decide what, if anything, to do next."
-	if got != want {
-		t.Fatalf("prompt = %q\nwant      %q", got, want)
+	if !strings.HasPrefix(got, "Outcome check for OC-7 (Flaky tests): ") || !strings.HasSuffix(got, "Then decide what, if anything, to do next.") {
+		t.Fatalf("prompt = %q", got)
 	}
 	for _, banned := range []string{"immediately", "as early", "as cheap", "now", "next check", "wait"} {
 		if strings.Contains(strings.ToLower(got), banned) {

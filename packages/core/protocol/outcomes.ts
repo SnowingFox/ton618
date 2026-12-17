@@ -87,6 +87,69 @@ export interface OutcomeBudgetRequest {
   turnId?: string;
 }
 
+/**
+ * How a metric is measured (its 口径, TON-192). Set when the captain proposes, approved with Track
+ * goal, versioned. A reading measured differently is kept but flagged off-definition.
+ */
+export type OutcomeStatistic = "p50" | "p90" | "p95" | "p99" | "mean" | "count" | "sum" | "rate" | "value";
+
+export type OutcomeWindow =
+  | { kind: "rolling"; days: number }
+  | { kind: "calendar"; period: "day" | "week" | "month" | "quarter" }
+  | { kind: "point" };
+
+export interface OutcomeDefinition {
+  statistic: OutcomeStatistic;
+  window: OutcomeWindow;
+  /** What is counted, in plain words ("merged MRs that ran Frontend typecheck, main"). */
+  population?: string;
+  /** Where the numbers come from (CI system, query, script path). */
+  source?: string;
+  /** A reproducible command (`python measure_ci_wall.py --days 14 --stat p90`). */
+  command?: string;
+  /** Smallest sample a reading may use (0/absent = none). */
+  minSample?: number;
+  /** ton618 guessed it from the title (outcomes from before definitions). */
+  derived?: boolean;
+}
+
+/** One approved version of the definition; the chart marks where each one starts. */
+export interface OutcomeDefinitionVersion {
+  version: number;
+  definition: OutcomeDefinition;
+  /** The baseline measured under this version (absent until re-measured after a change). */
+  baseline?: number | null;
+  effectiveAt: string;
+  approvedByName?: string;
+}
+
+/** A definition change waiting for the owner (a card in the captain's chat). */
+export interface OutcomePendingDefinition {
+  requestId: string;
+  definition: OutcomeDefinition;
+  reason?: string;
+  requestedAt: string;
+  threadId?: string;
+  turnId?: string;
+}
+
+/** As the CLI and API send it: window is a short spec ("14d", "week", "calendar month", "point"). */
+export interface OutcomeDefinitionInput {
+  statistic: string;
+  window: string;
+  population?: string;
+  source?: string;
+  command?: string;
+  minSample?: number;
+}
+
+/**
+ * ok: checked against its definition and passed. off: measured differently (kept in Activity,
+ * off the chart and the weekly change, never moves the status). unknown: recorded before
+ * definitions existed (no window; kept on the chart, "window not recorded").
+ */
+export type OutcomeReadingConformance = "ok" | "off" | "unknown";
+
 export interface OutcomeReading {
   id: string;
   value: number;
@@ -94,6 +157,23 @@ export interface OutcomeReading {
   source?: string;
   measuredAt: string;
   recordedByName?: string;
+  /** The period and sample it was measured over (TON-192). */
+  windowStart?: string;
+  windowEnd?: string;
+  sampleSize?: number | null;
+  /** The definition version it was measured under. */
+  definitionVersion?: number;
+  conformance?: OutcomeReadingConformance;
+  /** Why it is off-definition. */
+  offReason?: string;
+}
+
+/** The window and sample one value covers: start + end, or days ending when it was measured. */
+export interface ReadingWindowInput {
+  windowStart?: string;
+  windowEnd?: string;
+  windowDays?: number;
+  sampleSize?: number;
 }
 
 export interface OutcomeTask {
@@ -166,6 +246,13 @@ export interface Outcome {
   direction: OutcomeDirection;
   /** One-time (reach it, then complete) or ongoing (reach it, then hold it). */
   kind: OutcomeKind;
+  /** How the metric is measured, at definitionVersion (TON-192). */
+  definition?: OutcomeDefinition | null;
+  definitionVersion?: number;
+  /** Every approved version, oldest first. */
+  definitions?: OutcomeDefinitionVersion[];
+  /** A definition change waiting for the owner. */
+  pendingDefinition?: OutcomePendingDefinition | null;
   baseline?: number | null;
   target?: number | null;
   /** Latest reading, when any. */
@@ -236,7 +323,16 @@ export type OutcomeEventKind =
   | "stopped"
   | "linked"
   | "budget_warning"
-  | "complete_requested";
+  | "complete_requested"
+  /** The captain proposed a new measurement definition (a card for the owner, TON-192). */
+  | "definition_requested"
+  /** The owner approved it: a new version (the chart marks it). */
+  | "definition_changed"
+  /** A guessed definition confirmed (same version). */
+  | "definition_confirmed"
+  | "definition_declined"
+  /** The proposal's definition rewritten before Track goal. */
+  | "definition_set";
 
 export interface OutcomeEvent {
   id: string;
@@ -299,6 +395,10 @@ export interface OutcomeProposalInput {
   budgetOneTimeUsd?: number;
   budgetRecurringUsd?: number;
   budgetRecurringPeriod?: OutcomeBudgetPeriod;
+  /** How it is measured (required from agents). */
+  definition?: OutcomeDefinitionInput;
+  /** The window and sample the baseline covers. */
+  baselineWindow?: ReadingWindowInput;
 }
 
 export interface CreateOutcomeInput extends OutcomeProposalInput {
@@ -318,17 +418,34 @@ export interface UpdateOutcomeInput {
   goal?: string;
   /** Plan change summary (needs approval once running). */
   planChange?: string;
+  /** A new measurement definition: from the captain once tracked, a card the owner approves. */
+  definition?: OutcomeDefinitionInput;
+  definitionReason?: string;
+}
+
+export interface DecideOutcomeDefinitionInput {
+  approve: boolean;
+  note?: string;
 }
 
 export interface SetOutcomeTasksInput {
   tasks: Array<Pick<OutcomeTask, "title"> & Partial<Pick<OutcomeTask, "key" | "effect" | "costUsd" | "status" | "after">>>;
 }
 
-export interface RecordOutcomeReadingInput {
+export interface RecordOutcomeReadingInput extends ReadingWindowInput {
   value: number;
   note?: string;
   source?: string;
   measuredAt?: string;
+  /** The definition version it was measured under (default: the current one). */
+  definitionVersion?: number;
+}
+
+export interface EditOutcomeReadingInput extends ReadingWindowInput {
+  value?: number;
+  note?: string;
+  measuredAt?: string;
+  delete?: boolean;
 }
 
 export interface RequestOutcomeBudgetInput {
@@ -362,7 +479,7 @@ export interface LinkOutcomeInput {
 export interface OutcomeRequestView {
   id: string;
   outcomeId: string;
-  /** track | budget | complete */
+  /** track | budget | complete | definition */
   kind: string;
   /** pending | accepted | declined */
   state: string;

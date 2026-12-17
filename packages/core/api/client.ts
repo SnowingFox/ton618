@@ -98,6 +98,8 @@ import type {
   CompleteOutcomeInput,
   CreateOutcomeInput,
   DecideOutcomeBudgetInput,
+  DecideOutcomeDefinitionInput,
+  EditOutcomeReadingInput,
   LinkOutcomeInput,
   ListOutcomesParams,
   Outcome,
@@ -3334,7 +3336,7 @@ export class Ton618ApiClient {
   editOutcomeReading(
     idOrCode: string,
     readingId: string,
-    input: Partial<RecordOutcomeReadingInput> & { delete?: boolean },
+    input: EditOutcomeReadingInput,
   ): Promise<OutcomeReading | void> {
     if (input.delete) {
       return this.request<void>(`/api/outcomes/${enc(idOrCode)}/readings/${enc(readingId)}`, { method: "DELETE" });
@@ -3351,6 +3353,11 @@ export class Ton618ApiClient {
 
   decideOutcomeBudget(idOrCode: string, input: DecideOutcomeBudgetInput): Promise<Outcome> {
     return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/budget/decide`, { method: "POST", body: input });
+  }
+
+  /** Approve or decline the pending measurement-definition change (TON-192). */
+  decideOutcomeDefinition(idOrCode: string, input: DecideOutcomeDefinitionInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/definition/decide`, { method: "POST", body: input });
   }
 
   linkOutcome(idOrCode: string, input: LinkOutcomeInput): Promise<Outcome> {

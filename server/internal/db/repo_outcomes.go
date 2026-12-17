@@ -80,6 +80,17 @@ type NewOutcome struct {
 	TurnID   string
 	// Kickoff: the person's "new outcome" message on the captain thread (TON-176), if any.
 	Kickoff *OutcomeKickoff
+	// Definition: how the metric is measured (TON-192). Nil: derived from the title and metric.
+	Definition *protocol.OutcomeDefinition
+	// BaselineWindow: the window and sample the baseline was measured over (on its reading).
+	BaselineWindow *ReadingWindow
+}
+
+// ReadingWindow is the period and sample one value was measured over.
+type ReadingWindow struct {
+	Start      *time.Time
+	End        *time.Time
+	SampleSize *int
 }
 
 // OutcomeKickoff is a person's "new outcome" command message: a turn, or a steer inside one.
@@ -127,6 +138,7 @@ type outcomeRow struct {
 	createdAt         time.Time
 	updatedAt         time.Time
 	checkAutomationID *string
+	definition        []byte
 }
 
 const outcomeCols = `o.id, o.workspace_id, o.captain_id, o.code, o.title, o.goal, o.metric, o.unit, o.direction,
@@ -135,7 +147,7 @@ const outcomeCols = `o.id, o.workspace_id, o.captain_id, o.code, o.title, o.goal
 	o.budget_warned_at, o.report, o.created_by_kind, o.created_by_id, o.created_by_name,
 	o.approved_by_name, o.approved_at, o.created_at, o.updated_at, o.closed_at,
 	COALESCE(c.code, ''), COALESCE(c.title, ''), c.captain_avatar, COALESCE(c.status, ''),
-	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id, o.goal_kind`
+	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id, o.goal_kind, o.definition, o.definition_version`
 
 const outcomeFrom = `FROM outcomes o LEFT JOIN threads c ON c.id = o.captain_id`
 
@@ -147,7 +159,7 @@ func scanOutcomeRow(row pgx.Row) (*outcomeRow, error) {
 		&r.flowID, &r.oneTime, &r.rec, &r.period, &r.budgetApprovedAt, &r.spendSince, &r.budgetWarnedAt,
 		&r.report, &r.createdByKind, &r.o.CreatedByID, &r.o.CreatedByName, &r.o.ApprovedByName, &r.approvedAt,
 		&r.createdAt, &r.updatedAt, &r.closedAt, &r.captainCode, &r.captainTitle, &r.captainAvatar, &r.captainStatus,
-		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID, &r.o.Kind)
+		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID, &r.o.Kind, &r.definition, &r.o.DefinitionVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +197,13 @@ func scanOutcomeRow(row pgx.Row) (*outcomeRow, error) {
 	r.o.Tasks = []protocol.OutcomeTask{}
 	r.o.Readings = []protocol.OutcomeReading{}
 	r.o.Links = []protocol.OutcomeLink{}
+	r.o.Definitions = []protocol.OutcomeDefinitionVersion{}
+	if len(r.definition) > 0 && string(r.definition) != "null" {
+		var def protocol.OutcomeDefinition
+		if json.Unmarshal(r.definition, &def) == nil && def.Statistic != "" {
+			r.o.Definition = &def
+		}
+	}
 	return r, nil
 }
 
@@ -319,7 +338,7 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 	// Readings: newest first, cut per outcome, then reversed to oldest first.
 	// Lists (recent > 0) load the last 90 days (the board's widest range), capped at recent rows
 	// per outcome so an hourly metric stays bounded; details load everything.
-	q := `SELECT id, outcome_id, value, note, source, measured_at, recorded_by_name FROM (
+	q := `SELECT ` + readingCols + `, outcome_id FROM (
 			SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.outcome_id ORDER BY m.measured_at DESC, m.created_at DESC) AS rn
 			FROM outcome_measurements m WHERE m.outcome_id = ANY($1)) x`
 	args := []any{ids}
@@ -333,14 +352,12 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 		return fmt.Errorf("load outcome readings: %w", err)
 	}
 	for rows.Next() {
-		var rd protocol.OutcomeReading
 		var oid string
-		var at time.Time
-		if err := rows.Scan(&rd.ID, &oid, &rd.Value, &rd.Note, &rd.Source, &at, &rd.RecordedByName); err != nil {
+		rd, err := scanReading(rows, &oid)
+		if err != nil {
 			rows.Close()
 			return fmt.Errorf("scan outcome reading: %w", err)
 		}
-		rd.MeasuredAt = formatTS(at)
 		if r := byID[oid]; r != nil {
 			r.o.Readings = append(r.o.Readings, rd)
 		}
@@ -355,6 +372,9 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 	// Current and week change from SQL, not from the (windowed) readings: the latest reading, and
 	// the latest one at or before latest − 7 days (hourly metrics have far more than a list loads).
 	if err := d.fillOutcomeWeekChange(ctx, list, ids); err != nil {
+		return err
+	}
+	if err := d.loadOutcomeDefinitions(ctx, byID, ids); err != nil {
 		return err
 	}
 
@@ -527,6 +547,13 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 		case "track":
 			r.o.ProposedThreadID = rq.ThreadID
 			r.o.ProposedTurnID = rq.TurnID
+		case "definition":
+			pd := &protocol.OutcomePendingDefinition{RequestID: rq.ID, RequestedAt: formatTS(rq.CreatedAt), ThreadID: rq.ThreadID, TurnID: rq.TurnID}
+			pd.Reason, _ = rq.Payload["reason"].(string)
+			if def, ok := DefinitionFromPayload(rq.Payload["definition"]); ok {
+				pd.Definition = def
+				r.o.PendingDefinition = pd
+			}
 		}
 	}
 	return nil
@@ -535,16 +562,21 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 // fillOutcomeWeekChange sets Current, WeekChange and Progress per outcome from SQL.
 func (d *DB) fillOutcomeWeekChange(ctx context.Context, list []*outcomeRow, ids []string) error {
 	rows, err := d.pool.Query(ctx, `
-		WITH latest AS (
+		WITH counted AS (
+			-- Readings that count (TON-192): measured as the current definition says. Off-definition
+			-- readings and those under an older version stay in the history but never move a number.
+			SELECT m.outcome_id, m.value, m.measured_at, m.created_at
+			FROM outcome_measurements m JOIN outcomes o ON o.id = m.outcome_id
+			WHERE m.outcome_id = ANY($1) AND m.conformance <> 'off' AND m.definition_version = o.definition_version
+		), latest AS (
 			SELECT DISTINCT ON (outcome_id) outcome_id, value, measured_at
-			FROM outcome_measurements WHERE outcome_id = ANY($1)
-			ORDER BY outcome_id, measured_at DESC, created_at DESC
+			FROM counted ORDER BY outcome_id, measured_at DESC, created_at DESC
 		)
 		SELECT l.outcome_id, l.value,
-			(SELECT m.value FROM outcome_measurements m
+			(SELECT m.value FROM counted m
 			  WHERE m.outcome_id = l.outcome_id AND m.measured_at <= l.measured_at - interval '7 days'
 			  ORDER BY m.measured_at DESC, m.created_at DESC LIMIT 1),
-			(SELECT m.value FROM outcome_measurements m
+			(SELECT m.value FROM counted m
 			  WHERE m.outcome_id = l.outcome_id ORDER BY m.measured_at ASC, m.created_at ASC LIMIT 1)
 		FROM latest l`, ids)
 	if err != nil {
@@ -585,11 +617,17 @@ func (d *DB) fillOutcomeWeekChange(ctx context.Context, list []*outcomeRow, ids 
 // fillOutcomeNumbers computes current, week change and progress from the readings.
 func fillOutcomeNumbers(o *protocol.Outcome, now time.Time) {
 	o.Current, o.WeekChange, o.Progress = nil, nil, nil
-	n := len(o.Readings)
+	counted := make([]protocol.OutcomeReading, 0, len(o.Readings))
+	for _, r := range o.Readings {
+		if r.Counts(o.DefinitionVersion) {
+			counted = append(counted, r)
+		}
+	}
+	n := len(counted)
 	if n == 0 {
 		return
 	}
-	last := o.Readings[n-1]
+	last := counted[n-1]
 	cur := last.Value
 	o.Current = &cur
 	lastAt, err := time.Parse(time.RFC3339Nano, last.MeasuredAt)
@@ -598,17 +636,17 @@ func fillOutcomeNumbers(o *protocol.Outcome, now time.Time) {
 	}
 	cutoff := lastAt.Add(-7 * 24 * time.Hour)
 	var prev *protocol.OutcomeReading
-	for i := range o.Readings[:n-1] {
-		at, err := time.Parse(time.RFC3339Nano, o.Readings[i].MeasuredAt)
+	for i := range counted[:n-1] {
+		at, err := time.Parse(time.RFC3339Nano, counted[i].MeasuredAt)
 		if err != nil {
 			continue
 		}
 		if !at.After(cutoff) {
-			prev = &o.Readings[i]
+			prev = &counted[i]
 		}
 	}
 	if prev == nil && n > 1 {
-		prev = &o.Readings[0]
+		prev = &counted[0]
 	}
 	if prev != nil {
 		ch := math.Round((cur-prev.Value)*1000) / 1000
@@ -695,6 +733,12 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if title == "" {
 		title = in.Metric
 	}
+	def := in.Definition
+	if def == nil {
+		derived := protocol.DeriveOutcomeDefinition(title, in.Metric, in.Unit)
+		def = &derived
+	}
+	defRaw, _ := json.Marshal(def)
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return OutcomeState{}, err
@@ -730,19 +774,30 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, goal, metric, unit, direction,
 			baseline, target, status, cadence, created_by_kind, created_by_id, created_by_name,
-			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at, goal_kind)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22,$23)`,
+			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at, goal_kind,
+			definition, definition_version)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22,$23,$24,1)`,
 		id, in.WorkspaceID, in.CaptainID, code, num, title, strings.TrimSpace(in.Goal), in.Metric,
 		strings.TrimSpace(in.Unit), in.Direction, in.Baseline, in.Target, string(in.Status), in.Cadence,
-		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind); err != nil {
+		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind,
+		defRaw); err != nil {
 		if isUniqueViolation(err) {
 			return OutcomeState{}, ErrOutcomeOpen
 		}
 		return OutcomeState{}, fmt.Errorf("insert outcome: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO outcome_definitions (outcome_id, version, definition, baseline, effective_at, approved_by_name)
+		VALUES ($1, 1, $2, $3, $4, $5)`, id, defRaw, in.Baseline, now, approvedName); err != nil {
+		return OutcomeState{}, fmt.Errorf("insert outcome definition: %w", err)
+	}
 	if in.Baseline != nil && in.Status == protocol.OutcomeScoping {
 		// A tracked outcome starts its history at the baseline.
-		if err := insertReadingTx(ctx, tx, id, *in.Baseline, "baseline", "", now, actor); err != nil {
+		nr := NewOutcomeReading{Value: *in.Baseline, Note: "baseline", At: now, Baseline: true}
+		if w := in.BaselineWindow; w != nil {
+			nr.WindowStart, nr.WindowEnd, nr.SampleSize = w.Start, w.End, w.SampleSize
+		}
+		conf, why := readingConformance(def, 1, nr)
+		if _, err := insertReadingTx(ctx, tx, id, nr, 1, conf, why, actor); err != nil {
 			return OutcomeState{}, err
 		}
 	}
@@ -765,7 +820,17 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		return OutcomeState{}, err
 	}
 	if in.Status == protocol.OutcomeProposed {
-		payload := map[string]any{"metric": in.Metric, "unit": in.Unit, "direction": in.Direction, "kind": in.Kind}
+		payload := map[string]any{"metric": in.Metric, "unit": in.Unit, "direction": in.Direction, "kind": in.Kind, "definition": def}
+		if w := in.BaselineWindow; w != nil {
+			bw := map[string]any{}
+			if w.Start != nil && w.End != nil {
+				bw["windowStart"], bw["windowEnd"] = formatTS(*w.Start), formatTS(*w.End)
+			}
+			if w.SampleSize != nil {
+				bw["sampleSize"] = *w.SampleSize
+			}
+			payload["baselineWindow"] = bw
+		}
 		if in.Baseline != nil {
 			payload["baseline"] = *in.Baseline
 		}
@@ -816,14 +881,161 @@ func ensureNoOpenOutcome(ctx context.Context, tx pgx.Tx, captainID, exceptID str
 	return nil
 }
 
-func insertReadingTx(ctx context.Context, tx pgx.Tx, outcomeID string, value float64, note, source string, at time.Time, actor IssueActor) error {
+// NewOutcomeReading is one reading to store (TON-192: with the window and sample it covers).
+type NewOutcomeReading struct {
+	Value       float64
+	Note        string
+	Source      string
+	At          time.Time
+	WindowStart *time.Time
+	WindowEnd   *time.Time
+	SampleSize  *int
+	// Version the caller says it was measured under (0 = the current one).
+	Version int
+	// Baseline: the approved proposal's baseline. Without a window it is "unknown" (kept on the
+	// chart), never off-definition: the owner approved that number.
+	Baseline bool
+}
+
+// readingConformance checks a reading against the definition: ok, off (with why) or unknown.
+func readingConformance(def *protocol.OutcomeDefinition, current int, r NewOutcomeReading) (string, string) {
+	if def == nil {
+		return protocol.ReadingConformanceUnknown, ""
+	}
+	if r.Baseline && r.WindowStart == nil && r.SampleSize == nil {
+		return protocol.ReadingConformanceUnknown, ""
+	}
+	why := protocol.CheckOutcomeReading(*def, current, protocol.OutcomeReadingCheck{
+		WindowStart: r.WindowStart, WindowEnd: r.WindowEnd, SampleSize: r.SampleSize, Version: r.Version,
+	})
+	if why != "" {
+		return protocol.ReadingConformanceOff, why
+	}
+	return protocol.ReadingConformanceOK, ""
+}
+
+func insertReadingTx(ctx context.Context, tx pgx.Tx, outcomeID string, r NewOutcomeReading, version int, conformance, offReason string, actor IssueActor) (string, error) {
+	id := uuid.NewString()
+	if r.Version > 0 {
+		version = r.Version
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
-		recorded_by_kind, recorded_by_id, recorded_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		uuid.NewString(), outcomeID, value, note, source, at, string(actor.Kind), actor.ID, actor.Name)
+		recorded_by_kind, recorded_by_id, recorded_by_name, window_start, window_end, sample_size, definition_version,
+		conformance, off_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		id, outcomeID, r.Value, strings.TrimSpace(r.Note), strings.TrimSpace(r.Source), r.At, string(actor.Kind), actor.ID, actor.Name,
+		r.WindowStart, r.WindowEnd, r.SampleSize, version, conformance, offReason)
 	if err != nil {
-		return fmt.Errorf("insert outcome reading: %w", err)
+		return "", fmt.Errorf("insert outcome reading: %w", err)
+	}
+	return id, nil
+}
+
+// readingCols are the columns scanReading reads, in order.
+const readingCols = `id, value, note, source, measured_at, recorded_by_name, window_start, window_end, sample_size,
+	definition_version, conformance, off_reason`
+
+func scanReading(row pgx.Row, extra ...any) (protocol.OutcomeReading, error) {
+	var rd protocol.OutcomeReading
+	var at time.Time
+	var ws, we *time.Time
+	var n *int
+	dest := append([]any{&rd.ID, &rd.Value, &rd.Note, &rd.Source, &at, &rd.RecordedByName, &ws, &we, &n,
+		&rd.DefinitionVersion, &rd.Conformance, &rd.OffReason}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return rd, err
+	}
+	rd.MeasuredAt = formatTS(at)
+	if ws != nil {
+		rd.WindowStart = formatTS(*ws)
+	}
+	if we != nil {
+		rd.WindowEnd = formatTS(*we)
+	}
+	rd.SampleSize = n
+	return rd, nil
+}
+
+// recheckReadingsTx re-checks the current version's readings that recorded a window or a sample
+// against def (readings without either stay "unknown").
+func recheckReadingsTx(ctx context.Context, tx pgx.Tx, outcomeID string, def protocol.OutcomeDefinition) error {
+	rows, err := tx.Query(ctx, `SELECT `+readingCols+` FROM outcome_measurements m WHERE m.outcome_id = $1
+		AND m.definition_version = (SELECT definition_version FROM outcomes WHERE id = $1)
+		AND (m.window_start IS NOT NULL OR m.sample_size IS NOT NULL)`, outcomeID)
+	if err != nil {
+		return fmt.Errorf("recheck readings: %w", err)
+	}
+	type upd struct{ id, conf, why string }
+	var ups []upd
+	for rows.Next() {
+		rd, err := scanReading(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		nr := NewOutcomeReading{SampleSize: rd.SampleSize}
+		if rd.WindowStart != "" && rd.WindowEnd != "" {
+			t1, _ := time.Parse(time.RFC3339Nano, rd.WindowStart)
+			t2, _ := time.Parse(time.RFC3339Nano, rd.WindowEnd)
+			nr.WindowStart, nr.WindowEnd = &t1, &t2
+		}
+		conf, why := readingConformance(&def, rd.DefinitionVersion, nr)
+		if conf != rd.Conformance || why != rd.OffReason {
+			ups = append(ups, upd{rd.ID, conf, why})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range ups {
+		if _, err := tx.Exec(ctx, `UPDATE outcome_measurements SET conformance = $2, off_reason = $3 WHERE id = $1`, u.id, u.conf, u.why); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// loadOutcomeDefinitions fills each outcome's approved definition versions, oldest first.
+func (d *DB) loadOutcomeDefinitions(ctx context.Context, byID map[string]*outcomeRow, ids []string) error {
+	rows, err := d.pool.Query(ctx, `SELECT outcome_id, version, definition, baseline, effective_at, approved_by_name
+		FROM outcome_definitions WHERE outcome_id = ANY($1) ORDER BY outcome_id, version`, ids)
+	if err != nil {
+		return fmt.Errorf("load outcome definitions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var oid string
+		var v protocol.OutcomeDefinitionVersion
+		var raw []byte
+		var at time.Time
+		if err := rows.Scan(&oid, &v.Version, &raw, &v.Baseline, &at, &v.ApprovedBy); err != nil {
+			return err
+		}
+		if json.Unmarshal(raw, &v.Definition) != nil {
+			continue
+		}
+		v.EffectiveAt = formatTS(at)
+		if r := byID[oid]; r != nil {
+			r.o.Definitions = append(r.o.Definitions, v)
+		}
+	}
+	return rows.Err()
+}
+
+// DefinitionFromPayload reads a definition stored in a request payload.
+func DefinitionFromPayload(v any) (protocol.OutcomeDefinition, bool) {
+	if v == nil {
+		return protocol.OutcomeDefinition{}, false
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return protocol.OutcomeDefinition{}, false
+	}
+	var def protocol.OutcomeDefinition
+	if json.Unmarshal(raw, &def) != nil || def.Statistic == "" {
+		return protocol.OutcomeDefinition{}, false
+	}
+	return def, true
 }
 
 func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, actor IssueActor, kind, summary string, data map[string]any) error {
@@ -964,20 +1176,25 @@ type OutcomeEventInput struct {
 
 // OutcomeUpdate is a partial update of an outcome's goal and lifecycle fields.
 type OutcomeUpdate struct {
-	Title      *string
-	Goal       *string
-	Metric     *string
-	Unit       *string
-	Direction  *string
-	Kind       *string
-	Baseline   *float64
-	Target     *float64
-	Cadence    *string
-	Status     *protocol.OutcomeStatus
-	FlowID     *string
-	CheckID    *string
-	Report     *protocol.OutcomeReport
-	SpendSince *time.Time
+	Title     *string
+	Goal      *string
+	Metric    *string
+	Unit      *string
+	Direction *string
+	Kind      *string
+	Baseline  *float64
+	Target    *float64
+	Cadence   *string
+	// Definition replaces the measurement definition (TON-192). BumpDefinition makes it a new
+	// version (a change approved after tracking): the baseline is cleared until the captain
+	// re-measures under it. Without it the current version is rewritten (a proposal not yet tracked).
+	Definition     *protocol.OutcomeDefinition
+	BumpDefinition bool
+	Status         *protocol.OutcomeStatus
+	FlowID         *string
+	CheckID        *string
+	Report         *protocol.OutcomeReport
+	SpendSince     *time.Time
 	// Budget changes (approval).
 	BudgetOneTime   *float64
 	BudgetRecurring *float64
@@ -1053,6 +1270,40 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 			return err
 		}
 		set("baseline", *u.Baseline)
+		// The baseline under the current definition (a new version starts without one).
+		if _, err := tx.Exec(ctx, `UPDATE outcome_definitions SET baseline = $2 WHERE outcome_id = $1
+			AND version = (SELECT definition_version FROM outcomes WHERE id = $1)`, outcomeID, *u.Baseline); err != nil {
+			return fmt.Errorf("update definition baseline: %w", err)
+		}
+	}
+	if u.Definition != nil {
+		raw, _ := json.Marshal(u.Definition)
+		set("definition", raw)
+		if u.BumpDefinition {
+			var next int
+			if err := tx.QueryRow(ctx, `SELECT definition_version + 1 FROM outcomes WHERE id = $1`, outcomeID).Scan(&next); err != nil {
+				return err
+			}
+			set("definition_version", next)
+			if u.Baseline == nil {
+				sets = append(sets, "baseline = NULL")
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_definitions (outcome_id, version, definition, approved_by_name)
+				VALUES ($1, $2, $3, $4)`, outcomeID, next, raw, issueActorFromContext(ctx).Name); err != nil {
+				return fmt.Errorf("insert outcome definition: %w", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_definitions (outcome_id, version, definition)
+				SELECT id, definition_version, $2 FROM outcomes WHERE id = $1
+				ON CONFLICT (outcome_id, version) DO UPDATE SET definition = EXCLUDED.definition`, outcomeID, raw); err != nil {
+				return fmt.Errorf("update outcome definition: %w", err)
+			}
+			// The same version, refined (a guessed definition confirmed): readings that recorded a
+			// window or sample are checked again against it.
+			if err := recheckReadingsTx(ctx, tx, outcomeID, *u.Definition); err != nil {
+				return err
+			}
+		}
 	}
 	if u.Target != nil {
 		if err := validNumber(u.Target, "target"); err != nil {
@@ -1107,6 +1358,11 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		set("approved_by_id", actor.ID)
 		set("approved_by_name", actor.Name)
 		sets = append(sets, "approved_at = NOW()", "spend_since = COALESCE(spend_since, NOW())")
+		// Track goal approves the definition it was proposed with.
+		if _, err := tx.Exec(ctx, `UPDATE outcome_definitions SET approved_by_name = $2 WHERE outcome_id = $1
+			AND version = (SELECT definition_version FROM outcomes WHERE id = $1)`, outcomeID, actor.Name); err != nil {
+			return fmt.Errorf("approve outcome definition: %w", err)
+		}
 	}
 	if u.WarnedNow {
 		sets = append(sets, "budget_warned_at = NOW()")
@@ -1399,13 +1655,18 @@ func (d *DB) CancelPendingOutcomeRequests(ctx context.Context, outcomeID, reason
 	return err
 }
 
-// RecordOutcomeReading appends a reading (and its event).
-func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value float64, note, source string, at time.Time) (protocol.OutcomeReading, error) {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
+// RecordOutcomeReading appends a reading (and its event), checked against the outcome's current
+// definition in the same transaction (TON-192): a reading measured differently is stored with
+// conformance "off" and the reason, so it shows in Activity but never moves a number.
+func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, in NewOutcomeReading) (protocol.OutcomeReading, error) {
+	if math.IsNaN(in.Value) || math.IsInf(in.Value, 0) {
 		return protocol.OutcomeReading{}, outcomeInvalid("value must be a number")
 	}
-	if len(note) > 2000 {
-		note = note[:2000]
+	if len(in.Note) > 2000 {
+		in.Note = in.Note[:2000]
+	}
+	if in.SampleSize != nil && *in.SampleSize < 0 {
+		return protocol.OutcomeReading{}, outcomeInvalid("sample size can't be negative")
 	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -1413,30 +1674,44 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var ws string
-	var count int
-	if err := tx.QueryRow(ctx, `SELECT o.workspace_id, (SELECT COUNT(*) FROM outcome_measurements m WHERE m.outcome_id = o.id)
-		FROM outcomes o WHERE o.id = $1 FOR UPDATE`, outcomeID).Scan(&ws, &count); err != nil {
+	var count, version int
+	var defRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT o.workspace_id, (SELECT COUNT(*) FROM outcome_measurements m WHERE m.outcome_id = o.id),
+		o.definition, o.definition_version FROM outcomes o WHERE o.id = $1 FOR UPDATE`, outcomeID).Scan(&ws, &count, &defRaw, &version); err != nil {
 		return protocol.OutcomeReading{}, mapNotFound(err)
 	}
 	if count >= MaxOutcomeReadings {
 		return protocol.OutcomeReading{}, outcomeInvalid("this outcome has %d readings; edit or delete old ones first", count)
 	}
+	var def *protocol.OutcomeDefinition
+	if len(defRaw) > 0 {
+		var dd protocol.OutcomeDefinition
+		if json.Unmarshal(defRaw, &dd) == nil && dd.Statistic != "" {
+			def = &dd
+		}
+	}
+	conf, why := readingConformance(def, version, in)
 	actor := issueActorFromContext(ctx)
-	id := uuid.NewString()
-	if _, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
-		recorded_by_kind, recorded_by_id, recorded_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		id, outcomeID, value, strings.TrimSpace(note), strings.TrimSpace(source), at, string(actor.Kind), actor.ID, actor.Name); err != nil {
-		return protocol.OutcomeReading{}, fmt.Errorf("insert outcome reading: %w", err)
+	id, err := insertReadingTx(ctx, tx, outcomeID, in, version, conf, why, actor)
+	if err != nil {
+		return protocol.OutcomeReading{}, err
+	}
+	if in.Version > 0 {
+		version = in.Version
 	}
 	// The activity row sits at the time it was measured (a backfilled history reads in order).
-	raw, _ := json.Marshal(map[string]any{"value": value, "readingId": id})
-	evAt := at
+	data := map[string]any{"value": in.Value, "readingId": id, "conformance": conf, "version": version}
+	if why != "" {
+		data["offReason"] = why
+	}
+	raw, _ := json.Marshal(data)
+	evAt := in.At
 	if evAt.After(time.Now()) {
 		evAt = time.Now()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
 		actor_name, summary, data, created_at) VALUES ($1,$2,$3,'reading',$4,$5,$6,$7,$8,$9)`,
-		uuid.NewString(), outcomeID, ws, string(actor.Kind), actor.ID, actor.Name, strings.TrimSpace(note), raw, evAt); err != nil {
+		uuid.NewString(), outcomeID, ws, string(actor.Kind), actor.ID, actor.Name, strings.TrimSpace(in.Note), raw, evAt); err != nil {
 		return protocol.OutcomeReading{}, fmt.Errorf("insert outcome event: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
@@ -1445,39 +1720,115 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.OutcomeReading{}, err
 	}
-	return protocol.OutcomeReading{ID: id, Value: value, Note: strings.TrimSpace(note), Source: strings.TrimSpace(source),
-		MeasuredAt: formatTS(at), RecordedByName: actor.Name}, nil
+	rd := protocol.OutcomeReading{ID: id, Value: in.Value, Note: strings.TrimSpace(in.Note), Source: strings.TrimSpace(in.Source),
+		MeasuredAt: formatTS(in.At), RecordedByName: actor.Name, SampleSize: in.SampleSize, DefinitionVersion: version,
+		Conformance: conf, OffReason: why}
+	if in.WindowStart != nil {
+		rd.WindowStart = formatTS(*in.WindowStart)
+	}
+	if in.WindowEnd != nil {
+		rd.WindowEnd = formatTS(*in.WindowEnd)
+	}
+	return rd, nil
 }
 
-// EditOutcomeReading changes or deletes a reading.
-func (d *DB) EditOutcomeReading(ctx context.Context, outcomeID, readingID string, value *float64, note *string, at *time.Time, del bool) error {
+// OutcomeReadingEdit changes a reading. Setting the window (Start and End) or the sample re-checks
+// it against the definition it was measured under (the way an old "unknown" reading gets its
+// window backfilled).
+type OutcomeReadingEdit struct {
+	Value      *float64
+	Note       *string
+	At         *time.Time
+	Window     *ReadingWindow
+	WindowDays int
+}
+
+// EditOutcomeReading changes or deletes a reading. It returns the reading after the edit.
+func (d *DB) EditOutcomeReading(ctx context.Context, outcomeID, readingID string, e OutcomeReadingEdit, del bool) (protocol.OutcomeReading, error) {
 	if del {
 		tag, err := d.pool.Exec(ctx, `DELETE FROM outcome_measurements WHERE id = $1 AND outcome_id = $2`, readingID, outcomeID)
 		if err != nil {
-			return err
+			return protocol.OutcomeReading{}, err
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrNotFound
+			return protocol.OutcomeReading{}, ErrNotFound
 		}
-		return nil
+		return protocol.OutcomeReading{}, nil
 	}
-	if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0)) {
-		return outcomeInvalid("value must be a number")
+	if e.Value != nil && (math.IsNaN(*e.Value) || math.IsInf(*e.Value, 0)) {
+		return protocol.OutcomeReading{}, outcomeInvalid("value must be a number")
 	}
-	tag, err := d.pool.Exec(ctx, `UPDATE outcome_measurements SET value = COALESCE($3, value), note = COALESCE($4, note),
-		measured_at = COALESCE($5, measured_at) WHERE id = $1 AND outcome_id = $2`, readingID, outcomeID, value, note, at)
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return err
+		return protocol.OutcomeReading{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+	cur, err := scanReading(tx.QueryRow(ctx, `SELECT `+readingCols+` FROM outcome_measurements WHERE id = $1 AND outcome_id = $2 FOR UPDATE`,
+		readingID, outcomeID))
+	if err != nil {
+		return protocol.OutcomeReading{}, mapNotFound(err)
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE outcome_measurements SET value = COALESCE($3, value), note = COALESCE($4, note),
+		measured_at = COALESCE($5, measured_at) WHERE id = $1 AND outcome_id = $2`, readingID, outcomeID, e.Value, e.Note, e.At); err != nil {
+		return protocol.OutcomeReading{}, err
+	}
+	w := e.Window
+	if e.WindowDays > 0 {
+		end := e.At
+		if end == nil {
+			t, _ := time.Parse(time.RFC3339Nano, cur.MeasuredAt)
+			end = &t
+		}
+		start := end.Add(-time.Duration(e.WindowDays) * 24 * time.Hour)
+		if w == nil {
+			w = &ReadingWindow{}
+		}
+		w.Start, w.End = &start, end
+	}
+	if w != nil {
+		nr := NewOutcomeReading{WindowStart: w.Start, WindowEnd: w.End, SampleSize: w.SampleSize}
+		if nr.WindowStart == nil && cur.WindowStart != "" {
+			t1, _ := time.Parse(time.RFC3339Nano, cur.WindowStart)
+			t2, _ := time.Parse(time.RFC3339Nano, cur.WindowEnd)
+			nr.WindowStart, nr.WindowEnd = &t1, &t2
+		}
+		if nr.SampleSize == nil {
+			nr.SampleSize = cur.SampleSize
+		}
+		if nr.SampleSize != nil && *nr.SampleSize < 0 {
+			return protocol.OutcomeReading{}, outcomeInvalid("sample size can't be negative")
+		}
+		// Checked against the definition it was measured under (its own version).
+		var defRaw []byte
+		if err := tx.QueryRow(ctx, `SELECT definition FROM outcome_definitions WHERE outcome_id = $1 AND version = $2`,
+			outcomeID, cur.DefinitionVersion).Scan(&defRaw); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return protocol.OutcomeReading{}, err
+		}
+		var def *protocol.OutcomeDefinition
+		var dd protocol.OutcomeDefinition
+		if len(defRaw) > 0 && json.Unmarshal(defRaw, &dd) == nil && dd.Statistic != "" {
+			def = &dd
+		}
+		conf, why := readingConformance(def, cur.DefinitionVersion, nr)
+		if _, err := tx.Exec(ctx, `UPDATE outcome_measurements SET window_start = $3, window_end = $4, sample_size = $5,
+			conformance = $6, off_reason = $7 WHERE id = $1 AND outcome_id = $2`,
+			readingID, outcomeID, nr.WindowStart, nr.WindowEnd, nr.SampleSize, conf, why); err != nil {
+			return protocol.OutcomeReading{}, err
+		}
+	}
+	out, err := scanReading(tx.QueryRow(ctx, `SELECT `+readingCols+` FROM outcome_measurements WHERE id = $1`, readingID))
+	if err != nil {
+		return protocol.OutcomeReading{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.OutcomeReading{}, err
+	}
+	return out, nil
 }
 
 // ListOutcomeReadings returns every reading, oldest first (optionally since a time).
 func (d *DB) ListOutcomeReadings(ctx context.Context, outcomeID string) ([]protocol.OutcomeReading, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, value, note, source, measured_at, recorded_by_name FROM outcome_measurements
+	rows, err := d.pool.Query(ctx, `SELECT `+readingCols+` FROM outcome_measurements
 		WHERE outcome_id = $1 ORDER BY measured_at ASC, created_at ASC`, outcomeID)
 	if err != nil {
 		return nil, err
@@ -1485,12 +1836,10 @@ func (d *DB) ListOutcomeReadings(ctx context.Context, outcomeID string) ([]proto
 	defer rows.Close()
 	out := []protocol.OutcomeReading{}
 	for rows.Next() {
-		var r protocol.OutcomeReading
-		var at time.Time
-		if err := rows.Scan(&r.ID, &r.Value, &r.Note, &r.Source, &at, &r.RecordedByName); err != nil {
+		r, err := scanReading(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.MeasuredAt = formatTS(at)
 		out = append(out, r)
 	}
 	return out, rows.Err()

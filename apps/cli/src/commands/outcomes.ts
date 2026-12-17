@@ -1,9 +1,12 @@
 import type {
   Outcome,
+  OutcomeDefinition,
+  OutcomeDefinitionInput,
   OutcomeDetail,
   OutcomeEvent,
   OutcomeReading,
   OutcomeStatus,
+  ReadingWindowInput,
 } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
@@ -49,6 +52,18 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   edit?: string;
   delete?: string;
   limit?: number | string;
+  stat?: string;
+  window?: string;
+  population?: string;
+  command?: string;
+  minN?: number | string;
+  days?: number | string;
+  windowStart?: string;
+  windowEnd?: string;
+  n?: number | string;
+  version?: number | string;
+  approve?: boolean;
+  decline?: boolean;
 };
 
 const USAGE = `outcomes <command> [options]
@@ -62,7 +77,12 @@ clicks.
 Commands (the captain's sequence):
   propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N]
           [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
-  measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (the first is the baseline)
+          How it's measured (the owner approves it with Track goal):
+          --stat p90 --window 14d --population '<what is counted>' --source '<where from>'
+          [--command '<reproducible command>'] [--min-n 100]   (baseline window: --days 14 --n 339)
+  measure <OC-n> <value> --days 14 | --window-start <t> --window-end <t>  --n <sample> [--note '...'] [--at <time>]
+          Record a reading. One measured differently from the definition is kept but OFF-DEFINITION:
+          off the chart, never moves the status. If you can't measure it as defined, say so instead.
   set-goal <OC-n> --target N                      Set or move the target
   set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]   The plan (a flow; crew join
           with --flow --step). Mark only real dependencies; independent tasks run in parallel.
@@ -72,13 +92,16 @@ Commands (the captain's sequence):
   readings <OC-n> [--edit <id> <value>] [--delete <id>]
   link <OC-n> --thread <TH-n> | --issue <code> [--unlink]
   update <OC-n> [--title] [--unit] [--kind] [--cadence] [--summary '<plan change>']
+  update <OC-n> --stat … --window … [--population …] [--source …] --reason '...'   Change how it's
+          measured: a card the owner approves; then re-measure the baseline under the new version
 
 Read:
   list [--captain <id|me>] [--status <s>] [--mine|--others]
   show <OC-n> [--range 7d|30d|90d|all]
 
 People (cards do the same in the UI):
-  track | dismiss | pause | resume | stop <OC-n>`;
+  track | dismiss | pause | resume | stop <OC-n>
+  decide-definition <OC-n> --approve | --decline [--note '...']`;
 
 const STATUSES = ['proposed', 'scoping', 'awaiting_approval', 'running', 'met_monitoring', 'paused_budget', 'paused', 'completed', 'stopped', 'open', 'closed', 'all'];
 
@@ -115,6 +138,69 @@ export const parseNumber = (raw: string | number | undefined, flag: string): num
   const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/[$,\s]/g, ''));
   if (!Number.isFinite(n)) throw new SilentError(`${flag} must be a number (got "${raw}")`);
   return n;
+};
+
+const STATS = ['p50', 'p90', 'p95', 'p99', 'mean', 'count', 'sum', 'rate', 'value', 'median', 'average', 'avg'];
+
+/** The definition flags (`--stat --window --population --source --command --min-n`), or undefined. */
+export const parseDefinition = (options: OutcomesCommandOptions): OutcomeDefinitionInput | undefined => {
+  const stat = optString(options.stat);
+  const window = optString(options.window);
+  const population = optString(options.population);
+  const source = optString(options.source);
+  const command = optString(options.command);
+  const minSample = optInt(options.minN, '--min-n', 0);
+  if (!stat && !window && !population && !command && minSample === undefined) return undefined;
+  if (!stat) throw new SilentError(`--stat is required with a definition (${STATS.slice(0, 9).join(', ')})`);
+  if (!STATS.includes(stat.toLowerCase())) throw new SilentError(`--stat ${stat}: use ${STATS.slice(0, 9).join(', ')}`);
+  if (!window) throw new SilentError('--window is required with a definition: a rolling window (14d), a calendar period (week, month) or point');
+  if (!population && !source && !command) {
+    throw new SilentError("Say what is counted (--population '...') or where it comes from (--source '...' / --command '...')");
+  }
+  return { statistic: stat.toLowerCase(), window, population, source, command, minSample };
+};
+
+/** The window and sample of a reading: `--days N` or `--window-start/--window-end`, and `--n`. */
+export const parseReadingWindow = (options: OutcomesCommandOptions): ReadingWindowInput => {
+  const days = optInt(options.days, '--days', 1, 3650);
+  const windowStart = optString(options.windowStart);
+  const windowEnd = optString(options.windowEnd);
+  if (days !== undefined && windowStart) throw new SilentError('Give the window as --days or as --window-start/--window-end, not both');
+  if (windowEnd && !windowStart) throw new SilentError('--window-end needs --window-start');
+  const sampleSize = optInt(options.n, '--n', 0);
+  const out: ReadingWindowInput = {};
+  if (days !== undefined) out.windowDays = days;
+  if (windowStart) out.windowStart = windowStart;
+  if (windowEnd) out.windowEnd = windowEnd;
+  if (sampleSize !== undefined) out.sampleSize = sampleSize;
+  return out;
+};
+
+const WINDOW_LABEL = (d: OutcomeDefinition): string => {
+  const w = d.window;
+  if (w.kind === 'rolling') return `rolling ${w.days} ${w.days === 1 ? 'day' : 'days'}`;
+  if (w.kind === 'calendar') return `calendar ${w.period}`;
+  return 'point in time';
+};
+
+/** The definition on one line: "p90 · rolling 14 days · merged MRs · n ≥ 100 · source: GitLab CI". */
+export const formatDefinition = (d: OutcomeDefinition | null | undefined): string => {
+  if (!d) return 'not set';
+  const parts: string[] = [d.statistic, WINDOW_LABEL(d)];
+  if (d.population) parts.push(d.population);
+  if (d.minSample) parts.push(`n ≥ ${d.minSample}`);
+  if (d.source) parts.push(`source: ${d.source}`);
+  return parts.join(' · ');
+};
+
+/** "Dec 3 → Dec 17 · n=360" for a reading's window and sample ("window not recorded" before TON-192). */
+export const formatReadingWindow = (r: OutcomeReading): string => {
+  const day = (iso: string) => iso.slice(0, 10);
+  const parts: string[] = [];
+  if (r.windowStart && r.windowEnd) parts.push(`${day(r.windowStart)}→${day(r.windowEnd)}`);
+  if (r.sampleSize != null) parts.push(`n=${r.sampleSize}`);
+  if (parts.length === 0) return r.conformance === 'unknown' ? 'window not recorded' : '';
+  return parts.join(' ');
 };
 
 /** `--budget 240`, `240+8/mo`, `240+20/wk`, `8/mo` → amounts. */
@@ -252,6 +338,10 @@ export const readingsInRange = (readings: readonly OutcomeReading[], range: stri
   return readings.filter((x) => Date.parse(x.measuredAt) >= from);
 };
 
+/** A reading counts (chart, change, status) when it conforms and is under the current version. */
+export const countsReading = (r: OutcomeReading, version: number): boolean =>
+  r.conformance !== 'off' && (r.definitionVersion == null || r.definitionVersion === version);
+
 /** A one-line ascii sparkline (8 levels) for the terminal. */
 export const sparkline = (values: readonly number[]): string => {
   if (values.length === 0) return '';
@@ -271,11 +361,24 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
     `${STATUS_LABEL[o.status] ?? o.status} · ${KIND_LABEL[o.kind] ?? 'one-time'}${o.captain?.title ? ` · ${o.captain.title}` : ''}${o.cadence ? ` · checks ${o.cadence}` : ''}`
   );
   lines.push('');
-  const inRange = readingsInRange(d.readings, range, now);
+  const version = o.definitionVersion ?? 1;
+  const inRange = readingsInRange(d.readings, range, now).filter((r) => countsReading(r, version));
   lines.push(
     `${o.metric}: ${p.bold(fmtValue(o.current, o.unit))}  baseline ${fmtValue(o.baseline, o.unit)} · target ${fmtValue(o.target, o.unit)} (${o.direction} is better)` +
       (o.progress != null ? ` · ${Math.round(o.progress * 100)}% of the way` : '')
   );
+  if (o.definition) {
+    lines.push(
+      `Measured as (v${o.definitionVersion ?? 1}): ${formatDefinition(o.definition)}` +
+        (o.definition.derived ? p.dim(' · guessed from the title, confirm with `ton outcomes update --stat … --window …`') : '')
+    );
+    if (o.definition.command) lines.push(p.dim(`  ${o.definition.command}`));
+  }
+  if (o.pendingDefinition) {
+    lines.push(p.yellow(`  Definition change waiting for the owner: ${formatDefinition(o.pendingDefinition.definition)}${o.pendingDefinition.reason ? ` · ${o.pendingDefinition.reason}` : ''}`));
+  }
+  const offCount = d.readings.filter((r) => r.conformance === 'off').length;
+  if (offCount > 0) lines.push(p.dim(`  ${offCount} off-definition reading${offCount === 1 ? '' : 's'} kept off the chart (\`ton outcomes readings ${o.code}\`)`));
   if (inRange.length > 0) {
     const first = inRange[0]!;
     const delta = (inRange[inRange.length - 1]!.value - first.value);
@@ -329,7 +432,17 @@ export const describeOutcomeEvent = (ev: OutcomeEvent, unit?: string): string =>
   const n = (k: string) => (typeof ev.data?.[k] === 'number' ? (ev.data[k] as number) : undefined);
   switch (ev.kind) {
     case 'reading':
-      return `${who} recorded ${fmtValue(n('value'), unit)}${ev.summary ? ` · ${ev.summary}` : ''}`;
+      return ev.data?.conformance === 'off'
+        ? `${who} recorded ${fmtValue(n('value'), unit)} OFF-DEFINITION (${String(ev.data.offReason ?? '')})${ev.summary ? ` · ${ev.summary}` : ''}`
+        : `${who} recorded ${fmtValue(n('value'), unit)}${ev.summary ? ` · ${ev.summary}` : ''}`;
+    case 'definition_requested':
+      return `${who} proposed measuring it as ${String(ev.data?.definition ?? '')}${ev.summary ? ` · ${ev.summary}` : ''}`;
+    case 'definition_changed':
+      return `${who} approved definition v${n('version') ?? '?'}: ${String(ev.data?.definition ?? '')}`;
+    case 'definition_confirmed':
+      return `${who} confirmed the definition: ${String(ev.data?.definition ?? '')}`;
+    case 'definition_declined':
+      return `${who} kept the current definition${ev.summary ? ` · “${ev.summary}”` : ''}`;
     case 'budget_requested':
       return `${who} asked for ${fmtUsd(n('oneTimeUsd'))}${ev.summary ? ` · ${ev.summary}` : ''}`;
     case 'budget_approved':
@@ -414,6 +527,8 @@ export const runOutcomesCommand = async (
       const direction = optString(options.direction) ?? 'lower';
       if (!['lower', 'higher', 'down', 'up'].includes(direction)) throw new SilentError('--direction is lower or higher');
       const budget = parseBudget(optString(options.budget));
+      const definition = parseDefinition(options);
+      const baselineWindow = parseReadingWindow(options);
       const captainRaw = optString(options.captain);
       const captainId = captainRaw ? await resolveCaptainRef(client, captainRaw, runtime, options) : undefined;
       const created = await withApiHints(hints(), () =>
@@ -431,6 +546,8 @@ export const runOutcomesCommand = async (
           budgetOneTimeUsd: budget?.oneTimeUsd,
           budgetRecurringUsd: budget?.recurringUsd,
           budgetRecurringPeriod: budget?.recurringPeriod,
+          ...(definition ? { definition } : {}),
+          ...(Object.keys(baselineWindow).length > 0 ? { baselineWindow } : {}),
         })
       );
       if (isJsonMode(options)) {
@@ -443,6 +560,7 @@ export const runOutcomesCommand = async (
           ? `Proposed ${created.code}: a Track goal / Dismiss card is in the chat. Nothing is tracked until the owner clicks Track goal.`
           : `Tracking ${created.code}.`
       );
+      if (created.definition) writeLine(runtime, `Measured as: ${formatDefinition(created.definition)}`);
       writeLine(runtime, formatOutcomeLine(created, colorize));
       return 0;
     }
@@ -452,19 +570,32 @@ export const runOutcomesCommand = async (
       const ref = outcomeRef(rest[0], 'measure <OC-n> <value> [--note ...]');
       const value = parseNumber(rest[1], '<value>');
       if (value === undefined) throw new SilentError('Usage: ton outcomes measure <OC-n> <value> [--note ...]');
+      const version = optInt(options.version, '--version', 1);
       const reading = await withApiHints(hints(ref), () =>
         client.recordOutcomeReading(ref, {
           value,
           note: optString(options.note),
           source: optString(options.source),
           measuredAt: optString(options.at),
+          ...parseReadingWindow(options),
+          ...(version !== undefined ? { definitionVersion: version } : {}),
         })
       );
       if (isJsonMode(options)) {
         writeJson(runtime, reading);
         return 0;
       }
-      writeLine(runtime, `Recorded ${fmtNum(reading.value)} on ${ref}${reading.note ? ` (${reading.note})` : ''}`);
+      if (reading.conformance === 'off') {
+        // The server kept it, flagged: say why so the captain re-measures (or proposes a new definition).
+        writeLine(runtime, `Recorded ${fmtNum(reading.value)} on ${ref} as OFF-DEFINITION: ${reading.offReason ?? 'measured differently'}.`);
+        writeLine(
+          runtime,
+          `It stays in Activity but off the chart and the weekly change, and it doesn't move the status. Measure as the definition says (\`ton outcomes show ${ref}\`) and record it again, or propose a new definition with \`ton outcomes update ${ref} --stat … --window … --reason '...'\`.`
+        );
+        return 0;
+      }
+      const details = [formatReadingWindow(reading), reading.note ?? ''].filter(Boolean);
+      writeLine(runtime, `Recorded ${fmtNum(reading.value)} on ${ref}${details.length ? ` (${details.join(' · ')})` : ''}`);
       return 0;
     }
 
@@ -483,8 +614,9 @@ export const runOutcomesCommand = async (
           return 0;
         }
         const value = parseNumber(rest[1], '<value>');
-        await client.editOutcomeReading(detail.outcome.id, match.id, { value, note: optString(options.note) });
-        writeLine(runtime, `Edited reading ${match.id.slice(0, 8)}`);
+        const edited = await client.editOutcomeReading(detail.outcome.id, match.id, { value, note: optString(options.note), ...parseReadingWindow(options) });
+        const off = edited && edited.conformance === 'off' ? ` · OFF-DEFINITION: ${edited.offReason ?? ''}` : '';
+        writeLine(runtime, `Edited reading ${match.id.slice(0, 8)}${off}`);
         return 0;
       }
       const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
@@ -497,8 +629,18 @@ export const runOutcomesCommand = async (
         writeLine(runtime, `No readings on ${ref} yet.`);
         return 0;
       }
+      const p = pc.createColors(colorize);
+      const current = detail.outcome.definitionVersion ?? 1;
       for (const r of list) {
-        writeLine(runtime, `${r.id.slice(0, 8)}  ${r.measuredAt.slice(0, 16).replace('T', ' ')}  ${fmtValue(r.value, detail.outcome.unit).padEnd(12)} ${r.note ?? ''}`);
+        const tags: string[] = [];
+        if ((r.definitionVersion ?? 1) !== current) tags.push(`v${r.definitionVersion ?? 1}`);
+        if (r.conformance === 'off') tags.push(`OFF-DEFINITION: ${r.offReason ?? ''}`);
+        const window = formatReadingWindow(r);
+        writeLine(
+          runtime,
+          `${r.id.slice(0, 8)}  ${r.measuredAt.slice(0, 16).replace('T', ' ')}  ${fmtValue(r.value, detail.outcome.unit).padEnd(12)} ` +
+            `${p.dim(window.padEnd(26))} ${r.note ?? ''}${tags.length ? p.yellow(`  [${tags.join(' · ')}]`) : ''}`
+        );
       }
       return 0;
     }
@@ -591,12 +733,18 @@ export const runOutcomesCommand = async (
         target: parseNumber(options.target, '--target'),
         baseline: parseNumber(options.baseline, '--baseline'),
         goal: optString(options.goal),
+        definition: parseDefinition(options),
+        definitionReason: optString(options.reason),
       };
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       if (Object.keys(clean).length === 0 && !optString(options.summary)) {
-        throw new SilentError('Nothing to change. Pass --title, --unit, --kind, --cadence, --target… (plan changes: set-tasks --summary)');
+        throw new SilentError('Nothing to change. Pass --title, --unit, --kind, --cadence, --target, --stat/--window… (plan changes: set-tasks --summary)');
       }
-      return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, clean)), 'Updated');
+      const updated = await withApiHints(hints(ref), () => client.updateOutcome(ref, clean));
+      if (!isJsonMode(options) && patch.definition && updated.pendingDefinition) {
+        writeLine(runtime, `Definition change sent for ${updated.code}; the owner approves it on a card. Keep measuring as v${updated.definitionVersion ?? 1} says until then.`);
+      }
+      return print(updated, 'Updated');
     }
 
     case 'track':
@@ -610,6 +758,15 @@ export const runOutcomesCommand = async (
       );
       const verbs: Record<string, string> = { track: 'Tracking', dismiss: 'Dismissed', pause: 'Paused', resume: 'Resumed', stop: 'Stopped' };
       return print(o, verbs[subcommand]!);
+    }
+
+    case 'decide-definition': {
+      const ref = outcomeRef(rest[0], 'decide-definition <OC-n> --approve | --decline [--note ...]');
+      if (Boolean(options.approve) === Boolean(options.decline)) throw new SilentError('Pass --approve or --decline');
+      const o = await withApiHints(hints(ref), () =>
+        client.decideOutcomeDefinition(ref, { approve: Boolean(options.approve), note: optString(options.note) })
+      );
+      return print(o, options.approve ? `Definition v${o.definitionVersion ?? 1} approved on` : 'Kept the current definition on');
     }
 
     case 'events':
@@ -652,9 +809,21 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--recurring <usd>', 'Recurring amount per period (propose-budget)')
     .option('--period <p>', 'monthly | weekly (propose-budget)')
     .option('--amount <usd>', 'Amount (request-budget)')
-    .option('--reason <text>', 'Why (budget requests, pause, stop)')
+    .option('--reason <text>', 'Why (budget requests, definition change, pause, stop)')
     .option('--note <text>', 'How you measured it (measure)')
-    .option('--source <text>', 'Where the value came from (measure)')
+    .option('--source <text>', 'Where the numbers come from: CI system, query, script (propose/update definition; measure)')
+    .option('--stat <s>', 'Statistic: p50|p90|p95|p99|mean|count|sum|rate|value (propose, update)')
+    .option('--window <w>', 'Window: 14d (rolling), week|month (calendar), point (propose, update)')
+    .option('--population <text>', 'What is counted ("merged MRs that ran typecheck, main") (propose, update)')
+    .option('--command <cmd>', 'Reproducible command that measures it (propose, update)')
+    .option('--min-n <n>', 'Minimum sample size a reading may use (propose, update)')
+    .option('--days <n>', 'The reading covers the last N days (measure, readings --edit; propose: the baseline)')
+    .option('--window-start <t>', 'Start of the period measured: RFC3339 or YYYY-MM-DD (measure, readings --edit)')
+    .option('--window-end <t>', 'End of the period measured (measure, readings --edit)')
+    .option('--n <n>', 'Sample size behind the value (measure, readings --edit; propose: the baseline)')
+    .option('--version <v>', 'Definition version it was measured under (measure; default the current one)')
+    .option('--approve', 'Approve the definition change (decide-definition)')
+    .option('--decline', 'Keep the current definition (decide-definition)')
     .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')
     .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost', or 'key<dep:Title:...' when it waits on another task (set-tasks)")
     .option('--after <spec>', 'Dependency, repeatable: <task-key>=<key>[,<key>] (set-tasks)')

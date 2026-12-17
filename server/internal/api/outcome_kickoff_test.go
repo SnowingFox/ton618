@@ -52,7 +52,7 @@ func TestOutcomeKickoffLinksTheCommandTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90", Unit: "min", Direction: "lower"})
+	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Definition: testOutcomeDefinition(), Metric: "CI p90", Unit: "min", Direction: "lower"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
 	}
@@ -83,7 +83,7 @@ func TestOutcomeKickoffLinksTheCommandTurn(t *testing.T) {
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil); rec.Code != http.StatusOK {
 		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "Flaky tests", Direction: "lower"})
+	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Definition: testOutcomeDefinition(), Metric: "Flaky tests", Direction: "lower"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("second propose: %d %s", rec.Code, rec.Body)
 	}

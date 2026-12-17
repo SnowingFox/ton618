@@ -47,7 +47,7 @@ func TestOutcomeCrewLinksOnlyItsOwn(t *testing.T) {
 		return o
 	}
 	base, target := 31.0, 15.0
-	o := decode(f.do(tok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "MR CI p90", Unit: "min", Baseline: &base, Target: &target}).Body.Bytes())
+	o := decode(f.do(tok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Definition: testOutcomeDefinition(), Metric: "MR CI p90", Unit: "min", Baseline: &base, Target: &target}).Body.Bytes())
 	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/track", nil)
 	o = decode(f.do(tok, ws, "PUT", "/api/outcomes/"+o.ID+"/tasks", protocol.SetOutcomeTasksRequest{Tasks: []protocol.OutcomeTask{{Key: "cache", Title: "Cache"}}}).Body.Bytes())
 	_ = f.do(tok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/request", protocol.RequestOutcomeBudgetRequest{OneTimeUSD: 40})

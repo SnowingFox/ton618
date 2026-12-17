@@ -5,10 +5,13 @@ import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import {
   fmtValue,
+  formatDefinition,
   formatOutcomeLine,
   formatOutcomeShow,
   parseBudget,
   parseAfterSpecs,
+  parseDefinition,
+  parseReadingWindow,
   parseKind,
   parseTaskSpec,
   readingsInRange,
@@ -78,6 +81,20 @@ describe('parsing', () => {
     expect(parseAfterSpecs(['shard-e2e=cache-deps', 'shard-e2e=drop-checks']).get('shard-e2e')).toEqual(['cache-deps', 'drop-checks']);
     expect(() => parseAfterSpecs(['shard-e2e'])).toThrow('--after');
   });
+  test('definition and window flags (TON-192)', () => {
+    expect(parseDefinition({})).toBeUndefined();
+    expect(parseDefinition({ stat: 'P90', window: '14d', population: 'merged MRs', minN: '100' })).toEqual({
+      statistic: 'p90', window: '14d', population: 'merged MRs', source: undefined, command: undefined, minSample: 100,
+    });
+    expect(() => parseDefinition({ window: '14d', source: 'x' })).toThrow('--stat is required');
+    expect(() => parseDefinition({ stat: 'p42', window: '14d', source: 'x' })).toThrow('--stat p42');
+    expect(() => parseDefinition({ stat: 'p90', source: 'x' })).toThrow('--window is required');
+    expect(() => parseDefinition({ stat: 'p90', window: '14d' })).toThrow('--population');
+    expect(parseReadingWindow({ days: '14', n: '360' })).toEqual({ windowDays: 14, sampleSize: 360 });
+    expect(parseReadingWindow({ windowStart: '2026-12-03', windowEnd: '2026-12-17' })).toEqual({ windowStart: '2026-12-03', windowEnd: '2026-12-17' });
+    expect(() => parseReadingWindow({ windowEnd: '2026-12-17' })).toThrow('--window-end needs --window-start');
+    expect(formatDefinition({ statistic: 'count', window: { kind: 'calendar', period: 'week' }, population: 'P1 bugs' })).toBe('count · calendar week · P1 bugs');
+  });
   test('task specs', () => {
     expect(parseTaskSpec('cache-deps:Cache dependencies:-1.5 min:60')).toEqual({
       key: 'cache-deps', title: 'Cache dependencies', effect: '-1.5 min', costUsd: 60,
@@ -111,6 +128,17 @@ describe('rendering', () => {
     expect(out).toContain('Budget: spent $131 of $248 · +$8/mo');
     expect(out).toContain('● Cache dependencies  -1.5 min  ~$60  [cache-deps]');
     expect(out).toContain('TH-5 Cache dependencies in required CI idle · $48');
+  });
+  test('show: the definition line; off-definition readings stay off the sparkline', () => {
+    const d: OutcomeDetail = {
+      ...DETAIL,
+      outcome: { ...OUTCOME, definitionVersion: 1, definition: { statistic: 'p90', window: { kind: 'rolling', days: 14 }, population: 'required runs', minSample: 50 } },
+      readings: [...DETAIL.readings, { id: 'r4', value: 1, measuredAt: '2026-12-16T09:30:00Z', conformance: 'off', offReason: 'n=5 is below the minimum of 50' }],
+    };
+    const out = stripAnsi(formatOutcomeShow(d, new Date('2026-12-16T10:00:00Z'), false, '30d'));
+    expect(out).toContain('Measured as (v1): p90 · rolling 14 days · required runs · n ≥ 50');
+    expect(out).toContain('1 off-definition reading kept off the chart');
+    expect(out).toContain('3 readings in 30d');
   });
   test('ranges and sparkline', () => {
     const now = new Date('2026-12-16T10:00:00Z');
@@ -162,6 +190,57 @@ describe('ton outcomes', () => {
     expect(await runCli(['node', 'ton', 'outcomes', 'update', 'OC-1', '--kind', 'one-time', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ kind: 'one_time' });
     expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'x', '--kind', 'sometimes', '--ai'], '/repo', runtime)).not.toBe(0);
+  });
+
+  test('propose sends how it is measured and the baseline window (TON-192)', async () => {
+    const { runtime, output, requests } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'POST' && path === '/api/outcomes') {
+          return { status: 201, body: { ...OUTCOME, status: 'proposed', definition: { statistic: 'p90', window: { kind: 'rolling', days: 14 }, population: 'merged MRs', minSample: 100, source: 'GitLab CI' }, definitionVersion: 1 } };
+        }
+        return { status: 404, body: { message: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'MR CI p90', '--unit', 's', '--direction', 'lower',
+      '--stat', 'p90', '--window', '14d', '--population', 'merged MRs', '--source', 'GitLab CI', '--command', 'python measure_ci_wall.py --days 14',
+      '--min-n', '100', '--baseline', '366', '--days', '14', '--n', '339', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toMatchObject({
+      definition: { statistic: 'p90', window: '14d', population: 'merged MRs', source: 'GitLab CI', command: 'python measure_ci_wall.py --days 14', minSample: 100 },
+      baselineWindow: { windowDays: 14, sampleSize: 339 },
+    });
+    expect(stripAnsi(output.stdout)).toContain('Measured as: p90 · rolling 14 days · merged MRs · n ≥ 100 · source: GitLab CI');
+  });
+
+  test('measure sends the window and sample; an off-definition reading says why (TON-192)', async () => {
+    const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === '/api/outcomes/OC-1/readings') {
+        return { status: 201, body: { id: 'r9', value: 302, measuredAt: '2026-12-16T18:16:00Z', conformance: 'off', offReason: 'window was 1 day, the definition is rolling 14 days (±10%); n=32 is below the minimum of 100', definitionVersion: 1 } };
+      }
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', 'measure', 'OC-1', '302', '--days', '1', '--n', '32', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ value: 302, windowDays: 1, sampleSize: 32 });
+    const out = stripAnsi(output.stdout);
+    expect(out).toContain('Recorded 302 on OC-1 as OFF-DEFINITION: window was 1 day');
+    expect(out).toContain("doesn't move the status");
+    expect(await runCli(['node', 'ton', 'outcomes', 'measure', 'OC-1', '302', '--days', '14', '--window-start', '2026-12-03', '--ai'], '/repo', runtime)).not.toBe(0);
+  });
+
+  test('update --stat/--window proposes a definition change; decide-definition decides it', async () => {
+    const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'PATCH' && path === '/api/outcomes/OC-1') {
+        return { body: { ...OUTCOME, definitionVersion: 1, pendingDefinition: { requestId: 'rq', definition: { statistic: 'p90', window: { kind: 'rolling', days: 7 }, source: 'GitLab CI' }, requestedAt: '2026-12-17T10:00:00Z' } } };
+      }
+      if (method === 'POST' && path === '/api/outcomes/OC-1/definition/decide') return { body: { ...OUTCOME, definitionVersion: 2 } };
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', 'update', 'OC-1', '--stat', 'p90', '--window', '7d', '--source', 'GitLab CI', '--reason', 'post-!2672 only'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ definition: { statistic: 'p90', window: '7d', source: 'GitLab CI' }, definitionReason: 'post-!2672 only' });
+    expect(stripAnsi(output.stdout)).toContain('Definition change sent for OC-1; the owner approves it on a card.');
+    expect(await runCli(['node', 'ton', 'outcomes', 'decide-definition', 'OC-1', '--approve', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ approve: true });
+    expect(await runCli(['node', 'ton', 'outcomes', 'decide-definition', 'OC-1', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
   test('measure records a value with a note; a bare number is OC-n', async () => {

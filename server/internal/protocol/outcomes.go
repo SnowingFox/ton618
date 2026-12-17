@@ -185,6 +185,22 @@ type OutcomeReading struct {
 	Source         string  `json:"source,omitempty"`
 	MeasuredAt     string  `json:"measuredAt"`
 	RecordedByName string  `json:"recordedByName,omitempty"`
+	// The period and sample it was measured over (TON-192); empty on readings from before.
+	WindowStart string `json:"windowStart,omitempty"`
+	WindowEnd   string `json:"windowEnd,omitempty"`
+	SampleSize  *int   `json:"sampleSize,omitempty"`
+	// DefinitionVersion it was measured under.
+	DefinitionVersion int `json:"definitionVersion"`
+	// Conformance: ok | off (measured differently: off the chart, never moves the status) |
+	// unknown (no window recorded; kept on the chart).
+	Conformance string `json:"conformance"`
+	OffReason   string `json:"offReason,omitempty"`
+}
+
+// Counts reports whether the reading counts toward current, the weekly change, the chart line and
+// the status: it conforms (or predates definitions) and was measured under the current version.
+func (r OutcomeReading) Counts(currentVersion int) bool {
+	return r.Conformance != ReadingConformanceOff && (r.DefinitionVersion == 0 || r.DefinitionVersion == currentVersion)
 }
 
 // OutcomeTask is one item of the task plan.
@@ -251,24 +267,30 @@ type Outcome struct {
 	Unit        string             `json:"unit,omitempty"`
 	Direction   string             `json:"direction"`
 	// Kind: one_time (reach it, then complete) | ongoing (reach it, then hold it). TON-179.
-	Kind              string              `json:"kind"`
-	Baseline          *float64            `json:"baseline"`
-	Target            *float64            `json:"target"`
-	Current           *float64            `json:"current"`
-	WeekChange        *float64            `json:"weekChange"`
-	Progress          *float64            `json:"progress"`
-	Status            OutcomeStatus       `json:"status"`
-	Cadence           string              `json:"cadence,omitempty"`
-	CheckAutomationID string              `json:"checkAutomationId,omitempty"`
-	Budget            OutcomeBudget       `json:"budget"`
-	Tasks             []OutcomeTask       `json:"tasks"`
-	Readings          []OutcomeReading    `json:"readings"`
-	Links             []OutcomeLink       `json:"links"`
-	PendingPlan       *OutcomePendingPlan `json:"pendingPlan,omitempty"`
-	PendingCompletion *OutcomeReport      `json:"pendingCompletion,omitempty"`
-	Report            *OutcomeReport      `json:"report,omitempty"`
-	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`
-	ProposedTurnID    string              `json:"proposedTurnId,omitempty"`
+	Kind string `json:"kind"`
+	// Definition: how the metric is measured (TON-192), at DefinitionVersion. Definitions lists
+	// every approved version, oldest first; PendingDefinition is a change waiting for the owner.
+	Definition        *OutcomeDefinition         `json:"definition,omitempty"`
+	DefinitionVersion int                        `json:"definitionVersion"`
+	Definitions       []OutcomeDefinitionVersion `json:"definitions"`
+	PendingDefinition *OutcomePendingDefinition  `json:"pendingDefinition,omitempty"`
+	Baseline          *float64                   `json:"baseline"`
+	Target            *float64                   `json:"target"`
+	Current           *float64                   `json:"current"`
+	WeekChange        *float64                   `json:"weekChange"`
+	Progress          *float64                   `json:"progress"`
+	Status            OutcomeStatus              `json:"status"`
+	Cadence           string                     `json:"cadence,omitempty"`
+	CheckAutomationID string                     `json:"checkAutomationId,omitempty"`
+	Budget            OutcomeBudget              `json:"budget"`
+	Tasks             []OutcomeTask              `json:"tasks"`
+	Readings          []OutcomeReading           `json:"readings"`
+	Links             []OutcomeLink              `json:"links"`
+	PendingPlan       *OutcomePendingPlan        `json:"pendingPlan,omitempty"`
+	PendingCompletion *OutcomeReport             `json:"pendingCompletion,omitempty"`
+	Report            *OutcomeReport             `json:"report,omitempty"`
+	ProposedThreadID  string                     `json:"proposedThreadId,omitempty"`
+	ProposedTurnID    string                     `json:"proposedTurnId,omitempty"`
 	// Kickoff: the person's "new outcome" message it came from (TON-176), when there was one.
 	KickoffThreadID string         `json:"kickoffThreadId,omitempty"`
 	KickoffTurnID   string         `json:"kickoffTurnId,omitempty"`
@@ -325,6 +347,19 @@ type CreateOutcomeRequest struct {
 	BudgetRecurringPeriod string   `json:"budgetRecurringPeriod,omitempty"`
 	// proposed (default) | scoping (people only: tracked right away)
 	Status string `json:"status,omitempty"`
+	// Definition: how the metric is measured (required, TON-192).
+	Definition *OutcomeDefinitionInput `json:"definition,omitempty"`
+	// The window and sample the baseline was measured over (the baseline reading carries them).
+	BaselineWindow *ReadingWindowInput `json:"baselineWindow,omitempty"`
+}
+
+// ReadingWindowInput is the period and sample a value was measured over: start and end
+// (RFC3339 or YYYY-MM-DD), or Days ending at the measurement time.
+type ReadingWindowInput struct {
+	WindowStart string `json:"windowStart,omitempty"`
+	WindowEnd   string `json:"windowEnd,omitempty"`
+	WindowDays  int    `json:"windowDays,omitempty"`
+	SampleSize  *int   `json:"sampleSize,omitempty"`
 }
 
 // UpdateOutcomeRequest adjusts the goal. Nil fields are unchanged; ClearTarget/ClearBaseline clear.
@@ -339,6 +374,16 @@ type UpdateOutcomeRequest struct {
 	Target     *float64 `json:"target,omitempty"`
 	Cadence    *string  `json:"cadence,omitempty"`
 	PlanChange *string  `json:"planChange,omitempty"`
+	// Definition: a new measurement definition (TON-192). From the captain on a tracked outcome it
+	// is a proposal the owner approves on a card; DefinitionReason says why.
+	Definition       *OutcomeDefinitionInput `json:"definition,omitempty"`
+	DefinitionReason string                  `json:"definitionReason,omitempty"`
+}
+
+// DecideOutcomeDefinitionRequest approves or declines a pending definition change.
+type DecideOutcomeDefinitionRequest struct {
+	Approve bool   `json:"approve"`
+	Note    string `json:"note,omitempty"`
 }
 
 // SetOutcomeTasksRequest replaces the task plan.
@@ -348,19 +393,24 @@ type SetOutcomeTasksRequest struct {
 	Summary string `json:"summary,omitempty"`
 }
 
-// RecordOutcomeReadingRequest records a metric value.
+// RecordOutcomeReadingRequest records a metric value with the window and sample it was measured
+// over (TON-192). DefinitionVersion 0 means the current one.
 type RecordOutcomeReadingRequest struct {
 	Value      *float64 `json:"value"`
 	Note       string   `json:"note,omitempty"`
 	Source     string   `json:"source,omitempty"`
 	MeasuredAt string   `json:"measuredAt,omitempty"`
+	ReadingWindowInput
+	DefinitionVersion int `json:"definitionVersion,omitempty"`
 }
 
-// EditOutcomeReadingRequest edits a reading.
+// EditOutcomeReadingRequest edits a reading. Window or sample changes re-check it against the
+// definition it was measured under.
 type EditOutcomeReadingRequest struct {
 	Value      *float64 `json:"value,omitempty"`
 	Note       *string  `json:"note,omitempty"`
 	MeasuredAt string   `json:"measuredAt,omitempty"`
+	ReadingWindowInput
 }
 
 // RequestOutcomeBudgetRequest asks for (more) budget.

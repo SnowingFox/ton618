@@ -10,6 +10,7 @@ import type {
   CompleteOutcomeInput,
   CreateOutcomeInput,
   DecideOutcomeBudgetInput,
+  DecideOutcomeDefinitionInput,
   LinkOutcomeInput,
   ListOutcomesParams,
   Outcome,
@@ -139,6 +140,13 @@ export function useDecideOutcomeBudget() {
   const api = useApi();
   return useOutcomeMutation(({ id, input }: { id: string; input: DecideOutcomeBudgetInput }) =>
     api.decideOutcomeBudget(id, input),
+  );
+}
+
+export function useDecideOutcomeDefinition() {
+  const api = useApi();
+  return useOutcomeMutation(({ id, input }: { id: string; input: DecideOutcomeDefinitionInput }) =>
+    api.decideOutcomeDefinition(id, input),
   );
 }
 

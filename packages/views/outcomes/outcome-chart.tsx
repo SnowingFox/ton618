@@ -6,6 +6,7 @@ import {
   formatMetricNumber,
   formatMetricValue,
   formatShortDate,
+  readingCounts,
   sortedReadings,
 } from "./outcome-model";
 
@@ -29,6 +30,14 @@ export interface OutcomeChartProps {
   met?: boolean;
   /** Hide the "Target N" legend (the caller shows it). */
   hideTargetLabel?: boolean;
+  /**
+   * The outcome's current definition version (TON-192). With it, only readings that count draw
+   * the line; off-definition readings and readings from older versions are greyed dots off it.
+   * Without it every reading draws the line (callers that pass pre-filtered readings).
+   */
+  definitionVersion?: number;
+  /** Where each later definition version starts (ms + version): a vertical "Definition changed". */
+  definitionChanges?: readonly { atMs: number; version: number }[];
   className?: string;
 }
 
@@ -60,27 +69,46 @@ export function OutcomeChart({
   trackingStartMs = null,
   met = false,
   hideTargetLabel = false,
+  definitionVersion,
+  definitionChanges,
   className,
 }: OutcomeChartProps): React.JSX.Element {
   const gradientId = React.useId();
   const boxRef = React.useRef<HTMLDivElement>(null);
   const [hover, setHover] = React.useState<number | null>(null);
 
-  const series = React.useMemo(() => sortedReadings(readings), [readings]);
-  const values = React.useMemo(() => series.map((r) => r.value), [series]);
-  const range = React.useMemo(
-    () => chartRange(values, target, baseline, kind),
-    [values, target, baseline, kind],
+  const all = React.useMemo(() => sortedReadings(readings), [readings]);
+  // The line: readings that count. Asides: off-definition readings and older versions (greyed).
+  const series = React.useMemo(
+    () => (definitionVersion == null ? all : all.filter((r) => readingCounts(r, definitionVersion))),
+    [all, definitionVersion],
   );
-  const t0 = series.length > 0 ? Date.parse(series[0]!.measuredAt) : 0;
-  const t1 = series.length > 0 ? Date.parse(series[series.length - 1]!.measuredAt) : 0;
+  const asides = React.useMemo(
+    () => (definitionVersion == null ? [] : all.filter((r) => !readingCounts(r, definitionVersion))),
+    [all, definitionVersion],
+  );
+  const values = React.useMemo(() => series.map((r) => r.value), [series]);
+  // Older-version readings share the axis (they are the same metric, measured another way);
+  // off-definition outliers don't stretch it.
+  const scaleValues = React.useMemo(
+    () => [...values, ...asides.filter((r) => r.conformance !== "off").map((r) => r.value)],
+    [values, asides],
+  );
+  const range = React.useMemo(
+    () => chartRange(scaleValues, target, baseline, kind),
+    [scaleValues, target, baseline, kind],
+  );
+  // The time axis spans every reading (so a definition change and the readings before it show).
+  const timeline = asides.length > 0 && kind === "line" ? all : series;
+  const t0 = timeline.length > 0 ? Date.parse(timeline[0]!.measuredAt) : 0;
+  const t1 = timeline.length > 0 ? Date.parse(timeline[timeline.length - 1]!.measuredAt) : 0;
+  const xOfTime = React.useCallback((ms: number) => (t1 > t0 ? (ms - t0) / (t1 - t0) : 0.5), [t0, t1]);
   const xs = React.useMemo(() => {
     if (series.length === 0) return [];
     if (kind === "bars") return series.map((_, i) => (i + 0.5) / series.length);
-    if (series.length === 1) return [0.5];
-    const span = Math.max(1, t1 - t0);
-    return series.map((r) => (Date.parse(r.measuredAt) - t0) / span);
-  }, [series, kind, t0, t1]);
+    if (timeline.length === 1) return [0.5];
+    return series.map((r) => xOfTime(Date.parse(r.measuredAt)));
+  }, [series, kind, timeline.length, xOfTime]);
 
   const yOf = React.useCallback(
     (v: number) => {
@@ -111,14 +139,27 @@ export function OutcomeChart({
   const barW = kind === "bars" && series.length > 0 ? Math.min(16, (W / series.length) * 0.58) : 0;
   const ticks = interactive ? niceTicks(range.min, range.max) : [];
   let trackX: number | null = null;
-  if (interactive && trackingStartMs && series.length > 1 && trackingStartMs > t0 && trackingStartMs <= t1) {
+  if (interactive && trackingStartMs && timeline.length > 1 && trackingStartMs > t0 && trackingStartMs <= t1) {
     if (kind === "bars") {
       const idx = series.findIndex((r) => Date.parse(r.measuredAt) >= trackingStartMs);
       trackX = idx >= 0 ? (xs[idx] ?? 0) - 0.5 / series.length : null;
     } else {
-      trackX = (trackingStartMs - t0) / Math.max(1, t1 - t0);
+      trackX = xOfTime(trackingStartMs);
     }
   }
+  // "Definition changed" markers (line charts in the detail view), inside the plotted time span.
+  const defMarks =
+    interactive && kind === "line" && timeline.length > 0
+      ? (definitionChanges ?? [])
+          .filter((c) => c.atMs >= t0 && c.atMs <= Math.max(t1, t0))
+          .map((c) => ({ ...c, x: timeline.length > 1 ? xOfTime(c.atMs) : 0.5 }))
+      : [];
+  // A label too close to "Tracking start" would overlap it: the definition marker wins.
+  if (trackX !== null && defMarks.some((m) => Math.abs(m.x - trackX!) < 0.12)) trackX = null;
+  const asidePoints =
+    kind === "line"
+      ? asides.map((r) => ({ id: r.id, x: xOfTime(Date.parse(r.measuredAt)) * W, y: yOf(r.value), off: r.conformance === "off" }))
+      : [];
 
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interactive || !boxRef.current || xs.length === 0) return;
@@ -161,7 +202,7 @@ export function OutcomeChart({
           onPointerLeave={() => setHover(null)}
           className={cn("relative min-w-0 flex-1 select-none", interactive && "cursor-crosshair")}
         >
-          {series.length === 0 ? (
+          {series.length === 0 && asidePoints.length === 0 ? (
             <div className="absolute inset-0 grid place-items-center rounded-md border-[0.5px] border-dashed border-border-2 text-caption text-muted-foreground-3">
               No readings yet
             </div>
@@ -242,6 +283,20 @@ export function OutcomeChart({
                   vectorEffect="non-scaling-stroke"
                 />
               )}
+              {defMarks.map((m) => (
+                <line
+                  key={`def-${m.version}`}
+                  data-slot="outcome-chart-definition-mark"
+                  x1={m.x * W}
+                  y1={0}
+                  x2={m.x * W}
+                  y2={H}
+                  stroke="var(--muted-foreground-2)"
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
               {interactive && active !== null && points[active] && (
                 <line
                   x1={points[active]!.x}
@@ -263,6 +318,32 @@ export function OutcomeChart({
               Tracking start
             </span>
           )}
+          {defMarks.map((m) => (
+            <span
+              key={`def-label-${m.version}`}
+              className="pointer-events-none absolute -top-4 text-micro leading-none whitespace-nowrap text-muted-foreground-2"
+              style={
+                m.x > 0.7
+                  ? { right: `${(1 - m.x) * 100}%`, transform: "translateX(50%)", maxWidth: "none" }
+                  : { left: `${m.x * 100}%`, transform: "translateX(-50%)" }
+              }
+            >
+              Definition changed · v{m.version}
+            </span>
+          ))}
+          {/* Readings that don't count: greyed, hollow when off-definition, never on the line. */}
+          {asidePoints.map((p) => (
+            <span
+              key={p.id}
+              data-slot={p.off ? "outcome-chart-off-point" : "outcome-chart-old-point"}
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute size-[6px] -translate-x-1/2 -translate-y-1/2 rounded-full",
+                p.off ? "border border-muted-foreground-3 bg-card" : "bg-muted-foreground-3/60",
+              )}
+              style={{ left: `${(p.x / W) * 100}%`, top: `${(p.y / H) * 100}%` }}
+            />
+          ))}
           {kind === "line" && shownPoint && (
             <span
               aria-hidden="true"
@@ -285,8 +366,8 @@ export function OutcomeChart({
         className="flex items-center justify-between text-micro leading-none text-muted-foreground-3 tabular-nums"
         style={{ paddingLeft: labelW }}
       >
-        <span>{formatShortDate(first?.measuredAt)}</span>
-        {series.length > 1 && <span>{formatShortDate(last?.measuredAt)}</span>}
+        <span>{formatShortDate((timeline[0] ?? first)?.measuredAt)}</span>
+        {timeline.length > 1 && <span>{formatShortDate((timeline[timeline.length - 1] ?? last)?.measuredAt)}</span>}
       </div>
     </div>
   );

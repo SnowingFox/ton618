@@ -30,7 +30,7 @@ func TestOutcomePlanDependenciesAndBudgetNotes(t *testing.T) {
 		return o
 	}
 	base, target := 7.9, 5.0
-	o := decode(f.do(tok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90", Unit: "min", Baseline: &base, Target: &target}).Body.Bytes())
+	o := decode(f.do(tok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Definition: testOutcomeDefinition(), Metric: "CI p90", Unit: "min", Baseline: &base, Target: &target}).Body.Bytes())
 	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/track", nil)
 
 	// --- TON-182: dependencies ---

@@ -16,6 +16,9 @@ import {
   readingsInRange,
   formatBudgetSpent,
   outcomeKindLabel,
+  formatDefinitionLine,
+  formatReadingWindow,
+  readingCounts,
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
 import { planProgress } from "../workspace-panel/outcomes-tab";
@@ -183,5 +186,47 @@ describe("Needs you (review #2)", () => {
       mk({ code: "OC-4", status: "proposed", canManage: false }),
     ]);
     expect(got.map((d) => `${d.code}:${d.kind}`)).toEqual(["OC-1:track", "OC-2:paused", "OC-3:budget"]);
+  });
+});
+
+describe("measurement definition (TON-192)", () => {
+  test("only readings that count move the change; off-definition and older versions don't", () => {
+    const list: OutcomeReading[] = [
+      { ...r("a", 366, 14), definitionVersion: 1, conformance: "unknown" },
+      { ...r("b", 302, 1), definitionVersion: 1, conformance: "off", offReason: "window was 1 day" },
+      { ...r("c", 352, 0), definitionVersion: 1, conformance: "ok" },
+    ];
+    expect(periodChange(list, 1)).toBe(-14);
+    expect(readingCounts(list[1]!, 1)).toBe(false);
+    expect(readingCounts(list[0]!, 1)).toBe(true); // "window not recorded" stays on the chart
+    // After a definition change to v2 the v1 readings stop counting.
+    expect(readingCounts(list[2]!, 2)).toBe(false);
+    expect(periodChange([...list, { ...r("d", 210, 0), definitionVersion: 2, conformance: "ok" }], 2)).toBeNull();
+    // Without a version (pre-filtered callers) every reading counts, as before.
+    expect(periodChange(list)).toBe(-14);
+  });
+  test("the definition line and a reading's window", () => {
+    expect(
+      formatDefinitionLine({
+        statistic: "p90",
+        window: { kind: "rolling", days: 14 },
+        population: "merged MRs that ran Frontend typecheck, main",
+        minSample: 100,
+        source: "GitLab CI",
+      }),
+    ).toBe("p90 · rolling 14 days · merged MRs that ran Frontend typecheck, main · n ≥ 100");
+    expect(formatDefinitionLine({ statistic: "count", window: { kind: "calendar", period: "week" } })).toBe("Count · calendar week");
+    expect(formatReadingWindow({ ...r("x", 1, 0), conformance: "unknown" })).toBe("window not recorded");
+    expect(
+      formatReadingWindow({ ...r("y", 1, 0), windowStart: "2026-12-03T09:00:00Z", windowEnd: "2026-12-17T09:00:00Z", sampleSize: 360, conformance: "ok" }),
+    ).toBe("Dec 3 – Dec 17 · n=360");
+  });
+  test("a pending definition change needs the owner", () => {
+    const o = {
+      status: "running",
+      budget: { approved: true },
+      pendingDefinition: { requestId: "rq", definition: { statistic: "p90", window: { kind: "rolling", days: 7 } }, requestedAt: "" },
+    } as unknown as Outcome;
+    expect(outcomeNeedsYou(o)).toBe(true);
   });
 });

@@ -15,6 +15,8 @@ import {
   MessageSquare,
   MoreHorizontal,
   Pencil,
+  ChevronRight,
+  Ruler,
   Repeat,
   Square,
   Target,
@@ -62,6 +64,10 @@ import {
   budgetLeftFraction,
   budgetLevel,
   chartKindFor,
+  definitionVersion,
+  formatDefinitionLine,
+  formatReadingWindow,
+  readingCounts,
   formatBudgetShape,
   formatMetricValue,
   formatPeriodChange,
@@ -94,7 +100,9 @@ export type OutcomeDetailAction =
   | "adjust"
   | "edit-in-chat"
   | "approve-plan"
-  | "reject-plan";
+  | "reject-plan"
+  | "approve-definition"
+  | "reject-definition";
 
 export interface OutcomeDetailViewProps {
   outcome: Outcome;
@@ -151,7 +159,16 @@ export function OutcomeDetailView({
     () => readingsInRange(history, range, now, trackingStart),
     [history, range, now, trackingStart],
   );
-  const delta = periodChange(inRange);
+  const version = definitionVersion(outcome);
+  const delta = periodChange(inRange, version);
+  const definitionChanges = React.useMemo(
+    () =>
+      (outcome.definitions ?? [])
+        .filter((v) => v.version > 1)
+        .map((v) => ({ atMs: Date.parse(v.effectiveAt), version: v.version }))
+        .filter((c) => Number.isFinite(c.atMs)),
+    [outcome.definitions],
+  );
   const change = formatPeriodChange(delta, outcome.unit, range);
   const toward = delta != null && isTowardTarget(delta, outcome.direction);
   const progress = outcome.progress ?? outcomeProgress(outcome.baseline, outcome.target, outcome.current);
@@ -220,6 +237,7 @@ export function OutcomeDetailView({
           <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="truncate text-caption text-muted-foreground-2">{outcome.metric}</span>
+              {outcome.definition && <DefinitionLine outcome={outcome} />}
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span className="text-[24px] leading-8 font-medium tracking-[-0.01em] text-foreground tabular-nums">
                   {formatMetricValue(outcome.current, outcome.unit)}
@@ -253,11 +271,13 @@ export function OutcomeDetailView({
               baseline={outcome.baseline}
               unit={outcome.unit}
               direction={outcome.direction}
-              kind={chartKindFor({ unit: outcome.unit, readings: inRange })}
+              kind={chartKindFor({ unit: outcome.unit, readings: inRange.filter((r) => readingCounts(r, version)) })}
               met={met}
               height={132}
               interactive
               trackingStartMs={trackingStart}
+              definitionVersion={version}
+              definitionChanges={definitionChanges}
               hideTargetLabel
               className="pt-3"
             />
@@ -435,6 +455,48 @@ export function OutcomeDetailView({
           <OutcomeActivity events={shownEvents} outcome={outcome} readings={history} onNavigateThread={onNavigateThread} />
         )}
       </section>
+    </div>
+  );
+}
+
+/**
+ * How the metric is measured, as one quiet line under its name ("p90 · rolling 14 days · merged
+ * MRs that ran typecheck · n ≥ 100 · v2"). The source and the command fold into a disclosure.
+ */
+function DefinitionLine({ outcome }: { outcome: Outcome }): React.JSX.Element | null {
+  const def = outcome.definition;
+  const [open, setOpen] = React.useState(false);
+  if (!def) return null;
+  const version = definitionVersion(outcome);
+  const more = Boolean(def.source || def.command);
+  return (
+    <div data-slot="outcome-definition" className="flex min-w-0 flex-col gap-1">
+      <button
+        type="button"
+        disabled={!more}
+        aria-expanded={more ? open : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "group flex min-w-0 items-center gap-1 text-left text-micro leading-4 text-muted-foreground-2 outline-none",
+          more && "cursor-pointer hover:text-muted-foreground-1 focus-visible:text-foreground",
+        )}
+      >
+        <Ruler className="size-3 shrink-0 text-muted-foreground-3" />
+        <span className="min-w-0 truncate">
+          {formatDefinitionLine(def)}
+          {version > 1 ? ` · v${version}` : ""}
+          {def.derived ? " · guessed from the title" : ""}
+        </span>
+        {more && (
+          <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150", open && "rotate-90")} />
+        )}
+      </button>
+      {open && more && (
+        <div className="flex min-w-0 flex-col gap-0.5 pl-4 text-micro leading-4 text-muted-foreground-2">
+          {def.source && <span className="truncate">Source · {def.source}</span>}
+          {def.command && <code className="truncate font-mono text-muted-foreground-1">{def.command}</code>}
+        </div>
+      )}
     </div>
   );
 }
@@ -622,6 +684,28 @@ export function OutcomeDecisionCards({
       />,
     );
   }
+  if (outcome.pendingDefinition) {
+    const pd = outcome.pendingDefinition;
+    cards.push(
+      <DecisionCallout
+        key="definition"
+        icon={<Ruler />}
+        title="New definition"
+        body={`${formatDefinitionLine(pd.definition)}${pd.reason ? ` · ${pd.reason}` : ""}. Readings from v${definitionVersion(outcome)} stop counting; the captain re-measures the baseline.`}
+        actions={
+          <>
+            <Button variant="ghost" size="sm" disabled={pending === "reject-definition"} onClick={() => onAction("reject-definition")}>
+              Keep current
+            </Button>
+            <Button {...decisionPrimary} size="sm" disabled={pending === "approve-definition"} onClick={() => onAction("approve-definition")}>
+              {pending === "approve-definition" && <DotGridLoader size={9} label="Approving" />}
+              Approve
+            </Button>
+          </>
+        }
+      />,
+    );
+  }
   if (outcome.pendingCompletion) {
     cards.push(
       <DecisionCallout
@@ -720,6 +804,10 @@ interface ActivityRow {
   id: string;
   icon: ActivityIcon;
   text: React.ReactNode;
+  /** A reading that doesn't count (off-definition or an older version): greyed. */
+  muted?: boolean;
+  /** Hover text (the reading's window, or why it is off-definition). */
+  title?: string;
   thread?: { id: string; code?: string; title?: string; status?: string };
   /** The chat message this row points at (opens the captain thread scrolled to it). */
   turn?: { threadId: string; turnId: string };
@@ -732,8 +820,12 @@ export function activityRows(
   readings: readonly OutcomeReading[],
 ): ActivityRow[] {
   const unit = outcome.unit;
+  const version = definitionVersion(outcome);
   const byId = new Map(readings.map((r) => [r.id, r]));
-  const sorted = readings.slice().sort((a, b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt));
+  // The change beside a reading compares with the previous reading that counts.
+  const sorted = readings
+    .filter((r) => readingCounts(r, version))
+    .sort((a, b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt));
   const prevOf = (value: number, at: string) => {
     let prev: OutcomeReading | undefined;
     for (const r of sorted) {
@@ -756,24 +848,67 @@ export function activityRows(
           const value = num(ev, "value");
           const rid = typeof ev.data?.readingId === "string" ? (ev.data.readingId as string) : "";
           const rd = rid ? byId.get(rid) : undefined;
-          const d = value != null ? prevOf(value, rd?.measuredAt ?? ev.createdAt) : null;
+          // The reading's current state wins over the event (a window backfilled later re-checks it).
+          const conformance = rd?.conformance ?? (ev.data?.conformance as string | undefined);
+          const off = conformance === "off";
+          const readingVersion = rd?.definitionVersion ?? num(ev, "version") ?? 1;
+          const oldVersion = !off && readingVersion !== version;
+          const offReason = rd?.offReason || (typeof ev.data?.offReason === "string" ? ev.data.offReason : "");
+          const d = value != null && !off && !oldVersion ? prevOf(value, rd?.measuredAt ?? ev.createdAt) : null;
           const toward = d != null && isTowardTarget(d, outcome.direction);
+          const window = rd ? formatReadingWindow(rd) : "";
           return {
             ...base,
             icon: Gauge,
+            muted: off || oldVersion,
+            title: off ? `Off-definition: ${offReason}` : window || undefined,
             text: (
               <>
-                Measured <span className="text-foreground tabular-nums">{formatMetricValue(value, unit)}</span>
+                Measured{" "}
+                <span className={cn("tabular-nums", off || oldVersion ? "text-muted-foreground-2" : "text-foreground")}>
+                  {formatMetricValue(value, unit)}
+                </span>
                 {d != null && (
                   <span className={cn("ml-1.5 tabular-nums", toward ? "text-[var(--chart-6)]" : "text-muted-foreground-3")}>
                     {d < 0 ? "↓" : "↑"} {formatMetricValue(Math.abs(d), unit)}
                   </span>
+                )}
+                {off && (
+                  <span data-slot="outcome-reading-off" className="ml-1.5 rounded-[3px] border-[0.5px] border-border-2 px-1 py-px text-micro text-muted-foreground-2">
+                    Off-definition
+                  </span>
+                )}
+                {oldVersion && (
+                  <span className="ml-1.5 rounded-[3px] border-[0.5px] border-border-2 px-1 py-px text-micro text-muted-foreground-3">v{readingVersion}</span>
+                )}
+                {off && offReason ? (
+                  <span className="text-muted-foreground-3"> · {offReason}</span>
+                ) : (
+                  window && <span className="text-muted-foreground-3"> · {window}</span>
                 )}
                 {ev.summary && <span className="text-muted-foreground-3"> · {ev.summary}</span>}
               </>
             ),
           };
         }
+        case "definition_requested":
+          return {
+            ...base,
+            icon: Ruler,
+            text: <>{who(ev)} proposed measuring it as {String(ev.data?.definition ?? "")}{ev.summary ? ` · ${ev.summary}` : ""}</>,
+          };
+        case "definition_changed":
+          return {
+            ...base,
+            icon: Ruler,
+            text: <>Definition changed to v{num(ev, "version") ?? "?"} · {String(ev.data?.definition ?? "")}{ev.summary ? ` · “${ev.summary}”` : ""}</>,
+          };
+        case "definition_confirmed":
+          return { ...base, icon: Ruler, text: <>{who(ev)} confirmed the definition · {String(ev.data?.definition ?? "")}</> };
+        case "definition_declined":
+          return { ...base, icon: Ruler, text: <>{who(ev)} kept the current definition{ev.summary ? ` · “${ev.summary}”` : ""}</> };
+        case "definition_set":
+          return { ...base, icon: Ruler, text: <>{who(ev)} set how it's measured · {String(ev.data?.definition ?? "")}</> };
         case "started_from_chat": {
           // The person's `/outcomes new` message (TON-176); same glyph as the command token.
           const threadId = ev.threadId || (typeof ev.data?.threadId === "string" ? ev.data.threadId : "");
@@ -913,8 +1048,13 @@ function OutcomeActivity({
       {shown.map((row) => {
         const Icon = row.icon;
         return (
-          <div key={row.id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5">
-            <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
+          <div
+            key={row.id}
+            data-muted={row.muted ? "" : undefined}
+            title={row.title}
+            className={cn("flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5", row.muted && "[&>span]:opacity-75")}
+          >
+            <Icon className={cn("size-(--icon-sm) shrink-0", row.muted ? "text-muted-foreground-3" : "text-muted-foreground-2")} />
             {row.turn && nav ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
                 <button

@@ -8,6 +8,7 @@ import {
   budgetLeftFraction,
   budgetLevel,
   chartKindFor,
+  definitionVersion,
   formatMetricNumber,
   formatPeriodChange,
   formatBudgetSpent,
@@ -57,7 +58,7 @@ export function OutcomeCard({
     () => readingsInRange(outcome.readings, range, Date.now(), trackingStart),
     [outcome.readings, range, trackingStart],
   );
-  const delta = periodChange(shownReadings);
+  const delta = periodChange(shownReadings, definitionVersion(outcome));
   const change = formatPeriodChange(delta, outcome.unit, range);
   const toward = delta != null && isTowardTarget(delta, outcome.direction);
   const met = isTargetMet(outcome) || outcome.status === "met_monitoring" || outcome.status === "completed";
@@ -123,6 +124,7 @@ export function OutcomeCard({
         unit={outcome.unit}
         direction={outcome.direction}
         kind={chartKindFor(outcome)}
+        definitionVersion={definitionVersion(outcome)}
         met={met}
         height={compact ? 56 : 72}
         className={cn(closed && "opacity-70")}

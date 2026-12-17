@@ -53,7 +53,8 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	// 1. The captain proposes (its turn token; the captain comes from the token's thread).
 	baseline, target := 7.9, 5.0
 	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
-		Metric: "PR required-CI p90", Unit: "min", Direction: "lower", Baseline: &baseline, Target: &target,
+		Definition: testOutcomeDefinition(),
+		Metric:     "PR required-CI p90", Unit: "min", Direction: "lower", Baseline: &baseline, Target: &target,
 		Cadence: "daily", BudgetOneTimeUSD: 240, BudgetRecurringUSD: 8, BudgetRecurringPeriod: "monthly",
 		Title: "Keep required CI under 5 minutes", Status: "scoping", // agents can't skip the card
 	})
@@ -280,7 +281,7 @@ func TestOutcomeDismissAndStop(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &o)
 	v := 148.0
 	ctxActor := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, Name: "t"})
-	if _, err := f.store.RecordOutcomeReading(ctxActor, o.ID, v, "", "", time.Now()); err != nil {
+	if _, err := f.store.RecordOutcomeReading(ctxActor, o.ID, db.NewOutcomeReading{Value: v, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil)

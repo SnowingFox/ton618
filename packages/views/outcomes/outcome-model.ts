@@ -1,5 +1,6 @@
 import type {
   Outcome,
+  OutcomeDefinition,
   OutcomeDirection,
   OutcomeReading,
   OutcomeStatus,
@@ -82,8 +83,72 @@ export function outcomeNeedsYou(outcome: Outcome): boolean {
     outcome.status === "paused_budget" ||
     Boolean(outcome.budget.pendingRequest) ||
     Boolean(outcome.pendingPlan) ||
-    Boolean(outcome.pendingCompletion)
+    Boolean(outcome.pendingCompletion) ||
+    Boolean(outcome.pendingDefinition)
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Measurement definition (TON-192)                                           */
+/* -------------------------------------------------------------------------- */
+
+const STAT_LABEL: Record<string, string> = {
+  p50: "p50",
+  p90: "p90",
+  p95: "p95",
+  p99: "p99",
+  mean: "Mean",
+  count: "Count",
+  sum: "Sum",
+  rate: "Rate",
+  value: "Value",
+};
+
+/** "rolling 14 days", "calendar week", "point in time". */
+export function formatDefinitionWindow(w: OutcomeDefinition["window"]): string {
+  switch (w.kind) {
+    case "rolling":
+      return `rolling ${w.days} ${w.days === 1 ? "day" : "days"}`;
+    case "calendar":
+      return `calendar ${w.period}`;
+    default:
+      return "point in time";
+  }
+}
+
+/**
+ * The definition as one quiet line: "p90 · rolling 14 days · merged MRs that ran typecheck ·
+ * n ≥ 100". The source and the command are shown separately (they run long).
+ */
+export function formatDefinitionLine(def: OutcomeDefinition | null | undefined): string {
+  if (!def) return "";
+  const parts = [STAT_LABEL[def.statistic] ?? def.statistic, formatDefinitionWindow(def.window)];
+  if (def.population) parts.push(def.population);
+  if (def.minSample) parts.push(`n ≥ ${def.minSample.toLocaleString("en-US")}`);
+  return parts.join(" · ");
+}
+
+/** The current definition version (1 for outcomes from before versions). */
+export function definitionVersion(outcome: Pick<Outcome, "definitionVersion">): number {
+  return outcome.definitionVersion ?? 1;
+}
+
+/**
+ * A reading counts toward the line, the change and the status when it conforms (or predates
+ * definitions) and was measured under the current version. Off-definition readings and readings
+ * from older versions stay in Activity.
+ */
+export function readingCounts(r: OutcomeReading, version: number): boolean {
+  return r.conformance !== "off" && (r.definitionVersion == null || r.definitionVersion === version);
+}
+
+/** "Dec 3 – Dec 17 · n=360"; "window not recorded" for a reading from before definitions. */
+export function formatReadingWindow(r: OutcomeReading): string {
+  const parts: string[] = [];
+  if (r.windowStart && r.windowEnd) parts.push(`${formatShortDate(r.windowStart)} – ${formatShortDate(r.windowEnd)}`);
+  if (r.sampleSize != null) parts.push(`n=${r.sampleSize.toLocaleString("en-US")}`);
+  if (parts.length === 0) return r.conformance === "unknown" ? "window not recorded" : "";
+  return parts.join(" · ");
 }
 
 const PERCENT_UNITS = new Set(["%", "pct", "percent"]);
@@ -344,10 +409,14 @@ export function readingsInRange(
   return from === null ? sorted : sorted.filter((r) => Date.parse(r.measuredAt) >= from);
 }
 
-/** Change across the range: last - first reading inside it (null with fewer than 2). */
-export function periodChange(readings: readonly OutcomeReading[]): number | null {
-  if (readings.length < 2) return null;
-  const d = readings[readings.length - 1]!.value - readings[0]!.value;
+/**
+ * Change across the range: last - first reading inside it (null with fewer than 2). Pass the
+ * outcome's definition version to count only the readings that count (TON-192).
+ */
+export function periodChange(readings: readonly OutcomeReading[], version?: number): number | null {
+  const list = version == null ? readings : readings.filter((r) => readingCounts(r, version));
+  if (list.length < 2) return null;
+  const d = list[list.length - 1]!.value - list[0]!.value;
   return Math.round(d * 1000) / 1000;
 }
 

@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   useCompleteOutcome,
   useDecideOutcomeBudget,
+  useDecideOutcomeDefinition,
   useOutcomeAction,
   useRequestOutcomeBudget,
   useUpdateOutcome,
@@ -38,6 +39,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
 } {
   const act = useOutcomeAction();
   const decide = useDecideOutcomeBudget();
+  const decideDefinition = useDecideOutcomeDefinition();
   const complete = useCompleteOutcome();
   const [pending, setPending] = React.useState<OutcomeDetailAction | null>(null);
   /** Set by a confirm dialog right before it re-runs complete / stop. */
@@ -73,6 +75,10 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
         case "approve-plan":
         case "reject-plan":
           run(action, act.mutateAsync({ id, action }));
+          return;
+        case "approve-definition":
+        case "reject-definition":
+          run(action, decideDefinition.mutateAsync({ id, input: { approve: action === "approve-definition" } }));
           return;
         case "approve-budget":
           run(action, decide.mutateAsync({ id, input: { approve: true } }));
@@ -111,7 +117,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
           return;
       }
     },
-    [outcome, act, decide, complete, run, nav],
+    [outcome, act, decide, decideDefinition, complete, run, nav],
   );
 
   const confirm = React.useCallback(

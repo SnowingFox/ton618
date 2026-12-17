@@ -303,10 +303,10 @@ const BotWakeTool = "- Later/scheduled: `ton wake in 2h|at 09:00 --message '...'
 const botWakeRule = "- To check back later, `ton wake` then end the turn. Create an automation only after your owner confirms it (it waits for their Approve). If `Run only when` fails, reply `[skip] <reason>`."
 
 // BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
-// or ongoing (TON-179).
-const BotOutcomesTool = "- Outcomes: on a measurable goal or a `New outcome:` message, measure it, then " +
+// or ongoing (TON-179), with how it is measured (TON-192).
+const BotOutcomesTool = "- Outcomes: on a measurable goal or `New outcome:` message, measure it, then " +
 	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N --kind one-time|ongoing` " +
-	"(\"cut it in half\" is one-time, \"keep it under 2%\" ongoing); the owner tracks it, then approves a budget. " +
+	"and how it's measured (`--stat --window --population --source`); the owner tracks it, then OKs a budget. " +
 	"In `ton outcomes set-tasks`, mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
@@ -453,7 +453,11 @@ const OutcomeOwnership = "## Your outcome\n" +
 	"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);\n" +
 	"- waiting for the next check when you already know the next step;\n" +
 	"- holding back spend that would reach the target sooner;\n" +
-	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report)."
+	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report).\n" +
+	OutcomeMeasureRule
+
+// OutcomeMeasureRule (TON-192): readings follow the outcome's definition (its 口径).
+const OutcomeMeasureRule = "Measure exactly as the outcome's definition says (window, statistic, population); if you can't, say so instead of recording a number."
 
 // OutcomeOngoingHold is the one line an ongoing outcome gets.
 const OutcomeOngoingHold = "ongoing: once the target is met, hold it and act when it drifts"
@@ -484,6 +488,18 @@ func outcomesSection(list []protocol.Outcome) string {
 			o.Code, o.Title, kind, o.Status, o.Metric, num(o.Current, o.Unit), num(o.Baseline, o.Unit), num(o.Target, o.Unit), o.Direction)
 		if o.Cadence != "" {
 			fmt.Fprintf(&sb, ", checks %s", o.Cadence)
+		}
+		if d := o.Definition; d != nil {
+			fmt.Fprintf(&sb, "; measured as v%d: %s; record with `%s`", o.DefinitionVersion, d.Summary(), protocol.MeasureFlagsHint(o.Code, d))
+			if d.Derived {
+				sb.WriteString(" (guessed from the title: confirm it with `ton outcomes update " + o.Code + " --stat … --window … --population …`)")
+			}
+			if o.Baseline == nil && o.DefinitionVersion > 1 {
+				fmt.Fprintf(&sb, "; no baseline under v%d yet: measure one", o.DefinitionVersion)
+			}
+		}
+		if o.PendingDefinition != nil {
+			sb.WriteString("; your definition change waits for the owner")
 		}
 		if o.Budget.Approved {
 			fmt.Fprintf(&sb, "; spent $%.2f of $%.2f", o.Budget.SpentUSD, o.Budget.TotalUSD)

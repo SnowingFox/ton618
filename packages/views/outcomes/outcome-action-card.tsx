@@ -1,10 +1,12 @@
 import * as React from "react";
-import { Check, Flag, Repeat, Target } from "lucide-react";
+import { Check, ChevronRight, Flag, Repeat, Ruler, Target } from "lucide-react";
 import {
+  useDecideOutcomeDefinition,
   useOutcomeAction,
   useOutcomeRequest,
   useCompleteOutcome,
   type Outcome,
+  type OutcomeDefinition,
   type OutcomeRequestView,
 } from "@ton618/core";
 import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
@@ -12,6 +14,7 @@ import { decisionPrimary } from "./decision-primary";
 import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
 import {
   formatBudgetShape,
+  formatDefinitionWindow,
   formatMetricNumber,
   formatMetricValue,
   metricUnitSuffix,
@@ -53,6 +56,8 @@ export function OutcomeActionCard({
       return <BudgetCard request={request} outcome={outcome} />;
     case "complete":
       return <CompleteCard request={request} outcome={outcome} />;
+    case "definition":
+      return <DefinitionCard request={request} outcome={outcome} />;
     default:
       return <CardShell title={outcome.title}>{null}</CardShell>;
   }
@@ -148,6 +153,9 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
   const pending = request.state === "pending";
   const canManage = outcome.canManage !== false;
   const kind = typeof request.payload.kind === "string" && request.payload.kind ? request.payload.kind : outcome.kind;
+  const definition = asDefinition(request.payload.definition) ?? outcome.definition ?? null;
+  const baselineWindow = asRecord(request.payload.baselineWindow);
+  const baselineN = num(baselineWindow?.sampleSize);
   return (
     <CardShell
       title={
@@ -192,6 +200,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
         )}
         {target != null && <Figure label="Target" value={formatMetricNumber(target)} unit={suffix} />}
       </div>
+      {definition && <HowMeasured definition={definition} baselineN={baselineN} />}
       {(oneTime || recurring || outcome.cadence) && (
         <span className="text-caption text-muted-foreground-2">
           {oneTime || recurring ? `Suggested budget ${formatBudgetShape(oneTime ?? 0, recurring, String(request.payload.recurringPeriod ?? ""))}` : ""}
@@ -256,6 +265,171 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
         target={target}
         granted={decided === "accepted" ? { oneTimeUsd: grantedOneTime, recurringUsd: grantedRecurring } : undefined}
       />
+    </CardShell>
+  );
+}
+
+const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+
+function asDefinition(v: unknown): OutcomeDefinition | undefined {
+  const r = asRecord(v);
+  if (!r || typeof r.statistic !== "string" || !asRecord(r.window)) return undefined;
+  return r as unknown as OutcomeDefinition;
+}
+
+const STAT_WORDS: Record<string, string> = {
+  p50: "p50 (median)",
+  p90: "p90",
+  p95: "p95",
+  p99: "p99",
+  mean: "Mean",
+  count: "Count",
+  sum: "Sum",
+  rate: "Rate",
+  value: "Latest value",
+};
+
+/**
+ * "How it's measured" on a card: the statistic, window, population and minimum sample as quiet
+ * label/value rows; the source and reproducible command fold into a disclosure when present.
+ */
+export function HowMeasured({
+  definition,
+  baselineN,
+  label = "How it's measured",
+}: {
+  definition: OutcomeDefinition;
+  baselineN?: number;
+  label?: string;
+}): React.JSX.Element {
+  const [open, setOpen] = React.useState(false);
+  const more = Boolean(definition.source || definition.command);
+  const rows: [string, string][] = [
+    ["Statistic", STAT_WORDS[definition.statistic] ?? definition.statistic],
+    ["Window", formatDefinitionWindow(definition.window)],
+  ];
+  if (definition.population) rows.push(["Counts", definition.population]);
+  if (definition.minSample) {
+    rows.push([
+      "Sample",
+      `at least ${definition.minSample.toLocaleString("en-US")}${baselineN != null ? ` · baseline n=${baselineN.toLocaleString("en-US")}` : ""}`,
+    ]);
+  } else if (baselineN != null) {
+    rows.push(["Sample", `baseline n=${baselineN.toLocaleString("en-US")}`]);
+  }
+  return (
+    <div data-slot="outcome-how-measured" className="flex flex-col gap-1.5 border-t-[0.5px] border-border-1 pt-2.5">
+      <span className="flex items-center gap-1.5 text-caption text-muted-foreground-2">
+        <Ruler className="size-3 text-muted-foreground-3" />
+        {label}
+      </span>
+      <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
+        {rows.map(([k, v]) => (
+          <React.Fragment key={k}>
+            <dt className="text-muted-foreground-3">{k}</dt>
+            <dd className="min-w-0 text-foreground">{v}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+      {more && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((x) => !x)}
+            className="flex w-fit cursor-pointer items-center gap-1 text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:text-foreground"
+          >
+            <ChevronRight className={cn("size-3 transition-transform duration-150", open && "rotate-90")} />
+            Source{definition.command ? " and command" : ""}
+          </button>
+          {open && (
+            <div className="flex min-w-0 flex-col gap-1 pl-4 text-caption">
+              {definition.source && <span className="text-muted-foreground-1">{definition.source}</span>}
+              {definition.command && (
+                <code className="block overflow-x-auto rounded-[4px] bg-secondary/60 px-1.5 py-1 font-mono text-micro whitespace-pre text-muted-foreground-1">
+                  {definition.command}
+                </code>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A definition change the captain proposed (TON-192): the new definition, why, and Approve / Keep
+ * current. Approving bumps the version; the captain then re-measures the baseline.
+ */
+function DefinitionCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {
+  const decide = useDecideOutcomeDefinition();
+  const { busy, run } = useDecide();
+  const decided = decidedState(request);
+  const pending = request.state === "pending";
+  const canManage = outcome.canManage !== false;
+  const definition = asDefinition(request.payload.definition);
+  const previous = asDefinition(request.payload.previous);
+  const reason = typeof request.payload.reason === "string" ? request.payload.reason : "";
+  const fromVersion = num(request.payload.fromVersion) ?? 1;
+  const superseded = request.decidedByName === "superseded";
+  return (
+    <CardShell
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <Ruler className="size-(--icon-sm) text-muted-foreground-2" />
+          New definition: {outcome.metric}
+        </span>
+      }
+      decided={decided === "declined" ? null : decided}
+      quiet={superseded}
+      footer={
+        pending && canManage ? (
+          <div className="flex items-center gap-1.5">
+            <Button
+              {...decisionPrimary}
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => run("approve", decide.mutateAsync({ id: outcome.id, input: { approve: true } }))}
+            >
+              {busy === "approve" && <DotGridLoader size={9} label="Approving" />}
+              Approve v{fromVersion + 1}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => run("keep", decide.mutateAsync({ id: outcome.id, input: { approve: false } }))}
+            >
+              Keep current
+            </Button>
+          </div>
+        ) : pending ? (
+          <span className="text-caption text-muted-foreground-3">Waiting for the captain's owner</span>
+        ) : superseded ? (
+          <span className="text-caption text-muted-foreground-3">Replaced by a newer request</span>
+        ) : (
+          <span className="text-caption text-muted-foreground-3">
+            {decided === "accepted" ? `v${fromVersion + 1} approved` : "Kept the current definition"}
+            {request.decidedByName ? ` by ${request.decidedByName}` : ""}
+          </span>
+        )
+      }
+    >
+      {reason && <p className="text-caption text-muted-foreground-1">{reason}</p>}
+      {definition && <HowMeasured definition={definition} label={`v${fromVersion + 1} would measure`} />}
+      {previous && (
+        <span className="text-caption text-muted-foreground-3">
+          Now (v{fromVersion}): {previous.statistic} · {formatDefinitionWindow(previous.window)}
+          {previous.population ? ` · ${previous.population}` : ""}
+        </span>
+      )}
+      {pending && (
+        <span className="text-caption text-muted-foreground-2">
+          Readings from v{fromVersion} stay in the history, greyed; the captain measures a new baseline.
+        </span>
+      )}
     </CardShell>
   );
 }

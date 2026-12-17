@@ -393,6 +393,18 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 		// Agents propose; only the owner tracks.
 		status = protocol.OutcomeProposed
 	}
+	def, err := requireDefinitionInput(in.Definition, role != outcomeRoleManager)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	var baselineWindow *db.ReadingWindow
+	if in.BaselineWindow != nil {
+		if baselineWindow, err = readingWindow(*in.BaselineWindow, time.Now().UTC()); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "baseline window: "+err.Error())
+			return
+		}
+	}
 	threadID, turnID := "", ""
 	if isAgent {
 		threadID = acting.ID
@@ -415,7 +427,7 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Kind: in.Kind, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
-		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff,
+		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff, Definition: def, BaselineWindow: baselineWindow,
 	})
 	if err != nil {
 		writeOutcomeError(w, err, "create outcome failed")
@@ -469,8 +481,44 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "outcome_closed", st.Outcome.Code+" is closed; its history is read-only")
 		return
 	}
+	// A new measurement definition (TON-192): a proposal not yet tracked is rewritten in place (the
+	// owner approves it with Track goal); once tracked, the captain's change is a card the owner
+	// approves, and a person's own change applies as a new version right away.
+	var newDef *protocol.OutcomeDefinition
+	if in.Definition != nil {
+		d, err := protocol.NormalizeOutcomeDefinition(in.Definition)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
+		if st.Outcome.Definition != nil && !st.Outcome.Definition.Derived && protocol.SameOutcomeDefinition(*d, *st.Outcome.Definition) {
+			writeError(w, http.StatusBadRequest, "validation_error", st.Outcome.Code+" is already measured that way (v"+
+				strconv.Itoa(st.Outcome.DefinitionVersion)+")")
+			return
+		}
+		newDef = d
+	}
 	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
 		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence}
+	definitionCard := false
+	bumped := false
+	if newDef != nil {
+		switch {
+		case st.Outcome.Status == protocol.OutcomeProposed:
+			u.Definition = newDef
+			u.Events = append(u.Events, db.OutcomeEventInput{Kind: "definition_set", Data: map[string]any{"definition": newDef.Summary()}})
+		case s.outcomeRoleOf(r, captain) == outcomeRoleManager && protocol.ConfirmsDerived(st.Outcome.Definition, *newDef):
+			u.Definition = newDef
+			u.Events = append(u.Events, db.OutcomeEventInput{Kind: "definition_confirmed", Summary: strings.TrimSpace(in.DefinitionReason),
+				Data: map[string]any{"version": st.Outcome.DefinitionVersion, "definition": newDef.Summary()}})
+		case s.outcomeRoleOf(r, captain) == outcomeRoleManager:
+			u.Definition, u.BumpDefinition, bumped = newDef, true, true
+			u.Events = append(u.Events, db.OutcomeEventInput{Kind: "definition_changed", Summary: strings.TrimSpace(in.DefinitionReason),
+				Data: map[string]any{"version": st.Outcome.DefinitionVersion + 1, "definition": newDef.Summary()}})
+		default:
+			definitionCard = true
+		}
+	}
 	data := map[string]any{}
 	if in.Target != nil {
 		data["target"] = *in.Target
@@ -492,6 +540,12 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		writeOutcomeError(w, err, "outcome not found")
 		return
 	}
+	if definitionCard {
+		if _, err := s.proposeDefinitionChange(s.issueActorContext(r), r, st, captain, *newDef, in.DefinitionReason); err != nil {
+			writeOutcomeError(w, err, "outcome not found")
+			return
+		}
+	}
 	if kindChanged || in.Target != nil || in.Direction != nil {
 		// A one-time goal already at its (new) target gets its completion card now.
 		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
@@ -499,8 +553,13 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.respondOutcome(w, r, st.Outcome.ID, &captain, func(o protocol.Outcome) {
-		if in.Cadence != nil {
+		if in.Cadence != nil || newDef != nil {
 			s.syncOutcomeCheck(r.Context(), r, o)
+		}
+		if bumped {
+			s.wakeCaptainForOutcome(r, o, "The owner changed how "+o.Code+" is measured (v"+strconv.Itoa(o.DefinitionVersion)+"): "+
+				definitionLine(o.Definition)+". Measure a new baseline under it (`"+protocol.MeasureFlagsHint(o.Code, o.Definition)+
+				"`), then set it with `ton outcomes update "+o.Code+" --baseline N`.")
 		}
 	})
 }
@@ -593,6 +652,14 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 			}
 			next := protocol.OutcomeScoping
 			u := db.OutcomeUpdate{Status: &next, Approved: true, Events: []db.OutcomeEventInput{{Kind: "tracked"}}}
+			baseline := db.NewOutcomeReading{Note: "baseline", Source: "baseline", At: time.Now().UTC(), Baseline: true}
+			if reqs, err := s.db.ListOutcomeRequests(ctx, o.ID); err == nil {
+				for _, rq := range reqs {
+					if rq.Kind == "track" && rq.State == "pending" {
+						baseline.WindowStart, baseline.WindowEnd, baseline.SampleSize = baselineWindowFromPayload(rq.Payload["baselineWindow"])
+					}
+				}
+			}
 			if err := s.decidePending(ctx, o.ID, "track", true, nil, u); err != nil {
 				writeOutcomeError(w, err, "outcome not found")
 				return
@@ -601,9 +668,11 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 			// (a reading it already took is the history; re-adding the baseline would become the
 			// newest value).
 			if o.Baseline != nil && len(o.Readings) == 0 {
-				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, "baseline", "baseline", time.Now().UTC())
+				baseline.Value = *o.Baseline
+				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, baseline)
 			}
-			wake = "The owner clicked Track goal on " + o.Code + " (" + o.Metric + "). Measure and plan now: set the target, the task plan " +
+			wake = "The owner clicked Track goal on " + o.Code + " (" + o.Metric + "), measured as: " + definitionLine(o.Definition) +
+				". Every reading needs its window and sample (`" + protocol.MeasureFlagsHint(o.Code, o.Definition) + "`). Measure and plan now: set the target, the task plan " +
 				"(`ton outcomes set-tasks`) and send the goal and budget for approval (`ton outcomes budget " + o.Code + " request <usd>`). " +
 				"No crew work until the budget is approved."
 		case "dismiss":
@@ -1028,32 +1097,44 @@ func (s *Server) handleRecordOutcomeReading(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	at := time.Now().UTC()
-	if raw := strings.TrimSpace(in.MeasuredAt); raw != "" {
-		t, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			if d, err2 := time.Parse("2006-01-02", raw); err2 == nil {
-				t = d
-			} else {
-				writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is RFC3339 or YYYY-MM-DD")
-				return
-			}
-		}
+	if t, err := parseReadingTime(in.MeasuredAt, "measuredAt"); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	} else if t != nil {
 		if t.After(time.Now().Add(time.Hour)) {
 			writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is in the future")
 			return
 		}
-		at = t.UTC()
+		at = *t
+	}
+	win, err := readingWindow(in.ReadingWindowInput, at)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	if in.DefinitionVersion < 0 || in.DefinitionVersion > o.DefinitionVersion {
+		writeError(w, http.StatusBadRequest, "validation_error", "definition version "+strconv.Itoa(in.DefinitionVersion)+
+			" doesn't exist (the current one is v"+strconv.Itoa(o.DefinitionVersion)+")")
+		return
+	}
+	nr := db.NewOutcomeReading{Value: *in.Value, Note: in.Note, Source: in.Source, At: at, Version: in.DefinitionVersion}
+	if win != nil {
+		nr.WindowStart, nr.WindowEnd, nr.SampleSize = win.Start, win.End, win.SampleSize
 	}
 	ctx := s.issueActorContext(r)
-	rd, err := s.db.RecordOutcomeReading(ctx, o.ID, *in.Value, in.Note, in.Source, at)
+	rd, err := s.db.RecordOutcomeReading(ctx, o.ID, nr)
 	if err != nil {
 		writeOutcomeError(w, err, "outcome not found")
 		return
 	}
-	// A proposal's first reading is its baseline.
-	if o.Baseline == nil && (o.Status == protocol.OutcomeProposed || o.Status == protocol.OutcomeScoping) {
+	// A proposal's first reading is its baseline, and so is the first one under a new definition
+	// (its baseline was cleared when the change was approved). An off-definition reading never is.
+	if o.Baseline == nil && rd.Counts(o.DefinitionVersion) &&
+		(o.Status == protocol.OutcomeProposed || o.Status == protocol.OutcomeScoping || o.DefinitionVersion > 1) {
 		v := *in.Value
-		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Baseline: &v})
+		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Baseline: &v, Events: []db.OutcomeEventInput{{
+			Kind: "goal_set", Data: map[string]any{"baseline": v, "version": o.DefinitionVersion},
+		}}})
 	}
 	// Target met → met_monitoring (a one-time goal also gets its completion card); met → missed
 	// again → running. Decided from the NEWEST reading after this insert: a backfilled reading
@@ -1184,16 +1265,43 @@ func (s *Server) handleEditOutcomeReading(del bool) http.HandlerFunc {
 				return
 			}
 		}
-		var at *time.Time
-		if raw := strings.TrimSpace(in.MeasuredAt); raw != "" {
-			t, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "validation_error", "measuredAt is RFC3339")
+		at, err := parseReadingTime(in.MeasuredAt, "measuredAt")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
+		edit := db.OutcomeReadingEdit{Value: in.Value, Note: in.Note, At: at, WindowDays: in.WindowDays}
+		if in.WindowDays < 0 || in.WindowDays > 3650 {
+			writeError(w, http.StatusBadRequest, "validation_error", "windowDays is between 1 and 3650")
+			return
+		}
+		if in.WindowStart != "" || in.WindowEnd != "" || in.SampleSize != nil {
+			if in.WindowDays > 0 && in.WindowStart != "" {
+				writeError(w, http.StatusBadRequest, "validation_error", "give the window as --days or as --window-start/--window-end, not both")
 				return
 			}
-			at = &t
+			ws, err := parseReadingTime(in.WindowStart, "windowStart")
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+				return
+			}
+			we, err := parseReadingTime(in.WindowEnd, "windowEnd")
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+				return
+			}
+			if (ws == nil) != (we == nil) {
+				writeError(w, http.StatusBadRequest, "validation_error", "give both --window-start and --window-end")
+				return
+			}
+			if ws != nil && !we.After(*ws) {
+				writeError(w, http.StatusBadRequest, "validation_error", "the window ends before it starts")
+				return
+			}
+			edit.Window = &db.ReadingWindow{Start: ws, End: we, SampleSize: in.SampleSize}
 		}
-		if err := s.db.EditOutcomeReading(r.Context(), st.Outcome.ID, rid, in.Value, in.Note, at, del); err != nil {
+		rd, err := s.db.EditOutcomeReading(r.Context(), st.Outcome.ID, rid, edit, del)
+		if err != nil {
 			writeOutcomeError(w, err, "reading not found")
 			return
 		}
@@ -1201,7 +1309,14 @@ func (s *Server) handleEditOutcomeReading(del bool) http.HandlerFunc {
 		if del {
 			kind = "reading_deleted"
 		}
-		_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{Kind: kind})
+		var data map[string]any
+		if !del {
+			data = map[string]any{"readingId": rd.ID, "value": rd.Value, "conformance": rd.Conformance}
+			if rd.OffReason != "" {
+				data["offReason"] = rd.OffReason
+			}
+		}
+		_ = s.db.AddOutcomeEvent(s.issueActorContext(r), st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{Kind: kind, Data: data})
 		if after, err := s.db.GetOutcome(r.Context(), st.Outcome.WorkspaceID, st.Outcome.ID); err == nil {
 			s.applyTargetTransition(s.issueActorContext(r), r, after.Outcome)
 		}
@@ -1552,9 +1667,15 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 // OutcomeCheckPrompt is what the scheduled check tells the captain. Neutral on purpose (TON-179):
 // how fast to move is the captain's call (its preamble says what is wrong); the check asks for the
 // reading and leaves the next step to its judgment. Migration 053 rewrote older prompts to this.
+//
+// TON-192: it also says to measure exactly as the outcome's definition says, with the window and
+// sample, and to say so rather than record a number when that isn't possible. Migration 055
+// rewrote the TON-179 prompts to this.
 func OutcomeCheckPrompt(o protocol.Outcome) string {
-	return "Outcome check for " + o.Code + " (" + o.Metric + "): record the reading with `ton outcomes measure " + o.Code +
-		" <value> --note '<how>'`, then decide what, if anything, to do next."
+	return "Outcome check for " + o.Code + " (" + o.Metric + "): measure exactly as the outcome's definition says " +
+		"(window, statistic, population; `ton outcomes show " + o.Code + "`) and record it with its window and sample size: " +
+		"`ton outcomes measure " + o.Code + " <value> --window-start <t> --window-end <t> --n <n> --note '<how>'`. " +
+		"If you can't measure it that way, say so instead of recording a number. Then decide what, if anything, to do next."
 }
 
 func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
