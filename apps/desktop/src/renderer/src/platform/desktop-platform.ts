@@ -90,7 +90,7 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
 
   const updater: PlatformUpdaterBridge | undefined = desktop
     ? {
-        currentVersion: runtimeConfig?.appVersion ?? "0.2.1",
+        currentVersion: runtimeConfig?.appVersion ?? "0.3.0",
         canInstall: Boolean(runtimeConfig?.isPackaged),
         getStatus: () => desktop.updater.getStatus(),
         onStatusChange: (listener) => desktop.updater.onStatus(listener),

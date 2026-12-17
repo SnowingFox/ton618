@@ -44,7 +44,7 @@ Every agent thread galaxia starts has `galaxia` on its `PATH` with `GALAXIA_API_
 
 ## Docs
 
-- [Install and sign-in](https://docs-ton618.ai-skills.sh/docs/get-started/install#the-ton-cli)
+- [Install and sign-in](https://docs-ton618.ai-skills.sh/docs/get-started/install#the-galaxia-cli)
 - [CLI reference](https://docs-ton618.ai-skills.sh/docs/cli), generated from `galaxia agent-context`
 - [Source](https://github.com/SnowingFox/ton618/tree/main/apps/cli) (MIT)
 

@@ -32,10 +32,13 @@ trap 'rm -rf "$STAGE"' EXIT
 log "release $REV ($REF)"
 git archive --format=tar.gz -o "$STAGE/source.tar.gz" "$REV"
 
-log "building ton618-server and ton618-gateway (linux/amd64)"
+# TON-187: the Go commands (and binaries) are galaxia-server / galaxia-gateway. remote.sh
+# installs them at the existing /opt/ton618/bin/ton618-* paths until Phase 2 renames the host
+# units, so the zero-downtime reload keeps handing the running process its own path.
+log "building galaxia-server and galaxia-gateway (linux/amd64)"
 tmpsrc="$STAGE/src"
 mkdir -p "$tmpsrc" && tar -xzf "$STAGE/source.tar.gz" -C "$tmpsrc" server
-for cmd in ton618-server ton618-gateway; do
+for cmd in galaxia-server galaxia-gateway; do
   [ -d "$tmpsrc/server/cmd/$cmd" ] || continue
   (cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
     -ldflags="-s -w -X github.com/SnowingFox/ton618/server/internal/api.ServerRevision=$REV" \
@@ -53,7 +56,7 @@ log "uploading to $HOST:$REMOTE"
   echo "add the ~/.ssh/config block from deploy/lighthouse/README.md (section SSH) and install cloudflared." >&2
   exit 1
 }
-rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE"/ton618-* "$STAGE/deploy" "$HOST:$REMOTE/"
+rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE"/galaxia-* "$STAGE/deploy" "$HOST:$REMOTE/"
 
 log "remote setup"
 "${SSH[@]}" "sudo bash '$REMOTE/deploy/remote.sh' setup"

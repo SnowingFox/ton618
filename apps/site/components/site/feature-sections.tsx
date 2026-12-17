@@ -229,8 +229,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   },
   {
     id: "cli",
-    title: "Everything in the app is in ton.",
-    body: "The ton CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
+    title: "Everything in the app is in galaxia.",
+    body: "The galaxia CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
     points: [
       {
         title: "Built for agents",

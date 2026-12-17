@@ -94,5 +94,5 @@ galaxia prs create --base main --title 'Auth: API + UI'
 - Alias: "pr" (e.g. `galaxia pr ls`, `galaxia pr stack`, `galaxia pr restack --dry-run`).
 - `prs create` runs `git push -u origin HEAD` when needed and calls `gh pr create` in the current working directory.
 - When `--issue <code|id>` or $GALAXIA_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.
-- Layers are git metadata shared by every worktree of a repository: `branch.<name>.ton-parent` (parent branch), `ton-parent-sha` (fork point) and `ton-landed`. They are recorded by `--base` on `galaxia threads create --crew --worktree` and `galaxia worktree create`, by `prs create --stack-on`, and by `prs track`.
+- Layers are git metadata shared by every worktree of a repository: `branch.<name>.galaxia-parent` (parent branch), `galaxia-parent-sha` (fork point) and `galaxia-landed`. They are recorded by `--base` on `galaxia threads create --crew --worktree` and `galaxia worktree create`, by `prs create --stack-on`, and by `prs track`.
 - `prs restack` rebases each layer in the worktree that has it checked out (a temporary worktree when none does) and replays only the layer's own commits. A layer with uncommitted changes is skipped, with everything above it.

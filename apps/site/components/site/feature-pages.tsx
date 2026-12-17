@@ -311,7 +311,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
                 className="w-full max-w-[380px]"
                 lines={[
                   { cmd: "galaxia machines checkpoint api" },
-                  { out: "ckpt_7f2  branch ton/ton-12  +2 commits  38 MB" },
+                  { out: "ckpt_7f2  branch galaxia/ton-12  +2 commits  38 MB" },
                   { cmd: "galaxia machines restore api ckpt_7f2" },
                   { out: "restoring on a fresh instance…", dim: true },
                 ]}

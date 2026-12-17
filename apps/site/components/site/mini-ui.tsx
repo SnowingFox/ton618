@@ -482,7 +482,7 @@ export function MiniPrStack({ className }: { className?: string }) {
   )
 }
 
-/** A terminal running the ton CLI. */
+/** A terminal running the galaxia CLI. */
 export function MiniTerminal({
   lines,
   className,

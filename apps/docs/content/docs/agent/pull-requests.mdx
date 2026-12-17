@@ -27,7 +27,7 @@ A stacked layer is a branch built on another branch instead of on trunk. Stackin
 - **The same files.** Pieces that touch the same code are applied in order, so each conflict is resolved once, in one place.
 - **An interface first.** The parent crew commits and pushes its types, stubs and file names early; children build against that, and a restack brings in the parent's later commits.
 
-Layers are plain git metadata shared by every worktree of the repository (`branch.<name>.ton-parent`, plus the fork point and a landed marker), so they work with or without pull requests.
+Layers are plain git metadata shared by every worktree of the repository (`branch.<name>.galaxia-parent`, plus the fork point and a landed marker), so they work with or without pull requests.
 
 ### Start a layer
 

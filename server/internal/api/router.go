@@ -45,7 +45,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-var ServerVersion = "0.2.1"
+var ServerVersion = "0.3.0"
 
 // ServerRevision is the git revision the binary was built from (deploy.sh sets it with
 // -ldflags -X); /api/health reports it so a deploy can tell the new binary is serving.

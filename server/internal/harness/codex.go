@@ -139,7 +139,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		_, err = conn.Call(initCtx, "initialize", map[string]any{
 			"clientInfo": map[string]any{
 				"name":    "galaxia",
-				"version": "0.2.1",
+				"version": "0.3.0",
 			},
 			"capabilities": map[string]any{
 				"experimentalApi": true,

@@ -18,7 +18,7 @@
 #   --name <name>       display name for this computer (default: its hostname)
 #
 # Environment:
-#   GALAXIA_VERSION      release tag to install (default: latest), e.g. v0.2.1
+#   GALAXIA_VERSION      release tag to install (default: latest), e.g. v0.3.0
 #   GALAXIA_INSTALL_DIR  where to put the binary (default: first writable of
 #                       /opt/homebrew/bin, /usr/local/bin, ~/.local/bin)
 #   GALAXIA_RELEASES     base URL of the releases (default: GitHub SnowingFox/ton618)

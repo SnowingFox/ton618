@@ -11,7 +11,7 @@ galaxia is one Go server with one PostgreSQL database, a few clients, and edge n
  ───────                     ─────────────                    ─────────────────
  Web app      ─┐                                          ┌─ Embedded local node ─┬─ local folders, worktrees
  Desktop app  ─┼──► galaxia-server (Go) ◄──► PostgreSQL     │                       ├─ SSH hosts
- ton CLI      ─┘    REST · WebSocket · turns · bots       │                       └─ Docker containers
+ galaxia CLI  ─┘    REST · WebSocket · turns · bots       │                       └─ Docker containers
                     issues/PRs · machines · connectors  ──┤
                     auth · billing · gateway · browser    └─ galaxia-daemon (/ws/nodes)
                                                               paired devices, pool hosts, cloud machines
@@ -58,7 +58,7 @@ Output is normalized into one block model (text, thinking, tool calls, file chan
 apps/
   web/        Vite + React SPA
   desktop/    Electron app (embedded browser, auto-update)
-  cli/        ton
+  cli/        galaxia
   site/       marketing site
   docs/       this documentation (Fumadocs)
 packages/

@@ -353,7 +353,7 @@ function indexPage(schema: Schema): string {
     "galaxia login --server https://ton618.ai-skills.sh   # or your own server; not needed next to a local-mode server",
     "```",
     "",
-    "See [Install](/docs/get-started/install#the-ton-cli) for API keys and other ways to sign in.",
+    "See [Install](/docs/get-started/install#the-galaxia-cli) for API keys and other ways to sign in.",
     "",
     "## Usage",
     "",

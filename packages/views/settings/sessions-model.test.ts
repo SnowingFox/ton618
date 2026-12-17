@@ -27,7 +27,7 @@ describe("sessionDeviceLabel", () => {
 
   test("names the desktop app and the CLI by kind", () => {
     expect(sessionDeviceLabel({ clientKind: "desktop", userAgent: "galaxia-desktop" })).toBe("Desktop app");
-    expect(sessionDeviceLabel({ clientKind: "cli", userAgent: "galaxia-cli" })).toBe("Command line (ton)");
+    expect(sessionDeviceLabel({ clientKind: "cli", userAgent: "galaxia-cli" })).toBe("Command line (galaxia)");
   });
 });
 

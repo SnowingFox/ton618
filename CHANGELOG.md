@@ -3,11 +3,37 @@
 All notable changes to galaxia are listed here. Versions follow [semver](https://semver.org/); the
 desktop app, the `galaxia` CLI and `galaxia-server` ship in lockstep.
 
-## `galaxia` CLI 0.2.2 (2026-12-17)
+## v0.3.0 — Galaxia (2026-12-17)
 
-A CLI-only release, published to npm as [`@galaxiaio/cli`](https://www.npmjs.com/package/@galaxiaio/cli):
-`npm i -g @galaxiaio/cli` (Node.js 20.19+). The desktop app and `galaxia-server` stay at v0.2.1.
-`@galaxiaio/cli` 0.2.1 was built before most of the changes below.
+The platform is now **Galaxia** (formerly TON 618). This release renames it wherever you see
+it and wherever your setup depends on it. Existing installs keep working:
+
+- **CLI: `galaxia`.** The command is `galaxia` only (no `ton` alias), published on npm as
+  [`@galaxiaio/cli`](https://www.npmjs.com/package/@galaxiaio/cli) 0.3.0 (Node.js 20.19+):
+  `npm i -g @galaxiaio/cli`. The previous `@ton618io/cli` package is deprecated.
+- **Binaries:** `galaxia-server`, `galaxia-daemon`, `galaxia-gateway` (were `ton618-*`).
+- **Environment variables:** `GALAXIA_*`. The server, daemon and CLI still read `TON618_*` and
+  print one deprecation line; agent turns get both names for this release.
+- **Config directory:** `~/.galaxia`. On first start an existing `~/.ton618` is moved there and
+  `~/.ton618` becomes a permanent symlink to it, so saved paths, the local secret and existing
+  logins keep working.
+- **Daemon service:** LaunchAgent `ai.galaxia.daemon`, systemd user unit `galaxia-daemon`.
+  `galaxia daemon install` / `start` removes the old unit first, and the desktop adopts either.
+- **Desktop:** Galaxia 0.3.0 (`dev.galaxia.desktop`), artifacts `galaxia-desktop-*`. The first
+  launch moves the old `TON 618` profile. It registers `galaxia://` links and still accepts
+  `ton618://` for this release. Unsigned builds do not auto-update: download the new app.
+- **Wire and storage names:** `X-Galaxia-*` headers, `galaxia_*` cookies and `galaxia_*_` token
+  prefixes are written; the old `X-Ton618-*` and `ton618_*` names are still accepted, so nobody
+  is logged out and existing API keys, sessions and cookies keep working. `localStorage` keys
+  `ton618.*` are copied to `galaxia.*` on load, and stacked-PR git config keys keep reading the
+  old `ton-parent` / `ton-landed` names.
+- **Kept on purpose:** the `ton618.ai-skills.sh` and `docs-ton618.ai-skills.sh` domains, the
+  GitHub repository `SnowingFox/ton618`, the logo mark, issue codes (`TON-…`) and the Postgres
+  database and user names.
+
+### CLI (new in 0.3.0)
+
+The CLI changes below were staged for the 0.2.2 publish and ship first in 0.3.0:
 
 ### New commands
 - **`galaxia outcomes`** (`outcome`, `oc`): list and show a captain's outcomes, and from a captain turn

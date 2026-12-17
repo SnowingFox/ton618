@@ -147,7 +147,7 @@ export function CliAuthPage(): React.JSX.Element {
               </IconTile>
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-label font-medium text-foreground">
-                  Authorized ton CLI
+                  Authorized galaxia CLI
                 </p>
                 <p className="text-caption text-muted-foreground-2">
                   Redirecting credentials to{" "}
@@ -168,7 +168,7 @@ export function CliAuthPage(): React.JSX.Element {
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1">
               <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                Authorize ton CLI
+                Authorize galaxia CLI
               </h1>
               <p className="text-caption text-muted-foreground-2">
                 A local terminal is requesting a CLI session token for your Galaxia
@@ -245,7 +245,7 @@ export function CliAuthPage(): React.JSX.Element {
                     <span>Authorizing…</span>
                   </>
                 ) : (
-                  <span>Authorize ton CLI</span>
+                  <span>Authorize galaxia CLI</span>
                 )}
               </Button>
             </div>

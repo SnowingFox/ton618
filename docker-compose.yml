@@ -36,7 +36,7 @@ services:
       # Local owner: the host's browser reaches the server from the docker bridge, not
       # loopback, so it signs in once with a login link built from the secret file
       # (http://127.0.0.1:8618/?ls=$(docker compose exec -T galaxia cat /var/lib/ton618/local-secret));
-      # it sets an HttpOnly cookie. The server log never prints the secret. The ton CLI on
+      # it sets an HttpOnly cookie. The server log never prints the secret. The galaxia CLI on
       # the host uses GALAXIA_TOKEN=$(docker compose exec galaxia cat /var/lib/ton618/local-secret).
       # Don't put the bridge in GALAXIA_AUTH_TRUSTED_NETWORKS: every container on it would be
       # the owner.

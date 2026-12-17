@@ -17,7 +17,7 @@
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-111?style=flat" alt="License: MIT" /></a>
   <a href="https://github.com/SnowingFox/ton618/releases/latest"><img src="https://img.shields.io/github/v/release/SnowingFox/ton618?style=flat&color=111" alt="Latest release" /></a>
-  <a href="https://www.npmjs.com/package/@galaxiaio/cli"><img src="https://img.shields.io/npm/v/@galaxiaio/cli?style=flat&color=111&label=ton%20cli" alt="galaxia CLI on npm" /></a>
+  <a href="https://www.npmjs.com/package/@galaxiaio/cli"><img src="https://img.shields.io/npm/v/@galaxiaio/cli?style=flat&color=111&label=galaxia" alt="galaxia CLI on npm" /></a>
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat&logo=go&logoColor=white" alt="Go 1.25" />
   <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat&logo=postgresql&logoColor=white" alt="PostgreSQL 17" />
 </p>

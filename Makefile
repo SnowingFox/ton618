@@ -12,10 +12,10 @@ help:
 	@echo "  make daemon       Run Go galaxia-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
 	@echo "  make dev-desktop  Run Electron Desktop app"
-	@echo "  make build-cli    Build the ton CLI (apps/cli/dist/cli.js)"
+	@echo "  make build-cli    Build the galaxia CLI (apps/cli/dist/cli.js)"
 	@echo "  make release-daemon  Build galaxia-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
 	@echo "  make link-cli     Build and link 'galaxia' into ~/.local/bin/galaxia"
-	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
+	@echo "  make build        Build Go binaries + galaxia CLI + Web SPA + Desktop app"
 	@echo "  make test         Run Go (-race) + Bun unit tests (Go uses a throwaway ton618_test_* database)"
 	@echo "  make test-go      Run only the Go tests on a throwaway database (GO_TEST_ARGS='./internal/db/ -run X')"
 	@echo "  make typecheck    Run TypeScript checks across workspace"
@@ -60,10 +60,10 @@ dev-mock-web:
 	cd apps/web && GALAXIA_DEV_MOCK=1 GALAXIA_API_TARGET="$${GALAXIA_API_TARGET:-http://$(DEV_MOCK_ADDR)}" bunx vite --port $(DEV_MOCK_WEB_PORT)
 
 reload: build-server
-	@ADDR="$${GALAXIA_ADDR:-127.0.0.1:8618}"; \
+	@ADDR="$${GALAXIA_ADDR:-$${TON618_ADDR:-127.0.0.1:8618}}"; \
 	if curl -sf "http://$$ADDR/api/health" >/dev/null 2>&1; then \
 		echo "Hot-reloading galaxia-server on http://$$ADDR (active turns will keep draining)..."; \
-		SECRET_FILE="$${GALAXIA_LOCAL_SECRET_FILE:-$$HOME/.galaxia/local-secret}"; \
+		SECRET_FILE="$${GALAXIA_LOCAL_SECRET_FILE:-$${TON618_LOCAL_SECRET_FILE:-$$HOME/.galaxia/local-secret}}"; \
 		if [ -r "$$SECRET_FILE" ]; then \
 			curl -sfS -X POST -H "Authorization: Bearer $$(cat "$$SECRET_FILE")" "http://$$ADDR/api/server/reload"; \
 		else \
@@ -83,9 +83,12 @@ dev-web:
 dev-desktop:
 	bun run dev:desktop
 
+# TON-187: the binaries are galaxia-server / galaxia-daemon. The old file names stay as
+# symlinks to them for this release: a server started before the rename captured
+# server/bin/ton618-server as its reload path, so `make reload` still hands it the new build.
 build-server:
 	mkdir -p server/bin
-	cd server && go build -o bin/galaxia-server.new ./cmd/galaxia-server && mv bin/galaxia-server.new bin/galaxia-server && go build -o bin/galaxia-daemon.new ./cmd/galaxia-daemon && mv bin/galaxia-daemon.new bin/galaxia-daemon
+	cd server && go build -o bin/galaxia-server.new ./cmd/galaxia-server && mv bin/galaxia-server.new bin/galaxia-server && go build -o bin/galaxia-daemon.new ./cmd/galaxia-daemon && mv bin/galaxia-daemon.new bin/galaxia-daemon && ln -sf galaxia-server bin/ton618-server && ln -sf galaxia-daemon bin/ton618-daemon
 
 # Release assets for `curl -fsSL https://ton618.ai-skills.sh/install.sh | sh` (TON-89): static
 # galaxia-daemon binaries, their sha256 sums and the install script, in dist/daemon. Upload them

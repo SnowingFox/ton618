@@ -16,7 +16,7 @@ import { FEATURES, FEATURE_PAGES, docs } from "@/lib/site"
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Threads and plan mode, subagents, Captains and crew, the Fleet board, native issues, stacked PRs, cloud and SSH machines, an embedded browser, models, connectors, the ton CLI, and the desktop and phone apps.",
+    "Threads and plan mode, subagents, Captains and crew, the Fleet board, native issues, stacked PRs, cloud and SSH machines, an embedded browser, models, connectors, the galaxia CLI, and the desktop and phone apps.",
 }
 
 export default function FeaturesPage() {

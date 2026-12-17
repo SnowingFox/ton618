@@ -33,7 +33,7 @@ const INSTALLS = [
   {
     value: "cli",
     label: "CLI",
-    note: "The ton CLI from npm (Node.js 20.19+). Sign in to the hosted workspace or your own server.",
+    note: "The galaxia CLI from npm (Node.js 20.19+). Sign in to the hosted workspace or your own server.",
     lines: [
       "npm i -g @galaxiaio/cli",
       "galaxia login --server https://ton618.ai-skills.sh",

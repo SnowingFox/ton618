@@ -1,7 +1,7 @@
 # Releasing
 
 The desktop app, the `galaxia` CLI and `galaxia-server` normally ship in lockstep (see
-[CHANGELOG.md](../CHANGELOG.md)). The CLI can also ship on its own, as `galaxia` CLI 0.2.2 did.
+[CHANGELOG.md](../CHANGELOG.md)). The CLI can also ship on its own, as `galaxia` CLI 0.3.0 did.
 
 ## The `galaxia` CLI on npm
 

@@ -81,7 +81,7 @@ export function SiteFooter() {
         <div className="flex flex-col gap-3 border-b border-border py-5 text-[14px] leading-6 sm:flex-row sm:items-baseline sm:justify-between sm:gap-8">
           <p className="min-w-0 text-pretty">
             <span className="font-medium">Scripting the fleet?</span>{" "}
-            <span className="text-muted-foreground">Everything in the app is in the ton CLI.</span>
+            <span className="text-muted-foreground">Everything in the app is in the galaxia CLI.</span>
           </p>
           <div className="flex shrink-0 items-center gap-x-6">
             <TextLink href={docs("cli")}>CLI</TextLink>

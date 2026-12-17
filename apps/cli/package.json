@@ -1,6 +1,6 @@
 {
   "name": "@galaxiaio/cli",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Command-line interface (`galaxia`) for inspecting and orchestrating Galaxia workspaces, fleets, captains, threads, issues, outcomes, automations, tasks, and targets.",
   "keywords": [
     "galaxia",
