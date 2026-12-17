@@ -6,7 +6,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 ## How they were made
 
-- **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
+- **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide (the `outcome-step-*` walkthrough set is cropped tight to the dialog, card or panel it shows); phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light, except `diff-dark`.
 - **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, seeded through the API: one person (Alex Kim) in the workspace Acme, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a small demo repository. There are no real personal names, accounts, hosts or keys.
 - **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`.
@@ -28,6 +28,24 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `outcome-detail.webp` | A running outcome's page: chips, metric chart, budget, plan, threads and issues, activity | Docs Outcomes |
 | `outcome-paused.webp` | An outcome paused on budget, with the Approve row | Docs Outcomes |
 | `outcome-panel.webp` | A captain thread with an Outcome check wake row and the Outcomes tab in its panel | Docs Outcomes |
+| `outcome-step-empty.webp` | Captains › Outcomes with no outcomes yet: the empty state and New outcome | Docs Outcomes walkthrough |
+| `outcome-step-dialog.webp` | The New outcome dialog: the goal typed in, Release captain picked | Docs Outcomes walkthrough |
+| `outcome-step-kickoff.webp` | The `/outcomes new` message with its status line, the captain's reply and the Track outcome card | Docs Outcomes walkthrough |
+| `outcome-step-tracked.webp` | The Track outcome card after Track goal | Docs Outcomes walkthrough |
+| `outcome-step-budget.webp` | The Outcome wake row, the captain's plan reply and the pending Goal and budget card | Docs Outcomes walkthrough |
+| `outcome-step-budget-approved.webp` | The Goal and budget card after Approve | Docs Outcomes walkthrough |
+| `outcome-step-flow.webp` | The outcome's plan as flow FL-1 in the captain's panel, crew on each step | Docs Outcomes walkthrough |
+| `outcome-step-board.webp` | The running outcome's card on the board with its spend | Docs Outcomes walkthrough |
+| `outcome-step-check.webp` | An Outcome check wake row with the expanded `ton outcomes measure` call and the reply | Docs Outcomes walkthrough |
+| `outcome-step-chart.webp` | The metric chart after the check | Docs Outcomes walkthrough |
+| `outcome-step-range.webp` | The outcome page's metric card with Since start selected | Docs Outcomes walkthrough |
+| `outcome-step-activity.webp` | The outcome page's Activity, down to Started from chat | Docs Outcomes walkthrough |
+| `outcome-step-paused.webp` | The outcome header with the Paused: budget used up row (Decline / Approve $40) | Docs Outcomes walkthrough |
+| `outcome-step-paused-chat.webp` | The captain's reply after the pause and the More budget card | Docs Outcomes walkthrough |
+| `outcome-step-resumed.webp` | The outcome header after Approve $40: Running, $39 / $110 left | Docs Outcomes walkthrough |
+| `outcome-step-complete.webp` | The Ready to complete card with the acceptance report and evidence | Docs Outcomes walkthrough |
+| `outcome-step-completed.webp` | The Ready to complete card after Complete | Docs Outcomes walkthrough |
+| `outcome-step-final.webp` | The board filtered to Completed with the finished outcome | Docs Outcomes walkthrough |
 | `automations.webp` | `/automations`: My automations, grouped rows (outcome checks and schedules), templates | README, docs Automations |
 | `automation-detail.webp` | The Daily PR sweep automation: chips, trigger, instructions, events with a skipped and a folded run, usage | Docs Automations |
 | `flows.webp` | A flow in the captain's Flows tab: steps and the crew thread on each | README |

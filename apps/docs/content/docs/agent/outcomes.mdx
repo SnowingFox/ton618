@@ -4,6 +4,8 @@ description: A measurable goal a captain owns, with a target, a budget, a plan a
 icon: Target
 ---
 
+New to outcomes? Follow the [walkthrough](/docs/agent/outcomes-walkthrough): one outcome from start to finish, with a screenshot for each step.
+
 An **outcome** is a measurable, ongoing goal that a [captain](/docs/agent/bots) owns: "keep required CI under 5 minutes", "get flaky tests under 5", "bring the open bug backlog under 80". It is a number to move, not a task list. The captain measures it on a schedule, plans the work, runs crew against a budget you approve, and keeps watching after the target is met.
 
 <Screenshot src="outcomes.webp" alt="The Outcomes board: four outcome cards, each with its metric, change over 30 days, a chart against a dashed target line, budget left and status" />
@@ -35,6 +37,8 @@ In each case the captain measures the current value first, then posts a **Track 
 <Screenshot src="outcome-proposal.webp" alt="A captain's reply with a Track outcome card: baseline 6.5 h, target 2 h, suggested budget $180 + $15/mo, checks daily, and Track goal and Dismiss buttons" />
 
 ## Lifecycle
+
+The [walkthrough](/docs/agent/outcomes-walkthrough) shows one outcome going through these stages, with a screenshot for each.
 
 | Status | What happens |
 | --- | --- |
@@ -86,7 +90,7 @@ Each tracked outcome gets one [automation](/docs/agent/automations) on its capta
 | Daily | Every day at 09:00 |
 | Weekly | Mondays at 09:00 |
 
-Each check shows in the captain's chat as a quiet wake row, **Outcome check · PR required-CI p90**, above the turn it started. The automation is listed with your other automations and under **Captain settings → Automations**. Change the cadence with **Adjust** on the outcome page. Checks keep running while an outcome is paused or its target is met, and the automation is removed when the outcome is completed or stopped.
+Each check shows in the captain's chat as a quiet wake row, **Outcome check · PR required-CI p90**, above the turn it started. The automation is listed with your other automations and under **Captain settings → Automations**; press **Run now** on its page to check right away. Change the cadence with **Adjust** on the outcome page. Checks keep running while an outcome is paused or its target is met, and the automation is removed when the outcome is completed or stopped.
 
 ## The outcome page
 
