@@ -10,15 +10,15 @@
   "scripts": {
     "dev:web": "bun --filter @ton618/web dev",
     "dev:desktop": "bun --filter @ton618/desktop dev",
-    "dev:cli": "bun --filter @ton618/cli dev",
+    "dev:cli": "bun --filter @ton618io/cli dev",
     "dev:site": "bun --filter @ton618/site dev",
     "dev:docs": "bun --filter @ton618/docs dev",
     "build:web": "bun --filter @ton618/web build",
     "build:desktop": "bun --filter @ton618/desktop build",
-    "build:cli": "bun --filter @ton618/cli build",
+    "build:cli": "bun --filter @ton618io/cli build",
     "build:site": "bun --filter @ton618/site build",
     "build:docs": "bun --filter @ton618/docs build",
-    "typecheck": "bun --filter '@ton618/*' typecheck",
+    "typecheck": "bun --filter '@ton618/*' --filter '@ton618io/*' typecheck",
     "test": "bun test packages/ui packages/core packages/views apps/cli"
   },
   "devDependencies": {

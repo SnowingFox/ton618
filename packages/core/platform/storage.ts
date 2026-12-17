@@ -23,7 +23,9 @@ export function createBrowserStorage(prefix = ""): StorageAdapter {
 
   const getLocalStorage = (): Storage | null => {
     try {
-      if (typeof globalThis === "undefined" || !("localStorage" in globalThis)) {
+      // Outside a browser (the ton CLI on Node 25+), merely reading
+      // globalThis.localStorage prints an ExperimentalWarning, so don't touch it.
+      if (typeof window === "undefined" || !("localStorage" in globalThis)) {
         return null;
       }
       const ls = globalThis.localStorage;

@@ -7,11 +7,24 @@ description: "Every `ton` command, flag, subcommand and example, generated from 
 
 `ton` talks to the same API as the web and desktop apps. Everything you can do in the UI you can do from a terminal, and every thread ton618 starts has `ton` on its `PATH` with its own context in the environment, so agents use it to coordinate each other.
 
+## Install
+
+`ton` needs Node.js 20.19 or newer (Bun works too). It is published on npm as [`@ton618io/cli`](https://www.npmjs.com/package/@ton618io/cli):
+
+```bash
+npm i -g @ton618io/cli
+ton login --server https://ton618.ai-skills.sh   # or your own server; not needed next to a local-mode server
+```
+
+See [Install](/docs/get-started/install#the-ton-cli) for API keys and other ways to sign in.
+
+## Usage
+
 ```bash
 ton <command> [...args] [flags]
 ```
 
-This reference covers ton 0.2.1 (42 commands). It is generated from `ton agent-context`, which prints the same data as JSON; agents should prefer that over scraping help text.
+This reference covers ton 0.2.2 (42 commands). It is generated from `ton agent-context`, which prints the same data as JSON; agents should prefer that over scraping help text.
 
 ## Global flags
 
