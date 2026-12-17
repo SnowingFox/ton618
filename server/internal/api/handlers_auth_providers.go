@@ -41,6 +41,9 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 		api.Post("/auth/email/verify", s.handleEmailOTPVerify)
 	}
 
+	// Username + password (testing only): mounted only with TON618_PASSWORD_SIGNIN (TON-189).
+	s.mountPasswordAuthRoutes(api)
+
 	// Google OAuth2 + PKCE
 	api.Get("/auth/google/login", s.handleGoogleLogin)
 	api.Get("/auth/google/callback", s.handleGoogleCallback)

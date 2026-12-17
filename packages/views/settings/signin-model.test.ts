@@ -10,10 +10,17 @@ describe("sign-in layout", () => {
       github: true,
       google: true,
       email: false,
+      password: false,
       divider: false,
       devLogNote: false,
       empty: false,
     });
+  });
+
+  test("password sign-in shows only when the server says so", () => {
+    expect(signInLayout(p({ github: true })).password).toBe(false);
+    expect(signInLayout(p({ password: true }))).toMatchObject({ password: true, divider: false, empty: false });
+    expect(signInLayout(p({ google: true, password: true }))).toMatchObject({ password: true, divider: true });
   });
 
   test("a missing email field (older server) means off", () => {

@@ -821,6 +821,20 @@ export interface VerifyEmailOtpInput {
   return?: string;
 }
 
+/** POST /api/auth/password/login (TON618_PASSWORD_SIGNIN servers only, testing). */
+export interface PasswordLoginInput {
+  /** Username or email. */
+  username: string;
+  password: string;
+  desktopNonce?: string;
+  return?: string;
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export interface ApproveCliAuthInput {
   state: string;
   callbackUrl: string;
@@ -2656,6 +2670,20 @@ export class Ton618ApiClient {
 
   verifyEmailOtp(input: VerifyEmailOtpInput): Promise<EmailOtpVerifyResult> {
     return this.request<EmailOtpVerifyResult>("/api/auth/email/verify", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  passwordLogin(input: PasswordLoginInput): Promise<EmailOtpVerifyResult> {
+    return this.request<EmailOtpVerifyResult>("/api/auth/password/login", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  changePassword(input: ChangePasswordInput): Promise<{ ok: boolean; revokedSessions: number }> {
+    return this.request<{ ok: boolean; revokedSessions: number }>("/api/auth/password/change", {
       method: "POST",
       body: input,
     });

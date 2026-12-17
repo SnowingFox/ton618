@@ -7,10 +7,12 @@ import {
 } from "@tanstack/react-query";
 import type {
   ApproveCliAuthInput,
+  ChangePasswordInput,
   CreateWorkspaceInput,
   CreateWorkspaceInvitationInput,
   ImportMCPServersInput,
   ImportWorkspaceSkillsInput,
+  PasswordLoginInput,
   UpdateWorkspaceInput,
   UpdateWorkspaceSkillInput,
   VerifyEmailOtpInput,
@@ -88,6 +90,35 @@ export function useVerifyEmailOtp() {
       void queryClient.invalidateQueries({ queryKey: ["auth"] });
       void queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+/** Username + password sign-in (TON618_PASSWORD_SIGNIN servers only, testing). */
+export function usePasswordLogin() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<EmailOtpVerifyResult, Error, PasswordLoginInput>({
+    mutationFn: (input) => api.passwordLogin(input),
+    onSuccess: (res) => {
+      const store = useWorkspaceStore.getState();
+      if (res.csrfToken) store.setCsrfToken(res.csrfToken);
+      if (res.workspaceId) store.setActiveWorkspaceId(res.workspaceId);
+      void queryClient.invalidateQueries({ queryKey: ["auth"] });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+/** Change the signed-in user's password; ends their other sessions. */
+export function useChangePassword() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<{ ok: boolean; revokedSessions: number }, Error, ChangePasswordInput>({
+    mutationFn: (input) => api.changePassword(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["auth"] });
     },
   });
 }

@@ -11,7 +11,9 @@ export interface SignInLayout {
   google: boolean;
   /** The 6-digit email code form. Only when the server offers it (TON618_EMAIL_SIGNIN). */
   email: boolean;
-  /** "or" between the OAuth buttons and the email form: only when both are shown. */
+  /** Username + password form (TON618_PASSWORD_SIGNIN, a testing convenience). */
+  password: boolean;
+  /** "or" between the OAuth buttons and the email/password form: only when both are shown. */
   divider: boolean;
   /** "Local dev mode: the code is in the server log": email on through dev_log. */
   devLogNote: boolean;
@@ -24,14 +26,16 @@ export function signInLayout(providers: AuthProviders | undefined): SignInLayout
   const google = providers?.google === true;
   // Email shows only when the server says so; a missing field (older server) means off.
   const email = providers?.email === true;
+  const password = providers?.password === true;
   const oauth = github || google;
   return {
     github,
     google,
     email,
-    divider: oauth && email,
+    password,
+    divider: oauth && (email || password),
     devLogNote: email && providers?.emailProvider === "dev_log",
-    empty: !oauth && !email,
+    empty: !oauth && !email && !password,
   };
 }
 

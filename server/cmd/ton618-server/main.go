@@ -63,6 +63,9 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "seal-secrets" || os.Args[1] == "unseal-secrets") {
 		os.Exit(runSecretsCommand(os.Args[1], cfg, logger))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "password-user" {
+		os.Exit(runPasswordUserCommand(os.Args[2:], cfg, os.Stdin, os.Stdout, os.Stderr))
+	}
 	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
 	if cfg.DevAuth {
