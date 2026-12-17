@@ -1476,7 +1476,7 @@ export function MainSidebar({
 
 /**
  * Brand header with a sleek workspace switcher when the user belongs to multiple workspaces
- * or is signed in; falls back to the classic `GalaxiaMark + galaxia` link in single-workspace local mode.
+ * or is signed in; falls back to the classic `GalaxiaMark + Galaxia` wordmark link in single-workspace local mode.
  */
 function SidebarWorkspaceBrand({
   onCloseMobile,
@@ -1503,7 +1503,7 @@ function SidebarWorkspaceBrand({
         className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
       >
         <GalaxiaMark size={18} />
-        <span className="truncate">galaxia</span>
+        <span className="truncate">Galaxia</span>
       </AppLink>
     );
   }

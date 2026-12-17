@@ -10,7 +10,7 @@ export function baseOptions(): BaseLayoutProps {
       title: (
         <span className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
           <GalaxiaMark size={20} className="text-fd-foreground" />
-          <span>galaxia</span>
+          <span>Galaxia</span>
           <span className="hidden rounded-md px-1.5 py-px text-[11px] font-medium text-fd-muted-foreground shadow-[0_0_0_1px_var(--color-fd-border)] sm:inline">
             Docs
           </span>

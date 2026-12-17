@@ -645,6 +645,16 @@ if (!gotSingleInstanceLock) {
   });
 
   app.setName(DESKTOP_PROFILE.productName);
+  // The macOS "About <product>" panel (app menu role "about") shows the build profile's
+  // product name, the version, the icon and the server it belongs to.
+  app.setAboutPanelOptions({
+    applicationName: DESKTOP_PROFILE.productName,
+    applicationVersion: app.getVersion(),
+    version: app.getVersion(),
+    copyright: `© ${new Date().getFullYear()} ${DESKTOP_PROFILE.productName}`,
+    website: DESKTOP_PROFILE.serverUrl,
+    ...(existsSync(BUNDLED_ICON_PATH) ? { iconPath: BUNDLED_ICON_PATH } : {}),
+  });
 
   // Every webContents the app creates (app window, browser tabs): no <webview> tags, and no
   // window.open() that is not handled by a more specific handler (they set their own).

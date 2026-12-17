@@ -212,7 +212,7 @@ const Sidebar = React.memo(function Sidebar() {
     <aside className="ha-side flex w-[248px] shrink-0 flex-col">
       <div className="flex h-[48px] items-center gap-2 px-4">
         <GalaxiaMark size={18} className="text-[var(--ha-fg)]" />
-        <span className="flex-1 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">galaxia</span>
+        <span className="flex-1 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">Galaxia</span>
         <Search className="size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
         <PanelLeft className="ml-2 size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
       </div>
