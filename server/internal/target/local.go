@@ -96,7 +96,7 @@ func AugmentedPath(basePath string) string {
 // (otherwise e.g. an agent running `go test` connects to the live server's DATABASE_URL and
 // reconciles active threads/subagents as stale). Explicit BaseEnv / overrides still win.
 var serverPrivateEnvVars = map[string]bool{
-	"DATABASE_URL":                  true,
+	"DATABASE_URL":                   true,
 	"GALAXIA_TELEMETRY_DATABASE_URL": true,
 	"GALAXIA_ADDR":                   true,
 	"GALAXIA_MACHINE_ADDR":           true,
@@ -108,8 +108,8 @@ var serverPrivateEnvVars = map[string]bool{
 	"GALAXIA_NODE_TOKEN":             true,
 	"GALAXIA_CF_TOKEN":               true,
 	"GALAXIA_SETUP_KEY":              true,
-	"STRIPE_SECRET_KEY":             true,
-	"STRIPE_WEBHOOK_SECRET":         true,
+	"STRIPE_SECRET_KEY":              true,
+	"STRIPE_WEBHOOK_SECRET":          true,
 }
 
 // isServerPrivateEnv reports a variable a target command must never inherit from the server or

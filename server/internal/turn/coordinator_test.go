@@ -425,12 +425,22 @@ type stubTarget struct {
 	diffs *protocol.GitStatusAndDiff
 }
 
-func (t *stubTarget) Kind() string                                                    { return "local" }
-func (t *stubTarget) CheckHealth(context.Context) target.HealthStatus                 { return target.HealthStatus{Healthy: true} }
-func (t *stubTarget) ExecOnce(context.Context, target.ExecRequest) (*target.ExecResult, error) { return &target.ExecResult{}, nil }
-func (t *stubTarget) ExecStream(context.Context, target.ExecRequest) (*target.StreamProcess, error) { return nil, errors.New("unused") }
-func (t *stubTarget) ProbeHarnesses(context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo { return nil }
-func (t *stubTarget) ListFiles(context.Context, string, string, int) ([]string, error) { return nil, nil }
+func (t *stubTarget) Kind() string { return "local" }
+func (t *stubTarget) CheckHealth(context.Context) target.HealthStatus {
+	return target.HealthStatus{Healthy: true}
+}
+func (t *stubTarget) ExecOnce(context.Context, target.ExecRequest) (*target.ExecResult, error) {
+	return &target.ExecResult{}, nil
+}
+func (t *stubTarget) ExecStream(context.Context, target.ExecRequest) (*target.StreamProcess, error) {
+	return nil, errors.New("unused")
+}
+func (t *stubTarget) ProbeHarnesses(context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {
+	return nil
+}
+func (t *stubTarget) ListFiles(context.Context, string, string, int) ([]string, error) {
+	return nil, nil
+}
 func (t *stubTarget) ListDirs(context.Context, string, int) ([]protocol.DirEntry, error) {
 	return nil, nil
 }
@@ -452,13 +462,19 @@ type stubNodeRuntime struct {
 func (n *stubNodeRuntime) Info() protocol.NodeInfo {
 	return protocol.NodeInfo{ID: "local-node", Status: protocol.NodeStatusOnline}
 }
-func (n *stubNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) { return n.tgt, nil }
-func (n *stubNodeRuntime) ReadFile(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (n *stubNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error)        { return nil, 0, nil }
+func (n *stubNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
+	return n.tgt, nil
+}
+func (n *stubNodeRuntime) ReadFile(context.Context, string) ([]byte, error) { return nil, nil }
+func (n *stubNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error) {
+	return nil, 0, nil
+}
 func (n *stubNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *stubNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
+func (n *stubNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
+	return nil, nil
+}
 
 type stubNodeResolver struct {
 	rt node.NodeRuntime
@@ -489,9 +505,9 @@ type fakeActiveTurn struct {
 	err  error
 }
 
-func (a *fakeActiveTurn) Steer(context.Context, string) error  { return nil }
-func (a *fakeActiveTurn) Cancel(context.Context) error         { return nil }
-func (a *fakeActiveTurn) Wait() (*harness.TurnOutcome, error)  { <-a.done; return a.out, a.err }
+func (a *fakeActiveTurn) Steer(context.Context, string) error { return nil }
+func (a *fakeActiveTurn) Cancel(context.Context) error        { return nil }
+func (a *fakeActiveTurn) Wait() (*harness.TurnOutcome, error) { <-a.done; return a.out, a.err }
 
 func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 	store := newMemStore()
@@ -1463,12 +1479,12 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 			IdleCount:    1,
 			Threads: []protocol.FleetThreadStatus{
 				{
-					ThreadID:   "crew-99",
-					Title:      "Build API",
-					Status:     protocol.ThreadStatusRunning,
-					Harness:    protocol.HarnessCodex,
-					Branch:     "feat/api",
-					CaptainID:  "cap-1",
+					ThreadID:    "crew-99",
+					Title:       "Build API",
+					Status:      protocol.ThreadStatusRunning,
+					Harness:     protocol.HarnessCodex,
+					Branch:      "feat/api",
+					CaptainID:   "cap-1",
 					LastPreview: "Implementing router endpoints",
 				},
 			},

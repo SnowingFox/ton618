@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -21,7 +20,7 @@ func (s *Server) integrationActor(r *http.Request) protocol.Thread {
 	case auth.PrincipalTurn:
 		id = p.ThreadID
 	case auth.PrincipalLocalOwner:
-		id = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		id = actingThreadFrom(r)
 	}
 	if id == "" {
 		return protocol.Thread{}

@@ -71,7 +71,7 @@ func TestRunBootFreshClonesInitializesAndStartsInOrder(t *testing.T) {
 	if strings.Contains(strings.Join(sc, "\n"), "pnpm install --offline") {
 		t.Fatal("refresh must not run on a fresh clone")
 	}
-	// Startup entries run detached in named sessions with their logs under .galaxia/logs.
+	// Startup entries run detached in named sessions with their logs under .ton618/logs.
 	if i := indexOf(sc, "pnpm dev"); !strings.Contains(sc[i], "setsid nohup") || !strings.Contains(sc[i], "/workspace/.ton618/logs/web.log") {
 		t.Fatalf("startup launch: %s", sc[i])
 	}

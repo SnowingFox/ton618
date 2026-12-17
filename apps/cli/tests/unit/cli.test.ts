@@ -8,7 +8,7 @@ import {
 } from '../../src/cli';
 import { buildCli, formatCliError, resolveCliResult, runCli } from '../../src/cli/app';
 import { SilentError } from '../../src/errors';
-import { createTonCommandRuntime } from '../../src/runtime';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
 import { createTestRuntime } from './helpers';
 
 describe('bootstrap Node version check', () => {
@@ -42,7 +42,7 @@ describe('bootstrap Node version check', () => {
 
 describe('buildCli & runCli core behavior', () => {
   test('parses global and command options with cac', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     cli.parse(
       [
         'node',
@@ -95,6 +95,9 @@ describe('buildCli & runCli core behavior', () => {
       version: string;
     };
     expect(pkg.name).toBe('@galaxiaio/cli');
+    expect(pkg.version).toBe('0.3.0');
+    // The command is `galaxia` only (no `ton` alias).
+    expect((pkg as { bin?: Record<string, string> }).bin).toEqual({ galaxia: './dist/cli.js' });
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(['node', 'galaxia', '--version'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toBe(`galaxia v${pkg.version}\n`);

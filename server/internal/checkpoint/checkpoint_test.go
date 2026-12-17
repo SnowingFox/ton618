@@ -87,8 +87,8 @@ func fixtureTar(t *testing.T, sessionLine string) []byte {
 		{name: "workspace/app/notes.txt", body: "notes"},
 		{name: "workspace/app/tools/run.sh", body: "#!/bin/sh", mode: 0o755},
 		{name: "workspace/app/link", link: "notes.txt"},
-		{name: "workspace/.galaxia/worktrees/app/wt/new.txt", body: "wt file"},
-		{name: "workspace/.galaxia/claude/projects/p/s.jsonl", body: sessionLine},
+		{name: "workspace/.ton618/worktrees/app/wt/new.txt", body: "wt file"},
+		{name: "workspace/.ton618/claude/projects/p/s.jsonl", body: sessionLine},
 		{name: "workspace/scratch/todo.md", body: "todo"},
 	})
 }
@@ -142,7 +142,7 @@ func TestParseCaptureTarBuildsManifest(t *testing.T) {
 	if wt.Kind != "worktree" || wt.WorktreeOf != "/workspace/app" || len(wt.Untracked) != 1 || wt.Untracked[0].Path != "new.txt" {
 		t.Fatalf("worktree = %+v", wt)
 	}
-	if len(m.Claude.Files) != 1 || m.Claude.Files[0].Path != ".galaxia/claude/projects/p/s.jsonl" {
+	if len(m.Claude.Files) != 1 || m.Claude.Files[0].Path != ".ton618/claude/projects/p/s.jsonl" {
 		t.Fatalf("claude = %+v", m.Claude)
 	}
 	if len(m.Scratch.Files) != 1 || m.Scratch.Files[0].Path != "scratch/todo.md" || len(m.Scratch.Skipped) != 1 || m.Scratch.Skipped[0].Path != "/workspace/scratch/huge.log" {
@@ -256,8 +256,8 @@ func TestWriteRestoreTar(t *testing.T) {
 		"cp/repos/1/worktree_of":                  "/workspace/app",
 		"files/app/notes.txt":                     "notes",
 		"files/app/tools/run.sh":                  "#!/bin/sh",
-		"files/.galaxia/worktrees/app/wt/new.txt":  "wt file",
-		"files/.galaxia/claude/projects/p/s.jsonl": "{}\n",
+		"files/.ton618/worktrees/app/wt/new.txt":  "wt file",
+		"files/.ton618/claude/projects/p/s.jsonl": "{}\n",
 		"files/scratch/todo.md":                   "todo",
 	}
 	for name, body := range want {
@@ -396,7 +396,7 @@ func TestServiceCaptureSkipsUnchangedAndRestores(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readTar(t, bytes.NewReader(ft.stdin.Bytes()))
-	if got["files/.galaxia/claude/projects/p/s.jsonl"].body != "{\"more\":1}\n" || got["cp/repos/0/bundle"].body != "BUNDLE" {
+	if got["files/.ton618/claude/projects/p/s.jsonl"].body != "{\"more\":1}\n" || got["cp/repos/0/bundle"].body != "BUNDLE" {
 		t.Fatalf("restore tar = %v", got)
 	}
 

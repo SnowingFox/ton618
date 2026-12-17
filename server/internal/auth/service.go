@@ -25,11 +25,12 @@ import (
 )
 
 // Token shape: prefix + 32 random bytes in base62 (43 chars). The display prefix is the first
-// 13 characters ("ton_sk_" + 6), enough to tell keys apart without revealing them.
+// 17 characters ("galaxia_sk_" + 6), enough to tell keys apart without revealing them.
+// (Keys minted before TON-187 show 13: "ton_sk_" + 6.)
 const (
 	secretBytes      = 32
 	secretBase62Len  = 43
-	DisplayPrefixLen = 13
+	DisplayPrefixLen = 17
 
 	// MaxTurnTokenTTL caps turn tokens; the coordinator revokes them when the turn ends.
 	MaxTurnTokenTTL = 8 * time.Hour
@@ -416,13 +417,13 @@ func (s *Service) TrustedPeer(r *http.Request) bool {
 // an error (callers return 401); it never falls back to the local owner.
 func (s *Service) Resolve(r *http.Request) (Principal, error) {
 	if tok := BearerToken(r); tok != "" {
-		if strings.HasPrefix(tok, LocalSecretPrefix) {
+		if HasTokenPrefix(tok, LocalSecretPrefix) {
 			if s.LocalMode() && !OnUntrustedListener(r) && s.validLocalSecret(tok) {
 				return s.LocalOwner(), nil
 			}
 			return Principal{}, ErrInvalidToken
 		}
-		if strings.HasPrefix(tok, SessionPrefix) && OnUntrustedListener(r) {
+		if HasTokenPrefix(tok, SessionPrefix) && OnUntrustedListener(r) {
 			return Principal{}, ErrInvalidToken
 		}
 		return s.ResolveToken(r.Context(), tok)
@@ -456,13 +457,13 @@ func AmbientLocalOwner(r *http.Request, p Principal) bool {
 func (s *Service) ResolveToken(ctx context.Context, token string) (Principal, error) {
 	token = strings.TrimSpace(token)
 	switch {
-	case strings.HasPrefix(token, APIKeyPrefix):
+	case HasTokenPrefix(token, APIKeyPrefix):
 		return s.resolveAPIKey(ctx, token)
-	case strings.HasPrefix(token, SessionPrefix):
+	case HasTokenPrefix(token, SessionPrefix):
 		return s.resolveSessionToken(ctx, token)
-	case strings.HasPrefix(token, TurnTokenPrefix):
+	case HasTokenPrefix(token, TurnTokenPrefix):
 		return s.resolveTurnToken(ctx, token)
-	case strings.HasPrefix(token, NodeTokenPrefix):
+	case HasTokenPrefix(token, NodeTokenPrefix):
 		row, err := s.lookupNodeToken(ctx, token)
 		if err != nil {
 			return Principal{}, err
@@ -840,7 +841,7 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 	if tok == "" {
 		tok = strings.TrimSpace(reg.Token)
 	}
-	localSecret := strings.HasPrefix(tok, LocalSecretPrefix)
+	localSecret := HasTokenPrefix(tok, LocalSecretPrefix)
 	if localSecret {
 		if !s.LocalMode() || OnUntrustedListener(r) || !s.validLocalSecret(tok) {
 			return node.NodeIdentity{}, ErrInvalidToken
@@ -862,7 +863,7 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 		}
 		return node.NodeIdentity{}, fmt.Errorf("%w: a node token is required", ErrUnauthorized)
 	}
-	if !strings.HasPrefix(tok, NodeTokenPrefix) {
+	if !HasTokenPrefix(tok, NodeTokenPrefix) {
 		return node.NodeIdentity{}, ErrInvalidToken
 	}
 	row, err := s.lookupNodeToken(r.Context(), tok)

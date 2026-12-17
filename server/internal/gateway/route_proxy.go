@@ -20,7 +20,7 @@ import (
 func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 	start := g.now()
 	reqID := newRequestID()
-	w.Header().Set(RequestIDHeader, reqID)
+	setRequestIDHeader(w.Header(), reqID)
 	routeID := strings.TrimSpace(chi.URLParam(r, "routeId"))
 	endpoint, ok := checkEndpoint(w, r, chi.URLParam(r, "*"))
 	if !ok {

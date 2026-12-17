@@ -2,7 +2,7 @@ import { updateSettings } from '@clack/core';
 import cac, { type CAC } from 'cac';
 import { registerCoreCommands } from '../commands';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   type GalaxiaCommandRuntime,
   type GalaxiaCommandRuntimeOverrides,
 } from '../runtime';
@@ -25,7 +25,7 @@ export const runCli = async (
     },
   });
 
-  const runtime = createTonCommandRuntime(cwd, runtimeOverrides);
+  const runtime = createGalaxiaCommandRuntime(cwd, runtimeOverrides);
   const cli = buildCli(runtime);
   return runParsedCli(cli, argv, runtime);
 };

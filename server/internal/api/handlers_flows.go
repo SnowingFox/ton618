@@ -55,7 +55,7 @@ func (s *Server) actingThread(r *http.Request) (protocol.Thread, bool) {
 	case p.Kind == auth.PrincipalTurn && p.ThreadID != "":
 		id = p.ThreadID
 	case p.Kind == auth.PrincipalLocalOwner:
-		id = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		id = actingThreadFrom(r)
 	}
 	if id == "" || s.db == nil {
 		return protocol.Thread{}, false

@@ -214,7 +214,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		upReq.Header.Set("Anthropic-Beta", v)
 	}
 	upReq.Header.Set("Authorization", "Bearer "+g.remote.Token)
-	upReq.Header.Set(gatewayapi.PrincipalHeader, signed)
+	gatewayapi.SetHeaderBoth(upReq.Header, gatewayapi.PrincipalHeader, gatewayapi.LegacyPrincipalHeader, signed)
 	resp, err := g.client.Do(upReq)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -226,7 +226,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer resp.Body.Close()
-	code := resp.Header.Get(gatewayapi.ErrorCodeHeader)
+	code := gatewayapi.HeaderValue(resp.Header, gatewayapi.ErrorCodeHeader, gatewayapi.LegacyErrorCodeHeader)
 	if code == gatewayapi.CodeOutOfCredits {
 		g.officialFailed(p, "model_out_of_credits", "Out of credits")
 	} else if code == gatewayapi.CodeOfficialUnavailable || code == gatewayapi.CodeSupplyExhausted {
@@ -239,7 +239,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		}
 		h[k] = vs
 	}
-	h.Set(RequestIDHeader, reqID)
+	setRequestIDHeader(h, reqID)
 	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()

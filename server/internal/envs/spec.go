@@ -30,7 +30,10 @@ const (
 	MaxSetupFileBytes = 256 << 10
 	WorkspaceRoot     = "/workspace"
 	SetupFilePath     = ".galaxia/setup.json"
-	CurrentFormat     = 1
+	// LegacySetupFilePath is the pre-rename (TON-187) setup file: repositories that have not
+	// moved it yet are still read (the new path wins when both exist).
+	LegacySetupFilePath = ".ton618/setup.json"
+	CurrentFormat       = 1
 )
 
 // ErrInvalidSpec wraps every validation failure (the API maps it to 400).
@@ -212,7 +215,7 @@ func Validate(spec machines.EnvironmentSpec) error {
 		}
 		if r.Path != "" {
 			p := RepoPath(r)
-			if !strings.HasPrefix(p, WorkspaceRoot+"/") || strings.HasPrefix(p, WorkspaceRoot+"/.galaxia") || strings.Contains(r.Path, "..") {
+			if !strings.HasPrefix(p, WorkspaceRoot+"/") || strings.HasPrefix(p, WorkspaceRoot+"/.ton618") || strings.Contains(r.Path, "..") {
 				add("%s.path %q must be inside /workspace (and not /workspace/.ton618)", f, r.Path)
 			}
 		}
@@ -286,7 +289,7 @@ func Validate(spec machines.EnvironmentSpec) error {
 		}
 	}
 	for k := range spec.EnvVars {
-		if !envKeyRe.MatchString(k) || strings.HasPrefix(k, "GALAXIA_") {
+		if !envKeyRe.MatchString(k) || strings.HasPrefix(strings.ToUpper(k), "GALAXIA_") || strings.HasPrefix(strings.ToUpper(k), "TON618_") {
 			add("env %q must be a shell variable name and not start with GALAXIA_", k)
 		}
 	}

@@ -33,7 +33,7 @@ function fakeExec(responses: Array<{ code: number; stdout?: string; stderr?: str
 
 describe("daemon service (TON-143)", () => {
   it("compares servers across http/ws schemes and the /ws/nodes suffix", () => {
-    assert.equal(sameServerUrl("https://Galaxia.ai-skills.sh", "wss://ton618.ai-skills.sh/ws/nodes"), true);
+    assert.equal(sameServerUrl("https://ton618.ai-skills.sh", "wss://ton618.ai-skills.sh/ws/nodes"), true);
     assert.equal(sameServerUrl("http://127.0.0.1:8618", "ws://127.0.0.1:8618/ws/nodes"), true);
     assert.equal(sameServerUrl("https://a.example", "https://b.example"), false);
     assert.equal(sameServerUrl("http://h:1", "https://h:1"), false);

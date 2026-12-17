@@ -91,7 +91,7 @@ type Config struct {
 	// reach the host's loopback ports), else loopback.
 	LocalTrust string
 	// LocalSecretFile (GALAXIA_LOCAL_SECRET_FILE, default ~/.galaxia/local-secret, 0600) holds
-	// the local owner secret (galaxia_ls_…). The server creates it on first boot; the ton CLI,
+	// the local owner secret (galaxia_ls_…). The server creates it on first boot; the galaxia CLI,
 	// the desktop app, its daemon and the Vite dev proxy on this computer read it.
 	LocalSecretFile string
 

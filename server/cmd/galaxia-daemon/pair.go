@@ -367,6 +367,13 @@ func ensureService(mgr serviceManager, label, configPath string, out io.Writer) 
 		Home:       home,
 		Env:        captureEnv(os.Getenv, home),
 	}
+	// TON-187: an install from before the rename (ai.ton618.daemon / ton618-daemon.service) is
+	// removed before the new unit is written, so only one daemon service ever runs.
+	if removed, err := mgr.RemoveLegacy(); err != nil {
+		return false, fatalf("remove old service: %v", err)
+	} else if removed {
+		fmt.Fprintf(out, "Removed the old service (%s).\n", legacyUnitName(mgr.Kind()))
+	}
 	changed, err = mgr.Install(spec)
 	if err != nil {
 		return false, fatalf("install %s: %v", mgr.Describe(), err)

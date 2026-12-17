@@ -24,8 +24,9 @@ import { badPathResponse, isDecodablePath } from "@galaxia/ui/lib/bad-path"
  * Go server, and the browser authenticates with its own session cookie.
  */
 const DEV = process.env.NODE_ENV === "development"
-const DEV_MOCK = /^(1|true|yes)$/i.test(process.env.GALAXIA_DEV_MOCK?.trim() ?? "")
-const SERVER_URL = (process.env.GALAXIA_SERVER_URL || "http://127.0.0.1:8618").replace(/\/+$/, "")
+// TON-187: the TON618_* names are still read as a fallback (GALAXIA_* wins when both are set).
+const DEV_MOCK = /^(1|true|yes)$/i.test((process.env.GALAXIA_DEV_MOCK ?? process.env.TON618_DEV_MOCK)?.trim() ?? "")
+const SERVER_URL = (process.env.GALAXIA_SERVER_URL || process.env.TON618_SERVER_URL || "http://127.0.0.1:8618").replace(/\/+$/, "")
 
 function isLocalTarget(target: string): boolean {
   try {
@@ -38,16 +39,21 @@ function isLocalTarget(target: string): boolean {
 
 /** Read per request: the server creates the file on first boot, possibly after Next started. */
 function localSecret(): string | undefined {
-  const configured = process.env.GALAXIA_LOCAL_SECRET_FILE?.trim()
-  const file = configured
-    ? configured.replace(/^~(?=$|\/)/, homedir())
-    : path.join(homedir(), ".galaxia", "local-secret")
-  try {
-    const secret = readFileSync(file, "utf8").trim()
-    return secret.startsWith("galaxia_ls_") ? secret : undefined
-  } catch {
-    return undefined
+  const configured =
+    process.env.GALAXIA_LOCAL_SECRET_FILE?.trim() || process.env.TON618_LOCAL_SECRET_FILE?.trim()
+  const files = configured
+    ? [configured.replace(/^~(?=$|\/)/, homedir())]
+    : [path.join(homedir(), ".galaxia", "local-secret"), path.join(homedir(), ".ton618", "local-secret")]
+  for (const file of files) {
+    try {
+      const secret = readFileSync(file, "utf8").trim()
+      // Secrets minted before TON-187 start with ton_ls_: still accepted.
+      if (secret.startsWith("galaxia_ls_") || secret.startsWith("ton_ls_")) return secret
+    } catch {
+      // try the next location
+    }
   }
+  return undefined
 }
 
 /** The paths the dev bridge rewrites (the old matcher: /api/:path*, /ws/:path*). */

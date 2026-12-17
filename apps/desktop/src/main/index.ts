@@ -28,7 +28,9 @@ import { BrowserManager } from "./browser/manager";
 import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
 import { isTrustedSender, registerAppWebContents, setAppRendererEntry } from "./ipc-guard";
-import { buildAppCsp, findDeepLinkArg, parseGalaxiaDeepLink } from "./security";
+import { applyLegacyEnv } from "./env-compat";
+import { migrateLegacyUserData } from "./profile-migration";
+import { buildAppCsp, deepLinkSchemesFor, findDeepLinkArg, parseGalaxiaDeepLink } from "./security";
 import { DESKTOP_PROFILE } from "../shared/profile";
 import { SERVICE_LABEL_DEFAULT } from "./daemon-service";
 import { ServerManager } from "./server-manager";
@@ -42,6 +44,10 @@ import {
   snapshotWindowState,
   windowStateFilePath,
 } from "./window-state";
+
+// TON-187: TON618_* env vars still work (copied to GALAXIA_* with one deprecation line).
+// Must run before anything below reads the environment.
+applyLegacyEnv();
 
 function appendMissingPathDirs(
   currentPath: string,
@@ -142,16 +148,21 @@ function readLoginItemOptOut(): boolean {
 
 /** The local owner secret galaxia-server writes on this computer (undefined when absent). */
 function readLocalSecret(): string | undefined {
-  const configured = process.env.GALAXIA_LOCAL_SECRET_FILE?.trim();
-  const file = configured
-    ? configured.replace(/^~(?=$|\/)/, homedir())
-    : join(homedir(), ".galaxia", "local-secret");
-  try {
-    const secret = readFileSync(file, "utf8").trim();
-    return secret.startsWith("galaxia_ls_") ? secret : undefined;
-  } catch {
-    return undefined;
+  const configured =
+    process.env.GALAXIA_LOCAL_SECRET_FILE?.trim() || process.env.TON618_LOCAL_SECRET_FILE?.trim();
+  const files = configured
+    ? [configured.replace(/^~(?=$|\/)/, homedir())]
+    : [join(homedir(), ".galaxia", "local-secret"), join(homedir(), ".ton618", "local-secret")];
+  for (const file of files) {
+    try {
+      const secret = readFileSync(file, "utf8").trim();
+      // Secrets minted before TON-187 start with ton_ls_: still accepted.
+      if (secret.startsWith("galaxia_ls_") || secret.startsWith("ton_ls_")) return secret;
+    } catch {
+      // try the next location
+    }
   }
+  return undefined;
 }
 
 /** Whether url targets the API server this app talks to, on a loopback host. */
@@ -583,6 +594,14 @@ function createMainWindow(): BrowserWindow {
 const userDataOverride = process.env.GALAXIA_DESKTOP_USER_DATA?.trim();
 if (userDataOverride) {
   app.setPath("userData", userDataOverride);
+} else {
+  // TON-187: first launch of Galaxia moves the old "TON 618" profile (login, window state,
+  // updater preferences) to the new userData directory.
+  try {
+    migrateLegacyUserData(app.getPath("appData"), join);
+  } catch (err) {
+    console.warn("[galaxia:desktop] could not migrate the old profile:", err);
+  }
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -593,17 +612,21 @@ if (!gotSingleInstanceLock) {
   // profile (GALAXIA_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
   // installed app.
   // A build whose profile has no scheme (TON-190) signs in inside the app only.
-  const scheme = DESKTOP_PROFILE.protocol;
-  if (userDataOverride || !scheme) {
+  // The public build (scheme "galaxia") also keeps the pre-rename ton618:// scheme for this
+  // release (TON-187), so links from an older server or bookmark still open the app.
+  const schemes = deepLinkSchemesFor(DESKTOP_PROFILE.protocol);
+  if (userDataOverride || schemes.length === 0) {
     // Leave the OS registration alone.
   } else if (process.defaultApp) {
     if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient(scheme, process.execPath, [
-        resolve(process.argv[1]!),
-      ]);
+      for (const scheme of schemes) {
+        app.setAsDefaultProtocolClient(scheme, process.execPath, [resolve(process.argv[1]!)]);
+      }
     }
   } else {
-    app.setAsDefaultProtocolClient(scheme);
+    for (const scheme of schemes) {
+      app.setAsDefaultProtocolClient(scheme);
+    }
   }
 
   // macOS deep links arrive via open-url (potentially before whenReady completes).

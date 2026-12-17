@@ -19,7 +19,7 @@ import (
 
 // Boot paths inside a machine.
 const (
-	LogDir      = WorkspaceRoot + "/.galaxia/logs"
+	LogDir      = WorkspaceRoot + "/.ton618/logs"
 	BootLogFile = LogDir + "/boot.log"
 	// EventBootWarning is the telemetry event for a degraded boot (failed phase, startup entry
 	// not ready); the machine still comes up.

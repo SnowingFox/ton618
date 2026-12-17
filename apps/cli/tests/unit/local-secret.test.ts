@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   isLocalApiUrl,
   missingCredentialHint,
   readLocalSecret,
@@ -38,7 +38,7 @@ const sentAuthorization = async (
     return new Response('{"kind":"local_owner"}', { status: 200 });
   }) as typeof fetch;
   try {
-    const runtime = createTonCommandRuntime('/repo', { env, readConfig: () => config });
+    const runtime = createGalaxiaCommandRuntime('/repo', { env, readConfig: () => config });
     await runtime.createClient({ apiUrl }).whoami();
   } finally {
     globalThis.fetch = original;

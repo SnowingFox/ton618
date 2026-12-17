@@ -60,10 +60,10 @@ func TestAllowedAppOrigin(t *testing.T) {
 		"http://127.0.0.1:5178":       true,
 		"http://localhost:8618":       true,
 		"https://localhost":           true,
-		"app://galaxia":                true,
+		"app://galaxia":               true,
 		"file://":                     true,
 		"null":                        false,
-		"https://galaxia.example.com":     true, // the configured public URL
+		"https://galaxia.example.com": true, // the configured public URL
 		"https://evil.example":        false,
 		"http://127.0.0.1.evil.com":   false,
 		"http://host.docker.internal": false,

@@ -81,11 +81,24 @@ const GIT_TEST_TIMEOUT_MS = 60_000;
 describe('galaxia prs branch-chain layers', () => {
   test('parseLayerConfig reads parent, parent sha and landed keys', () => {
     const m = parseLayerConfig(
-      'branch.feat/a.ton-parent main\nbranch.feat/a.ton-parent-sha abc\nbranch.feat/b.ton-landed feat/a\nbranch.x.remote origin\n'
+      'branch.feat/a.galaxia-parent main\nbranch.feat/a.galaxia-parent-sha abc\nbranch.feat/b.galaxia-landed feat/a\nbranch.x.remote origin\n'
     );
     expect(m.get('feat/a')).toEqual({ parent: 'main', parentSha: 'abc' });
     expect(m.get('feat/b')).toEqual({ landedInto: 'feat/a' });
     expect(m.has('x')).toBe(false);
+  });
+
+  test('parseLayerConfig still reads pre-rename ton-* keys, and the galaxia-* key wins', () => {
+    // TON-187: branches stacked before the rename only carry the ton-* keys.
+    const legacy = parseLayerConfig(
+      'branch.old/a.ton-parent main\nbranch.old/a.ton-parent-sha abc\nbranch.old/b.ton-landed old/a\n'
+    );
+    expect(legacy.get('old/a')).toEqual({ parent: 'main', parentSha: 'abc' });
+    expect(legacy.get('old/b')).toEqual({ landedInto: 'old/a' });
+    const both = parseLayerConfig(
+      'branch.mix.ton-parent main\nbranch.mix.galaxia-parent batch\nbranch.mix.ton-landed old\nbranch.mix.galaxia-landed new\n'
+    );
+    expect(both.get('mix')).toEqual({ parent: 'batch', landedInto: 'new' });
   });
 
   test('computeLayerRestackPlan walks the chain bottom-up and skips landed layers', () => {
@@ -163,8 +176,8 @@ describe('galaxia prs branch-chain layers', () => {
     expect(land1.code).toBe(0);
     expect(land1.out).toContain('Landed l1 into batch/x (fast-forward)');
     expect(land1.out).toContain('Re-parented onto batch/x and restacked:');
-    expect(git(repo, 'config', '--get', 'branch.l2.ton-parent')).toBe('batch/x');
-    expect(git(repo, 'config', '--get', 'branch.l1.ton-landed')).toBe('batch/x');
+    expect(git(repo, 'config', '--get', 'branch.l2.galaxia-parent')).toBe('batch/x');
+    expect(git(repo, 'config', '--get', 'branch.l1.galaxia-landed')).toBe('batch/x');
 
     const land2 = await run(wt.l2!, 'prs', 'land', '--squash', '--message', 'Layer 2');
     expect(land2.code).toBe(0);

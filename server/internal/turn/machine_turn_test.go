@@ -276,7 +276,7 @@ func TestMachineTurnSyncsTheCLIAndPutsItFirstOnPATH(t *testing.T) {
 	if !strings.HasPrefix(req.ExtraEnv["PATH"], wrapperDir+":") {
 		t.Fatalf("machine turn PATH = %q, want %s first", req.ExtraEnv["PATH"], wrapperDir)
 	}
-	out, err := exec.Command("sh", "-c", "PATH="+req.ExtraEnv["PATH"]+" HOME="+f.mach.home+" ton").CombinedOutput()
+	out, err := exec.Command("sh", "-c", "PATH="+req.ExtraEnv["PATH"]+" HOME="+f.mach.home+" galaxia").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "galaxia test" {
 		t.Fatalf("`galaxia` on the agent PATH = %q, %v", out, err)
 	}

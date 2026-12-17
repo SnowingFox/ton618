@@ -123,7 +123,7 @@ describe("folder browser paths", () => {
     expect(splitBrowseInput("~/")).toEqual({ dir: "~/", filter: "" });
     expect(splitBrowseInput("~")).toEqual({ dir: "~/", filter: "" });
     expect(splitBrowseInput("~/de")).toEqual({ dir: "~/", filter: "de" });
-    expect(splitBrowseInput("/Users/me/dev/ton")).toEqual({ dir: "/Users/me/dev/", filter: "galaxia" });
+    expect(splitBrowseInput("/Users/me/dev/ton")).toEqual({ dir: "/Users/me/dev/", filter: "ton" });
     expect(splitBrowseInput("web")).toEqual({ dir: "~/", filter: "web" });
   });
 

@@ -133,7 +133,8 @@ export function constantTimeEqual(a: string, b: string): boolean {
 export function isGalaxiaAuthCallbackUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "galaxia:") return false;
+    // ton618: is the pre-rename scheme, still accepted for this release (TON-187).
+    if (parsed.protocol !== "galaxia:" && parsed.protocol !== "ton618:") return false;
     const host = parsed.hostname.toLowerCase();
     const path = parsed.pathname.replace(/\/+$/, "");
     return host === "auth" && path === "/callback";

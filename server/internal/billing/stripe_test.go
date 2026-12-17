@@ -158,18 +158,18 @@ func TestCreateCreditsCheckout(t *testing.T) {
 		t.Fatalf("request headers/path mismatch: auth=%q path=%q ct=%q", gotAuth, gotPath, gotContentType)
 	}
 	want := map[string]string{
-		"mode":                                 "payment",
-		"success_url":                          "https://app.test/ok",
-		"cancel_url":                           "https://app.test/cancel",
-		"client_reference_id":                  "ws-1",
-		"metadata[workspace_id]":               "ws-1",
-		"metadata[kind]":                       "credits_topup",
-		"metadata[amount_micros]":              "25000000",
-		"line_items[0][quantity]":              "1",
-		"line_items[0][price_data][currency]":  "usd",
+		"mode":                                   "payment",
+		"success_url":                            "https://app.test/ok",
+		"cancel_url":                             "https://app.test/cancel",
+		"client_reference_id":                    "ws-1",
+		"metadata[workspace_id]":                 "ws-1",
+		"metadata[kind]":                         "credits_topup",
+		"metadata[amount_micros]":                "25000000",
+		"line_items[0][quantity]":                "1",
+		"line_items[0][price_data][currency]":    "usd",
 		"line_items[0][price_data][unit_amount]": "2500",
-		"customer_creation":                    "always",
-		"customer_email":                       "owner@example.com",
+		"customer_creation":                      "always",
+		"customer_email":                         "owner@example.com",
 	}
 	for k, v := range want {
 		if got := gotForm.Get(k); got != v {
@@ -232,14 +232,14 @@ func TestCreatePlanCheckout(t *testing.T) {
 			t.Fatalf("url = %q", u)
 		}
 		want := map[string]string{
-			"mode":                   "subscription",
-			"customer":               "cus_2",
-			"metadata[workspace_id]": "ws-2",
-			"metadata[kind]":         "plan_subscription",
-			"metadata[plan_id]":      "pro",
-			"metadata[interval]":     "annual",
-			"metadata[price_id]":     "price_pro_yr",
-			"line_items[0][price]":   "price_pro_yr",
+			"mode":                    "subscription",
+			"customer":                "cus_2",
+			"metadata[workspace_id]":  "ws-2",
+			"metadata[kind]":          "plan_subscription",
+			"metadata[plan_id]":       "pro",
+			"metadata[interval]":      "annual",
+			"metadata[price_id]":      "price_pro_yr",
+			"line_items[0][price]":    "price_pro_yr",
 			"line_items[0][quantity]": "1",
 		}
 		for k, v := range want {

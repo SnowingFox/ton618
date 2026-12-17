@@ -95,7 +95,7 @@ type BotPullRequestsResponse struct {
 }
 
 // BranchLayer is one branch's place in a stacked-diff chain, read from git metadata
-// (branch.<name>.ton-parent / ton-landed) on the checkout that holds it.
+// (branch.<name>.galaxia-parent / galaxia-landed) on the checkout that holds it.
 type BranchLayer struct {
 	Branch string `json:"branch"`
 	// Parent is the branch this layer is stacked on (another layer, a batch branch or trunk);

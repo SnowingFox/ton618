@@ -1619,7 +1619,7 @@ func (s *Server) agentSenderThread(r *http.Request) (protocol.Thread, bool) {
 	case auth.PrincipalTurn:
 		threadID = strings.TrimSpace(p.ThreadID)
 	case auth.PrincipalLocalOwner:
-		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		threadID = actingThreadFrom(r)
 	}
 	if threadID == "" || s.db == nil {
 		return protocol.Thread{}, false
@@ -2337,7 +2337,7 @@ func (s *Server) isAgentRequestFor(r *http.Request, bot protocol.Thread) bool {
 	case auth.PrincipalTurn:
 		return true
 	case auth.PrincipalLocalOwner:
-		acting := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		acting := actingThreadFrom(r)
 		if acting == "" {
 			return false
 		}

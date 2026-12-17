@@ -47,6 +47,40 @@ func AgentEnv(thread protocol.Thread, apiURL string) map[string]string {
 	return env
 }
 
+// LegacyEnvPrefix is the pre-rename (TON-187) environment prefix. Agents still running the
+// previous CLI read TON618_*; both names are injected for this release and the TON618_* names
+// are deprecated.
+const LegacyEnvPrefix = "TON618_"
+
+// IsReservedEnvKey reports whether k is one of the platform's own environment variables
+// (GALAXIA_*, or the deprecated TON618_* alias): a bot's EnvVars or a project's setup.json
+// may not set those.
+func IsReservedEnvKey(k string) bool {
+	up := strings.ToUpper(strings.TrimSpace(k))
+	return strings.HasPrefix(up, "GALAXIA_") || strings.HasPrefix(up, LegacyEnvPrefix)
+}
+
+// WithLegacyEnvAliases returns a copy of env with a deprecated TON618_* twin for every
+// GALAXIA_* entry (GALAXIA_TOKEN -> TON618_TOKEN, ...). The turn environment is injected under
+// both names for one release so agents still running the old `ton` CLI keep working; existing
+// TON618_* entries are never overwritten.
+func WithLegacyEnvAliases(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env)*2)
+	for k, v := range env {
+		out[k] = v
+	}
+	for k, v := range env {
+		if !strings.HasPrefix(k, "GALAXIA_") {
+			continue
+		}
+		legacy := LegacyEnvPrefix + strings.TrimPrefix(k, "GALAXIA_")
+		if _, exists := out[legacy]; !exists {
+			out[legacy] = v
+		}
+	}
+	return out
+}
+
 // BuildAgentWorkspaceBrief is the short (<=10 lines) system note for non-captain threads,
 // only added when the `galaxia` CLI is resolvable on the target.
 func BuildAgentWorkspaceBrief(thread protocol.Thread) string {
@@ -88,7 +122,7 @@ func (p *galaxiaCLIProbe) available(ctx context.Context, targetID string, execTa
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	res, err := execTarget.ExecOnce(probeCtx, target.ExecRequest{
-		Command: "command -v ton >/dev/null 2>&1",
+		Command: "command -v galaxia >/dev/null 2>&1",
 		Shell:   true,
 		Timeout: 4 * time.Second,
 	})

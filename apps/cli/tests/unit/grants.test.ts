@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConnectorInfo, PermissionGrant } from '@galaxia/core/protocol';
 import { buildCli, runCli } from '../../src/cli/app';
-import { createTonCommandRuntime } from '../../src/runtime';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
 import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
@@ -230,7 +230,7 @@ describe('galaxia grants connectors / discover', () => {
   });
 
   test('top-level `galaxia connectors` belongs to bot connectors, not permission grants', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const conn = cli.commands.find((c) => c.name === 'connectors');
     expect(conn?.description.toLowerCase()).toContain('external conversations');
   });

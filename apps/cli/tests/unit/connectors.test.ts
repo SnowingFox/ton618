@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { buildCli, runCli } from '../../src/cli/app';
 import { agentSetupLine, buildAgentContext } from '../../src/cli/agent-context';
 import { renderHelp } from '../../src/cli/help';
-import { createTonCommandRuntime } from '../../src/runtime';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
 import { stripAnsi } from '../../src/ui/format';
 import { createTestRuntime } from './helpers';
 
@@ -187,7 +187,7 @@ describe('connectors command', () => {
   });
 
   test('help lists connectors and agent-context', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const root = stripAnsi(renderHelp(cli));
     expect(root).toContain('connectors reply');
     expect(root).toContain('agent-context');
@@ -217,7 +217,7 @@ describe('agent-context', () => {
       'Your setup: bot bot-1, no project set. Work only in the project your owner names; never infer it from what is on disk. Details: `galaxia bots show`.'
     );
     expect(agentSetupLine({ GALAXIA_THREAD_ID: 't-1', GALAXIA_PROJECT_ID: 'p-1' })).toBeUndefined();
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     expect('setup' in buildAgentContext(cli, {})).toBe(false);
   });
 
@@ -240,7 +240,7 @@ describe('agent-context', () => {
   });
 
   test('matches cac registrations and enriches them with help-data', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const schema = buildAgentContext(cli);
     const registered = cli.commands.filter((c) => c.name !== '').map((c) => c.name).sort();
     expect(schema.commands.map((c) => c.command).sort()).toEqual(registered);

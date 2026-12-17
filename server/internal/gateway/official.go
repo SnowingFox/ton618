@@ -28,7 +28,16 @@ import (
 )
 
 // RequestIDHeader carries the gateway request id on the response and the upstream request.
+// LegacyRequestIDHeader is its pre-rename (TON-187) name: read and written alongside the new
+// one so a server and gateway of different vintages keep talking during a rolling deploy.
 const RequestIDHeader = "X-Galaxia-Request-Id"
+const LegacyRequestIDHeader = "X-Ton618-Request-Id"
+
+// setRequestIDHeader sets the request id under the current and the pre-rename header name.
+func setRequestIDHeader(h http.Header, id string) {
+	h.Set(RequestIDHeader, id)
+	h.Set(LegacyRequestIDHeader, id)
+}
 
 // OfficialRouteID is the route id of official-gateway models (provider.OfficialSource).
 const OfficialRouteID = "official"
@@ -309,7 +318,7 @@ func newRequestID() string { return "gwr_" + strings.ReplaceAll(uuid.NewString()
 func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 	start := g.now()
 	reqID := newRequestID()
-	w.Header().Set(RequestIDHeader, reqID)
+	setRequestIDHeader(w.Header(), reqID)
 	endpoint, ok := checkEndpoint(w, r, chi.URLParam(r, "*"))
 	if !ok {
 		return
@@ -525,7 +534,7 @@ func checkEndpoint(w http.ResponseWriter, r *http.Request, rest string) (string,
 func (g *ModelGateway) authenticate(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	tok := auth.BearerToken(r)
 	if tok == "" {
-		writeGatewayError(w, http.StatusUnauthorized, "unauthorized", "missing API key: send Authorization: Bearer ton_sk_…")
+		writeGatewayError(w, http.StatusUnauthorized, "unauthorized", "missing API key: send Authorization: Bearer galaxia_sk_…")
 		return auth.Principal{}, false
 	}
 	if g.auth == nil {
@@ -668,7 +677,7 @@ func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
 					upReq.Header.Set(k, v)
 				}
 			}
-			upReq.Header.Set(RequestIDHeader, c.reqID)
+			setRequestIDHeader(upReq.Header, c.reqID)
 			upReq.Header.Set("Traceparent", telemetry.Traceparent(sc.TraceID, sc.SpanID))
 			if len(c.body) > 0 && upReq.Header.Get("Content-Type") == "" {
 				upReq.Header.Set("Content-Type", "application/json")
@@ -762,7 +771,7 @@ func (g *ModelGateway) copyResponse(mw *meteredWriter, resp *http.Response, reqI
 		}
 		h[k] = vs
 	}
-	h.Set(RequestIDHeader, reqID)
+	setRequestIDHeader(h, reqID)
 	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		h.Set("X-Accel-Buffering", "no")
 		h.Set("Cache-Control", "no-cache")
@@ -800,8 +809,8 @@ func (g *ModelGateway) viaRelay(mw *meteredWriter, r *http.Request, c call) {
 	if c.setAuth != nil {
 		c.setAuth(req.Header)
 	}
-	req.Header.Set(RequestIDHeader, c.reqID)
-	mw.Header().Set(RequestIDHeader, c.reqID)
+	setRequestIDHeader(req.Header, c.reqID)
+	setRequestIDHeader(mw.Header(), c.reqID)
 	userID := c.ownerUserID
 	if userID == "" {
 		userID = c.p.UserID
@@ -825,7 +834,7 @@ func copyRequestHeaders(dst, src http.Header) {
 		switch strings.ToLower(k) {
 		case "authorization", "x-api-key", "cookie", "accept-encoding", "traceparent", "tracestate",
 			"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "true-client-ip", "forwarded",
-			strings.ToLower(RequestIDHeader):
+			strings.ToLower(RequestIDHeader), strings.ToLower(LegacyRequestIDHeader):
 			continue
 		}
 		if isHopByHop(k) {

@@ -108,7 +108,8 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	}
 	// 8000: wake-ups and automations (TON-168) and outcomes (TON-169) each add one tool line
 	// and one rule.
-	if len(got) > 8000 {
+	// 8500: the TON-187 rename turned every `ton` command into `galaxia` (+4 chars each).
+	if len(got) > 8500 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {

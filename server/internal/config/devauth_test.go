@@ -39,10 +39,10 @@ func TestDevAuthStartupGuard(t *testing.T) {
 		{"public url lan", func(c *config.Config) { c.PublicURL = "http://10.0.0.5:8628" }, "GALAXIA_PUBLIC_URL"},
 		{"live database", func(c *config.Config) {
 			c.DatabaseURL = "postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable"
-		}, `live "galaxia" database`},
+		}, `live "ton618" database`},
 		{"live database keyword dsn", func(c *config.Config) {
-			c.DatabaseURL = "host=127.0.0.1 port=5438 user=galaxia dbname=galaxia"
-		}, `live "galaxia" database`},
+			c.DatabaseURL = "host=127.0.0.1 port=5438 user=ton618 dbname=ton618"
+		}, `live "ton618" database`},
 		{"no database name", func(c *config.Config) { c.DatabaseURL = "postgres://127.0.0.1:5438" }, "database name"},
 	} {
 		cfg := devAuthCfg()
@@ -97,10 +97,10 @@ func TestDevAuthLoadFromEnv(t *testing.T) {
 
 func TestDatabaseNameAndMockEmail(t *testing.T) {
 	for dsn, want := range map[string]string{
-		"postgres://u:p@h:5438/ton618?sslmode=disable": "galaxia",
+		"postgres://u:p@h:5438/ton618?sslmode=disable": "ton618",
 		"postgres://u:p@h:5438/ton618_dev":             "ton618_dev",
-		"postgresql://h/x?dbname=galaxia":               "galaxia",
-		"host=h dbname='galaxia_wt_auth' user=u":        "galaxia_wt_auth",
+		"postgresql://h/x?dbname=ton618":               "ton618",
+		"host=h dbname='ton618_wt_auth' user=u":        "ton618_wt_auth",
 		"":                                             "",
 	} {
 		if got := config.DatabaseName(dsn); got != want {
@@ -109,11 +109,11 @@ func TestDatabaseNameAndMockEmail(t *testing.T) {
 	}
 	for email, want := range map[string]bool{
 		"alice@mock.galaxia.test":    true,
-		" Bob@MOCK.TON618.TEST ":    true,
+		" Bob@MOCK.GALAXIA.TEST ":    true,
 		"x@sub.mock.galaxia.test":    true,
 		"alice@galaxia.test":         false,
 		"alice@mock.galaxia.test.io": false,
-		"alice@example.com":         false,
+		"alice@example.com":          false,
 	} {
 		if got := config.IsMockEmail(email); got != want {
 			t.Fatalf("IsMockEmail(%q) = %v, want %v", email, got, want)

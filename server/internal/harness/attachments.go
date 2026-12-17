@@ -220,7 +220,7 @@ func IsEntityMention(kind string) bool {
 }
 
 // mentionHint renders one @-mentioned entity as a line that tells the agent what it is and how
-// to look at it with the ton CLI.
+// to look at it with the galaxia CLI.
 func mentionHint(att protocol.TurnAttachment) string {
 	name := strings.TrimSpace(att.Name)
 	ref := strings.TrimSpace(att.Ref)

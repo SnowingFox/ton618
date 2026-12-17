@@ -155,10 +155,10 @@ func (c *Coordinator) classifyErrorForTurn(
 //     unsupported model) are preserved unmasked even on the managed official gateway.
 //  3. LLM / gateway / auth / network errors are routed by ownership:
 //     - Managed / official gateway (or internal platform relay auth error): masked behind
-//       `gateway_connection_error` with a calm generic message (`Sanitized: true` so the caller
-//       logs the full raw error server-side).
+//     `gateway_connection_error` with a calm generic message (`Sanitized: true` so the caller
+//     logs the full raw error server-side).
 //     - User's own gateway / Magpie / subscription / BYOK: tagged `user_gateway_error` with a
-//       clean source label and the FULL raw error message passed through verbatim.
+//     clean source label and the FULL raw error message passed through verbatim.
 func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 	code := strings.TrimSpace(in.Code)
 	rawMsg := strings.TrimSpace(in.Message)
@@ -345,8 +345,10 @@ func isInternalPlatformRelayError(msg string) bool {
 		strings.Contains(low, "authentication is not configured") ||
 		strings.Contains(low, "auth_unavailable") ||
 		strings.Contains(low, "model routes are not configured") ||
-		strings.Contains(low, "missing api key: send authorization: bearer ton_sk_") ||
-		strings.Contains(low, "ton_tt_")
+		strings.Contains(low, "missing api key: send authorization: bearer galaxia_sk_") ||
+		strings.Contains(low, "missing api key: send authorization: bearer ton_sk_") || // pre-rename (TON-187) message
+		strings.Contains(low, "galaxia_tt_") ||
+		strings.Contains(low, "ton_tt_") // pre-rename (TON-187) token prefix
 }
 
 func isBillingErrorCode(code string) bool {

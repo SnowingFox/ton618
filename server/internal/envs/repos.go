@@ -125,37 +125,46 @@ func ParseLsRemote(out, branch string) (string, string, error) {
 	return resolved, commit, nil
 }
 
-// FetchSetupFile implements RepoInspector.
+// FetchSetupFile implements RepoInspector. The setup file moved from .ton618/setup.json to
+// .galaxia/setup.json in TON-187: a repository that only has the pre-rename file still works.
 func (h *HostRepos) FetchSetupFile(ctx context.Context, repoURL, ref string) ([]byte, bool, error) {
 	slug, ok := GitHubRepo(repoURL)
 	if !ok {
 		return nil, false, fmt.Errorf("%s is not a GitHub repository", repoURL)
 	}
+	data, found, err := h.fetchSetupFileAt(ctx, slug, ref, SetupFilePath)
+	if err != nil || found {
+		return data, found, err
+	}
+	return h.fetchSetupFileAt(ctx, slug, ref, LegacySetupFilePath)
+}
+
+func (h *HostRepos) fetchSetupFileAt(ctx context.Context, slug, ref, path string) ([]byte, bool, error) {
 	if tgt, err := h.host(); err == nil {
 		res, err := tgt.ExecOnce(ctx, target.ExecRequest{
 			Command: "gh",
-			Args:    []string{"api", "-H", "Accept: application/vnd.github+json", fmt.Sprintf("repos/%s/contents/%s?ref=%s", slug, SetupFilePath, ref)},
+			Args:    []string{"api", "-H", "Accept: application/vnd.github+json", fmt.Sprintf("repos/%s/contents/%s?ref=%s", slug, path, ref)},
 			Timeout: 20 * time.Second,
 		})
 		if err == nil && res != nil {
 			if res.ExitCode == 0 {
-				data, err := decodeContents(res.Stdout)
+				data, err := decodeContents(res.Stdout, path)
 				return data, err == nil, err
 			}
 			combined := res.Stdout + res.Stderr
 			if strings.Contains(combined, "Not Found") || strings.Contains(combined, "HTTP 404") {
 				// 404 is either "no such file" or "no access"; the public fallback tells them apart.
-				if data, found, rerr := h.fetchRaw(ctx, slug, ref); rerr == nil {
+				if data, found, rerr := h.fetchRaw(ctx, slug, ref, path); rerr == nil {
 					return data, found, nil
 				}
 				return nil, false, nil
 			}
 		}
 	}
-	return h.fetchRaw(ctx, slug, ref)
+	return h.fetchRaw(ctx, slug, ref, path)
 }
 
-func decodeContents(out string) ([]byte, error) {
+func decodeContents(out, path string) ([]byte, error) {
 	var payload struct {
 		Type     string `json:"type"`
 		Encoding string `json:"encoding"`
@@ -166,10 +175,10 @@ func decodeContents(out string) ([]byte, error) {
 		return nil, fmt.Errorf("decode GitHub contents response: %w", err)
 	}
 	if payload.Type != "" && payload.Type != "file" {
-		return nil, fmt.Errorf("%s is a %s, not a file", SetupFilePath, payload.Type)
+		return nil, fmt.Errorf("%s is a %s, not a file", path, payload.Type)
 	}
 	if payload.Size > MaxSetupFileBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", SetupFilePath, MaxSetupFileBytes)
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, MaxSetupFileBytes)
 	}
 	if payload.Encoding != "base64" {
 		return []byte(payload.Content), nil
@@ -177,7 +186,7 @@ func decodeContents(out string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(strings.ReplaceAll(payload.Content, "\n", ""))
 }
 
-func (h *HostRepos) fetchRaw(ctx context.Context, slug, ref string) ([]byte, bool, error) {
+func (h *HostRepos) fetchRaw(ctx context.Context, slug, ref, path string) ([]byte, bool, error) {
 	base := strings.TrimRight(h.RawBaseURL, "/")
 	if base == "" {
 		base = "https://raw.githubusercontent.com"
@@ -186,20 +195,20 @@ func (h *HostRepos) fetchRaw(ctx context.Context, slug, ref string) ([]byte, boo
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s/%s/%s", base, slug, ref, SetupFilePath), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s/%s/%s", base, slug, ref, path), nil)
 	if err != nil {
 		return nil, false, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s from GitHub: %w", SetupFilePath, err)
+		return nil, false, fmt.Errorf("read %s from GitHub: %w", path, err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, false, nil
 	case resp.StatusCode != http.StatusOK:
-		return nil, false, fmt.Errorf("read %s from GitHub: HTTP %d", SetupFilePath, resp.StatusCode)
+		return nil, false, fmt.Errorf("read %s from GitHub: HTTP %d", path, resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxSetupFileBytes+1))
 	if err != nil {

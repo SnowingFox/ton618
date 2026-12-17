@@ -89,7 +89,7 @@ for p in /workspace/app /workspace/.ton618/worktrees/app/wt; do
 	echo "-- modes"; git ls-files -co --exclude-standard -z | grep -zv 'big.bin' | sort -z | xargs -0 -r stat -c '%a %n'
 done
 echo "== workspace files"
-cd /workspace && find .galaxia/claude scratch notes.txt -type f -print0 | sort -z | xargs -0 -r sha256sum
+cd /workspace && find .ton618/claude scratch notes.txt -type f -print0 | sort -z | xargs -0 -r sha256sum
 `
 
 func TestDockerCheckpointCaptureRestoreRoundTrip(t *testing.T) {

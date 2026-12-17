@@ -319,7 +319,7 @@ func ParseCaptureTar(ctx context.Context, r io.Reader, store blobstore.Store, wo
 	}
 
 	// Assign workspace files: the deepest checkout containing them, else Claude / scratch.
-	claudePrefix := ".galaxia/claude/"
+	claudePrefix := ".ton618/claude/"
 	for _, f := range files {
 		abs := ws + "/" + f.rel
 		best := -1

@@ -111,7 +111,7 @@ describe('galaxia github-app', () => {
     expect(requests[0]?.query).toBe('?refresh=1');
     const text = plain(output.stdout);
     expect(text).toContain('GitHub App: galaxia-ab12cd (galaxia-ab12cd, app 123)');
-    expect(text).toMatch(/5\s+SnowingFox\s+User\s+1 selected\s+SnowingFox\/galaxia/);
+    expect(text).toMatch(/5\s+SnowingFox\s+User\s+1 selected\s+SnowingFox\/ton618/);
     expect(text.indexOf('SnowingFox  ')).toBeLessThan(text.indexOf('zeta'));
     output.stdout = '';
     expect(await runCli(galaxia('github-app', '--json'), '/repo', runtime)).toBe(0);

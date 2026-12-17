@@ -146,7 +146,7 @@ func newService(t *testing.T, mode string) (*auth.Service, *memStore, *clock, *k
 var owner = auth.Principal{Kind: auth.PrincipalLocalOwner, WorkspaceID: "default", UserID: "u-owner", Role: auth.RoleOwner}
 
 func TestSecretShapeAndHashing(t *testing.T) {
-	re := regexp.MustCompile(`^ton_sk_[0-9A-Za-z]{43}$`)
+	re := regexp.MustCompile(`^galaxia_sk_[0-9A-Za-z]{43}$`)
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
 		s, err := auth.NewSecret(auth.APIKeyPrefix)
@@ -163,7 +163,7 @@ func TestSecretShapeAndHashing(t *testing.T) {
 		if h := auth.HashSecret(s); len(h) != 64 || h != auth.HashSecret(s) || h == auth.HashSecret(s+"x") {
 			t.Fatalf("hash of %q: %q", s, h)
 		}
-		if p := auth.DisplayPrefix(s); len(p) != 13 || !strings.HasPrefix(s, p) {
+		if p := auth.DisplayPrefix(s); len(p) != 17 || !strings.HasPrefix(s, p) {
 			t.Fatalf("prefix %q of %q", p, s)
 		}
 	}
@@ -177,7 +177,7 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(created.Secret, auth.APIKeyPrefix) || created.Key.Prefix != created.Secret[:13] || created.Key.ExpiresAt == "" {
+	if !strings.HasPrefix(created.Secret, auth.APIKeyPrefix) || created.Key.Prefix != created.Secret[:17] || created.Key.ExpiresAt == "" {
 		t.Fatalf("created %+v", created)
 	}
 	row := store.keys[created.Key.ID]

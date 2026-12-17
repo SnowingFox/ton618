@@ -55,6 +55,19 @@ import (
 
 func main() {
 	logger := log.New(os.Stderr, "[galaxia-server] ", log.LstdFlags)
+	// TON-187: TON618_* env vars still work (copied to GALAXIA_* with one deprecation line),
+	// and a pre-rename ~/.ton618 is moved to ~/.galaxia (symlink ~/.ton618 -> ~/.galaxia left
+	// behind so absolute paths stored in the database keep resolving). Both must run before
+	// anything reads the environment or resolves a default path.
+	config.NormalizeLegacyEnv(logger.Printf)
+	if home, err := os.UserHomeDir(); err == nil {
+		moved, err := config.MigrateLegacyHome(home)
+		if err != nil {
+			logger.Printf("warning: config dir migration: %v", err)
+		} else if moved {
+			logger.Printf("moved %s to %s (symlink %s -> %s left in place)", config.LegacyHomeDir(home), config.HomeDir(home), config.LegacyHomeDir(home), config.HomeDir(home))
+		}
+	}
 	execPath := hotreload.ResolveExecutable()
 	cfg := config.Load()
 	if len(os.Args) > 1 && (os.Args[1] == "seal-secrets" || os.Args[1] == "unseal-secrets") {

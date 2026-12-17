@@ -148,7 +148,7 @@ func (g *Gateway) serveModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, endpoint, http.StatusNotFound, gatewayapi.CodeInvalidRequest, "unsupported endpoint")
 		return
 	}
-	p, err := gatewayapi.VerifyPrincipal(r.Header.Get(gatewayapi.PrincipalHeader), g.cfg.PrincipalKey, start)
+	p, err := gatewayapi.VerifyPrincipal(gatewayapi.HeaderValue(r.Header, gatewayapi.PrincipalHeader, gatewayapi.LegacyPrincipalHeader), g.cfg.PrincipalKey, start)
 	if err != nil {
 		writeError(w, endpoint, http.StatusUnauthorized, gatewayapi.CodeUnauthorized, "invalid principal")
 		return
@@ -157,7 +157,7 @@ func (g *Gateway) serveModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, endpoint, http.StatusUnauthorized, gatewayapi.CodeUnauthorized, "principal replayed")
 		return
 	}
-	w.Header().Set(gatewayapi.RequestIDHeader, p.RequestID)
+	gatewayapi.SetHeaderBoth(w.Header(), gatewayapi.RequestIDHeader, gatewayapi.LegacyRequestIDHeader, p.RequestID)
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20+1))
 	if err != nil || len(body) > 32<<20 {
@@ -260,6 +260,7 @@ func (c *call) run(w http.ResponseWriter, r *http.Request, targets []string, key
 			}
 			if code == gatewayapi.CodeSupplyExhausted && resp.Header.Get("X-Magpie-Resets-At") != "" {
 				w.Header().Set("X-Galaxia-Resets-At", resp.Header.Get("X-Magpie-Resets-At"))
+				w.Header().Set("X-Ton618-Resets-At", resp.Header.Get("X-Magpie-Resets-At")) // pre-rename (TON-187) name
 			}
 			break
 		}
@@ -351,7 +352,7 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 		}
 		h[k] = vs
 	}
-	h.Set(gatewayapi.RequestIDHeader, c.p.RequestID)
+	gatewayapi.SetHeaderBoth(h, gatewayapi.RequestIDHeader, gatewayapi.LegacyRequestIDHeader, c.p.RequestID)
 	sse := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
 	if sse {
 		h.Set("Cache-Control", "no-cache")

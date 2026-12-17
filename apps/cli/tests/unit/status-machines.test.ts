@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { buildCli, runCli } from '../../src/cli/app';
 import { renderHelp } from '../../src/cli/help';
-import { createTonCommandRuntime } from '../../src/runtime';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
 import { ALL_MACHINES, apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
@@ -82,7 +82,7 @@ describe('galaxia status with cloud machines', () => {
 
 describe('help for the machines round groups', () => {
   test('every group and alias has detailed help', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const cases: Array<[string, string[]]> = [
       ['machines', ['galaxia machines', 'machines wake <id> [--wait]', 'machines sizes', 'Aliases: "machine", "m"']],
       ['m', ['galaxia machines']],

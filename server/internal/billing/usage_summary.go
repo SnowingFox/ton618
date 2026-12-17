@@ -33,9 +33,9 @@ import (
 
 // Usage summary sources (the page's "All sources" dropdown).
 const (
-	SummarySourceAll    = "all"
+	SummarySourceAll     = "all"
 	SummarySourceGalaxia = "galaxia" // billed by galaxia: Official route and credits
-	SummarySourceOwn    = "own"    // own plans and keys: subscription, Magpie, BYOK
+	SummarySourceOwn     = "own"     // own plans and keys: subscription, Magpie, BYOK
 )
 
 // Usage summary bucket sizes.

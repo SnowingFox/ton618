@@ -18,7 +18,7 @@ describe("pr-refs", () => {
     expect(extractPullRequestRefsFromText(text)).toEqual([
       {
         owner: "SnowingFox",
-        repo: "galaxia",
+        repo: "ton618",
         fullRepo: "SnowingFox/ton618",
         number: 137,
         url: "https://github.com/SnowingFox/ton618/pull/137",
@@ -55,7 +55,7 @@ describe("pr-refs", () => {
     const live: PullRequestInfo[] = [
       {
         number: 23,
-        repo: "galaxia",
+        repo: "ton618",
         fullRepo: "SnowingFox/ton618",
         title: "Stack tests",
         url: "https://github.com/SnowingFox/ton618/pull/23",
@@ -66,7 +66,7 @@ describe("pr-refs", () => {
     const resolved = resolvePullRequestRefs(refs, live);
     expect(resolved[0]?.state).toBe("merged");
     expect(resolved[0]?.title).toBe("Stack tests");
-    expect(formatPRLabel(resolved[0]!)).toBe("galaxia#23");
+    expect(formatPRLabel(resolved[0]!)).toBe("ton618#23");
     expect(formatPRLabel(resolved[0]!, true)).toBe("#23");
   });
 

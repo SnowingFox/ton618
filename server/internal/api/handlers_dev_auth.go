@@ -30,6 +30,9 @@ import (
 // MockSessionHeader marks responses served to a developer mock sign-in principal.
 const MockSessionHeader = "X-Galaxia-Mock-Session"
 
+// LegacyMockSessionHeader is the pre-rename (TON-187) name, still set on responses.
+const LegacyMockSessionHeader = "X-Ton618-Mock-Session"
+
 // Mock team workspace shared by the team-* and invited personas.
 const (
 	mockTeamWorkspaceID   = "ws-mock-team"
@@ -135,6 +138,7 @@ func (s *Server) setMockSessionCookie(w http.ResponseWriter, value string, exp t
 
 func clearMockSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: auth.MockSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: auth.LegacyMockSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 // GET /api/dev/auth/personas
@@ -295,7 +299,7 @@ func (s *Server) handleDevAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setMockSessionCookie(w, cookieVal, exp)
-	w.Header().Set(MockSessionHeader, "1")
+	setMockSessionHeader(w)
 	personaID := ""
 	if persona != nil {
 		personaID = persona.ID

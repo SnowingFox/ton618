@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { buildCli, runCli } from '../../src/cli/app';
 import { renderHelp, renderTree } from '../../src/cli/help';
-import { createTonCommandRuntime } from '../../src/runtime';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
 import { BANNER_LINES, renderLogo } from '../../src/ui/banner';
 import { padVisible, stripAnsi, truncate, visibleLength } from '../../src/ui/format';
 import { createTestRuntime } from './helpers';
@@ -32,7 +32,7 @@ describe('help & banner rendering', () => {
   });
 
   test('renders command tree with --tree and `help --tree`', async () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const tree = stripAnsi(renderTree(cli));
     expect(tree).toContain('├── status');
     expect(tree).toContain('├── threads show');
@@ -45,7 +45,7 @@ describe('help & banner rendering', () => {
   });
 
   test('renders detailed command group help via `galaxia help <group>` and `-h`', async () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const threadsHelp = stripAnsi(renderHelp(cli, 'threads'));
     expect(threadsHelp).toContain('galaxia threads');
     expect(threadsHelp).toContain('threads approve');

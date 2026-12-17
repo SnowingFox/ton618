@@ -8,6 +8,9 @@ import {
   isSameServer,
   isTrustedAppFrame,
   parseGalaxiaDeepLink,
+  isGalaxiaDeepLink,
+  DEEP_LINK_SCHEMES,
+  deepLinkSchemesFor,
   type IpcEventLike,
 } from "./security";
 
@@ -142,6 +145,54 @@ describe("findDeepLinkArg", () => {
   it("finds a galaxia:// argument", () => {
     assert.equal(findDeepLinkArg(["/usr/bin/app", "--flag", "galaxia://auth/callback?x"]), "galaxia://auth/callback?x");
     assert.equal(findDeepLinkArg(["/usr/bin/app", "https://x"]), null);
+  });
+
+  it("finds a pre-rename ton618:// argument too (TON-187)", () => {
+    assert.equal(findDeepLinkArg(["/usr/bin/app", "ton618://auth/callback?x"]), "ton618://auth/callback?x");
+  });
+});
+
+describe("legacy ton618:// deep links (TON-187)", () => {
+  const code = "a".repeat(48);
+  const nonce = "b".repeat(48);
+
+  it("parses a ton618:// auth callback like a galaxia:// one", () => {
+    assert.deepEqual(parseGalaxiaDeepLink(`ton618://auth/callback?code=${code}&nonce=${nonce}`), {
+      kind: "auth-callback",
+      code,
+      nonce,
+    });
+    assert.deepEqual(parseGalaxiaDeepLink(`TON618://auth/callback/?nonce=${nonce}&code=${code}`), {
+      kind: "auth-callback",
+      code,
+      nonce,
+    });
+  });
+
+  it("applies the same strict checks to ton618:// links", () => {
+    for (const input of [
+      `ton618://evil/callback?code=${code}&nonce=${nonce}`,
+      `ton618://auth/other?code=${code}&nonce=${nonce}`,
+      `ton618://user:pw@auth/callback?code=${code}&nonce=${nonce}`,
+      `ton618://auth/callback?code=${code}`,
+      `ton618://auth/callback?code=${code}&nonce=${nonce}&next=https://evil`,
+    ]) {
+      assert.equal(parseGalaxiaDeepLink(input), null, input);
+    }
+  });
+
+  it("registers both schemes for the public galaxia profile, none for a scheme-less profile", () => {
+    assert.deepEqual(deepLinkSchemesFor("galaxia"), ["galaxia", "ton618"]);
+    assert.deepEqual(deepLinkSchemesFor(null), []);
+    assert.deepEqual(deepLinkSchemesFor(""), []);
+    assert.deepEqual(deepLinkSchemesFor("acme"), ["acme"]);
+  });
+
+  it("registers both schemes", () => {
+    assert.deepEqual([...DEEP_LINK_SCHEMES], ["galaxia", "ton618"]);
+    assert.equal(isGalaxiaDeepLink("galaxia://auth/callback"), true);
+    assert.equal(isGalaxiaDeepLink("ton618://auth/callback"), true);
+    assert.equal(isGalaxiaDeepLink("https://example.com"), false);
   });
 });
 

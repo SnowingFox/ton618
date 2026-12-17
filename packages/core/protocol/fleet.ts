@@ -198,7 +198,7 @@ export interface BotPullRequestsResponse {
 
 /**
  * One branch's place in a stacked-diff chain, read from git metadata
- * (`branch.<name>.ton-parent` / `ton-landed`) on the checkout that holds it.
+ * (`branch.<name>.galaxia-parent` / `galaxia-landed`) on the checkout that holds it.
  */
 export interface BranchLayer {
   branch: string;

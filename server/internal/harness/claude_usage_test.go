@@ -326,7 +326,7 @@ func TestClaudeResultUsageContextFromLastRequest(t *testing.T) {
 // messageDelta is a gateway-style message_delta that carries the request's prompt tokens.
 func messageDelta(in, cr, cw, out int64) map[string]any {
 	return map[string]any{"type": "stream_event", "event": map[string]any{
-		"type": "message_delta",
+		"type":  "message_delta",
 		"delta": map[string]any{"stop_reason": "end_turn"},
 		"usage": map[string]any{
 			"input_tokens": in, "output_tokens": out, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw,

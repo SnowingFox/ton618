@@ -820,12 +820,12 @@ func TestGitHubFailedDeliveryHoldsCursor(t *testing.T) {
 func TestGitHubTriggerAndRepoNormalization(t *testing.T) {
 	cases := map[string]bool{
 		"@galaxia look":        true,
-		"hey @TON618, please": true,
+		"hey @GALAXIA, please": true,
 		"(@galaxia)":           true,
 		"@galaxiabot":          false,
 		"me@galaxia":           false, // email-like text is not a mention
 		"x@galaxia-y":          false,
-		"nothing here":        false,
+		"nothing here":         false,
 	}
 	for body, want := range cases {
 		if got := containsTrigger(body, "@galaxia"); got != want {

@@ -3,7 +3,7 @@ export const docsRoute = "/docs"
 
 export const gitConfig = {
   user: "SnowingFox",
-  repo: "galaxia",
+  repo: "ton618",
   branch: "main",
 }
 

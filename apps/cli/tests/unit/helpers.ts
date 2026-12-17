@@ -1,6 +1,6 @@
 import { GalaxiaApiClient } from '@galaxia/core/api';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   type GalaxiaCommandRuntime,
   type GalaxiaCommandRuntimeOverrides,
 } from '../../src/runtime';
@@ -90,7 +90,7 @@ export const createTestRuntime = (
     fetch: mockFetch,
   });
 
-  const runtime = createTonCommandRuntime('/repo', {
+  const runtime = createGalaxiaCommandRuntime('/repo', {
     env: {},
     isTTY: false,
     now: () => new Date('2026-12-10T00:00:00.000Z'),

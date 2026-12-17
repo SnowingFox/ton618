@@ -197,6 +197,7 @@ func (s *Server) handleSyncEnvironmentRepo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("X-Galaxia-Sync-Changed", strconv.FormatBool(res.Changed))
+	w.Header().Set("X-Ton618-Sync-Changed", strconv.FormatBool(res.Changed)) // pre-rename (TON-187) name, read by older clients
 	writeJSON(w, http.StatusOK, res.Environment)
 }
 

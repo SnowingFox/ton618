@@ -297,12 +297,12 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 	}
 
 	// 2. Path prefix query with `~/`: lists siblings matching basename case-insensitively.
-	tildeDirs, err := lt.ListDirs(ctx, "~/dev/TON", 10)
+	tildeDirs, err := lt.ListDirs(ctx, "~/dev/GAL", 10)
 	if err != nil {
-		t.Fatalf("ListDirs ~/dev/TON: %v", err)
+		t.Fatalf("ListDirs ~/dev/GAL: %v", err)
 	}
 	if len(tildeDirs) != 1 || tildeDirs[0].Name != "galaxia-alpha" || !tildeDirs[0].IsGitRepo {
-		t.Fatalf("expected [galaxia-alpha] for ~/dev/TON, got %+v", tildeDirs)
+		t.Fatalf("expected [galaxia-alpha] for ~/dev/GAL, got %+v", tildeDirs)
 	}
 
 	// 3. Trailing slash path query: lists direct children of directory.

@@ -63,16 +63,19 @@ func CORSHandler(publicURL ...string) func(http.Handler) http.Handler {
 		}
 	}
 	return cors.Handler(cors.Options{
-		AllowedOrigins:   origins,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Requested-With", "X-Workspace-ID", "X-Galaxia-CSRF", "Idempotency-Key"},
-		ExposedHeaders:   []string{"Link", "X-Galaxia-Request-Id"},
+		AllowedOrigins: origins,
+		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		// X-Ton618-* entries are the pre-rename (TON-187) names, still accepted from older clients.
+		AllowedHeaders: []string{"Accept", "Authorization", "Content-Type", "X-Requested-With", "X-Workspace-ID",
+			"X-Galaxia-CSRF", "X-Ton618-CSRF", "X-Galaxia-Acting-Thread", "X-Ton618-Acting-Thread", "Idempotency-Key"},
+		ExposedHeaders: []string{"Link", "X-Galaxia-Request-Id", "X-Ton618-Request-Id",
+			"X-Galaxia-Mock-Session", "X-Ton618-Mock-Session", "X-Galaxia-Sync-Changed", "X-Ton618-Sync-Changed"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	})
 }
 
-// WebSocketOriginChecker is a websocket.Upgrader CheckOrigin: an empty Origin (daemons, the ton
+// WebSocketOriginChecker is a websocket.Upgrader CheckOrigin: an empty Origin (daemons, the galaxia
 // CLI, other non-browser clients) or an app origin (AllowedAppOrigin) passes; any other web
 // page is refused, so a site the user visits cannot open sockets to this server with the
 // user's cookies. publicURL returns the configured public URL ("" when none).

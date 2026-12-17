@@ -69,7 +69,7 @@ func retryable(code string) bool {
 // X-Galaxia-Error-Code.
 func writeError(w http.ResponseWriter, endpoint string, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set(gatewayapi.ErrorCodeHeader, code)
+	gatewayapi.SetHeaderBoth(w.Header(), gatewayapi.ErrorCodeHeader, gatewayapi.LegacyErrorCodeHeader, code)
 	w.WriteHeader(status)
 	var body any
 	if strings.HasSuffix(endpoint, "/messages") {

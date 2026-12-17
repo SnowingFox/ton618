@@ -23,6 +23,14 @@ import (
 // defaultServiceLabel is the launchd label of the daemon (and the systemd unit's base name).
 const defaultServiceLabel = "ai.galaxia.daemon"
 
+// Pre-rename (TON-187) service names: an install from before the rename is still reported by
+// `status` (the desktop adopts either) and is removed by `install` / `start` before the new
+// unit is written.
+const (
+	legacyServiceLabel = "ai.ton618.daemon"
+	legacySystemdUnit  = "ton618-daemon.service"
+)
+
 // serviceLabel is the label to manage: --label, else $GALAXIA_SERVICE_LABEL (tests and smoke
 // runs use their own), else the default.
 func serviceLabel(flagValue string) string {
@@ -83,6 +91,14 @@ type serviceManager interface {
 	Restart() error
 	Uninstall() error
 	Status() (serviceStatus, error)
+	// LegacyStatus reports the pre-rename (TON-187) unit for the default label when it is
+	// still installed: the ai.ton618.daemon LaunchAgent or the ton618-daemon.service user unit.
+	LegacyStatus() (serviceStatus, bool)
+	// LegacyUnitPath is where that pre-rename unit lives.
+	LegacyUnitPath() string
+	// RemoveLegacy stops and removes the pre-rename unit (no-op when absent, or for a custom
+	// label). Reports whether there was one to remove.
+	RemoveLegacy() (bool, error)
 	// Notes are extra lines for the person after Install (e.g. lingering on Linux).
 	Notes() []string
 }
@@ -462,6 +478,89 @@ func (m *launchdManager) Uninstall() error {
 	return nil
 }
 
+// ── pre-rename (TON-187) LaunchAgent ────────────────────────────────────────
+
+func (m *launchdManager) LegacyUnitPath() string {
+	return filepath.Join(m.agentsDir, legacyServiceLabel+".plist")
+}
+
+func (m *launchdManager) legacyTarget() string { return m.domain + "/" + legacyServiceLabel }
+
+func (m *launchdManager) legacyLoaded() (string, bool) {
+	if m.label != defaultServiceLabel {
+		return "", false
+	}
+	out, err := m.run("launchctl", "print", m.legacyTarget())
+	return out, err == nil
+}
+
+func (m *launchdManager) LegacyStatus() (serviceStatus, bool) {
+	if m.label != defaultServiceLabel {
+		return serviceStatus{}, false
+	}
+	var st serviceStatus
+	if _, err := os.Stat(m.LegacyUnitPath()); err == nil {
+		st.Installed = true
+	}
+	out, ok := m.legacyLoaded()
+	if ok {
+		st.Installed = true
+	}
+	if !st.Installed {
+		return serviceStatus{}, false
+	}
+	st.Enabled = !m.legacyDisabled()
+	if ok {
+		if mm := launchdStateRE.FindStringSubmatch(out); mm != nil {
+			st.Running = mm[1] == "running"
+		}
+		if mm := launchdPIDRE.FindStringSubmatch(out); mm != nil {
+			st.PID, _ = strconv.Atoi(mm[1])
+			st.Running = st.Running || st.PID > 0
+		}
+		if mm := launchdExitRE.FindStringSubmatch(out); mm != nil {
+			st.LastExit = strings.TrimSpace(mm[1])
+		}
+	}
+	return st, true
+}
+
+func (m *launchdManager) legacyDisabled() bool {
+	out, err := m.run("launchctl", "print-disabled", m.domain)
+	if err != nil {
+		return false
+	}
+	re := regexp.MustCompile(`"` + regexp.QuoteMeta(legacyServiceLabel) + `"\s*=>\s*(disabled|true)`)
+	return re.MatchString(out)
+}
+
+func (m *launchdManager) RemoveLegacy() (bool, error) {
+	if m.label != defaultServiceLabel {
+		return false, nil
+	}
+	path := m.LegacyUnitPath()
+	_, statErr := os.Stat(path)
+	_, loaded := m.legacyLoaded()
+	if statErr != nil && !loaded {
+		return false, nil
+	}
+	if loaded {
+		_, _ = m.run("launchctl", "bootout", m.legacyTarget())
+		for i := 0; i < 50; i++ {
+			if _, ok := m.legacyLoaded(); !ok {
+				break
+			}
+			m.sleep(200 * time.Millisecond)
+		}
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	// Clear a `stop` override left on the old label.
+	_, _ = m.run("launchctl", "enable", m.legacyTarget())
+	return true, nil
+}
+
 // ── systemd (Linux) ──────────────────────────────────────────────────────────
 
 type systemdManager struct {
@@ -489,7 +588,52 @@ func (m *systemdManager) Describe() string {
 	return "systemd user unit " + systemdUnitName(m.label)
 }
 func (m *systemdManager) UnitPath() string { return filepath.Join(m.unitDir, systemdUnitName(m.label)) }
-func (m *systemdManager) Notes() []string  { return m.notes }
+
+// LegacyUnitPath is the pre-rename (TON-187) unit: ton618-daemon.service.
+func (m *systemdManager) LegacyUnitPath() string { return filepath.Join(m.unitDir, legacySystemdUnit) }
+
+func (m *systemdManager) LegacyStatus() (serviceStatus, bool) {
+	if m.label != defaultServiceLabel {
+		return serviceStatus{}, false
+	}
+	var st serviceStatus
+	if _, err := os.Stat(m.LegacyUnitPath()); err == nil {
+		st.Installed = true
+	}
+	out, err := m.ctl("show", legacySystemdUnit, "--property=LoadState,ActiveState,SubState,MainPID,UnitFileState,ExecMainStatus")
+	if err != nil {
+		return st, st.Installed
+	}
+	p := parseSystemdShow(out)
+	if p["LoadState"] == "not-found" && !st.Installed {
+		return serviceStatus{}, false
+	}
+	st.Installed = true
+	st.Enabled = p["UnitFileState"] == "enabled"
+	st.Running = p["ActiveState"] == "active" || p["ActiveState"] == "activating" || p["ActiveState"] == "reloading"
+	st.PID, _ = strconv.Atoi(p["MainPID"])
+	if v := p["ExecMainStatus"]; v != "" && v != "0" {
+		st.LastExit = v
+	}
+	return st, true
+}
+
+func (m *systemdManager) RemoveLegacy() (bool, error) {
+	if m.label != defaultServiceLabel {
+		return false, nil
+	}
+	if _, err := os.Stat(m.LegacyUnitPath()); err != nil {
+		return false, nil
+	}
+	_, _ = m.ctl("disable", "--now", legacySystemdUnit)
+	if err := os.Remove(m.LegacyUnitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	_, _ = m.ctl("daemon-reload")
+	_, _ = m.ctl("reset-failed", legacySystemdUnit)
+	return true, nil
+}
+func (m *systemdManager) Notes() []string { return m.notes }
 
 func (m *systemdManager) ctl(args ...string) (string, error) {
 	if !m.system {

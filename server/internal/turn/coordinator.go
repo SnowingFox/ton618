@@ -368,7 +368,7 @@ type Coordinator struct {
 	onTurnFinished      func(threadID string)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers               PeerProxy
-	galaxiaProbe            galaxiaCLIProbe
+	galaxiaProbe        galaxiaCLIProbe
 	cliBundle           cliBundleSource  // `galaxia` CLI synced to cloud machines (SetCLIBundlePath)
 	cliSync             cliSyncer        // per machine: which CLI bundle is installed
 	checkouts           projectCheckouts // per foreign target: where a project's repo is checked out
@@ -1853,7 +1853,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if bot.BotConfig != nil && len(bot.BotConfig.EnvVars) > 0 {
 				for k, v := range bot.BotConfig.EnvVars {
 					k = strings.TrimSpace(k)
-					if k == "" || strings.HasPrefix(strings.ToUpper(k), "GALAXIA_") {
+					if k == "" || IsReservedEnvKey(k) {
 						continue
 					}
 					extraEnv[k] = v
@@ -2112,7 +2112,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		SystemInstructions: systemInstructions,
 		MCPServers:         mcpServers,
 		PermissionMode:     thread.PermissionMode,
-		ExtraEnv:           extraEnv,
+		ExtraEnv:           WithLegacyEnvAliases(extraEnv),
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 
@@ -3694,7 +3694,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		Cwd:               effectiveCwd,
 		ProviderSessionID: thread.HarnessSessionID,
 		PermissionMode:    thread.PermissionMode,
-		ExtraEnv:          extraEnv,
+		ExtraEnv:          WithLegacyEnvAliases(extraEnv),
 	}
 }
 

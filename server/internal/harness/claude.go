@@ -336,12 +336,12 @@ type claudeActiveTurn struct {
 	steers               []string
 	// fgTasks: foreground tool calls (shell, subagent) the main agent is blocked on, by
 	// tool_use id; steerNudgeTimer fires when one should move to the background for a steer.
-	fgTasks              map[string]*claudeForegroundTask
-	steerNudgeTimer      *time.Timer
-	pendingSteers        map[string]*claudePendingSteer
-	steerAlias           map[string]string
-	lastPendingSteerID   string
-	outcomeUsage          *protocol.TurnUsage
+	fgTasks            map[string]*claudeForegroundTask
+	steerNudgeTimer    *time.Timer
+	pendingSteers      map[string]*claudePendingSteer
+	steerAlias         map[string]string
+	lastPendingSteerID string
+	outcomeUsage       *protocol.TurnUsage
 	// usageRestored is decided at the first result carrying modelUsage: whether the CLI resumed
 	// its running session totals (report cum − req.UsageBaseline) or started from zero.
 	usageRestored *bool
@@ -353,8 +353,8 @@ type claudeActiveTurn struct {
 	flatThinkingAccum int64
 	// lastReqContext is the prompt size (input + cache read + cache write) of the latest
 	// main-agent API request, for the context-window percentage.
-	lastReqContext int64
-	sawReqUsage    bool
+	lastReqContext        int64
+	sawReqUsage           bool
 	stopReason            string
 	errCode               string
 	errMessage            string
@@ -363,7 +363,7 @@ type claudeActiveTurn struct {
 	bypassDowngradedTo    string
 	// agentPlanMode: the agent entered plan mode on its own (EnterPlanMode) in a normal turn.
 	agentPlanMode bool
-	sawResult             bool
+	sawResult     bool
 	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
 	waitingOn      int
 	idleCloseTimer *time.Timer
@@ -563,37 +563,37 @@ func (t *claudeActiveTurn) run() {
 
 func (t *claudeActiveTurn) handleLine(line string) {
 	var env struct {
-		Type             string          `json:"type"`
-		Subtype          string          `json:"subtype"`
-		SessionID        string          `json:"session_id"`
-		PermissionMode   string          `json:"permissionMode"`
-		UUID             string          `json:"uuid"`
-		IsReplay         bool            `json:"isReplay"`
-		CommandUUID      string          `json:"command_uuid"`
-		State            string          `json:"state"`
-		ParentToolUseID  string          `json:"parent_tool_use_id"`
-		Event            json.RawMessage `json:"event"`
-		Message          json.RawMessage `json:"message"`
-		ToolUseResult    json.RawMessage `json:"tool_use_result"`
-		RequestID        string          `json:"request_id"`
-		Request          json.RawMessage `json:"request"`
-		Response         json.RawMessage `json:"response"`
+		Type              string          `json:"type"`
+		Subtype           string          `json:"subtype"`
+		SessionID         string          `json:"session_id"`
+		PermissionMode    string          `json:"permissionMode"`
+		UUID              string          `json:"uuid"`
+		IsReplay          bool            `json:"isReplay"`
+		CommandUUID       string          `json:"command_uuid"`
+		State             string          `json:"state"`
+		ParentToolUseID   string          `json:"parent_tool_use_id"`
+		Event             json.RawMessage `json:"event"`
+		Message           json.RawMessage `json:"message"`
+		ToolUseResult     json.RawMessage `json:"tool_use_result"`
+		RequestID         string          `json:"request_id"`
+		Request           json.RawMessage `json:"request"`
+		Response          json.RawMessage `json:"response"`
 		RateLimitInfo     json.RawMessage `json:"rate_limit_info"`
 		Error             string          `json:"error"`
 		IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
 		IsError           bool            `json:"is_error"`
-		Result           any             `json:"result"`
-		Errors           []string        `json:"errors"`
-		TotalCostUSD     *float64        `json:"total_cost_usd"`
-		Usage            json.RawMessage `json:"usage"`
-		ModelUsage       json.RawMessage `json:"modelUsage"`
-		StopReason       string          `json:"stop_reason"`
-		ThinkingTokens   int64           `json:"thinking_tokens"`
-		Tokens           int64           `json:"tokens"`
-		Thinking         string          `json:"thinking"`
-		Content          string          `json:"content"`
-		UserMessageUUIDs []string        `json:"user_message_uuids"`
-		QueuedTurnCount  int             `json:"queued_turn_count"`
+		Result            any             `json:"result"`
+		Errors            []string        `json:"errors"`
+		TotalCostUSD      *float64        `json:"total_cost_usd"`
+		Usage             json.RawMessage `json:"usage"`
+		ModelUsage        json.RawMessage `json:"modelUsage"`
+		StopReason        string          `json:"stop_reason"`
+		ThinkingTokens    int64           `json:"thinking_tokens"`
+		Tokens            int64           `json:"tokens"`
+		Thinking          string          `json:"thinking"`
+		Content           string          `json:"content"`
+		UserMessageUUIDs  []string        `json:"user_message_uuids"`
+		QueuedTurnCount   int             `json:"queued_turn_count"`
 	}
 	if err := json.Unmarshal([]byte(line), &env); err != nil {
 		return

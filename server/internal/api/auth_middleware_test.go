@@ -430,7 +430,7 @@ func TestAPIKeysEndpoints(t *testing.T) {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	var created auth.CreatedAPIKey
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Secret == "" || created.Key.Prefix != created.Secret[:13] {
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Secret == "" || created.Key.Prefix != created.Secret[:17] {
 		t.Fatalf("created %s", rec.Body)
 	}
 	t.Cleanup(func() {

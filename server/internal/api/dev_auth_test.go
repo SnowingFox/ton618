@@ -463,13 +463,13 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 
 func TestForceMockEmail(t *testing.T) {
 	for in, want := range map[[2]string]string{
-		{"alice@example.com", ""}:  "alice@mock.galaxia.test",
-		{"Bob", ""}:                "bob@mock.galaxia.test",
-		{"", "Carol Danvers"}:      "carol-danvers@mock.galaxia.test",
-		{"", ""}:                   "mock-user@mock.galaxia.test",
+		{"alice@example.com", ""}:   "alice@mock.galaxia.test",
+		{"Bob", ""}:                 "bob@mock.galaxia.test",
+		{"", "Carol Danvers"}:       "carol-danvers@mock.galaxia.test",
+		{"", ""}:                    "mock-user@mock.galaxia.test",
 		{"x@mock.galaxia.test", ""}: "x@mock.galaxia.test",
-		{"../../etc@evil.com", ""}: "etc@mock.galaxia.test",
-		{"a+b@c.d", ""}:            "a+b@mock.galaxia.test",
+		{"../../etc@evil.com", ""}:  "etc@mock.galaxia.test",
+		{"a+b@c.d", ""}:             "a+b@mock.galaxia.test",
 	} {
 		if got := ForceMockEmail(in[0], in[1]); got != want {
 			t.Fatalf("ForceMockEmail(%q, %q) = %q, want %q", in[0], in[1], got, want)

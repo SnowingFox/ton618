@@ -17,9 +17,9 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 		return
 	}
 	var ev struct {
-		Type         string `json:"type"`
-		Index        int    `json:"index"`
-		Message      struct {
+		Type    string `json:"type"`
+		Index   int    `json:"index"`
+		Message struct {
 			Model string `json:"model"`
 		} `json:"message"`
 		ContentBlock struct {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -125,10 +126,39 @@ var (
 
 // TokenPrefixes identify token kinds.
 const (
-	APIKeyPrefix    = "ton_sk_"
-	NodeTokenPrefix = "ton_nt_"
-	TurnTokenPrefix = "ton_tt_"
+	APIKeyPrefix    = "galaxia_sk_"
+	NodeTokenPrefix = "galaxia_nt_"
+	TurnTokenPrefix = "galaxia_tt_"
 )
+
+// Legacy token prefixes (TON-187): tokens minted before the rename keep working on read;
+// every new token uses the galaxia_* prefix.
+const (
+	LegacyAPIKeyPrefix    = "ton_sk_"
+	LegacyNodeTokenPrefix = "ton_nt_"
+	LegacyTurnTokenPrefix = "ton_tt_"
+)
+
+// HasTokenPrefix reports whether token carries the token kind named by prefix, accepting the
+// legacy (pre-rename) prefix for that kind as well.
+func HasTokenPrefix(token, prefix string) bool {
+	if strings.HasPrefix(token, prefix) {
+		return true
+	}
+	switch prefix {
+	case APIKeyPrefix:
+		return strings.HasPrefix(token, LegacyAPIKeyPrefix)
+	case NodeTokenPrefix:
+		return strings.HasPrefix(token, LegacyNodeTokenPrefix)
+	case TurnTokenPrefix:
+		return strings.HasPrefix(token, LegacyTurnTokenPrefix)
+	case SessionPrefix:
+		return strings.HasPrefix(token, LegacySessionPrefix)
+	case LocalSecretPrefix:
+		return strings.HasPrefix(token, LegacyLocalSecretPrefix)
+	}
+	return false
+}
 
 // Authenticator resolves bearer tokens and issues node/turn tokens. Implemented in W4
 // (internal/auth/service.go); NoopAuthenticator keeps everything as local owner.

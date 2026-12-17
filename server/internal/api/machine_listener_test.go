@@ -253,7 +253,7 @@ func TestMainListenerRejectsContainerHosts(t *testing.T) {
 		{"[::1]:8661", "", 200},                    // IPv6 loopback
 		{"host.docker.internal:8661", "", 401},     // container using the documented name
 		{"192.168.5.2:8661", "", 401},              // container using the Colima gateway IP
-		{"galaxia.example.com", "", 401},            // tunnel / reverse proxy on this computer
+		{"galaxia.example.com", "", 401},           // tunnel / reverse proxy on this computer
 		{"host.docker.internal:8661", "READ", 200}, // tokens work everywhere
 	} {
 		tok := map[string]string{"READ": f.readKey}[tc.token]

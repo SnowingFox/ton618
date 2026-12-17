@@ -59,6 +59,7 @@ type statusReport struct {
 	ManagedBy  string        `json:"managedBy,omitempty"`
 	ConfigPath string        `json:"configPath"`
 	Service    string        `json:"service,omitempty"` // launchd | systemd
+	Legacy     bool          `json:"legacy,omitempty"`  // the pre-rename (TON-187) unit is what was found
 	UnitPath   string        `json:"unitPath,omitempty"`
 	Svc        serviceStatus `json:"serviceStatus"`
 	Daemon     *daemonState  `json:"daemon,omitempty"` // the running daemon, if any
@@ -77,6 +78,13 @@ func collectStatus(configPath, label string) statusReport {
 	if mgr, err := newServiceManager(label); err == nil {
 		rep.Service, rep.UnitPath = mgr.Kind(), mgr.UnitPath()
 		rep.Svc, _ = mgr.Status()
+		// The desktop adopts either: a service installed before the TON-187 rename
+		// (ai.ton618.daemon / ton618-daemon.service) is reported until it is replaced.
+		if !rep.Svc.Installed {
+			if lst, ok := mgr.LegacyStatus(); ok {
+				rep.Svc, rep.Legacy, rep.UnitPath = lst, true, mgr.LegacyUnitPath()
+			}
+		}
 	} else if rep.Problem == "" {
 		rep.Problem = err.Error()
 	}
@@ -155,6 +163,14 @@ func printStatus(w io.Writer, rep statusReport) {
 	}
 }
 
+// legacyUnitName is the pre-rename (TON-187) service name for messages.
+func legacyUnitName(kind string) string {
+	if kind == "systemd" {
+		return legacySystemdUnit
+	}
+	return "LaunchAgent " + legacyServiceLabel
+}
+
 func shortTime(rfc string) string {
 	t, err := time.Parse(time.RFC3339Nano, rfc)
 	if err != nil {
@@ -179,6 +195,12 @@ func runStart(args []string) int {
 	mgr, err := newServiceManager(label)
 	if err != nil {
 		return fatalf("start: %v", err)
+	}
+	// TON-187: a service installed under the pre-rename name is removed before the new one runs.
+	if removed, err := mgr.RemoveLegacy(); err != nil {
+		return fatalf("start: %v", err)
+	} else if removed {
+		fmt.Println("Removed the old service (" + legacyUnitName(mgr.Kind()) + ").")
 	}
 	if err := mgr.Start(); err != nil {
 		if !errors.Is(err, errServiceNotInstalled) {
@@ -210,7 +232,12 @@ func runStop(args []string) int {
 		case err == nil:
 			fmt.Printf("Stopped %s. It stays off, also after a restart, until `galaxia-daemon start`.\n", mgr.Describe())
 			stopped = true
-		case !errors.Is(err, errServiceNotInstalled):
+		case errors.Is(err, errServiceNotInstalled):
+			if removed, rerr := mgr.RemoveLegacy(); rerr == nil && removed {
+				fmt.Printf("Stopped the old service (%s).\n", legacyUnitName(mgr.Kind()))
+				stopped = true
+			}
+		default:
 			return fatalf("stop: %v", err)
 		}
 	}
@@ -258,11 +285,19 @@ func runUninstall(args []string) int {
 	label := serviceLabel(*f.label)
 	if mgr, err := newServiceManager(label); err == nil {
 		st, _ := mgr.Status()
+		_, legacyInstalled := mgr.LegacyStatus()
 		if err := mgr.Uninstall(); err != nil {
 			return fatalf("uninstall: %v", err)
 		}
+		if removed, err := mgr.RemoveLegacy(); err != nil {
+			return fatalf("uninstall: %v", err)
+		} else if removed {
+			legacyInstalled = true
+		}
 		if st.Installed {
 			fmt.Printf("Removed %s.\n", mgr.Describe())
+		} else if legacyInstalled {
+			fmt.Printf("Removed the old service (%s).\n", legacyUnitName(mgr.Kind()))
 		}
 	} else {
 		fmt.Fprintf(os.Stderr, "galaxia-daemon: %v\n", err)

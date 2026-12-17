@@ -9,7 +9,7 @@ import { buildCli, runCli } from '../../src/cli/app';
 import { renderHelp } from '../../src/cli/help';
 import { resolveLocalHead } from '../../src/commands/worktree';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   resolveThreadId,
   type RunGit,
 } from '../../src/runtime';
@@ -390,7 +390,7 @@ describe('galaxia worktree', () => {
   });
 
   test('help resolves the wt / worktrees aliases', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     for (const name of ['wt', 'worktree', 'worktrees']) {
       const help = stripAnsi(renderHelp(cli, name));
       expect(help).toContain('galaxia worktree');

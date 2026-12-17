@@ -8,9 +8,9 @@ import {
   runLogoutCommand,
 } from '../../src/commands/login';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   DEFAULT_REMOTE_API_URL,
-  readDefaultTonConfig,
+  readDefaultGalaxiaConfig,
   galaxiaConfigFilePath,
 } from '../../src/runtime';
 
@@ -31,7 +31,7 @@ function makeTempHome(): string {
 describe('galaxia login & logout', () => {
   test('resolveLoginServerUrl honors flag > env > config > default', () => {
     const home = makeTempHome();
-    const rt = createTonCommandRuntime('/repo', {
+    const rt = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       readConfig: () => ({ apiUrl: 'https://from-config.example.com/' }),
     });
@@ -40,13 +40,13 @@ describe('galaxia login & logout', () => {
     );
     expect(resolveLoginServerUrl({}, rt)).toBe('https://from-config.example.com');
 
-    const rtEnv = createTonCommandRuntime('/repo', {
+    const rtEnv = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home, GALAXIA_API_URL: 'https://env.example.com/' },
       readConfig: () => ({ apiUrl: 'https://from-config.example.com/' }),
     });
     expect(resolveLoginServerUrl({}, rtEnv)).toBe('https://env.example.com');
 
-    const rtDefault = createTonCommandRuntime('/repo', {
+    const rtDefault = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       readConfig: () => ({}),
     });
@@ -86,7 +86,7 @@ describe('galaxia login & logout', () => {
     }) as typeof globalThis.fetch;
 
     let callbackBody = '';
-    const runtime = createTonCommandRuntime('/repo', {
+    const runtime = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       stdout: (chunk) => {
         stdout += chunk;
@@ -132,7 +132,7 @@ describe('galaxia login & logout', () => {
     if (process.platform !== 'win32') {
       expect(statSync(cfgPath).mode & 0o777).toBe(0o600);
     }
-    const saved = readDefaultTonConfig({ HOME: home });
+    const saved = readDefaultGalaxiaConfig({ HOME: home });
     expect(saved).toEqual({
       apiUrl: 'https://remote.example.com',
       token: 'galaxia_ss_cli_token_123',
@@ -198,7 +198,7 @@ describe('galaxia login & logout', () => {
           apiUrl: 'https://remote.example.com',
           token: 'galaxia_ss_tok',
         };
-        const runtime = createTonCommandRuntime('/repo', {
+        const runtime = createGalaxiaCommandRuntime('/repo', {
           env: { HOME: home },
           stdout: (chunk) => {
             stdout += chunk;

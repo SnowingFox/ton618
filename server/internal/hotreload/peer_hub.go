@@ -536,7 +536,9 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// Header map key set directly so an empty sender (the system) is forwarded as such.
-	req.Header[PeerSenderHeader] = []string{turn.SenderFrom(ctx)}
+	sender := turn.SenderFrom(ctx)
+	req.Header[PeerSenderHeader] = []string{sender}
+	req.Header[LegacyPeerSenderHeader] = []string{sender} // older draining peers read this name
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

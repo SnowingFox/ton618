@@ -160,10 +160,10 @@ func TestDispatch(t *testing.T) {
 
 func TestWSURLFor(t *testing.T) {
 	for in, want := range map[string]string{
-		"http://127.0.0.1:8651":    "ws://127.0.0.1:8651/ws/nodes",
+		"http://127.0.0.1:8651":        "ws://127.0.0.1:8651/ws/nodes",
 		"https://galaxia.example/":     "wss://galaxia.example/ws/nodes",
 		"https://galaxia.example/base": "wss://galaxia.example/base/ws/nodes",
-		"ws://10.0.0.2:8618":       "ws://10.0.0.2:8618/ws/nodes",
+		"ws://10.0.0.2:8618":           "ws://10.0.0.2:8618/ws/nodes",
 	} {
 		if got, err := wsURLFor(in); err != nil || got != want {
 			t.Errorf("wsURLFor(%q) = %q, %v; want %q", in, got, err, want)

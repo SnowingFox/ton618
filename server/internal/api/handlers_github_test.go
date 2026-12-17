@@ -56,12 +56,16 @@ func (n *fakeNodeRuntime) Info() protocol.NodeInfo {
 func (n *fakeNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return n.tgt, nil
 }
-func (n *fakeNodeRuntime) ReadFile(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (n *fakeNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error)        { return nil, 0, nil }
+func (n *fakeNodeRuntime) ReadFile(context.Context, string) ([]byte, error) { return nil, nil }
+func (n *fakeNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error) {
+	return nil, 0, nil
+}
 func (n *fakeNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *fakeNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
+func (n *fakeNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
+	return nil, nil
+}
 
 func TestGitHubHandlers(t *testing.T) {
 	fakeTgt := &fakeGHTarget{

@@ -274,7 +274,7 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 		BotConfig: &protocol.BotConfig{
 			AutoWakeOnCrewDone: &autoWakeOff,
 			EnvVars: map[string]string{
-				"CUSTOM_FLAG":    "on",
+				"CUSTOM_FLAG":     "on",
 				"GALAXIA_API_URL": "http://malicious.invalid",
 			},
 		},

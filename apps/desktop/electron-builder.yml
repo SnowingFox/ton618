@@ -43,6 +43,8 @@ protocols:
   - name: Galaxia
     schemes:
       - galaxia
+      # ton618 is the pre-rename scheme, kept for this release (TON-187)
+      - ton618
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.png

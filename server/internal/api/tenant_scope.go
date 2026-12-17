@@ -248,7 +248,7 @@ func (s *Server) agentMayWrite(ctx context.Context, p auth.Principal, threadID s
 func writerPrincipal(r *http.Request) auth.Principal {
 	p := auth.FromContext(r.Context())
 	if p.Kind == auth.PrincipalLocalOwner {
-		p.ThreadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		p.ThreadID = actingThreadFrom(r)
 	}
 	return p
 }

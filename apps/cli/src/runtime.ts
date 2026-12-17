@@ -1,9 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -134,11 +139,82 @@ export const galaxiaConfigFilePath = (
   return join(home, '.galaxia', 'config.json');
 };
 
+/** Pre-rename (TON-187) environment prefix; still read as a fallback. */
+export const LEGACY_ENV_PREFIX = 'TON618_';
+export const ENV_PREFIX = 'GALAXIA_';
+
+/**
+ * Map pre-rename `TON618_*` environment variables to `GALAXIA_*` (TON-187). Returns a new env
+ * object where `GALAXIA_<X>` is taken from `TON618_<X>` whenever `GALAXIA_<X>` is unset (the new
+ * name wins when both are set), plus the legacy names that were used.
+ */
+export const normalizeLegacyEnv = (
+  env: Record<string, string | undefined>
+): { env: Record<string, string | undefined>; legacy: string[] } => {
+  const out: Record<string, string | undefined> = { ...env };
+  const legacy: string[] = [];
+  for (const name of Object.keys(env)) {
+    if (!name.startsWith(LEGACY_ENV_PREFIX) || name.length === LEGACY_ENV_PREFIX.length) continue;
+    const newName = ENV_PREFIX + name.slice(LEGACY_ENV_PREFIX.length);
+    if (out[newName] !== undefined) continue;
+    const value = env[name];
+    if (value === undefined) continue;
+    out[newName] = value;
+    legacy.push(name);
+  }
+  legacy.sort();
+  return { env: out, legacy };
+};
+
+let legacyEnvWarned = false;
+
+/** One deprecation line per CLI process when legacy TON618_* variables were used. */
+export const warnLegacyEnvOnce = (legacy: string[]): void => {
+  if (legacyEnvWarned || legacy.length === 0) return;
+  legacyEnvWarned = true;
+  console.error(
+    `deprecated: TON618_* environment variables are renamed to GALAXIA_*; still reading ${legacy.join(', ')} for this release (update your config)`
+  );
+};
+
+/**
+ * TON-187 first start: when only `~/.ton618` exists, MOVE it to `~/.galaxia` and leave a
+ * permanent symlink `~/.ton618 -> ~/.galaxia` (absolute paths stored in the database and the
+ * local secret keep resolving through it). Does nothing when `~/.galaxia` exists, when
+ * `~/.ton618` is missing or is already a symlink. Returns true when it moved the directory.
+ */
+export const migrateLegacyHome = (env: Record<string, string | undefined> = process.env): boolean => {
+  const home = env.HOME || homedir();
+  if (!home) return false;
+  const oldDir = join(home, '.ton618');
+  const newDir = join(home, '.galaxia');
+  try {
+    const st = lstatSync(oldDir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    if (existsSync(newDir)) return false;
+    try {
+      renameSync(oldDir, newDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EXDEV') return false;
+      cpSync(oldDir, newDir, { recursive: true, verbatimSymlinks: true });
+      rmSync(oldDir, { recursive: true, force: true });
+    }
+    try {
+      symlinkSync(newDir, oldDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Read optional user defaults from `~/.galaxia/config.json`.
  * Never throws on missing or malformed config files.
  */
-export const readDefaultTonConfig = (
+export const readDefaultGalaxiaConfig = (
   env: Record<string, string | undefined> = process.env
 ): GalaxiaConfigFile => {
   const configPath = galaxiaConfigFilePath(env);
@@ -178,7 +254,7 @@ export const readDefaultTonConfig = (
 };
 
 /** Persist `~/.galaxia/config.json` with strict `0o600` file permissions. */
-export const writeDefaultTonConfig = (
+export const writeDefaultGalaxiaConfig = (
   config: GalaxiaConfigFile,
   env: Record<string, string | undefined> = process.env
 ): void => {
@@ -213,15 +289,21 @@ export const readLocalSecret = (
 ): string | undefined => {
   const home = env.HOME || homedir();
   const configured = env.GALAXIA_LOCAL_SECRET_FILE?.trim();
-  const path = configured
-    ? configured.replace(/^~(?=$|\/)/, home)
-    : join(home, '.galaxia', 'local-secret');
-  try {
-    const secret = readFileSync(path, 'utf-8').trim();
-    return secret.startsWith('galaxia_ls_') ? secret : undefined;
-  } catch {
-    return undefined;
+  // ~/.galaxia first; the pre-rename ~/.ton618 path is still tried (the migration turns it into
+  // a symlink, but the CLI may run before anything migrated, or on a read-only copy).
+  const paths = configured
+    ? [configured.replace(/^~(?=$|\/)/, home)]
+    : [join(home, '.galaxia', 'local-secret'), join(home, '.ton618', 'local-secret')];
+  for (const path of paths) {
+    try {
+      const secret = readFileSync(path, 'utf-8').trim();
+      // Secrets minted before TON-187 start with ton_ls_: still accepted.
+      if (secret.startsWith('galaxia_ls_') || secret.startsWith('ton_ls_')) return secret;
+    } catch {
+      // try the next location
+    }
   }
+  return undefined;
 };
 
 /**
@@ -277,14 +359,17 @@ export const isLocalApiUrl = (apiUrl: string): boolean => {
  * Create a runtime container with dependency injection for API client,
  * environment, clock, and output streams.
  */
-export const createTonCommandRuntime = (
+export const createGalaxiaCommandRuntime = (
   cwd = process.cwd(),
   overrides: GalaxiaCommandRuntimeOverrides = {}
 ): GalaxiaCommandRuntime => {
-  const env = overrides.env ?? process.env;
-  const readConfig = overrides.readConfig ?? (() => readDefaultTonConfig(env));
+  // TON-187: TON618_* env vars still work (copied to GALAXIA_* with one deprecation line).
+  const normalized = normalizeLegacyEnv(overrides.env ?? process.env);
+  const env = normalized.env;
+  warnLegacyEnvOnce(normalized.legacy);
+  const readConfig = overrides.readConfig ?? (() => readDefaultGalaxiaConfig(env));
   const writeConfig =
-    overrides.writeConfig ?? ((config: GalaxiaConfigFile) => writeDefaultTonConfig(config, env));
+    overrides.writeConfig ?? ((config: GalaxiaConfigFile) => writeDefaultGalaxiaConfig(config, env));
 
   const resolveApiUrl =
     overrides.resolveApiUrl ??

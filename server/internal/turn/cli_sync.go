@@ -269,15 +269,15 @@ func probeMachineCLI(ctx context.Context, tgt target.ExecutionTarget) (machineCL
 	defer cancel()
 	res, err := tgt.ExecOnce(pctx, target.ExecRequest{Command: cliProbeScript, Shell: true, Timeout: cliProbeTimeout})
 	if err != nil {
-		return machineCLIProbe{}, fmt.Errorf("probe ton CLI: %w", err)
+		return machineCLIProbe{}, fmt.Errorf("probe galaxia CLI: %w", err)
 	}
 	if res == nil || res.ExitCode != 0 {
-		return machineCLIProbe{}, fmt.Errorf("probe ton CLI: %s", execFailure(res))
+		return machineCLIProbe{}, fmt.Errorf("probe galaxia CLI: %s", execFailure(res))
 	}
 	kv := parseKeyValues(res.Stdout)
 	p := machineCLIProbe{home: kv["home"], path: kv["path"], sha: kv["sha"], wrapperOK: kv["wrapper"] == "ok"}
 	if strings.TrimSpace(p.home) == "" {
-		return p, errors.New("probe ton CLI: $HOME is empty on the machine")
+		return p, errors.New("probe galaxia CLI: $HOME is empty on the machine")
 	}
 	return p, nil
 }
@@ -292,10 +292,10 @@ func installMachineCLI(ctx context.Context, tgt target.ExecutionTarget, b cliBun
 		Timeout: cliInstallTimeout,
 	})
 	if err != nil {
-		return machineCLIProbe{}, fmt.Errorf("install ton CLI: %w", err)
+		return machineCLIProbe{}, fmt.Errorf("install galaxia CLI: %w", err)
 	}
 	if res == nil || res.ExitCode != 0 {
-		return machineCLIProbe{}, fmt.Errorf("install ton CLI: %s", execFailure(res))
+		return machineCLIProbe{}, fmt.Errorf("install galaxia CLI: %s", execFailure(res))
 	}
 	kv := parseKeyValues(res.Stdout)
 	return machineCLIProbe{home: kv["home"], path: kv["path"], sha: b.sha, wrapperOK: true}, nil
@@ -332,15 +332,15 @@ fi
 if [ ! -e "$d/node_modules" ] && [ -d ` + machineImageCLIDir + `/node_modules ]; then ln -sfn ` + machineImageCLIDir + `/node_modules "$d/node_modules"; fi
 chmod 0755 "$next"
 if command -v node >/dev/null 2>&1; then
-  if ! node "$next" --version >/dev/null 2>"$d/.smoke.log"; then rm -f "$next"; echo "new ton CLI does not start: $(head -c 300 "$d/.smoke.log")" >&2; exit 3; fi
+  if ! node "$next" --version >/dev/null 2>"$d/.smoke.log"; then rm -f "$next"; echo "new galaxia CLI does not start: $(head -c 300 "$d/.smoke.log")" >&2; exit 3; fi
 fi
 mv -f "$next" "$d/cli.js"
-cat > "$b/.ton-next-$$" <<'` + cliWrapperHeredocE + `'
+cat > "$b/.galaxia-next-$$" <<'` + cliWrapperHeredocE + `'
 ` + wrapper + cliWrapperHeredocE + `
-chmod 0755 "$b/.ton-next-$$"
-mv -f "$b/.ton-next-$$" "$b/ton"
+chmod 0755 "$b/.galaxia-next-$$"
+mv -f "$b/.galaxia-next-$$" "$b/galaxia"
 mkdir -p "$HOME/.local/bin"
-if [ -L "$HOME/.local/bin/galaxia" ] || [ ! -e "$HOME/.local/bin/galaxia" ]; then ln -sfn "$b/ton" "$HOME/.local/bin/galaxia"; fi
+if [ -L "$HOME/.local/bin/galaxia" ] || [ ! -e "$HOME/.local/bin/galaxia" ]; then ln -sfn "$b/galaxia" "$HOME/.local/bin/galaxia"; fi
 printf '%s\n' ` + q + ` > "$d/.sha256"
 printf 'home=%s\n' "$HOME"
 printf 'path=%s\n' "$PATH"
@@ -381,10 +381,10 @@ func (c *Coordinator) syncCLIToMachine(ctx context.Context, execTarget target.Ex
 	cliPath, uploaded, err := c.cliSync.ensure(ctx, tgtCfg.ID, nodeEpoch, execTarget, b)
 	if uploaded {
 		c.galaxiaProbe.invalidate(tgtCfg.ID)
-		log.Printf("machine %s: synced ton CLI %s", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), shortSHA(b.sha))
+		log.Printf("machine %s: synced galaxia CLI %s", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), shortSHA(b.sha))
 	}
 	if err != nil {
-		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %v", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), err)
+		log.Printf("machine %s: galaxia CLI sync failed (keeping the image CLI): %v", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), err)
 	}
 	return cliPath, err
 }

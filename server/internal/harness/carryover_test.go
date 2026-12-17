@@ -93,9 +93,9 @@ func TestSessionFileMovesBetweenConfigDirs(t *testing.T) {
 func TestClaudeProjectDirName(t *testing.T) {
 	for in, want := range map[string]string{
 		"/Users/dev/galaxia":                   "-Users-dev-galaxia",
-		"/private/tmp/t141-a":                 "-private-tmp-t141-a",
+		"/private/tmp/t141-a":                  "-private-tmp-t141-a",
 		"/Users/me/.galaxia/worktrees/a_b/c.d": "-Users-me--galaxia-worktrees-a-b-c-d",
-		"/home/u/项目":                          "-home-u---",
+		"/home/u/项目":                           "-home-u---",
 	} {
 		if got := claudeProjectDirName(in); got != want {
 			t.Errorf("claudeProjectDirName(%q) = %q, want %q", in, got, want)

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -32,7 +33,28 @@ const (
 	ErrorCodeHeader = "X-Galaxia-Error-Code"
 	// ServedByHeader names the supply that served a call (provider/account), for audit.
 	ServedByHeader = "X-Galaxia-Served-By"
+
+	// Legacy header names from before the TON-187 rename. Reads accept either name; writes set
+	// both, so a server and gateway of different vintages keep talking during a rolling deploy.
+	LegacyPrincipalHeader = "X-Ton618-Principal"
+	LegacyRequestIDHeader = "X-Ton618-Request-Id"
+	LegacyErrorCodeHeader = "X-Ton618-Error-Code"
+	LegacyServedByHeader  = "X-Ton618-Served-By"
 )
+
+// HeaderValue returns header name, or its legacy (pre-rename) name when the current one is absent.
+func HeaderValue(h http.Header, name, legacy string) string {
+	if v := h.Get(name); v != "" {
+		return v
+	}
+	return h.Get(legacy)
+}
+
+// SetHeaderBoth sets a header under its current and its legacy (pre-rename) name.
+func SetHeaderBoth(h http.Header, name, legacy, value string) {
+	h.Set(name, value)
+	h.Set(legacy, value)
+}
 
 // Tier selects which operator supply a caller may use.
 //

@@ -133,10 +133,10 @@ func (s *Server) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, auth.ErrOTPCooldown):
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"code":            "otp_cooldown",
-			"error":           err.Error(),
-			"message":         err.Error(),
-			"retryAfterSec":   cooldown,
+			"code":          "otp_cooldown",
+			"error":         err.Error(),
+			"message":       err.Error(),
+			"retryAfterSec": cooldown,
 		})
 		return
 	case errors.Is(err, auth.ErrOTPLockedOut):
@@ -678,7 +678,7 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in struct {
-		WorkspaceKind           string   `json:"workspaceKind"`           // "personal" | "team"
+		WorkspaceKind           string   `json:"workspaceKind"` // "personal" | "team"
 		WorkspaceName           string   `json:"workspaceName"`
 		DefaultThreadVisibility string   `json:"defaultThreadVisibility"` // "workspace" | "private"
 		AllowPrivateThreads     *bool    `json:"allowPrivateThreads"`

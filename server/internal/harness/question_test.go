@@ -445,14 +445,14 @@ func TestClaudeAskUserQuestionFullRoundTripCases(t *testing.T) {
 
 func TestCodexAppServerRequestUserInputAndModes(t *testing.T) {
 	cases := []struct {
-		name              string
-		mode              string
-		answers           map[string][]string
-		skipped           bool
-		wantCollabMode    string
-		wantAnswersCount  int
-		wantColorAnswer   string
-		wantDBAnswer      string
+		name             string
+		mode             string
+		answers          map[string][]string
+		skipped          bool
+		wantCollabMode   string
+		wantAnswersCount int
+		wantColorAnswer  string
+		wantDBAnswer     string
 	}{
 		{
 			name:             "plan-mode-multi-and-other",

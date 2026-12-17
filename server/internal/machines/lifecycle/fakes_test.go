@@ -496,7 +496,7 @@ func (p *fakeProvider) MachineRef(ref string) (string, int64, string, bool) {
 	return name[2:i], gen, pool, true
 }
 
-func (p *fakeProvider) ID() machines.ProviderID            { return p.id }
+func (p *fakeProvider) ID() machines.ProviderID             { return p.id }
 func (p *fakeProvider) Capabilities() machines.Capabilities { return p.caps }
 func (p *fakeProvider) Available(context.Context) error {
 	p.mu.Lock()

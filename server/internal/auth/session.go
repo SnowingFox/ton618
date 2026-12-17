@@ -18,13 +18,19 @@ import (
 )
 
 // SessionCookie is the browser session cookie set by sign-in.
+// LegacySessionCookie is its pre-rename (TON-187) name: still read, so nobody is logged out.
 const SessionCookie = "galaxia_session"
+const LegacySessionCookie = "ton618_session"
 
 // SessionPrefix marks session tokens (the cookie value or Desktop/CLI bearer token).
+// LegacySessionPrefix is the pre-rename (TON-187) prefix: existing sessions keep working.
 const SessionPrefix = "galaxia_ss_"
+const LegacySessionPrefix = "ton_ss_"
 
 // CSRFHeader is the header carrying the session-bound CSRF token on cookie mutations.
+// LegacyCSRFHeader is its pre-rename (TON-187) name: still accepted on read.
 const CSRFHeader = "X-Galaxia-CSRF"
+const LegacyCSRFHeader = "X-Ton618-CSRF"
 
 // SessionTTL is how long a session lasts (slid forward during active use).
 const SessionTTL = 30 * 24 * time.Hour
@@ -129,7 +135,7 @@ func (s *Service) createSession(ctx context.Context, workspaceID, userID, userAg
 
 // RevokeSessionToken ends the session behind a cookie or bearer value.
 func (s *Service) RevokeSessionToken(ctx context.Context, token string) error {
-	if s.sessions == nil || !strings.HasPrefix(token, SessionPrefix) {
+	if s.sessions == nil || !HasTokenPrefix(token, SessionPrefix) {
 		return nil
 	}
 	return s.sessions.RevokeSession(ctx, HashSecret(token), s.now())
@@ -255,11 +261,12 @@ func (s *Service) ValidCSRFToken(sid, token string) bool {
 
 // SessionToken returns the session cookie value of r ("" when none).
 func SessionToken(r *http.Request) string {
-	c, err := r.Cookie(SessionCookie)
-	if err != nil || !strings.HasPrefix(c.Value, SessionPrefix) {
-		return ""
+	for _, name := range []string{SessionCookie, LegacySessionCookie} {
+		if c, err := r.Cookie(name); err == nil && HasTokenPrefix(c.Value, SessionPrefix) {
+			return c.Value
+		}
 	}
-	return c.Value
+	return ""
 }
 
 // MockSessionCookie carries developer mock sign-in sessions (GALAXIA_DEV_AUTH). It is separate
@@ -268,13 +275,17 @@ func SessionToken(r *http.Request) string {
 // does not even read this cookie.
 const MockSessionCookie = "galaxia_mock_session"
 
+// LegacyMockSessionCookie is the pre-rename (TON-187) mock session cookie: still read.
+const LegacyMockSessionCookie = "ton618_mock_session"
+
 // MockSessionToken returns the mock session cookie value of r ("" when none).
 func MockSessionToken(r *http.Request) string {
-	c, err := r.Cookie(MockSessionCookie)
-	if err != nil || !strings.HasPrefix(c.Value, SessionPrefix) {
-		return ""
+	for _, name := range []string{MockSessionCookie, LegacyMockSessionCookie} {
+		if c, err := r.Cookie(name); err == nil && HasTokenPrefix(c.Value, SessionPrefix) {
+			return c.Value
+		}
 	}
-	return c.Value
+	return ""
 }
 
 // resolveSession turns a session cookie into a user principal. The mock session cookie is
@@ -297,7 +308,7 @@ func (s *Service) resolveSession(r *http.Request) (Principal, error) {
 // resolveSessionToken turns a raw galaxia_ss_ token (from cookie or Desktop/CLI Authorization Bearer)
 // into a Principal with SessionID, SessionSID, ActiveWorkspaceID, and workspace member role.
 func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principal, error) {
-	if s.sessions == nil || !strings.HasPrefix(tok, SessionPrefix) {
+	if s.sessions == nil || !HasTokenPrefix(tok, SessionPrefix) {
 		return Principal{}, ErrInvalidToken
 	}
 	row, err := s.sessions.GetSessionByTokenHash(ctx, HashSecret(tok))

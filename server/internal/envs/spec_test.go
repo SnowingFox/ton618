@@ -78,7 +78,7 @@ func TestValidate(t *testing.T) {
 			s.Repositories = append(s.Repositories, machines.EnvironmentRepo{URL: "git@github.com:acme/app.git", Path: "other"})
 		},
 		"path escape":          func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = "../etc" },
-		"path in .galaxia":      func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = ".galaxia/x" },
+		"path in .ton618":      func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = ".ton618/x" },
 		"branch":               func(s *machines.EnvironmentSpec) { s.Repositories[0].Branch = "-x" },
 		"initialize too short": func(s *machines.EnvironmentSpec) { s.Repositories[0].Timeouts.Initialize = 59 },
 		"initialize too long":  func(s *machines.EnvironmentSpec) { s.Repositories[0].Timeouts.Initialize = 3601 },

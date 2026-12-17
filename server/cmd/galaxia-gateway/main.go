@@ -36,6 +36,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/handoff"
 	"github.com/SnowingFox/ton618/server/internal/officialgw"
 	"github.com/SnowingFox/ton618/server/internal/sdnotify"
@@ -43,6 +44,7 @@ import (
 
 func main() {
 	logger := log.New(os.Stderr, "galaxia-gateway ", log.LstdFlags|log.LUTC)
+	config.NormalizeLegacyEnv(logger.Printf) // TON618_* env vars still work (TON-187)
 	addr := envOr("GALAXIA_GATEWAY_ADDR", "127.0.0.1:8100")
 	token := os.Getenv("GALAXIA_GATEWAY_TOKEN")
 	pkey := os.Getenv("GALAXIA_GATEWAY_PRINCIPAL_KEY")

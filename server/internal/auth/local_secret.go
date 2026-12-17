@@ -17,7 +17,7 @@ import (
 // peer is not proof of that (Docker Desktop and Colima deliver container traffic from
 // 127.0.0.1, and containers can send any Host header). The secret lives in a host file
 // (~/.galaxia/local-secret, 0600) that containers cannot read:
-//   - the ton CLI, the desktop app (renderer requests and its daemon) send it as
+//   - the galaxia CLI, the desktop app (renderer requests and its daemon) send it as
 //     `Authorization: Bearer galaxia_ls_…`;
 //   - browsers hold it in the HttpOnly, SameSite=Strict cookie galaxia_ls, set by the login URL
 //     `<server>/?ls=<secret>` (built from the file; the startup log shows how but never prints
@@ -26,6 +26,10 @@ import (
 const (
 	LocalSecretPrefix = "galaxia_ls_"
 	LocalSecretCookie = "galaxia_ls"
+	// LegacyLocalSecretPrefix / LegacyLocalSecretCookie are the pre-rename (TON-187) names:
+	// a secret file written then still reads, and browsers holding the old cookie stay signed in.
+	LegacyLocalSecretPrefix = "ton_ls_"
+	LegacyLocalSecretCookie = "ton618_ls"
 	// LocalLoginParam is the query parameter of the login URL.
 	LocalLoginParam = "ls"
 	// localCookieMaxAge: the secret survives restarts, so the cookie can too (browsers cap at
@@ -77,7 +81,14 @@ func ReadLocalSecret(path string) (string, error) {
 		return "", err
 	}
 	s := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(s, LocalSecretPrefix) || len(s) < len(LocalSecretPrefix)+32 {
+	prefix := ""
+	for _, p := range []string{LocalSecretPrefix, LegacyLocalSecretPrefix} {
+		if strings.HasPrefix(s, p) {
+			prefix = p
+			break
+		}
+	}
+	if prefix == "" || len(s) < len(prefix)+32 {
 		return "", fmt.Errorf("local secret %s: malformed (delete it to regenerate)", path)
 	}
 	return s, nil
@@ -108,8 +119,12 @@ func (s *Service) validLocalSecret(candidate string) bool {
 // localSecretCookie reports whether r presents the local secret through the galaxia_ls cookie
 // (browsers). Bearer secrets are resolved by Resolve.
 func (s *Service) localSecretCookie(r *http.Request) bool {
-	c, err := r.Cookie(LocalSecretCookie)
-	return err == nil && s.validLocalSecret(c.Value)
+	for _, name := range []string{LocalSecretCookie, LegacyLocalSecretCookie} {
+		if c, err := r.Cookie(name); err == nil && s.validLocalSecret(c.Value) {
+			return true
+		}
+	}
+	return false
 }
 
 // LocalLoginHandler serves the login URL on the main listener: GET <any path>?ls=<secret>

@@ -88,11 +88,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		p = untrustedListenerPrincipal(r, p)
 		if p.Kind == auth.PrincipalAnonymous {
 			s.auditDenied(r, p, "no credentials")
-			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link galaxia-server prints at startup (the ton CLI reads ~/.galaxia/local-secret)")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link galaxia-server prints at startup (the galaxia CLI reads ~/.galaxia/local-secret)")
 			return
 		}
 		if p.IsMock {
-			w.Header().Set(MockSessionHeader, "1")
+			setMockSessionHeader(w)
 		}
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
@@ -164,7 +164,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 		// CORS preflight, so multipart uploads MUST also carry a non-simple header that forms
 		// cannot set: a valid X-Galaxia-CSRF token on cookie sessions, or X-Requested-With /
 		// X-Galaxia-CSRF on ambient local-owner browser calls.
-		csrfVal := strings.TrimSpace(r.Header.Get(auth.CSRFHeader))
+		csrfVal := csrfHeaderValue(r)
 		if isCookieSession && p.SessionSID != "" && s.authSvc != nil {
 			if csrfVal == "" || !s.authSvc.ValidCSRFToken(p.SessionSID, csrfVal) {
 				reason = "multipart upload requires a valid CSRF token"
@@ -179,7 +179,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
 		// A typeless Blob body is a "simple" request too.
 		reason = "mutating requests must send Content-Type: application/json"
-	case isCookieSession && p.SessionSID != "" && s.authSvc != nil && r.Header.Get(auth.CSRFHeader) != "" && !s.authSvc.ValidCSRFToken(p.SessionSID, r.Header.Get(auth.CSRFHeader)):
+	case isCookieSession && p.SessionSID != "" && s.authSvc != nil && csrfHeaderValue(r) != "" && !s.authSvc.ValidCSRFToken(p.SessionSID, csrfHeaderValue(r)):
 		reason = "invalid CSRF token"
 	}
 	if reason == "" {
@@ -188,6 +188,22 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	s.auditDenied(r, p, "csrf: "+reason)
 	writeError(w, http.StatusForbidden, "csrf_rejected", reason)
 	return false
+}
+
+// csrfHeaderValue returns the CSRF header: X-Galaxia-CSRF, or the pre-rename X-Ton618-CSRF
+// still sent by an older desktop app or a tab loaded before the upgrade.
+func csrfHeaderValue(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get(auth.CSRFHeader)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get(auth.LegacyCSRFHeader))
+}
+
+// setMockSessionHeader marks a response as served to a developer mock sign-in principal under
+// both the current and the pre-rename header name.
+func setMockSessionHeader(w http.ResponseWriter) {
+	w.Header().Set(MockSessionHeader, "1")
+	w.Header().Set(LegacyMockSessionHeader, "1")
 }
 
 func hasBody(r *http.Request) bool {
@@ -200,14 +216,12 @@ func fromBrowser(r *http.Request) bool {
 	if r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
 		return true
 	}
-	if _, err := r.Cookie(auth.LocalSecretCookie); err == nil {
-		return true
+	for _, name := range []string{auth.LocalSecretCookie, auth.LegacyLocalSecretCookie, auth.MockSessionCookie, auth.LegacyMockSessionCookie, auth.SessionCookie, auth.LegacySessionCookie} {
+		if _, err := r.Cookie(name); err == nil {
+			return true
+		}
 	}
-	if _, err := r.Cookie(auth.MockSessionCookie); err == nil {
-		return true
-	}
-	_, err := r.Cookie(auth.SessionCookie)
-	return err == nil
+	return false
 }
 
 func isJSONContentType(ct string) bool {
@@ -523,7 +537,7 @@ var turnThreadActions = map[string]bool{
 	"POST wakeups/3": true, "DELETE wakeups/3": true,
 }
 
-// TurnTokenMayCall is the /api allowlist for turn tokens (`ton_tt_`, exported to agents inside
+// TurnTokenMayCall is the /api allowlist for turn tokens (`galaxia_tt_`, exported to agents inside
 // containers and machines as GALAXIA_TOKEN). An agent may read its workspace, but may only
 // change what belongs to its own turn:
 //   - reads: the CLI's read endpoints (turnReadPaths), threads, projects, environments,

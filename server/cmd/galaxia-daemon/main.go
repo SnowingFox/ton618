@@ -31,6 +31,15 @@ var version = "dev"
 func versionString() string { return version }
 
 func main() {
+	// TON-187: TON618_* env vars still work (copied to GALAXIA_* with one deprecation line),
+	// and a pre-rename ~/.ton618 is moved to ~/.galaxia (symlink left behind) before any
+	// flag default reads the config dir.
+	config.NormalizeLegacyEnv(nil)
+	if home, err := os.UserHomeDir(); err == nil {
+		if _, err := config.MigrateLegacyHome(home); err != nil {
+			fmt.Fprintf(os.Stderr, "galaxia-daemon: config dir migration: %v\n", err)
+		}
+	}
 	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -134,7 +143,8 @@ func daemonToken(flagToken, serverURL string) string {
 	if err != nil {
 		return ""
 	}
-	if s := strings.TrimSpace(string(raw)); strings.HasPrefix(s, "galaxia_ls_") {
+	// Pre-rename (TON-187) secrets start with ton_ls_: still accepted.
+	if s := strings.TrimSpace(string(raw)); strings.HasPrefix(s, "galaxia_ls_") || strings.HasPrefix(s, "ton_ls_") {
 		return s
 	}
 	return ""

@@ -30,10 +30,23 @@ import (
 
 const oauthBindCookiePrefix = "galaxia_oauth_"
 
+// legacyOAuthBindCookiePrefix / legacyOAuthBindSalt are the pre-rename (TON-187) cookie name:
+// a sign-in round trip started before the upgrade still matches.
+const (
+	legacyOAuthBindCookiePrefix = "ton618_oauth_"
+	legacyOAuthBindSalt         = "ton618-oauth-browser:"
+)
+
 // oauthBindCookieName is the cookie that binds state to a browser.
 func oauthBindCookieName(state string) string {
 	sum := sha256.Sum256([]byte("galaxia-oauth-browser:" + state))
 	return oauthBindCookiePrefix + hex.EncodeToString(sum[:8])
+}
+
+// legacyOAuthBindCookieName is the pre-rename (TON-187) cookie name for state.
+func legacyOAuthBindCookieName(state string) string {
+	sum := sha256.Sum256([]byte(legacyOAuthBindSalt + state))
+	return legacyOAuthBindCookiePrefix + hex.EncodeToString(sum[:8])
 }
 
 func oauthBindHash(nonce string) string {
@@ -59,14 +72,24 @@ func (s *Server) bindOAuthBrowser(w http.ResponseWriter, r *http.Request, state 
 // oauthBrowserMatches reports whether r carries state's binding cookie with the nonce whose
 // hash is want, and clears the cookie (the state is single use either way).
 func (s *Server) oauthBrowserMatches(w http.ResponseWriter, r *http.Request, state, want string) bool {
-	name := oauthBindCookieName(state)
-	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/api/", MaxAge: -1, HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(r)})
-	c, err := r.Cookie(name)
-	if err != nil || want == "" || c.Value == "" {
+	name, legacyName := oauthBindCookieName(state), legacyOAuthBindCookieName(state)
+	for _, n := range []string{name, legacyName} {
+		http.SetCookie(w, &http.Cookie{Name: n, Value: "", Path: "/api/", MaxAge: -1, HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(r)})
+	}
+	if want == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(oauthBindHash(c.Value)), []byte(want)) == 1
+	for _, n := range []string{name, legacyName} {
+		c, err := r.Cookie(n)
+		if err != nil || c.Value == "" {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(oauthBindHash(c.Value)), []byte(want)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // browserUserID is the signed-in human behind a request on a public route ("" when none): a

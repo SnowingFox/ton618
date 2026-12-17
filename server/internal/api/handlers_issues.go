@@ -46,6 +46,26 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 // credentials the CLI uses. See mayActAsThread for whom it is honoured.
 const ActingThreadHeader = "X-Galaxia-Acting-Thread"
 
+// LegacyActingThreadHeader is the pre-rename (TON-187) name: still accepted on read.
+const LegacyActingThreadHeader = "X-Ton618-Acting-Thread"
+
+// actingThreadFrom returns the acting-thread header a request carries: the current name, else
+// the pre-rename one (older CLI/desktop builds).
+func actingThreadFrom(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get(ActingThreadHeader)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get(LegacyActingThreadHeader))
+}
+
+// clearSessionCookies clears both the current and the pre-rename (TON-187) session cookies, so
+// signing out also ends a browser tab that still holds the old cookie.
+func clearSessionCookies(w http.ResponseWriter) {
+	for _, name := range []string{auth.SessionCookie, auth.LegacySessionCookie} {
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
+}
+
 // issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
 // acts as its own thread; the local owner or a signed-in user acts as the thread named by
 // ActingThreadHeader when mayActAsThread allows it; everyone else acts as the calling user.
@@ -59,7 +79,7 @@ func (s *Server) issueActor(r *http.Request) db.IssueActor {
 	case auth.PrincipalTurn:
 		threadID = strings.TrimSpace(p.ThreadID)
 	case auth.PrincipalLocalOwner, auth.PrincipalUser:
-		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		threadID = actingThreadFrom(r)
 	}
 	var th protocol.Thread
 	found := false

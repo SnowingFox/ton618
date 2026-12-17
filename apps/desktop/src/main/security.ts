@@ -6,7 +6,8 @@
  *   tabs live in a separate session (`persist:ton618-browser`) and never get this header.
  * - `isTrustedAppFrame`: whether an IPC message came from the app renderer's own main frame
  *   (not a browser tab, a subframe, a popup or a page that navigated away).
- * - `parseGalaxiaDeepLink`: strict parsing of `galaxia://` URLs from the OS.
+ * - `parseGalaxiaDeepLink`: strict parsing of `galaxia://` URLs from the OS (the pre-rename
+ *   `ton618://` scheme is accepted too for this release, TON-187).
  */
 
 /** The app renderer's entry, as main loads it (file:// in packaged builds, Vite in dev). */
@@ -176,20 +177,38 @@ const DEEP_LINK_TOKEN_RE = /^[A-Za-z0-9_-]{8,256}$/;
  * fragment, extra path, extra or repeated query parameters, or odd characters. Anything else
  * returns null and is ignored.
  */
+export const DEEP_LINK_SCHEMES = ["galaxia", "ton618"] as const;
+
+/**
+ * The URL schemes a build registers with the OS for its profile's `protocol` (TON-190): none
+ * when the profile has no scheme (it signs in inside the app only), else that scheme, plus the
+ * pre-rename `ton618` scheme when the build uses `galaxia` (TON-187, kept for this release).
+ */
+export function deepLinkSchemesFor(protocol: string | null | undefined): string[] {
+  const scheme = protocol?.trim().toLowerCase();
+  if (!scheme) return [];
+  return scheme === "galaxia" ? ["galaxia", "ton618"] : [scheme];
+}
+
+/** Whether raw starts with a deep-link scheme this app handles (galaxia:// or legacy ton618://). */
+export function isGalaxiaDeepLink(raw: unknown): raw is string {
+  return typeof raw === "string" && /^(?:galaxia|ton618):\/\//i.test(raw);
+}
+
 export function parseGalaxiaDeepLink(raw: unknown): GalaxiaDeepLink | null {
   if (typeof raw !== "string") return null;
   const input = raw;
   if (!input || input.length > DEEP_LINK_MAX_LENGTH) return null;
   // Control characters and whitespace never appear in a real callback (checked before any trim).
   if (/[\u0000- \u007f]/.test(input)) return null;
-  if (!/^galaxia:\/\//i.test(input)) return null;
+  if (!isGalaxiaDeepLink(input)) return null;
   let url: URL;
   try {
     url = new URL(input);
   } catch {
     return null;
   }
-  if (url.protocol !== "galaxia:") return null;
+  if (url.protocol !== "galaxia:" && url.protocol !== "ton618:") return null;
   if (url.username || url.password || url.port || url.hash) return null;
   if (url.hostname.toLowerCase() !== "auth") return null;
   if (url.pathname !== "/callback" && url.pathname !== "/callback/") return null;
@@ -202,10 +221,10 @@ export function parseGalaxiaDeepLink(raw: unknown): GalaxiaDeepLink | null {
   return { kind: "auth-callback", code, nonce };
 }
 
-/** First argv entry that is a `galaxia://` URL (Windows/Linux pass deep links in argv). */
+/** First argv entry that is a `galaxia://` (or legacy `ton618://`) URL (Windows/Linux pass deep links in argv). */
 export function findDeepLinkArg(argv: readonly unknown[]): string | null {
   for (const arg of argv) {
-    if (typeof arg === "string" && /^galaxia:\/\//i.test(arg)) {
+    if (isGalaxiaDeepLink(arg)) {
       return arg;
     }
   }
