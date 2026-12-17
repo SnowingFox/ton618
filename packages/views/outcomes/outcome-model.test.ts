@@ -14,6 +14,7 @@ import {
   periodChange,
   rangeOptions,
   readingsInRange,
+  formatBudgetSpent,
   outcomeKindLabel,
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
@@ -92,6 +93,14 @@ describe("decided budget line (TON-181)", () => {
     expect(budgetDecidedLine({ approved: false, granted: null, asked: "$80", requester: "Release captain", decider: "Alex Kim", note: "re-plan" })).toBe(
       "Declined by Alex Kim: “re-plan”",
     );
+  });
+});
+
+describe("budget wording (TON-179/181)", () => {
+  test("one 'spent $x of $y' phrase, never 'left'; over budget is flagged", () => {
+    expect(formatBudgetSpent({ spentUsd: 48, totalUsd: 40 })).toEqual({ text: "spent $48 of $40", over: true });
+    expect(formatBudgetSpent({ spentUsd: 18.5, totalUsd: 70 })).toEqual({ text: "spent $19 of $70", over: false });
+    expect(formatBudgetSpent({ spentUsd: 0.4, totalUsd: 70 }).text).toBe("spent $0.40 of $70");
   });
 });
 

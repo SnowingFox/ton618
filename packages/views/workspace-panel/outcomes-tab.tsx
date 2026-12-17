@@ -15,6 +15,7 @@ import {
   outcomeNeedsYou,
   outcomeStatusMeta,
   sortOutcomes,
+  formatBudgetSpent,
 } from "../outcomes/outcome-model";
 import { StatusDot } from "../outcomes/outcome-card";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -264,7 +265,7 @@ export function OutcomesSummaryRow({
               </span>
             )}
             {!plan && o.budget.approved && (
-              <span className="ml-auto shrink-0">{formatUsd(o.budget.leftUsd)} left</span>
+              <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
             )}
           </span>
         </button>

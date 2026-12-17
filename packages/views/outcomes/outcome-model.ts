@@ -193,6 +193,15 @@ export function formatBudgetShape(
   return parts.length > 0 ? parts.join(" + ") : "$0";
 }
 
+/**
+ * The budget as one phrase everywhere (TON-179 wording, never "left"): "spent $48 of $40". The
+ * amounts are whole dollars except small cents ("spent $0.40 of $70"). over = spent past the total.
+ */
+export function formatBudgetSpent(budget: Pick<Outcome["budget"], "spentUsd" | "totalUsd">): { text: string; over: boolean } {
+  const spent = formatUsd(budget.spentUsd, { cents: budget.spentUsd > 0 && budget.spentUsd < 1 });
+  return { text: `spent ${spent} of ${formatUsd(budget.totalUsd)}`, over: budget.spentUsd > budget.totalUsd };
+}
+
 /** Fraction of the budget still available (0..1). */
 export function budgetLeftFraction(budget: Outcome["budget"]): number {
   if (!budget.totalUsd || budget.totalUsd <= 0) return 0;

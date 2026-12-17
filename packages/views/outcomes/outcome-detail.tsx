@@ -77,6 +77,7 @@ import {
   readingsInRange,
   type OutcomeRange,
   outcomeKindLabel,
+  formatBudgetSpent,
 } from "./outcome-model";
 
 export type OutcomeDetailAction =
@@ -205,9 +206,7 @@ export function OutcomeDetailView({
           </PropertyChip>
           <PropertyChip onClick={canManage && onAction ? () => onAction("request-budget") : undefined}>
             <BudgetRing leftFraction={budgetLeftFraction(outcome.budget)} level={level} size={13} />
-            {level === "none"
-              ? "No budget"
-              : `${formatUsd(outcome.budget.leftUsd)} / ${formatUsd(outcome.budget.totalUsd)} left`}
+            {level === "none" ? "No budget" : budgetChipLabel(outcome.budget)}
           </PropertyChip>
           <PropertyChip onClick={canManage && onAction ? () => onAction("adjust") : undefined}>
             <Target className="text-muted-foreground-2" />
@@ -302,17 +301,15 @@ export function OutcomeDetailView({
                 ) : (
                   <>
                     {outcome.budget.recurringUsd ? "This cycle · " : "Lifetime · "}
-                    <span className={cn(level === "out" && "font-medium")}>{formatUsd(outcome.budget.leftUsd)}</span>
+                    <span className={cn(level === "out" && "font-medium")}>{formatBudgetSpent(outcome.budget).text}</span>
                     <span className="text-muted-foreground-2">
                       {" "}
-                      / {formatUsd(outcome.budget.totalUsd)} ({Math.round(budgetLeftFraction(outcome.budget) * 100)}%) left
+                      ({Math.round((outcome.budget.totalUsd > 0 ? outcome.budget.spentUsd / outcome.budget.totalUsd : 0) * 100)}%)
                     </span>
                   </>
                 )}
               </span>
               <span className="text-caption text-muted-foreground-2 tabular-nums">
-                {formatUsd(outcome.budget.spentUsd, { cents: outcome.budget.spentUsd < 100 })} spent
-                {" · "}
                 {formatBudgetShape(outcome.budget.oneTimeUsd, outcome.budget.recurringUsd, outcome.budget.recurringPeriod)}
                 {outcome.budget.nextResetAt && ` · resets ${formatShortDate(outcome.budget.nextResetAt)}`}
               </span>
@@ -518,6 +515,12 @@ export function OutcomeHeaderActions({
   );
 }
 
+/** The header's budget chip: "Spent $48 of $40" (same words as the board card and the captain). */
+function budgetChipLabel(budget: Outcome["budget"]): string {
+  const t = formatBudgetSpent(budget).text;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 /** A small inline confirm: the action never runs on the first click. */
 export function ConfirmButton({
   label,
@@ -595,9 +598,9 @@ export function OutcomeDecisionCards({
         body={
           req
             ? req.auto
-              ? `${formatUsd(outcome.budget.spentUsd)} of ${formatUsd(outcome.budget.totalUsd)} spent. Suggested top-up ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)}.`
+              ? `${budgetChipLabel(outcome.budget)}. Suggested top-up ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)}.`
               : `${req.requestedByName || outcome.captain?.title || "The captain"} asks for ${formatBudgetShape(req.oneTimeUsd, req.recurringUsd, req.recurringPeriod)} more${req.reason ? `: ${req.reason}` : "."}`
-            : `${formatUsd(outcome.budget.spentUsd)} of ${formatUsd(outcome.budget.totalUsd)} spent. New crew work waits for more budget.`
+            : `${budgetChipLabel(outcome.budget)}. New crew work waits for more budget.`
         }
         actions={
           req ? (
