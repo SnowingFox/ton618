@@ -302,9 +302,11 @@ const BotWakeTool = "- Later/scheduled: `ton wake in 2h|at 09:00 --message '...'
 
 const botWakeRule = "- To check back later, `ton wake` then end the turn. Create an automation only after your owner confirms it (it waits for their Approve). If `Run only when` fails, reply `[skip] <reason>`."
 
-// BotOutcomesTool is the Tools entry for outcomes: a measurable, ongoing goal you own (TON-169).
-const BotOutcomesTool = "- Outcomes: on an ongoing measurable goal or a `New outcome:` message, measure it, then " +
-	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N`; the owner tracks it, then approves a budget (`ton help outcomes`)."
+// BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
+// or ongoing (TON-179).
+const BotOutcomesTool = "- Outcomes: on a measurable goal or a `New outcome:` message, measure it, then " +
+	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N --kind one-time|ongoing` " +
+	"(\"cut it in half\" is one-time, \"keep it under 2%\" ongoing); the owner tracks it, then approves a budget (`ton help outcomes`)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.
@@ -442,6 +444,18 @@ func BuildBotPreamble(in BotPreambleInput) string {
 	return strings.Join(sections, "\n\n")
 }
 
+// OutcomeOwnership opens the "Your outcome" section (TON-179): ownership and trust, then what is
+// wrong. No pacing or cost rules on purpose; everything else is the captain's judgment.
+const OutcomeOwnership = "## Your outcome\n" +
+	"You own this outcome; how you reach the target is your call. Only measure and plan until the owner approves a budget. What's wrong:\n" +
+	"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);\n" +
+	"- waiting for the next check when you already know the next step;\n" +
+	"- holding back spend that would reach the target sooner;\n" +
+	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report)."
+
+// OutcomeOngoingHold is the one line an ongoing outcome gets.
+const OutcomeOngoingHold = "ongoing: once the target is met, hold it and act when it drifts"
+
 // outcomesSection lists the bot's open outcome: its numbers, budget and what the owner must decide.
 func outcomesSection(list []protocol.Outcome) string {
 	if len(list) == 0 {
@@ -458,29 +472,39 @@ func outcomesSection(list []protocol.Outcome) string {
 		return s
 	}
 	var sb strings.Builder
-	sb.WriteString("## Your outcome\nOnly measure and plan until the owner approves a budget; record a reading on every check (`ton outcomes measure`); keep monitoring at the target and propose completing with a report (`ton outcomes complete`).\n")
+	sb.WriteString(OutcomeOwnership + "\n")
 	for _, o := range list {
-		fmt.Fprintf(&sb, "- %s \"%s\" [%s]: %s now %s, baseline %s, target %s (%s is better)",
-			o.Code, o.Title, o.Status, o.Metric, num(o.Current, o.Unit), num(o.Baseline, o.Unit), num(o.Target, o.Unit), o.Direction)
+		kind := "one-time"
+		if protocol.IsOngoingOutcome(o.Kind) {
+			kind = "ongoing"
+		}
+		fmt.Fprintf(&sb, "- %s \"%s\" [%s, %s]: %s now %s, baseline %s, target %s (%s is better)",
+			o.Code, o.Title, kind, o.Status, o.Metric, num(o.Current, o.Unit), num(o.Baseline, o.Unit), num(o.Target, o.Unit), o.Direction)
 		if o.Cadence != "" {
 			fmt.Fprintf(&sb, ", checks %s", o.Cadence)
 		}
 		if o.Budget.Approved {
-			fmt.Fprintf(&sb, "; budget $%.2f left of $%.2f", o.Budget.LeftUSD, o.Budget.TotalUSD)
+			fmt.Fprintf(&sb, "; spent $%.2f of $%.2f", o.Budget.SpentUSD, o.Budget.TotalUSD)
 		} else {
 			sb.WriteString("; no budget approved yet (measure and plan only)")
 		}
 		if o.Budget.PendingRequest != nil {
 			sb.WriteString("; your budget request waits for the owner")
 		}
-		if o.Status == protocol.OutcomeProposed {
+		switch o.Status {
+		case protocol.OutcomeProposed:
 			sb.WriteString("; proposed, waiting for Track goal")
-		}
-		if o.Status == protocol.OutcomePausedBudget {
+		case protocol.OutcomePausedBudget:
 			sb.WriteString("; PAUSED: no new crew work until the owner adds budget")
-		}
-		if o.Status == protocol.OutcomePaused {
+		case protocol.OutcomePaused:
 			sb.WriteString("; PAUSED by the owner: no crew work until they resume it")
+		case protocol.OutcomeMetMonitoring:
+			if !protocol.IsOngoingOutcome(o.Kind) && o.PendingCompletion != nil && strings.TrimSpace(o.PendingCompletion.Summary) == "" {
+				sb.WriteString("; at target: write the report into its completion card (`ton outcomes complete`)")
+			}
+		}
+		if protocol.IsOngoingOutcome(o.Kind) {
+			sb.WriteString("; " + OutcomeOngoingHold)
 		}
 		sb.WriteString("\n")
 	}

@@ -9,7 +9,7 @@ This page follows one outcome from the first click to the end. Each step says wh
 **The example.** Pull requests in the `storefront` repository wait almost 8 minutes for required CI. You ask the **Release captain** to get that under 5 minutes and keep it there. Along the way the captain:
 
 - measures a baseline of **7.9 min**;
-- tracks the metric **PR required-CI p90** with a target of **5 min**, checked daily;
+- tracks the metric **PR required-CI p90** with a target of **5 min**, checked daily. It is a **one-time** outcome: done once the target is reached (an ongoing one would be held there instead);
 - spends against a budget of **$60 one-time + $10/mo**.
 
 The screenshots come from a demo workspace where the captain's replies are scripted; the cards, numbers and history are the app's own.
@@ -117,7 +117,7 @@ Press **Approve $40** to add the money and resume the outcome. **Decline** keeps
 
 ### Complete the outcome
 
-With the last task done, the value drops under the target and the status becomes **Target met** (checks keep running). Once it has held, the captain proposes completing it with an acceptance report and evidence on a **Ready to complete** card. Read the report and press **Complete**, or **Keep monitoring** to leave it running.
+With the last task done, the value drops under the target and the status becomes **Target met** (checks keep running). Because it is a one-time outcome, a **Target met · ready to complete** card appears in the chat right away, and the captain writes its acceptance report and evidence into it. Read the report and press **Complete**, or **Keep monitoring** to leave it running.
 
 <Screenshot src="outcome-step-complete.webp" alt="The Ready to complete card: baseline 7.9 min, now 4.6 min, 100% of the way, the acceptance report and four evidence lines, with Complete and Keep monitoring" caption="The report says what changed and how it was measured; the evidence lists the CI workflow and the three PRs." />
 

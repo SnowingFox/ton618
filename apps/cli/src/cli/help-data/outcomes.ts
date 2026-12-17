@@ -1,10 +1,10 @@
 import type { HelpCommand } from './types';
 
 const OUTCOMES_NOTE =
-  "An outcome is one measurable, ongoing goal a captain owns: a metric with a baseline and a target, readings the captain records on its own cadence, a USD budget (the estimated cost of turns in the threads working for it) and a task plan (a flow). A captain has one open outcome at a time, and monitoring continues after the target is met. The owner decides on cards in the captain's chat; nothing is tracked or spent before those clicks.";
+  "An outcome is one measurable goal a captain owns: a metric with a baseline and a target, readings the captain records on its own cadence, a USD budget (the estimated cost of turns in the threads working for it) and a task plan (a flow). It is one-time (reach the target, then complete it: at the target a completion card waits for the captain's report) or ongoing (reach the target, then hold it: checks continue and the captain acts when it drifts). A captain has one open outcome at a time. The owner decides on cards in the captain's chat; nothing is tracked or spent before those clicks.";
 
 const OUTCOMES_WORKFLOW =
-  "Workflow: the owner states an ongoing, measurable goal -> the captain measures the current value -> `ton outcomes propose` (Track goal / Dismiss card) -> owner clicks Track goal -> `ton outcomes set-goal`, `ton outcomes set-tasks`, `ton outcomes propose-budget` (Goal and budget card) -> owner approves -> crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -> `ton outcomes measure` on every check -> `ton outcomes complete --report ...` (the owner confirms).";
+  "Workflow: the owner states a measurable goal -> the captain measures the current value -> `ton outcomes propose --kind one-time|ongoing` (Track goal / Dismiss card) -> owner clicks Track goal -> `ton outcomes set-goal`, `ton outcomes set-tasks`, `ton outcomes propose-budget` (Goal and budget card) -> owner approves -> crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -> `ton outcomes measure` on every check -> `ton outcomes complete --report ...` (the owner confirms).";
 
 export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   name: 'outcomes',
@@ -13,16 +13,16 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['outcomes list [--captain <id|me>] [--status <s>] [--mine|--others]', 'Outcomes with value, weekly change, status and budget left'],
     ['outcomes show <OC-n> [--range 7d|30d|90d|all]', 'Metric history (sparkline), budget, plan, work and activity'],
-    ["outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N] [--cadence daily] [--budget 240+8/mo]", 'Captain: a Track goal / Dismiss card (nothing exists until the owner clicks)'],
+    ["outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N] [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]", 'Captain: a Track goal / Dismiss card (nothing exists until the owner clicks)'],
     ["outcomes measure <OC-n> <value> [--note '...'] [--at <time>]", 'Record a reading (the first is the baseline)'],
     ['outcomes set-goal <OC-n> --target N', 'Set or move the target'],
     ["outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...", 'The task plan, kept as a flow (crew join with --flow --step)'],
     ["outcomes propose-budget <OC-n> --one-time N [--recurring N --period monthly|weekly] [--reason '...']", 'Captain: a Goal and budget card for the owner'],
     ["outcomes request-budget <OC-n> --amount N --reason '...'", 'Captain: ask for more (paused or running low)'],
-    ["outcomes complete <OC-n> --report '...' [--evidence <url|path> ...]", 'Captain: propose completing with an acceptance report (the owner confirms)'],
+    ["outcomes complete <OC-n> --report '...' [--evidence <url|path> ...]", 'Captain: the acceptance report (fills the completion card of a one-time goal at its target; the owner confirms)'],
     ['outcomes readings <OC-n> [--edit <id> <value>] [--delete <id>]', 'List, edit or delete readings'],
     ['outcomes link|unlink <OC-n> --thread <TH-n> | --issue <code>', 'Attach work done for it outside the plan'],
-    ['outcomes update <OC-n> [--title] [--unit] [--cadence] [--target]', 'Adjust the goal'],
+    ['outcomes update <OC-n> [--title] [--unit] [--kind] [--cadence] [--target]', 'Adjust the goal'],
     ['outcomes track|dismiss|pause|resume|stop <OC-n>', 'Owner decisions (the cards do the same); stop keeps the history'],
     ['outcomes events <OC-n>', 'Activity: readings, budget, plan, decisions'],
   ],
@@ -33,6 +33,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
         ["--metric '<name>'", 'What is measured ("PR required-CI p90")'],
         ['--unit <u>', 'min, ms, %, $, or a count noun (tests, bugs); empty for plain counts'],
         ['--direction lower|higher', 'Which way is better'],
+        ['--kind one-time|ongoing', 'One-time: reach it, then complete ("cut it in half"; default). Ongoing: reach it, then hold it ("keep it under 2%")'],
         ['--baseline N / --target N', 'The value you measured now / where it should be'],
         ['--cadence hourly|daily|weekly', 'How often to check (a scheduled wake-up)'],
         ['--budget 240+8/mo', 'Suggested budget: one-time + optional recurring (/mo or /wk)'],
@@ -51,7 +52,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Propose, plan, ask for budget',
       examples: [
-        ["ton outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --cadence daily --budget 240+8/mo", 'Card with Track goal / Dismiss in your chat.'],
+        ["ton outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --budget 240+8/mo", 'Card with Track goal / Dismiss in your chat ("keep it under 5 minutes" is ongoing).'],
         ["ton outcomes set-tasks OC-1 --task 'cache-deps:Cache dependencies:-1.5 min:60' --task 'drop-checks:Drop redundant required checks:-0.8 min:40'", 'The plan (a flow).'],
         ["ton outcomes propose-budget OC-1 --one-time 240 --recurring 8 --period monthly --reason 'two plan tasks'", 'Goal and budget card.'],
       ],
@@ -61,7 +62,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
       examples: [
         ['ton threads create --crew --flow FL-12 --step cache-deps --worktree --message "Cache CI deps"', 'Crew on a plan task (only after the budget is approved).'],
         ["ton outcomes measure OC-1 6.4 --note 'gh run list, last 50 required runs'", 'Record a reading on every check.'],
-        ["ton outcomes complete OC-1 --report 'p90 4.8 min for 7 days' --evidence https://ci.example/run/123", 'Propose completing; the owner confirms.'],
+        ["ton outcomes complete OC-1 --report 'p90 4.8 min for 7 days' --evidence https://ci.example/run/123", 'The acceptance report; the owner confirms.'],
       ],
     },
   ],

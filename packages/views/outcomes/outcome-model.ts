@@ -69,6 +69,11 @@ export function outcomeStatusMeta(status: OutcomeStatus): OutcomeStatusMeta {
   }
 }
 
+/** The goal kind as a chip label: one-time (reach it, then complete) or ongoing (hold it). */
+export function outcomeKindLabel(kind: Outcome["kind"] | string | undefined): "One-time" | "Ongoing" {
+  return kind === "ongoing" ? "Ongoing" : "One-time";
+}
+
 /** Whether the owner has something to decide on this outcome. */
 export function outcomeNeedsYou(outcome: Outcome): boolean {
   return (

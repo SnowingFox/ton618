@@ -3,6 +3,7 @@ import type { Outcome } from "@ton618/core";
 import { DotGridLoader, Skeleton, cn } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { BudgetRing, OutcomeChart } from "./outcome-chart";
+import { OutcomeKindChip } from "./outcome-action-card";
 import {
   budgetLeftFraction,
   budgetLevel,
@@ -99,16 +100,19 @@ export function OutcomeCard({
             )}
           </span>
         </div>
-        {showCaptain && outcome.captain && (
-          <span className="shrink-0" title={outcome.captain.title}>
-            <CaptainAvatar
-              avatar={outcome.captain.avatar ?? undefined}
-              name={outcome.captain.title}
-              seed={outcome.captain.id}
-              size={24}
-            />
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-2">
+          <OutcomeKindChip kind={outcome.kind} className="my-0 pointer-events-none" />
+          {showCaptain && outcome.captain && (
+            <span className="shrink-0" title={outcome.captain.title}>
+              <CaptainAvatar
+                avatar={outcome.captain.avatar ?? undefined}
+                name={outcome.captain.title}
+                seed={outcome.captain.id}
+                size={24}
+              />
+            </span>
+          )}
+        </span>
       </div>
 
       <OutcomeChart

@@ -14,6 +14,7 @@ import {
   periodChange,
   rangeOptions,
   readingsInRange,
+  outcomeKindLabel,
 } from "./outcome-model";
 import { OUTCOMES_PREFIX, resolveComposerSubmitAction } from "../composer/composer-logic";
 
@@ -56,6 +57,19 @@ describe("direction and progress", () => {
   test("target met per direction", () => {
     expect(isTargetMet({ direction: "lower", target: 5, current: 4.8 })).toBe(true);
     expect(isTargetMet({ direction: "higher", target: 98, current: 96 })).toBe(false);
+  });
+});
+
+describe("goal kind (TON-179)", () => {
+  test("one quiet label per kind; unknown or missing reads as one-time (the default)", () => {
+    expect(outcomeKindLabel("one_time")).toBe("One-time");
+    expect(outcomeKindLabel("ongoing")).toBe("Ongoing");
+    expect(outcomeKindLabel(undefined)).toBe("One-time");
+  });
+  test("a completion card waiting at the target needs the owner", () => {
+    const o = { status: "met_monitoring", kind: "one_time", budget: { approved: true, totalUsd: 70, spentUsd: 18, leftUsd: 52, oneTimeUsd: 70 },
+      pendingCompletion: { summary: "", at: "2026-12-17T00:00:00Z" } } as Outcome;
+    expect(outcomeNeedsYou(o)).toBe(true);
   });
 });
 

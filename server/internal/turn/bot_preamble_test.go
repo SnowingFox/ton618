@@ -589,16 +589,19 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 		Bot:  testBot(),
 		Home: "/home/dev/.ton618/bots/ops-cap1",
 		Outcomes: []protocol.Outcome{{
-			Code: "OC-3", Title: "Keep required CI under 5 minutes", Metric: "PR required-CI p90", Unit: "min",
+			Code: "OC-3", Title: "Keep required CI under 5 minutes", Metric: "PR required-CI p90", Unit: "min", Kind: protocol.OutcomeKindOngoing,
 			Direction: "lower", Baseline: &base, Target: &target, Current: &cur, Status: protocol.OutcomePausedBudget,
-			Cadence: "daily", Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 248, LeftUSD: 0},
+			Cadence: "daily", Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 248, SpentUSD: 248, LeftUSD: 0},
 		}},
 	})
 	for _, want := range []string{
 		"`ton outcomes propose --metric",
+		"--kind one-time|ongoing",
 		"## Your outcome",
-		"OC-3 \"Keep required CI under 5 minutes\" [paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min",
+		"OC-3 \"Keep required CI under 5 minutes\" [ongoing, paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min",
+		"spent $248.00 of $248.00",
 		"PAUSED: no new crew work until the owner adds budget",
+		"ongoing: once the target is met, hold it and act when it drifts",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("preamble missing %q", want)
@@ -608,5 +611,45 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 	plain := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1"})
 	if strings.Contains(plain, "## Your outcome") {
 		t.Fatal("no outcome section without outcomes")
+	}
+}
+
+// TON-179: the outcome section trusts the captain's judgment. It says it owns the outcome and
+// names what is wrong (pacing to a cadence/budget/date, waiting for the next check, holding back
+// spend, leaving a met one-time goal open). It sets no pace or cost rules and never frames the
+// budget as something to save.
+func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
+	base, target, cur := 7.9, 5.0, 4.6
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:  testBot(),
+		Home: "/home/dev/.ton618/bots/ops-cap1",
+		Outcomes: []protocol.Outcome{{
+			Code: "OC-4", Title: "Cut required CI to 5 minutes", Metric: "PR required-CI p90", Unit: "min", Kind: protocol.OutcomeKindOneTime,
+			Direction: "lower", Baseline: &base, Target: &target, Current: &cur, Status: protocol.OutcomeMetMonitoring,
+			Cadence: "weekly", Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 70, SpentUSD: 18.5, LeftUSD: 51.5},
+			PendingCompletion: &protocol.OutcomeReport{},
+		}},
+	})
+	section := got[strings.Index(got, "## Your outcome"):]
+	for _, want := range []string{
+		"You own this outcome; how you reach the target is your call.",
+		"What's wrong:",
+		"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);",
+		"- waiting for the next check when you already know the next step;",
+		"- holding back spend that would reach the target sooner;",
+		"- leaving a one-time outcome open after its target is met",
+		"[one-time, met_monitoring]",
+		"spent $18.50 of $70.00",
+		"at target: write the report into its completion card (`ton outcomes complete`)",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("outcome section missing %q:\n%s", want, section)
+		}
+	}
+	lower := strings.ToLower(section)
+	for _, banned := range []string{"as cheap as possible", "as early", "immediately", "save budget", "saved", "left of $", "hold it and act"} {
+		if strings.Contains(lower, banned) {
+			t.Errorf("outcome section should not contain %q (a one-time goal, no pace or cost rules):\n%s", banned, section)
+		}
 	}
 }

@@ -65,10 +65,12 @@ type NewOutcome struct {
 	Metric      string
 	Unit        string
 	Direction   string
-	Baseline    *float64
-	Target      *float64
-	Cadence     string
-	Status      protocol.OutcomeStatus
+	// Kind: one_time (default) | ongoing (TON-179).
+	Kind     string
+	Baseline *float64
+	Target   *float64
+	Cadence  string
+	Status   protocol.OutcomeStatus
 	// Suggested budget, stored as a pending budget request when given with a proposal.
 	SuggestOneTime   float64
 	SuggestRecurring float64
@@ -133,7 +135,7 @@ const outcomeCols = `o.id, o.workspace_id, o.captain_id, o.code, o.title, o.goal
 	o.budget_warned_at, o.report, o.created_by_kind, o.created_by_id, o.created_by_name,
 	o.approved_by_name, o.approved_at, o.created_at, o.updated_at, o.closed_at,
 	COALESCE(c.code, ''), COALESCE(c.title, ''), c.captain_avatar, COALESCE(c.status, ''),
-	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id`
+	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id, o.goal_kind`
 
 const outcomeFrom = `FROM outcomes o LEFT JOIN threads c ON c.id = o.captain_id`
 
@@ -145,7 +147,7 @@ func scanOutcomeRow(row pgx.Row) (*outcomeRow, error) {
 		&r.flowID, &r.oneTime, &r.rec, &r.period, &r.budgetApprovedAt, &r.spendSince, &r.budgetWarnedAt,
 		&r.report, &r.createdByKind, &r.o.CreatedByID, &r.o.CreatedByName, &r.o.ApprovedByName, &r.approvedAt,
 		&r.createdAt, &r.updatedAt, &r.closedAt, &r.captainCode, &r.captainTitle, &r.captainAvatar, &r.captainStatus,
-		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID)
+		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID, &r.o.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -654,6 +656,13 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if in.Cadence == "invalid" {
 		return OutcomeState{}, outcomeInvalid("cadence is hourly, daily or weekly")
 	}
+	in.Kind = protocol.NormalizeOutcomeKind(in.Kind)
+	switch in.Kind {
+	case "invalid":
+		return OutcomeState{}, outcomeInvalid("kind is one_time or ongoing")
+	case "":
+		in.Kind = protocol.OutcomeKindOneTime
+	}
 	in.SuggestPeriod = protocol.NormalizeBudgetPeriod(in.SuggestPeriod)
 	if in.SuggestPeriod == "invalid" {
 		return OutcomeState{}, outcomeInvalid("recurring period is weekly or monthly")
@@ -715,11 +724,11 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, goal, metric, unit, direction,
 			baseline, target, status, cadence, created_by_kind, created_by_id, created_by_name,
-			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22)`,
+			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at, goal_kind)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22,$23)`,
 		id, in.WorkspaceID, in.CaptainID, code, num, title, strings.TrimSpace(in.Goal), in.Metric,
 		strings.TrimSpace(in.Unit), in.Direction, in.Baseline, in.Target, string(in.Status), in.Cadence,
-		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now); err != nil {
+		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind); err != nil {
 		if isUniqueViolation(err) {
 			return OutcomeState{}, ErrOutcomeOpen
 		}
@@ -745,12 +754,12 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		}
 	}
 	if err := emitOutcomeEventTx(ctx, tx, id, in.WorkspaceID, actor, string(in.Status), "", map[string]any{
-		"metric": in.Metric, "baseline": in.Baseline, "target": in.Target,
+		"metric": in.Metric, "baseline": in.Baseline, "target": in.Target, "kind": in.Kind,
 	}); err != nil {
 		return OutcomeState{}, err
 	}
 	if in.Status == protocol.OutcomeProposed {
-		payload := map[string]any{"metric": in.Metric, "unit": in.Unit, "direction": in.Direction}
+		payload := map[string]any{"metric": in.Metric, "unit": in.Unit, "direction": in.Direction, "kind": in.Kind}
 		if in.Baseline != nil {
 			payload["baseline"] = *in.Baseline
 		}
@@ -954,6 +963,7 @@ type OutcomeUpdate struct {
 	Metric     *string
 	Unit       *string
 	Direction  *string
+	Kind       *string
 	Baseline   *float64
 	Target     *float64
 	Cadence    *string
@@ -1024,6 +1034,13 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 			return outcomeInvalid("direction is lower or higher")
 		}
 		set("direction", dir)
+	}
+	if u.Kind != nil {
+		k := protocol.NormalizeOutcomeKind(*u.Kind)
+		if k == "" || k == "invalid" {
+			return outcomeInvalid("kind is one_time or ongoing")
+		}
+		set("goal_kind", k)
 	}
 	if u.Baseline != nil {
 		if err := validNumber(u.Baseline, "baseline"); err != nil {
@@ -1264,6 +1281,81 @@ func (d *DB) DecideOutcomeRequest(ctx context.Context, requestID string, accept 
 		return OutcomeRequest{}, err
 	}
 	return d.GetOutcomeRequest(ctx, requestID)
+}
+
+// FillOutcomeRequest replaces a pending request's payload (the captain writing the acceptance
+// report into the completion card the server posted at the target, TON-179). threadID/turnID
+// place the card when it had no turn yet ("" keeps the current placement). ErrNotFound when it is
+// no longer pending.
+func (d *DB) FillOutcomeRequest(ctx context.Context, requestID string, payload map[string]any, threadID, turnID string, ev *OutcomeEventInput) (OutcomeRequest, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return OutcomeRequest{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	raw, _ := json.Marshal(payload)
+	var outcomeID, ws string
+	if err := tx.QueryRow(ctx, `UPDATE outcome_requests SET payload = $2,
+			thread_id = CASE WHEN $3 = '' THEN thread_id ELSE $3 END,
+			turn_id = CASE WHEN $4 = '' THEN turn_id ELSE $4 END
+		WHERE id = $1 AND state = 'pending' RETURNING outcome_id, workspace_id`,
+		requestID, raw, threadID, turnID).Scan(&outcomeID, &ws); err != nil {
+		return OutcomeRequest{}, mapNotFound(err)
+	}
+	if ev != nil {
+		if err := emitOutcomeEventTx(ctx, tx, outcomeID, ws, issueActorFromContext(ctx), ev.Kind, ev.Summary, ev.Data); err != nil {
+			return OutcomeRequest{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
+		return OutcomeRequest{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OutcomeRequest{}, err
+	}
+	return d.GetOutcomeRequest(ctx, requestID)
+}
+
+// PostOutcomeCompletionCard stores the completion card of a one-time outcome at its target
+// (TON-179): a pending "complete" request the captain fills with its acceptance report. Written
+// only while the outcome is a one-time goal in met_monitoring, no completion card is pending, and
+// no person chose "Keep monitoring" on an earlier one (the captain can still propose with
+// `ton outcomes complete`). created=false when nothing was written. The outcome row is locked, so
+// concurrent readings post one card.
+func (d *DB) PostOutcomeCompletionCard(ctx context.Context, outcomeID string, payload map[string]any, threadID, turnID string) (OutcomeRequest, bool, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return OutcomeRequest{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var ws, status, kind string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status, goal_kind FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&ws, &status, &kind); err != nil {
+		return OutcomeRequest{}, false, mapNotFound(err)
+	}
+	if protocol.OutcomeStatus(status) != protocol.OutcomeMetMonitoring || protocol.IsOngoingOutcome(kind) {
+		return OutcomeRequest{}, false, nil
+	}
+	var blocked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outcome_requests WHERE outcome_id = $1 AND kind = 'complete'
+		AND (state = 'pending' OR (state = 'declined' AND decision->>'keep' = 'true')))`, outcomeID).Scan(&blocked); err != nil {
+		return OutcomeRequest{}, false, err
+	}
+	if blocked {
+		return OutcomeRequest{}, false, nil
+	}
+	id, err := insertRequestTx(ctx, tx, outcomeID, ws, "complete", payload, threadID, turnID, issueActorFromContext(ctx))
+	if err != nil {
+		return OutcomeRequest{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
+		return OutcomeRequest{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OutcomeRequest{}, false, err
+	}
+	rq, err := d.GetOutcomeRequest(ctx, id)
+	return rq, err == nil, err
 }
 
 // CancelPendingOutcomeRequests declines every pending request (stop / complete / dismiss).

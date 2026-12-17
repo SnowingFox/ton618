@@ -8,6 +8,7 @@ import {
   formatOutcomeLine,
   formatOutcomeShow,
   parseBudget,
+  parseKind,
   parseTaskSpec,
   readingsInRange,
   sparkline,
@@ -24,6 +25,7 @@ const OUTCOME: Outcome = {
   metric: 'PR required-CI p90',
   unit: 'min',
   direction: 'lower',
+  kind: 'one_time',
   baseline: 7.9,
   target: 5,
   current: 5.9,
@@ -61,6 +63,13 @@ describe('parsing', () => {
     expect(parseBudget('$120 + 20/wk')).toEqual({ oneTimeUsd: 120, recurringUsd: 20, recurringPeriod: 'weekly' });
     expect(() => parseBudget('lots')).toThrow();
   });
+  test('goal kinds', () => {
+    expect(parseKind('one-time')).toBe('one_time');
+    expect(parseKind('one_time')).toBe('one_time');
+    expect(parseKind('Ongoing')).toBe('ongoing');
+    expect(parseKind(undefined)).toBeUndefined();
+    expect(() => parseKind('weekly')).toThrow('--kind is one-time or ongoing');
+  });
   test('task specs', () => {
     expect(parseTaskSpec('cache-deps:Cache dependencies:-1.5 min:60')).toEqual({
       key: 'cache-deps', title: 'Cache dependencies', effect: '-1.5 min', costUsd: 60,
@@ -82,15 +91,16 @@ describe('rendering', () => {
     expect(line).toContain('OC-1');
     expect(line).toContain('5.9 min → 5 min');
     expect(line).toContain('↓1 wk');
-    expect(line).toContain('running · $117/$248 left');
+    expect(line).toContain('running · spent $131 of $248');
     expect(line).toContain('infra-bot');
   });
   test('show: history, budget, plan, work', () => {
     const out = stripAnsi(formatOutcomeShow(DETAIL, new Date('2026-12-16T10:00:00Z'), false, '30d'));
     expect(out).toContain('Keep required CI under 5 minutes  OC-1');
+    expect(out).toContain('running · one-time · infra-bot · checks daily');
     expect(out).toContain('PR required-CI p90: 5.9 min  baseline 7.9 min · target 5 min (lower is better) · 69% of the way');
     expect(out).toContain('3 readings in 30d · ↓2 since 2026-12-02');
-    expect(out).toContain('Budget: $117 left of $248 · $131 spent · +$8/mo');
+    expect(out).toContain('Budget: spent $131 of $248 · +$8/mo');
     expect(out).toContain('● Cache dependencies  -1.5 min  ~$60  [cache-deps]');
     expect(out).toContain('TH-5 Cache dependencies in required CI idle · $48');
   });
@@ -126,6 +136,24 @@ describe('ton outcomes', () => {
       budgetOneTimeUsd: 240, budgetRecurringUsd: 8, budgetRecurringPeriod: 'monthly',
     });
     expect(stripAnsi(output.stdout)).toContain('Proposed OC-1: a Track goal / Dismiss card is in the chat');
+    expect(post?.body).not.toHaveProperty('kind'); // the server defaults to one-time
+  });
+
+  test('--kind one-time|ongoing on propose and update', async () => {
+    const { runtime, requests } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'POST' && path === '/api/outcomes') return { status: 201, body: { ...OUTCOME, status: 'proposed', kind: 'ongoing' } };
+        if (method === 'PATCH' && path === '/api/outcomes/OC-1') return { status: 200, body: { ...OUTCOME, kind: 'one_time' } };
+        return { status: 404, body: { message: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'Flaky rate', '--unit', '%', '--direction', 'lower',
+      '--target', '2', '--kind', 'ongoing', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.find((r) => r.method === 'POST' && r.path === '/api/outcomes')?.body).toMatchObject({ metric: 'Flaky rate', kind: 'ongoing' });
+    expect(await runCli(['node', 'ton', 'outcomes', 'update', 'OC-1', '--kind', 'one-time', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ kind: 'one_time' });
+    expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'x', '--kind', 'sometimes', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
   test('measure records a value with a note; a bare number is OC-n', async () => {

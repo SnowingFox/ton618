@@ -5,7 +5,33 @@ import (
 	"strings"
 )
 
-// Outcomes (TON-169): a captain's measurable, ongoing goal. Mirrors packages/core/protocol/outcomes.ts.
+// Outcomes (TON-169): a captain's measurable goal. Mirrors packages/core/protocol/outcomes.ts.
+
+// Goal kinds (TON-179): a one-time target is reached once, then completed; an ongoing goal is
+// reached and then held (monitored, acted on when it drifts).
+const (
+	OutcomeKindOneTime = "one_time"
+	OutcomeKindOngoing = "ongoing"
+)
+
+// NormalizeOutcomeKind canonicalizes a goal kind ("" stays "", unknown is "invalid").
+func NormalizeOutcomeKind(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "one_time", "one-time", "onetime", "once", "one":
+		return OutcomeKindOneTime
+	case "ongoing", "keep", "hold", "continuous", "recurring":
+		return OutcomeKindOngoing
+	case "":
+		return ""
+	default:
+		return "invalid"
+	}
+}
+
+// IsOngoingOutcome reports an ongoing goal ("" counts as one-time, the default for new ones).
+// Both kinds sit in met_monitoring while the newest reading meets the target (checks keep
+// running); a one-time outcome also gets a completion card when it gets there.
+func IsOngoingOutcome(kind string) bool { return kind == OutcomeKindOngoing }
 
 // OutcomeStatus is an outcome's lifecycle.
 type OutcomeStatus string
@@ -206,16 +232,18 @@ type OutcomePendingPlan struct {
 
 // Outcome is a captain's measurable goal with its live numbers.
 type Outcome struct {
-	ID                string              `json:"id"`
-	WorkspaceID       string              `json:"workspaceId,omitempty"`
-	Code              string              `json:"code"`
-	CaptainID         string              `json:"captainId"`
-	Captain           *OutcomeCaptainRef  `json:"captain,omitempty"`
-	Title             string              `json:"title"`
-	Goal              string              `json:"goal,omitempty"`
-	Metric            string              `json:"metric"`
-	Unit              string              `json:"unit,omitempty"`
-	Direction         string              `json:"direction"`
+	ID          string             `json:"id"`
+	WorkspaceID string             `json:"workspaceId,omitempty"`
+	Code        string             `json:"code"`
+	CaptainID   string             `json:"captainId"`
+	Captain     *OutcomeCaptainRef `json:"captain,omitempty"`
+	Title       string             `json:"title"`
+	Goal        string             `json:"goal,omitempty"`
+	Metric      string             `json:"metric"`
+	Unit        string             `json:"unit,omitempty"`
+	Direction   string             `json:"direction"`
+	// Kind: one_time (reach it, then complete) | ongoing (reach it, then hold it). TON-179.
+	Kind              string              `json:"kind"`
 	Baseline          *float64            `json:"baseline"`
 	Target            *float64            `json:"target"`
 	Current           *float64            `json:"current"`
@@ -234,17 +262,17 @@ type Outcome struct {
 	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`
 	ProposedTurnID    string              `json:"proposedTurnId,omitempty"`
 	// Kickoff: the person's "new outcome" message it came from (TON-176), when there was one.
-	KickoffThreadID string `json:"kickoffThreadId,omitempty"`
-	KickoffTurnID   string `json:"kickoffTurnId,omitempty"`
-	KickoffSteerID  string `json:"kickoffSteerId,omitempty"`
-	CreatedByKind     IssueActorKind      `json:"createdByKind,omitempty"`
-	CreatedByID       string              `json:"createdById,omitempty"`
-	CreatedByName     string              `json:"createdByName,omitempty"`
-	ApprovedByName    string              `json:"approvedByName,omitempty"`
-	ApprovedAt        string              `json:"approvedAt,omitempty"`
-	CreatedAt         string              `json:"createdAt"`
-	UpdatedAt         string              `json:"updatedAt"`
-	ClosedAt          string              `json:"closedAt,omitempty"`
+	KickoffThreadID string         `json:"kickoffThreadId,omitempty"`
+	KickoffTurnID   string         `json:"kickoffTurnId,omitempty"`
+	KickoffSteerID  string         `json:"kickoffSteerId,omitempty"`
+	CreatedByKind   IssueActorKind `json:"createdByKind,omitempty"`
+	CreatedByID     string         `json:"createdById,omitempty"`
+	CreatedByName   string         `json:"createdByName,omitempty"`
+	ApprovedByName  string         `json:"approvedByName,omitempty"`
+	ApprovedAt      string         `json:"approvedAt,omitempty"`
+	CreatedAt       string         `json:"createdAt"`
+	UpdatedAt       string         `json:"updatedAt"`
+	ClosedAt        string         `json:"closedAt,omitempty"`
 	// CanManage: the caller may approve budgets, complete or stop (captain editor or admin).
 	CanManage bool `json:"canManage"`
 }
@@ -273,12 +301,14 @@ type OutcomeDetail struct {
 
 // CreateOutcomeRequest proposes (agents) or tracks (people) an outcome.
 type CreateOutcomeRequest struct {
-	CaptainID             string   `json:"captainId,omitempty"`
-	Title                 string   `json:"title,omitempty"`
-	Goal                  string   `json:"goal,omitempty"`
-	Metric                string   `json:"metric"`
-	Unit                  string   `json:"unit,omitempty"`
-	Direction             string   `json:"direction,omitempty"`
+	CaptainID string `json:"captainId,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Goal      string `json:"goal,omitempty"`
+	Metric    string `json:"metric"`
+	Unit      string `json:"unit,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	// Kind: one_time (default) | ongoing.
+	Kind                  string   `json:"kind,omitempty"`
 	Baseline              *float64 `json:"baseline,omitempty"`
 	Target                *float64 `json:"target,omitempty"`
 	Cadence               string   `json:"cadence,omitempty"`
@@ -296,6 +326,7 @@ type UpdateOutcomeRequest struct {
 	Metric     *string  `json:"metric,omitempty"`
 	Unit       *string  `json:"unit,omitempty"`
 	Direction  *string  `json:"direction,omitempty"`
+	Kind       *string  `json:"kind,omitempty"`
 	Baseline   *float64 `json:"baseline,omitempty"`
 	Target     *float64 `json:"target,omitempty"`
 	Cadence    *string  `json:"cadence,omitempty"`

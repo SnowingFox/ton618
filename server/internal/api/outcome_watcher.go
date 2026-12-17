@@ -117,6 +117,10 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 		ok, _, err := s.db.TransitionOutcome(actx, o.ID, []protocol.OutcomeStatus{protocol.OutcomePausedBudget}, next, true,
 			[]db.OutcomeEventInput{{Kind: "resumed", Summary: "New budget cycle"}}, nil, "")
 		if err == nil && ok {
+			if next == protocol.OutcomeMetMonitoring {
+				o.Status = next
+				s.offerOutcomeCompletion(ctx, nil, o) // a new cycle resumes a one-time goal at its target
+			}
 			s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
 		}
 	case protocol.MayStartCrewWork(o.Status) && outcomeBudgetLevel(b) == "low" && st.BudgetWarnedAt == nil:

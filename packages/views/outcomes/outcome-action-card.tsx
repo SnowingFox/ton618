@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Target } from "lucide-react";
+import { Check, Flag, Repeat, Target } from "lucide-react";
 import {
   useDecideOutcomeBudget,
   useOutcomeAction,
@@ -8,8 +8,14 @@ import {
   type Outcome,
   type OutcomeRequestView,
 } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
-import { formatBudgetShape, formatMetricNumber, formatMetricValue, metricUnitSuffix } from "./outcome-model";
+import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
+import {
+  formatBudgetShape,
+  formatMetricNumber,
+  formatMetricValue,
+  metricUnitSuffix,
+  outcomeKindLabel,
+} from "./outcome-model";
 
 /**
  * A decision card in a captain's transcript (TON-169): Track goal / Dismiss for a proposed
@@ -53,12 +59,15 @@ export function OutcomeActionCard({
 
 function CardShell({
   title,
+  aside,
   decided,
   quiet = false,
   children,
   footer,
 }: {
   title?: React.ReactNode;
+  /** Beside the title, right-aligned (the goal kind chip). */
+  aside?: React.ReactNode;
   decided?: "accepted" | "declined" | null;
   /** A replaced request: kept for the record, dimmed. */
   quiet?: boolean;
@@ -77,6 +86,7 @@ function CardShell({
       {title && (
         <div className="flex items-start gap-2">
           <span className="min-w-0 flex-1 text-label font-medium text-foreground">{title}</span>
+          {aside}
           {decided === "accepted" && <Check className="mt-0.5 size-(--icon-sm) shrink-0 text-[var(--chart-6)]" aria-label="Accepted" />}
           {decided === "declined" && <span className="shrink-0 text-caption text-muted-foreground-3">Dismissed</span>}
         </div>
@@ -84,6 +94,17 @@ function CardShell({
       {children}
       {footer}
     </div>
+  );
+}
+
+/** The goal kind as one quiet chip ("One-time" / "Ongoing"). */
+export function OutcomeKindChip({ kind, className }: { kind: Outcome["kind"] | string | undefined; className?: string }): React.JSX.Element {
+  const ongoing = kind === "ongoing";
+  return (
+    <PropertyChip className={cn("-my-1 shrink-0", className)}>
+      {ongoing ? <Repeat className="text-muted-foreground-2" /> : <Flag className="text-muted-foreground-2" />}
+      {outcomeKindLabel(kind)}
+    </PropertyChip>
   );
 }
 
@@ -125,6 +146,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
   const recurring = num(request.payload.recurringUsd);
   const pending = request.state === "pending";
   const canManage = outcome.canManage !== false;
+  const kind = typeof request.payload.kind === "string" && request.payload.kind ? request.payload.kind : outcome.kind;
   return (
     <CardShell
       title={
@@ -133,6 +155,7 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
           Track outcome: {outcome.metric}
         </span>
       }
+      aside={<OutcomeKindChip kind={kind} />}
       decided={decided}
       footer={
         pending && canManage ? (
@@ -256,9 +279,16 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
   const canManage = outcome.canManage !== false;
   const summary = typeof request.payload.summary === "string" ? request.payload.summary : "";
   const evidence = Array.isArray(request.payload.evidence) ? (request.payload.evidence as unknown[]).filter((e): e is string => typeof e === "string") : [];
+  // Posted by the server when a one-time goal reached its target (TON-179); the captain writes
+  // the report into it. Until then Complete closes it with the numbers as the report.
+  const atTarget = request.payload.auto === true;
+  const writing = pending && atTarget && !summary.trim();
+  const report =
+    summary.trim() ||
+    `${outcome.metric}: ${formatMetricValue(outcome.baseline, outcome.unit)} → ${formatMetricValue(outcome.current, outcome.unit)} (target ${formatMetricValue(outcome.target, outcome.unit)}).`;
   return (
     <CardShell
-      title="Ready to complete"
+      title={atTarget ? "Target met · ready to complete" : "Ready to complete"}
       decided={decided === "declined" ? null : decided}
       footer={
         pending && canManage ? (
@@ -267,7 +297,7 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
               variant="outline"
               size="sm"
               disabled={busy !== null}
-              onClick={() => run("complete", complete.mutateAsync({ id: outcome.id, input: { summary, evidence } }))}
+              onClick={() => run("complete", complete.mutateAsync({ id: outcome.id, input: { summary: report, evidence } }))}
             >
               {busy === "complete" && <DotGridLoader size={9} label="Completing" />}
               Complete
@@ -290,6 +320,12 @@ function CompleteCard({ request, outcome }: { request: OutcomeRequestView; outco
         {outcome.progress != null && <Figure label="Of the way" value={`${Math.round(outcome.progress * 100)}%`} />}
       </div>
       {summary && <p className={cn("text-caption whitespace-pre-wrap text-muted-foreground-1")}>{summary}</p>}
+      {writing && (
+        <span className="flex items-center gap-1.5 text-caption text-muted-foreground-2">
+          <DotGridLoader size={9} intervalMs={260} label="Writing" className="text-foreground/55" />
+          The captain is writing the acceptance report
+        </span>
+      )}
       {evidence.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-caption text-muted-foreground-2">
           {evidence.map((e) => (

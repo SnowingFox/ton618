@@ -10,6 +10,7 @@ function outcome(over: Partial<Outcome>): Outcome {
     title: "CI",
     metric: "CI p90",
     direction: "lower",
+    kind: "one_time",
     baseline: null,
     target: null,
     current: null,
