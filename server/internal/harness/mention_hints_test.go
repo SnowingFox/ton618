@@ -49,3 +49,35 @@ func TestValidateAttachmentsIgnoresEntityMentions(t *testing.T) {
 		t.Fatalf("entity mentions should not hit the upload limit: %v", err)
 	}
 }
+
+// A mention picked in the composer carries its token (TON-186): the hint line leads with it so
+// the model maps "@captain:ton618" in the text to the captain, on turns and on steers alike.
+func TestFormatPromptLeadsWithMentionToken(t *testing.T) {
+	atts := []protocol.TurnAttachment{
+		{ID: "captain:c1", Kind: "captain", Name: "ton618", Ref: "TH-74", Token: "captain:ton618"},
+		{ID: "thread:t1", Kind: "thread", Name: "Docs site", Ref: "TH-12", Token: "thread:TH-12"},
+		{ID: "person:u1", Kind: "person", Name: "Ada", Ref: "ada@example.com", Token: "person:ada"},
+		{ID: "mention:f", Kind: "mention", Name: "main.go", Path: "server/main.go", Token: "file:server/main.go"},
+	}
+	text := "ask @captain:ton618 about @thread:TH-12, cc @person:ada, see @file:server/main.go"
+	got := harness.FormatPromptWithFileAttachments(text, atts)
+	for _, want := range []string{
+		text,
+		"- @captain:ton618 → [captain] TH-74 \"ton618\" — hand it work with `ton threads send TH-74 \"...\"`",
+		"- @thread:TH-12 → [thread] TH-12 \"Docs site\"",
+		"- @person:ada → [person] \"Ada\" <ada@example.com>",
+		"@server/main.go",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, got)
+		}
+	}
+	// The steer path builds its content with the same formatter.
+	content, err := harness.BuildClaudeUserContent(text, atts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := content.(string); !ok || !strings.Contains(s, "- @captain:ton618 → [captain] TH-74") {
+		t.Fatalf("steer content missing the captain line: %#v", content)
+	}
+}

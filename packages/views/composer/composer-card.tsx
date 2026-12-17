@@ -60,12 +60,12 @@ import {
   resolveComposerSubmitAction,
   shouldShowComposerRunningIndicator,
   stripLeadingPlanToken,
-  mentionTokenOf,
   mentionTokensFromAttachments,
   pruneMentionAttachments,
   splitMentionSegments,
   tokenizeComposerText,
   type ComposerSubmitMeta,
+  type ComposerTextSegment,
   type SlashCommandItem,
   type SlashMenuEntry,
 } from "./composer-logic";
@@ -76,14 +76,18 @@ import { EFFORT_OPTIONS, SlashMenu, type SlashRow } from "./slash-menu";
 import { useNavigation } from "../navigation";
 import {
   buildMentionRows,
+  mentionAttachment,
+  mentionCategoryPrefix,
   mentionInsertText,
+  parseMentionQuery,
   type MentionCategoryId,
   type MentionEntity,
   type MentionRow,
 } from "./mention-model";
 import { MentionHoverCard } from "./mention-hover-card";
+import { ComposerMentionChip } from "./mention-chip";
 import { loadRecentMentions, rememberMention } from "./recent-mentions";
-import { isMentionAttachmentKind } from "./mention-model";
+import { isMentionAttachmentKind, toDisplayText, toWireText } from "./mention-tokens";
 import { useMentionEntities } from "./use-mention-entities";
 
 export interface ComposerCardProps {
@@ -207,8 +211,11 @@ export function ComposerCard({
   );
   const setStoreDraft = useComposerStore((s) => s.setDraft);
   const value = valueProp ?? storeDraft;
+  /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
+  const ownValueRef = React.useRef<string | undefined>(undefined);
   const onChange = React.useCallback(
     (next: string) => {
+      ownValueRef.current = next;
       if (onChangeProp) onChangeProp(next);
       else if (draftKey) setStoreDraft(draftKey, next);
     },
@@ -266,10 +273,14 @@ export function ComposerCard({
   );
 
   const effectiveCwd = cwd || target?.defaultCwd;
-  const [mentionCategory, setMentionCategory] = React.useState<MentionCategoryId | null>(null);
-  React.useEffect(() => {
-    if (!mentionToken) setMentionCategory(null);
-  }, [mentionToken]);
+  // The category is part of the text (TON-186): `@captain:ton` lists captains matching `ton`,
+  // and picking "Captains" in the menu writes `captain:` after the `@`.
+  const mentionQuery = React.useMemo(
+    () => (mentionToken ? parseMentionQuery(mentionToken.query) : null),
+    [mentionToken],
+  );
+  const mentionCategory: MentionCategoryId | null = mentionQuery?.category ?? null;
+  const mentionSearch = mentionQuery?.query ?? "";
   const [recentMentions, setRecentMentions] = React.useState<MentionEntity[]>(() => loadRecentMentions());
   React.useEffect(() => {
     setMentionHover(null);
@@ -277,7 +288,7 @@ export function ComposerCard({
   const mentionData = useMentionEntities({
     open: Boolean(mentionToken),
     category: mentionCategory,
-    query: mentionToken?.query ?? "",
+    query: mentionSearch,
     threadId: resolvedThreadId,
     targetId: target?.id,
     cwd: effectiveCwd,
@@ -292,8 +303,9 @@ export function ComposerCard({
     [availableSkills],
   );
 
+  // Mentions in the draft are chips: `@`, an icon slot and the name, no prefix (TON-186).
   const mentionTokens = React.useMemo(
-    () => mentionTokensFromAttachments(attachments),
+    () => mentionTokensFromAttachments(attachments, "composer"),
     [attachments],
   );
   const segments = React.useMemo(
@@ -341,19 +353,19 @@ export function ComposerCard({
     () =>
       mentionToken
         ? buildMentionRows({
-            query: mentionToken.query,
+            query: mentionSearch,
             category: mentionCategory,
             entities: mentionData.entities,
             recent: mentionCategory ? undefined : recentMentions,
           })
         : [],
-    [mentionToken, mentionCategory, mentionData.entities, recentMentions],
+    [mentionToken, mentionSearch, mentionCategory, mentionData.entities, recentMentions],
   );
   const mentionLoading = Boolean(
     mentionToken &&
       (mentionCategory
         ? mentionData.loading[mentionCategory]
-        : mentionToken.query.trim() && Object.values(mentionData.loading).some(Boolean)),
+        : mentionSearch.trim() && Object.values(mentionData.loading).some(Boolean)),
   );
 
   const [slashSubmenu, setSlashSubmenu] = React.useState<"model" | "reasoning" | null>(null);
@@ -514,7 +526,7 @@ export function ComposerCard({
 
   React.useEffect(() => {
     setMenuIndex(0);
-  }, [slashToken?.query, mentionToken?.query, mentionCategory, slashSubmenu]);
+  }, [slashToken?.query, mentionSearch, mentionCategory, slashSubmenu]);
 
   React.useEffect(() => {
     if (!slashOpen) return;
@@ -569,8 +581,7 @@ export function ComposerCard({
     const seg = hit !== null ? segments[hit] : undefined;
     window.clearTimeout(mentionHoverTimer.current);
     if (seg && seg.kind === "mention") {
-      const token = seg.text.slice(1);
-      const att = attachments.find((a) => mentionTokenOf(a) === token);
+      const att = attachments.find((a) => a.id === seg.attachmentId);
       const node = backdropRef.current.querySelector<HTMLElement>(`[data-token-index="${hit}"]`);
       if (att && node) {
         const rect = node.getBoundingClientRect();
@@ -704,35 +715,92 @@ export function ComposerCard({
     const before = value.slice(0, mentionToken.start);
     const after = value.slice(caretPos);
     const text = mentionInsertText(entity);
-    onChange(`${before}${text}${after}`);
-    if (onAddAttachment) onAddAttachment(entity.attachment);
+    onChange(`${before}${text}${after.replace(/^ /, "")}`);
+    if (onAddAttachment) onAddAttachment(mentionAttachment(entity));
     rememberMention(entity);
     setRecentMentions(loadRecentMentions());
-    setMentionCategory(null);
     focusInputAt(before.length + text.length);
+  };
+
+  /**
+   * Opens a category by writing its prefix after the `@` (`@captain:`), or goes back to the
+   * category list by removing it. Drilling in starts a fresh search inside the category.
+   */
+  const setMentionCategory = (category: MentionCategoryId | null) => {
+    if (!mentionToken) return;
+    const before = value.slice(0, mentionToken.start + 1);
+    const after = value.slice(caretPos);
+    const typed = category ? mentionCategoryPrefix(category) : "";
+    onChange(`${before}${typed}${after}`);
+    setMenuIndex(0);
+    focusInputAt(before.length + typed.length);
   };
 
   const selectMentionRow = (row: MentionRow) => {
     if (row.kind === "category") {
       setMentionCategory(row.category.id);
-      setMenuIndex(0);
-      // Drilling in starts a fresh search inside the category: drop the typed query.
-      if (mentionToken && mentionToken.query) {
-        const before = value.slice(0, mentionToken.start + 1);
-        const after = value.slice(caretPos);
-        onChange(`${before}${after}`);
-        focusInputAt(before.length);
-      } else {
-        textareaRef.current?.focus();
-      }
       return;
     }
     insertMention(row.entity);
   };
 
-  const pruneMentions = useStableCallback((text: string) => {
+  /** A mention chip the caret touches from the given side (Backspace: it ends at the caret). */
+  const chipAt = (pos: number, side: "before" | "after") =>
+    segments.find(
+      (seg): seg is Extract<ComposerTextSegment, { kind: "mention" }> =>
+        seg.kind === "mention" && Boolean(seg.attachmentId) && (side === "before" ? seg.end === pos : seg.start === pos),
+    );
+
+  /** Backspace/Delete next to a chip removes the whole chip (it is one token, not letters). */
+  const deleteChip = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (event.key !== "Backspace" && event.key !== "Delete") return false;
+    if (event.metaKey || event.ctrlKey || event.altKey) return false;
+    const el = event.currentTarget;
+    if (el.selectionStart !== el.selectionEnd) return false;
+    const seg = chipAt(el.selectionStart, event.key === "Backspace" ? "before" : "after");
+    if (!seg) return false;
+    event.preventDefault();
+    const next = `${value.slice(0, seg.start)}${value.slice(seg.end)}`;
+    pruneMentions(next, seg.attachmentId);
+    onChange(next);
+    focusInputAt(seg.start);
+    return true;
+  };
+
+  /** The arrow key that moved the caret last, so it steps over a chip the way it was going. */
+  const caretKeyRef = React.useRef<string | null>(null);
+
+  /**
+   * A collapsed caret never rests inside a chip: Left/Right step over it, anything else (a
+   * click) lands on the nearer edge.
+   */
+  const snapCaretOutOfChip = (el: HTMLTextAreaElement): number => {
+    const key = caretKeyRef.current;
+    caretKeyRef.current = null;
+    const pos = el.selectionStart ?? 0;
+    if (pos !== el.selectionEnd) return pos;
+    const seg = segments.find((s) => s.kind === "mention" && s.attachmentId && pos > s.start && pos < s.end);
+    if (!seg) return pos;
+    const target =
+      key === "ArrowLeft" ? seg.start : key === "ArrowRight" ? seg.end : pos - seg.start < seg.end - pos ? seg.start : seg.end;
+    el.setSelectionRange(target, target);
+    return target;
+  };
+
+  // A draft put back in the composer from outside (a rewind, a failed send) holds the sent
+  // `@captain:ton618` tokens: show them as chips again. Never while typing: a half-typed `@op`
+  // must stay text.
+  React.useEffect(() => {
+    if (value === ownValueRef.current) return;
+    ownValueRef.current = value;
+    if (!value.includes("@") || mentionTokens.size === 0) return;
+    const display = toDisplayText(value, attachments);
+    if (display !== value) onChange(display);
+  }, [value, attachments, mentionTokens, onChange]);
+
+  const pruneMentions = useStableCallback((text: string, removedId?: string) => {
     if (!onRemoveAttachment) return;
-    const kept = new Set(pruneMentionAttachments(text, attachments).map((a) => a.id));
+    const kept = new Set(pruneMentionAttachments(text, attachments, removedId).map((a) => a.id));
     for (const att of attachments) {
       if (!kept.has(att.id)) onRemoveAttachment(att.id);
     }
@@ -789,7 +857,7 @@ export function ComposerCard({
       case "side":
         onChange("");
         if (onSide) {
-          onSide(submitAction.question);
+          onSide(toWireText(submitAction.question, attachments));
         } else {
           toast.info("Open a thread to start a /side chat.");
         }
@@ -803,7 +871,8 @@ export function ComposerCard({
         }
         return;
       case "steer":
-        (onSteer ?? onSubmit)(submitAction.text, {
+        // The message carries `@captain:ton618`, not the chip's display text (TON-186).
+        (onSteer ?? onSubmit)(toWireText(submitAction.text, attachments), {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
           intent: submitAction.intent,
@@ -814,7 +883,7 @@ export function ComposerCard({
           toast.error("Select a model before sending.");
           return;
         }
-        onSubmit(submitAction.text, {
+        onSubmit(toWireText(submitAction.text, attachments), {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
           intent: submitAction.intent,
@@ -917,27 +986,22 @@ export function ComposerCard({
           return;
         }
       }
-      if (
-        mentionCategory &&
-        (event.key === "ArrowLeft" || event.key === "Backspace") &&
-        !(mentionToken?.query ?? "")
-      ) {
+      // `@captain:` with nothing after it: Backspace backs out of the category (drops `captain:`).
+      if (mentionCategory && event.key === "Backspace" && !mentionSearch) {
         event.preventDefault();
         setMentionCategory(null);
-        setMenuIndex(0);
         return;
       }
+      // Escape only closes the menu: what was typed (`@captain:ops`) stays as text.
       if (event.key === "Escape") {
         event.preventDefault();
-        if (mentionCategory) {
-          setMentionCategory(null);
-          setMenuIndex(0);
-        } else {
-          setMenuDismissed(true);
-        }
+        setMenuDismissed(true);
         return;
       }
     }
+
+    if (deleteChip(event)) return;
+    caretKeyRef.current = event.key === "ArrowLeft" || event.key === "ArrowRight" ? event.key : null;
 
     if (event.key === "Escape" && intake.isWaitingToSend) {
       event.preventDefault();
@@ -1045,11 +1109,7 @@ export function ComposerCard({
           loading={mentionLoading}
           onHighlight={setMenuIndex}
           onSelectRow={selectMentionRow}
-          onBack={() => {
-            setMentionCategory(null);
-            setMenuIndex(0);
-            textareaRef.current?.focus();
-          }}
+          onBack={() => setMentionCategory(null)}
         />
       )}
 
@@ -1076,9 +1136,20 @@ export function ComposerCard({
             }}
             className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] whitespace-pre-wrap break-words text-foreground max-sm:px-3 max-sm:pt-2 max-sm:pb-1"
           >
-            {segments.map((seg, idx) =>
-              seg.kind === "text" ? (
+            {segments.map((seg, idx) => {
+              const chipAttachment =
+                seg.kind === "mention" ? attachments.find((a) => a.id === seg.attachmentId) : undefined;
+              return seg.kind === "text" ? (
                 <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              ) : seg.kind === "mention" && chipAttachment ? (
+                <ComposerMentionChip
+                  key={idx}
+                  text={seg.text}
+                  kind={seg.mentionKind}
+                  attachment={chipAttachment}
+                  tokenIndex={idx}
+                  hovered={hoveredTokenIndex === idx}
+                />
               ) : (
                 <span
                   key={idx}
@@ -1088,16 +1159,14 @@ export function ComposerCard({
                     (seg.kind === "plan" || seg.kind === "outcomes") && "text-token-plan",
                     seg.kind === "btw" && "text-token-btw",
                     seg.kind === "skill" && "text-token-skill",
-                    seg.kind === "mention" &&
-                      "rounded-[3px] bg-[var(--text-link)]/10 text-[var(--text-link)] [box-decoration-break:clone]",
                     hoveredTokenIndex === idx &&
                       "underline decoration-[1.5px] underline-offset-[3px]",
                   )}
                 >
                   {seg.text}
                 </span>
-              ),
-            )}
+              );
+            })}
             {value.endsWith("\n") ? "​" : null}
           </div>
         )}
@@ -1118,7 +1187,7 @@ export function ComposerCard({
             }, 160);
           }}
           onSelect={(e) => {
-            setCaretPos(e.currentTarget.selectionStart ?? 0);
+            setCaretPos(snapCaretOutOfChip(e.currentTarget));
           }}
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}

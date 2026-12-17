@@ -267,6 +267,16 @@ func mentionHint(att protocol.TurnAttachment) string {
 	return ""
 }
 
+// withMentionToken leads a "Mentioned:" line with the token the message uses for it (TON-186),
+// so "@captain:ton618" in the text maps to "- @captain:ton618 → [captain] TH-74 ...".
+func withMentionToken(line, token string) string {
+	token = strings.TrimPrefix(strings.TrimSpace(token), "@")
+	if token == "" || strings.ContainsAny(token, " \t\n") {
+		return line
+	}
+	return "- @" + token + " → " + strings.TrimPrefix(line, "- ")
+}
+
 // FormatPromptWithFileAttachments appends `@path` file/mention references to text while leaving
 // image and skill attachments to be passed natively by each harness runner. @-mentioned
 // workspace entities (threads, issues, PRs, captains, people, devices, subagents) are listed
@@ -281,7 +291,7 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 		}
 		if IsEntityMention(kind) {
 			if line := mentionHint(att); line != "" {
-				mentions = append(mentions, line)
+				mentions = append(mentions, withMentionToken(line, att.Token))
 			}
 			continue
 		}

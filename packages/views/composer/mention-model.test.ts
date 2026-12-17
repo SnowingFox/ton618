@@ -64,7 +64,9 @@ describe("helpers", () => {
     expect(rankEntities(list, "").map((e) => e.token)).toEqual(["b", "a"]);
   });
   test("insert text and path/name helpers", () => {
-    expect(mentionInsertText(ent("people", "Ada Lovelace", "Ada Lovelace"))).toBe("@Ada-Lovelace ");
+    // A chip: `@`, the icon slot and the name with no-break spaces (TON-186); skills stay `@name`.
+    expect(mentionInsertText(ent("people", "Ada Lovelace", "ada"))).toBe("@\u2007Ada\u00a0Lovelace ");
+    expect(mentionInsertText(ent("skills", "review", "review"))).toBe("@review ");
     expect(splitPath("src/app/main.ts")).toEqual({ name: "main.ts", parent: "src/app" });
     expect(splitPath("README.md")).toEqual({ name: "README.md", parent: "" });
     expect(nameToken("  Captain  Ops ")).toBe("Captain-Ops");

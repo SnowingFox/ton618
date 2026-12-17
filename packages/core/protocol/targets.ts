@@ -512,6 +512,11 @@ export interface TurnAttachment {
   name: string;
   /** Mentioned entity: thread/captain code, issue code, PR URL, device id, task id or email. */
   ref?: string;
+  /**
+   * A mention's token as written in the message, without `@` (TON-186): `captain:ton618`,
+   * `thread:TH-74`, `issue:TON-57`, `pr:37`, `person:ada`, `file:src/app.ts`.
+   */
+  token?: string;
   path?: string;
   mimeType?: string;
   dataUrl?: string;

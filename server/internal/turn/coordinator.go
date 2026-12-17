@@ -939,6 +939,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
+	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
+	// resolved as the user the turn acts for.
+	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())
@@ -2005,6 +2008,8 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		return SendResult{}, err
 	}
 	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
+	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
@@ -2777,6 +2782,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := c.checkTurnInput(threadID, sender); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
+	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
 	intent := steerIntentFrom(ctx)
 	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent); ok {
 		return receipt, nil

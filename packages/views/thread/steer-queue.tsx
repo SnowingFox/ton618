@@ -9,6 +9,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { queuedForCheckoutHint } from "./checkout-status-model";
+import { InlineHighlightedText } from "./turn-view";
 
 export type QueuedSteerStatus = "sending" | "queued" | "delivered";
 
@@ -327,7 +328,7 @@ function QueueRow({
           </Tooltip>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 text-[13px] leading-5 break-words whitespace-pre-wrap text-foreground/90">
-              {item.text}
+              <InlineHighlightedText text={item.text} attachments={item.attachments} />
             </p>
             {imageCount > 0 && (
               <span className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-muted-foreground-3">
