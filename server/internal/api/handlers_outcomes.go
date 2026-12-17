@@ -1551,10 +1551,13 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 
 // OutcomeCheckPrompt is what the scheduled check tells the captain. Neutral on purpose (TON-179):
 // how fast to move is the captain's call (its preamble says what is wrong); the check asks for the
-// reading and leaves the next step to its judgment. Migration 053 rewrote older prompts to this.
+// reading and leaves the next step to its judgment. TON-192: measured the same way as the previous
+// readings, with the window and sample size in the note, so the numbers compare. Migration 055
+// rewrote the older prompts to this.
 func OutcomeCheckPrompt(o protocol.Outcome) string {
-	return "Outcome check for " + o.Code + " (" + o.Metric + "): record the reading with `ton outcomes measure " + o.Code +
-		" <value> --note '<how>'`, then decide what, if anything, to do next."
+	return "Outcome check for " + o.Code + " (" + o.Metric + "): measure it the same way as the previous readings " +
+		"(same window and statistic) and note the window and sample size: `ton outcomes measure " + o.Code +
+		" <value> --note '<how; window; sample size>'`. Then decide what, if anything, to do next."
 }
 
 func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
