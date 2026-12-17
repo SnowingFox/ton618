@@ -88,6 +88,26 @@ describe("composer chips", () => {
   });
 });
 
+describe("mentions that read the same", () => {
+  const ops: TurnAttachment = { id: "captain:a", kind: "captain", name: "Ops", ref: "TH-1", token: "captain:ops" };
+  const opsPerson: TurnAttachment = { id: "person:b", kind: "person", name: "Ops", ref: "ops@example.com", token: "person:ops" };
+  test("each occurrence keeps its own entity", () => {
+    const draft = `${mentionDisplayText(ops)} and ${mentionDisplayText(opsPerson)}`;
+    expect(mentionDisplayText(ops)).toBe(mentionDisplayText(opsPerson));
+    expect(toWireText(draft, [ops, opsPerson])).toBe("@captain:ops and @person:ops");
+    expect(pruneMentionAttachments(draft, [ops, opsPerson]).map((a) => a.id)).toEqual(["captain:a", "person:b"]);
+  });
+  test("deleting one chip drops that one, not its namesake", () => {
+    const left = `${mentionDisplayText(ops)} and `;
+    expect(pruneMentionAttachments(left, [ops, opsPerson], "captain:a").map((a) => a.id)).toEqual(["person:b"]);
+    expect(pruneMentionAttachments(left, [ops, opsPerson], "person:b").map((a) => a.id)).toEqual(["captain:a"]);
+  });
+  test("the same entity twice is one attachment", () => {
+    const twice = `${mentionDisplayText(ops)} and ${mentionDisplayText(ops)}`;
+    expect(toWireText(twice, [ops])).toBe("@captain:ops and @captain:ops");
+  });
+});
+
 describe("file cards", () => {
   test("mention kinds never render as file cards; real files do", () => {
     for (const kind of ["thread", "captain", "issue", "pr", "person", "flow", "outcome", "mention", "device", "subagent"]) {

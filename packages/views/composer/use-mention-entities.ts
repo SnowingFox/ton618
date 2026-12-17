@@ -103,9 +103,16 @@ export function useMentionEntities(src: MentionSources): {
       } satisfies MentionEntity;
     });
 
+    // A captain is named by its slug (`@captain:ton618`), falling back to its code: also when
+    // two captains share a slug, so a token always names one captain.
+    const slugCount = new Map<string, number>();
+    for (const c of captains.data ?? []) {
+      const slug = mentionSlug(c.title || "");
+      if (slug) slugCount.set(slug, (slugCount.get(slug) ?? 0) + 1);
+    }
     out.captains = (captains.data ?? []).map((c) => {
-      // A captain is named by its slug (`@captain:ton618`), falling back to its code.
-      const handle = mentionSlug(c.title || "") || c.code || c.id.slice(0, 8);
+      const slug = mentionSlug(c.title || "");
+      const handle = (slug && slugCount.get(slug) === 1 ? slug : "") || c.code || c.id.slice(0, 8);
       return {
         key: `captains:${c.id}`,
         category: "captains",

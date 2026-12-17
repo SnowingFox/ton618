@@ -165,7 +165,18 @@ export interface MentionKeyInfo {
   attachmentId?: string;
 }
 
-export type MentionKeyMap = ReadonlyMap<string, MentionKeyInfo>;
+/**
+ * Mention strings and what they point at. Two mentions can read the same ("Ops" the captain and
+ * "Ops" the person): such a string lists every attachment, in the order they were added, and
+ * its occurrences in the text map to them in that order.
+ */
+export type MentionKeyMap = ReadonlyMap<string, readonly MentionKeyInfo[]>;
+
+function addKey(map: Map<string, MentionKeyInfo[]>, key: string, info: MentionKeyInfo): void {
+  const list = map.get(key);
+  if (!list) map.set(key, [info]);
+  else if (!list.some((x) => x.attachmentId === info.attachmentId)) list.push(info);
+}
 
 /**
  * Mention strings to recognize in text, keyed by the full text including `@`:
@@ -176,19 +187,19 @@ export type MentionKeyMap = ReadonlyMap<string, MentionKeyInfo>;
 export function mentionKeyMap(
   attachments: readonly TurnAttachment[] | undefined,
   mode: "message" | "composer" | "any",
-): Map<string, MentionKeyInfo> {
-  const map = new Map<string, MentionKeyInfo>();
+): Map<string, MentionKeyInfo[]> {
+  const map = new Map<string, MentionKeyInfo[]>();
   for (const att of attachments ?? []) {
     if (!isMentionAttachmentKind(att.kind)) continue;
     const info: MentionKeyInfo = { kind: att.kind, attachmentId: att.id };
     if (mode !== "composer") {
-      map.set(`@${mentionWireToken(att)}`, info);
+      addKey(map, `@${mentionWireToken(att)}`, info);
       if (!att.token || mode === "any") {
         const legacy = legacyMentionToken(att);
-        if (legacy) map.set(`@${legacy}`, info);
+        if (legacy) addKey(map, `@${legacy}`, info);
       }
     }
-    if (mode !== "message") map.set(mentionDisplayText(att), info);
+    if (mode !== "message") addKey(map, mentionDisplayText(att), info);
   }
   return map;
 }
@@ -228,6 +239,7 @@ export function findMentions(
 ): MentionMatch[] {
   if (!text.includes("@")) return [];
   const sorted = [...keys.keys()].sort((a, b) => b.length - a.length);
+  const seen = new Map<string, number>();
   const out: MentionMatch[] = [];
   let i = text.indexOf("@");
   while (i >= 0) {
@@ -235,7 +247,11 @@ export function findMentions(
     if (isMentionStart(text, i)) {
       const key = sorted.find((k) => text.startsWith(k, i) && isMentionEnd(text, i + k.length));
       if (key) {
-        const info = keys.get(key)!;
+        // The n-th occurrence of a shared string is the n-th attachment written that way.
+        const infos = keys.get(key)!;
+        const n = seen.get(key) ?? 0;
+        seen.set(key, n + 1);
+        const info = infos[Math.min(n, infos.length - 1)]!;
         out.push({ start: i, end: i + key.length, text: key, kind: info.kind, attachmentId: info.attachmentId });
         next = i + key.length;
       } else if (options?.typed) {
@@ -304,13 +320,20 @@ export function toDisplayText(text: string, attachments: readonly TurnAttachment
   });
 }
 
-/** Drops mention attachments that no longer appear in `text` in any form (the user deleted them). */
+/**
+ * Drops mention attachments that no longer appear in `text` in any form (the user deleted them).
+ * `removedId` names the chip just deleted: when another mention reads the same, that one stays.
+ */
 export function pruneMentionAttachments(
   text: string,
   attachments: readonly TurnAttachment[],
+  removedId?: string,
 ): TurnAttachment[] {
+  const ordered = removedId
+    ? [...attachments.filter((a) => a.id !== removedId), ...attachments.filter((a) => a.id === removedId)]
+    : attachments;
   const present = new Set(
-    findMentions(text, mentionKeyMap(attachments, "any")).map((m) => m.attachmentId),
+    findMentions(text, mentionKeyMap(ordered, "any")).map((m) => m.attachmentId),
   );
   return attachments.filter((att) => !isMentionAttachmentKind(att.kind) || present.has(att.id));
 }

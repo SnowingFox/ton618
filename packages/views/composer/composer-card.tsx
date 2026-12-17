@@ -65,6 +65,7 @@ import {
   splitMentionSegments,
   tokenizeComposerText,
   type ComposerSubmitMeta,
+  type ComposerTextSegment,
   type SlashCommandItem,
   type SlashMenuEntry,
 } from "./composer-logic";
@@ -743,7 +744,8 @@ export function ComposerCard({
   /** A mention chip the caret touches from the given side (Backspace: it ends at the caret). */
   const chipAt = (pos: number, side: "before" | "after") =>
     segments.find(
-      (seg) => seg.kind === "mention" && seg.attachmentId && (side === "before" ? seg.end === pos : seg.start === pos),
+      (seg): seg is Extract<ComposerTextSegment, { kind: "mention" }> =>
+        seg.kind === "mention" && Boolean(seg.attachmentId) && (side === "before" ? seg.end === pos : seg.start === pos),
     );
 
   /** Backspace/Delete next to a chip removes the whole chip (it is one token, not letters). */
@@ -756,7 +758,7 @@ export function ComposerCard({
     if (!seg) return false;
     event.preventDefault();
     const next = `${value.slice(0, seg.start)}${value.slice(seg.end)}`;
-    pruneMentions(next);
+    pruneMentions(next, seg.attachmentId);
     onChange(next);
     focusInputAt(seg.start);
     return true;
@@ -782,9 +784,9 @@ export function ComposerCard({
     if (display !== value) onChange(display);
   }, [value, attachments, mentionTokens, onChange]);
 
-  const pruneMentions = useStableCallback((text: string) => {
+  const pruneMentions = useStableCallback((text: string, removedId?: string) => {
     if (!onRemoveAttachment) return;
-    const kept = new Set(pruneMentionAttachments(text, attachments).map((a) => a.id));
+    const kept = new Set(pruneMentionAttachments(text, attachments, removedId).map((a) => a.id));
     for (const att of attachments) {
       if (!kept.has(att.id)) onRemoveAttachment(att.id);
     }
