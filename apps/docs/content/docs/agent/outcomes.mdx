@@ -14,10 +14,11 @@ An **outcome** is a measurable goal that a [captain](/docs/agent/bots) owns: "cu
 | --- | --- |
 | **Metric** | A name and a unit, such as `PR required-CI p90` in `min`, or `Flaky tests on main` as a count |
 | **Direction** | Lower is better, or higher is better |
+| **Definition** | How it is measured: the statistic, the window, what is counted and where the numbers come from. See [How it's measured](#how-its-measured) |
 | **Kind** | **One-time** (reach the target, then complete it) or **Ongoing** (reach it, then hold it). See [One-time and ongoing](#one-time-and-ongoing) |
 | **Baseline** | The value the captain measured before tracking started |
 | **Target** | The value to reach (and, for an ongoing outcome, to hold) |
-| **Readings** | Every value the captain records, with when and how it measured it |
+| **Readings** | Every value the captain records, with when, over which window and sample, and how it measured it |
 | **Budget** | A lifetime (one-time) amount plus an optional weekly or monthly recurring amount, in USD of estimated cost |
 | **Plan** | The tasks the captain intends to run, each with its expected effect and cost, kept as a [flow](/docs/cli/flows) |
 | **Checks** | How often the captain measures: hourly, daily or weekly |
@@ -33,7 +34,7 @@ You say what to move; the captain proposes the metric. There are three ways to s
 - **`/outcomes new <goal>`** in a captain's chat. `/outcomes` on its own opens the captain's **Outcomes** tab. See [Slash commands](/docs/agent/slash-commands).
 - **State a measurable goal** in the chat ("main-to-production lead time keeps creeping up; I want it under 2 hours and to stay there"). The captain recognizes it and offers to track it.
 
-In each case the captain measures the current value first, then posts a **Track outcome** card in its chat with the baseline, a suggested target, a suggested budget, how often it will check, and a **One-time** or **Ongoing** chip. Press **Track goal** to start tracking, or **Dismiss**. Nothing is tracked and nothing is spent before you press Track goal.
+In each case the captain measures the current value first, then posts a **Track outcome** card in its chat with the baseline, a suggested target, **How it's measured**, a suggested budget, how often it will check, and a **One-time** or **Ongoing** chip. Press **Track goal** to start tracking, or **Dismiss**. Nothing is tracked and nothing is spent before you press Track goal.
 
 ## One-time and ongoing
 
@@ -49,6 +50,46 @@ New outcomes are one-time unless the captain proposes ongoing. Change the kind w
 The captain owns how it gets there. The check cadence, a recurring budget period or a date are limits, not a schedule: if the target can be reached in one go, the captain does it in one go, and it doesn't wait for the next check when it already knows the next step.
 
 <Screenshot src="outcome-proposal.webp" alt="A captain's reply with a Track outcome card: baseline 6.5 h, target 2 h, suggested budget $180 + $15/mo, checks daily, and Track goal and Dismiss buttons" />
+
+## How it's measured
+
+Two numbers can only be compared if they were measured the same way. "CI p90" over the last 14 days and "CI p90" over the last day are different numbers: one quiet afternoon would look like a big win. So every outcome carries its **definition** (its measurement basis), and you approve it together with the goal when you press **Track goal**.
+
+| Part | Example |
+| --- | --- |
+| **Statistic** | p50, p90, p95, p99, mean, count, sum, rate, or a single value |
+| **Window** | A rolling window (the last 14 days), a calendar period (each week or month), or a point in time |
+| **Counts** | What is counted, in plain words: "merged MRs that ran Frontend typecheck, main" |
+| **Sample** | The smallest sample a reading may use, such as at least 100 runs |
+| **Source** | Where the numbers come from (a CI system, a query, a script) and, when there is one, a command anyone can run again: `python measure_ci_wall.py --days 14 --stat p90` |
+
+The Track outcome card shows it under **How it's measured**; the source and the command fold away under a disclosure. On the outcome page it is one quiet line under the metric's name, such as *p90 · rolling 14 days · merged MRs that ran Frontend typecheck, main · n ≥ 100*. Press the line to see the source and command.
+
+<Screenshot src="outcome-definition-card.webp" alt="A Track outcome card with a How it's measured block: statistic p90, window rolling 14 days, what it counts, and the minimum sample" />
+
+### Every reading is checked against it
+
+Each reading records the window it covers and its sample size. ton618 checks the reading against the definition when the captain records it:
+
+- the window is within ±10% of the defined one (a 14-day window may be 12.6 to 15.4 days);
+- the sample is at least the minimum;
+- it was measured under the current version of the definition.
+
+A reading that fails is not thrown away. It is stored as **Off-definition**, with the reason, and shows in **Activity** with a muted tag. It stays off the chart line (a hollow grey dot marks it), off the change over the range, and it never moves the status: an off-definition reading below the target doesn't mark the outcome met, and one above it doesn't take it off target. The captain is told why right away, so it can measure again as defined. If it can't measure that way, it says so instead of recording a number.
+
+<Screenshot src="outcome-off-definition.webp" alt="The outcome's Activity: a reading tagged Off-definition with its reason, window was 1 day, the definition is rolling 14 days, n=32 is below the minimum of 100" />
+
+### Changing the definition
+
+Changing how a metric is measured is a plan change, so you decide it. The captain proposes the new definition with a reason, and a **New definition** card appears in its chat (and a row on the outcome page) with **Approve** and **Keep current**. When you approve it:
+
+- the version goes up (v1, v2…), and the chart shows a dashed **Definition changed · v2** marker where it took effect;
+- readings from the earlier version stay in the history, greyed and tagged with their version, but no longer count toward the current value or the change;
+- the baseline is cleared, and the captain is asked to measure a new one under the new definition. Its first reading under v2 becomes the new baseline.
+
+<Screenshot src="outcome-definition-changed.webp" alt="The outcome chart with a dashed Definition changed · v2 marker, earlier readings as grey dots and the new line starting after it" />
+
+Outcomes created before definitions existed got one guessed from their title and metric (a title like "CI p90 (14-day rolling)" gives p90 over a rolling 14-day window), marked *guessed from the title*. Their readings show *window not recorded* and stay on the chart until the captain records windows or confirms the definition.
 
 ## Lifecycle
 
@@ -125,7 +166,7 @@ Open a card on the board, or the outcome in the captain's **Outcomes** tab.
 <Screenshot src="outcome-detail.webp" alt="An outcome page: the title and property chips, the metric chart with its target line and range control, baseline, target and progress, the budget, the plan, and the threads and issues behind it" />
 
 - **Header.** The title, its `OC-n` code, who started it and since when it is tracked, and chips for status, captain, kind, check cadence, budget left and target. **Edit in chat** opens the captain's chat with a draft that names the outcome, so you can ask for a change in your own words; **Adjust** changes the title, target, kind and check cadence; **⋯** holds **Pause** or **Resume**, **Complete…** and **Stop tracking…**.
-- **Metric.** The current value, a chart of the readings against the target line, and the baseline, target and progress toward it. Pick the range with **7D**, **30D**, **90D** or **All**; **Since start** appears when tracking began between one week and 30 days ago. The choice is remembered.
+- **Metric.** The current value, how it is measured (one line under the name), a chart of the readings against the target line, and the baseline, target and progress toward it. Pick the range with **7D**, **30D**, **90D** or **All**; **Since start** appears when tracking began between one week and 30 days ago. The choice is remembered.
 - **Budget.** What is left of the current cycle (or the lifetime budget without a recurring amount) and what was spent.
 - **Plan**, and **Threads and issues**: the tasks, and the work behind them.
 - **Activity.** The run history in the selected range: *Started from chat* (opens the message that started it), scheduled checks, readings, crew started and finished, budget approvals and warnings, plan changes and every decision, with who made it. **View threads** opens the crew behind it.
@@ -149,8 +190,8 @@ An outcome follows its captain's sharing. Whoever can see the captain sees its o
 ## Good to know
 
 - Write the goal as a number with a direction: "under 5 minutes", "fewer than 5 flaky tests". The captain still proposes the exact metric and baseline for you to confirm.
-- The captain measures with whatever it can reach: `gh`, CI logs, a script in the repo, an API. Ask it to note how it measured; the note is kept with each reading.
+- The captain measures with whatever it can reach: `gh`, CI logs, a script in the repo, an API. It records how it measured, over which window and with what sample size; all of it is kept with each reading.
 - Checks continue after the target is met, for both kinds. A one-time outcome asks to be completed; an ongoing one is held until you complete or stop it.
 - A captain can work on other requests while it has an open outcome. Only crew on the outcome's plan wait for its budget.
 - Stop keeps the history: readings, activity and the report stay readable.
-- Captains drive outcomes with [`ton outcomes`](/docs/cli/outcomes): `propose`, `measure`, `set-tasks`, `propose-budget`, `complete` and more.
+- Captains drive outcomes with [`ton outcomes`](/docs/cli/outcomes): `propose` (with `--stat`, `--window`, `--population`, `--source`), `measure` (with `--days` or `--window-start`/`--window-end`, and `--n`), `set-tasks`, `propose-budget`, `complete` and more.

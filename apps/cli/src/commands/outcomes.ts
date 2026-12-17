@@ -450,7 +450,9 @@ export const describeOutcomeEvent = (ev: OutcomeEvent, unit?: string): string =>
     case 'budget_rejected':
       return `${who} declined the budget`;
     case 'goal_set':
-      return `${who} set the target to ${fmtValue(n('target'), unit)}`;
+      return n('target') === undefined && n('baseline') !== undefined
+        ? `${who} set the baseline to ${fmtValue(n('baseline'), unit)}${n('version') ? ` (v${n('version')})` : ''}`
+        : `${who} set the target to ${fmtValue(n('target'), unit)}`;
     default:
       return `${who} ${String(ev.kind).replace(/_/g, ' ')}${ev.summary ? ` · ${ev.summary}` : ''}`;
   }

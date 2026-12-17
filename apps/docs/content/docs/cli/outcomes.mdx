@@ -9,10 +9,11 @@ description: "Outcomes: a captain's measurable goal with readings, budget and a 
 
 An outcome is one measurable goal a captain owns: a metric with a baseline and a target, readings the captain records on its own cadence, a USD budget (the estimated cost of turns in the threads working for it) and a task plan (a flow). It is one-time (reach the target, then complete it: at the target a completion card waits for the captain's report) or ongoing (reach the target, then hold it: checks continue and the captain acts when it drifts). A captain has one open outcome at a time. The owner decides on cards in the captain's chat; nothing is tracked or spent before those clicks.
 
+How it's measured (its definition): the statistic, the window, the population and the data source, stated when the captain proposes and approved with Track goal. Every reading records its window and sample size and is checked against it: a window outside ±10% of the defined one, a sample below the minimum, or another definition version makes it OFF-DEFINITION. It is kept and shown in Activity, but stays off the chart and the weekly change and never moves the status. Measure exactly as the definition says; if you can't, say so instead of recording a number. Changing the definition is a card the owner approves: the version bumps, the chart marks the change, and the captain re-measures the baseline under the new definition.
 Workflow: the owner states a measurable goal -\> the captain measures the current value -\> `ton outcomes propose --kind one-time|ongoing` (Track goal / Dismiss card) -\> owner clicks Track goal -\> `ton outcomes set-goal`, `ton outcomes set-tasks`, `ton outcomes propose-budget` (Goal and budget card) -\> owner approves -\> crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -\> `ton outcomes measure` on every check -\> `ton outcomes complete --report ...` (the owner confirms).
 
 ```bash
-ton outcomes <list|show|propose|measure|set-goal|set-tasks|propose-budget|complete|readings|link|update> [...args] [options]
+ton outcomes <list|show|propose|measure|set-goal|set-tasks|propose-budget|complete|readings|link|update|decide-definition> [...args] [options]
 ```
 
 Aliases: `outcome`, `oc`.
@@ -23,8 +24,8 @@ Aliases: `outcome`, `oc`.
 | --- | --- |
 | `ton outcomes list [--captain <id\|me>] [--status <s>] [--mine\|--others]` | Outcomes with value, weekly change, status and budget left |
 | `ton outcomes show <OC-n> [--range 7d\|30d\|90d\|all]` | Metric history (sparkline), budget, plan, work and activity |
-| `ton outcomes propose --metric '<name>' --unit <u> --direction lower\|higher [--baseline N] [--target N] [--kind one-time\|ongoing] [--cadence daily] [--budget 240+8/mo]` | Captain: a Track goal / Dismiss card (nothing exists until the owner clicks) |
-| `ton outcomes measure <OC-n> <value> [--note '...'] [--at <time>]` | Record a reading (the first is the baseline) |
+| `ton outcomes propose --metric '<name>' --unit <u> --direction lower\|higher --stat <s> --window <w> --population '...' --source '...' [--command '...'] [--min-n N] [--baseline N --days N --n N] [--target N] [--kind one-time\|ongoing] [--cadence daily] [--budget 240+8/mo]` | Captain: a Track goal / Dismiss card with how it's measured (nothing exists until the owner clicks) |
+| `ton outcomes measure <OC-n> <value> --days N \| --window-start <t> --window-end <t> --n <sample> [--note '...'] [--at <time>]` | Record a reading with its window and sample; one measured differently is kept but off-definition |
 | `ton outcomes set-goal <OC-n> --target N` | Set or move the target |
 | `ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]` | The task plan, kept as a flow (crew join with --flow --step); mark tasks that wait on others |
 | `ton outcomes propose-budget <OC-n> --one-time N [--recurring N --period monthly\|weekly] [--reason '...']` | Captain: a Goal and budget card for the owner |
@@ -33,6 +34,8 @@ Aliases: `outcome`, `oc`.
 | `ton outcomes readings <OC-n> [--edit <id> <value>] [--delete <id>]` | List, edit or delete readings |
 | `ton outcomes link\|unlink <OC-n> --thread <TH-n> \| --issue <code>` | Attach work done for it outside the plan |
 | `ton outcomes update <OC-n> [--title] [--unit] [--kind] [--cadence] [--target]` | Adjust the goal |
+| `ton outcomes update <OC-n> --stat <s> --window <w> [--population '...'] [--source '...'] --reason '...'` | Captain: propose a new definition (a card the owner approves; then re-measure the baseline) |
+| `ton outcomes decide-definition <OC-n> --approve \| --decline [--note ...]` | Owner: approve or decline a definition change (the card does the same) |
 | `ton outcomes track\|dismiss\|pause\|resume\|stop <OC-n>` | Owner decisions (the cards do the same); stop keeps the history |
 | `ton outcomes events <OC-n>` | Activity: readings, budget, plan, decisions |
 
@@ -54,9 +57,21 @@ Aliases: `outcome`, `oc`.
 | `--recurring <usd>` | Recurring amount per period (propose-budget) |
 | `--period <p>` | monthly \| weekly (propose-budget) |
 | `--amount <usd>` | Amount (request-budget) |
-| `--reason <text>` | Why (budget requests, pause, stop) |
+| `--reason <text>` | Why (budget requests, definition change, pause, stop) |
 | `--note <text>` | How you measured it (measure) |
-| `--source <text>` | Where the value came from (measure) |
+| `--source <text>` | Where the numbers come from: CI system, query, script (propose/update definition; measure) |
+| `--stat <s>` | Statistic: p50\|p90\|p95\|p99\|mean\|count\|sum\|rate\|value (propose, update) |
+| `--window <w>` | Window: 14d (rolling), week\|month (calendar), point (propose, update) |
+| `--population <text>` | What is counted ("merged MRs that ran typecheck, main") (propose, update) |
+| `--command <cmd>` | Reproducible command that measures it (propose, update) |
+| `--min-n <n>` | Minimum sample size a reading may use (propose, update) |
+| `--days <n>` | The reading covers the last N days (measure, readings --edit; propose: the baseline) |
+| `--window-start <t>` | Start of the period measured: RFC3339 or YYYY-MM-DD (measure, readings --edit) |
+| `--window-end <t>` | End of the period measured (measure, readings --edit) |
+| `--n <n>` | Sample size behind the value (measure, readings --edit; propose: the baseline) |
+| `--version <v>` | Definition version it was measured under (measure; default the current one) |
+| `--approve` | Approve the definition change (decide-definition) |
+| `--decline` | Keep the current definition (decide-definition) |
 | `--at <time>` | When it was measured: RFC3339 or YYYY-MM-DD (measure) |
 | `--task <spec>` | Plan task, repeatable: 'key:Title:effect:cost', or 'key\<dep:Title:...' when it waits on another task (set-tasks) |
 | `--after <spec>` | Dependency, repeatable: \<task-key\>=\<key\>[,\<key\>] (set-tasks) |
@@ -77,8 +92,8 @@ Aliases: `outcome`, `oc`.
 **Examples**
 
 ```bash
-# Card with Track goal / Dismiss in your chat ("keep it under 5 minutes" is ongoing).
-ton outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --budget 240+8/mo
+# Card with Track goal / Dismiss and how it is measured ("keep it under 5 minutes" is ongoing).
+ton outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --stat p90 --window 14d --population 'merged PRs, required checks, main' --source 'gh run list' --min-n 100 --baseline 7.9 --days 14 --n 240 --target 5 --kind ongoing --cadence daily --budget 240+8/mo
 
 # The plan (a flow).
 ton outcomes set-tasks OC-1 --task 'cache-deps:Cache dependencies:-1.5 min:60' --task 'drop-checks:Drop redundant required checks:-0.8 min:40'
@@ -89,8 +104,11 @@ ton outcomes propose-budget OC-1 --one-time 240 --recurring 8 --period monthly -
 # Crew on a plan task (only after the budget is approved).
 ton threads create --crew --flow FL-12 --step cache-deps --worktree --message "Cache CI deps"
 
-# Record a reading on every check.
-ton outcomes measure OC-1 6.4 --note 'gh run list, last 50 required runs'
+# Record a reading on every check, over the defined window.
+ton outcomes measure OC-1 6.4 --days 14 --n 260 --note 'gh run list, required runs'
+
+# Propose a new definition (the owner approves; then re-measure the baseline).
+ton outcomes update OC-1 --stat p90 --window 7d --population 'merged PRs after the cache change' --source 'gh run list' --reason 'the old pipeline skews 14 days'
 
 # The acceptance report; the owner confirms.
 ton outcomes complete OC-1 --report 'p90 4.8 min for 7 days' --evidence https://ci.example/run/123

@@ -972,8 +972,16 @@ export function activityRows(
           return { ...base, icon: CirclePlay, text: <>{ev.summary ? `Resumed · ${ev.summary}` : `${who(ev)} resumed`}</> };
         case "approved":
           return { ...base, icon: CircleCheck, text: <>{who(ev)} approved the goal</> };
-        case "goal_set":
-          return { ...base, icon: Target, text: <>{who(ev)} set the target to {formatMetricValue(num(ev, "target"), unit)}</> };
+        case "goal_set": {
+          const target = num(ev, "target");
+          const baseline = num(ev, "baseline");
+          const v = num(ev, "version");
+          if (target == null && baseline != null) {
+            // The first reading under a new definition sets its baseline (TON-192).
+            return { ...base, icon: Target, text: <>{who(ev)} set the baseline to {formatMetricValue(baseline, unit)}{v ? ` (v${v})` : ""}</> };
+          }
+          return { ...base, icon: Target, text: <>{who(ev)} set the target to {formatMetricValue(target, unit)}</> };
+        }
         case "tasks_set":
           return { ...base, icon: FileText, text: <>{who(ev)} updated the plan</> };
         case "plan_change":
