@@ -1,10 +1,12 @@
 import type { TurnAttachment } from "@ton618/core";
+import { mentionDisplayText, withMentionToken } from "./mention-tokens";
 
 /** Categories in the `@` menu, in display order. */
 export type MentionCategoryId =
   | "people"
   | "captains"
   | "threads"
+  | "issues"
   | "prs"
   | "skills"
   | "subagents"
@@ -15,18 +17,66 @@ export interface MentionCategory {
   id: MentionCategoryId;
   label: string;
   description: string;
+  /** Typed after `@` to open this category: `@captain:` lists captains (TON-186). */
+  prefix: string;
 }
 
 export const MENTION_CATEGORIES: readonly MentionCategory[] = [
-  { id: "people", label: "People", description: "Tag someone in the workspace" },
-  { id: "captains", label: "Captains", description: "Hand work to a Captain and its crew" },
-  { id: "threads", label: "Threads", description: "Reference another thread" },
-  { id: "prs", label: "Pull requests", description: "Open and recent pull requests" },
-  { id: "skills", label: "Skills", description: "Skills available to the agent" },
-  { id: "subagents", label: "Subagents", description: "Agents this thread launched" },
-  { id: "devices", label: "Devices", description: "Cloud machines and paired computers" },
-  { id: "files", label: "Files", description: "Files and folders in the workspace" },
+  { id: "people", label: "People", description: "Tag someone in the workspace", prefix: "person" },
+  { id: "captains", label: "Captains", description: "Hand work to a Captain and its crew", prefix: "captain" },
+  { id: "threads", label: "Threads", description: "Reference another thread", prefix: "thread" },
+  { id: "issues", label: "Issues", description: "Issues in this workspace", prefix: "issue" },
+  { id: "prs", label: "Pull requests", description: "Open and recent pull requests", prefix: "pr" },
+  { id: "skills", label: "Skills", description: "Skills available to the agent", prefix: "skill" },
+  { id: "subagents", label: "Subagents", description: "Agents this thread launched", prefix: "subagent" },
+  { id: "devices", label: "Devices", description: "Cloud machines and paired computers", prefix: "device" },
+  { id: "files", label: "Files", description: "Files and folders in the workspace", prefix: "file" },
 ];
+
+/** Prefix words (singular, plural and a common typo) that open a category. */
+const PREFIX_CATEGORY: Readonly<Record<string, MentionCategoryId>> = {
+  person: "people",
+  persons: "people",
+  people: "people",
+  captain: "captains",
+  captains: "captains",
+  captins: "captains",
+  thread: "threads",
+  threads: "threads",
+  issue: "issues",
+  issues: "issues",
+  pr: "prs",
+  prs: "prs",
+  skill: "skills",
+  skills: "skills",
+  subagent: "subagents",
+  subagents: "subagents",
+  device: "devices",
+  devices: "devices",
+  file: "files",
+  files: "files",
+};
+
+/**
+ * Splits the text typed after `@` into a category and a search: `captain:ton` opens Captains
+ * filtered by `ton`; anything else is a search across every category.
+ */
+export function parseMentionQuery(query: string): {
+  category: MentionCategoryId | null;
+  query: string;
+  /** Length of the `kind:` part (0 without one). */
+  prefixLength: number;
+} {
+  const m = /^([a-z]+):/i.exec(query);
+  const category = m ? PREFIX_CATEGORY[m[1]!.toLowerCase()] : undefined;
+  if (!m || !category) return { category: null, query, prefixLength: 0 };
+  return { category, query: query.slice(m[0].length), prefixLength: m[0].length };
+}
+
+/** The `kind:` text that opens a category (`captains` → `captain:`). */
+export function mentionCategoryPrefix(id: MentionCategoryId): string {
+  return `${MENTION_CATEGORIES.find((c) => c.id === id)?.prefix ?? id}:`;
+}
 
 /** One selectable thing in the `@` menu. */
 export interface MentionEntity {
@@ -37,11 +87,14 @@ export interface MentionEntity {
   label: string;
   /** Muted secondary text (email, "You, 2 in crew", parent folder, description). */
   subtitle?: string;
-  /** Text inserted after `@` (no spaces), e.g. `TH-12`, `ton618#37`, `src/app.ts`. */
+  /** The entity's short handle (no spaces), searched like the label: `ton618`, `TH-12`, `37`. */
   token: string;
   /** Extra words searched besides the label and token (codes, emails, branch). */
   keywords?: string;
-  /** Attachment added to the turn so the agent knows what the token refers to. */
+  /**
+   * Attachment added to the turn so the agent knows what the token refers to. Its `token` is
+   * the prefixed form written in the message (`captain:ton618`).
+   */
   attachment: TurnAttachment;
   /** Category-specific payload for rendering (avatar, file kind, device status). */
   meta?: Record<string, unknown>;
@@ -132,9 +185,18 @@ export function buildMentionRows({
   return rows;
 }
 
-/** Text inserted for an entity: `@token ` (tokens never contain spaces). */
+/**
+ * Text inserted in the composer for an entity, with a trailing space: a skill is `@name`; every
+ * other kind is its chip (the icon slot and the name, no prefix), sent as `@captain:ton618`.
+ */
 export function mentionInsertText(entity: MentionEntity): string {
-  return `@${entity.token.replace(/\s+/g, "-")} `;
+  if (entity.category === "skills") return `@${entity.token.replace(/\s+/g, "-")} `;
+  return `${mentionDisplayText(mentionAttachment(entity))} `;
+}
+
+/** The entity's attachment with its prefixed token (also for recents saved before tokens). */
+export function mentionAttachment(entity: MentionEntity): TurnAttachment {
+  return entity.category === "skills" ? entity.attachment : withMentionToken(entity.attachment);
 }
 
 /** Last path segment and its parent folder (`src/app/main.ts` → `main.ts`, `src/app`). */
@@ -149,16 +211,4 @@ export function nameToken(name: string): string {
   return name.trim().replace(/\s+/g, "-") || "someone";
 }
 
-/** Attachment kinds that represent an @-mentioned entity (rendered inline, not as a chip). */
-export function isMentionAttachmentKind(kind: string): boolean {
-  return (
-    kind === "mention" ||
-    kind === "thread" ||
-    kind === "issue" ||
-    kind === "pr" ||
-    kind === "captain" ||
-    kind === "person" ||
-    kind === "device" ||
-    kind === "subagent"
-  );
-}
+export { isMentionAttachmentKind } from "./mention-tokens";

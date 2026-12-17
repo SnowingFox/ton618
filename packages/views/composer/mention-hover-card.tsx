@@ -6,6 +6,7 @@ import { ThreadPreview } from "../entities/entity-chips";
 import { useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
 import { ThreadGlyph } from "../entities/thread-glyph";
+import { mentionEntityId } from "./mention-tokens";
 
 const KIND_LABEL: Record<string, string> = {
   thread: "Thread",
@@ -75,9 +76,12 @@ export function MentionHoverCard({
   const platform = usePlatform();
   const isThreadLike = attachment.kind === "thread" || attachment.kind === "captain";
   const ref = attachment.ref ?? "";
+  const isCode = /^[A-Z][A-Z0-9]*-\d+$/i.test(ref);
+  // The attachment id carries the thread id (`captain:<id>`): exact even when the code is stale.
+  const entityId = isThreadLike ? mentionEntityId(attachment) : undefined;
   const resolved = useResolvedThreadRef(
-    isThreadLike && !/^[A-Z][A-Z0-9]*-\d+$/i.test(ref) ? ref : undefined,
-    isThreadLike && /^[A-Z][A-Z0-9]*-\d+$/i.test(ref) ? ref : undefined,
+    isThreadLike ? (entityId ?? (!isCode ? ref : undefined)) : undefined,
+    isThreadLike && isCode ? ref : undefined,
   );
   const threadId = resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : undefined;
   const status = resolved ? resolved.status : undefined;

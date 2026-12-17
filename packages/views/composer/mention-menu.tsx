@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   ChevronRight,
+  CircleDot,
   Cloud,
   Crown,
   FileText,
@@ -16,6 +17,7 @@ import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
 import { ThreadGlyph } from "../entities/thread-glyph";
+import { IssueStatusGlyph } from "../entities/entity-chips";
 import {
   MENTION_CATEGORIES,
   type MentionCategoryId,
@@ -27,6 +29,7 @@ const CATEGORY_ICONS: Record<MentionCategoryId, React.ComponentType<{ className?
   people: Users,
   captains: Crown,
   threads: MessageSquare,
+  issues: CircleDot,
   prs: GitPullRequest,
   skills: Sparkles,
   subagents: ListTree,
@@ -83,6 +86,12 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
           size={16}
           className="text-muted-foreground-1"
         />
+      );
+    case "issues":
+      return (
+        <span className="inline-flex size-4 shrink-0 items-center justify-center">
+          <IssueStatusGlyph status={typeof meta.status === "string" ? meta.status : "todo"} size={14} />
+        </span>
       );
     case "devices": {
       const Icon = meta.cloud ? Cloud : Laptop;
@@ -164,8 +173,8 @@ export function MentionMenu({
               : row.kind === "category" && idx > 0 && rows[idx - 1]?.kind === "entity" && (rows[idx - 1] as { section?: string }).section
                 ? "divider"
                 : null;
+          const rowKey = row.kind === "category" ? `cat:${row.category.id}` : row.entity.key;
           const common = {
-            key: row.kind === "category" ? `cat:${row.category.id}` : row.entity.key,
             type: "button" as const,
             role: "option",
             "aria-selected": active,
@@ -190,7 +199,7 @@ export function MentionMenu({
             ) : null;
           if (row.kind === "category") {
             return (
-              <React.Fragment key={common.key}>
+              <React.Fragment key={rowKey}>
               {headerNode}
               <button {...common}>
                 <CategoryIcon id={row.category.id} />
@@ -205,7 +214,7 @@ export function MentionMenu({
           }
           const e = row.entity;
           return (
-            <React.Fragment key={common.key}>
+            <React.Fragment key={rowKey}>
             {headerNode}
             <button {...common}>
               <EntityIcon entity={e} />

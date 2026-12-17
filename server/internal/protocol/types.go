@@ -1323,7 +1323,10 @@ type TurnAttachment struct {
 	Name string `json:"name"`
 	// Ref identifies a mentioned entity: thread/captain code (TH-12), issue code, PR URL,
 	// device id, subagent task id or a person's email.
-	Ref      string `json:"ref,omitempty"`
+	Ref string `json:"ref,omitempty"`
+	// Token is a mention's token as written in the message, without "@" (TON-186):
+	// "captain:ton618", "thread:TH-74", "issue:TON-57", "pr:37", "person:ada", "file:src/app.ts".
+	Token    string `json:"token,omitempty"`
 	Path     string `json:"path,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
 	DataURL  string `json:"dataUrl,omitempty"`

@@ -28,7 +28,7 @@ import {
   AttachmentLightbox,
   ComposerAttachmentStrip,
 } from "../composer/composer-attachments";
-import { AttachmentThumbnails } from "../thread/turn-view";
+import { AttachmentThumbnails, InlineHighlightedText } from "../thread/turn-view";
 import { shortModelLabel } from "./issue-model";
 import { PanelIconButton } from "./issue-primitives";
 import {
@@ -92,7 +92,7 @@ export function SideMessageItem({
         )}
         {message.content && (
           <div className="max-w-[88%] rounded-lg border-[0.5px] border-border-1 bg-secondary/75 px-3 py-2 text-label leading-[1.5] whitespace-pre-wrap break-words text-foreground">
-            {message.content}
+            <InlineHighlightedText text={message.content} attachments={attachments} />
           </div>
         )}
       </div>

@@ -925,6 +925,8 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
 		return protocol.TurnRecord{}, err
 	}
+	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186).
+	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
 		c.crewWaker.ResetBot(thread.ID)
 	}
@@ -2005,6 +2007,8 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		return SendResult{}, err
 	}
 	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
+	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
@@ -2777,6 +2781,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := c.checkTurnInput(threadID, sender); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
+	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
 	intent := steerIntentFrom(ctx)
 	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent); ok {
 		return receipt, nil

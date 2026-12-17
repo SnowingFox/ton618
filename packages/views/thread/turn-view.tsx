@@ -43,7 +43,6 @@ import {
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
   useKeysAtMount,
-  useMarkdownEntityResolver,
   usePresence,
   fieldFocusWithin,
 } from "@ton618/ui";
@@ -55,11 +54,12 @@ import {
 } from "../composer/attachments";
 import {
   getSkillNamesFromAttachments,
-  mentionTokenOf,
   mentionTokensFromAttachments,
   splitMentionSegments,
   tokenizeComposerText,
 } from "../composer/composer-logic";
+import { isFileCardAttachment } from "../composer/mention-tokens";
+import { MentionChip } from "../composer/mention-chip";
 import {
   BypassPermissionNotice,
   isBypassPermissionError,
@@ -190,7 +190,7 @@ function PlanToken(): React.JSX.Element {
 }
 
 
-function InlineHighlightedText({
+export function InlineHighlightedText({
   text,
   attachments,
 }: {
@@ -202,14 +202,14 @@ function InlineHighlightedText({
     [attachments],
   );
   const mentionTokens = React.useMemo(
-    () => mentionTokensFromAttachments(attachments),
+    () => mentionTokensFromAttachments(attachments, "message"),
     [attachments],
   );
+  // Hand-typed `@captain:ton618` tokens render as chips too, when they resolve (TON-186).
   const segments = React.useMemo(
-    () => splitMentionSegments(tokenizeComposerText(text, skillNames), mentionTokens),
+    () => splitMentionSegments(tokenizeComposerText(text, skillNames), mentionTokens, { typed: true }),
     [text, skillNames, mentionTokens],
   );
-  const resolveEntity = useMarkdownEntityResolver();
 
   return (
     <>
@@ -217,12 +217,11 @@ function InlineHighlightedText({
         if (seg.kind === "text") return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
         if (seg.kind === "mention") {
           return (
-            <MentionInline
+            <MentionChip
               key={idx}
               text={seg.text}
-              mentionKind={seg.mentionKind}
-              attachments={attachments}
-              resolveEntity={resolveEntity}
+              kind={seg.mentionKind}
+              attachment={attachments?.find((a) => a.id === seg.attachmentId)}
             />
           );
         }
@@ -242,57 +241,6 @@ function InlineHighlightedText({
         );
       })}
     </>
-  );
-}
-
-/**
- * A sent `@mention`: threads, issues and PRs become the app's linked entity chips (hover card
- * included); other kinds (files, people, devices) render as blue text with their name as title.
- */
-function MentionInline({
-  text,
-  mentionKind,
-  attachments,
-  resolveEntity,
-}: {
-  text: string;
-  mentionKind: string;
-  attachments?: readonly TurnAttachment[];
-  resolveEntity: ReturnType<typeof useMarkdownEntityResolver>;
-}): React.JSX.Element {
-  const token = text.slice(1);
-  const att = attachments?.find((a) => mentionTokenOf(a) === token);
-  if (resolveEntity && att) {
-    const ref = att.ref ?? "";
-    let node: React.ReactNode = null;
-    if ((mentionKind === "thread" || mentionKind === "captain") && ref) {
-      node = resolveEntity({ kind: "thread", raw: ref, id: ref });
-    } else if (mentionKind === "issue" && ref) {
-      node = resolveEntity({ kind: "issue", raw: ref, id: ref });
-    } else if (mentionKind === "pr" && ref) {
-      const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(ref);
-      if (m) {
-        node = resolveEntity({
-          kind: "pr",
-          raw: ref,
-          id: `${m[1]}/${m[2]}#${m[3]}`,
-          owner: m[1],
-          repo: m[2],
-          number: Number(m[3]),
-          url: ref,
-        });
-      }
-    }
-    if (node) return <>{node}</>;
-  }
-  return (
-    <span
-      data-slot="mention-token"
-      title={att?.path || att?.ref || att?.name}
-      className="rounded-[3px] bg-[var(--text-link)]/10 px-0.5 text-[var(--text-link)]"
-    >
-      {text}
-    </span>
   );
 }
 
@@ -361,7 +309,10 @@ export function AttachmentThumbnailImage({
   );
 }
 
-/** Image attachments as rounded thumbnails; click opens a lightbox. */
+/**
+ * Image attachments as rounded thumbnails (click opens a lightbox) and real files as small
+ * cards. Skills and @-mentions (threads, captains, issues, people...) are inline in the text.
+ */
 export function AttachmentThumbnails({
   attachments,
 }: {
@@ -369,9 +320,7 @@ export function AttachmentThumbnails({
 }): React.JSX.Element | null {
   const [openId, setOpenId] = React.useState<string | null>(null);
   const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
-  const files = attachments.filter(
-    (a) => !(a.kind === "image" && a.dataUrl) && a.kind !== "skill",
-  );
+  const files = attachments.filter(isFileCardAttachment);
   const open = images.find((a) => a.id === openId);
   if (images.length === 0 && files.length === 0) return null;
   return (
@@ -1027,7 +976,7 @@ export const TurnView = React.memo(function TurnView({
                 onChange={handleEditFilePick}
                 className="hidden"
               />
-              {editAttachments.some((a) => a.kind !== "skill") && (
+              {editAttachments.some((a) => (a.kind === "image" && a.dataUrl) || isFileCardAttachment(a)) && (
                 <div
                   data-slot="edit-message-attachments"
                   className="flex flex-wrap items-center gap-1.5"
@@ -1059,7 +1008,7 @@ export const TurnView = React.memo(function TurnView({
                       </div>
                     ))}
                   {editAttachments
-                    .filter((a) => !(a.kind === "image" && a.dataUrl) && a.kind !== "skill")
+                    .filter(isFileCardAttachment)
                     .map((att) => (
                       <span
                         key={att.id}

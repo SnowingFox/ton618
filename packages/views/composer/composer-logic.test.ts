@@ -383,7 +383,7 @@ describe("@mention segments", () => {
     { id: "f", kind: "mention" as const, name: "main.go", path: "server/main.go" },
     { id: "p", kind: "pr" as const, name: "ton618#37", ref: "https://github.com/acme/ton618/pull/37" },
   ];
-  test("splits known @tokens out of text and keeps the rest", () => {
+  test("old unprefixed tokens in history still split out (back-compat)", () => {
     const segs = splitMentionSegments(
       tokenizeComposerText("look at @TH-12 and @server/main.go now, not @nobody", new Set()),
       mentionTokensFromAttachments(atts),
@@ -396,6 +396,39 @@ describe("@mention segments", () => {
       ["text", " now, not @nobody"],
     ]);
     expect(segs.map((s) => s.start)).toEqual([0, 8, 14, 19, 34]);
+    expect(segs.filter((s) => s.kind === "mention").map((s) => (s.kind === "mention" ? s.attachmentId : ""))).toEqual(["t", "f"]);
+  });
+  test("prefixed tokens split out with their kind and attachment", () => {
+    const sent = [
+      { id: "captain:c1", kind: "captain" as const, name: "ton618", ref: "TH-74", token: "captain:ton618" },
+      { id: "thread:t1", kind: "thread" as const, name: "Docs site", ref: "TH-12", token: "thread:TH-12" },
+    ];
+    const segs = splitMentionSegments(
+      tokenizeComposerText("然后把 @captain:ton618 最近做的 @thread:TH-12, ok", new Set()),
+      mentionTokensFromAttachments(sent),
+    );
+    expect(segs.map((s) => [s.kind, s.text])).toEqual([
+      ["text", "然后把 "],
+      ["mention", "@captain:ton618"],
+      ["text", " 最近做的 "],
+      ["mention", "@thread:TH-12"],
+      ["text", ", ok"],
+    ]);
+    const mentions = segs.filter((s) => s.kind === "mention");
+    expect(mentions.map((s) => (s.kind === "mention" ? [s.mentionKind, s.attachmentId] : []))).toEqual([
+      ["captain", "captain:c1"],
+      ["thread", "thread:t1"],
+    ]);
+  });
+  test("a hand-typed @kind:value splits out only when asked, without trailing punctuation", () => {
+    const text = "ask @captain:ops. and mail a@thread:x";
+    expect(splitMentionSegments(tokenizeComposerText(text, new Set()), new Map()).map((s) => s.kind)).toEqual(["text"]);
+    const segs = splitMentionSegments(tokenizeComposerText(text, new Set()), new Map(), { typed: true });
+    expect(segs.map((s) => [s.kind, s.text])).toEqual([
+      ["text", "ask "],
+      ["mention", "@captain:ops"],
+      ["text", ". and mail a@thread:x"],
+    ]);
   });
   test("prunes mention attachments whose token was deleted", () => {
     const kept = pruneMentionAttachments("only @ton618#37 left", atts);
