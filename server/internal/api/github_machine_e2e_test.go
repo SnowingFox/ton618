@@ -30,7 +30,7 @@ import (
 // git identity, clone, gh api user, gh pr list, and (TON618_GITHUB_E2E_PUSH=1) a commit
 // pushed to a new test branch of SnowingFox/ton618 through the credential helper.
 //
-//	TON618_GITHUB_E2E=1 DATABASE_URL=… go test ./internal/api -run TestGitHubMachineE2E -v
+//	TON618_GITHUB_E2E=1 TON618_TEST_DATABASE_URL=…/ton618_test_x go test ./internal/api -run TestGitHubMachineE2E -v
 func TestGitHubMachineE2E(t *testing.T) {
 	if os.Getenv("TON618_GITHUB_E2E") != "1" {
 		t.Skip("set TON618_GITHUB_E2E=1 (needs docker, the host's gh login and network)")

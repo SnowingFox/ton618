@@ -290,9 +290,11 @@ ton618 is under active development. Not in `main` yet:
 Issues and pull requests are welcome. Before you open a PR:
 
 ```bash
-make test        # go test -race ./... and the Bun tests
+make test        # go test -race ./... on a throwaway ton618_test_* database, and the Bun tests
 make typecheck   # TypeScript across the workspace
 ```
+
+Go tests read only `TON618_TEST_DATABASE_URL` and never touch your `ton618` database; `make test` creates and drops a throwaway database for them (needs `make db-up`).
 
 Keep each change focused and follow [CLAUDE.md](CLAUDE.md); for example, UI that loads data shows a skeleton the same size as the final content, so nothing shifts. Screenshots live in [docs/images](docs/images/README.md).
 

@@ -21,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -33,14 +34,7 @@ var _ turn.TurnTracer = (*telemetry.Tracer)(nil)
 // which that package drops and re-creates.
 func openAdminTelemetryStore(t *testing.T) *telemetry.Store {
 	t.Helper()
-	dsn := os.Getenv("TON618_TELEMETRY_DATABASE_URL")
-	if dsn == "" {
-		main := os.Getenv("DATABASE_URL")
-		if main == "" {
-			t.Skip("DATABASE_URL not set; skipping admin telemetry api test")
-		}
-		dsn = config.DeriveTelemetryDSN(main)
-	}
+	dsn := testdb.TelemetryDSN(t)
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatalf("parse telemetry dsn: %v", err)

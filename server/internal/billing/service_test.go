@@ -3,7 +3,6 @@ package billing_test
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,16 +15,14 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 const overage = billing.OverageMicrosPerMachineMinute // 1,666 µ$
 
 func openTestDB(t *testing.T) *db.DB {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set; skipping billing integration tests")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

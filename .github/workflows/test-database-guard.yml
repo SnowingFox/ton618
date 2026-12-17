@@ -1,0 +1,33 @@
+name: test-database-guard
+
+# TON-193: Go tests find their database only through TON618_TEST_DATABASE_URL (testdb.DSN), and
+# db.Open refuses the live `ton618` database inside a test binary. This check fails a change that
+# brings back a test reading DATABASE_URL / TON618_TELEMETRY_DATABASE_URL or falling back to
+# config.DefaultDatabaseURL, which is how test runs landed on the owner's live local database.
+# (The same rule runs as TestNoTestReadsTheLiveDatabaseURL in server/internal/testdb.)
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No Go test reads a live database URL
+        run: |
+          pattern='Getenv\("(DATABASE_URL|TON618_TELEMETRY_DATABASE_URL|TON618_TEST_DATABASE_URL)"\)|LookupEnv\("(DATABASE_URL|TON618_TELEMETRY_DATABASE_URL)"\)|config\.DefaultDatabaseURL'
+          hits=$(git grep -l -E -e "$pattern" -- 'server/*_test.go' \
+            ':!server/internal/config/' \
+            ':!server/internal/target/local_test.go' \
+            ':!server/internal/testdb/testdb_test.go' \
+            ':!server/internal/db/open_guard_test.go' || true)
+          if [ -n "$hits" ]; then
+            echo "::error::These Go tests read a live database URL; use testdb.DSN(t) (TON618_TEST_DATABASE_URL only):"
+            echo "$hits"
+            exit 1
+          fi
+          echo "ok: Go tests use testdb.DSN only"

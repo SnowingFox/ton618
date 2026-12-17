@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // TON-179 migration 053: outcomes that existed before the goal kind keep behaving as they did
@@ -15,10 +16,7 @@ import (
 // prompts are rewritten to the neutral one; edited prompts stay. Runs the SQL in a scratch schema
 // holding just the two tables it touches, so the shared test database is never altered.
 func TestMigration053GoalKindBackfillAndCheckPrompt(t *testing.T) {
-	dsn := os.Getenv("TON618_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TON618_TEST_DATABASE_URL not set (never runs on the live database)")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

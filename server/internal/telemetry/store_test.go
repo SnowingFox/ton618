@@ -12,22 +12,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
-// testDSN returns the telemetry test database URL. Tests only run against databases whose
-// name contains "_test_", so they never create or drop anything else.
+// testDSN returns the telemetry test database URL (<TON618_TEST_DATABASE_URL db>_telemetry).
+// Tests only run against databases whose name contains "_test_", so they never create or drop
+// anything else.
 func testDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("TON618_TELEMETRY_DATABASE_URL")
-	if dsn == "" {
-		main := os.Getenv("DATABASE_URL")
-		if main == "" {
-			t.Skip("DATABASE_URL / TON618_TELEMETRY_DATABASE_URL not set; skipping telemetry database tests")
-		}
-		dsn = config.DeriveTelemetryDSN(main)
-	}
+	dsn := testdb.TelemetryDSN(t)
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatalf("parse telemetry dsn: %v", err)

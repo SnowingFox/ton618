@@ -2,7 +2,6 @@ package automations_test
 
 import (
 	"context"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,18 +10,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/automations"
-	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 func openDB(t *testing.T) *db.DB {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = config.DefaultDatabaseURL
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 // memStore is an in-memory auth.Store.
@@ -507,12 +507,9 @@ func TestRateLimiter(t *testing.T) {
 	}
 }
 
-// TestPostgresRepo exercises the real repository (skipped without DATABASE_URL's server).
+// TestPostgresRepo exercises the real repository (skipped without TON618_TEST_DATABASE_URL).
 func TestPostgresRepo(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = config.DefaultDatabaseURL
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 func signStripePayload(secret string, ts time.Time, payload []byte) string {
@@ -371,14 +371,11 @@ func TestUsageReportPropagatesAwakeSeconds(t *testing.T) {
 	}
 }
 
-// --- DB-backed integration tests (run when DATABASE_URL is configured) ---
+// --- DB-backed integration tests (run when TON618_TEST_DATABASE_URL is configured) ---
 
 func openStripeTestDB(t *testing.T) *db.DB {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set; skipping billing DB integration tests")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

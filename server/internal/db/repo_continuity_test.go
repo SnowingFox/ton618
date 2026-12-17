@@ -2,8 +2,6 @@ package db_test
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,13 +9,11 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
 func TestContinuityStoresPostgresIntegration(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("TON618_TEST_DATABASE_URL"))
-	if dsn == "" || !strings.Contains(dsn, "_test_") {
-		t.Skip("TON618_TEST_DATABASE_URL (a *_test_* database) not set; skipping Postgres integration test")
-	}
+	dsn := testdb.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store, err := db.Open(ctx, dsn)

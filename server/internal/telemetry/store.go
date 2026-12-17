@@ -8,11 +8,14 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
 //go:embed migrations/*.sql
@@ -30,6 +33,12 @@ type Store struct {
 // Open connects to the telemetry database, creating it first when it does not exist (via the
 // `postgres` maintenance database on the same server), and applies the embedded migrations.
 func Open(ctx context.Context, dsn string) (*Store, error) {
+	if testing.Testing() {
+		// TON-193: a test binary only ever opens (or auto-creates) a test database.
+		if err := config.CheckTestDatabaseURL(dsn); err != nil {
+			return nil, fmt.Errorf("refusing to open a non-test telemetry database from a test binary: %w", err)
+		}
+	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse telemetry database url: %w", err)
