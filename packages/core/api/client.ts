@@ -1,3 +1,4 @@
+import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import type {
   Automation,
   AutomationDetail,
@@ -2581,6 +2582,11 @@ export class Ton618ApiClient {
   /** The caller with their GitHub link (401 when signed out on a remote server). */
   authMe(signal?: AbortSignal): Promise<AuthMe> {
     return this.request<AuthMe>("/api/auth/me", { signal });
+  }
+
+  /** Where this server's desktop app and daemon come from (public, TON-190). */
+  desktopDownload(signal?: AbortSignal): Promise<DesktopDownloadInfo> {
+    return this.request<DesktopDownloadInfo>("/api/desktop/download", { signal });
   }
 
   /** Sign-in options (public). */

@@ -217,6 +217,10 @@ const ton618Desktop: Ton618DesktopAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.AUTH_ENROLL_RELAY),
     declineEnroll: (): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.AUTH_DECLINE_ENROLL),
+    beginInAppSignIn: (): Promise<string> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_BEGIN_INAPP_SIGNIN),
+    completeInAppSignIn: (callbackUrl: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_COMPLETE_INAPP_SIGNIN, callbackUrl),
 
     onAuthChanged: (
       listener: (payload: DesktopAuthChangedPayload) => void,

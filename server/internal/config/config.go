@@ -15,6 +15,10 @@ const (
 	DefaultDatabaseURL = "postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable"
 	DefaultAuthMode    = "local"
 	DefaultHarness     = "claude-code"
+	// DefaultDesktopRelease is the published GitHub release the public desktop download links
+	// point at (TON-190: the one place to bump, after that release has its assets).
+	DefaultDesktopRelease     = "0.2.1"
+	DefaultDesktopReleaseRepo = "SnowingFox/ton618"
 )
 
 // Config holds runtime configuration for ton618-server and related components.
@@ -94,6 +98,14 @@ type Config struct {
 	// DevAuthError reports a problem, and every consumer checks DevAuthEnabled. See
 	// docs/auth-and-product-setup.md "Developer mock sign-in".
 	DevAuth bool
+	// Desktop downloads (TON-190): where this server's "Download TON 618 Desktop" and the
+	// daemon installer point. DownloadsDir (TON618_DOWNLOADS_DIR) is served at /downloads/;
+	// when it holds desktop/latest-mac.yml (an electron-builder output) the server offers those
+	// files and the app's update feed from there. Otherwise the GitHub release DesktopRelease
+	// (TON618_DESKTOP_RELEASE, default DefaultDesktopRelease) of DesktopReleaseRepo.
+	DownloadsDir       string
+	DesktopRelease     string
+	DesktopReleaseRepo string
 	// PasswordSignIn (TON618_PASSWORD_SIGNIN=1, default off) turns on username + password
 	// sign-in (/api/auth/password/*). It is a testing convenience for self-hosted servers with
 	// no other sign-in method, not a production sign-in: accounts are created on the server host
@@ -428,6 +440,11 @@ func Load() Config {
 
 	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)
 	cfg.PasswordSignIn = envBool("TON618_PASSWORD_SIGNIN", false)
+	if d := strings.TrimSpace(os.Getenv("TON618_DOWNLOADS_DIR")); d != "" {
+		cfg.DownloadsDir = ExpandHome(d)
+	}
+	cfg.DesktopRelease = strings.TrimPrefix(envOr("TON618_DESKTOP_RELEASE", DefaultDesktopRelease), "v")
+	cfg.DesktopReleaseRepo = envOr("TON618_DESKTOP_RELEASE_REPO", DefaultDesktopReleaseRepo)
 	cfg.PasswordAllowlist = SplitList(os.Getenv("TON618_PASSWORD_ALLOWLIST"))
 	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("TON618_ENV")))
 

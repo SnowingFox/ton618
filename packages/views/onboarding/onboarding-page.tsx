@@ -37,7 +37,6 @@ import {
   useImportMCPServers,
   useImportWorkspaceSkills,
   useLogout,
-  DESKTOP_RELEASES_URL,
   usePlatform,
   useThemeStore,
   type BillingPlan,
@@ -49,6 +48,7 @@ import {
   type ProviderKind,
   type ProviderWireApi,
   type ThemeMode,
+  useDesktopDownloadInfo,
 } from "@ton618/core";
 import { paidPlansAvailable as paidPlansAvailableFor } from "../billing/billing-checkout-model";
 import {
@@ -92,7 +92,6 @@ import {
 
 const TOTAL_STEPS = 6;
 const DRAFT_STORAGE_KEY = "ton618.onboardingDraft";
-const DESKTOP_DOWNLOAD_URL = DESKTOP_RELEASES_URL;
 
 interface OnboardingDraft {
   workspaceKind: "personal" | "team";
@@ -263,6 +262,8 @@ function isValidEmail(raw: string): boolean {
  * Profile, Subscriptions/BYOK, Local Skills & MCP import, GitHub & essentials, and Plan.
  */
 export function OnboardingPage(): React.JSX.Element {
+  // This server's download page (TON-190): its own hosted build or its GitHub release.
+  const desktopDownloadUrl = useDesktopDownloadInfo().data?.pageUrl;
   const api = useApi();
   const platform = usePlatform();
   const { queryClient } = useCore();
@@ -1158,7 +1159,7 @@ export function OnboardingPage(): React.JSX.Element {
                         }
                         action={
                           <a
-                            href={DESKTOP_DOWNLOAD_URL}
+                            href={desktopDownloadUrl}
                             target="_blank"
                             rel="noreferrer"
                             className={buttonVariants({ variant: "outline", size: "xs" })}
@@ -1699,7 +1700,7 @@ export function OnboardingPage(): React.JSX.Element {
                       detail="Optional: run threads on your own computer and relay your Magpie."
                       action={
                         <a
-                          href={DESKTOP_DOWNLOAD_URL}
+                          href={desktopDownloadUrl}
                           target="_blank"
                           rel="noreferrer"
                           className={buttonVariants({ variant: "outline", size: "xs" })}

@@ -16,7 +16,7 @@ ton618 has one server and several clients. They all talk to the same API, so you
 
 ## Desktop app
 
-Download the latest build for your platform from [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
+Download it from the server you use: **Devices → Add a device → Desktop app** offers the build for your computer, from that server's own download source. For the hosted ton618 that is [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
 
 | Platform | Artifacts |
 | --- | --- |
@@ -36,6 +36,24 @@ The desktop app can run in two modes:
 
 - **Local**: it connects to `ton618-server` on this computer (`http://127.0.0.1:8618`), starting the bundled server binary if none is running, and authenticates with the local secret.
 - **Remote**: it signs in to a hosted ton618 (default `https://ton618.ai-skills.sh`) through the browser, then runs a daemon so this computer's folders, agent CLIs and Magpie relay are available to the remote workspace.
+
+### One download source per server
+
+Every download button (the web app's **Add a device**, onboarding, the landing page) asks the server it runs on, `GET /api/desktop/download`, so a server never mixes GitHub links with its own. A self-hosted server points at the GitHub release by default (`TON618_DESKTOP_RELEASE`, `TON618_DESKTOP_RELEASE_REPO`). To host its own build, set `TON618_DOWNLOADS_DIR` to a folder with:
+
+- `desktop/`: an electron-builder output (`latest-mac.yml`, the `.dmg`/`.zip` files and their `.blockmap`s, optionally `latest-linux.yml` with the AppImage and `.deb`), and optionally `product-name.txt` with the app's name. It is served at `/downloads/desktop/`, offered by every download button, and is the update feed of a build packaged for this server.
+- `daemon/`: `ton618-daemon-<os>-<arch>` and `ton618-daemon-checksums.txt`. Then `<server>/install.sh` installs the daemon from there instead of GitHub.
+
+### A desktop build for your own server
+
+A build profile (`apps/desktop/profiles/public.json` is the public one) sets the server the app signs in to, its name, bundle id (so it installs next to the public app), the URL scheme, its background service label and where updates come from. Package a build for your server with your own profile file:
+
+```sh
+cd apps/desktop
+bun scripts/package.ts --profile /path/to/profile.json --version 0.2.2 -- --mac --arm64 --x64 --publish never
+```
+
+The packages land in `dist/<profile id>/`; copy them (with `latest-mac.yml`) to `TON618_DOWNLOADS_DIR/desktop/` on that server. A profile with `"updates": { "provider": "server" }` checks that folder for new versions. With `"protocol": null` the build registers no URL scheme and signs in inside the app (password or email code).
 
 Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, the `ton618://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
 

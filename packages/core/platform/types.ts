@@ -220,6 +220,13 @@ export interface PlatformDesktopAuthBridge {
   enrollRelay: () => Promise<{ ok: boolean; nodeId?: string; error?: string }>;
   /** "Not now" on the one-time "Add this Mac" prompt (desktop builds with TON-143). */
   declineEnroll?: () => Promise<void>;
+  /**
+   * In-app sign-in (TON-190): a one-time nonce to send with the credentials, then the
+   * `…://auth/callback` URL the server answers, exchanged for this app's session. Lets the
+   * desktop sign in with a password or email code without a browser round trip.
+   */
+  beginInAppSignIn?: () => Promise<string>;
+  completeInAppSignIn?: (callbackUrl: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface PlatformAdapter {

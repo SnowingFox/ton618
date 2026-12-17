@@ -588,10 +588,10 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
 /* Shared pieces                                                               */
 /* -------------------------------------------------------------------------- */
 
-const ROW =
+export const ROW =
   "flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-label outline-none select-none max-sm:min-h-11";
 
-function useCursor(count: number, resetKey: unknown) {
+export function useCursor(count: number, resetKey: unknown) {
   const [active, setActive] = React.useState(0);
   React.useEffect(() => setActive(0), [resetKey]);
   React.useEffect(() => {
@@ -603,13 +603,13 @@ function useCursor(count: number, resetKey: unknown) {
   return { active, setActive, move };
 }
 
-function useScrollActive(listRef: React.RefObject<HTMLElement | null>, active: number) {
+export function useScrollActive(listRef: React.RefObject<HTMLElement | null>, active: number) {
   React.useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [listRef, active]);
 }
 
-function PaletteInput({
+export function PaletteInput({
   icon,
   className,
   ...props
@@ -633,11 +633,11 @@ function PaletteInput({
   );
 }
 
-function SectionLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
+export function SectionLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div className="px-3 pt-2.5 pb-1 text-caption text-muted-foreground-2">{children}</div>;
 }
 
-function Hint({ keys, label }: { keys: string; label: string }): React.JSX.Element {
+export function Hint({ keys, label }: { keys: string; label: string }): React.JSX.Element {
   return (
     <span className="inline-flex items-center gap-1.5">
       <Kbd>{keys}</Kbd>
@@ -646,13 +646,28 @@ function Hint({ keys, label }: { keys: string; label: string }): React.JSX.Eleme
   );
 }
 
-function PaletteFooter({
+export function PaletteFooter({
   hints,
   action,
+  bare,
 }: {
   hints: readonly { keys: string; label: string }[];
   action?: React.ReactNode;
+  /** Only the hints and action, for a footer that holds more (Add a device's scope). */
+  bare?: boolean;
 }): React.JSX.Element {
+  if (bare) {
+    return (
+      <span className="flex items-center gap-4 max-sm:w-full">
+        <span className="flex items-center gap-4 max-sm:hidden">
+          {hints.map((h) => (
+            <Hint key={h.label} {...h} />
+          ))}
+        </span>
+        {action}
+      </span>
+    );
+  }
   return (
     <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <span className="flex items-center gap-4 max-sm:hidden">
@@ -694,7 +709,7 @@ function PrimaryButton({
   );
 }
 
-function listKeys(
+export function listKeys(
   e: React.KeyboardEvent,
   cursor: { move: (d: number) => void },
   handlers: { enter?: () => void; modEnter?: () => void },

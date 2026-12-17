@@ -22,7 +22,6 @@ import {
   Sun,
 } from "lucide-react";
 import {
-  DESKTOP_RELEASES_URL,
   DEFAULT_RELEASE_REPO,
   useAuthMe,
   useBootstrap,
@@ -35,6 +34,7 @@ import {
   useUpdatePreferences,
   useUpdaterStore,
   type ThemeMode,
+  useDesktopDownloadInfo,
 } from "@ton618/core";
 import {
   Button,
@@ -76,7 +76,7 @@ export function needsSetup(me: { signedIn?: boolean; onboardedAt?: string } | un
  * Try the desktop app through its URL scheme; when nothing handles it (no app installed), the
  * page stays visible, so after a short wait open the download page instead.
  */
-export function openDesktopApp(): void {
+export function openDesktopApp(downloadPageUrl?: string): void {
   if (typeof window === "undefined") return;
   let left = false;
   const onHide = () => {
@@ -88,7 +88,7 @@ export function openDesktopApp(): void {
   window.setTimeout(() => {
     document.removeEventListener("visibilitychange", onHide);
     window.removeEventListener("blur", onHide);
-    if (!left && document.visibilityState === "visible") window.open(DESKTOP_RELEASES_URL, "_blank", "noopener");
+    if (!left && document.visibilityState === "visible" && downloadPageUrl) window.open(downloadPageUrl, "_blank", "noopener");
   }, 1200);
 }
 
@@ -149,6 +149,7 @@ export function SidebarAccountMenu({
     setThemeMode(mode);
     updatePrefs.mutate({ themeMode: mode });
   };
+  const desktopDownload = useDesktopDownloadInfo();
   const external = (url: string) => {
     window.open(url, "_blank", "noopener");
     onCloseMobile?.();
@@ -224,7 +225,7 @@ export function SidebarAccountMenu({
             <DropdownMenuItem
               onClick={() => {
                 onCloseMobile?.();
-                openDesktopApp();
+                openDesktopApp(desktopDownload.data?.pageUrl);
               }}
             >
               <AppWindow />

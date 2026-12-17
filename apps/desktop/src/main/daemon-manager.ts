@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import type { DaemonStatus } from "../shared/ipc-types";
 import {
   DaemonServiceController,
+  SERVICE_LABEL_DEFAULT,
   httpServerUrl,
   sameServerUrl,
   serviceSupported,
@@ -113,7 +114,13 @@ export class DaemonManager {
       packaged = false;
     }
     if (!packaged) return bundled;
-    const dir = join(homedir(), ".ton618", "bin");
+    // A build with its own service label (TON-190) keeps its own copy, so two installed apps of
+    // different versions never swap each other's daemon binary.
+    const label = process.env.TON618_SERVICE_LABEL?.trim();
+    const dir =
+      label && label !== SERVICE_LABEL_DEFAULT
+        ? join(homedir(), ".ton618", "bin", label)
+        : join(homedir(), ".ton618", "bin");
     const stable = join(dir, process.platform === "win32" ? "ton618-daemon.exe" : "ton618-daemon");
     try {
       const want = readFileSync(bundled);

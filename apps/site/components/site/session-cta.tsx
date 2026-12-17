@@ -6,7 +6,7 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/components/site/session"
-import { APP_URL, LATEST_RELEASE_URL, SIGNIN_URL, macDownloadUrl, type MacArch } from "@/lib/site"
+import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, type MacArch } from "@/lib/site"
 
 /**
  * Where "Continue in web" goes: the app (/new) with a session, the app's own sign-in page
@@ -20,29 +20,43 @@ type UADataWithArch = {
   getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }>
 }
 
+type DownloadInfo = {
+  assets?: { os?: string; arch?: string; kind?: string; url?: string }[]
+  pageUrl?: string
+}
+
 /**
- * Where "Download the desktop app" goes. A Mac gets the dmg for its architecture: Chromium
- * reports it through User-Agent Client Hints; Safari and Firefox can't tell Apple silicon from
- * Intel, so they get Apple silicon (every Mac sold since 2020). Anything else gets the release
- * page. The server render and first paint use the Apple silicon link, so the button never moves.
+ * Where "Download the desktop app" goes: the server on this origin says which build
+ * (GET /api/desktop/download, TON-190). A Mac gets the dmg for its architecture: Chromium reports
+ * it through User-Agent Client Hints; Safari and Firefox can't tell Apple silicon from Intel, so
+ * they get Apple silicon (every Mac sold since 2020). Anything else gets the download page. The
+ * server render and first paint use the release page, so the button never moves.
  */
 export function useDesktopDownloadHref(): string {
-  const [href, setHref] = useState(() => macDownloadUrl("arm64"))
+  const [href, setHref] = useState(LATEST_RELEASE_URL)
   useEffect(() => {
+    let live = true
     const ua = navigator.userAgent
     const isMac = /Macintosh|Mac OS X/.test(ua) && navigator.maxTouchPoints <= 1
-    if (!isMac) {
-      setHref(LATEST_RELEASE_URL)
-      return
-    }
     const uaData = (navigator as Navigator & { userAgentData?: UADataWithArch }).userAgentData
-    if (!uaData?.getHighEntropyValues) return
-    let live = true
-    uaData
-      .getHighEntropyValues(["architecture"])
-      .then(({ architecture }) => {
-        const arch: MacArch = architecture === "x86" ? "x64" : "arm64"
-        if (live) setHref(macDownloadUrl(arch))
+    const arch: Promise<MacArch> = uaData?.getHighEntropyValues
+      ? uaData
+          .getHighEntropyValues(["architecture"])
+          .then(({ architecture }) => (architecture === "x86" ? "x64" : "arm64") as MacArch)
+          .catch(() => "arm64" as MacArch)
+      : Promise.resolve("arm64")
+    fetch(DESKTOP_DOWNLOAD_API, { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? (res.json() as Promise<DownloadInfo>) : null))
+      .then(async (info) => {
+        if (!live || !info) return
+        if (!isMac) {
+          if (info.pageUrl) setHref(info.pageUrl)
+          return
+        }
+        const want = await arch
+        const dmg = (a: string) => info.assets?.find((x) => x.os === "macos" && x.kind === "dmg" && x.arch === a)?.url
+        const url = dmg(want) ?? dmg(want === "arm64" ? "x64" : "arm64") ?? info.pageUrl
+        if (live && url) setHref(url)
       })
       .catch(() => {})
     return () => {

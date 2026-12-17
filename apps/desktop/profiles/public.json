@@ -1,0 +1,16 @@
+{
+  "id": "public",
+  "productName": "TON 618",
+  "appId": "dev.ton618.desktop",
+  "artifactPrefix": "ton618-desktop",
+  "serverUrl": "https://ton618.ai-skills.sh",
+  "serverName": "TON 618 Cloud",
+  "defaultMode": "local",
+  "protocol": "ton618",
+  "serviceLabel": "ai.ton618.daemon",
+  "updates": {
+    "provider": "github",
+    "owner": "SnowingFox",
+    "repo": "ton618"
+  }
+}

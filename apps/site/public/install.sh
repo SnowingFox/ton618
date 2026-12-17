@@ -2,26 +2,56 @@
 # Install ton618-daemon, the program that connects a computer to ton618.
 #
 #   curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
+#   curl -fsSL <server>/install.sh | sh -s -- --server <server> --key <setup key>
 #
-# It downloads the binary for this OS and CPU from the latest GitHub release, checks its
-# sha256, and puts it in a directory on your PATH (no sudo). It does not pair or start anything.
-# Pairing (`ton618-daemon pair`) installs a background service, so the computer stays online
-# after the terminal closes and after a restart. If that service is already installed, it
-# restarts on the new binary by itself once no agent is running.
+# It downloads the binary for this OS and CPU (from the latest GitHub release, or from the
+# server that served this script when it hosts its own), checks its sha256, and puts it in a
+# directory on your PATH (no sudo). With --server and --key (the command the app's Add a device
+# dialog copies) it then pairs this computer in one go (`ton618-daemon pair`), which installs a
+# background service, so the computer stays online after the terminal closes and after a
+# restart. Without them it does not pair or start anything. If that service is already
+# installed, it restarts on the new binary by itself once no agent is running.
+#
+# Options (after `sh -s --`):
+#   --server <url>      the server to pair with
+#   --key <setup key>   single-use setup key from Add a device (pairs without approval)
+#   --name <name>       display name for this computer (default: its hostname)
 #
 # Environment:
 #   TON618_VERSION      release tag to install (default: latest), e.g. v0.2.1
 #   TON618_INSTALL_DIR  where to put the binary (default: first writable of
 #                       /opt/homebrew/bin, /usr/local/bin, ~/.local/bin)
 #   TON618_RELEASES     base URL of the releases (default: GitHub SnowingFox/ton618)
+#   TON618_DOWNLOAD_BASE  a folder URL with ton618-daemon-<os>-<arch> and
+#                       ton618-daemon-checksums.txt (a server that hosts its own builds)
 set -eu
 
+# @server-defaults@ (a server that serves this script sets its own defaults on this line)
 REPO_RELEASES="${TON618_RELEASES:-https://github.com/SnowingFox/ton618/releases}"
 VERSION="${TON618_VERSION:-latest}"
+DOWNLOAD_BASE="${TON618_DOWNLOAD_BASE:-}"
+PAIR_SERVER="${TON618_PAIR_SERVER:-}"
+SETUP_KEY="${TON618_SETUP_KEY:-}"
+PAIR_NAME=""
 BIN=ton618-daemon
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'ton618: %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --server) [ $# -ge 2 ] || fail "--server needs a URL"; PAIR_SERVER="$2"; shift 2 ;;
+    --server=*) PAIR_SERVER="${1#--server=}"; shift ;;
+    --key) [ $# -ge 2 ] || fail "--key needs a setup key"; SETUP_KEY="$2"; shift 2 ;;
+    --key=*) SETUP_KEY="${1#--key=}"; shift ;;
+    --name) [ $# -ge 2 ] || fail "--name needs a name"; PAIR_NAME="$2"; shift 2 ;;
+    --name=*) PAIR_NAME="${1#--name=}"; shift ;;
+    *) fail "unknown option $1 (use --server, --key, --name)" ;;
+  esac
+done
+if [ -n "$SETUP_KEY" ] && [ -z "$PAIR_SERVER" ]; then
+  fail "--key needs --server"
+fi
 
 case "$(uname -s)" in
   Darwin) os=darwin ;;
@@ -34,7 +64,9 @@ case "$(uname -m)" in
   *) fail "unsupported CPU $(uname -m); ton618-daemon is built for arm64 and amd64" ;;
 esac
 
-if [ "$VERSION" = latest ]; then
+if [ -n "$DOWNLOAD_BASE" ]; then
+  base="${DOWNLOAD_BASE%/}"
+elif [ "$VERSION" = latest ]; then
   base="$REPO_RELEASES/latest/download"
 else
   base="$REPO_RELEASES/download/$VERSION"
@@ -93,4 +125,12 @@ if ! on_path "$dir"; then
   say "Add it to your PATH:"
   say "  export PATH=\"$dir:\$PATH\""
 fi
-say "To connect this computer, run: ton618-daemon pair --server https://ton618.ai-skills.sh"
+if [ -n "$PAIR_SERVER" ]; then
+  say ""
+  say "Connecting this computer to $PAIR_SERVER..."
+  set -- pair --server "$PAIR_SERVER"
+  [ -n "$PAIR_NAME" ] && set -- "$@" --name "$PAIR_NAME"
+  # The key goes through the environment, not argv (other users can read process lists).
+  TON618_SETUP_KEY="$SETUP_KEY" exec "$dir/$BIN" "$@" </dev/null
+fi
+say "To connect this computer, run: ton618-daemon pair --server ${TON618_SERVER_DEFAULT:-https://ton618.ai-skills.sh}"

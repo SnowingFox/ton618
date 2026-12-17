@@ -115,6 +115,10 @@ export interface DesktopRuntimeConfig {
   isPackaged: boolean;
   serverManaged: boolean;
   daemonStatus: DaemonStatus;
+  /** Build profile names (TON-190): the app's name and its default server's. */
+  productName?: string;
+  serverName?: string;
+  serverUrl?: string;
 }
 
 export type DesktopShortcutAction =
@@ -222,6 +226,8 @@ export interface Ton618DesktopAPI {
     signOut(): Promise<DesktopSignOutResult>;
     enrollRelay(): Promise<DesktopEnrollRelayResult>;
     declineEnroll(): Promise<void>;
+    beginInAppSignIn(): Promise<string>;
+    completeInAppSignIn(callbackUrl: string): Promise<{ ok: boolean; error?: string }>;
     onAuthChanged(
       listener: (payload: DesktopAuthChangedPayload) => void,
     ): () => void;
@@ -265,6 +271,8 @@ export const IPC_CHANNELS = {
   AUTH_SIGN_OUT: "ton618:auth:sign-out",
   AUTH_ENROLL_RELAY: "ton618:auth:enroll-relay",
   AUTH_DECLINE_ENROLL: "ton618:auth:decline-enroll",
+  AUTH_BEGIN_INAPP_SIGNIN: "ton618:auth:begin-inapp-signin",
+  AUTH_COMPLETE_INAPP_SIGNIN: "ton618:auth:complete-inapp-signin",
   AUTH_CHANGED: "ton618:auth-changed",
 } as const;
 

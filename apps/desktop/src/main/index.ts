@@ -29,6 +29,8 @@ import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
 import { isTrustedSender, registerAppWebContents, setAppRendererEntry } from "./ipc-guard";
 import { buildAppCsp, findDeepLinkArg, parseTon618DeepLink } from "./security";
+import { DESKTOP_PROFILE } from "../shared/profile";
+import { SERVICE_LABEL_DEFAULT } from "./daemon-service";
 import { ServerManager } from "./server-manager";
 import { setupAutoUpdater, type AutoUpdaterHandle } from "./updater";
 import {
@@ -70,6 +72,15 @@ if (process.platform !== "win32") {
     join(homedir(), ".local/bin"),
     join(homedir(), ".bun/bin"),
   ]);
+}
+
+// TON-190: a build for another server (its own profile) runs its own background device service
+// with its own pairing file, so it never takes over the public app's device on this computer.
+if (DESKTOP_PROFILE.serviceLabel !== SERVICE_LABEL_DEFAULT && !process.env.TON618_SERVICE_LABEL?.trim()) {
+  process.env.TON618_SERVICE_LABEL = DESKTOP_PROFILE.serviceLabel;
+}
+if (DESKTOP_PROFILE.daemonConfig && !process.env.TON618_DAEMON_CONFIG?.trim()) {
+  process.env.TON618_DAEMON_CONFIG = DESKTOP_PROFILE.daemonConfig.replace(/^~(?=$|\/)/, homedir());
 }
 
 const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
@@ -581,16 +592,18 @@ if (!gotSingleInstanceLock) {
   // Register ton618:// protocol handler for browser-based desktop sign-in callbacks. A scratch
   // profile (TON618_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
   // installed app.
-  if (userDataOverride) {
+  // A build whose profile has no scheme (TON-190) signs in inside the app only.
+  const scheme = DESKTOP_PROFILE.protocol;
+  if (userDataOverride || !scheme) {
     // Leave the OS registration alone.
   } else if (process.defaultApp) {
     if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient("ton618", process.execPath, [
+      app.setAsDefaultProtocolClient(scheme, process.execPath, [
         resolve(process.argv[1]!),
       ]);
     }
   } else {
-    app.setAsDefaultProtocolClient("ton618");
+    app.setAsDefaultProtocolClient(scheme);
   }
 
   // macOS deep links arrive via open-url (potentially before whenReady completes).
@@ -608,7 +621,7 @@ if (!gotSingleInstanceLock) {
     focusMainWindow();
   });
 
-  app.setName("TON 618");
+  app.setName(DESKTOP_PROFILE.productName);
 
   // Every webContents the app creates (app window, browser tabs): no <webview> tags, and no
   // window.open() that is not handled by a more specific handler (they set their own).
@@ -620,7 +633,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    electronApp.setAppUserModelId("dev.ton618.desktop");
+    electronApp.setAppUserModelId(DESKTOP_PROFILE.appId);
 
     // Logout, restart and shutdown quit the app without the "Keep online?" prompt (it would
     // block them); the device stays online (TON-143).
@@ -685,6 +698,15 @@ if (!gotSingleInstanceLock) {
         const hasAuthHeader = Object.keys(headers).some(
           (key) => key.toLowerCase() === "authorization",
         );
+        // The app document is file://, so Chromium marks its calls to the remote server
+        // "Sec-Fetch-Site: cross-site", and the server's login-CSRF check refuses the public
+        // sign-in posts (password, email code). These are the app's own calls to the server it
+        // is configured for (browser tabs use another session): drop that one header (TON-190).
+        if (authManager?.isRemoteServerRequest(details.url)) {
+          for (const key of Object.keys(headers)) {
+            if (key.toLowerCase() === "sec-fetch-site" && headers[key] === "cross-site") delete headers[key];
+          }
+        }
         if (!hasAuthHeader && authManager) {
           if (authManager.getMode() === "remote") {
             if (authManager.isRemoteServerRequest(details.url)) {

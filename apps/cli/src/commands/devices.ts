@@ -183,6 +183,15 @@ export const formatDevicesOverviewText = (
 /** The public one-line installer for `ton618-daemon` (apps/site/public/install.sh). */
 export const INSTALL_COMMAND = 'curl -fsSL https://ton618.ai-skills.sh/install.sh | sh';
 
+/**
+ * One line that installs ton618-daemon from the key's own server (it serves /install.sh with
+ * its own downloads, TON-190) and pairs with the key.
+ */
+export const formatInstallAndPairCommand = (serverUrl: string, key: string): string => {
+  const server = serverUrl.replace(/\/+$/, '');
+  return `curl -fsSL ${server}/install.sh | sh -s -- --server ${server} --key ${key.trim()}`;
+};
+
 export const formatPairCommand = (serverUrl: string, key: string, pool = false): string =>
   `ton618-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}${pool ? ' --pool' : ''}`;
 
@@ -190,12 +199,15 @@ export const formatSetupKeyText = (
   command: string,
   expiresAt: string,
   colorize: boolean,
-  now: Date
+  now: Date,
+  installCommand: string = INSTALL_COMMAND,
+  oneLine?: string
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   return [
     bold('On the computer you are adding:'),
-    `  ${INSTALL_COMMAND}`,
+    ...(oneLine ? [`  ${oneLine}`, 'Or in two steps:'] : []),
+    `  ${installCommand}`,
     `  ${command}`,
     `Single use, expires ${formatUntil(expiresAt, now)}. It connects with no approval code.`,
   ].join('\n');
@@ -457,11 +469,13 @@ export const runDevicesCommand = async (
           // terminal path mints its single-use key here.
           const key = await client.createDeviceSetupKey(options.shared === true || options.pool === true ? 'shared' : 'personal');
           const command = formatPairCommand(key.serverUrl, key.key, options.pool === true);
+          const installCommand = `curl -fsSL ${key.serverUrl.replace(/\/+$/, '')}/install.sh | sh`;
+          const oneLine = options.pool === true ? undefined : formatInstallAndPairCommand(key.serverUrl, key.key);
           if (json) {
-            writeJson(runtime, { ...key, command, installCommand: INSTALL_COMMAND });
+            writeJson(runtime, { ...key, command, installCommand, ...(oneLine ? { oneLineCommand: oneLine } : {}) });
             return 0;
           }
-          writeLine(runtime, formatSetupKeyText(command, key.expiresAt, colorize, now));
+          writeLine(runtime, formatSetupKeyText(command, key.expiresAt, colorize, now, installCommand, oneLine));
           return 0;
         }
 

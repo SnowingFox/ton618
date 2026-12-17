@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, type DesktopDownloadInfo, type PlatformAdapter } from "@ton618/core";
 import { isDeviceTarget } from "../devboxes/devbox-utils";
 import {
   DEVICE_TERMINAL_DOCS_URL,
@@ -11,6 +11,7 @@ import {
   sshHostAddress,
 } from "./add-device-model";
 import { DesktopDownloadCard, normalizePairCode } from "./devices-section";
+import { addDeviceRows } from "./add-device-picker";
 
 const WEB: PlatformAdapter = {
   isDesktop: false,
@@ -20,10 +21,26 @@ const WEB: PlatformAdapter = {
   openExternal: () => undefined,
 };
 
-function renderCard(platform: PlatformAdapter): string {
+/** A server that hosts its own build (GET /api/desktop/download). */
+const HOSTED: DesktopDownloadInfo = {
+  source: "server",
+  version: "0.2.2",
+  productName: "Acme Internal",
+  assets: [
+    { os: "macos", arch: "arm64", kind: "dmg", name: "acme-0.2.2-mac-arm64.dmg", url: "https://int.example/downloads/desktop/acme-0.2.2-mac-arm64.dmg" },
+  ],
+  pageUrl: "https://int.example/downloads/desktop/",
+  serverUrl: "https://int.example",
+  installScriptUrl: "https://int.example/install.sh",
+};
+
+function renderCard(platform: PlatformAdapter, info?: DesktopDownloadInfo): string {
+  const queryClient = createDefaultQueryClient();
+  if (info) queryClient.setQueryData(queryKeys.desktopDownload(), info);
   return renderToStaticMarkup(
     React.createElement(CoreProvider, {
       platform,
+      queryClient,
       autoConnectWorkspaceEvents: false,
       children: React.createElement(DesktopDownloadCard),
     }),
@@ -46,15 +63,31 @@ describe("Add a device", () => {
     ).toBe(false);
   });
 
-  test("the web card is the desktop download, never a terminal command", () => {
-    const html = renderCard(WEB);
+  test("the web card is this server's desktop download, never a terminal command", () => {
+    const html = renderCard(WEB, HOSTED);
     expect(html).toContain('data-slot="desktop-download"');
-    expect(html).toContain("TON 618 Desktop");
-    // Bun's navigator is not a desktop browser, so the card falls back to the releases page.
-    expect(html).toContain("Download TON 618 Desktop");
-    expect(html).toContain("https://github.com/SnowingFox/ton618/releases");
+    expect(html).toContain("Acme Internal Desktop");
+    // Bun's navigator is not a desktop browser, so the card links the server's download page.
+    expect(html).toContain("Download Acme Internal Desktop");
+    expect(html).toContain("https://int.example/downloads/desktop/");
+    expect(html).not.toContain("github.com");
     expect(html).not.toContain("install.sh");
     expect(html).not.toContain("ton618-daemon");
+  });
+
+  test("while the server answers, the card keeps its size with a skeleton", () => {
+    const html = renderCard(WEB);
+    expect(html).toContain('data-slot="skeleton"');
+    expect(html).not.toContain("github.com");
+  });
+
+  test("the picker offers the desktop app, the command line and SSH", () => {
+    const web = addDeviceRows({ isDesktop: false, productName: "Acme Internal", version: "0.2.2" });
+    expect(web.map((r) => r.id)).toEqual(["desktop", "cli", "ssh"]);
+    expect(web[0]).toMatchObject({ label: "Acme Internal Desktop", hint: "Download · 0.2.2" });
+    const app = addDeviceRows({ isDesktop: true, os: "macos" });
+    expect(app[0]).toMatchObject({ label: "Add this Mac", hint: "One click, stays connected" });
+    expect(app[1]!.label).toBe("Command line");
   });
 
   test("terminal setup is a docs link only", () => {

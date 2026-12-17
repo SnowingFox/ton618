@@ -8,19 +8,23 @@ A **device** is your own computer connected to ton618, or an **SSH host** the se
 
 ## Add a device
 
-Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker).
+Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker). It asks **How do you want to add a device?**, with one row per way (type to filter, ↵ to open, Esc to go back). **Personal** or **Shared** in the footer sets the scope for every way: Personal (only you can use it) or Shared (everyone in the workspace). Only admins can share. You can change it later on the device.
 
-1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
-2. **Download TON 618 Desktop.** The dialog offers the build for your computer: macOS (Apple silicon or Intel) or Linux (AppImage or .deb). Open it, sign in, and choose **Add this Mac** when the app asks (it asks once; signing in alone never adds the computer). The app keeps it connected through a background service, so it stays online with the window closed and after a restart.
-3. **Inside the desktop app**, the dialog shows **This Mac** with **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
+1. **Desktop app.** On the web, the step offers the build for your computer (macOS Apple silicon or Intel, Linux AppImage or .deb) from this server's own download source. Open it, sign in, and choose **Add this Mac** when the app asks (it asks once; signing in alone never adds the computer). The app keeps it connected through a background service, so it stays online with the window closed and after a restart. **Inside the desktop app**, the step is **Add this Mac**: one click adds the computer you're on. In Local mode it already is the server's own **Local Machine**.
+2. **Command line.** One command to paste on the computer you're adding (macOS or Linux), with this server's address and a single-use pair code already in it:
 
-4. **SSH host.** Below the desktop card, **SSH host** opens a short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts).
+   ```bash
+   curl -fsSL https://<your server>/install.sh | sh -s -- --server https://<your server> --key ton_dk_…
+   ```
+
+   It installs `ton618-daemon` from this server, pairs with the code (no approval step) and installs the background service. The code expires after 15 minutes; the dialog makes a new one.
+3. **SSH host.** A short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts). When you'd rather not give the server a key, **Run the pair command on the host instead** shows the same command wrapped in `ssh <user>@<host> '…'`: the host then connects by itself like any computer.
 
 The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on &lt;device&gt;**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
 
 ### From a terminal (headless servers)
 
-For a computer without a desktop session, such as a server, install the daemon and pair it. The Add a device dialog doesn't show these commands. On a computer where `ton` is signed in, `ton devices setup-key` (add `--shared` to share it) prints both lines with a fresh setup key:
+For a computer without a desktop session, such as a server, use **Add a device → Command line**, or on a computer where `ton` is signed in, `ton devices setup-key` (add `--shared` to share it). It prints the one-line command and the same in two steps, with a fresh setup key:
 
 ```bash
 curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
@@ -41,7 +45,7 @@ The `--key` is a single-use setup key (valid for 15 minutes) that carries your a
 
 When install.sh puts a new `ton618-daemon` in place, the running service notices and restarts on it once no agent is running on the computer. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
 
-The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64) from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), checks its sha256 and puts it on your `PATH` (no sudo). The same script is on the release itself:
+The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), or from the server itself when it hosts its own builds (`TON618_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
 
 ```bash
 curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install.sh | sh
