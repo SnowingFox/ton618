@@ -612,7 +612,7 @@ func (c *Coordinator) SetRelatedThreadsProvider(fn RelatedThreadsProvider) {
 }
 
 // SetMachineServerURL sets the server base URL cloud machines use (config.Config.MachineBaseURL:
-// TON618_PUBLIC_URL, else the machine listener as host.docker.internal). Machine turns get it
+// TON618_PUBLIC_URL, else the machine listener). Machine turns get it
 // as TON618_API_URL and gateway base unless the target's Env sets TON618_API_URL. Machines are
 // untrusted, so they must never be handed the main listener.
 func (c *Coordinator) SetMachineServerURL(url string) {
@@ -3811,8 +3811,8 @@ func (c *Coordinator) serverAPIURLSnapshot() string {
 
 // MachineServerURL is the server base URL as reachable from inside a machine: the target's
 // TON618_API_URL (set by the machine controller per provider), else base with loopback
-// rewritten to host.docker.internal (local docker machines). Pass the machine listener's URL
-// (config.Config.MachineBaseURL, already rewritten) as base, never the main listener's.
+// rewritten for containers (ResolveWorkspaceAPIURL). Pass the machine listener's URL
+// (config.Config.MachineBaseURL) as base, never the main listener's.
 func MachineServerURL(serverAPIURL string, tgt protocol.ExecutionTarget) string {
 	if v := strings.TrimSpace(tgt.Env["TON618_API_URL"]); v != "" {
 		return strings.TrimRight(v, "/")

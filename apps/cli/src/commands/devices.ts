@@ -39,7 +39,7 @@ export type DevicesCommandOptions = MachinesCommandOptions & {
   passphrase?: string;
   /** add-ssh: default folder on the host. */
   cwd?: string;
-  /** setup-key: print the command for a host of cloud machines (`--pool`, admins). */
+  /** setup-key `--pool`: retired with the docker machine provider (TON-207); refused. */
   pool?: boolean;
   /** list: only cloud machines (`--machines`) or only paired devices (`--paired`). */
   machines?: boolean;
@@ -192,8 +192,8 @@ export const formatInstallAndPairCommand = (serverUrl: string, key: string): str
   return `curl -fsSL ${server}/install.sh | sh -s -- --server ${server} --key ${key.trim()}`;
 };
 
-export const formatPairCommand = (serverUrl: string, key: string, pool = false): string =>
-  `ton618-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}${pool ? ' --pool' : ''}`;
+export const formatPairCommand = (serverUrl: string, key: string): string =>
+  `ton618-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}`;
 
 export const formatSetupKeyText = (
   command: string,
@@ -454,12 +454,18 @@ export const runDevicesCommand = async (
       switch (subcommand) {
         case 'setup-key':
         case 'pair-command': {
+          if (options.pool === true) {
+            // Pool hosts ran the retired docker machines (TON-207); a shared device covers the rest.
+            throw new SilentError(
+              'Pool hosts are retired with the docker machines. Use `ton devices setup-key --shared` for a shared computer; cloud work runs in Cloud sandboxes (`ton cloud`).',
+            );
+          }
           // Headless computers (TON-146): the web dialog leads with the desktop app, so the
           // terminal path mints its single-use key here.
-          const key = await client.createDeviceSetupKey(options.shared === true || options.pool === true ? 'shared' : 'personal');
-          const command = formatPairCommand(key.serverUrl, key.key, options.pool === true);
+          const key = await client.createDeviceSetupKey(options.shared === true ? 'shared' : 'personal');
+          const command = formatPairCommand(key.serverUrl, key.key);
           const installCommand = `curl -fsSL ${key.serverUrl.replace(/\/+$/, '')}/install.sh | sh`;
-          const oneLine = options.pool === true ? undefined : formatInstallAndPairCommand(key.serverUrl, key.key);
+          const oneLine = formatInstallAndPairCommand(key.serverUrl, key.key);
           if (json) {
             writeJson(runtime, { ...key, command, installCommand, ...(oneLine ? { oneLineCommand: oneLine } : {}) });
             return 0;
@@ -651,7 +657,7 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('--name <name>', 'Machine name (create) or device name (approve)')
     .option('--project <id>', 'Project ID or name (list: cloud machines of a project; create)')
     .option('--size <id>', 'Machine size (create; see `ton devices sizes`)')
-    .option('--provider <id>', 'Provider: docker | cloudflare | aws (create)')
+    .option('--provider <id>', 'Provider: cloudflare | aws (create)')
     .option('--no-start', 'Create without starting (create)')
     .option('--wait', 'Block until the machine is ready (wake)')
     .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
@@ -664,7 +670,7 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('--key <file>', 'Private key file, sent once and stored encrypted (add-ssh, ssh-key)')
     .option('--passphrase <passphrase>', 'Passphrase of an encrypted key, used once (add-ssh, ssh-key)')
     .option('--cwd <path>', 'Default folder on the SSH host (add-ssh)')
-    .option('--pool', 'Command for a host of cloud machines (setup-key; admins, always shared)')
+    .option('--pool', 'Retired (pool hosts ran the docker machines); use --shared')
     .option('-y, --yes', 'Skip delete/revoke and host key confirmation (required with --ai)');
 
 /**

@@ -202,8 +202,14 @@ describe("size table", () => {
   });
 
   test("only available providers are offered (Cloudflare only when configured)", () => {
-    const list = [provider("docker"), provider("cloudflare", {}, false)];
-    expect(availableProviders(list).map((p) => p.id)).toEqual(["docker"]);
+    const list = [provider("cloudflare"), provider("aws", {}, false)];
+    expect(availableProviders(list).map((p) => p.id)).toEqual(["cloudflare"]);
+  });
+
+  test("the retired docker provider is never offered, even if a server still reports it", () => {
+    const list = [provider("docker"), provider("cloudflare")];
+    expect(availableProviders(list).map((p) => p.id)).toEqual(["cloudflare"]);
+    expect(availableProviders([provider("docker")])).toEqual([]);
   });
 });
 

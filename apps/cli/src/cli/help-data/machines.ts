@@ -9,7 +9,7 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['devices list [--paired]', 'Paired computers and SSH hosts (Online, Offline, Needs a key). Cloud sandboxes: `ton cloud list`'],
     ['devices show <id|name>', 'A paired device (node, platform, last seen) or SSH host; operators: also a cloud machine'],
-    ['devices setup-key [--shared] [--pool]', 'Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min)'],
+    ['devices setup-key [--shared]', 'Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min)'],
     ['devices add-ssh --host <h> --user <u> --key <file> [--port 22] [--name] [--shared] [--yes]', 'Add an SSH host with its private key: tests the connection, shows the host key to trust, stores the key encrypted'],
     ['devices ssh-key <device> --key <file> [--yes]', 'Add or replace the key of an SSH host (a "Needs a key" row)'],
     ['devices pairings', 'Pending pairing requests with their codes'],
@@ -44,7 +44,7 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--name <name>', 'Machine name (create) or device name (approve)'],
         ['--size <id>', 'Size ID from `ton devices sizes` (create)'],
-        ['--provider <id>', 'docker | cloudflare | aws (create; default from config)'],
+        ['--provider <id>', 'cloudflare | aws (create; default from config)'],
         ['--no-start', 'Create without starting (create)'],
         ['--wait', 'Block until ready or failed (wake)'],
         ['--wait-timeout <sec>', 'Max wait in seconds (wake --wait, default 600)'],

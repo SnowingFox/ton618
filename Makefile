@@ -1,4 +1,4 @@
-.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test test-go typecheck docker-up docker-down machine-daemon machine-image
+.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test test-go typecheck docker-up docker-down
 
 help:
 	@echo "ton618 targets:"
@@ -20,7 +20,6 @@ help:
 	@echo "  make test-go      Run only the Go tests on a throwaway database (GO_TEST_ARGS='./internal/db/ -run X')"
 	@echo "  make typecheck    Run TypeScript checks across workspace"
 	@echo "  make docker-up    One-click Docker Compose up (Postgres + Server + Web at :8618)"
-	@echo "  make machine-image  Build the cloud machine image ton618/machine:latest (daemon + ton CLI + Claude Code)"
 
 install:
 	bun install
@@ -137,23 +136,6 @@ docker-up:
 docker-down:
 	docker compose down
 
-# --- Cloud machine image (docs/machines/PLAN.md "Base image") ---
-MACHINE_IMAGE ?= ton618/machine:latest
-MACHINE_BIN := deploy/machines/bin
-# The daemon is built for the architecture of the Docker daemon that will run the machines.
-MACHINE_ARCH ?= $(shell docker version --format '{{.Server.Arch}}' 2>/dev/null || go env GOARCH)
-MACHINE_VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
-
-# Cross-compile ton618-daemon for linux/$(MACHINE_ARCH) and stage the `ton` CLI bundle with a
-# package.json pinning the runtime deps bun resolved (installed with npm inside the image).
-machine-daemon:
-	mkdir -p $(MACHINE_BIN)/ton-cli
-	cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$(MACHINE_ARCH) go build -trimpath \
-		-ldflags "-s -w -X main.version=$(MACHINE_VERSION)" -o ../$(MACHINE_BIN)/ton618-daemon ./cmd/ton618-daemon
-	bun run build:cli
-	cp apps/cli/dist/cli.js $(MACHINE_BIN)/ton-cli/cli.js
-	node -e 'const path=require("path");const pkg=require("./apps/cli/package.json");const deps={};for(const [n,v] of Object.entries(pkg.dependencies||{})){if(String(v).startsWith("workspace:"))continue;let ver=v;try{ver=require(path.join(path.dirname(require.resolve(n+"/package.json",{paths:["apps/cli"]})),"package.json")).version}catch{}deps[n]=ver}require("fs").writeFileSync("$(MACHINE_BIN)/ton-cli/package.json",JSON.stringify({name:"@ton618/cli",private:true,type:pkg.type||"module",bin:{ton:"./cli.js"},dependencies:deps},null,2)+"\n")'
-
-machine-image: machine-daemon
-	docker build -t $(MACHINE_IMAGE) deploy/machines
-	docker image prune -f --filter label=org.opencontainers.image.title="ton618 machine" >/dev/null
+# Cloud sandboxes get their agent from the server's downloads dir: `make release-daemon` builds
+# the linux daemons + checksums into dist/daemon; copy them to TON618_DOWNLOADS_DIR/daemon
+# (docs/cloud/CONTRACT.md). The docker machine image is retired (TON-207).

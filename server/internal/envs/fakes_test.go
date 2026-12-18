@@ -263,8 +263,9 @@ func newHarness(t *testing.T) *harness {
 	reg := machines.NewRegistry()
 	reg.Register(h.prov)
 	h.svc = envs.NewService(h.store, envs.Options{
-		Providers: reg,
-		BaseImage: "ton618/machine:latest",
+		Providers:       reg,
+		DefaultProvider: machines.ProviderDocker, // the fake provider's id (no default since TON-207)
+		BaseImage:       "ton618/machine:latest",
 		Exec: machineexec.Func(func(context.Context, machines.Machine) (target.ExecutionTarget, error) {
 			return h.machine, nil
 		}),

@@ -17,7 +17,8 @@ describe('ton devices setup-key', () => {
   test('prints the install line and a single-use pair command', () => {
     const command = formatPairCommand('https://ton618.ai-skills.sh/', ' ton_dk_abc ');
     expect(command).toBe('ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_abc');
-    expect(formatPairCommand('https://x.dev', 'ton_dk_abc', true).endsWith(' --pool')).toBe(true);
+    // Pool hosts are retired with the docker machines (TON-207): no --pool in the command.
+    expect(command).not.toContain('--pool');
     const text = formatSetupKeyText(
       command,
       '2026-12-15T10:15:00Z',

@@ -46,7 +46,7 @@ A personal key acts with its creator's **current role in the key's workspace**, 
 | `ton_sk_` | API key | Scripts, CI, you |
 | `ton_ss_` | Session | A signed-in browser, desktop app or `ton login` |
 | `ton_ls_` | Local secret | Clients on the server's own computer in local mode |
-| `ton_nt_` | Node token | A paired device, pool node or cloud machine daemon |
+| `ton_nt_` | Node token | A paired device, a cloud sandbox's agent, or a legacy cloud machine daemon |
 | `ton_tt_` | Turn token | One agent turn; scoped to the gateway and the API calls agents need |
 
 Turn tokens are minted per turn and expire with it. They cannot decide approvals, plans or questions, and they are what agents' `ton` commands use inside a thread (`$TON618_TOKEN`).

@@ -259,10 +259,14 @@ export function machineActionState(
 // ---------------------------------------------------------------------------
 
 export const MACHINE_PROVIDER_LABEL: Record<MachineProviderId, string> = {
+  // Retired (TON-207): kept so machines made before render; never offered as a choice.
   docker: "Docker",
   cloudflare: "Cloudflare",
   aws: "AWS",
 };
+
+/** Providers no longer offered for new machines (TON-207: the docker provider is retired). */
+const RETIRED_PROVIDERS: ReadonlySet<string> = new Set(["docker"]);
 
 export function providerLabel(id: string): string {
   return MACHINE_PROVIDER_LABEL[id as MachineProviderId] ?? id;
@@ -352,7 +356,7 @@ export function pickDefaultSize(
 export function availableProviders(
   providers: readonly MachineProviderInfo[],
 ): MachineProviderInfo[] {
-  return providers.filter((p) => p.available);
+  return providers.filter((p) => p.available && !RETIRED_PROVIDERS.has(p.id));
 }
 
 // ---------------------------------------------------------------------------

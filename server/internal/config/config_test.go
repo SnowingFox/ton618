@@ -38,15 +38,15 @@ func TestMachineURLs(t *testing.T) {
 		wantHTTP, wsU string
 	}{
 		{"machine listener on loopback", config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628"},
-			"http://host.docker.internal:8628", "ws://host.docker.internal:8628/ws/nodes"},
+			"http://127.0.0.1:8628", "ws://127.0.0.1:8628/ws/nodes"},
 		{"wildcard bind", config.Config{Addr: "0.0.0.0:8618", MachineAddr: "0.0.0.0:8628"},
-			"http://host.docker.internal:8628", "ws://host.docker.internal:8628/ws/nodes"},
+			"http://127.0.0.1:8628", "ws://127.0.0.1:8628/ws/nodes"},
 		{"localhost", config.Config{Addr: "localhost:8618", MachineAddr: "localhost:8628"},
-			"http://host.docker.internal:8628", "ws://host.docker.internal:8628/ws/nodes"},
+			"http://localhost:8628", "ws://localhost:8628/ws/nodes"},
 		{"explicit LAN address kept", config.Config{Addr: "127.0.0.1:8618", MachineAddr: "10.0.0.5:8628"},
 			"http://10.0.0.5:8628", "ws://10.0.0.5:8628/ws/nodes"},
 		{"listener off falls back to main", config.Config{Addr: "127.0.0.1:8618"},
-			"http://host.docker.internal:8618", "ws://host.docker.internal:8618/ws/nodes"},
+			"http://127.0.0.1:8618", "ws://127.0.0.1:8618/ws/nodes"},
 		{"public URL wins (remote/cloudflare machines)", config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628", PublicURL: "https://ton.example.com/"},
 			"https://ton.example.com", "wss://ton.example.com/ws/nodes"},
 	} {
@@ -117,34 +117,40 @@ func TestListenMachineRemembersEphemeralPort(t *testing.T) {
 func TestMachineURLUsesPublishedAddr(t *testing.T) {
 	cfg := config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:0"}
 	config.PublishMachineAddr("")
-	if got := cfg.MachineBaseURL(); got != "http://host.docker.internal:8618" {
+	if got := cfg.MachineBaseURL(); got != "http://127.0.0.1:8618" {
 		t.Fatalf("before bind: %q", got)
 	}
 	config.PublishMachineAddr("127.0.0.1:54321")
 	t.Cleanup(func() { config.PublishMachineAddr("") })
-	if got := cfg.MachineBaseURL(); got != "http://host.docker.internal:54321" {
+	if got := cfg.MachineBaseURL(); got != "http://127.0.0.1:54321" {
 		t.Fatalf("after bind: %q", got)
 	}
-	if got := cfg.MachineWSURL(); got != "ws://host.docker.internal:54321/ws/nodes" {
+	if got := cfg.MachineWSURL(); got != "ws://127.0.0.1:54321/ws/nodes" {
 		t.Fatalf("ws after bind: %q", got)
 	}
 }
 
 func TestResolveLocalTrust(t *testing.T) {
+	// TON-207: secret by default whatever else is enabled; loopback only on request.
 	for _, tc := range []struct {
-		raw      string
-		machines bool
-		want     string
+		raw  string
+		want string
 	}{
-		{"", true, config.LocalTrustSecret},
-		{"", false, config.LocalTrustLoopback},
-		{"loopback", true, config.LocalTrustLoopback},
-		{" Secret ", false, config.LocalTrustSecret},
-		{"lopback", false, config.LocalTrustSecret}, // typos fail closed
+		{"", config.LocalTrustSecret},
+		{"loopback", config.LocalTrustLoopback},
+		{" Loopback ", config.LocalTrustLoopback},
+		{" Secret ", config.LocalTrustSecret},
+		{"lopback", config.LocalTrustSecret}, // typos fail closed
 	} {
-		if got := config.ResolveLocalTrust(tc.raw, tc.machines); got != tc.want {
-			t.Fatalf("ResolveLocalTrust(%q, %v) = %q want %q", tc.raw, tc.machines, got, tc.want)
+		if got := config.ResolveLocalTrust(tc.raw); got != tc.want {
+			t.Fatalf("ResolveLocalTrust(%q) = %q want %q", tc.raw, got, tc.want)
 		}
+	}
+	// Machines default to off and the docker provider name is ignored.
+	t.Setenv("TON618_MACHINES_ENABLED", "")
+	t.Setenv("TON618_MACHINE_DEFAULT_PROVIDER", "docker")
+	if c := config.Load(); c.Machines.Enabled || c.Machines.DefaultProvider != "" || c.LocalTrust != config.LocalTrustSecret {
+		t.Fatalf("defaults: machines=%v provider=%q trust=%q", c.Machines.Enabled, c.Machines.DefaultProvider, c.LocalTrust)
 	}
 	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/x-secret")
 	if got := config.Load().LocalSecretFile; got != "/tmp/x-secret" {

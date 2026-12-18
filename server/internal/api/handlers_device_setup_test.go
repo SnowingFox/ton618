@@ -128,27 +128,14 @@ func TestSetupKeyScopeRules(t *testing.T) {
 	if memberKey.Access != "personal" {
 		t.Fatalf("default access = %q", memberKey.Access)
 	}
-	if rec := doJSON(t, asMember, http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "vps", "kind": "pool", "setupKey": memberKey.Key}); rec.Code != http.StatusForbidden {
+	// Pool hosts are retired with the docker machines (TON-207): refused for everyone.
+	if rec := doJSON(t, asMember, http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "vps", "kind": "pool", "setupKey": memberKey.Key}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("member pool key: %d %s", rec.Code, rec.Body.String())
 	}
-
-	// The local owner is an admin: a pool host is shared and has no target.
 	h := srv.Router()
 	adminKey := decodeBody[setupKeyResp](t, doJSON(t, h, http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
-	rec := doJSON(t, h, http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "vps", "kind": "pool", "setupKey": adminKey.Key})
-	if rec.Code != http.StatusCreated {
+	if rec := doJSON(t, h, http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "vps", "kind": "pool", "setupKey": adminKey.Key}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "retired") {
 		t.Fatalf("admin pool key: %d %s", rec.Code, rec.Body.String())
-	}
-	started := decodeBody[startApprovedResp](t, rec)
-	cleanupPairing(t, store, started.PairingID, "")
-	p := decodeBody[pollResp](t, doJSON(t, h, http.MethodPost, "/api/devices/pair/poll", map[string]string{"pairingId": started.PairingID, "pollSecret": started.PollSecret}))
-	cleanupPairing(t, store, started.PairingID, p.NodeID)
-	dev, err := store.GetPairedDevice(context.Background(), p.NodeID)
-	if err != nil || dev.Kind != "pool" || dev.Access != "shared" {
-		t.Fatalf("pool device = %+v (%v)", dev, err)
-	}
-	if _, err := store.GetTarget(context.Background(), db.DeviceTargetID(p.NodeID)); err == nil {
-		t.Fatal("a pool host must not get a thread target")
 	}
 }
 

@@ -138,7 +138,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	_, h, fa, sink, store := newDevicesTestServer(t)
 
 	rec := doJSON(t, h, http.MethodPost, "/api/devices/pair/start", map[string]string{
-		"hostname": "vps-1", "os": "linux", "arch": "amd64", "name": "Build box", "kind": "pool",
+		"hostname": "vps-1", "os": "linux", "arch": "amd64", "name": "Build box",
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("pair/start: %d %s", rec.Code, rec.Body.String())
@@ -183,7 +183,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 		t.Fatalf("pairing missing from pending list: %+v", pending)
 	}
 
-	// Approve by code (lowercase, no dash) → pool node, shared.
+	// Approve by code (lowercase, no dash) → a device node.
 	rec = doJSON(t, h, http.MethodPost, "/api/devices/pairings/"+strings.ToLower(strings.ReplaceAll(started.Code, "-", ""))+"/approve", map[string]string{"name": "Pool A"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approve: %d %s", rec.Code, rec.Body.String())
@@ -194,11 +194,15 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	}](t, rec)
 	nodeID := approved.Pairing.NodeID
 	cleanupPairing(t, store, started.PairingID, nodeID)
-	if !strings.HasPrefix(nodeID, "pool-") || len(nodeID) != len("pool-")+32 { // 128-bit ids (TON-114)
+	if !strings.HasPrefix(nodeID, "device-") || len(nodeID) != len("device-")+32 { // 128-bit ids (TON-114)
 		t.Fatalf("node id = %q", nodeID)
 	}
-	if approved.Device.Name != "Pool A" || approved.Device.Kind != "pool" || approved.Device.Access != "shared" || approved.Device.Online {
+	if approved.Device.Name != "Pool A" || approved.Device.Kind != "device" || approved.Device.Online {
 		t.Fatalf("device = %+v", approved.Device)
+	}
+	// Pool hosts are retired (TON-207): a new one is refused with the reason.
+	if rec := doJSON(t, h, http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "vps-2", "kind": "pool"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "retired") {
+		t.Fatalf("pool pairing must be refused: %d %s", rec.Code, rec.Body.String())
 	}
 	if len(fa.issued) != 1 || fa.issued[0] != nodeID {
 		t.Fatalf("issued tokens for %v", fa.issued)
@@ -211,7 +215,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 
 	// First poll after approval hands out the token exactly once.
 	first := decodeBody[pollResp](t, doJSON(t, h, http.MethodPost, "/api/devices/pair/poll", poll))
-	if first.Status != "approved" || first.NodeID != nodeID || !strings.HasPrefix(first.Token, auth.NodeTokenPrefix+"pool-"+nodeID) {
+	if first.Status != "approved" || first.NodeID != nodeID || !strings.HasPrefix(first.Token, auth.NodeTokenPrefix+"device-"+nodeID) {
 		t.Fatalf("first poll = %+v", first)
 	}
 	second := decodeBody[pollResp](t, doJSON(t, h, http.MethodPost, "/api/devices/pair/poll", poll))
@@ -228,8 +232,8 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	if !listed {
 		t.Fatalf("device missing from list: %+v", devices)
 	}
-	if rec := doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]string{"access": "personal"}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("pool hosts must stay shared: %d", rec.Code)
+	if rec := doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]string{"access": "shared"}); rec.Code != http.StatusOK {
+		t.Fatalf("share the device: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]string{"name": "Pool B"})
 	if rec.Code != http.StatusOK || decodeBody[pairedDevice](t, rec).Name != "Pool B" {

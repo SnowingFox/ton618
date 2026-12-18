@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { MachineDetail } from "@ton618/core";
-import { useAdminMachines } from "@ton618/core";
+import { useAdminMachines, useMachinesConfig } from "@ton618/core";
 import { DurationRoll } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
@@ -12,6 +12,7 @@ import {
 import {
   AdminPageHeader,
   AdminTable,
+  CellLink,
   IdText,
   Meter,
   MachineStatus,
@@ -74,9 +75,24 @@ function ResourceCell({ used, total, label }: { used: number; total: number; lab
   );
 }
 
+/**
+ * The empty state once cloud machines are retired (TON-207): one calm line pointing at Cloud
+ * sandboxes, which replace them. Old machines (if any) still list above it while machines are on.
+ */
+export function MachinesRetiredLine(): React.JSX.Element {
+  return (
+    <span>
+      Cloud machines are retired. Threads run in{" "}
+      <CellLink to="/devices/cloud">Cloud sandboxes</CellLink> now.
+    </span>
+  );
+}
+
 export function AdminMachinesPage(): React.JSX.Element {
   const nav = useNavigation();
   const query = useAdminMachines();
+  const config = useMachinesConfig();
+  const machinesOff = config.data ? !config.data.enabled : false;
   const [filter, setFilter] = React.useState<MachineFilter>("all");
   const machines = query.data ?? [];
   // Stable order: creation time, never by activity.
@@ -188,7 +204,11 @@ export function AdminMachinesPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Machines"
-        description="Every cloud machine in the workspace. Refreshes every 10s."
+        description={
+          machinesOff
+            ? "Cloud machines are off on this server. Machines made before still show here."
+            : "Every cloud machine in the workspace. Refreshes every 10s."
+        }
         actions={<Segmented label="Filter" options={FILTERS} value={filter} onChange={setFilter} />}
       />
       <AdminTable
@@ -200,7 +220,7 @@ export function AdminMachinesPage(): React.JSX.Element {
         loading={query.isLoading}
         error={query.error}
         skeletonRows={6}
-        empty={machines.length === 0 ? "No cloud machines yet." : "No machines match this filter."}
+        empty={machines.length === 0 ? <MachinesRetiredLine /> : "No machines match this filter."}
         onRowClick={(m) => nav.push(`/admin/machines/${m.id}`)}
         rowHref={(m) => `/admin/machines/${m.id}`}
         minWidth={1080}

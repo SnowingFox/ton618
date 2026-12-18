@@ -1,7 +1,8 @@
 // Production config: `npx wrangler deploy` (or `npm run deploy`).
-// The machine image is the ton618 base image (deploy/machines/Dockerfile, built from the repo
-// root). Wrangler builds it for linux/amd64 and pushes it to the Cloudflare registry; the
-// Durable Object starts it as ctx.container.images.machine.
+// The machine image was the ton618 base image (deploy/machines/Dockerfile), retired with the
+// docker provider in TON-207: point "dockerfile" at your own image while machines are frozen.
+// Wrangler builds it for linux/amd64 and pushes it to the Cloudflare registry; the Durable
+// Object starts it as ctx.container.images.machine.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ton618-machines",
@@ -23,7 +24,9 @@
       "scheduling_policy": "durable_object",
       "images": {
         "machine": {
-          "dockerfile": "../../machines/Dockerfile",
+          // The repo's machine image was retired (TON-207): set this to your own Dockerfile
+          // (daemon + ton CLI + harness) before deploying.
+          "dockerfile": "./container/machine/Dockerfile",
           "build_context": "../../.."
         }
       }

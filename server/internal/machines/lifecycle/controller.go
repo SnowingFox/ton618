@@ -96,6 +96,9 @@ var (
 	ErrInvalidInput = errors.New("invalid machine request")
 	// ErrMachineBusy means a turn holds the machine awake (manual sleep refused).
 	ErrMachineBusy = errors.New("machine is running a turn")
+	// ErrNoProvider means no machine provider is registered (the docker provider is retired,
+	// TON-207; Cloudflare is the only one left, when configured).
+	ErrNoProvider = errors.New("cloud machines aren't available on this server (no machine provider is configured; Cloud sandboxes replace them)")
 	// ErrNotReady means the operation needs an awake machine.
 	ErrNotReady = errors.New("machine is not awake")
 
@@ -534,7 +537,7 @@ func (c *Controller) defaultProvider() machines.ProviderID {
 	if list := c.reg.List(); len(list) > 0 {
 		return list[0].ID()
 	}
-	return machines.ProviderDocker
+	return "" // no provider registered (the docker provider is retired, TON-207)
 }
 
 // poolNode returns the pool node an instance lives on (from its ref when the provider can

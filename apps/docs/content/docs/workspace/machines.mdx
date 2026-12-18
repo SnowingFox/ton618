@@ -6,18 +6,22 @@ icon: Server
 
 Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
 
+<Callout title="Cloud machines are retired">
+Cloud work now runs in **Cloud sandboxes**: pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The docker machine provider is gone; the rest of cloud machines stays operator-only (`TON618_MACHINES_ENABLED`, off by default) for one more release.
+</Callout>
+
 <Screenshot src="machines.webp" alt="The Devices page: Your devices, with this computer (demo-mac) and an SSH host (build-box), and Add a device" />
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
-| **Cloud machines** | Managed Linux containers on Docker or Cloudflare Containers | Sleep, wake, checkpoint, billed by the minute |
+| **Cloud machines** (retired, operator-only) | Managed Linux containers on Cloudflare Containers | Sleep, wake, checkpoint, billed by the minute |
 | **Your devices** | This computer (the embedded node), any paired laptop, workstation or Docker host, and SSH hosts added with their key | Always on |
 
 Pick a default target in **Settings → Machines**, or per project and per thread.
 
 ## Cloud machines
 
-A cloud machine is a container built from the ton618 machine image (`ton618/machine:latest`, built with `make machine-image`): the edge daemon, the `ton` CLI and Claude Code on Linux, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
+A cloud machine is a Linux container with the edge daemon, the `ton` CLI and Claude Code, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
 
 ### Create a machine
 
@@ -34,8 +38,9 @@ New machines use the project's [environment](/docs/workspace/environments): its 
 
 | Provider | Where it runs | Enable it |
 | --- | --- | --- |
-| `docker` (default) | The Docker daemon on the server's computer, or on paired `--pool` hosts | On by default (`TON618_MACHINES_ENABLED`) |
-| `cloudflare` | Cloudflare Containers through the `machines-worker` in `deploy/cloudflare` | Set `TON618_CF_WORKER_URL` and `TON618_CF_TOKEN` |
+| `cloudflare` | Cloudflare Containers through the `machines-worker` in `deploy/cloudflare` | Set `TON618_MACHINES_ENABLED=true`, `TON618_CF_WORKER_URL` and `TON618_CF_TOKEN` |
+
+The `docker` provider is retired: ton618 no longer runs agents in containers next to its own server.
 
 `ton devices config` shows the configured providers and lifecycle policy.
 
@@ -50,7 +55,7 @@ New machines use the project's [environment](/docs/workspace/environments): its 
 | `hyper` | 16 | 64 GB | 128 GB | 16 | Max |
 | `bigguy` | 16 | 128 GB | 256 GB | 32 | Enterprise |
 
-A machine uses machine-minutes at its size's rate while it is awake; asleep costs nothing. See [Billing](/docs/account/billing). `ton devices sizes` prints the table with prices and plan locks. On a local Docker host you can cap real resources with `TON618_MACHINE_MAX_CPU` and `TON618_MACHINE_MAX_MEMORY_MB`.
+A machine uses machine-minutes at its size's rate while it is awake; asleep costs nothing. See [Billing](/docs/account/billing). `ton devices sizes` prints the table with prices and plan locks.
 
 ### Sleep, wake and keep awake
 

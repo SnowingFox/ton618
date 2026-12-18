@@ -188,12 +188,12 @@ func newDeviceNodeID(kind string) (string, error) {
 	return kind + "-" + hex.EncodeToString(buf), nil
 }
 
+// normalizePairKind accepts only devices: pool hosts ran the docker machines, which are retired
+// (TON-207). Existing pool nodes keep working as shared devices; no new ones are paired.
 func normalizePairKind(kind string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "", "device":
 		return "device", true
-	case "pool":
-		return "pool", true
 	}
 	return "", false
 }
@@ -327,7 +327,11 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, ok := normalizePairKind(in.Kind)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "validation_error", "kind must be device or pool")
+		msg := "kind must be device"
+		if strings.EqualFold(strings.TrimSpace(in.Kind), "pool") {
+			msg = "pool hosts are retired with the docker machines; pair it as a shared device instead"
+		}
+		writeError(w, http.StatusBadRequest, "validation_error", msg)
 		return
 	}
 	if s.db == nil {

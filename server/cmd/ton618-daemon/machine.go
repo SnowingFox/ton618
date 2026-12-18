@@ -42,7 +42,7 @@ func loadMachineEnv(getenv func(string) string) (machineEnv, error) {
 		Name:        strings.TrimSpace(getenv("TON618_NODE_NAME")),
 	}
 	if env.ServerWS == "" {
-		return env, fmt.Errorf("TON618_SERVER_WS is required (e.g. ws://host.docker.internal:8618/ws/nodes)")
+		return env, fmt.Errorf("TON618_SERVER_WS is required (e.g. wss://ton.example.com/ws/nodes)")
 	}
 	if raw := strings.TrimSpace(getenv("TON618_MACHINE_GENERATION")); raw != "" {
 		g, err := strconv.ParseInt(raw, 10, 64)

@@ -14,7 +14,7 @@ icon: ServerCog
 | Go | 1.25 (`server/go.mod`) | Building `ton618-server` and `ton618-daemon` |
 | PostgreSQL | 17 | All durable state. `make db-up` starts `postgres:17-alpine` on `127.0.0.1:5438` with Docker Compose, which matches the default `DATABASE_URL`. |
 | An agent CLI | `claude`, `codex` or `opencode` | Running agents. Install and sign in to at least one on every computer where agents run; see [Agent CLIs](/docs/get-started/install#agent-clis). |
-| Docker | With Docker Compose | `make db-up`, `docker compose up`, and [cloud machines](/docs/workspace/machines) (the `docker` provider runs them on the server's computer by default) |
+| Docker | With Docker Compose | `make db-up` and `docker compose up`. Agents never run in Docker on the server: cloud work runs in [Cloud sandboxes](/docs/cli/cloud) on an E2B-compatible endpoint. |
 | Node.js | 20.19 or later | Running the built `ton` CLI |
 | `git` | | Worktrees and clones. The Docker image includes it. [SSH hosts](/docs/workspace/devices#ssh-hosts) use the server's built-in SSH client. |
 
@@ -23,7 +23,6 @@ From a checkout:
 ```bash
 make db-up          # PostgreSQL 17 on 127.0.0.1:5438
 make install        # bun install + go mod tidy
-make machine-image  # ton618/machine:latest, needed for cloud machines
 make server         # build and run ton618-server on 127.0.0.1:8618
 ```
 
@@ -87,9 +86,10 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_DEFAULT_HARNESS` | `claude-code` | Harness for threads that don't choose one: `claude-code`, `codex` or `opencode`. Other values mean `claude-code`. |
 | `TON618_WORKTREE_ROOT` | `~/.ton618/worktrees` | Where thread worktrees are created on the embedded node. |
 | `TON618_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `TON618_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
-| `TON618_MACHINES_ENABLED` | `true` | Cloud machines on the `docker` provider. Turning it off also makes `loopback` the default `TON618_LOCAL_TRUST`. |
-| `TON618_MACHINE_IMAGE` | `ton618/machine:latest` | Base image for Docker machines (`make machine-image` builds it). |
-| `TON618_MACHINE_DEFAULT_PROVIDER` | `docker` | `docker` or `cloudflare`. |
+| `TON618_CLOUD_PROVIDER` | Off | `e2b` turns on [Cloud sandboxes](/docs/cli/cloud): threads that run in a disposable sandbox on an E2B-compatible endpoint. Set the endpoint with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); setting `E2B_API_KEY` alone also turns it on. |
+| `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
+| `TON618_MACHINES_ENABLED` | `false` | Legacy cloud machines, retired and operator-only (Cloudflare provider only). New servers leave it off. |
+| `TON618_MACHINE_DEFAULT_PROVIDER` | None | `cloudflare` when it is configured. The `docker` provider is retired. |
 | `TON618_CF_WORKER_URL`, `TON618_CF_TOKEN` | None | The Cloudflare Containers provider, on when both are set. See [Providers](/docs/workspace/machines#providers). |
 | `TON618_MACHINE_ADDR` | `TON618_ADDR`'s host on a random port, remembered across restarts | The listener cloud machines connect to; `off` disables it. See [The machine listener](/docs/account/security#the-machine-listener). |
 | `TON618_BROWSER_HOST_ALLOW_REMOTE` | Off | Accept the desktop app's [browser](/docs/workspace/browser) from another computer (`1` or `true`). |

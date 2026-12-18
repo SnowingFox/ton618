@@ -53,10 +53,10 @@ type Store interface {
 
 // Options configures a Service. Zero values get local-first defaults.
 type Options struct {
-	// BaseImage is the machine base image (cfg.Machines.Image).
+	// BaseImage is the machine base image (cfg.Machines.Image; "" = the provider's own).
 	BaseImage string
 	// DefaultProvider is where prebuilds are built and which current prebuild an environment
-	// shows (cfg.Machines.DefaultProvider, default docker).
+	// shows (cfg.Machines.DefaultProvider; "" when none is configured).
 	DefaultProvider machines.ProviderID
 	// Providers is the machine provider registry (prebuild snapshots, image ids).
 	Providers *machines.Registry
@@ -117,9 +117,6 @@ type Service struct {
 
 var _ machines.EnvironmentService = (*Service)(nil)
 
-// DefaultBaseImage is used when Options.BaseImage is empty.
-const DefaultBaseImage = "ton618/machine:latest"
-
 // NewService returns the environment service.
 func NewService(store Store, opts Options) *Service {
 	s := &Service{
@@ -140,12 +137,7 @@ func NewService(store Store, opts Options) *Service {
 		readinessPoll:   opts.ReadinessPoll,
 		now:             opts.Now,
 	}
-	if s.baseImage == "" {
-		s.baseImage = DefaultBaseImage
-	}
-	if s.defaultProvider == "" {
-		s.defaultProvider = machines.ProviderDocker
-	}
+
 	if s.providers == nil {
 		s.providers = machines.NewRegistry()
 	}

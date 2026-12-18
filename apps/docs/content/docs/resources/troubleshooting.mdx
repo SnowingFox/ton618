@@ -44,7 +44,7 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 ### A cloud machine won't start
 
-- Build the image first: `make machine-image` (`ton618/machine:latest`).
+- Cloud machines are retired: new cloud work runs in [Cloud sandboxes](/docs/cli/cloud) (`ton cloud`). Machines exist only where an operator kept `TON618_MACHINES_ENABLED=true` with the Cloudflare provider.
 - `ton devices events <id>` and the machine's detail sheet show lifecycle errors; `ton admin stability` summarizes failures.
 - A failed prebuild leaves the previous snapshot serving; read `ton env prebuild-log <id>`.
 

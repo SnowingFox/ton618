@@ -57,7 +57,7 @@ type NativeSnapshotRef struct {
 	ExpiresAt *time.Time
 }
 
-// Provider manages compute instances. Implementations: providers/docker, providers/cloudflare.
+// Provider manages compute instances. Implementation: providers/cloudflare (docker retired, TON-207).
 // All methods must be idempotent for the same (MachineID, Generation).
 type Provider interface {
 	ID() ProviderID

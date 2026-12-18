@@ -235,7 +235,7 @@ func runPair(args []string) int {
 	fs := flag.NewFlagSet("ton618-daemon pair", flag.ContinueOnError)
 	server := fs.String("server", "", "Server URL, e.g. https://ton618.example.com or http://192.168.1.5:8618")
 	name := fs.String("name", hostname, "Display name for this computer")
-	pool := fs.Bool("pool", false, "Pair as a docker pool node that hosts cloud machines")
+	pool := fs.Bool("pool", false, "Retired: pool hosts ran the docker machines (pair as a shared device instead)")
 	key := fs.String("key", os.Getenv("TON618_SETUP_KEY"), "Setup key from the app's Add a device dialog (connects without a code)")
 	configPath := fs.String("config", defaultConfigPath(), "Where to save the pairing")
 	noRun := fs.Bool("no-run", false, "Save the pairing and exit (no service, nothing runs)")
@@ -256,7 +256,7 @@ func runPair(args []string) int {
 	}
 	kind := "device"
 	if *pool {
-		kind = "pool"
+		return fatalf("pair: --pool is retired with the docker machines (TON-207); pair without it and ask an admin to share the device")
 	}
 	serverURL := strings.TrimRight(strings.TrimSpace(*server), "/")
 	svcLabel := serviceLabel(*label)

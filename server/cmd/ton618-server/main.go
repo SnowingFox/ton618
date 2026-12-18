@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -43,7 +40,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
-	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/netguard"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -545,17 +541,11 @@ func main() {
 		return apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
 	}
 
-	// W1: machine providers. Docker runs on the pool nodes (embedded node by default); the
-	// controller (W2) takes machineProviders. Always scope by database identity so co-located
-	// dev/test servers sharing one Docker daemon never orphan-destroy another server's machines.
+	// W1: machine providers. The docker provider is retired (TON-207): machines are frozen and
+	// operator-only, Cloud sandboxes replace them; only Cloudflare remains when configured.
+	// Docker machines left from before are reaped once (containers, volumes, rows).
 	machineProviders := machines.NewRegistry()
-	if cfg.Machines.Enabled {
-		machineProviders.Register(dockerprovider.New(
-			nodeHub,
-			cfg.Machines,
-			dockerprovider.WithScope(dockerProviderScope(cfg)),
-		))
-	}
+	go reapRetiredDockerMachines(cfg, store, nodeHub, logger)
 	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
 	if err := cloudflare.RegisterIfEnabled(machineProviders, cfg); err != nil {
 		logger.Fatalf("failed to configure the Cloudflare machine provider: %v", err)
@@ -574,24 +564,13 @@ func main() {
 		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
 	}
 	machineExec := machineexec.New(nodeHub)
-	var prebuildRunner envs.BuildRunner
-	if cfg.Machines.Enabled {
-		prebuildRunner = &envs.ProviderBuildRunner{
-			Providers:   machineProviders,
-			Exec:        machineExec,
-			WorkspaceID: db.DefaultWorkspaceID,
-			BaseImage:   cfg.Machines.Image,
-			ServerWS:    envs.MachineServerWS(cfg), // W11: machine listener, never the main port
-			Tokens:      authSvc,
-		}
-	}
+	// Machine prebuilds are retired with the docker provider (TON-207): Cloud snapshots replace
+	// them. Environments stay (they drive cloud setup).
 	envService := envs.NewService(store, envs.Options{
-		BaseImage:       cfg.Machines.Image,
 		DefaultProvider: machines.ProviderID(cfg.Machines.DefaultProvider),
 		Providers:       machineProviders,
 		Exec:            machineExec,
 		Nodes:           nodeHub,
-		Builder:         prebuildRunner,
 		Telemetry:       telemetryRT.Sink,
 		Tracer:          telemetryRT.Tracer,
 		Broadcast:       realtimeHub.BroadcastWorkspaceEvent,
@@ -1115,23 +1094,6 @@ func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
 		return nil
 	}
 	return b
-}
-
-// dockerProviderScope derives a deterministic per-database Docker label scope so co-located
-// dev/test servers sharing one Docker daemon never see or orphan-destroy each other's machines.
-func dockerProviderScope(cfg config.Config) string {
-	if explicit := strings.TrimSpace(os.Getenv("TON618_DOCKER_SCOPE")); explicit != "" {
-		return explicit
-	}
-	key := strings.TrimSpace(cfg.DatabaseURL)
-	if u, err := url.Parse(key); err == nil && u.Host != "" {
-		// Normalize away credentials and query params so host + db name uniquely identify the DB.
-		key = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.Path
-	} else if key == "" {
-		key = strings.TrimSpace(cfg.BlobDir)
-	}
-	sum := sha256.Sum256([]byte(key))
-	return "srv-" + hex.EncodeToString(sum[:6])
 }
 
 // runSecretsCommand runs `ton618-server seal-secrets` or `unseal-secrets` (TON-108) against
