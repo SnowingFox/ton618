@@ -13,7 +13,8 @@
     "./platform/version": "./platform/version.ts",
     "./stores": "./stores/index.ts",
     "./queries": "./queries/index.ts",
-    "./devtool": "./devtool/index.ts"
+    "./devtool": "./devtool/index.ts",
+    "./fixtures/cloud": "./fixtures/cloud.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

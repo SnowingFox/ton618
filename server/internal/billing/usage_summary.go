@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"math"
 	"sort"
 	"strings"
@@ -161,6 +162,9 @@ type UsageSummary struct {
 	Totals     SummaryTotals        `json:"totals"`
 	Buckets    []SummaryBucketPoint `json:"buckets"`
 	Splits     SummarySplits        `json:"splits"`
+	// Cloud is sandbox running time, count and cost over the range (TON-203); nil when Cloud
+	// is off on this server.
+	Cloud *protocol.CloudUsage `json:"cloud,omitempty"`
 }
 
 // SummaryQuery selects a usage summary. Zero From defaults to the current period start, zero To

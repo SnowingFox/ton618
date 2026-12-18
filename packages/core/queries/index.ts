@@ -149,6 +149,7 @@ const FLUSH_NOW_EVENTS: ReadonlySet<string> = new Set([
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
 export * from "./machines";
+export * from "./cloud";
 export * from "./admin";
 export * from "./github";
 export * from "./auth";
@@ -1166,6 +1167,9 @@ export function useUpdateThread() {
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      }
+      if (vars.patch.runOn !== undefined || vars.patch.targetId !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(updated.id) });
       }
     },
   });

@@ -1,0 +1,286 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+  type QueryKey,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
+import { useApi } from "../platform/context";
+import type {
+  CloudAdminOverview,
+  CloudConfig,
+  CloudMetricsRange,
+  CloudProjectSnapshot,
+  CloudSandbox,
+  CloudSandboxDetail,
+  CloudSandboxLogPage,
+  CloudSandboxMetric,
+  CloudSandboxPage,
+  CloudService,
+  CloudServiceInput,
+  CloudServiceTestResult,
+  ListAdminCloudSandboxesParams,
+  ListCloudSandboxesParams,
+} from "../protocol/cloud";
+import { queryKeys } from "./keys";
+
+// ==================== Cloud sandboxes (TON-203) ====================
+// Contract: docs/cloud/CONTRACT.md. Live updates arrive as `cloud_sandbox.updated`,
+// `cloud_snapshot.updated` and `cloud_service.updated` workspace events (keys.ts patches the
+// caches below), so most queries need no polling.
+
+type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
+  UseQueryOptions<TData, Error, TData, TQueryKey>,
+  "queryKey" | "queryFn"
+>;
+
+/** GET /api/cloud: is Cloud on, provider + services (names only), sizes, limits, running count. */
+export function useCloudConfig(options?: QueryOptionOverrides<CloudConfig, ReturnType<typeof queryKeys.cloud.config>>) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: queryKeys.cloud.config(),
+    queryFn: ({ signal }) => api.getCloudConfig(signal),
+  });
+}
+
+/** One page of the caller's sandbox history (members: their own; admins: the workspace). */
+export function useCloudSandboxes(
+  params?: ListCloudSandboxesParams,
+  options?: QueryOptionOverrides<CloudSandboxPage, ReturnType<typeof queryKeys.cloud.list>>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.list(params),
+    queryFn: ({ signal }) => api.listCloudSandboxes(params, signal),
+  });
+}
+
+/** Infinite scroll over the history list (cursor pages, newest first). */
+export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams, "cursor">) {
+  const api = useApi();
+  return useInfiniteQuery<CloudSandboxPage, Error, InfiniteData<CloudSandboxPage, string | undefined>, QueryKey, string | undefined>({
+    queryKey: [...queryKeys.cloud.list(params), "infinite"],
+    initialPageParam: undefined,
+    queryFn: ({ pageParam, signal }) => api.listCloudSandboxes({ ...params, cursor: pageParam }, signal),
+    getNextPageParam: (last) => last.next || undefined,
+  });
+}
+
+/** One sandbox with its lifecycle timeline. */
+export function useCloudSandbox(
+  id: string | null | undefined,
+  options?: QueryOptionOverrides<CloudSandboxDetail, ReturnType<typeof queryKeys.cloud.detail>>,
+) {
+  const api = useApi();
+  const key = id?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.detail(key),
+    queryFn: ({ signal }) => api.getCloudSandbox(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+/** The thread's live sandbox, or null when it has none (204). Patched by cloud_sandbox.updated. */
+export function useThreadSandbox(
+  threadId: string | null | undefined,
+  options?: QueryOptionOverrides<CloudSandbox | null, ReturnType<typeof queryKeys.cloud.thread>>,
+) {
+  const api = useApi();
+  const key = threadId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.thread(key),
+    queryFn: ({ signal }) => api.getThreadSandbox(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+export function useCloudSandboxMetrics(
+  id: string | null | undefined,
+  range: CloudMetricsRange = "1h",
+  options?: QueryOptionOverrides<CloudSandboxMetric[], ReturnType<typeof queryKeys.cloud.metrics>>,
+) {
+  const api = useApi();
+  const key = id?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.metrics(key, range),
+    queryFn: ({ signal }) => api.getCloudSandboxMetrics(key, range, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+export function useCloudSandboxLogs(
+  id: string | null | undefined,
+  level?: string,
+  options?: QueryOptionOverrides<CloudSandboxLogPage, ReturnType<typeof queryKeys.cloud.logs>>,
+) {
+  const api = useApi();
+  const key = id?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.logs(key, level ?? ""),
+    queryFn: ({ signal }) => api.getCloudSandboxLogs(key, { level }, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+/** Write a sandbox into every cached place it appears. */
+export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
+  queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
+    prev && Array.isArray(prev.sandboxes)
+      ? { ...prev, sandboxes: prev.sandboxes.map((item) => (item.id === sb.id ? sb : item)) }
+      : prev,
+  );
+  queryClient.setQueryData<CloudSandboxDetail>(queryKeys.cloud.detail(sb.id), (prev) =>
+    prev ? { ...prev, sandbox: sb } : prev,
+  );
+  if (sb.threadId) {
+    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), () =>
+      sb.state === "killed" || sb.state === "failed" ? null : sb,
+    );
+  }
+}
+
+function useSandboxAction(run: (api: ReturnType<typeof useApi>, id: string) => Promise<CloudSandbox>) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { id: string }>({
+    mutationFn: ({ id }) => run(api, id),
+    onSuccess: (sb) => {
+      writeCloudSandbox(queryClient, sb);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    },
+  });
+}
+
+/** Owner / admin actions (never from turn tokens). */
+export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id));
+export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id));
+export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id));
+
+export function useExtendCloudSandbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { id: string; minutes?: number }>({
+    mutationFn: ({ id, minutes }) => api.extendCloudSandbox(id, minutes),
+    onSuccess: (sb) => {
+      writeCloudSandbox(queryClient, sb);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+    },
+  });
+}
+
+// ==================== Project snapshot (one per project) ====================
+
+export function useProjectCloudSnapshot(
+  projectId: string | null | undefined,
+  options?: QueryOptionOverrides<CloudProjectSnapshot, ReturnType<typeof queryKeys.cloud.snapshot>>,
+) {
+  const api = useApi();
+  const key = projectId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.snapshot(key),
+    queryFn: ({ signal }) => api.getProjectCloudSnapshot(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+export function useProjectCloudSnapshotLog(
+  projectId: string | null | undefined,
+  options?: QueryOptionOverrides<string, ReturnType<typeof queryKeys.cloud.snapshotLog>>,
+) {
+  const api = useApi();
+  const key = projectId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.snapshotLog(key),
+    queryFn: ({ signal }) => api.getProjectCloudSnapshotLog(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+export function useRebuildCloudSnapshot() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudProjectSnapshot, Error, { projectId: string }>({
+    mutationFn: ({ projectId }) => api.rebuildProjectCloudSnapshot(projectId),
+    onSuccess: (snap) => {
+      queryClient.setQueryData(queryKeys.cloud.snapshot(snap.projectId), snap);
+    },
+  });
+}
+
+// ==================== Admin: providers and services (operator only) ====================
+
+/** GET /api/admin/cloud: services grouped by provider type, with health. */
+export function useCloudServices(
+  options?: QueryOptionOverrides<CloudAdminOverview, ReturnType<typeof queryKeys.cloud.admin>>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.admin(),
+    queryFn: ({ signal }) => api.getAdminCloud(signal),
+  });
+}
+
+function useServiceMutation<TVars, TData>(run: (api: ReturnType<typeof useApi>, vars: TVars) => Promise<TData>) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<TData, Error, TVars>({
+    mutationFn: (vars) => run(api, vars),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.admin() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    },
+  });
+}
+
+export const useCreateCloudService = () =>
+  useServiceMutation<{ input: CloudServiceInput }, CloudService>((api, v) => api.createCloudService(v.input));
+export const useUpdateCloudService = () =>
+  useServiceMutation<{ id: string; patch: CloudServiceInput }, CloudService>((api, v) => api.updateCloudService(v.id, v.patch));
+export const useDeleteCloudService = () =>
+  useServiceMutation<{ id: string }, void>((api, v) => api.deleteCloudService(v.id));
+export const useReorderCloudServices = () =>
+  useServiceMutation<{ ids: string[] }, CloudService[]>((api, v) => api.reorderCloudServices(v.ids));
+export const useTestCloudService = () =>
+  useServiceMutation<{ id: string }, CloudServiceTestResult>((api, v) => api.testCloudService(v.id));
+
+/** Cross-workspace sandbox search (q = request id, sandbox id, thread or workspace). */
+export function useAdminCloudSandboxes(
+  params?: ListAdminCloudSandboxesParams,
+  options?: QueryOptionOverrides<CloudSandboxPage, ReturnType<typeof queryKeys.cloud.adminSandboxes>>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.adminSandboxes(params),
+    queryFn: ({ signal }) => api.listAdminCloudSandboxes(params, signal),
+  });
+}
+
+export function useAdminCloudSandbox(
+  id: string | null | undefined,
+  options?: QueryOptionOverrides<CloudSandboxDetail, ReturnType<typeof queryKeys.cloud.adminSandbox>>,
+) {
+  const api = useApi();
+  const key = id?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.adminSandbox(key),
+    queryFn: ({ signal }) => api.getAdminCloudSandbox(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}

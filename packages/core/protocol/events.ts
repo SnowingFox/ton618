@@ -231,6 +231,23 @@ export interface MachineStatusEvent {
 }
 
 /**
+ * The turn is waiting for its cloud sandbox (TON-203): requesting → starting|resuming →
+ * connecting → ready (or failed). Reducers mirror it onto `TurnRecord.sandboxStatus` until
+ * the stage is "ready". `startedFrom` says whether a new sandbox came from the project
+ * snapshot or the base template.
+ */
+export interface SandboxStatusEvent {
+  type: "sandbox_status";
+  turnId: string;
+  status: import("./cloud").SandboxStatusStage;
+  message?: string;
+  sandboxId?: string;
+  startedFrom?: "snapshot" | "template";
+  /** The sandbox's request id (req_…). */
+  requestId?: string;
+}
+
+/**
  * The harness is backing off after a retryable API error (429, 5xx, overloaded). Reducers mirror
  * it onto `TurnRecord.retrying` until the main agent produces output or the turn ends.
  */
@@ -378,6 +395,7 @@ export type StreamEvent =
   | TurnUsageEvent
   | TurnWaitingEvent
   | MachineStatusEvent
+  | SandboxStatusEvent
   | TurnRetryingEvent
   | TurnCompletedEvent
   | TurnFailedEvent
@@ -626,6 +644,25 @@ export type WorkspaceEvent =
       type: "outcome.created" | "outcome.updated" | "outcome.deleted";
       outcomeId?: string;
       outcome?: import("./outcomes").Outcome;
+      ts?: string;
+    }
+  | {
+      /** A cloud sandbox changed state, busy, cost or run time (TON-203). Owner + admins only. */
+      type: "cloud_sandbox.updated";
+      sandbox?: import("./cloud").CloudSandbox;
+      threadId?: string;
+      ts?: string;
+    }
+  | {
+      /** A project's cloud snapshot changed (queued, building, ready, failed). */
+      type: "cloud_snapshot.updated";
+      cloudSnapshot?: import("./cloud").CloudProjectSnapshot;
+      ts?: string;
+    }
+  | {
+      /** A provider service changed (health, priority, enabled). Operator only. */
+      type: "cloud_service.updated";
+      cloudService?: import("./cloud").CloudService;
       ts?: string;
     };
 

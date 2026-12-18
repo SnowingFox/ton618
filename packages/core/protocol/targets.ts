@@ -28,7 +28,8 @@ export interface NodeInfo {
   createdAt?: string;
 }
 
-export type TargetKind = "local" | "ssh" | "docker";
+/** "cloud" is the per-workspace virtual target of cloud threads (TON-203); never listed as a device. */
+export type TargetKind = "local" | "ssh" | "docker" | "cloud";
 
 export type TargetStatus =
   | "online"
@@ -557,6 +558,8 @@ export interface Thread {
   workspaceId?: string;
   projectId?: string;
   targetId: string;
+  /** "cloud" when the thread runs in a cloud sandbox (its target is the hidden workspace cloud target). */
+  runOn?: "cloud" | "target";
   createdByUserId?: string;
   /** General access: "workspace" = every member can view, "private" = only the creator and editors. */
   visibility?: "workspace" | "private";
@@ -680,6 +683,28 @@ export interface ThreadCheckoutStatus {
    * the error is a note on that turn, not a turn that never started.
    */
   continued?: boolean;
+  /**
+   * Cloud threads (TON-203): the sandbox the steps ran in. `steps` then starts with
+   * `sandbox_request`, `sandbox_start` | `sandbox_resume`, optionally `agent_restart`.
+   */
+  sandbox?: CheckoutSandboxInfo;
+}
+
+/** Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.steps. */
+export type CheckoutSandboxStepId = "sandbox_request" | "sandbox_start" | "sandbox_resume" | "agent_restart";
+
+export interface CheckoutSandboxInfo {
+  sandboxId: string;
+  requestId: string;
+  startedFrom?: "snapshot" | "template";
+  resumed?: boolean;
+  /** No project snapshot yet; one is building in the background. */
+  snapshotBuilding?: boolean;
+  /** The project snapshot was missing or broken; set up from scratch. */
+  snapshotUnavailable?: boolean;
+  providerLabel?: string;
+  serviceName?: string;
+  size?: string;
 }
 
 export type TurnStatus =
@@ -786,8 +811,11 @@ export interface TurnRecord {
   status: TurnStatus;
   usage?: TurnUsage;
   steers?: string[];
+  /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable. */
   errorCode?: string;
   errorMessage?: string;
+  /** Cloud turns: the sandbox request id (req_…), kept so a failed start shows it after a reload. */
+  sandboxRequestId?: string;
   startedAt: string;
   completedAt?: string;
   durationMs?: number;
@@ -795,6 +823,14 @@ export interface TurnRecord {
   waitingOnTasks?: number;
   /** Cloud machine wake/boot progress for this turn (machine_status events); cleared at "ready". */
   machineStatus?: { stage: import("./machines").MachineStatusStage; message?: string };
+  /** Cloud sandbox progress for this turn (sandbox_status events); cleared at "ready". */
+  sandboxStatus?: {
+    stage: import("./cloud").SandboxStatusStage;
+    message?: string;
+    sandboxId?: string;
+    startedFrom?: "snapshot" | "template";
+    requestId?: string;
+  };
   /** Live only: the harness is retrying a failed model request (turn_retrying); cleared on output. */
   retrying?: {
     attempt?: number;

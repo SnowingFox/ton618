@@ -9,6 +9,7 @@ export * from "./models";
 export * from "./providers";
 export * from "./targets";
 export * from "./machines";
+export * from "./cloud";
 export * from "./billing";
 export * from "./auth";
 export * from "./admin";

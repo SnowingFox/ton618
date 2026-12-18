@@ -462,6 +462,13 @@ type StreamEvent struct {
 	// turn_waiting: the main agent is idle, waiting on N background tasks (0 clears).
 	WaitingOn *int `json:"waitingOn,omitempty"`
 
+	// sandbox_status (TON-203): the turn is waiting for its cloud sandbox (Status = stage:
+	// requesting|starting|resuming|connecting|ready|failed, Message = one line). SandboxID is
+	// the cloud_sandboxes id; StartedFrom is "snapshot" or "template" on starting.
+	SandboxID   string `json:"sandboxId,omitempty"`
+	StartedFrom string `json:"startedFrom,omitempty"`
+	RequestID   string `json:"requestId,omitempty"`
+
 	// turn_retrying: the harness is backing off after a retryable API error (429, 5xx,
 	// overloaded). Cleared by the next main-agent output or the end of the turn.
 	Attempt     *int   `json:"attempt,omitempty"`
@@ -602,7 +609,11 @@ type WorkspaceEvent struct {
 	Outcome   *Outcome `json:"outcome,omitempty"`
 	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
 	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
-	TS     string                  `json:"ts,omitempty"`
+	// cloud_sandbox.updated (Sandbox) | cloud_snapshot.updated (CloudSnapshot) (TON-203).
+	Sandbox       *CloudSandbox         `json:"sandbox,omitempty"`
+	CloudSnapshot *CloudProjectSnapshot `json:"cloudSnapshot,omitempty"`
+	CloudService  *CloudService         `json:"cloudService,omitempty"` // cloud_service.updated (operator)
+	TS            string                `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -1430,6 +1441,9 @@ type Thread struct {
 	TargetID        string `json:"targetId"`
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
 	Visibility      string `json:"visibility,omitempty"` // "workspace" | "private"
+	// RunOn is "cloud" when the thread runs in a cloud sandbox: its target is the workspace's
+	// virtual cloud target, which GET /targets hides (TON-203). Empty otherwise.
+	RunOn string `json:"runOn,omitempty"`
 	// EditorUserIDs are the workspace members the creator gave edit access (TON-116): only the
 	// creator and editors may change the thread; everyone else who can see it is read-only.
 	EditorUserIDs    []string     `json:"editorUserIds,omitempty"`
@@ -1598,6 +1612,11 @@ type TurnRecord struct {
 	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
+
+	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn
+	// so a failed start shows it after a reload (TON-203). Cloud error codes:
+	// sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable.
+	SandboxRequestID string `json:"sandboxRequestId,omitempty"`
 }
 
 // ThreadModelUsageSummary aggregates token and cost totals for one model across a thread.

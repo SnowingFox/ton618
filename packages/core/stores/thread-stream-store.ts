@@ -1089,6 +1089,33 @@ function reduceThreadEventInner(
         },
       };
     }
+    case "sandbox_status": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      const { sandboxStatus: _prevSandbox, ...rest } = existingTurn;
+      const done = event.status === "ready";
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: done
+            ? rest
+            : {
+                ...rest,
+                sandboxStatus: {
+                  stage: event.status,
+                  message: event.message,
+                  sandboxId: event.sandboxId,
+                  startedFrom: event.startedFrom,
+                  requestId: event.requestId,
+                },
+              },
+        },
+      };
+    }
     case "turn_retrying": {
       const existingTurn = prev.turnsById[event.turnId];
       if (!existingTurn) {

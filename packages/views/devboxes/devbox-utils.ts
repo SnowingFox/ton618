@@ -4,7 +4,8 @@ import { compactPath } from "../common/format";
 export type DevboxKind = "local" | "ssh" | "docker";
 
 export function getDevboxKind(target: ExecutionTarget): DevboxKind {
-  return target.kind;
+  // The cloud target is never listed as a device (the server hides it); map it defensively.
+  return target.kind === "cloud" ? "local" : target.kind;
 }
 
 export const DEVBOX_KIND_LABEL: Record<DevboxKind, string> = {

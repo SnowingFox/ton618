@@ -1,0 +1,158 @@
+# Cloud sandboxes: shared contract (TON-201 / TON-203 server, TON-204 UI)
+
+Read this before touching cloud code. Types live in `server/internal/protocol/cloud.go` and `packages/core/protocol/cloud.ts`, which are exact mirrors. API client methods are in `packages/core/api/client.ts` (`// Cloud sandboxes`), hooks in `packages/core/queries/cloud.ts`, and fixtures in every state in `packages/core/fixtures/cloud.ts` (`@ton618/core/fixtures/cloud`).
+
+## Model
+
+- **Cloud** is the user-facing name. A **cloud sandbox** is disposable compute for one thread (`kind: "thread"`) or for one project's environment prebuild (`kind: "prebuild"`). Sandbox rows are history and are never deleted.
+- A **provider** is a type: `e2b` now, more later. `fake` exists only in local auth mode for dev and tests.
+- A **service** is one configured endpoint of a provider. A provider can have several. Services are operator-only and kept in the `cloud_services` table. When `E2B_*` env is set, it seeds one read-only service named `default` (`source: "env"`).
+- **Choosing a service on create**:
+  - Services are tried in `priority` order (lower first).
+  - A service is skipped when it is disabled, unhealthy (circuit open), or at `maxRunning`.
+  - A retryable failure (5xx, timeout, capacity) moves on to the next service. Each failed try is a `create_attempt_failed` event.
+  - Affinity: the service that holds the project snapshot is preferred when it is healthy. Any other service starts the sandbox from the template.
+- **Pinned**: every later call for a sandbox (connect/resume, timeout, pause, kill, exec, snapshot) goes to the service it lives on. If that service is down, the sandbox is `unavailable` (display `"unavailable"`, never failed), and the thread's next turn starts a fresh sandbox elsewhere.
+- **Request id**:
+  - Every sandbox gets a ton618 request id at create time: `req_` followed by 24 lowercase base32 characters, unique, stored on the row.
+  - Every provider call for that sandbox sends it as `X-Request-Id`, alongside `Idempotency-Key` on create.
+  - Every event stores the request id of the call that caused it. A user or admin action gets its own per-call id.
+  - The provider's own request or trace id, when its response carries one, is stored as `providerRequestId`.
+  - Server log lines about a sandbox include `request_id=`.
+  - Users quote the request id when something goes wrong.
+- **One snapshot per project**: a prebuild sandbox runs the project's setup and saves one snapshot. That row is updated in place, with no history and no checkpoints. New thread sandboxes start from the snapshot when it is ready. A snapshot lives on one service.
+
+## States
+
+| state | display | meaning |
+|---|---|---|
+| `requested` | starting | a turn asked; admission pending |
+| `creating` | starting | provider create in flight (maybe trying several services) |
+| `running` | running (or "Working" when `busy`) | live |
+| `pausing` | paused | pause in flight |
+| `paused` | paused | provider holds files (+ memory when `pauseMode: "full"`); deleted after the paused retention |
+| `resuming` | starting | connect/resume in flight |
+| `killing` | ended | kill in flight |
+| `killed` | ended | terminal; `endReason` says why |
+| `failed` | failed | terminal; never ran (admission or create failed) |
+| (any live state) + `unavailable: true` | **unavailable** | its service is down right now; `serviceProblem` says why |
+
+End reasons: `request`, `retention`, `idle` (idle action = kill), `max_run`, `thread_deleted`, `moved`, `template_outdated`, `lost`, `orphan`, `create_failed`, `out_of_credits`, `limit_reached`, `provider_unavailable`, `admin`, `provider_error`, `prebuild_done`, `broken_snapshot`.
+
+Event types:
+- Lifecycle: `requested`, `admission_refused`, `creating`, `created`, `create_failed`, `create_attempt_failed`, `pausing`, `paused`, `pause_refused`, `resuming`, `resumed`, `killing`, `killed`, `updated`.
+- Agent and service: `agent_connected`, `agent_disconnected`, `service_unavailable`, `service_available`.
+- Turns and user actions: `turn_started`, `turn_ended`, `extended`.
+- Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`.
+
+Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`.
+
+## Routes (all under `/api`, JSON, errors `{code, error, message}`)
+
+Members see their own sandboxes. Workspace owners and admins see every sandbox in the workspace. Operator routes (`/api/admin/cloud/*`) follow the billing-operator rule (`TON618_OFFICIAL_OWNER_USER_ID`, or the local owner in local auth mode) and are never open to workspace admins or turn tokens.
+
+| Route | Who | Turn token | Returns |
+|---|---|---|---|
+| `GET /cloud` | member | read | `CloudConfig` |
+| `GET /cloud/sandboxes?state=&threadId=&projectId=&ownerId=&kind=&from=&to=&cursor=&limit=` | member (own) / admin | read (own thread only) | `CloudSandboxPage` |
+| `GET /cloud/sandboxes/{id}` | owner / admin / thread readers | own thread only | `CloudSandboxDetail` |
+| `GET /cloud/sandboxes/{id}/events?cursor=&limit=` | owner / admin | own thread only | `{events, next?}` |
+| `GET /cloud/sandboxes/{id}/metrics?range=15m\|1h\|6h\|24h` | owner / admin | no | `CloudSandboxMetric[]` |
+| `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
+| `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |
+| `POST /cloud/sandboxes/{id}/resume` | owner / admin | **no** | `CloudSandbox` |
+| `POST /cloud/sandboxes/{id}/kill` | owner / admin | **no** | `CloudSandbox` |
+| `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
+| `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
+| `GET /projects/{id}/cloud-snapshot` | project readers | read | `CloudProjectSnapshot` |
+| `GET /projects/{id}/cloud-snapshot/log` | project readers | read | `{log}` |
+| `POST /projects/{id}/cloud-snapshot/rebuild` | project editors | **no** | `CloudProjectSnapshot` |
+| `GET /admin/cloud` | operator | **never** | `CloudAdminOverview` |
+| `POST /admin/cloud/services` | operator | **never** | `CloudService` |
+| `PATCH /admin/cloud/services/{id}` | operator | **never** | `CloudService` |
+| `DELETE /admin/cloud/services/{id}` | operator | **never** | 204 (409 while it holds live sandboxes) |
+| `POST /admin/cloud/services/reorder {ids}` | operator | **never** | `CloudService[]` |
+| `POST /admin/cloud/services/{id}/test` | operator | **never** | `CloudServiceTestResult` |
+| `GET /admin/cloud/sandboxes?q=&workspaceId=&serviceId=&…` | operator | **never** | `CloudSandboxPage` (cross-workspace) |
+| `GET /admin/cloud/sandboxes/{id}` | operator | **never** | `CloudSandboxDetail` |
+
+Search fields for `q`: request id, sandbox id, provider sandbox id, thread code or id, workspace id or name.
+
+Threads:
+- `POST /threads {runOn: "cloud", cloudSize?}` creates a cloud thread.
+- `PATCH /threads/{id} {runOn: "cloud"}` is **Continue in cloud**. It is refused with 409 while a turn is live.
+- `Thread.runOn` is `"cloud"` for cloud threads. Their `targetId` is the workspace's virtual cloud target (`kind: "cloud"`), which `GET /targets` and every device list hide.
+
+Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included cloud hours.
+
+## Live updates
+
+| Event | Payload | Scope |
+|---|---|---|
+| WS `cloud_sandbox.updated` | `{sandbox, threadId}` | the sandbox owner, workspace admins, and readers of its thread (state only) |
+| WS `cloud_snapshot.updated` | `{cloudSnapshot}` | project readers |
+| WS `cloud_service.updated` | `{cloudService}` | the operator only |
+| Stream `sandbox_status` on the thread | `{turnId, status, message?, sandboxId?, startedFrom?, requestId?}` | the thread |
+
+`sandbox_status.status` is one of `requesting`, `starting`, `resuming`, `connecting`, `ready`, `failed`, `unavailable`. Reducers mirror it onto `TurnRecord.sandboxStatus` until `ready`.
+
+`keys.ts` patches the list, detail, thread-sandbox and admin caches on `cloud_sandbox.updated`.
+
+## Transcript (persisted, survives reloads)
+
+- `thread.checkoutStatus.sandbox` is `{sandboxId, requestId, startedFrom, resumed?, snapshotBuilding?, snapshotUnavailable?, providerLabel?, serviceName?, size?}`.
+- `thread.checkoutStatus.steps` begins with stable ids:
+  - `sandbox_request` ("Request sandbox");
+  - `sandbox_start` ("Start sandbox"; detail is "E2B · default · Large" or "from snapshot · 6h old") **or** `sandbox_resume` ("Resume sandbox");
+  - optionally `agent_restart` (resume on a filesystem-only endpoint).
+
+  The checkout steps (`fetch`/`clone`, `refresh`/`initialize`) follow.
+- A failed cloud start sets `TurnRecord.errorCode` to `sandbox_start_failed`, `out_of_credits`, `limit_reached` or `cloud_unavailable`, and `TurnRecord.sandboxRequestId` to the `req_…` id.
+
+## Configuration (env)
+
+**E2B endpoint.** These are the official E2B SDK names, with the same meaning and precedence. They seed the `default` service:
+
+| Env | Default | Meaning |
+|---|---|---|
+| `E2B_API_KEY` | none (required) | Sent as `X-API-Key` |
+| `E2B_DOMAIN` | `e2b.app` | Sandbox domain: `https://<port>-<id>.<domain>` when `E2B_SANDBOX_URL` is unset |
+| `E2B_API_URL` | `https://api.<E2B_DOMAIN>` | Control-plane base; `http://` is allowed |
+| `E2B_SANDBOX_URL` | unset | One sandbox endpoint for all envd and port traffic, routed by the `E2b-Sandbox-Id` and `E2b-Sandbox-Port` headers; `http://` is allowed |
+| `E2B_MEMORY_SNAPSHOTS` | `auto` | `false` for filesystem-only endpoints (stop/start pause, filesystem snapshots) |
+| `TON618_E2B_CA_FILE` | unset | Extra PEM CA |
+| `TON618_E2B_TEMPLATE` | `ton618-agent` | Base template |
+
+**Policy**:
+
+| Env | Default |
+|---|---|
+| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
+| `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
+| `TON618_CLOUD_DEFAULT_SIZE` | `large` |
+| `TON618_CLOUD_IDLE_ACTION` | `pause` (or `kill`) |
+| `TON618_CLOUD_IDLE_AFTER` | `5m` |
+| `TON618_CLOUD_PAUSED_RETENTION` | `168h` |
+| `TON618_CLOUD_MAX_RUN` | `24h` |
+| `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
+| `TON618_CLOUD_SNAPSHOT_MAX_AGE` | `168h` |
+| `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
+| `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
+
+## What an E2B-compatible endpoint must serve
+
+| Route | Required |
+|---|---|
+| `GET /health` | yes |
+| `POST /v2/sandboxes` (+ `Idempotency-Key`, `X-Request-Id`) | yes |
+| `GET /sandboxes/{id}` | yes |
+| `GET /v2/sandboxes?metadata=` | yes |
+| `DELETE /sandboxes/{id}` | yes |
+| `POST /sandboxes/{id}/timeout` | yes |
+| `POST /v2/sandboxes/{id}/connect` | yes |
+| `POST /sandboxes/{id}/pause` | no (without it, idle means kill) |
+| `POST /sandboxes/{id}/snapshots`, `GET /snapshots`, `DELETE /templates/{id}` | no (without them, no project snapshot) |
+| `GET /sandboxes/{id}/metrics`, `GET /v2/sandboxes/{id}/logs` | no |
+| envd on port 49983: Connect-RPC `process.Process/Start` and `SendSignal`, `X-Access-Token` | yes |
+
+The `providers/e2b/e2btest` package is a fake server that doubles as the contract suite.
