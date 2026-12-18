@@ -213,6 +213,8 @@ type CloudSize struct {
 	DiskMB   int    `json:"diskMb"`
 	// Template is the provider template for this size ("" = the provider's default template).
 	Template string `json:"template,omitempty"`
+	// RatePerHourMicros is the running estimate at the deployment's rates (0 = no rates).
+	RatePerHourMicros int64 `json:"ratePerHourMicros,omitempty"`
 }
 
 // CloudProviderInfo describes one configured provider (GET /api/cloud).
@@ -350,7 +352,17 @@ type CloudConfig struct {
 	Enabled     bool               `json:"enabled"`
 	Provider    *CloudProviderInfo `json:"provider,omitempty"`
 	Sizes       []CloudSize        `json:"sizes"`
-	DefaultSize string             `json:"defaultSize"`
+	// DefaultSize is the size new sandboxes get without a project override: the workspace's
+	// default when set, else the deployment's.
+	DefaultSize string `json:"defaultSize"`
+	// DeploymentDefaultSize / WorkspaceDefaultSize: where DefaultSize comes from (TON-209,
+	// "Default size" in Devices › Cloud). WorkspaceDefaultSize "" = the deployment default.
+	DeploymentDefaultSize string `json:"deploymentDefaultSize,omitempty"`
+	WorkspaceDefaultSize  string `json:"workspaceDefaultSize,omitempty"`
+	// CanSetDefaultSize: the caller is a workspace owner or admin.
+	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
+	// RatesSet: the deployment has per-second rates, so sizes may show a price.
+	RatesSet bool `json:"ratesSet,omitempty"`
 	Limits      CloudLimits        `json:"limits"`
 	// Running counts the caller's workspace sandboxes in running|pausing|resuming|creating.
 	Running int `json:"running"`
@@ -368,6 +380,11 @@ type CloudServiceSummary struct {
 	Provider      string `json:"provider"`
 	ProviderLabel string `json:"providerLabel"`
 	Available     bool   `json:"available"`
+}
+
+// CloudDefaultSizeInput is PATCH /api/cloud/default-size {size} ("" = the deployment default).
+type CloudDefaultSizeInput struct {
+	Size string `json:"size"`
 }
 
 // CloudThreadRef is the thread a sandbox serves, for rows and the detail header.

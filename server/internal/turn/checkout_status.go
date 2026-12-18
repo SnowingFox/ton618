@@ -786,6 +786,20 @@ func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	})
 }
 
+// setSnapshotBuild records the snapshot build this start queued (the thread's quiet "Building a
+// snapshot for main in the background · View" line).
+func (r *checkoutReporter) setSnapshotBuild(id, branch string) {
+	if r == nil || id == "" {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+		if st.Sandbox == nil {
+			st.Sandbox = &protocol.CheckoutSandboxInfo{}
+		}
+		st.Sandbox.SnapshotBuildID, st.Sandbox.SnapshotBuildBranch, st.Sandbox.SnapshotBuilding = id, branch, true
+	})
+}
+
 // setNoCode marks the cloud start as having no project code, with the reason (TON-209).
 func (r *checkoutReporter) setNoCode(reason string) {
 	if r == nil {

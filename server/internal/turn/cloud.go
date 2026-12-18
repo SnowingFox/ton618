@@ -177,9 +177,13 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 			rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepRunning, "", "", "Starting the agent")
 		}
 	}
+	// Size: the project's override, else the workspace default, else the deployment's (TON-209).
 	size := ""
 	if proj != nil {
 		size = c.projectCloudSize(ctx, *proj)
+	}
+	if size == "" {
+		size = svc.WorkspaceDefaultSize(ctx, thread.WorkspaceID)
 	}
 	t0 := time.Now()
 	st, err := svc.Ensure(ctx, sandbox.StartRequest{
@@ -225,8 +229,18 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 			}
 		}
 	}
-	if st.Snapshot == nil && repo.Repo != "" && repo.Enabled && svc.SnapshotsSupported() {
+	if st.Snapshot != nil {
+		info.SnapshotName = sandbox.SnapshotName(st.Snapshot.WorkspaceID, st.Snapshot.Repo, st.Snapshot.Branch)
+		info.SnapshotBytes = st.Snapshot.SnapshotBytes
+		if st.Snapshot.SnapshotAt != nil {
+			info.SnapshotAt = st.Snapshot.SnapshotAt.UTC().Format(time.RFC3339)
+		}
+	}
+	if st.Snapshot == nil && repo.Repo != "" && repo.Enabled && svc.SnapshotsSupported() && !st.Resumed && !st.Reused {
 		info.SnapshotBuilding = true
+	}
+	if proj != nil {
+		info.ProjectID = proj.ID
 	}
 	rep.setSandbox(info)
 	// Settle the sandbox steps.
@@ -249,10 +263,15 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		}
 		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
 	}
+	if st.Reused {
+		// A later turn on the running sandbox: say so instead of a start that didn't happen.
+		rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "")
+	}
+	c.reportSnapshotStep(rep, st, repo, svc)
 	switch {
 	case st.RestartedAgent && st.Resumed:
 		rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
-	case !st.Resumed:
+	case !st.Resumed && !st.Reused:
 		rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepCompleted, "", "", "")
 	default:
 		rep.cloudStepDone(protocol.CheckoutStepAgentBootstrap, protocol.CheckoutStepCompleted, "")
@@ -283,10 +302,85 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo, reused: st.Reused,
 		branch: strings.TrimSpace(thread.Branch)}
 	if proj != nil && repo.Repo != "" && repo.Enabled {
-		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use.
-		go svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, strings.TrimSpace(thread.Branch))
+		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use. The
+		// thread says which build it started ("Building a snapshot for main · View").
+		branch := strings.TrimSpace(thread.Branch)
+		go func() {
+			planned := svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, branch)
+			if planned.ID != "" && !st.Resumed && !st.Reused {
+				rep.setSnapshotBuild(planned.ID, planned.Branch)
+				rep.saveOnTurn(turnID)
+			}
+		}()
 	}
 	return cl, true
+}
+
+// reportSnapshotStep is the snapshot line after the start (TON-209): "Restore snapshot <name>
+// · a1b2c3d · 1.2 GB · 2d old", "No snapshot yet · building one in the background", "Snapshot
+// unavailable (404) · set up from scratch", or why snapshots don't apply.
+func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Started, repo sandbox.RepoInfo, svc *sandbox.Service) {
+	const id = protocol.CheckoutStepSnapshot
+	switch {
+	case st.Reused || st.Resumed:
+		return // the sandbox kept its filesystem: nothing was restored or set up
+	case st.Snapshot != nil:
+		name := sandbox.SnapshotName(st.Snapshot.WorkspaceID, st.Snapshot.Repo, st.Snapshot.Branch)
+		parts := []string{}
+		if cm := shortSHA(st.Snapshot.SourceCommit); cm != "" {
+			parts = append(parts, cm)
+		}
+		if st.Snapshot.SnapshotBytes > 0 {
+			parts = append(parts, formatBytesShort(st.Snapshot.SnapshotBytes))
+		}
+		if st.Snapshot.SnapshotAt != nil {
+			parts = append(parts, formatAge(time.Since(*st.Snapshot.SnapshotAt))+" old")
+		}
+		rep.cloudStep(id, "Restore snapshot "+name, protocol.CheckoutStepCompleted, strings.Join(parts, " · "), "", "")
+	case st.SnapshotUnavailable:
+		rep.cloudStep(id, "Snapshot unavailable (404)", protocol.CheckoutStepSkipped, "skipped: set up from scratch", "", "")
+	case repo.Repo == "":
+		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: no git remote to key a snapshot on", "", "")
+	case !repo.Enabled:
+		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: cloud snapshots are off for this project", "", "")
+	case !svc.SnapshotsSupported():
+		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: this provider has no snapshots", "", "")
+	default:
+		rep.cloudStep(id, "No snapshot yet", protocol.CheckoutStepSkipped, "skipped: building one in the background", "", "")
+	}
+}
+
+func shortSandboxID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// formatBytesShort is "1.2 GB", "340 MB", "12 KB".
+func formatBytesShort(n int64) string {
+	const k = 1024.0
+	f := float64(n)
+	switch {
+	case f >= k*k*k:
+		return fmt.Sprintf("%.1f GB", f/(k*k*k))
+	case f >= k*k:
+		return fmt.Sprintf("%.0f MB", f/(k*k))
+	case f >= k:
+		return fmt.Sprintf("%.0f KB", f/k)
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+// formatAge is "4m", "6h", "2d".
+func formatAge(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", max(1, int(d/time.Minute)))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
 func requestIDOf(ge *sandbox.GateError) string {
@@ -830,16 +924,30 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	logf("cloning " + protocol.RepoDisplayName(proj))
 	path, err := c.ensureProjectCheckoutWithProgress(ctx, tgt, tgtCfg, proj, job.WorkspaceID, nil)
 	if err != nil {
+		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, "couldn't clone")
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %w", err)
 	}
+	branch := job.Branch
 	if job.Branch != "" {
 		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"checkout", "-q", "-B", job.Branch, "origin/" + job.Branch}, Cwd: path, Timeout: time.Minute})
 		if err != nil || res.ExitCode != 0 {
 			logf("branch " + job.Branch + " is not on origin; using the default branch")
+			branch = "default branch"
 		}
 	}
+	head, _ := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "HEAD"}, Cwd: path, Timeout: 20 * time.Second})
+	out := sandbox.SetupResult{}
+	if head != nil {
+		out.SourceCommit = strings.TrimSpace(head.Stdout)
+	}
+	cloneDetail := branch
+	if cm := shortSHA(out.SourceCommit); cm != "" {
+		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
+	}
+	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, cloneDetail)
 	if repoEnv := c.projectEnvRepo(ctx, &proj); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
 		logf("running setup")
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
 		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: repoEnv.Scripts.Initialize, Shell: true, Cwd: path, Timeout: 30 * time.Minute})
 		if res != nil {
 			for _, line := range strings.Split(strings.TrimSpace(res.Stdout+"\n"+res.Stderr), "\n") {
@@ -854,11 +962,9 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		if res.ExitCode != 0 {
 			return sandbox.SetupResult{}, fmt.Errorf("setup exited %d", res.ExitCode)
 		}
-	}
-	head, _ := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "HEAD"}, Cwd: path, Timeout: 20 * time.Second})
-	out := sandbox.SetupResult{}
-	if head != nil {
-		out.SourceCommit = strings.TrimSpace(head.Stdout)
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepCompleted, "")
+	} else {
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepSkipped, "skipped: no initialize script")
 	}
 	if _, fn := c.cloudService(); fn != nil {
 		if info := fn(ctx, proj); info.InputsHash != nil {

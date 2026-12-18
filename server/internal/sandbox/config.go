@@ -43,6 +43,9 @@ type Config struct {
 	// Rates (nano-USD per unit-second, to keep integer math).
 	RateVCPUSecondNanos int64
 	RateGiBSecondNanos  int64
+	// RatesSet: the operator set the rates (TON618_CLOUD_RATE_*); only then does the size
+	// picker show prices (the E2B defaults still meter usage).
+	RatesSet bool
 
 	// Template is the base template name when a size names none.
 	Template string
@@ -161,6 +164,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if c.CircuitAfter < 1 {
 		c.CircuitAfter = 1
 	}
+	c.RatesSet = get("TON618_CLOUD_RATE_VCPU_SECOND_MICROS") != "" || get("TON618_CLOUD_RATE_GIB_SECOND_MICROS") != ""
 	// E2B's default: the sandbox is disposable and is killed at its timeout. "pause" keeps it
 	// (files, and memory where the endpoint supports it) for the paused retention.
 	switch strings.ToLower(get("TON618_CLOUD_IDLE_ACTION")) {
@@ -233,6 +237,15 @@ func ValidateSizes(sizes []Size) error {
 // SizeByID finds a size in the ladder.
 func (c Config) SizeByID(id string) (Size, bool) {
 	return findSize(c.Sizes, id)
+}
+
+// SizeIDs lists the ladder's size ids in order.
+func (c Config) SizeIDs() []string {
+	out := make([]string, 0, len(c.Sizes))
+	for _, s := range c.Sizes {
+		out = append(out, s.ID)
+	}
+	return out
 }
 
 func findSize(sizes []Size, id string) (Size, bool) {

@@ -195,7 +195,7 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 	if s.cloud != nil {
 		template = s.cloud.Config().Template
 		if size == "" {
-			size = s.cloud.Config().DefaultSize
+			size = firstNonEmptyString(s.cloud.WorkspaceDefaultSize(ctx, proj.WorkspaceID), s.cloud.Config().DefaultSize)
 		}
 	}
 	wsID, repoURL := proj.WorkspaceID, proj.RepoURL

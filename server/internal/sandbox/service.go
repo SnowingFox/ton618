@@ -44,6 +44,8 @@ type Store interface {
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
 	UpdateCloudSnapshotLog(ctx context.Context, snapshotID, log string) error
+	SetCloudSnapshotBuildSteps(ctx context.Context, snapshotID string, steps []protocol.CheckoutStep, requestID string) error
+	GetCloudSnapshotByBuildRequest(ctx context.Context, requestID string) (db.CloudSnapshotRow, error)
 	FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r db.CloudSnapshotResult) (string, error)
 	TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error
 	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error
@@ -53,6 +55,9 @@ type Store interface {
 	ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
+
+	GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error)
+	SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error
 }
 
 // Billing is what the service needs from billing (admission + metering).

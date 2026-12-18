@@ -27,6 +27,7 @@ import (
 
 func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Get("/cloud", s.handleCloudConfig)
+	api.Patch("/cloud/default-size", s.handleSetCloudDefaultSize)
 	api.Get("/cloud/agent/ton618-daemon", s.handleCloudAgentDownload)
 	api.Get("/cloud/sandboxes", s.handleListCloudSandboxes)
 	api.Get("/cloud/sandboxes/{id}", s.handleGetCloudSandbox)
@@ -38,6 +39,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/kill", s.handleCloudSandboxAction("kill"))
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
 	api.Get("/threads/{id}/sandbox", s.handleThreadSandbox)
+	api.Get("/threads/{id}/cloud-usage", s.handleThreadCloudUsage)
 	api.Get("/projects/{id}/cloud-snapshots", s.handleProjectCloudSnapshots)
 	api.Get("/projects/{id}/cloud-snapshots/{snapshotId}/log", s.handleCloudSnapshotLog)
 	api.Post("/projects/{id}/cloud-snapshots/rebuild", s.handleRebuildCloudSnapshot)
@@ -132,7 +134,41 @@ func (s *Server) handleCloudConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, protocol.CloudConfig{Enabled: false, Sizes: []protocol.CloudSize{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.cloud.ConfigView(r.Context(), s.callerWorkspaceID(r)))
+	out := s.cloud.ConfigView(r.Context(), s.callerWorkspaceID(r))
+	c := s.cloudCallerOf(r)
+	out.CanSetDefaultSize = c.admin
+	writeJSON(w, http.StatusOK, out)
+}
+
+// PATCH /api/cloud/default-size {size}: the workspace's default sandbox size (owners and admins;
+// "" = back to the deployment default). 422 for a size the deployment's ladder doesn't have.
+// It applies to the next sandbox; a running one keeps its size. Project overrides still win.
+func (s *Server) handleSetCloudDefaultSize(w http.ResponseWriter, r *http.Request) {
+	if s.cloud == nil {
+		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
+		return
+	}
+	c := s.cloudCallerOf(r)
+	if !c.admin || c.turnThread != "" {
+		writeError(w, http.StatusForbidden, "forbidden", "only workspace owners and admins can change the default cloud size")
+		return
+	}
+	var in protocol.CloudDefaultSizeInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if err := s.cloud.SetWorkspaceDefaultSize(r.Context(), c.workspaceID, in.Size); err != nil {
+		if errors.Is(err, sandbox.ErrUnknownSize) {
+			writeError(w, http.StatusUnprocessableEntity, "unknown_size", err.Error())
+			return
+		}
+		handleDBError(w, err, "could not save the default size")
+		return
+	}
+	out := s.cloud.ConfigView(r.Context(), c.workspaceID)
+	out.CanSetDefaultSize = true
+	writeJSON(w, http.StatusOK, out)
 }
 
 // GET /api/cloud/agent/ton618-daemon?arch=amd64|arm64 (public): the linux agent a sandbox
@@ -284,6 +320,7 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Provider = s.cloud.ProviderInfoFor(row.ServiceID)
+	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -448,6 +485,57 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 		v = stateOnly(v)
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// GET /api/threads/{id}/cloud-usage: every sandbox the thread used (count, runs, time, cost)
+// and its newest one, live or ended (TON-209: the footer says "Ended · idle timeout" after an
+// idle kill and switches to the next sandbox when it starts). Costs only for full viewers.
+func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) {
+	th, ok := s.loadAccessibleThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
+	if !ok {
+		return
+	}
+	out := protocol.CloudThreadUsage{}
+	if s.cloud == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	rows, _, err := s.db.ListCloudSandboxes(r.Context(), db.CloudSandboxFilter{WorkspaceID: th.WorkspaceID, ThreadID: th.ID,
+		Kind: string(protocol.CloudSandboxKindThread), Limit: 200})
+	if err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
+	c := s.cloudCallerOf(r)
+	out.ShowsCost = true
+	for i, row := range rows {
+		_, full, _ := s.sandboxAccess(r.Context(), c, row)
+		if !full {
+			out.ShowsCost = false
+		}
+		if row.State == protocol.CloudSandboxFailed && row.StartedAt == nil {
+			continue // never ran
+		}
+		out.Sandboxes++
+		out.Runs += row.ExecutionSeq
+		out.RunSeconds += row.RunSeconds
+		out.CostMicros += row.CostMicros
+		if i == 0 {
+			v := s.cloud.View(row)
+			if !full {
+				v = stateOnly(v)
+			}
+			out.Latest = &v
+		}
+	}
+	if out.Latest == nil && len(rows) > 0 {
+		v := stateOnly(s.cloud.View(rows[0]))
+		out.Latest = &v
+	}
+	if !out.ShowsCost {
+		out.CostMicros, out.RunSeconds = 0, 0
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // GET /api/projects/{id}/cloud-snapshots
@@ -655,6 +743,7 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 	}
 	out := protocol.CloudSandboxDetail{Sandbox: s.cloud.View(row), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
 		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
+	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
 			out.Events = append(out.Events, sandbox.EventView(e))

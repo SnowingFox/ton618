@@ -168,3 +168,22 @@ func (d *DB) CloudThreadsAtCwd(ctx context.Context, workspaceID, path string) ([
 	}
 	return out, rows.Err()
 }
+
+// GetWorkspaceCloudDefaultSize is the workspace's default cloud sandbox size ("" = deployment's).
+func (d *DB) GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error) {
+	var size string
+	err := d.pool.QueryRow(ctx, `SELECT cloud_default_size FROM workspaces WHERE id = $1`, workspaceID).Scan(&size)
+	return size, mapNotFound(err)
+}
+
+// SetWorkspaceCloudDefaultSize stores the workspace's default cloud sandbox size (TON-209).
+func (d *DB) SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error {
+	tag, err := d.pool.Exec(ctx, `UPDATE workspaces SET cloud_default_size = $2, updated_at = NOW() WHERE id = $1`, workspaceID, size)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

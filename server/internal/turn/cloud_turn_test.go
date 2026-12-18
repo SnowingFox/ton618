@@ -317,3 +317,44 @@ func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 		t.Fatalf("turn setup status = %+v", saved)
 	}
 }
+
+// TON-209 (captain check 2): a cloud thread created before the fix still carries a Mac cwd; its
+// next turn runs in the sandbox worktree and rewrites thread.cwd to the sandbox path.
+func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudTurnEnv(t, bareRemote(t), nil)
+	th := e.f.store.threads["th-cloud"]
+	th.Cwd = "/Users/me/dev/skills" // the project's Mac folder, left over from before the fix
+	e.f.store.threads["th-cloud"] = th
+	if _, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	reqs := *e.reqs
+	if len(reqs) != 1 {
+		t.Fatalf("harness runs = %d", len(reqs))
+	}
+	got := e.f.store.threads["th-cloud"]
+	if strings.HasPrefix(reqs[0].Cwd, "/Users/") || strings.HasPrefix(got.Cwd, "/Users/") {
+		t.Fatalf("turn cwd %q / thread cwd %q still a device path", reqs[0].Cwd, got.Cwd)
+	}
+	if got.WorktreePath == "" || reqs[0].Cwd != got.WorktreePath {
+		t.Fatalf("turn cwd %q, want the sandbox worktree %q", reqs[0].Cwd, got.WorktreePath)
+	}
+	st := e.lastCheckout()
+	if st == nil || st.Sandbox == nil || st.Sandbox.NoCode {
+		t.Fatalf("a repo project has code: %+v", st)
+	}
+	byID := map[string]protocol.CheckoutStep{}
+	for _, s := range st.Steps {
+		byID[s.ID] = s
+	}
+	if s := byID[protocol.CheckoutStepGitFetch]; s.Status != protocol.CheckoutStepCompleted || !strings.HasPrefix(s.Detail, "@ ") {
+		t.Fatalf("fetch step = %+v, want completed with the commit", s)
+	}
+	if s := byID[protocol.CheckoutStepSnapshot]; s.Status != protocol.CheckoutStepSkipped || s.Detail == "" {
+		t.Fatalf("snapshot step = %+v, want a skipped line with its reason", s)
+	}
+}

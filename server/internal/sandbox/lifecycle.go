@@ -621,8 +621,10 @@ func (l *lease) heartbeat(requestID string) {
 			}
 			if e := l.s.entry(r.ServiceID); e != nil && e.driver != nil {
 				if _, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: requestID}, r.ProviderRef, l.s.cfg.TurnLeaseTTL); err == nil {
+					// Broadcast the new deadline: the footer's "Ends in" follows the keep-alive
+					// (TON-209; it used to be written silently and the popover froze).
 					exp := l.s.now().Add(l.s.cfg.TurnLeaseTTL)
-					_, _ = l.s.db.TransitionCloudSandbox(ctx, l.id, -1, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp)}, nil)
+					_, _ = l.s.forceTransition(ctx, l.id, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp)}, nil)
 				} else {
 					l.s.logSandbox(r, "heartbeat: %v", err)
 					l.s.recordCallFailure(ctx, e, err)
