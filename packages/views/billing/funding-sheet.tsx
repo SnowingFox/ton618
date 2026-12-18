@@ -179,15 +179,15 @@ export function FundingSheet({
 
   const title = needsLlm
     ? "Add credits for Official models"
-    : "Cloud machines need credits or a plan";
+    : "Cloud needs credits or a plan";
 
   const subtitle = checkoutUnavailable
     ? needsLlm
-      ? "Official models and cloud machines run on workspace credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
-      : "Cloud machines run on a plan or a credit balance. Running locally on Desktop or an SSH devbox costs $0."
+      ? "Official models and Cloud run on workspace credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
+      : "Cloud runs on a plan or a credit balance. Running locally on Desktop or an SSH devbox costs $0."
     : needsLlm
       ? "Official models are billed to your workspace's credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
-      : "Choose a plan with included cloud machine minutes or add a credit balance to start cloud machines. Running locally on Desktop or an SSH devbox costs $0.";
+      : "Choose a plan with included cloud hours or add a credit balance to run in the cloud. Running locally on Desktop or an SSH devbox costs $0.";
 
   const quickPlans = React.useMemo(() => {
     const source =

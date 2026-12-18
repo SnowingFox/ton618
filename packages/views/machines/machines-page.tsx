@@ -1,30 +1,18 @@
 import * as React from "react";
-import { useParams, useSearchParams } from "react-router-dom";
-import { Cloud, Laptop, Plus } from "lucide-react";
-import {
-  useDevices,
-  useMachines,
-  useMachinesConfig,
-  useNodes,
-  useTargets,
-  type MachineView,
-} from "@ton618/core";
-import { Button, SettingsCard, SettingsSection, cn } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { useSearchParams } from "react-router-dom";
+import { ChevronRight, Cloud, Laptop, Plus } from "lucide-react";
+import { isAdminPrincipal, useCloudConfig, useDevices, useNodes, useTargets, useWhoAmI } from "@ton618/core";
+import { Button, SettingsCard, SettingsSection, Skeleton, cn } from "@ton618/ui";
+import { AppLink } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
+import { cloudDevicesRow } from "../cloud/cloud-model";
 import {
   AddDeviceDialog,
   ConnectedDeviceRows,
   PairingRequestsBanner,
 } from "./devices-section";
-import { MachineCard, MachineCardSkeleton } from "./machine-card";
-import { MachineDetailSheet } from "./machine-detail-sheet";
-import { describeLifecyclePolicy, resolveDisplayStatus } from "./machine-model";
-import { NewMachineDialog } from "./new-machine-dialog";
-import { useNow, useSkeletonCount } from "./use-live-ui";
-import { useThreadLayout } from "../thread/use-thread-layout";
 
 function SectionActionButton({
   label,
@@ -42,41 +30,22 @@ function SectionActionButton({
 }
 
 /**
- * Devices: cloud machines (lifecycle: sleep, wake, checkpoints) and your devices (this
- * computer, connected computers and SSH hosts, TON-160: one list, one Add a device).
+ * Devices: one quiet Cloud row (provider, running count, link to Cloud history) and your devices
+ * (this computer, connected computers and SSH hosts, TON-160: one list, one Add a device). Cloud
+ * machines are operator-only since TON-204 and are not listed here.
  */
 export function MachinesPage(): React.JSX.Element {
-  const { machineId } = useParams<{ machineId?: string }>();
-  const nav = useNavigation();
-  const layout = useThreadLayout();
-  const configQuery = useMachinesConfig();
-  const machinesQuery = useMachines();
   const targetsQuery = useTargets();
   const nodesQuery = useNodes();
   const devicesQuery = useDevices();
 
-  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   // `/devices?pair=CODE` (the link `ton618-daemon pair` prints) opens that approval.
   const [searchParams] = useSearchParams();
   // `/devices?approve=code` (what a multi-tenant server prints, TON-121) opens the code dialog.
   const pairCode = searchParams.get("pair") ?? (searchParams.get("approve") === "code" ? "" : null);
 
-  const machines = machinesQuery.data ?? [];
-  const machineSkeletons = useSkeletonCount("machines", machinesQuery.data?.length);
-  const sizes = configQuery.data?.sizes ?? [];
-  const policy = configQuery.data?.policy;
-  const policyLine = policy ? describeLifecyclePolicy(policy) : "";
-  // Machines off on this server (prod today): one quiet line, no New action, no empty table.
-  const machinesOff = configQuery.data?.enabled === false && machines.length === 0;
-  // A countdown is on screen only while some machine is idle or kept awake.
-  const ticking = machines.some((m) => {
-    const status = resolveDisplayStatus(m);
-    return status === "idle" || status === "active";
-  });
-  const now = useNow(1000, ticking);
-
-  const devboxTargets = (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t));
+  const devboxTargets = (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t) && t.kind !== "cloud");
   // SSH hosts are device rows (ConnectedDeviceRows) since TON-160; their targets aren't listed.
   const localTargets = devboxTargets.filter((t) => t.kind === "local");
   const embeddedNode = (nodesQuery.data ?? []).find((n) => n.embedded);
@@ -87,81 +56,14 @@ export function MachinesPage(): React.JSX.Element {
   const noDevice =
     !targetsQuery.isLoading && !devicesQuery.isLoading && ownTargets.length === 0 && pairedDevices.length === 0;
 
-  const openMachine = (machine: MachineView) => nav.push(`/devices/${machine.id}`);
-  const closeMachine = () => nav.push("/devices");
-
   return (
     <div data-slot="machines-page" className="flex min-h-0 flex-1 flex-col">
       <TopBar title="Devices" />
 
-      <div ref={layout.containerRef} className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
           <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-6">
-            {/* Cloud machines */}
-            <SettingsSection
-              title="Cloud machines"
-              count={machines.length > 0 ? machines.length : undefined}
-              description={
-                machinesOff
-                  ? "Linux boxes that sleep when idle and wake on the next message."
-                  : policyLine
-                    ? `${policyLine}.`
-                    : "Sleep when idle and wake on the next message. You pay only while awake."
-              }
-              action={
-                machinesOff ? undefined : (
-                  <SectionActionButton
-                    label="New"
-                    onClick={() => setNewMachineOpen(true)}
-                  />
-                )
-              }
-            >
-              {machinesOff ? (
-                <div
-                  data-slot="machines-off"
-                  className="flex items-center justify-center gap-2 rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-5 text-caption text-muted-foreground-2"
-                >
-                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
-                  <span>Cloud machines are turned off on this server.</span>
-                </div>
-              ) : (
-              <SettingsCard>
-                {machinesQuery.isLoading ? (
-                  Array.from({ length: machineSkeletons }, (_, i) => (
-                    <MachineCardSkeleton key={i} />
-                  ))
-                ) : machinesQuery.isError && machines.length === 0 ? (
-                  <EmptyMachines
-                    title="Couldn't load cloud machines"
-                    body={machinesQuery.error?.message ?? "Try again in a moment."}
-                  />
-                ) : machines.length === 0 ? (
-                  <EmptyMachines
-                    title="No cloud machines yet"
-                    body="A cloud machine gives a thread its own Linux box with your project's environment. It sleeps when idle and costs nothing asleep."
-                    action={
-                      <Button size="xs" variant="outline" onClick={() => setNewMachineOpen(true)}>
-                        <Plus className="size-3" />
-                        <span>New cloud machine</span>
-                      </Button>
-                    }
-                  />
-                ) : (
-                  machines.map((machine) => (
-                    <MachineCard
-                      key={machine.id}
-                      machine={machine}
-                      size={sizes.find((s) => s.id === machine.size)}
-                      now={now}
-                      selected={machine.id === machineId}
-                      onOpen={() => openMachine(machine)}
-                    />
-                  ))
-                )}
-              </SettingsCard>
-              )}
-            </SettingsSection>
+            <CloudDevicesRow />
 
             {/* Your devices (this computer + any connected machines) */}
             <SettingsSection
@@ -199,39 +101,75 @@ export function MachinesPage(): React.JSX.Element {
             </SettingsSection>
           </div>
         </div>
-
-        {machineId && (
-          <MachineDetailSheet
-            key={machineId}
-            machineId={machineId}
-            presentation={layout.mode}
-            now={now}
-            onClose={closeMachine}
-          />
-        )}
       </div>
 
-      <NewMachineDialog open={newMachineOpen} onOpenChange={setNewMachineOpen} />
       <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
     </div>
   );
 }
 
-function EmptyMachines({
-  title,
-  body,
-  action,
-}: {
-  title: string;
-  body: string;
-  action?: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className={cn("flex flex-col items-center gap-2 px-6 py-8 text-center")}>
-      <Cloud className="size-6 text-muted-foreground-3" />
-      <p className="text-caption font-medium text-foreground">{title}</p>
-      <p className="max-w-md text-micro leading-relaxed text-muted-foreground-2">{body}</p>
-      {action}
+/**
+ * The one quiet Cloud row (TON-204, design §8.2): "☁ Cloud   E2B · 2 running   History ›". No zero
+ * counts; "Not set up" when the server has no provider (admins get a pointer to the operator
+ * docs). The whole row opens Cloud history. Same height while loading.
+ */
+export function CloudDevicesRow(): React.JSX.Element {
+  const configQuery = useCloudConfig();
+  const whoami = useWhoAmI();
+  const view = cloudDevicesRow(configQuery.data);
+  const isAdmin = isAdminPrincipal(whoami.data);
+  const loading = configQuery.isLoading;
+
+  const body = (
+    <>
+      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] border-[0.5px] border-border-1 bg-secondary/50 text-muted-foreground-1">
+        <Cloud className="size-3.5" strokeWidth={1.75} />
+      </span>
+      <span className="w-20 shrink-0 text-label font-medium text-foreground">Cloud</span>
+      {loading ? (
+        <Skeleton className="h-3.5 w-28 rounded-[3px]" />
+      ) : (
+        <span className="flex min-w-0 flex-1 items-center gap-2 text-caption text-muted-foreground-2">
+          <span className="truncate tabular-nums">{view.summary}</span>
+          {view.problem && (
+            <>
+              <span aria-hidden className="text-muted-foreground-3">·</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-fg/60" />
+                <span className="truncate">{view.problem}</span>
+              </span>
+            </>
+          )}
+          {!view.enabled && isAdmin && (
+            <>
+              <span aria-hidden className="text-muted-foreground-3">·</span>
+              <span className="truncate text-muted-foreground-3">Set TON618_CLOUD_PROVIDER to turn it on</span>
+            </>
+          )}
+        </span>
+      )}
+      {(view.enabled || loading) && (
+        <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground-2 transition-colors group-hover/cloud:text-foreground">
+          History
+          <ChevronRight className="size-3.5" />
+        </span>
+      )}
+    </>
+  );
+
+  const rowClass =
+    "group/cloud flex h-12 w-full min-w-0 items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-3.5 shadow-card outline-none";
+  return view.enabled || loading ? (
+    <AppLink
+      to="/devices/cloud"
+      data-slot="devices-cloud-row"
+      className={cn(rowClass, "cursor-pointer transition-colors duration-100 hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25")}
+    >
+      {body}
+    </AppLink>
+  ) : (
+    <div data-slot="devices-cloud-row" data-enabled="false" className={rowClass}>
+      {body}
     </div>
   );
 }

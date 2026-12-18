@@ -185,7 +185,7 @@ export function PairingRequestsBanner({
               </span>
               <span className="truncate font-mono text-micro text-muted-foreground-2">
                 {pairing.hostname} · {pairing.os}/{pairing.arch}
-                {pairing.kind === "pool" ? " · hosts cloud machines" : ""}
+                {pairing.kind === "pool" ? " · shared" : ""}
               </span>
             </div>
             <Button
@@ -421,7 +421,7 @@ function ApprovePairingDialog({
           <div className="flex flex-col gap-1.5">
             <span className="text-caption text-muted-foreground-1">Scope</span>
             {pairing?.kind === "pool" ? (
-              <span className="text-caption text-foreground">Shared · hosts cloud machines</span>
+              <span className="text-caption text-foreground">Shared device</span>
             ) : (
               <>
                 <AccessToggle

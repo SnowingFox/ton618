@@ -268,7 +268,7 @@ function CreditSourcesCard({
         ) : account.outOfCreditsPolicy === "allow_overdraft" ? (
           "Overdraft allowed"
         ) : (
-          "Official models and cloud machines pause when credits run out"
+          "Official models and Cloud pause when credits run out"
         )
       }
     >

@@ -89,7 +89,7 @@ export function deviceRowView(
     return {
       state: "connected",
       label: "Online",
-      detail: device.kind === "pool" ? "Hosts cloud machines" : runs,
+      detail: device.kind === "pool" ? "Shared device" : runs,
       fragile: device.runsAs === "terminal",
     };
   }

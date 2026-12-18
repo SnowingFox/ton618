@@ -132,7 +132,7 @@ describe("ThreadsListPage", () => {
       ],
     ]);
     expect(html.split('aria-label="Device"').length - 1).toBe(1);
-    expect(html.split('aria-label="Cloud machine"').length - 1).toBe(1);
+    expect(html.split('aria-label="Cloud"').length - 1).toBe(1);
     expect(html).not.toContain("lucide-message-square");
   });
 

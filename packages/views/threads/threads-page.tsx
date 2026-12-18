@@ -403,10 +403,10 @@ function ThreadsPageRow({
               waiting={isThreadWaiting(thread)}
               showFailed
               size={14}
-              title={onCloud ? "Cloud machine" : (target?.name ?? "Device")}
+              title={onCloud ? "Cloud" : (target?.name ?? "Device")}
               restIcon={
                 <EnvIcon
-                  aria-label={onCloud ? "Cloud machine" : "Device"}
+                  aria-label={onCloud ? "Cloud" : "Device"}
                   strokeWidth={1.75}
                   className="size-3.5 text-muted-foreground-2"
                 />

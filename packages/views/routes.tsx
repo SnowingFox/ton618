@@ -4,6 +4,7 @@ import { useThread } from "@ton618/core";
 import { AdminLayout } from "./admin/admin-layout";
 import { AutomationDetailPage } from "./automations/automation-detail-page";
 import { AutomationsBoard, AutomationsPage } from "./automations/automations-page";
+import { CloudHistoryPage } from "./cloud/cloud-history-page";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
@@ -26,10 +27,12 @@ function ThreadRoute(): React.JSX.Element {
   return <ThreadPage />;
 }
 
-/** Old `/machines/:id` links land on the same device under `/devices`. */
+/**
+ * Cloud machines are operator-only now (TON-204): old `/devices/:id` and `/machines/:id` links
+ * land on Devices. Operators find machines under Admin.
+ */
 function MachineRedirect(): React.JSX.Element {
-  const { machineId } = useParams<{ machineId: string }>();
-  return <Navigate to={machineId ? `/devices/${machineId}` : "/devices"} replace />;
+  return <Navigate to="/devices" replace />;
 }
 
 /** /automations/new?template=<id>: the list with the New automation dialog open, prefilled. */
@@ -76,7 +79,9 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
       <Route path="/devices" element={<MachinesPage />} />
-      <Route path="/devices/:machineId" element={<MachinesPage />} />
+      <Route path="/devices/cloud" element={<CloudHistoryPage />} />
+      <Route path="/devices/cloud/:sandboxId" element={<CloudHistoryPage />} />
+      <Route path="/devices/:machineId" element={<MachineRedirect />} />
       <Route path="/machines" element={<Navigate to="/devices" replace />} />
       <Route path="/machines/:machineId" element={<MachineRedirect />} />
       <Route path="/devboxes" element={<Navigate to="/devices" replace />} />

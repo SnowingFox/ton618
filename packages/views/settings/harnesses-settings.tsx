@@ -122,7 +122,7 @@ export function HarnessesSettings(): React.JSX.Element {
       ) : targets.length === 0 ? (
         <MatrixMessage
           title="No devices or devboxes yet"
-          body="Cloud machines set up their harnesses on their own. This page installs them on computers and devboxes you connect."
+          body="Cloud sandboxes come with the harnesses installed. This page installs them on computers and devboxes you connect."
           action={
             <AppLink to="/devices" className={buttonVariants({ variant: "outline", size: "xs" })}>
               Open Devices

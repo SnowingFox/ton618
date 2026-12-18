@@ -414,7 +414,7 @@ export function FlowsFolder({ page }: { page: DevToolPage }): React.JSX.Element 
           Preview sign-in page (stay signed in)
         </DevButton>
       </div>
-      <Note>Funding sheet: sign in as Out of credits, pick a cloud machine on Home and send.</Note>
+      <Note>Funding sheet: sign in as Out of credits, pick Cloud on Home and send.</Note>
     </Folder>
   );
 }

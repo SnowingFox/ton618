@@ -326,7 +326,7 @@ function DesktopServerConnectionSection({
             description={
               conn.signedIn
                 ? conn.relayOnline
-                  ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your cloud machines.`
+                  ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your Cloud sandboxes.`
                   : "Signed in; enroll or reconnect to relay your local Magpie."
                 : "Sign in in your browser to link this Desktop app via ton618://."
             }

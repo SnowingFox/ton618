@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  ChevronRight,
   FileCode2,
   GitBranch,
   History,
@@ -10,25 +9,19 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  useCloudConfig,
   useEnvironmentVersions,
-  useMachinesConfig,
-  usePrebuild,
-  usePrebuilds,
   useProjectEnvironment,
   useRollbackEnvironment,
-  useStartPrebuild,
   useSyncEnvironmentRepo,
   useUpdateProjectEnvironment,
   useCanChangeWorkspaceConfig,
   ADMIN_ONLY_HINT,
   type Environment,
-  type Prebuild,
   type Project,
 } from "@ton618/core";
 import {
   Button,
-  DotGridLoader,
-  DurationRoll,
   Input,
   Label,
   Select,
@@ -41,20 +34,18 @@ import {
   SettingsSection,
   Skeleton,
   Switch,
-  TextShimmer,
   Textarea,
   cn,
-  formatDuration,
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
-import { formatSizeSpec } from "../machines/machine-model";
 import { LineStrut } from "../machines/machine-status";
-import { useNow, useSkeletonCount } from "../machines/use-live-ui";
+import { useSkeletonCount } from "../machines/use-live-ui";
+import { formatCloudSizeSpec, formatRetention } from "../cloud/cloud-model";
+import { CloudSnapshotsList } from "./cloud-snapshots-list";
 import {
   INITIALIZE_TIMEOUT_DEFAULT,
-  PREBUILD_TRIGGER_LABEL,
   REFRESH_TIMEOUT_DEFAULT,
   STARTUP_TIMEOUT_DEFAULT,
   draftToSpec,
@@ -62,8 +53,6 @@ import {
   emptyCommandDraft,
   emptyRepoDraft,
   emptyTaskDraft,
-  prebuildElapsedMs,
-  prebuildStatusMeta,
   specToDraft,
   validateDraft,
   type CommandDraft,
@@ -74,7 +63,7 @@ import {
 
 const PROJECT_SIZE_DEFAULT = "__default__";
 
-/** Project → "Dev environment" tab: the machine recipe for this project's cloud machines. */
+/** Project → "Dev environment" tab: the setup recipe for this project's cloud sandboxes. */
 export function ProjectEnvironmentTab({ project }: { project: Project }): React.JSX.Element {
   const envQuery = useProjectEnvironment(project.id);
   const env = envQuery.data;
@@ -105,7 +94,7 @@ function EnvironmentEditor({
 }): React.JSX.Element {
   const update = useUpdateProjectEnvironment();
   const sync = useSyncEnvironmentRepo();
-  const configQuery = useMachinesConfig();
+  const configQuery = useCloudConfig();
 
   const saved = React.useMemo(() => specToDraft(env.spec), [env.spec]);
   const [draft, setDraft] = React.useState<EnvironmentDraft>(saved);
@@ -152,7 +141,10 @@ function EnvironmentEditor({
     );
   };
 
+  const snapshotExpiry = formatRetention(configQuery.data?.limits.snapshotExpireAfterSeconds);
+  // Cloud size comes from the deployment's ladder (TON618_CLOUD_SIZES); default is its default.
   const sizes = configQuery.data?.sizes ?? [];
+  const defaultSize = sizes.find((s) => s.id === configQuery.data?.defaultSize);
   const selectedSize = sizes.find((s) => s.id === draft.size);
 
   return (
@@ -192,16 +184,18 @@ function EnvironmentEditor({
       <form onSubmit={handleSave} className="flex flex-col gap-6">
         <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
           <SettingsSection
-            title="Machine"
-            description="New machines and snapshot builds use this size. Running machines keep theirs."
+            title="Cloud"
+            description="New cloud sandboxes and the project snapshot use this size. Running sandboxes keep theirs."
           >
             <SettingsCard>
               <SettingsRow
-                title="Size"
+                title="Cloud size"
                 description={
                   selectedSize
-                    ? `${formatSizeSpec(selectedSize)} · ${selectedSize.diskGb} GB disk`
-                    : "Uses the workspace default (Large)."
+                    ? formatCloudSizeSpec(selectedSize)
+                    : defaultSize
+                      ? `Default: ${defaultSize.label} · ${formatCloudSizeSpec(defaultSize)}`
+                      : "Uses the server's default size."
                 }
                 control={
                   <Select
@@ -217,9 +211,8 @@ function EnvironmentEditor({
                     <SelectContent>
                       <SelectItem value={PROJECT_SIZE_DEFAULT}>Default</SelectItem>
                       {sizes.map((s) => (
-                        <SelectItem key={s.id} value={s.id} disabled={s.locked}>
+                        <SelectItem key={s.id} value={s.id}>
                           {s.label}
-                          {s.locked ? " (locked)" : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -379,38 +372,32 @@ function EnvironmentEditor({
             </SettingsCard>
           </SettingsSection>
 
+        </fieldset>
+
+        {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
+            rebuild, everyone reads logs) even when the setup comes from the repository file. */}
           <SettingsSection
-            title="Snapshots"
-            description="Prebuild a machine image so new machines boot ready to work. The hourly check rebuilds when commits, setup or size change."
+            title="Cloud snapshots"
+            description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
+              snapshotExpiry ? ` Unused snapshots expire after ${snapshotExpiry}.` : ""
+            }`}
           >
             <SettingsCard>
+              <CloudSnapshotsList projectId={project.id} canRebuild={isAdmin} />
               <SettingsRow
-                title="Snapshot this environment"
-                description="Enabling doesn't build right away; the hourly check picks it up, or use Build now."
+                title="Use cloud snapshots"
+                description="Rebuilt on setup, lockfile or size changes, or with Rebuild. Off: every sandbox sets up from scratch."
                 control={
                   <Switch
                     checked={draft.prebuildEnabled}
                     disabled={readOnly}
+                    aria-label="Use cloud snapshots"
                     onCheckedChange={(checked) => patch({ prebuildEnabled: Boolean(checked) })}
-                  />
-                }
-              />
-              <SettingsRow
-                title="Also snapshot smaller machine sizes"
-                description="Builds an image per disk tier so smaller machines boot from a snapshot too."
-                control={
-                  <Switch
-                    checked={draft.prebuildEnabled && draft.prebuildSmallerSizes}
-                    disabled={readOnly || !draft.prebuildEnabled}
-                    onCheckedChange={(checked) =>
-                      patch({ prebuildSmallerSizes: Boolean(checked) })
-                    }
                   />
                 }
               />
             </SettingsCard>
           </SettingsSection>
-        </fieldset>
 
         {!readOnly && (
           <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card/95 px-3 py-2 shadow-card backdrop-blur-xs">
@@ -443,7 +430,6 @@ function EnvironmentEditor({
         )}
       </form>
 
-      <PrebuildsPanel env={env} />
       <VersionHistory env={env} readOnly={readOnly} repoOwned={repoOwned} />
     </div>
   );
@@ -809,201 +795,7 @@ function CommandRow({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Prebuilds
-// ---------------------------------------------------------------------------
-
-function PrebuildStatusDot({ status }: { status: Prebuild["status"] }): React.JSX.Element {
-  const meta = prebuildStatusMeta(status);
-  if (meta.live && status === "building") {
-    return <DotGridLoader size={10} label={meta.label} className="text-muted-foreground-1" />;
-  }
-  return (
-    <span
-      aria-label={meta.label}
-      className={cn("inline-block size-1.5 shrink-0 rounded-full", meta.dotClass)}
-    />
-  );
-}
-
-function PrebuildsPanel({ env }: { env: Environment }): React.JSX.Element {
-  const prebuildsQuery = usePrebuilds(env.id);
-  const start = useStartPrebuild();
-  const prebuilds = prebuildsQuery.data ?? [];
-  const current = env.currentPrebuild ?? prebuilds.find((p) => p.isCurrent);
-  const live = prebuilds.some((p) => prebuildStatusMeta(p.status).live);
-  const now = useNow(1000, live);
-  const [openId, setOpenId] = React.useState<string | null>(null);
-
-  const run = (test: boolean) =>
-    start.mutate(
-      { environmentId: env.id, test },
-      {
-        onSuccess: (p) => {
-          setOpenId(p.id);
-          toast.success(test ? "Test build started" : "Build started");
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
-
-  return (
-    <SettingsSection
-      title="Snapshot builds"
-      description="Build history keeps each setup phase's log. A failed build leaves the previous snapshot serving."
-      action={
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={start.isPending}
-            title="Runs the full build without activating the result"
-            onClick={() => run(true)}
-          >
-            Test build
-          </Button>
-          <Button size="xs" variant="outline" disabled={start.isPending} onClick={() => run(false)}>
-            Build now
-          </Button>
-        </div>
-      }
-    >
-      <SettingsCard>
-        <div className="flex items-center gap-3 px-4 py-3">
-          <span className="text-caption text-muted-foreground-2">Current snapshot</span>
-          {current ? (
-            <span className="flex min-w-0 items-center gap-2 text-caption text-foreground">
-              <PrebuildStatusDot status={current.status} />
-              <span className="truncate">
-                {prebuildStatusMeta(current.status).label} · v{current.envVersion} ·{" "}
-                {current.sizeTier} GB tier · {formatRelativeTimeAgo(current.completedAt ?? current.createdAt)}
-              </span>
-            </span>
-          ) : (
-            <span className="text-caption text-muted-foreground-3">
-              {env.prebuildEnabled ? "None yet" : "Snapshots are off"}
-            </span>
-          )}
-        </div>
-
-        {prebuildsQuery.isLoading ? (
-          <>
-            <PrebuildRowSkeleton />
-            <PrebuildRowSkeleton />
-          </>
-        ) : prebuilds.length === 0 ? (
-          <div className="px-4 py-5 text-center text-caption text-muted-foreground-2">
-            No builds yet.
-          </div>
-        ) : (
-          prebuilds.map((p) => (
-            <PrebuildRow
-              key={p.id}
-              prebuild={p}
-              now={now}
-              open={openId === p.id}
-              onToggle={() => setOpenId((id) => (id === p.id ? null : p.id))}
-            />
-          ))
-        )}
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
-function PrebuildRow({
-  prebuild,
-  now,
-  open,
-  onToggle,
-}: {
-  prebuild: Prebuild;
-  now: number;
-  open: boolean;
-  onToggle: () => void;
-}): React.JSX.Element {
-  const meta = prebuildStatusMeta(prebuild.status);
-  const elapsed = prebuildElapsedMs(prebuild, now);
-  return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-row-hover"
-      >
-        <ChevronRight
-          className={cn(
-            "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150",
-            open && "rotate-90",
-          )}
-        />
-        <span className="flex w-24 shrink-0 items-center gap-1.5 text-caption">
-          <PrebuildStatusDot status={prebuild.status} />
-          {meta.live ? (
-            <TextShimmer tone="secondary">{meta.label}</TextShimmer>
-          ) : (
-            <span className={prebuild.status === "failed" ? "text-destructive" : "text-foreground"}>
-              {meta.label}
-            </span>
-          )}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
-          v{prebuild.envVersion} · {PREBUILD_TRIGGER_LABEL[prebuild.trigger] ?? prebuild.trigger}
-          {prebuild.isCurrent ? " · current" : ""}
-          {prebuild.error ? ` · ${prebuild.error}` : ""}
-        </span>
-        <span className="w-[88px] shrink-0 text-right text-micro text-muted-foreground-2 tabular-nums">
-          {elapsed === undefined ? (
-            "—"
-          ) : meta.live ? (
-            <DurationRoll ms={elapsed} align="end" />
-          ) : (
-            formatDuration(elapsed)
-          )}
-        </span>
-        <span className="w-16 shrink-0 text-right text-micro text-muted-foreground-3">
-          {formatRelativeTimeAgo(prebuild.createdAt)}
-        </span>
-      </button>
-      {open && <PrebuildLog id={prebuild.id} />}
-    </div>
-  );
-}
-
-function PrebuildLog({ id }: { id: string }): React.JSX.Element {
-  const query = usePrebuild(id);
-  const ref = React.useRef<HTMLPreElement>(null);
-  const log = query.data?.log ?? "";
-  const live = query.data ? prebuildStatusMeta(query.data.status).live : false;
-
-  // Follow the tail while the build runs, unless the user scrolled up.
-  React.useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || !live) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [log, live]);
-
-  return (
-    <div className="px-4 pb-3">
-      {query.isLoading ? (
-        <Skeleton className="h-48 w-full rounded-md" />
-      ) : (
-        <pre
-          ref={ref}
-          data-slot="prebuild-log"
-          className="h-48 overflow-auto rounded-md border-[0.5px] border-border-1 bg-section px-3 py-2 font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-muted-foreground-1"
-        >
-          {log || (live ? "Waiting for output…" : "No log output.")}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-function PrebuildRowSkeleton(): React.JSX.Element {
+function VersionRowSkeleton(): React.JSX.Element {
   return (
     <div className="flex items-center gap-3 px-4 py-2.5" aria-hidden="true">
       <Skeleton className="size-3 rounded-[3px]" />
@@ -1040,8 +832,8 @@ function VersionHistory({
       <SettingsCard>
         {versionsQuery.isLoading ? (
           <>
-            <PrebuildRowSkeleton />
-            <PrebuildRowSkeleton />
+            <VersionRowSkeleton />
+            <VersionRowSkeleton />
           </>
         ) : versions.length === 0 ? (
           <div className="px-4 py-5 text-center text-caption text-muted-foreground-2">

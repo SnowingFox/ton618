@@ -1,7 +1,7 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
-  useBillingUsage,
+  useUsageSummary,
   useModels,
   useProbeQuotas,
   useQuotas,
@@ -36,11 +36,14 @@ import {
 import {
   BreakdownCard,
   DailyActivityCard,
-  MachineBreakdownCard,
+  CloudUsageCard,
   TokenMixCard,
   UsageStatGrid,
 } from "./usage/usage-sections";
 import { UsageSummarySections } from "./usage/usage-summary-sections";
+import { localTimeZone } from "./usage/usage-summary-model";
+import { cloudDailyPoints } from "../cloud/cloud-model";
+import { AppLink } from "../navigation";
 import { UsageTurnsTable } from "./usage/usage-turns-table";
 
 const TURN_LIMIT_STEPS = [200, 500] as const;
@@ -91,14 +94,20 @@ export function UsageSettings(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [range.range, range.from, range.to],
   );
-  const billingDailyQuery = useBillingUsage({
-    ...billingBounds,
-    groupBy: "day",
-  });
-  const billingMachineQuery = useBillingUsage({
-    ...billingBounds,
-    groupBy: "machine",
-  });
+  // Cloud sandbox time over the same range comes with the usage summary (TON-204).
+  // The summary allows at most 400 days ("All" starts in 2020): clamp to the last 399.
+  const cloudBounds = React.useMemo(() => {
+    const minFrom = Date.parse(billingBounds.to) - 399 * DAY_MS;
+    return Date.parse(billingBounds.from) < minFrom
+      ? { ...billingBounds, from: new Date(minFrom).toISOString() }
+      : billingBounds;
+  }, [billingBounds]);
+  const cloudSummaryQuery = useUsageSummary({ ...cloudBounds, bucket: "day", tz: localTimeZone() });
+  const cloudUsage = cloudSummaryQuery.data?.cloud;
+  const cloudDaily = React.useMemo(
+    () => cloudDailyPoints(cloudSummaryQuery.data?.buckets ?? [], cloudSummaryQuery.data?.cloud),
+    [cloudSummaryQuery.data],
+  );
 
   const modelsQuery = useModels({ staleTime: 5 * 60_000 });
   const modelNames = React.useMemo(() => {
@@ -193,8 +202,9 @@ export function UsageSettings(): React.JSX.Element {
         <UsageStatGrid
           totals={data?.totals}
           loading={usageQuery.isLoading}
-          machineTotals={billingDailyQuery.data?.totals}
-          machineLoading={billingDailyQuery.isLoading}
+          cloud={cloudUsage}
+          cloudLoading={cloudSummaryQuery.isLoading}
+          cloudError={cloudSummaryQuery.isError}
         />
 
         <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
@@ -204,7 +214,7 @@ export function UsageSettings(): React.JSX.Element {
 
         <DailyActivityCard
           daily={data?.daily ?? []}
-          machineDaily={billingDailyQuery.data?.buckets ?? []}
+          cloudDaily={cloudDaily}
           rangeState={range}
           rangeLabel={rangeLabel}
         />
@@ -217,9 +227,17 @@ export function UsageSettings(): React.JSX.Element {
             rows={data?.byModel ?? []}
             labelFor={modelLabel}
           />
-          <MachineBreakdownCard
-            buckets={billingMachineQuery.data?.buckets ?? []}
-            loading={billingMachineQuery.isLoading}
+          <CloudUsageCard
+            cloud={cloudUsage}
+            loading={cloudSummaryQuery.isLoading}
+            error={cloudSummaryQuery.isError ? cloudSummaryQuery.error?.message || "Couldn't load Cloud usage" : undefined}
+            historyLink={
+              cloudUsage ? (
+                <AppLink to="/devices/cloud" className="transition-colors hover:text-foreground">
+                  Cloud history
+                </AppLink>
+              ) : undefined
+            }
           />
         </div>
 

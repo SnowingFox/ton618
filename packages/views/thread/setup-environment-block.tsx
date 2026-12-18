@@ -1,9 +1,7 @@
 import * as React from "react";
 import {
   useConnectGitHubIntegration,
-  useCreateMachine,
   useGitHubIntegration,
-  useMachinesConfig,
   usePlatform,
   useRetryCheckout,
   useUpdateThread,
@@ -11,6 +9,8 @@ import {
 } from "@ton618/core";
 import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
+import { CopyableId } from "../cloud/cloud-state";
+import { runtimeSwitchError, shortRequestId } from "../cloud/cloud-model";
 import {
   formatSettledSetupDuration,
   setupStepPhrase,
@@ -122,8 +122,18 @@ function SetupReadyRow({
       <CollapsibleStep
         action={view.title}
         details={
-          duration ? (
-            <span className="text-muted-foreground-3 tabular-nums">{duration}</span>
+          view.sandboxNote || duration ? (
+            <span className="inline-flex min-w-0 items-baseline gap-1.5">
+              {view.sandboxNote && (
+                <>
+                  <span className="text-muted-foreground-3">·</span>
+                  <span data-slot="setup-sandbox-note" className="min-w-0 truncate">
+                    {view.sandboxNote}
+                  </span>
+                </>
+              )}
+              {duration && <span className="shrink-0 text-muted-foreground-3 tabular-nums">{duration}</span>}
+            </span>
           ) : undefined
         }
         tone="tertiary"
@@ -164,7 +174,24 @@ function SetupErrorLineForView({
         title={view.title}
         reason={view.errorReason}
         fullMessage={view.error}
-        action={action}
+        action={
+          view.requestId ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground-2">
+                <span className="shrink-0">Request ID</span>
+                <CopyableId value={view.requestId} display={shortRequestId(view.requestId)} label="Request ID" iconAlways className="shrink-0 text-[12px]" />
+              </span>
+              {action && (
+                <span aria-hidden="true" className="text-muted-foreground-3">
+                  ·
+                </span>
+              )}
+              {action}
+            </span>
+          ) : (
+            action
+          )
+        }
         live
       />
       {failedCommand?.command && (
@@ -370,9 +397,7 @@ function SetupFixButton({
     retry: false,
     enabled: fix.kind === "add_repo_access",
   });
-  const createMachine = useCreateMachine();
   const updateThread = useUpdateThread();
-  const machinesConfig = useMachinesConfig({ enabled: fix.kind === "use_cloud" });
   const platform = usePlatform();
   const nav = useOptionalNavigation();
 
@@ -410,35 +435,27 @@ function SetupFixButton({
         }
         return;
       }
-      case "use_cloud": {
-        const sizes = machinesConfig.data?.sizes ?? [];
-        const size =
-          sizes.find((s) => s.id === "large" && !s.locked)?.id ??
-          sizes.find((s) => !s.locked)?.id ??
-          "small";
-        createMachine.mutate(
-          { projectId: thread.projectId || undefined, size, start: true },
+      case "use_cloud":
+        // "Continue in cloud" (TON-204): the thread moves to a cloud sandbox, then retries.
+        updateThread.mutate(
+          { id: thread.id, patch: { runOn: "cloud" } },
           {
-            onSuccess: (created) =>
-              updateThread.mutate(
-                { id: thread.id, patch: { machineId: created.id } },
-                {
-                  onSuccess: () => {
-                    toast.success(`Moved to a cloud machine (${created.name})`);
-                    retry.mutate(thread.id, { onError: () => undefined });
-                  },
-                  onError: (e) => toast.error(e.message),
-                },
-              ),
-            onError: (e) => toast.error(e.message),
+            onSuccess: () => {
+              toast.success("Continuing in cloud");
+              retry.mutate(thread.id, { onError: () => undefined });
+            },
+            onError: (e) => {
+              const r = runtimeSwitchError(e);
+              if (r.quiet) toast.message(r.message);
+              else toast.error(r.message);
+            },
           },
         );
-      }
+        return;
     }
   };
 
-  const pending =
-    retry.isPending || connect.isPending || createMachine.isPending || updateThread.isPending;
+  const pending = retry.isPending || connect.isPending || updateThread.isPending;
 
   return <SetupFixAction label={fix.label} onClick={onClick} pending={pending} />;
 }
