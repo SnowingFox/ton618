@@ -724,6 +724,11 @@ export function cloudDevicesRow(config: CloudConfig | undefined): CloudDevicesRo
   return { summary: [provider, running].filter(Boolean).join(" · "), enabled: true, problem };
 }
 
+/** A request id short enough for one line ("req_z4k8m2…h0t4"); copy always gives the full id. */
+export function shortRequestId(id: string): string {
+  return id.length > 16 ? `${id.slice(0, 10)}…${id.slice(-4)}` : id;
+}
+
 /** The sandbox's short id for breadcrumbs and meta lines ("sbx_7Q2M4K"). */
 export function shortSandboxId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 10)}…` : id;

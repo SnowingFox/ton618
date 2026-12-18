@@ -62,6 +62,7 @@ import {
   isCloudSandboxLive,
   isCloudSandboxTicking,
   providerLabel,
+  shortRequestId,
   shortSandboxId,
   type TimelineRow,
 } from "./cloud-model";
@@ -180,7 +181,7 @@ export function CloudSandboxDetailView({
                       <span className="text-muted-foreground-3">Request</span>
                       <CopyableId
                         value={sb.requestId}
-                        display={sb.requestId.length > 16 ? `${sb.requestId.slice(0, 10)}…${sb.requestId.slice(-4)}` : undefined}
+                        display={shortRequestId(sb.requestId)}
                         label="Request ID"
                         iconAlways
                       />

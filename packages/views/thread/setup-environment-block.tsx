@@ -10,6 +10,7 @@ import {
 import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
+import { shortRequestId } from "../cloud/cloud-model";
 import {
   formatSettledSetupDuration,
   setupStepPhrase,
@@ -178,7 +179,7 @@ function SetupErrorLineForView({
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground-2">
                 <span className="shrink-0">Request ID</span>
-                <CopyableId value={view.requestId} label="Request ID" iconAlways className="text-[12px]" />
+                <CopyableId value={view.requestId} display={shortRequestId(view.requestId)} label="Request ID" iconAlways className="shrink-0 text-[12px]" />
               </span>
               {action && (
                 <span aria-hidden="true" className="text-muted-foreground-3">

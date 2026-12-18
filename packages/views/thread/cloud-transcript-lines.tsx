@@ -3,7 +3,7 @@ import type { CloudSandbox, TurnRecord } from "@ton618/core";
 import { DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
-import { formatRetention } from "../cloud/cloud-model";
+import { formatRetention, shortRequestId } from "../cloud/cloud-model";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -98,7 +98,7 @@ export function CloudStartFailedLine({
               {requestId && (
                 <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground-2">
                   <span className="shrink-0">Request ID</span>
-                  <CopyableId value={requestId} label="Request ID" iconAlways className="text-[12px]" />
+                  <CopyableId value={requestId} display={shortRequestId(requestId)} label="Request ID" iconAlways className="shrink-0 text-[12px]" />
                 </span>
               )}
               {requestId && fix && (
