@@ -36,7 +36,7 @@ export function MachinesSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Machines"
-        description="Choose the default execution target and inspect connected daemon nodes. Cloud machines, devboxes and paired devices live on the Machines page."
+        description="Choose the default execution target and inspect connected daemon nodes. Devices, SSH hosts and Cloud live on the Devices page."
         actions={
           <Button size="sm" variant="ghost" onClick={() => nav.push("/devices")}>
             <span>Manage devices</span>

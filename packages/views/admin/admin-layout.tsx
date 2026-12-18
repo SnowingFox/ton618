@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowLeft,
   ChevronRight,
+  Cloud,
   CreditCard,
   LayoutDashboard,
   Network,
@@ -20,6 +21,7 @@ import { SettingsErrorBoundary } from "../settings/settings-error-boundary";
 import { ADMIN_GROUPS, ADMIN_PAGES, findAdminPage } from "./admin-registry";
 import { AdminNotice } from "./admin-shared";
 import { AdminBillingPage } from "./billing-page";
+import { AdminCloudProvidersPage } from "./cloud-providers-page";
 import { AdminGatewayPage } from "./gateway-page";
 import { AdminMachineDetailPage } from "./machine-detail-page";
 import { AdminMachinesPage } from "./machines-page";
@@ -35,6 +37,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   runs: Play,
   stability: Activity,
   gateway: Network,
+  cloud: Cloud,
   billing: CreditCard,
   permissions: ShieldCheck,
 };
@@ -74,6 +77,7 @@ export function AdminLayout(): React.JSX.Element {
           <Route path="runs/:turnId" element={<AdminRunDetailPage />} />
           <Route path="stability" element={<AdminStabilityPage />} />
           <Route path="gateway" element={<AdminGatewayPage />} />
+          <Route path="cloud" element={<AdminCloudProvidersPage />} />
           <Route path="billing" element={<AdminBillingPage />} />
           <Route path="permissions" element={<AdminPermissionsPage />} />
           <Route path="*" element={<Navigate to="overview" replace />} />

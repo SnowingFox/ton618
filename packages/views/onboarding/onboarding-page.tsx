@@ -901,7 +901,7 @@ export function OnboardingPage(): React.JSX.Element {
                       {
                         id: "team" as const,
                         label: "My team",
-                        desc: "Shared threads, cloud machines and reviews",
+                        desc: "Shared threads, Cloud and reviews",
                         Icon: Users,
                       },
                     ] as const
@@ -1069,7 +1069,7 @@ export function OnboardingPage(): React.JSX.Element {
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Set up a device"
-                  description="Run threads on your own computer or server, with the tools and logins already there. Optional: cloud machines work without one."
+                  description="Run threads on your own computer or server, with the tools and logins already there. Optional: Cloud works without one."
                 />
                 <OnboardingDeviceStep onAdded={() => setDeviceAdded(true)} />
               </div>
@@ -1534,7 +1534,7 @@ export function OnboardingPage(): React.JSX.Element {
                     </div>
 
                     <p className="text-micro text-muted-foreground-2">
-                      Imported skills and MCP servers sync to every cloud machine you start.
+                      Imported skills and MCP servers sync to every Cloud sandbox.
                     </p>
 
                     {importDone && (
@@ -1765,7 +1765,7 @@ export function OnboardingPage(): React.JSX.Element {
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Pick a plan"
-                  description="Cloud machine minutes plus included model credits. Change or cancel anytime."
+                  description="Included cloud hours plus model credits. Change or cancel anytime."
                   action={<BillingIntervalToggle value={interval} onChange={setInterval} />}
                 />
 
@@ -1845,7 +1845,7 @@ export function OnboardingPage(): React.JSX.Element {
 
                 <p className="text-center text-caption text-muted-foreground-2">
                   {paidPlansAvailable
-                    ? "Cloud machines run on a plan or a credit balance. The Free plan keeps your subscriptions and keys on devices you connect."
+                    ? "Cloud runs on a plan or a credit balance. The Free plan keeps your subscriptions and keys on devices you connect."
                     : "Payments aren’t set up on this server yet, so paid plans aren’t available. Continue on Free with your own subscriptions and keys."}
                 </p>
               </div>

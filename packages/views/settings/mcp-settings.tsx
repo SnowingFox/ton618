@@ -317,7 +317,7 @@ export function McpSettings(): React.JSX.Element {
       {/* Shared Skills & Local Import */}
       <SettingsSection
         title="Shared Skills & Local Import"
-        description="Enabled skills automatically sync to cloud machines on turn start."
+        description="Enabled skills automatically sync to Cloud sandboxes on turn start."
         action={
           <div className="flex items-center gap-2">
             {discovery?.desktopRequired && (
@@ -345,7 +345,7 @@ export function McpSettings(): React.JSX.Element {
                   <code className="font-mono text-foreground">~/.claude</code>,{" "}
                   <code className="font-mono text-foreground">~/.codex</code>, or{" "}
                   <code className="font-mono text-foreground">~/.agents</code> to share
-                  them across your workspace and cloud machines.
+                  them across your workspace and Cloud sandboxes.
                 </p>
               </div>
               <Button variant="outline" size="xs" onClick={handleOpenImport}>
@@ -378,7 +378,7 @@ export function McpSettings(): React.JSX.Element {
                     <span className="line-clamp-2">{skill.description}</span>
                   ) : (
                     <span className="text-muted-foreground-3">
-                      Synced to cloud machines on turn start
+                      Synced to Cloud sandboxes on turn start
                     </span>
                   )
                 }
@@ -548,7 +548,7 @@ export function McpSettings(): React.JSX.Element {
                   <code className="font-mono text-foreground">~/.codex</code>, and{" "}
                   <code className="font-mono text-foreground">~/.agents</code> and import
                   your local skills and MCP servers. Once imported, they sync automatically
-                  to every cloud machine.
+                  to every Cloud sandbox.
                 </p>
               </div>
             ) : totalDiscovered === 0 ? (
@@ -730,7 +730,7 @@ export function McpSettings(): React.JSX.Element {
                 </div>
 
                 <p className="text-micro text-muted-foreground-2">
-                  Enabled skills and MCP servers automatically sync to cloud machines on
+                  Enabled skills and MCP servers automatically sync to Cloud sandboxes on
                   turn start.
                 </p>
               </div>

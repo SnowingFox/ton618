@@ -72,7 +72,7 @@ export function BillingSettings(): React.JSX.Element {
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Billing"
-        description="Plan, cloud machine minutes, model credits, balance, and ledger."
+        description="Plan, included cloud hours, model credits, balance, and ledger."
         actions={
           canManage ? (
             <div className="flex flex-wrap items-center gap-2">

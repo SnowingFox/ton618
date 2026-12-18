@@ -226,7 +226,7 @@ function allowanceFooter(card: UsageAllowanceCard, planName: string): string {
   const resets = shortDate(card.resetsAt);
   const plan = planName || "This";
   if (card.key === "machine_minutes") {
-    return card.total > 0 ? `Resets ${resets}` : `${plan} plan includes no machine minutes`;
+    return card.total > 0 ? `Resets ${resets}` : `${plan} plan includes no cloud hours`;
   }
   const balance = card.balanceMicros ?? 0;
   const included = card.total - balance;
@@ -305,7 +305,7 @@ function statSpecs(summary: UsageSummary | undefined): StatSpec[] {
       caption: "Paid from your workspace credits",
       title:
         t && t.machineBilledMicros > 0
-          ? `Models ${formatMicrosCompact(t.modelBilledMicros)} · cloud machines ${formatMicrosCompact(t.machineBilledMicros)}`
+          ? `Models ${formatMicrosCompact(t.modelBilledMicros)} · Cloud ${formatMicrosCompact(t.machineBilledMicros)}`
           : undefined,
     },
     {

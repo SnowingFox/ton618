@@ -1,4 +1,4 @@
-export type AdminGroupId = "observability" | "workspace";
+export type AdminGroupId = "observability" | "infrastructure" | "workspace";
 
 export interface AdminPageEntry {
   slug: string;
@@ -11,6 +11,7 @@ export interface AdminPageEntry {
 
 export const ADMIN_GROUPS: readonly { id: AdminGroupId; label: string }[] = [
   { id: "observability", label: "Observability" },
+  { id: "infrastructure", label: "Infrastructure" },
   { id: "workspace", label: "Workspace" },
 ];
 
@@ -28,7 +29,7 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     path: "/admin/machines",
     group: "observability",
     title: "Machines",
-    description: "Every cloud machine in the workspace with live state, leases and resource use.",
+    description: "Operator-only cloud machines (legacy) with live state, leases and resource use.",
     keywords: ["cpu", "memory", "disk", "lease", "checkpoint", "instance", "generation"],
   },
   {
@@ -54,6 +55,14 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     title: "Gateway",
     description: "Model gateway requests by API key and turn, with latency, tokens and cost.",
     keywords: ["api key", "requests", "latency", "ttfb", "tokens", "model"],
+  },
+  {
+    slug: "cloud",
+    path: "/admin/cloud",
+    group: "infrastructure",
+    title: "Cloud providers",
+    description: "Sandbox services for Cloud: health, priority and failover, plus a search across every sandbox by request ID.",
+    keywords: ["sandbox", "e2b", "provider", "service", "request id", "failover", "health"],
   },
   {
     slug: "billing",

@@ -414,7 +414,7 @@ export function CreateWorkspaceDialog({
         <DialogHeader>
           <DialogTitle className="text-[14px]">New workspace</DialogTitle>
           <DialogDescription className="text-[12.5px]">
-            Separate repositories, cloud machines, billing, and team members.
+            Separate repositories, Cloud, billing, and team members.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-3">

@@ -318,7 +318,7 @@ export function BillingIntervalToggle({
 const PLACEHOLDER_SOURCES = [
   {
     key: "machine_minutes" as const,
-    label: "Cloud machine minutes",
+    label: "Included cloud hours",
     usedShare: 0,
     used: "",
     remaining: "",
@@ -406,7 +406,7 @@ export function PlanAllowancesCard({
         {(sources ?? PLACEHOLDER_SOURCES).map((src) => {
           const displayLabel =
             src.key === "machine_minutes"
-              ? "Cloud machine minutes"
+              ? "Included cloud hours"
               : src.label;
           return (
             <div
@@ -432,7 +432,7 @@ export function PlanAllowancesCard({
                   <BillingSegmentedMeter share={loading ? 0 : src.usedShare} />
                 ) : (
                   <span className="text-micro text-muted-foreground-3">
-                    Pays for cloud machine time and official model calls after included allowances run out.
+                    Pays for Cloud time and official model calls after included allowances run out.
                   </span>
                 )}
               </div>
@@ -566,7 +566,7 @@ function planSpecs(plan: BillingPlan): { label: string; value: string }[] {
     return [
       { label: "Local & SSH", value: "$0" },
       { label: "BYOK & Magpie", value: "Included" },
-      { label: "Cloud machines", value: "Prepaid" },
+      { label: "Cloud", value: "Prepaid" },
       { label: "API rate", value: `${formatCount(plan.apiRpm)} rpm` },
     ];
   }
@@ -652,7 +652,7 @@ export function PlanComparisonGrid({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-label font-medium text-foreground">Plans</h2>
           <p className="text-caption text-muted-foreground-2">
-            Included cloud machine minutes and official model credits reset every billing cycle.
+            Included cloud hours and official model credits reset every billing cycle.
           </p>
         </div>
         <BillingIntervalToggle value={interval} onChange={setInterval} />
@@ -856,7 +856,7 @@ export function AddCreditsDialog({
             <DialogHeader>
               <DialogTitle>Add credits</DialogTitle>
               <DialogDescription>
-                Purchased credits cover cloud machine minutes and official model calls after included plan allowances run out.
+                Purchased credits cover Cloud time and official model calls after included plan allowances run out.
               </DialogDescription>
             </DialogHeader>
             <BillingUnavailableNotice />
@@ -878,7 +878,7 @@ export function AddCreditsDialog({
           <DialogHeader>
             <DialogTitle>Add credits</DialogTitle>
             <DialogDescription>
-              Purchased credits never expire and cover cloud machine minutes and official model calls after included plan allowances run out.
+              Purchased credits never expire and cover Cloud time and official model calls after included plan allowances run out.
             </DialogDescription>
           </DialogHeader>
 
@@ -982,13 +982,13 @@ const OUT_OF_CREDITS_OPTIONS: readonly {
     value: "block",
     label: "Block new cloud runs & official calls",
     description:
-      "Stop starting cloud machines and official model requests once allowances and balance reach $0.",
+      "Stop starting Cloud sandboxes and official model requests once allowances and balance reach $0.",
   },
   {
     value: "allow_overdraft",
     label: "Allow overdraft",
     description:
-      "Keep cloud machines and official model calls running smoothly even if balance drops below $0.",
+      "Keep Cloud and official model calls running smoothly even if balance drops below $0.",
   },
 ];
 
