@@ -195,9 +195,13 @@ func CrewFlowBrief(refs []db.FlowStepRef) string {
 		}
 		sb.WriteString(line)
 	}
-	sb.WriteString("\nYour step's status follows your issue and this thread. Only your captain changes the plan: if it should change (a new piece of work, a split, a step no longer needed), propose it with `ton flows propose " + refs[0].FlowCode + " '<what>' --detail '<why>'`. Note progress on your own step with `ton flows step note " + refs[0].FlowCode + " " + refs[0].StepKey + " '...'`.")
+	sb.WriteString("\nYour step's status follows your issue and this thread. Only your captain changes the plan: if it should change (a new piece of work, a split, a step no longer needed), propose it with `ton flows propose " + refs[0].FlowCode + " '<what>' --detail '<why>'`. Note progress on your own step with `ton flows step note " + refs[0].FlowCode + " " + refs[0].StepKey + " '...'`. " + CrewFlowStepOutcomeLine)
 	return sb.String()
 }
+
+// CrewFlowStepOutcomeLine asks crew to leave their step true before they finish (TON-205): the
+// captain moves the step from that note, so a crew that stops without finishing says why.
+const CrewFlowStepOutcomeLine = "Before you finish, note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
 
 // CrewIssueWorkflow tells a crew thread how to keep its assigned issue (exported as
 // $TON618_ISSUE_CODE) current with the `ton` CLI. Empty when there is no issue code.

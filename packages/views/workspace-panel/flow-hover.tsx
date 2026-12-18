@@ -19,6 +19,7 @@ import {
   flowPRs,
   isStepFinished,
   stepElapsedMs,
+  stepIdleLabel,
   stepSuccessors,
   stepThreads,
   type FlowPRRef,
@@ -216,6 +217,12 @@ export function StepHoverBody({
         <div className="flex flex-col gap-1">
           <p className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">{step.title}</p>
           {step.note && <p className="line-clamp-2 text-caption leading-relaxed text-muted-foreground-1">{step.note}</p>}
+          {step.idle && !working && (
+            <p data-slot="step-hover-idle" className="text-micro text-muted-foreground-3">
+              {stepIdleLabel(step, Date.now())}
+              {step.idle.released ? " · crew released" : " · no activity"}
+            </p>
+          )}
         </div>
         {(before.length > 0 || next.length > 0) && (
           <div className="flex flex-col gap-0.5 text-micro text-muted-foreground-2">

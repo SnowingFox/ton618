@@ -21,6 +21,9 @@ const (
 	// MessageSourceOutcome: a scheduled outcome check woke the captain, or the owner decided on an
 	// outcome card (Track goal, budget, complete) (TON-169).
 	MessageSourceOutcome MessageSourceKind = "outcome"
+	// MessageSourceFlow: flow steps sat idle and ton618 nudged their captain (TON-205). Title
+	// holds the flow codes.
+	MessageSourceFlow MessageSourceKind = "flow"
 )
 
 // MessageSourceItem is one crew thread inside a crew_update source.

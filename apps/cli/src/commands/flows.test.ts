@@ -73,6 +73,18 @@ describe('rendering', () => {
     expect(text).toContain('[land] after fix, cookies, private');
   });
 
+  test('an idle step says so after its note (TON-205)', () => {
+    const idle = {
+      ...FLOW,
+      steps: FLOW.steps.map((s) =>
+        s.key === 'cookies' ? { ...s, idle: { since: '2026-12-13T20:00:00Z' } } : s.key === 'fix' ? { ...s, idle: { since: '2026-12-14T09:00:00Z', released: true } } : s,
+      ),
+    };
+    const text = formatFlowLanes(idle, false, new Date('2026-12-14T10:00:00Z')).join('\n');
+    expect(text).toContain('[cookies] Waiting on staging · idle 14h');
+    expect(text).toContain('· idle 1h, crew released');
+  });
+
   test('show prints the request, summary and progress', () => {
     const out = stripAnsi(formatFlowShow(FLOW, new Date('2026-12-14T10:05:00Z'), false));
     expect(out).toContain('Safari login fix  FL-3');

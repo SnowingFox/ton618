@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, Target } from "lucide-react";
+import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, Target, Workflow } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -90,7 +90,7 @@ function splitHeader(text: string): { header: string; body: string } {
 
 const THREAD_HEADER_RE = /^\[message from ([^\s\]]+)\s*(.*)\]$/;
 const ISSUE_HEADER_RE = /^\[issue comment\]\s*(.*)$/;
-const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up)\]\s*(.*)$/;
+const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
 const ISSUE_REPLY_HINT_RE = /\n*\s*Reply directly on the issue with[\s\S]*$/;
 const CREW_LINE_STATUS_RE = /^\[([^\]]+)\]\s*/;
@@ -196,6 +196,9 @@ function parseLegacy(text: string): InboundMessage | null {
     if (tag === "automation") {
       const name = rest.split(" · ")[0]?.trim();
       return { kind: "automation", body: body.trim(), items: [], automationName: name || undefined, title: name || undefined };
+    }
+    if (tag === "flow stale") {
+      return { kind: "flow", body: body.trim(), items: [], title: rest || undefined };
     }
     if (tag === "outcome check") {
       const metric = rest.split(" · ")[0]?.trim();
@@ -407,7 +410,7 @@ function useCaptainSender(message: InboundMessage) {
 /**
  * The lead words of a wake row, one family for every source (TON-168):
  * "Crew update from", "Comment from", "Message from", "Scheduled ·", "Reminder you set ·",
- * "Outcome check ·" (an outcome decision wake reads "Outcome ·").
+ * "Outcome check ·" (an outcome decision wake reads "Outcome ·"), "Idle steps ·" (TON-205).
  */
 export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "automationId" | "triggerKind" | "setAt">): string {
   switch (message.kind) {
@@ -425,6 +428,8 @@ export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "au
       return message.setAt ? "Reminder you set ·" : "Reminder you set";
     case "outcome":
       return message.wakeupId || message.automationId ? "Outcome check ·" : "Outcome ·";
+    case "flow":
+      return "Idle steps ·";
     default:
       return "Message from";
   }
@@ -543,6 +548,10 @@ function MessageFromLine({
     case "timer":
       icon = <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
       from = message.setAt ? <span className="tabular-nums">{formatSetAgo(message.setAt)}</span> : null;
+      break;
+    case "flow":
+      icon = <Workflow aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      from = <span className="truncate font-mono text-[11.5px] text-muted-foreground-1">{message.title || "flows"}</span>;
       break;
     case "outcome":
       icon = <Target aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;

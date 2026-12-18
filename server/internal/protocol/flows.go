@@ -120,6 +120,19 @@ type FlowStep struct {
 	StartedAt  string             `json:"startedAt,omitempty"`
 	FinishedAt string             `json:"finishedAt,omitempty"`
 	UpdatedAt  string             `json:"updatedAt"`
+	// Idle is set when the step says work is going on (in_progress or needs_you) in an active
+	// flow but nothing moved on it, its issue or its crew thread for a while (TON-205). The
+	// captain is nudged once per idle window; the UI shows a quiet "idle 14h".
+	Idle *FlowStepIdle `json:"idle,omitempty"`
+}
+
+// FlowStepIdle says since when a step has been sitting still.
+type FlowStepIdle struct {
+	// Since is the step's last activity (RFC3339): the step itself, its issue or its crew thread.
+	Since string `json:"since"`
+	// Released: its crew thread was released (archived) while its issue is still open, so the
+	// step counts as idle at once: the work's owner is gone.
+	Released bool `json:"released,omitempty"`
 }
 
 // FlowProgress counts steps by issue status (the Flows tab and `ton flows list` show it).
@@ -197,6 +210,9 @@ const (
 	FlowEventAccepted     FlowEventKind = "proposal_accepted"
 	FlowEventDeclined     FlowEventKind = "proposal_declined"
 )
+
+// FlowEventStepIdle: ton618 nudged the captain about an idle step (one per idle window, TON-205).
+const FlowEventStepIdle FlowEventKind = "step_idle"
 
 // FlowProposalState is a proposal's lifecycle.
 type FlowProposalState string

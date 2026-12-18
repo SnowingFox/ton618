@@ -1,8 +1,10 @@
 package db
 
 import (
+	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -95,6 +97,79 @@ func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
 		}
 	}
 	return protocol.IssueStatusTodo
+}
+
+// DefaultFlowIdleAfter is how long a step may sit in progress or needs-you with nothing moving
+// before it counts as idle (TON-205); TON618_FLOW_STALE_AFTER overrides it.
+const DefaultFlowIdleAfter = 12 * time.Hour
+
+// ParseFlowIdleAfter reads TON618_FLOW_STALE_AFTER: a Go duration ("12h", "90m"), at least a
+// minute; "off" or "0" turns idle detection (and the nudge) off. Anything else is the default.
+func ParseFlowIdleAfter(raw string) time.Duration {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	switch raw {
+	case "":
+		return DefaultFlowIdleAfter
+	case "off", "0", "false", "no", "disabled":
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Minute {
+		return DefaultFlowIdleAfter
+	}
+	return d
+}
+
+// SetFlowIdleAfter overrides the idle window (TON618_FLOW_STALE_AFTER at startup, tests).
+// Zero turns idle detection off.
+func (d *DB) SetFlowIdleAfter(after time.Duration) {
+	d.flowIdleAfter.Store(int64(after))
+	d.flowIdleSet.Store(true)
+}
+
+// FlowIdleAfter is the idle window in use: SetFlowIdleAfter's, else TON618_FLOW_STALE_AFTER.
+func (d *DB) FlowIdleAfter() time.Duration {
+	if d.flowIdleSet.Load() {
+		return time.Duration(d.flowIdleAfter.Load())
+	}
+	return ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER"))
+}
+
+// flowStepActivity is what decides whether a step sits idle.
+type flowStepActivity struct {
+	// Last is the latest change on the step, its issue (fields, comments, links) or its crew
+	// thread(s). The captain's own activity never counts: it runs for many reasons.
+	Last time.Time
+	// Live: a crew thread is running right now.
+	Live bool
+	// Released: the step has crew threads and every one was released (archived), while the step
+	// still says work is going on. Its owner is gone, so it is idle at once.
+	Released bool
+}
+
+// deriveStepIdle marks a step idle (TON-205) when its flow is active, it says work is going on
+// (in_progress or needs_you), no crew thread is live, and nothing moved on it for `after`, or its
+// crew was released. It only describes; the captain decides what the step becomes.
+func deriveStepIdle(state protocol.FlowState, st protocol.FlowStep, act flowStepActivity, now time.Time, after time.Duration) *protocol.FlowStepIdle {
+	if after <= 0 || state != protocol.FlowStateActive {
+		return nil
+	}
+	if st.Status != protocol.IssueStatusInProgress && st.Status != protocol.IssueStatusNeedsYou {
+		return nil
+	}
+	if act.Live {
+		return nil
+	}
+	if !act.Released && now.Sub(act.Last) < after {
+		return nil
+	}
+	return &protocol.FlowStepIdle{Since: formatTS(act.Last), Released: act.Released}
+}
+
+// isLiveCrewStatus: the crew thread is working. A thread waiting on the owner is not: after the
+// idle window its captain is nudged too (it may remind the owner, or move the step).
+func isLiveCrewStatus(status protocol.ThreadStatus) bool {
+	return status == protocol.ThreadStatusRunning
 }
 
 // topoOrder returns step indexes so every step comes after its predecessors; ties (and any

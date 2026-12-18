@@ -71,6 +71,9 @@ type Server struct {
 	workspaceID      string
 	userID           string
 
+	// flowIdleWaker replaces the coordinator in the idle-step sweep (tests); nil = coordinator.
+	flowIdleWaker flowIdleWaker
+
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
 

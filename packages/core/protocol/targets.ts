@@ -700,7 +700,9 @@ export type MessageSourceKind =
   /** A wake-up the agent set for itself with `ton wake` (TON-168). */
   | "timer"
   /** A scheduled outcome check, or an outcome decision (TON-169). */
-  | "outcome";
+  | "outcome"
+  /** Flow steps sat idle and ton618 nudged their captain (TON-205); `title` holds the FL codes. */
+  | "flow";
 
 /** One crew thread in a `crew_update` message. */
 export interface MessageSourceItem {

@@ -2,7 +2,7 @@ import * as React from "react";
 import type { Flow } from "@ton618/core";
 import { DotGridLoader, cn } from "@ton618/ui";
 import { IssueStatusGlyph } from "../entities";
-import { isStepFinished, quietGlyphClass, stepRef } from "./flow-model";
+import { isStepFinished, quietGlyphClass, stepIdleLabel, stepIdleTitle, stepRef } from "./flow-model";
 
 /**
  * A flow whose steps don't depend on each other (TON-182), e.g. an outcome's task plan: one quiet
@@ -12,12 +12,15 @@ import { isStepFinished, quietGlyphClass, stepRef } from "./flow-model";
 export function FlowChecklist({
   flow,
   working,
+  now = Date.now(),
   selectedKey,
   onSelect,
 }: {
   flow: Pick<Flow, "steps">;
   /** Keys of the steps whose crew is working right now. */
   working: ReadonlySet<string>;
+  /** Clock for the idle hint (TON-205); defaults to the render time. */
+  now?: number;
   selectedKey?: string;
   onSelect?: (key: string) => void;
 }): React.JSX.Element {
@@ -28,6 +31,7 @@ export function FlowChecklist({
         const finished = isStepFinished(step);
         const ref = stepRef(step);
         const note = step.note?.replace(/\s+/g, " ").trim() ?? "";
+        const idle = stepIdleLabel(step, now, working.has(step.key));
         return (
           <li key={step.key}>
             <button
@@ -52,6 +56,11 @@ export function FlowChecklist({
                 {step.title}
               </span>
               {note && <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-3">{note}</span>}
+              {idle && (
+                <span data-slot="step-idle" title={stepIdleTitle(step)} className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">
+                  {idle}
+                </span>
+              )}
               <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
                 {working.has(step.key) && <DotGridLoader size={8} label="Working" className="text-foreground/60" />}
                 {ref && <span className="font-mono text-micro">{ref}</span>}

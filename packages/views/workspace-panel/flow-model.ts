@@ -43,14 +43,36 @@ export function stepCrew(step: Pick<FlowStep, "thread" | "issue">, captainId?: s
  * only its status to go on, so it counts as working.
  */
 export function isStepWorking(
-  step: Pick<FlowStep, "status" | "thread" | "issue">,
+  step: Pick<FlowStep, "status" | "thread" | "issue" | "idle">,
   crewStatus?: string,
   captainId?: string,
 ): boolean {
   if (step.status !== "in_progress") return false;
   const crew = stepCrew(step, captainId);
-  if (!crew) return true;
+  // With no crew thread only the step's word is left, and an idle step (TON-205) is not at work.
+  if (!crew) return !step.idle;
   return isThreadStatusWorking(crewStatus ?? crew.status);
+}
+
+/**
+ * The quiet hint after an idle step's note (TON-205): "idle 14h", coarse (minutes under an
+ * hour, hours under two days, then days). Empty when the step is not idle or is at work now.
+ */
+export function stepIdleLabel(step: Pick<FlowStep, "idle">, now: number, working = false): string {
+  if (!step.idle || working) return "";
+  const since = Date.parse(step.idle.since);
+  if (!Number.isFinite(since)) return "idle";
+  const m = Math.max(1, Math.floor((now - since) / 60_000));
+  if (m < 60) return `idle ${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `idle ${h}h`;
+  return `idle ${Math.floor(h / 24)}d`;
+}
+
+/** Hover text for the idle hint: what "idle" means here. */
+export function stepIdleTitle(step: Pick<FlowStep, "idle">): string {
+  if (!step.idle) return "";
+  return step.idle.released ? "Its crew was released; the captain has been asked to update it" : "No activity on this step; the captain has been asked to update it";
 }
 
 /** The one reference a job card shows under its title: crew thread, else issue, else PR. */

@@ -221,7 +221,7 @@ export const orderSteps = (steps: readonly FlowStep[]): FlowStep[] => {
  * Lane graph in the terminal, the same shape as the Overview: one row per step, a rail column
  * per open branch, `├─╮` where a step forks and `├─╯` where branches join.
  */
-export const formatFlowLanes = (flow: Flow, colorize: boolean): string[] => {
+export const formatFlowLanes = (flow: Flow, colorize: boolean, now: Date = new Date()): string[] => {
   const p = palette(colorize);
   const steps = orderSteps(flow.steps);
   const succ = new Map(steps.map((s) => [s.key, [] as string[]]));
@@ -305,6 +305,8 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean): string[] => {
     if (st.prs?.length) meta.push(st.prs.map((pr) => (pr.number ? `#${pr.number}` : pr.url)).join(' '));
     if (st.note) meta.push(st.note);
     else if (st.waiting && st.after.length) meta.push(`after ${st.after.join(', ')}`);
+    // TON-205: nothing moved on it for the idle window (or its crew was released).
+    if (st.idle) meta.push(`idle ${formatRelativeTime(st.idle.since, now).replace(/ ago$/, '')}${st.idle.released ? ', crew released' : ''}`);
     const keyTag = p.dim(`[${st.key}]`);
     // Lanes forked by this step start on the fork line below, not beside its meta line.
     const metaGutter = rail(new Set([...openNow].filter((l) => !forks.includes(l))), width);
@@ -356,7 +358,7 @@ export const formatFlowShow = (flow: Flow, now: Date, colorize: boolean): string
   const counts = countsLine(flow);
   lines.push(`${progressBar(flow, colorize)}  ${flow.progress.done + (flow.progress.cancelled ?? 0)}/${flow.progress.total}${counts ? '  ' + counts : ''}`);
   lines.push('');
-  lines.push(...formatFlowLanes(flow, colorize));
+  lines.push(...formatFlowLanes(flow, colorize, now));
   const pending = flow.proposals ?? [];
   if (pending.length) {
     lines.push('');
@@ -410,6 +412,8 @@ const describeEvent = (ev: FlowEvent): string => {
       return ev.to ? `linked ${step} to ${ev.to}` : `unlinked ${ev.from ?? ''} from ${step}`;
     case 'step_deps':
       return `${step} after ${ev.to || '(nothing)'}`;
+    case 'step_idle':
+      return `${step} idle: nudged the captain`;
     default:
       return `${ev.kind} ${step}`;
   }

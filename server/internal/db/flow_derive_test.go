@@ -158,3 +158,16 @@ func TestTopoOrderKeepsPositionForTies(t *testing.T) {
 		t.Fatalf("order = %v", keys)
 	}
 }
+
+// TON-205: a released (archived) crew thread on a step whose issue is still open keeps deriving
+// from the issue; the step only counts as idle at once (see TestStepActivityOf).
+func TestDeriveReleasedCrewWithOpenIssueFollowsIssue(t *testing.T) {
+	s := step("fix")
+	s.Issue = &protocol.FlowStepIssueRef{ID: "i1", Status: protocol.IssueStatusInProgress}
+	s.Thread = &protocol.FlowStepThreadRef{ID: "t1", Status: protocol.ThreadStatusIdle, Archived: true}
+	f := protocol.Flow{Steps: []protocol.FlowStep{s}}
+	deriveFlowStatuses(&f)
+	if got := f.Steps[0].Status; got != protocol.IssueStatusInProgress {
+		t.Fatalf("released crew + open issue = %s, want in_progress (from the issue)", got)
+	}
+}

@@ -317,6 +317,11 @@ func describeSource(src *protocol.MessageSource) string {
 		return "Scheduled automation"
 	case protocol.MessageSourceTimer:
 		return "Reminder the agent set"
+	case protocol.MessageSourceFlow:
+		if c := strings.TrimSpace(src.Title); c != "" {
+			return "Idle flow steps " + c
+		}
+		return "Idle flow steps"
 	case protocol.MessageSourceOutcome:
 		lead := "Outcome · "
 		if src.AutomationID != "" || src.WakeupID != "" {

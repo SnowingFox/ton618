@@ -226,6 +226,11 @@ func messageSourceLabel(src *protocol.MessageSource) string {
 		return "automation"
 	case protocol.MessageSourceTimer:
 		return "reminder"
+	case protocol.MessageSourceFlow:
+		if src.Title != "" {
+			return "idle flow steps " + src.Title
+		}
+		return "idle flow steps"
 	case protocol.MessageSourceOutcome:
 		lead := "outcome · "
 		if src.AutomationID != "" || src.WakeupID != "" {

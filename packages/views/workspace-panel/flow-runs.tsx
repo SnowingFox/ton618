@@ -38,6 +38,8 @@ import {
   layoutRun,
   stageMoveAfter,
   stepElapsedMs,
+  stepIdleLabel,
+  stepIdleTitle,
   stepRef,
   withRunGhosts,
   type RunCell,
@@ -225,8 +227,10 @@ export function JobCard({
     );
   }
   // Two short lines (TON-157): the glyph and the title on one line; under it, muted and small,
-  // the loader with the running time while the crew works, else the step's ref and note.
+  // the loader with the running time while the crew works, else the step's ref and note, then a
+  // quiet "idle 14h" when nothing moved on it for a while (TON-205).
   const note = step.note?.replace(/\s+/g, " ").trim() ?? "";
+  const idle = stepIdleLabel(step, now, working);
   return (
     <div
       data-working={working || undefined}
@@ -240,7 +244,7 @@ export function JobCard({
         {glyph}
         {title}
       </span>
-      {(working || ref || note) && (
+      {(working || ref || note || idle) && (
         <span data-slot="job-meta" className={cn(META, "flex min-w-0 items-center gap-1.5 pl-[19px]", (finished || waiting) && "text-muted-foreground-3")}>
           {working ? (
             <>
@@ -252,6 +256,11 @@ export function JobCard({
               {ref && <span className="shrink-0">{ref}</span>}
               {/* A note is prose: the sans face reads better (CJK especially) than the mono refs. */}
               {note && <span className="min-w-0 truncate font-sans text-[11px]">{note}</span>}
+              {idle && (
+                <span data-slot="job-idle" title={stepIdleTitle(step)} className="shrink-0 text-muted-foreground-3">
+                  {idle}
+                </span>
+              )}
             </>
           )}
         </span>
@@ -747,7 +756,7 @@ function runStatus(flow: Flow): FlowStep["status"] {
  * jobs.
  */
 export function wantsTallJobs(flow: Flow, working: ReadonlySet<string>): boolean {
-  return flow.steps.some((s) => working.has(s.key) || stepRef(s) !== "" || !!s.note?.trim());
+  return flow.steps.some((s) => working.has(s.key) || stepRef(s) !== "" || !!s.note?.trim() || !!s.idle);
 }
 
 function RunRow({
@@ -831,7 +840,7 @@ function RunRow({
           )}
         >
           {checklist ? (
-            <FlowChecklist flow={flow} working={working} selectedKey={openKey} onSelect={(k) => onOpen(openKey === k ? undefined : k)} />
+            <FlowChecklist flow={flow} working={working} now={now} selectedKey={openKey} onSelect={(k) => onOpen(openKey === k ? undefined : k)} />
           ) : (
             <PipelineGraph
               flow={flow}
