@@ -530,7 +530,13 @@ export function isCloudSandboxTerminal(state: CloudSandboxState): boolean {
 }
 
 /** Cloud turn error codes (TurnRecord.errorCode; the request id is TurnRecord.sandboxRequestId). */
-export type CloudTurnErrorCode = "sandbox_start_failed" | "out_of_credits" | "limit_reached" | "cloud_unavailable";
+export type CloudTurnErrorCode =
+  | "sandbox_start_failed"
+  | "out_of_credits"
+  | "limit_reached"
+  | "cloud_unavailable"
+  /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
+  | "harness_missing";
 
 /** GET /api/usage/summary → `cloud`: sandbox running time, count and cost over the range. */
 export interface CloudUsage {

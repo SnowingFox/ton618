@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -74,6 +75,20 @@ func (d *DB) EnsureCloudTarget(ctx context.Context, workspaceID string) (protoco
 // start, so a reload shows it.
 func (d *DB) SetTurnSandboxRequestID(ctx context.Context, turnID, requestID string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE turns SET sandbox_request_id = $2, updated_at = NOW() WHERE id = $1`, turnID, requestID)
+	return err
+}
+
+// SetTurnSetupStatus stores the Setup environment block a cloud turn ran (TON-209; nil clears).
+func (d *DB) SetTurnSetupStatus(ctx context.Context, turnID string, st *protocol.ThreadCheckoutStatus) error {
+	var raw []byte
+	if st != nil {
+		b, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		raw = b
+	}
+	_, err := d.pool.Exec(ctx, `UPDATE turns SET setup_status = $2 WHERE id = $1`, turnID, raw)
 	return err
 }
 

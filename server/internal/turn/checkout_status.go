@@ -735,6 +735,8 @@ func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line st
 				r.stepStarted[id] = now
 			}
 			s.Status = status
+		case protocol.CheckoutStepSkipped:
+			s.Status, s.Percent, s.CompletedAt, s.DurationMS = status, nil, nowStr, 0
 		case protocol.CheckoutStepCompleted, protocol.CheckoutStepError:
 			if s.Status == protocol.CheckoutStepRunning {
 				finish(s, status)
@@ -769,13 +771,62 @@ func (r *checkoutReporter) cloudStepDone(id, status, detail string) {
 	}
 }
 
-// setSandbox records which sandbox the steps ran in (the settled line and request id).
+// setSandbox records which sandbox the steps ran in (the settled line and request id). The
+// no-code note survives (it is set by injection, after the start).
 func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	if r == nil {
 		return
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
 		cp := info
+		if st.Sandbox != nil && st.Sandbox.NoCode && !cp.NoCode {
+			cp.NoCode, cp.NoCodeReason = true, st.Sandbox.NoCodeReason
+		}
 		st.Sandbox = &cp
 	})
+}
+
+// setNoCode marks the cloud start as having no project code, with the reason (TON-209).
+func (r *checkoutReporter) setNoCode(reason string) {
+	if r == nil {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+		if st.Sandbox == nil {
+			st.Sandbox = &protocol.CheckoutSandboxInfo{}
+		}
+		st.Sandbox.NoCode, st.Sandbox.NoCodeReason = true, reason
+	})
+}
+
+// TurnSetupStore is an optional Store extension (implemented by *db.DB): the Setup environment
+// block kept on the turn that ran it (TON-209).
+type TurnSetupStore interface {
+	SetTurnSetupStatus(ctx context.Context, turnID string, st *protocol.ThreadCheckoutStatus) error
+}
+
+// saveOnTurn keeps the settled block on turnID so the turn shows its own steps after a reload,
+// even when a later turn replaced the thread's status.
+func (r *checkoutReporter) saveOnTurn(turnID string) {
+	if r == nil || turnID == "" {
+		return
+	}
+	r.mu.Lock()
+	if r.cur == nil {
+		r.mu.Unlock()
+		return
+	}
+	snap := *r.cur
+	snap.Percent = nil
+	snap.Steps = cloneCheckoutSteps(r.cur.Steps)
+	if r.cur.Sandbox != nil {
+		sb := *r.cur.Sandbox
+		snap.Sandbox = &sb
+	}
+	r.mu.Unlock()
+	if store, ok := r.c.store.(TurnSetupStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = store.SetTurnSetupStatus(ctx, turnID, &snap)
+		cancel()
+	}
 }

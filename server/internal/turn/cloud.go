@@ -73,7 +73,31 @@ type cloudLaunch struct {
 	rep     *checkoutReporter
 	project *protocol.Project
 	repo    sandbox.RepoInfo
+	// After injection: the project checkout (/workspace/<name>), the thread's worktree, and
+	// why there is no code when there is none (TON-209; the agent brief says it).
+	repoPath string
+	worktree string
+	codeNote string
 }
+
+// cwd is where a cloud turn runs: the thread's worktree in the sandbox, else the project
+// checkout, else /workspace. Never a device path (TON-209).
+func (cl *cloudLaunch) cwd() string {
+	if cl == nil {
+		return protocol.MachineWorkspaceRoot
+	}
+	return firstNonEmptyStr(strings.TrimSpace(cl.worktree), strings.TrimSpace(cl.repoPath), protocol.MachineWorkspaceRoot)
+}
+
+// cloudHarnessError is a harness CLI that isn't in the sandbox and couldn't be installed: the
+// turn fails early with line, never with a raw fork/exec error.
+type cloudHarnessError struct {
+	line string
+	err  error
+}
+
+func (e *cloudHarnessError) Error() string { return e.line }
+func (e *cloudHarnessError) Unwrap() error { return e.err }
 
 // cloudGateCode maps a gate error to the turn's error code.
 func cloudGateCode(err error) string {
@@ -183,6 +207,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 			line += " · Request ID " + id
 		}
 		rep.fail(line, "")
+		rep.saveOnTurn(l.turnRecord.ID)
 		c.failLaunch(l, cloudGateCode(err), errors.New(cloudGateMessage(err)))
 		return nil, false
 	}
@@ -306,16 +331,26 @@ type cloudInjector struct {
 	l        turnLaunch
 	res      *turnResources
 	repoPath string // the project checkout (/workspace/<name>)
-	cwd      string // where the turn runs (the worktree for a branch thread)
+	worktree string // the thread's worktree in the sandbox ("" = none)
+	// codeNote is why the sandbox has no project code ("" = it has); said once in the Setup
+	// block (the skipped Fetch code step) and once in the agent brief.
+	codeNote string
 }
 
 func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
 	c, cl, rep := in.c, in.cl, in.cl.rep
 	proj := cl.project
+	// Every step is listed on every start; one that has nothing to do says why (TON-209).
+	skip := func(id, label, reason string) error {
+		rep.cloudStep(id, label, protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
+		return nil
+	}
 	switch step {
 	case sandbox.StepGitFetch:
-		if proj == nil || strings.TrimSpace(proj.RepoURL) == "" {
-			return nil
+		if note := c.cloudNoCodeReason(ctx, proj, in.thread); note.skip != "" {
+			in.codeNote = note.brief
+			rep.setNoCode(note.skip)
+			return skip(protocol.CheckoutStepGitFetch, "Fetch code", note.skip)
 		}
 		repoName := protocol.RepoDisplayName(*proj)
 		rep.cloudStep(protocol.CheckoutStepGitFetch, "Fetch "+repoName, protocol.CheckoutStepRunning, "", "", "Fetching "+repoName)
@@ -349,7 +384,10 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			return errors.New(line)
 		}
 		in.repoPath = path
-		in.cwd = path
+		detail := ""
+		if head, herr := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "--short=7", "HEAD"}, Cwd: path, Timeout: 20 * time.Second}); herr == nil && head.ExitCode == 0 {
+			detail = "@ " + strings.TrimSpace(head.Stdout)
+		}
 		rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
 			for i := range st.Steps {
 				if st.Steps[i].ID == protocol.CheckoutStepGitFetch {
@@ -357,12 +395,15 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				}
 			}
 		})
-		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, "", "", "")
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
 	case sandbox.StepGitCheckout:
 		branch := strings.TrimSpace(in.thread.Branch)
-		if in.repoPath == "" || branch == "" {
-			return nil
+		switch {
+		case in.repoPath == "":
+			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "no code to check out")
+		case branch == "":
+			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "the thread has no branch; using the default branch")
 		}
 		detail := ""
 		if exists, err := target.Git(cl.exec).BranchExists(ctx, in.repoPath, branch); err == nil && !exists {
@@ -377,7 +418,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			return err
 		}
 		if wt != "" {
-			in.cwd = wt
+			in.worktree = wt
 			if in.thread.WorktreePath != wt {
 				in.thread.WorktreePath = wt
 				if latest, err := c.store.GetThread(ctx, in.thread.ID); err == nil {
@@ -393,7 +434,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepEnvInject:
 		vars := c.cloudEnvVars(ctx, proj)
 		if len(vars) == 0 {
-			return nil
+			return skip(protocol.CheckoutStepEnvInject, "Write secrets", "no project variables or secrets")
 		}
 		rep.cloudStep(protocol.CheckoutStepEnvInject, "Write project secrets", protocol.CheckoutStepRunning, "", "", "Writing project secrets")
 		if err := writeCloudEnvFile(ctx, cl.exec, vars); err != nil {
@@ -405,35 +446,109 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepHarnessConfig:
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
 		t0 := time.Now()
+		detail := "skills · instructions"
 		if svc, _ := c.cloudService(); svc != nil {
-			installed, herr := svc.EnsureHarness(ctx, cl.started, string(in.thread.Harness))
-			in.res.addSpan("cloud.harness_install", t0, herr, map[string]any{"harness": string(in.thread.Harness), "installed": installed})
+			res, herr := svc.EnsureHarness(ctx, cl.started, string(in.thread.Harness))
+			in.res.addSpan("cloud.harness_install", t0, herr, map[string]any{"harness": string(in.thread.Harness), "installed": res.Installed})
 			if herr != nil {
-				rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, herr.Error(), "", "")
-				return herr
+				line := harnessMissingLine(in.thread.Harness)
+				rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, harnessMissingDetail(herr), "", "")
+				return &cloudHarnessError{line: line, err: herr}
+			}
+			if res.Installed {
+				detail = res.Binary + " installed · " + detail
+			} else if res.Binary != "" {
+				detail = res.Binary + " · " + detail
 			}
 		}
 		_, idErr := refreshMachineGitIdentity(ctx, cl.exec, *in.thread)
 		in.res.addSpan("cloud.git_identity", t0, idErr, nil)
 		c.syncSkillsToMachine(ctx, cl.exec, *in.thread)
-		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, "skills · instructions", "", "")
+		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
 	case sandbox.StepRefresh:
 		// Setup runs once per sandbox: on a fresh one (from the template, or a snapshot whose
 		// inputs changed). A resumed or still-running sandbox already has it.
-		if in.repoPath == "" || cl.started.Resumed || cl.reused {
-			return nil
+		switch {
+		case in.repoPath == "":
+			return skip(protocol.CheckoutStepRefresh, "Refresh", "no code")
+		case cl.reused:
+			return skip(protocol.CheckoutStepRefresh, "Refresh", "the sandbox is already set up")
+		case cl.started.Resumed:
+			return skip(protocol.CheckoutStepRefresh, "Refresh", "resumed sandbox keeps its setup")
 		}
-		return c.cloudRefresh(ctx, cl, in.cwd, ic.Snapshot)
+		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot)
 	case sandbox.StepStartup:
 		// Startup entries run when processes don't exist yet: a fresh sandbox, or a resume that
 		// lost them (filesystem-only). A still-running sandbox keeps its servers.
 		if cl.reused || (cl.started.Resumed && !cl.started.RestartedAgent) {
-			return nil
+			return skip(protocol.CheckoutStepStartup, "Startup", "processes are still running")
 		}
 		return c.cloudStartup(ctx, cl)
 	}
 	return nil
+}
+
+// cloudNoCode says why a sandbox gets no project code: skip is the Setup block reason, brief the
+// one line the agent is told. Both "" when there is code to fetch.
+type cloudNoCode struct{ skip, brief string }
+
+// cloudNoCodeReason explains a sandbox without code (TON-209: a folder project with no git
+// remote used to skip the step silently, and the agent guessed): no project, an empty project,
+// or a project whose code is only on a device.
+func (c *Coordinator) cloudNoCodeReason(ctx context.Context, proj *protocol.Project, thread *protocol.Thread) cloudNoCode {
+	if proj == nil {
+		return cloudNoCode{skip: "the thread has no project",
+			brief: "This thread has no project, so /workspace starts empty. Work there, or ask the user which repository to clone."}
+	}
+	if strings.TrimSpace(proj.RepoURL) != "" {
+		return cloudNoCode{}
+	}
+	name := strings.TrimSpace(proj.Name)
+	if name == "" {
+		name = "This project"
+	}
+	device := c.projectDeviceName(ctx, *proj, thread)
+	if device == "" {
+		return cloudNoCode{skip: name + " has no git remote and no folder",
+			brief: name + " is an empty project (no git remote, no folder), so /workspace starts empty. Create files there; tell the user to add a git remote to keep the work."}
+	}
+	return cloudNoCode{skip: name + " has no git remote (its folder is on " + device + ")",
+		brief: name + " has no git remote; its code is only on " + device + " (" + strings.TrimSpace(proj.Cwd) + "), so /workspace has none of it. Don't guess what the project is: tell the user, and suggest Continue on " + device + " or adding a git remote."}
+}
+
+// projectDeviceName is the name of the device a folder project lives on ("" = none known).
+func (c *Coordinator) projectDeviceName(ctx context.Context, proj protocol.Project, thread *protocol.Thread) string {
+	if strings.TrimSpace(proj.Cwd) == "" && len(proj.Folders) == 0 {
+		return ""
+	}
+	if id := strings.TrimSpace(proj.TargetID); id != "" {
+		if t, err := c.store.GetTarget(ctx, id); err == nil && strings.TrimSpace(t.Name) != "" {
+			return strings.TrimSpace(t.Name)
+		}
+	}
+	if strings.TrimSpace(proj.Cwd) == "" {
+		return ""
+	}
+	return "your device"
+}
+
+// harnessMissingLine is the one muted line a turn shows when its harness CLI can't run in the
+// sandbox.
+func harnessMissingLine(h protocol.HarnessID) string {
+	return harnessLabel(h) + " isn't available in this cloud sandbox"
+}
+
+// harnessMissingDetail is the step detail (the install's last line, never a raw exec error).
+func harnessMissingDetail(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	if i := strings.LastIndex(msg, ": "); i >= 0 && i+2 < len(msg) {
+		msg = msg[i+2:]
+	}
+	if len(msg) > 160 {
+		msg = msg[:160] + "…"
+	}
+	return "couldn't install: " + msg
 }
 
 // cloudEnvVars is the project's environment variables for the sandbox (non-secret env from the
@@ -501,9 +616,13 @@ done`
 // the template), refresh only when the setup inputs differ from the snapshot's.
 func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow) error {
 	rep := cl.rep
+	skip := func(label, reason string) error {
+		rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
+		return nil
+	}
 	repoEnv := c.projectEnvRepo(ctx, cl.project)
 	if repoEnv == nil {
-		return nil
+		return skip("Run setup", "no setup script")
 	}
 	script, label := strings.TrimSpace(repoEnv.Scripts.Initialize), "Run setup"
 	if snap != nil {
@@ -514,13 +633,15 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 			cur = cl.repo.InputsHash(ctx, firstNonEmptyStr(cl.branch, cl.repo.DefaultBranch))
 		}
 		if cur != "" && cur == snap.InputsHash {
-			rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepCompleted, "skipped: inputs unchanged", "", "")
-			return nil
+			return skip("Refresh", "inputs unchanged")
 		}
 		script = firstNonEmptyStr(strings.TrimSpace(repoEnv.Scripts.Refresh), script)
 	}
 	if script == "" {
-		return nil
+		if snap != nil {
+			return skip("Refresh", "no refresh script")
+		}
+		return skip("Run setup", "no setup script")
 	}
 	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", scriptHead(script), label)
 	timeout := 15 * time.Minute
@@ -544,7 +665,16 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 // cloudStartup launches the environment's startup entries in the background.
 func (c *Coordinator) cloudStartup(ctx context.Context, cl *cloudLaunch) error {
 	spec := c.projectEnvSpec(ctx, cl.project)
-	if spec == nil {
+	started := 0
+	if spec != nil {
+		for _, t := range spec.Startup {
+			if strings.TrimSpace(t.Name) != "" && strings.TrimSpace(t.Command) != "" {
+				started++
+			}
+		}
+	}
+	if started == 0 {
+		cl.rep.cloudStep(protocol.CheckoutStepStartup, "Startup", protocol.CheckoutStepSkipped, "skipped: no startup entries", "", "")
 		return nil
 	}
 	for _, t := range spec.Startup {
@@ -592,8 +722,8 @@ func lastLines(s string, n int) string {
 // pushCloudBranch pushes the thread's branch at the end of a cloud turn (never the default
 // branch). Best effort: a failure is logged and recorded as an event, never fails the turn.
 func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string) {
-	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" {
-		return
+	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
+		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
 	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")

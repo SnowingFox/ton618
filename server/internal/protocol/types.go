@@ -1621,6 +1621,9 @@ type TurnRecord struct {
 	// so a failed start shows it after a reload (TON-203). Cloud error codes:
 	// sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable.
 	SandboxRequestID string `json:"sandboxRequestId,omitempty"`
+	// SetupStatus: the Setup environment block this cloud turn ran (TON-209), kept on the turn
+	// so every turn shows its own steps after a reload (the thread keeps only the newest).
+	SetupStatus *ThreadCheckoutStatus `json:"setupStatus,omitempty"`
 }
 
 // ThreadModelUsageSummary aggregates token and cost totals for one model across a thread.

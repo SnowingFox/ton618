@@ -1342,23 +1342,33 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				return
 			}
 			line := ierr.Error()
+			code := ErrorCodeCheckoutFailed
+			var he *cloudHarnessError
+			if errors.As(ierr, &he) {
+				line, code = he.line, protocol.CloudErrHarnessMissing
+			}
 			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
-			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
+			cl.rep.saveOnTurn(l.turnRecord.ID)
+			c.failLaunch(l, code, errors.New(line))
 			return
 		}
-		if inj.cwd != "" {
-			cl.rep.ready(inj.cwd)
-			if strings.TrimSpace(thread.WorktreePath) == "" && strings.TrimSpace(thread.Cwd) != inj.cwd {
-				thread.Cwd = inj.cwd
-				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.Cwd) != inj.cwd {
-					latest.Cwd = inj.cwd
-					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-						thread = updated
-					}
+		cl.repoPath, cl.worktree = inj.repoPath, inj.worktree
+		cl.codeNote = inj.codeNote
+		cwd := cl.cwd()
+		cl.rep.ready(cwd)
+		cl.rep.saveOnTurn(l.turnRecord.ID)
+		if strings.TrimSpace(thread.Cwd) != cwd || (inj.worktree == "" && strings.TrimSpace(thread.WorktreePath) != "") {
+			// Persist the sandbox path so nothing (git status, files, the next turn) reads a
+			// device path for a cloud thread.
+			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
+				latest.Cwd = cwd
+				if inj.worktree == "" {
+					latest.WorktreePath = ""
+				}
+				if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+					thread = updated
 				}
 			}
-		} else {
-			cl.rep.ready("/workspace")
 		}
 		cliStart := time.Now()
 		cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
@@ -1451,15 +1461,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			effectiveCwd = strings.TrimSpace(thread.BotHome)
 		}
 	} else if cloud != nil {
-		// Cloud: the injection steps checked the project out (and switched to the branch).
+		// Cloud: the injection steps checked the project out (and switched to the branch). A
+		// cloud turn never runs in a device path (TON-209: a folder-only project's thread keeps
+		// its Mac cwd, which doesn't exist in the sandbox): the sandbox checkout, else the
+		// project checkout, else /workspace.
 		if cloud.project != nil {
 			systemInstructions = cloud.project.Instructions
 		}
-		if wt := strings.TrimSpace(thread.WorktreePath); wt != "" {
-			effectiveCwd = wt
-		} else if cwd := strings.TrimSpace(thread.Cwd); cwd != "" {
-			effectiveCwd = cwd
-		}
+		effectiveCwd = cloud.cwd()
 	} else if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
@@ -1875,6 +1884,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 		if cloud != nil {
 			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudPushNote)
+			if cloud.codeNote != "" {
+				// No code in the sandbox: say why, once, so the agent tells the user instead of
+				// guessing (TON-209).
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n" + cloud.codeNote)
+			}
 		}
 	}
 

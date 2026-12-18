@@ -288,6 +288,13 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
   const isRunning = step.status === "running";
   const isPending = step.status === "pending";
   const isError = step.status === "error";
+  const isSkipped = step.status === "skipped";
+
+  // A step that had nothing to do (TON-209): listed anyway, muted, with its reason
+  // ("Fetch code · skipped: ton618 has no git remote (its folder is on MacBook)").
+  if (isSkipped) {
+    return <SkippedStepRow step={step} />;
+  }
 
   // A step that runs a command is a command row, exactly like the agent's own.
   if (step.command && !isPending) {
@@ -355,6 +362,27 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
           </pre>
         )}
       </CollapsibleStep>
+    </div>
+  );
+}
+
+/** A skipped step: the label in the step's base form and its reason, both muted, no chevron. */
+function SkippedStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Element {
+  const reason = step.detail?.trim();
+  return (
+    <div
+      data-slot="setup-step-skipped"
+      className="flex min-h-6 min-w-0 items-baseline gap-1.5 text-[13px] leading-[18px] text-muted-foreground-3"
+    >
+      <span className="shrink-0">{step.label}</span>
+      {reason && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 truncate" title={reason}>
+            {reason}
+          </span>
+        </>
+      )}
     </div>
   );
 }

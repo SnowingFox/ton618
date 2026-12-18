@@ -38,8 +38,19 @@ func (cloudNodesUp) Connected(string) bool { return true }
 // cloudStore adds the sandbox request id column to memStore.
 type cloudStore struct {
 	*memStore
-	mu   sync.Mutex
-	reqs map[string]string
+	mu    sync.Mutex
+	reqs  map[string]string
+	setup map[string]*protocol.ThreadCheckoutStatus
+}
+
+func (s *cloudStore) SetTurnSetupStatus(_ context.Context, turnID string, st *protocol.ThreadCheckoutStatus) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setup == nil {
+		s.setup = map[string]*protocol.ThreadCheckoutStatus{}
+	}
+	s.setup[turnID] = st
+	return nil
 }
 
 func (s *cloudStore) SetTurnSandboxRequestID(_ context.Context, turnID, requestID string) error {
@@ -57,6 +68,9 @@ func cloudFixture(t *testing.T) (*db.DB, string) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(store.Close)
+	if err := store.Migrate(context.Background()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	ws, err := store.CreateWorkspace(context.Background(), protocol.Workspace{Name: "cloud-turn-" + suffix, Slug: "cloud-turn-" + suffix})
 	if err != nil {
@@ -66,10 +80,21 @@ func cloudFixture(t *testing.T) (*db.DB, string) {
 	return store, ws.ID
 }
 
-func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
+// cloudTurnEnv is a coordinator wired to a fake-provider sandbox service and a cloud thread
+// "th-cloud" on project "p-skills" (repoURL "" = a folder-only project).
+type cloudTurnEnv struct {
+	pg    *db.DB
+	f     *machineTurnFixture
+	cs    *cloudStore
+	bc    *captureBroadcaster
+	coord *turn.Coordinator
+	reqs  *[]harness.TurnRequest
+}
+
+func newCloudTurnEnv(t *testing.T, repoURL string, mutate func(*protocol.Project)) *cloudTurnEnv {
+	t.Helper()
 	pg, wsID := cloudFixture(t)
 	ctx := context.Background()
-	remote := bareRemote(t)
 
 	// The sandbox: a fake provider service in this workspace's DB, recorded (no processes).
 	svcID := fmt.Sprintf("svc_turn_%d", time.Now().UnixNano())
@@ -98,7 +123,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 
 	// The coordinator: memStore threads/turns; the sandbox's node is a shell target with a
 	// clone-able remote.
-	f := newMachineTurnFixture(t, remote, protocol.Thread{ID: "th-cloud", ProjectID: "p-skills", Title: "Skills", Branch: "ton/fix"})
+	f := newMachineTurnFixture(t, repoURL, protocol.Thread{ID: "th-cloud", ProjectID: "p-skills", Title: "Skills", Branch: "ton/fix"})
 	cs := &cloudStore{memStore: f.store, reqs: map[string]string{}}
 	cloudTgt := protocol.ExecutionTarget{ID: db.CloudTargetID(wsID), WorkspaceID: wsID, NodeID: db.CloudPlaceholderNodeID(wsID), Name: "Cloud", Kind: protocol.TargetKindCloud, Status: protocol.TargetStatusOnline}
 	f.store.targets[cloudTgt.ID] = cloudTgt
@@ -107,6 +132,9 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	f.store.threads["th-cloud"] = th
 	proj := f.store.projects["p-skills"]
 	proj.WorkspaceID, proj.TargetID = wsID, ""
+	if mutate != nil {
+		mutate(&proj)
+	}
 	f.store.projects["p-skills"] = proj
 
 	// The sandbox's "remote" thread row must exist for the live-sandbox uniqueness index.
@@ -114,9 +142,9 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 		t.Logf("thread row (optional): %v", err)
 	}
 	reg := harness.NewRegistry(nil)
-	var reqs []harness.TurnRequest
+	reqs := &[]harness.TurnRequest{}
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
-		reqs = append(reqs, req)
+		*reqs = append(*reqs, req)
 		return &harness.TurnOutcome{FinalText: "ok"}, nil
 	}})
 	bc := &captureBroadcaster{}
@@ -125,6 +153,28 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 		return "Test title", nil
 	})
 	coord.SetCloud(svc, nil)
+	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs}
+}
+
+// lastCheckout is the last published Setup environment block of th-cloud.
+func (e *cloudTurnEnv) lastCheckout() *protocol.ThreadCheckoutStatus {
+	var st *protocol.ThreadCheckoutStatus
+	e.bc.mu.Lock()
+	defer e.bc.mu.Unlock()
+	for _, ev := range e.bc.wsEv {
+		if ev.Type == "thread.checkout" && ev.ThreadID == "th-cloud" && ev.Checkout != nil {
+			st = ev.Checkout
+		}
+	}
+	return st
+}
+
+func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
+	ctx := context.Background()
+	remote := bareRemote(t)
+	e := newCloudTurnEnv(t, remote, nil)
+	pg, f, cs, bc, coord := e.pg, e.f, e.cs, e.bc, e.coord
+	_ = bc
 
 	rec, err := coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "go"})
 	if err != nil {
@@ -133,6 +183,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	if err := coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
 		t.Fatal(err)
 	}
+	reqs := *e.reqs
 	if len(reqs) != 1 {
 		turnRec := f.store.turns[rec.ID]
 		t.Fatalf("harness runs = %d (turn %s %s: %s)", len(reqs), turnRec.Status, turnRec.ErrorCode, turnRec.ErrorMessage)
@@ -163,14 +214,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 		t.Fatalf("sandbox stages = %v, want … ready", stages)
 	}
 	// Setup block: sandbox and injection steps (the last published thread.checkout).
-	var st *protocol.ThreadCheckoutStatus
-	bc.mu.Lock()
-	for _, ev := range bc.wsEv {
-		if ev.Type == "thread.checkout" && ev.ThreadID == "th-cloud" && ev.Checkout != nil {
-			st = ev.Checkout
-		}
-	}
-	bc.mu.Unlock()
+	st := e.lastCheckout()
 	if st == nil || st.Sandbox == nil || st.Sandbox.RequestID != reqID || st.Phase != protocol.CheckoutPhaseReady {
 		t.Fatalf("checkout status = %+v", st)
 	}
@@ -206,5 +250,70 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	}
 	if n := f.mach.count(isClone); n != 1 {
 		t.Fatalf("clones = %d, want 1", n)
+	}
+}
+
+// TON-209: a folder-only project (no git remote, its folder on a Mac) in the cloud. The turn
+// runs in /workspace, never in the Mac path (which made every harness fail with "fork/exec
+// <binary>: no such file or directory"), every injection step is listed with skipped ones and
+// their reason, and the agent is told the code is only on the device.
+func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudTurnEnv(t, "", func(p *protocol.Project) {
+		p.Name, p.Cwd, p.TargetID = "ton618", "/Users/someone/ton618", "local-target"
+	})
+	e.f.store.targets["local-target"] = protocol.ExecutionTarget{ID: "local-target", Name: "Studio Mac", Kind: protocol.TargetKindLocal}
+	// The thread still carries the device cwd from before Continue in cloud.
+	th := e.f.store.threads["th-cloud"]
+	th.Cwd = "/Users/someone/ton618"
+	e.f.store.threads["th-cloud"] = th
+
+	rec, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "what is this project?"})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	reqs := *e.reqs
+	if len(reqs) != 1 {
+		tr := e.f.store.turns[rec.ID]
+		t.Fatalf("harness runs = %d (turn %s %s: %s)", len(reqs), tr.Status, tr.ErrorCode, tr.ErrorMessage)
+	}
+	req := reqs[0]
+	if req.Cwd != protocol.MachineWorkspaceRoot {
+		t.Fatalf("cwd = %q, want %s (never the device path)", req.Cwd, protocol.MachineWorkspaceRoot)
+	}
+	if !strings.Contains(req.SystemInstructions, "ton618 has no git remote; its code is only on Studio Mac") ||
+		!strings.Contains(req.SystemInstructions, "Continue on Studio Mac") {
+		t.Fatalf("agent brief does not say why the code is missing:\n%s", req.SystemInstructions)
+	}
+	if got := e.f.store.threads["th-cloud"].Cwd; got != protocol.MachineWorkspaceRoot {
+		t.Fatalf("thread cwd = %q, want the sandbox path", got)
+	}
+
+	st := e.lastCheckout()
+	if st == nil || st.Phase != protocol.CheckoutPhaseReady || st.Sandbox == nil || !st.Sandbox.NoCode {
+		t.Fatalf("checkout status = %+v", st)
+	}
+	byID := map[string]protocol.CheckoutStep{}
+	for _, s := range st.Steps {
+		byID[s.ID] = s
+	}
+	fetch := byID[protocol.CheckoutStepGitFetch]
+	if fetch.Status != protocol.CheckoutStepSkipped || fetch.Detail != "skipped: ton618 has no git remote (its folder is on Studio Mac)" {
+		t.Fatalf("fetch step = %+v", fetch)
+	}
+	for _, id := range []string{protocol.CheckoutStepGitCheckout, protocol.CheckoutStepEnvInject, protocol.CheckoutStepRefresh, protocol.CheckoutStepStartup} {
+		if s := byID[id]; s.Status != protocol.CheckoutStepSkipped || !strings.HasPrefix(s.Detail, "skipped: ") {
+			t.Fatalf("step %s = %+v, want skipped with a reason", id, s)
+		}
+	}
+	if s := byID[protocol.CheckoutStepHarnessConfig]; s.Status != protocol.CheckoutStepCompleted {
+		t.Fatalf("harness step = %+v", s)
+	}
+	// The block is kept on the turn too (a reload shows it for this turn).
+	if saved := e.cs.setup[rec.ID]; saved == nil || len(saved.Steps) != len(st.Steps) {
+		t.Fatalf("turn setup status = %+v", saved)
 	}
 }

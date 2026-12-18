@@ -202,12 +202,8 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 
 	start := time.Now()
 	cmd := l.buildCmd(req)
-	if cmd.Dir != "" {
-		if info, statErr := os.Stat(cmd.Dir); statErr != nil {
-			return nil, fmt.Errorf("working directory %q does not exist: %w", cmd.Dir, statErr)
-		} else if !info.IsDir() {
-			return nil, fmt.Errorf("working directory %q is not a directory", cmd.Dir)
-		}
+	if err := checkWorkDir(cmd.Dir); err != nil {
+		return nil, err
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -251,7 +247,30 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 
 func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamProcess, error) {
 	cmd := l.buildCmd(req)
+	// A missing cmd.Dir makes exec report "fork/exec <binary>: no such file or directory", which
+	// reads as a missing program (TON-209): say which directory is missing instead.
+	if err := checkWorkDir(cmd.Dir); err != nil {
+		return nil, err
+	}
 	return startStreamingCmd(ctx, cmd)
+}
+
+// ErrWorkDirMissing marks a command whose working directory doesn't exist on the target.
+var ErrWorkDirMissing = errors.New("working directory does not exist")
+
+// checkWorkDir reports a missing or non-directory working directory clearly ("" = inherit).
+func checkWorkDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("working directory %s does not exist: %w", dir, ErrWorkDirMissing)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("working directory %s is not a directory: %w", dir, ErrWorkDirMissing)
+	}
+	return nil
 }
 
 func (l *LocalTarget) ProbeHarnesses(ctx context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {
