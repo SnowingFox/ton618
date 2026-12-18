@@ -1816,9 +1816,13 @@ function CreateStep({
   const onCloud = draft.targetId === CLOUD_PROJECT_TARGET;
   const path =
     draft.source === "empty" ? emptyProjectDir(draft.name || "project") : draft.path ?? "";
-  const where = onCloud ? "Cloud" : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
   const name = draft.name.trim();
   const folders = draft.source === "folder" && (draft.folders?.length ?? 0) > 1 ? draft.folders! : null;
+  const where = onCloud
+    ? "Cloud"
+    : folders
+      ? `${target?.name ?? "Machine"} · ${folders.length} folders`
+      : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
 
   type Row = { id: "create" | "location" | "branch"; run: () => void };
   const rows: Row[] = [
@@ -1875,11 +1879,7 @@ function CreateStep({
           )}
           <span className="min-w-0 flex-1 truncate text-foreground">{folders ? "Folders" : "Location"}</span>
           <span className="max-w-[60%] shrink-0 truncate text-caption text-muted-foreground-2">
-            {onCloud
-              ? "Cloud · checked out per thread"
-              : folders
-                ? `${target?.name ?? "Machine"} · ${folders.length} folders`
-                : where}
+            {onCloud ? "Cloud · checked out per thread" : where}
           </span>
         </div>
         {folders && (

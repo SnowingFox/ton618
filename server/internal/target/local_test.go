@@ -479,3 +479,30 @@ func TestGitOpsRefusesHostileBranchesAndRefs(t *testing.T) {
 		t.Fatalf("%d git commands ran for hostile input", ran)
 	}
 }
+
+// TON-194: folders picked in the browser keep their "~/…" form; the local target runs there.
+func TestLocalTargetExpandsHomeInCwd(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "dev", "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := &target.LocalTarget{}
+	res, err := l.ExecOnce(context.Background(), target.ExecRequest{Command: "pwd", Shell: true, Cwd: "~/dev/web"})
+	if err != nil {
+		t.Fatalf("exec in ~/dev/web: %v", err)
+	}
+	got, _ := filepath.EvalSymlinks(strings.TrimSpace(res.Stdout))
+	want, _ := filepath.EvalSymlinks(filepath.Join(home, "dev", "web"))
+	if got != want {
+		t.Fatalf("pwd = %q, want %q", got, want)
+	}
+	res, err = l.ExecOnce(context.Background(), target.ExecRequest{Command: "pwd", Shell: true, Cwd: "~"})
+	if err != nil {
+		t.Fatalf("exec in ~: %v", err)
+	}
+	got, _ = filepath.EvalSymlinks(strings.TrimSpace(res.Stdout))
+	if want, _ := filepath.EvalSymlinks(home); got != want {
+		t.Fatalf("pwd in ~ = %q, want %q", got, want)
+	}
+}

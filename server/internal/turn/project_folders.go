@@ -34,6 +34,8 @@ type extraFolder struct {
 // for a single-folder project, which then runs exactly as before.
 type projectFolderSet struct {
 	PrimaryName string
+	// PrimaryPath is the working directory as an absolute path on the machine ("" when unknown).
+	PrimaryPath string
 	Extras      []extraFolder
 }
 
@@ -50,7 +52,7 @@ func (s projectFolderSet) Dirs() []string {
 
 // projectFolders loads the project's extra folders and resolves them on the thread's machine in
 // one round trip. Nothing is loaded for a single-folder project.
-func (c *Coordinator) projectFolders(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, proj protocol.Project) projectFolderSet {
+func (c *Coordinator) projectFolders(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, proj protocol.Project, cwd string) projectFolderSet {
 	store, ok := c.store.(ProjectFolderStore)
 	if !ok {
 		return projectFolderSet{}
@@ -83,7 +85,11 @@ func (c *Coordinator) projectFolders(ctx context.Context, execTarget target.Exec
 	if len(set.Extras) == 0 {
 		return projectFolderSet{}
 	}
-	resolveExtraFolders(ctx, execTarget, set.Extras)
+	// The working directory is resolved in the same call so the brief shows absolute paths only.
+	all := append([]extraFolder{{Name: set.PrimaryName, Recorded: strings.TrimSpace(cwd)}}, set.Extras...)
+	resolveExtraFolders(ctx, execTarget, all)
+	set.PrimaryPath = all[0].Path
+	set.Extras = all[1:]
 	return set
 }
 

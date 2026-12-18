@@ -268,14 +268,16 @@ function SourceCell({ project }: { project: Project }): React.JSX.Element {
     ) : (
       <Folder className="size-3 shrink-0" />
     );
-  // Several folders (TON-194): "web + 2 folders", the names in the tooltip of the row's page.
-  const extra = (project.folders ?? []).filter((f) => !f.primary).length;
+  // Several folders (TON-194): "3 folders" (a repository: "acme/web + 2 folders"), names on hover.
+  const folders = project.folders ?? [];
+  const extra = folders.filter((f) => !f.primary).length;
+  const names = folders.map((f) => f.name).join(", ");
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+    <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2" title={extra > 0 ? names : undefined}>
       {icon}
-      <span className="truncate">{src.text}</span>
-      {extra > 0 && (
-        <span className="shrink-0 text-muted-foreground-3" title={(project.folders ?? []).map((f) => f.name).join(", ")}>
+      <span className="truncate">{extra > 0 && src.kind === "folder" ? `${folders.length} folders` : src.text}</span>
+      {extra > 0 && src.kind !== "folder" && (
+        <span className="shrink-0 text-muted-foreground-3">
           + {extra} {extra === 1 ? "folder" : "folders"}
         </span>
       )}

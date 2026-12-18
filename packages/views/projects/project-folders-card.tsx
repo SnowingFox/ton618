@@ -129,7 +129,7 @@ export function ProjectFoldersCard({
             {full && <TooltipContent side="top">A project has at most {MAX_PROJECT_FOLDERS} folders</TooltipContent>}
           </Tooltip>
           {folders.length > 1 && (
-            <span className="ml-auto pr-2 text-micro text-muted-foreground-3">
+            <span className="ml-auto truncate pr-2 text-micro text-muted-foreground-3 max-sm:hidden">
               Threads work in the primary folder; the others are extra roots.
             </span>
           )}
@@ -214,7 +214,7 @@ function FolderRow({
                 {multiMachine && target && (
                   <DevboxKindIcon kind={getDevboxKind(target)} className="size-3 shrink-0 text-muted-foreground-3" />
                 )}
-                {multiMachine && <span className="shrink-0 text-muted-foreground-2">{name}</span>}
+                {multiMachine && r.path && <span className="shrink-0 text-muted-foreground-2">{name}</span>}
                 {r.path ? (
                   <button
                     type="button"
@@ -228,12 +228,12 @@ function FolderRow({
                   </button>
                 ) : (
                   <>
-                    <span className="text-muted-foreground-3">Not on {name}</span>
+                    <span className="min-w-0 truncate text-muted-foreground-3">Not on {name}</span>
                     {!folder.primary && (
                       <button
                         type="button"
                         onClick={() => onLocate(r.targetId)}
-                        className="cursor-pointer text-muted-foreground-2 underline-offset-2 transition-colors hover:text-foreground hover:underline"
+                        className="shrink-0 cursor-pointer text-muted-foreground-2 underline-offset-2 transition-colors hover:text-foreground hover:underline"
                       >
                         Locate
                       </button>

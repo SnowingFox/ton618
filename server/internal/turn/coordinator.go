@@ -1469,7 +1469,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if ctx.Err() == nil {
 				rep.ready(effectiveCwd)
 			}
-			folders = c.projectFolders(ctx, execTarget, tgtCfg, proj)
+			folders = c.projectFolders(ctx, execTarget, tgtCfg, proj, effectiveCwd)
 		}
 	}
 	if effectiveCwd == "" {
@@ -1718,7 +1718,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if section := c.relatedThreadsSection(ctx, thread); section != "" {
 		crewExtras = append(crewExtras, section)
 	}
-	if section := ProjectFoldersBrief(folders.PrimaryName, effectiveCwd, strings.TrimSpace(thread.WorktreePath) != "", folders.Extras); section != "" {
+	if section := ProjectFoldersBrief(folders.PrimaryName, firstNonEmptyStr(folders.PrimaryPath, effectiveCwd), strings.TrimSpace(thread.WorktreePath) != "", folders.Extras); section != "" {
 		crewExtras = append(crewExtras, section)
 	}
 	routeIDForCreds := strings.TrimSpace(routeInfo.Meta.RouteID)
