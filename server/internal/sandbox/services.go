@@ -309,6 +309,15 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 	for _, st := range res.Steps {
 		out.Steps = append(out.Steps, protocol.CloudServiceTestStep{Name: st.Name, OK: st.OK, Error: st.Error, MS: st.MS})
 	}
+	if res.OK {
+		// Can a sandbox on this service reach this server (TON618_CLOUD_SERVER_URL)?
+		step := s.testServerReachable(ctx, e, reqID)
+		out.Steps = append(out.Steps, step)
+		if !step.OK {
+			out.OK = false
+			out.Error = step.Error
+		}
+	}
 	if res.Caps != nil {
 		ci := capsInfo(e.row, *res.Caps, res.OK, res.Error)
 		out.Capabilities = &ci
@@ -411,7 +420,7 @@ func (s *Service) PrimaryProviderInfo() *protocol.CloudProviderInfo {
 		problem = s.serviceProblem(first)
 	} else if s.publicURLMissing != nil && s.publicURLMissing(first.row.Provider) {
 		available = false
-		problem = "Public URL not set"
+		problem = ErrNoServerURL.Error()
 	}
 	ci := capsInfo(first.row, caps, available, problem)
 	return &ci

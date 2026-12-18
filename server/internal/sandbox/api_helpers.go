@@ -97,9 +97,6 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 	}
 	if out.Enabled {
 		out.Provider = s.PrimaryProviderInfo()
-		if out.Provider != nil && !out.Provider.Available {
-			out.Enabled = out.Provider.Problem != "Public URL not set" && out.Enabled
-		}
 		out.Services = s.ServiceSummaries()
 		out.Running = s.Running(ctx, workspaceID)
 	}

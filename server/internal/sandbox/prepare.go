@@ -2,9 +2,12 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // AgentDownloadPath is the server route a sandbox downloads the agent (ton618-daemon, linux)
@@ -111,4 +114,55 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// ErrNoServerURL: sandboxes on a remote endpoint have no address to reach this server at.
+var ErrNoServerURL = errors.New("TON618_CLOUD_SERVER_URL (or TON618_PUBLIC_URL) is not set: sandboxes can't reach this server")
+
+// testServerReachable starts a short-lived sandbox on the service and checks, from inside it,
+// that TON618_CLOUD_SERVER_URL answers /api/health and /ws/nodes upgrades (the admin "Test
+// connection"; it costs a few seconds of sandbox time).
+func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID string) protocol.CloudServiceTestStep {
+	step := protocol.CloudServiceTestStep{Name: "server"}
+	if e.driver.Capabilities().Isolation == IsolationNone {
+		step.OK = true
+		return step
+	}
+	if s.serverBase == "" {
+		step.Error = ErrNoServerURL.Error()
+		return step
+	}
+	t0 := s.now()
+	size, _ := s.sizeFor(e, s.cfg.DefaultSize)
+	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	conn, _, _, err := e.driver.Create(cctx, CallMeta{RequestID: reqID}, CreateSpec{Key: "test-" + reqID, Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
+		Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test"}})
+	if err != nil {
+		step.Error = "start a test sandbox: " + err.Error()
+		return step
+	}
+	defer func() {
+		kctx, kcancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer kcancel()
+		_, _ = e.driver.Kill(kctx, CallMeta{RequestID: reqID}, conn.Ref)
+	}()
+	base := s.serverBase
+	script := `set -u
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/dev/null || wget -q -S -O /dev/null -T 15 "$1/api/health" 2>&1 | awk '/HTTP\//{c=$2} END{print c}')
+[ "$code" = 200 ] || { echo "GET $1/api/health from a sandbox: ${code:-no answer}" >&2; exit 1; }
+ws=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dG9uNjE4dGVzdA==' "$1/ws/nodes" 2>/dev/null || echo 000)
+case "$ws" in 101|400|401|403) ;; *) echo "/ws/nodes from a sandbox: $ws" >&2; exit 1 ;; esac
+echo ok`
+	res, err := e.driver.Exec(cctx, CallMeta{RequestID: reqID}, conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", script, "ton618-test", base}, Cwd: "/", Timeout: time.Minute})
+	step.MS = s.now().Sub(t0).Milliseconds()
+	switch {
+	case err != nil:
+		step.Error = "exec in the test sandbox: " + err.Error()
+	case res.ExitCode != 0:
+		step.Error = lastLine(firstNonEmpty(res.Stderr, res.Stdout, "unreachable"))
+	default:
+		step.OK = true
+	}
+	return step
 }

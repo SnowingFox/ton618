@@ -39,7 +39,7 @@ var publicAPIPaths = map[string]bool{
 	// The linux agent a cloud sandbox downloads when its template has none (TON-203): a release
 	// binary, no secret.
 	"/api/cloud/agent/ton618-daemon": true,
-	"/api/webhooks/stripe":       true,
+	"/api/webhooks/stripe":           true,
 	// GitHub returns here from authorize/install pages; a single-use KV state, the browser's
 	// binding cookie and its session bind the flow (TON-117).
 	"/api/integrations/github/callback": true,

@@ -179,6 +179,25 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 
+**Server address seen from sandboxes**:
+
+| Env | Default | Meaning |
+|---|---|---|
+| `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
+
+## Network: what a sandbox must reach
+
+Sandboxes need only these paths on `TON618_CLOUD_SERVER_URL`, all authenticated except the agent download. A relay in front of the server can be restricted to exactly this list; nothing browser-facing (the web app, `/ws/threads`, `/ws/events`, sign-in, OAuth callbacks, webhooks) is needed.
+
+| Path | Who calls it | Auth |
+|---|---|---|
+| `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` |
+| `GET /api/cloud/agent/ton618-daemon?arch=` | bootstrap, only when the template has no agent; may answer `302` to the release download (`github.com`, `objects.githubusercontent.com`) | public (a release binary) |
+| `/api/*` | the `ton` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
+| `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox) | bearer turn token of that route |
+
+Outbound from the sandbox, besides the server: the git host of the project's repository (cloning and pushing use the agent's credential helper), and the package registries its setup scripts use.
+
 ## What an E2B-compatible endpoint must serve
 
 | Route | Required |

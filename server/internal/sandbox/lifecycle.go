@@ -60,6 +60,9 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 	if !s.Enabled() {
 		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrCloudOff}
 	}
+	if s.serverWS == "" {
+		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrNoServerURL}
+	}
 	if req.Kind == "" {
 		req.Kind = protocol.CloudSandboxKindThread
 	}
