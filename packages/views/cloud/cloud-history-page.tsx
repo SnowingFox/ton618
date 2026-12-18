@@ -238,7 +238,7 @@ export function CloudHistoryPage(): React.JSX.Element {
  * queries), so opening the detail pane beside it drops columns instead of squeezing them.
  */
 const ROW_GRID =
-  "grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 @xl/clist:grid-cols-[104px_minmax(0,1fr)_96px_80px_64px] @4xl/clist:grid-cols-[104px_minmax(0,1fr)_112px_112px_88px_56px_64px_148px]";
+  "grid grid-cols-[88px_minmax(0,1fr)_64px] items-center gap-2.5 @xl/clist:gap-3 @xl/clist:grid-cols-[104px_minmax(0,1fr)_96px_80px_64px] @4xl/clist:grid-cols-[104px_minmax(0,1fr)_112px_112px_88px_56px_64px_148px]";
 /** Cells shown from the middle width (started, cost) and from the wide width (project, size, request id). */
 const MID = "hidden @xl/clist:block";
 const WIDE = "hidden @4xl/clist:block";
