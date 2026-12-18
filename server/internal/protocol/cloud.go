@@ -349,9 +349,9 @@ type CloudLimits struct {
 // CloudConfig is GET /api/cloud: is Cloud on here, with which provider, sizes and limits,
 // and how many sandboxes are running in the caller's workspace.
 type CloudConfig struct {
-	Enabled     bool               `json:"enabled"`
-	Provider    *CloudProviderInfo `json:"provider,omitempty"`
-	Sizes       []CloudSize        `json:"sizes"`
+	Enabled  bool               `json:"enabled"`
+	Provider *CloudProviderInfo `json:"provider,omitempty"`
+	Sizes    []CloudSize        `json:"sizes"`
 	// DefaultSize is the size new sandboxes get without a project override: the workspace's
 	// default when set, else the deployment's.
 	DefaultSize string `json:"defaultSize"`
@@ -362,8 +362,8 @@ type CloudConfig struct {
 	// CanSetDefaultSize: the caller is a workspace owner or admin.
 	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
 	// RatesSet: the deployment has per-second rates, so sizes may show a price.
-	RatesSet bool `json:"ratesSet,omitempty"`
-	Limits      CloudLimits        `json:"limits"`
+	RatesSet bool        `json:"ratesSet,omitempty"`
+	Limits   CloudLimits `json:"limits"`
 	// Running counts the caller's workspace sandboxes in running|pausing|resuming|creating.
 	Running int `json:"running"`
 	// RatePerHourMicros is the estimate for the default size (micro-USD per running hour).

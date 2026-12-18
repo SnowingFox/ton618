@@ -243,11 +243,11 @@ type CheckoutSandboxInfo struct {
 	ProjectID           string `json:"projectId,omitempty"`
 	// NoCode: the sandbox has no project code (no project, no git remote, or an empty project);
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
-	NoCode       bool   `json:"noCode,omitempty"`
-	NoCodeReason string `json:"noCodeReason,omitempty"`
-	ProviderLabel  string `json:"providerLabel,omitempty"`
-	ServiceName    string `json:"serviceName,omitempty"`
-	Size           string `json:"size,omitempty"`
+	NoCode        bool   `json:"noCode,omitempty"`
+	NoCodeReason  string `json:"noCodeReason,omitempty"`
+	ProviderLabel string `json:"providerLabel,omitempty"`
+	ServiceName   string `json:"serviceName,omitempty"`
+	Size          string `json:"size,omitempty"`
 }
 
 // Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.
@@ -259,8 +259,8 @@ const (
 	// CheckoutStepSnapshot is the snapshot line after the start: "Restore snapshot <name>"
 	// (completed), "No snapshot yet" / "Snapshot unavailable (404)" (skipped, detail says what
 	// happens instead).
-	CheckoutStepSnapshot = "snapshot"
-	CheckoutStepAgentRestart   = "agent_restart"   // "Restart agent" (filesystem-only resume)
+	CheckoutStepSnapshot     = "snapshot"
+	CheckoutStepAgentRestart = "agent_restart" // "Restart agent" (filesystem-only resume)
 	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
 	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
 	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
