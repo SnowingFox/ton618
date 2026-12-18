@@ -152,6 +152,14 @@ describe("Cloud popover follows the thread's current sandbox (TON-209)", () => {
     expect((qc.getQueryData(queryKeys.cloud.thread("th1")) as CloudSandbox).id).toBe("sbx_b");
   });
 
+  test("a new live sandbox replaces a cached one whose end was missed", () => {
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_a"));
+    // The kill of sbx_a never arrived (reconnect); the next message started sbx_b.
+    applyWorkspaceEventToQueryClient(qc, event(sandbox("sbx_b", { requestedAt: iso(-5_000) })));
+    expect((qc.getQueryData(queryKeys.cloud.thread("th1")) as CloudSandbox).id).toBe("sbx_b");
+  });
+
   test("Running for ticks and This thread sums every sandbox", () => {
     const live = sandbox("sbx_c");
     const rowsAt = (now: number) =>

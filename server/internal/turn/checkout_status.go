@@ -32,8 +32,11 @@ type checkoutReporter struct {
 	base    protocol.ThreadCheckoutStatus
 	started time.Time
 
-	mu          sync.Mutex
-	cur         *protocol.ThreadCheckoutStatus
+	mu  sync.Mutex
+	cur *protocol.ThreadCheckoutStatus
+	// build is the snapshot build this start queued (noteSnapshotBuild), merged into what is
+	// published and saved from then on.
+	build       *protocol.CheckoutSandboxInfo
 	stepStarted map[string]time.Time
 	persistedAt time.Time
 	persistedPh string
@@ -307,6 +310,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 		r.cur = &cp
 	}
 	mut(r.cur, now)
+	r.mergeBuildLocked(r.cur)
 	r.cur.UpdatedAt = now.Format(time.RFC3339Nano)
 	r.cur.ElapsedMS = now.Sub(r.started).Milliseconds()
 	snap := *r.cur
@@ -786,18 +790,29 @@ func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	})
 }
 
-// setSnapshotBuild records the snapshot build this start queued (the thread's quiet "Building a
-// snapshot for main in the background · View" line).
-func (r *checkoutReporter) setSnapshotBuild(id, branch string) {
+// noteSnapshotBuild records the snapshot build this start queued (the quiet "Building a snapshot
+// for main in the background · View" line). It runs in the background, so it never republishes:
+// while the setup is still running the build is kept for the next publish; once it settled, it is
+// written to this turn's saved block only. A cancelled or replaced setup is left alone.
+func (r *checkoutReporter) noteSnapshotBuild(turnID, id, branch string) {
 	if r == nil || id == "" {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
-		if st.Sandbox == nil {
-			st.Sandbox = &protocol.CheckoutSandboxInfo{}
-		}
-		st.Sandbox.SnapshotBuildID, st.Sandbox.SnapshotBuildBranch, st.Sandbox.SnapshotBuilding = id, branch, true
-	})
+	r.mu.Lock()
+	r.build = &protocol.CheckoutSandboxInfo{SnapshotBuildID: id, SnapshotBuildBranch: branch}
+	cur := r.cur
+	settled := cur != nil && (cur.Phase == protocol.CheckoutPhaseReady || cur.Phase == protocol.CheckoutPhaseError)
+	r.mu.Unlock()
+	if settled {
+		r.saveOnTurn(turnID)
+	}
+}
+
+func (r *checkoutReporter) mergeBuildLocked(st *protocol.ThreadCheckoutStatus) {
+	if r.build == nil || st == nil || st.Sandbox == nil {
+		return
+	}
+	st.Sandbox.SnapshotBuildID, st.Sandbox.SnapshotBuildBranch, st.Sandbox.SnapshotBuilding = r.build.SnapshotBuildID, r.build.SnapshotBuildBranch, true
 }
 
 // setNoCode marks the cloud start as having no project code, with the reason (TON-209).
@@ -830,6 +845,7 @@ func (r *checkoutReporter) saveOnTurn(turnID string) {
 		r.mu.Unlock()
 		return
 	}
+	r.mergeBuildLocked(r.cur)
 	snap := *r.cur
 	snap.Percent = nil
 	snap.Steps = cloneCheckoutSteps(r.cur.Steps)

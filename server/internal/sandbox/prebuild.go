@@ -65,6 +65,13 @@ type RepoInfo struct {
 	Enabled bool
 }
 
+// BuildSizer is an optional SetupRunner extension: the size a project's sandboxes start with now
+// (its environment's override, "" = none). A build uses it, else the workspace default, else the
+// deployment's: the same precedence the setup-inputs hash uses (TON-209).
+type BuildSizer interface {
+	ProjectSize(ctx context.Context, projectID string) string
+}
+
 // SetSetupRunner wires the setup runner (nil disables prebuilds).
 func (s *Service) SetSetupRunner(r SetupRunner) {
 	s.mu.Lock()
@@ -406,7 +413,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	}
 	steps.set(protocol.SnapshotStepStart, "", protocol.CheckoutStepRunning, "")
 	st, err := s.Ensure(ctx, StartRequest{WorkspaceID: snap.WorkspaceID, ProjectID: snap.BuildProjectID, Kind: protocol.CloudSandboxKindPrebuild,
-		Size: firstNonEmpty(snap.Size, s.WorkspaceDefaultSize(ctx, snap.WorkspaceID), s.cfg.DefaultSize), NoSnapshot: true,
+		Size: s.buildSize(ctx, runner, snap), NoSnapshot: true,
 		Progress: func(stage, message string, sb *db.CloudSandboxRow) {
 			if sb != nil && sb.ID != "" {
 				buildSandboxID = sb.ID
@@ -497,6 +504,19 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	killBuild()
 	return finish(db.CloudSnapshotResult{OK: true, Provider: st.Row.Provider, ServiceID: st.Row.ServiceID, Size: st.Row.Size, SnapshotRef: ref.Ref,
 		SnapshotAt: s.now(), Bytes: ref.SizeBytes, SourceCommit: res.SourceCommit, OtherRepoCommits: res.OtherRepoCommits, InputsHash: res.InputsHash})
+}
+
+// buildSize is the size a build runs at: the project's override, else the workspace default,
+// else the deployment's. Never the previous build's size, so a changed default rebuilds at it.
+func (s *Service) buildSize(ctx context.Context, runner SetupRunner, snap db.CloudSnapshotRow) string {
+	if bs, ok := runner.(BuildSizer); ok && snap.BuildProjectID != "" {
+		if sz := strings.TrimSpace(bs.ProjectSize(ctx, snap.BuildProjectID)); sz != "" {
+			if _, ok := s.cfg.SizeByID(sz); ok {
+				return sz
+			}
+		}
+	}
+	return firstNonEmpty(s.WorkspaceDefaultSize(ctx, snap.WorkspaceID), s.cfg.DefaultSize)
 }
 
 // repoShortName is "acme/web" from "github.com/acme/web".

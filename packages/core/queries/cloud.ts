@@ -27,7 +27,7 @@ import type {
   ListAdminCloudSandboxesParams,
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
-import { queryKeys } from "./keys";
+import { nextThreadSandbox, queryKeys } from "./keys";
 
 // ==================== Cloud sandboxes (TON-203) ====================
 // Contract: docs/cloud/CONTRACT.md. Live updates arrive as `cloud_sandbox.updated`,
@@ -175,11 +175,9 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
     prev ? { ...prev, sandbox: sb } : prev,
   );
   if (sb.threadId) {
-    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) => {
-      const ended = sb.state === "killed" || sb.state === "failed";
-      if (prev && prev.id !== sb.id) return prev; // an action on an older sandbox
-      return ended ? null : sb;
-    });
+    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
+      nextThreadSandbox(prev, sb),
+    );
     void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
   }
 }

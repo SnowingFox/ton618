@@ -1375,12 +1375,33 @@ func (d *DB) ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done boo
 // FailStaleCloudSnapshotBuilds marks builds left in building by a dead process as failed
 // (keeping the previous snapshot). Returns how many.
 func (d *DB) FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
-		build_finished_at = NOW(), build_sandbox_id = '', updated_at = NOW() WHERE status = 'building' AND build_started_at < $1`, olderThan.UTC())
+	rows, err := d.querySnapshots(ctx, `c.status = 'building' AND c.build_started_at < $1`, olderThan.UTC())
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	var n int64
+	for _, r := range rows {
+		// The step that was running fails with the interruption; steps that never ran go (TON-209:
+		// a failed build must not show a live step forever).
+		steps := make([]protocol.CheckoutStep, 0, len(r.BuildSteps))
+		for _, st := range r.BuildSteps {
+			switch st.Status {
+			case protocol.CheckoutStepPending:
+				continue
+			case protocol.CheckoutStepRunning:
+				st.Status, st.Detail = protocol.CheckoutStepError, "interrupted: the server restarted"
+			}
+			steps = append(steps, st)
+		}
+		raw, _ := json.Marshal(steps)
+		tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
+			build_finished_at = NOW(), build_sandbox_id = '', build_steps = $2, updated_at = NOW() WHERE id = $1 AND status = 'building'`, r.ID, raw)
+		if err != nil {
+			return n, err
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
 }
 
 // ProjectIDsForRepo returns the projects of a workspace whose primary repo normalizes to repo.

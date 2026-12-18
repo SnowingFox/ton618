@@ -11,20 +11,28 @@ import (
 // (TON-209). The user picks a model; the harness never falls back to its own provider.
 const ErrorCodeCloudNoRoute = "cloud_no_route"
 
-// cloudRouteError is the early failure for a cloud turn without a usable route: the turn must
-// reach its model through the ton618 gateway (BYOK, Magpie, Official: usedGateway) or, for a
-// subscription route, the owner's web sign-in placed in the sandbox (webSignIn). Anything else
-// would run on whatever the template's CLI has: nothing (codex hangs on a login prompt) or a
-// built-in free provider (opencode).
-func cloudRouteError(h protocol.HarnessID, route RouteInfo, usedGateway, webSignIn bool) *RouteError {
+// ErrorCodeCloudSubscription: a subscription route (Claude / Codex sign-in) in a cloud sandbox.
+// Its credential would have to sit in the sandbox where the agent can read it, so it is refused
+// until TON-210 proxies subscriptions through the gateway.
+const ErrorCodeCloudSubscription = "cloud_subscription"
+
+// cloudRouteError is the failure for a cloud turn without a route the sandbox may use. A sandbox
+// reaches its model only through the ton618 gateway (BYOK, Magpie, Official: viaGateway = a
+// gateway token can be issued). Anything else would run on whatever the template's CLI has:
+// nothing (codex hangs on a login prompt), a built-in free provider (opencode), or a
+// subscription sign-in we'd have to place in the sandbox.
+func cloudRouteError(h protocol.HarnessID, route RouteInfo, viaGateway bool) *RouteError {
 	switch route.RouteKind {
 	case protocol.RouteKindBYOK, protocol.RouteKindMagpie, protocol.RouteKindOfficial:
-		if usedGateway {
+		if viaGateway {
 			return nil
 		}
 	case protocol.RouteKindSubscription:
-		if webSignIn && h != protocol.HarnessOpenCode {
-			return nil
+		// A named subscription route (a Claude / Codex sign-in). The bare fallback (no route
+		// picked, RouteID "") is "no route" below.
+		if strings.TrimSpace(route.Meta.RouteID) != "" {
+			return &RouteError{Code: ErrorCodeCloudSubscription,
+				Message: "Subscription sign-ins don't run in cloud sandboxes yet · pick a Magpie or API key model"}
 		}
 	}
 	return &RouteError{Code: ErrorCodeCloudNoRoute, Message: "Pick a model for this thread: cloud sandboxes run only on a model route of yours (" +
@@ -57,15 +65,27 @@ func cloudHarnessLock(h protocol.HarnessID, route RouteInfo) map[string]string {
 		"autoupdate": false,
 		"share":      "disabled",
 	}
-	if m := strings.TrimSpace(route.Meta.ProviderModelID); m != "" {
-		if !strings.Contains(m, "/") {
-			m = prov + "/" + m
-		}
+	if m := cloudOpenCodeModel(route); m != "" {
 		cfg["model"] = m
 		cfg["small_model"] = m
 	}
 	b, _ := json.Marshal(cfg)
 	return map[string]string{"OPENCODE_CONFIG_CONTENT": string(b), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1"}
+}
+
+// cloudOpenCodeModel is the opencode model id on the gateway provider: "<provider>/<the route's
+// full model id>". A gateway id that already has a maker prefix ("google/gemini-4",
+// "auto/claude-opus-5-5") stays whole after the provider, so it never selects a disabled provider.
+func cloudOpenCodeModel(route RouteInfo) string {
+	m := strings.TrimSpace(route.Meta.ProviderModelID)
+	if m == "" {
+		return ""
+	}
+	prov := cloudOpenCodeProvider(route)
+	if strings.HasPrefix(m, prov+"/") {
+		return m
+	}
+	return prov + "/" + m
 }
 
 func otherProvider(p string) string {

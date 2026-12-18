@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -363,6 +364,10 @@ func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
 	if strings.HasPrefix(reqs[0].Cwd, "/Users/") || strings.HasPrefix(got.Cwd, "/Users/") {
 		t.Fatalf("turn cwd %q / thread cwd %q still a device path", reqs[0].Cwd, got.Cwd)
 	}
+	// Cwd is the checkout root; the worktree lives only in WorktreePath.
+	if got.Cwd == got.WorktreePath || !strings.HasSuffix(got.Cwd, "/skills") {
+		t.Fatalf("thread cwd %q should be the checkout root (worktree %q)", got.Cwd, got.WorktreePath)
+	}
 	if got.WorktreePath == "" || reqs[0].Cwd != got.WorktreePath {
 		t.Fatalf("turn cwd %q, want the sandbox worktree %q", reqs[0].Cwd, got.WorktreePath)
 	}
@@ -447,5 +452,46 @@ func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
 	// The route goes through the ton618 gateway, never the key itself.
 	if env := harness.BuildRouteEnv(protocol.HarnessOpenCode, got[0]); !strings.Contains(env["OPENAI_BASE_URL"], "/gateway/") || env["OPENAI_API_KEY"] == "sk-test" {
 		t.Fatalf("route env = %v", env)
+	}
+}
+
+// TON-209 guard (TON-210 proxies them later): a subscription route never runs in a sandbox. The
+// turn fails before a sandbox starts, and no OAuth token or auth.json reaches it.
+type subscriptionCreds struct{ asked int }
+
+func (s *subscriptionCreds) CredentialFor(context.Context, string, protocol.HarnessID, string) (*subscriptions.Credential, error) {
+	s.asked++
+	return &subscriptions.Credential{Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-secret"}, CodexAuth: []byte(`{"tokens":{"refresh_token":"rt"}}`)}, nil
+}
+
+func TestCloudSubscriptionRouteIsRefusedAndNeverPlaced(t *testing.T) {
+	ctx := context.Background()
+	sub := turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:claude", ProviderModelID: "claude-opus-5-5"}}
+	e := newCloudTurnEnvRoute(t, "", func(p *protocol.Project) { p.Name, p.Cwd = "scratch", "" }, &sub)
+	creds := &subscriptionCreds{}
+	e.coord.SetSubscriptionCredentials(creds)
+	th := e.f.store.threads["th-cloud"]
+	th.RouteID, th.CreatedByUserID = "subscription:claude", "u-owner"
+	e.f.store.threads["th-cloud"] = th
+	rec, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "hello", UserID: "u-owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.coord.WaitThreadIdle(ctx, "th-cloud")
+	got := e.f.store.turns[rec.ID]
+	if got.ErrorCode != turn.ErrorCodeCloudSubscription || got.ErrorMessage != "Subscription sign-ins don't run in cloud sandboxes yet · pick a Magpie or API key model" {
+		t.Fatalf("turn = %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+	}
+	if len(*e.reqs) != 0 || creds.asked != 0 {
+		t.Fatalf("harness runs %d, credential lookups %d: nothing may reach the sandbox", len(*e.reqs), creds.asked)
+	}
+	// No sandbox was started for it, and nothing wrote a sign-in anywhere.
+	if rows, _, _ := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: "th-cloud", Limit: 5}); len(rows) != 0 {
+		t.Fatalf("a sandbox started for a refused route: %d", len(rows))
+	}
+	if e.f.mach.count(func(r target.ExecRequest) bool {
+		return strings.Contains(r.Command, "codex-subscriptions") || strings.Contains(string(r.Stdin), "refresh_token") || r.Env["CLAUDE_CODE_OAUTH_TOKEN"] != ""
+	}) != 0 {
+		t.Fatal("a subscription credential reached the sandbox")
 	}
 }

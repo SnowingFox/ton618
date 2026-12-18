@@ -438,6 +438,23 @@ function issueMatchesListParams(
   return true;
 }
 
+/**
+ * The thread's live sandbox after a cloud_sandbox.updated (TON-209). A thread has one live
+ * sandbox at a time, so a live sandbox always wins (a new one after an idle kill whose end we
+ * missed included). An ended one clears only itself; an older sandbox never replaces a newer one.
+ */
+export function nextThreadSandbox(prev: CloudSandbox | null | undefined, sb: CloudSandbox): CloudSandbox | null | undefined {
+  const ended = sb.state === "killed" || sb.state === "failed";
+  if (prev && prev.id !== sb.id) {
+    if (ended) return prev;
+    const older = Date.parse(sb.requestedAt) < Date.parse(prev.requestedAt);
+    const prevLive = prev.state !== "killed" && prev.state !== "failed";
+    if (older && prevLive) return prev;
+    return sb;
+  }
+  return ended ? null : sb;
+}
+
 export function applyWorkspaceEventToQueryClient(
   queryClient: QueryClient,
   event: WorkspaceEvent,
@@ -941,14 +958,9 @@ export function applyWorkspaceEventToQueryClient(
           // The thread's live sandbox follows the newest one (a new sandbox after an idle kill
           // replaces the ended one without a reload, TON-209). A late event about an older
           // sandbox never overwrites a newer one; its end clears only itself.
-          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) => {
-            const ended = sb.state === "killed" || sb.state === "failed";
-            if (prev && prev.id !== sb.id) {
-              const older = Date.parse(sb.requestedAt) < Date.parse(prev.requestedAt);
-              if (older || ended) return prev;
-            }
-            return ended ? null : sb;
-          });
+          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
+            nextThreadSandbox(prev, sb),
+          );
           queryClient.setQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage(sb.threadId), (prev) => {
             if (!prev) return prev;
             const latest = prev.latest;

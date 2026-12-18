@@ -1318,6 +1318,25 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Cloud sandbox (TON-203): resume or start the thread's sandbox, inject, hold it for the turn.
 	var cloud *cloudLaunch
 	if isCloudTarget(tgtCfg) {
+		// The route first (TON-209): a turn that can't run in a sandbox fails before one starts
+		// (and is billed). A sandbox runs only on a gateway route of the turn's user.
+		{
+			actor := TurnActingUser(thread, input.UserID)
+			var ri RouteInfo
+			c.cfgMu.RLock()
+			urf := c.userRouteFn
+			c.cfgMu.RUnlock()
+			if urf != nil {
+				ri = urf(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
+			} else {
+				ri = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+			}
+			if rerr := cloudRouteError(thread.Harness, ri, tokens != nil); rerr != nil {
+				res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(ri.RouteKind)})
+				c.failLaunch(l, rerr.Code, rerr)
+				return
+			}
+		}
 		cl, ok := c.openCloud(ctx, l, thread, tgtCfg, res)
 		if !ok {
 			return
@@ -1354,14 +1373,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
 		cl.codeNote = inj.codeNote
-		cwd := cl.cwd()
-		cl.rep.ready(cwd)
+		cl.rep.ready(cl.cwd())
 		cl.rep.saveOnTurn(l.turnRecord.ID)
-		if strings.TrimSpace(thread.Cwd) != cwd || (inj.worktree == "" && strings.TrimSpace(thread.WorktreePath) != "") {
-			// Persist the sandbox path so nothing (git status, files, the next turn) reads a
-			// device path for a cloud thread.
+		// Persist the sandbox paths so nothing (git status, files, the next turn) reads a device
+		// path for a cloud thread: Cwd is the checkout root (or the empty workspace), the
+		// worktree stays in WorktreePath only (a linked worktree keeps Cwd at the repo root).
+		root := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
+		if strings.TrimSpace(thread.Cwd) != root || (inj.worktree == "" && strings.TrimSpace(thread.WorktreePath) != "") {
 			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
-				latest.Cwd = cwd
+				latest.Cwd = root
 				if inj.worktree == "" {
 					latest.WorktreePath = ""
 				}
@@ -1815,24 +1835,31 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	webSignIn := c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res)
-	if webSignIn {
+	// A subscription sign-in (Claude OAuth token, Codex auth.json) is never placed in a cloud
+	// sandbox (TON-209 guard; TON-210 proxies subscriptions through the gateway): the agent there
+	// could read it. Devices keep the web sign-in.
+	if cloud == nil && c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true
 		c.mu.Unlock()
 	}
 	if cloud != nil {
-		// In a cloud sandbox the harness runs only on the thread's ton618 route (TON-209): a
-		// gateway route, or the owner's web-signed-in subscription. Never the template CLI's
-		// own login or built-in free provider (opencode answered on its free model; codex
-		// hung waiting for a login).
-		if rerr := cloudRouteError(thread.Harness, routeInfo, usedPlatformRelay, webSignIn); rerr != nil {
+		// In a cloud sandbox the harness runs only on the thread's ton618 route through the
+		// gateway (TON-209). Checked before the sandbox started; this is the backstop for a route
+		// whose gateway token couldn't be issued.
+		if rerr := cloudRouteError(thread.Harness, routeInfo, usedPlatformRelay); rerr != nil {
 			res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(routeInfo.RouteKind)})
 			c.failLaunch(l, rerr.Code, rerr)
 			return
 		}
 		for k, v := range cloudHarnessLock(thread.Harness, routeInfo) {
 			extraEnv[k] = v
+		}
+		if thread.Harness == protocol.HarnessOpenCode {
+			// opencode selects "<provider>/<model>": the gateway provider, the route's full id.
+			if m := cloudOpenCodeModel(routeInfo); m != "" {
+				routeInfo.Meta.ProviderModelID = m
+			}
 		}
 	}
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID

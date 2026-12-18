@@ -1667,7 +1667,7 @@ export const TurnView = React.memo(function TurnView({
         {/* Turn-level error fallback if no error block exists */}
         {turn.status === "failed" &&
           !hasAnyErrorBlock &&
-          (turn.errorCode === "checkout_failed" ? (
+          (turn.errorCode === "checkout_failed" || (turn.errorCode === "harness_missing" && setupView?.phase === "error") ? (
             setupFailedLive ? null : (
               <CheckoutFailedLine
                 message={turn.errorMessage}

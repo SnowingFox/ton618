@@ -220,3 +220,73 @@ func TestPrebuildCloneFailureStaysOnTheCloneStep(t *testing.T) {
 		t.Fatalf("initialize never ran and must not be listed: %+v", got.BuildSteps)
 	}
 }
+
+// A build runs at the size the project's sandboxes start with now (the workspace default here),
+// never the previous build's size, so a changed default rebuilds at it.
+func TestPrebuildUsesTheCurrentDefaultSize(t *testing.T) {
+	e := newEnv(t, nil, "a")
+	ctx := context.Background()
+	e.svc.SetSetupRunner(&stepRunner{})
+	repo := "github.com/acme/size-" + e.thread.ID[:6]
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
+	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
+	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitSnapshot(t, e, row.ID, "ready"); got.Size != "large" {
+		t.Fatalf("first build size %q", got.Size)
+	}
+	if err := e.svc.SetWorkspaceDefaultSize(ctx, e.ws, "xlarge"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, _ := e.store.GetCloudSnapshot(ctx, row.ID)
+		if got.Status == "ready" && got.Size == "xlarge" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rebuild size %q status %s, want xlarge", got.Size, got.Status)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+// A build cut off by a restart fails with its running step marked interrupted, not running.
+func TestInterruptedBuildSettlesItsSteps(t *testing.T) {
+	e := newEnv(t, nil, "a")
+	ctx := context.Background()
+	repo := "github.com/acme/interrupted-" + e.thread.ID[:6]
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
+	row, err := e.store.EnsureCloudSnapshot(ctx, "snp_int_"+e.thread.ID[:6], e.ws, repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.store.StartCloudSnapshotBuild(ctx, row.ID, "", time.Now().Add(-time.Hour)); err != nil || !ok {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	_ = e.store.SetCloudSnapshotBuildSteps(ctx, row.ID, []protocol.CheckoutStep{
+		{ID: protocol.SnapshotStepStart, Label: "Start sandbox", Status: protocol.CheckoutStepCompleted},
+		{ID: protocol.SnapshotStepInit, Label: "Run initialize script", Status: protocol.CheckoutStepRunning},
+		{ID: protocol.SnapshotStepScrub, Label: "Scrub secrets", Status: protocol.CheckoutStepPending},
+	}, "req_x")
+	if _, err := e.store.FailStaleCloudSnapshotBuilds(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := e.store.GetCloudSnapshot(ctx, row.ID)
+	steps := stepMap(got.BuildSteps)
+	if got.Status != "failed" || steps[protocol.SnapshotStepInit].Status != protocol.CheckoutStepError || len(got.BuildSteps) != 2 {
+		t.Fatalf("interrupted build = %s %+v", got.Status, got.BuildSteps)
+	}
+}

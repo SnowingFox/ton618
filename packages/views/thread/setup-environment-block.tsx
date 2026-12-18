@@ -20,6 +20,7 @@ import {
   type SetupEnvironmentView,
 } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
+import { openModelPicker } from "../model-picker/model-picker";
 
 type SetupThread = Pick<Thread, "id" | "projectId" | "title">;
 
@@ -214,7 +215,11 @@ function SetupErrorLineForView({
   // A failing step that ran a command keeps its command row (output + `exit N`) below the line.
   const failedCommand = view.steps.find((s) => s.status === "error" && s.command);
   const readOnly = useThreadReadOnly();
-  const action = view.fix && !readOnly ? (
+  // The harness CLI couldn't run in the sandbox (TON-209): the fix is another harness.
+  const harnessFailed = view.steps.some((s) => s.id === "harness_config" && s.status === "error");
+  const action = harnessFailed && !readOnly ? (
+    <SetupFixAction label="Switch harness" onClick={() => openModelPicker()} />
+  ) : view.fix && !readOnly ? (
     onFix ? (
       <SetupFixAction label={view.fix.label} onClick={onFix} pending={fixPending} />
     ) : thread ? (

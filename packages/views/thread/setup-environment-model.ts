@@ -540,6 +540,12 @@ export function setupStepPhrase(
 /** Where the setup line goes: under the message of the turn it belongs to, or on its own. */
 export type SetupAnchor = { kind: "turn"; turnId: string } | { kind: "standalone" } | null;
 
+/**
+ * Turn error codes whose failure is the setup itself: the failed setup line belongs to that turn
+ * (one line, under its message), never a second one at the end of the thread (TON-209).
+ */
+const SETUP_FAILURE_CODES = new Set(["checkout_failed", "harness_missing", "sandbox_start_failed"]);
+
 /** Slack for comparing the server's setup and turn timestamps. */
 const SETUP_ANCHOR_SLACK_MS = 2_000;
 
@@ -575,7 +581,7 @@ export function resolveSetupAnchor(
     return latest && latestLive ? { kind: "turn", turnId: latest.id } : { kind: "standalone" };
   }
   if (view.phase === "error" && !view.continued) {
-    if (latest && (latestLive || (latest.status === "failed" && latest.errorCode === "checkout_failed"))) {
+    if (latest && (latestLive || (latest.status === "failed" && SETUP_FAILURE_CODES.has(latest.errorCode ?? "")))) {
       return { kind: "turn", turnId: latest.id };
     }
     return { kind: "standalone" };

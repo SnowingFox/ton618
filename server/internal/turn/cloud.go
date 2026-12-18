@@ -260,9 +260,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 	}
 	rep.setSandbox(info)
 	// Settle the sandbox steps.
-	if st.Resumed {
+	switch {
+	case st.Resumed:
 		rep.cloudStepDone(protocol.CheckoutStepSandboxResume, protocol.CheckoutStepCompleted, "")
-	} else {
+	case st.Reused:
+		// A later turn on the running sandbox: the reuse row below says so; nothing started.
+	default:
 		rep.cloudStepDone(protocol.CheckoutStepSandboxRequest, protocol.CheckoutStepCompleted, "")
 		detail := sandbox.ProviderLabel(st.Row.Provider)
 		if info.ServiceName != "" {
@@ -319,8 +322,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		go func() {
 			planned := svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, branch)
 			if planned.ID != "" && !st.Resumed && !st.Reused {
-				rep.setSnapshotBuild(planned.ID, planned.Branch)
-				rep.saveOnTurn(turnID)
+				rep.noteSnapshotBuild(turnID, planned.ID, planned.Branch)
 			}
 		}()
 	}
@@ -1000,6 +1002,32 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	return out, nil
 }
 
+// CloudScrubScript removes injected secrets, sign-ins and session state from a prebuild sandbox
+// and fails (exit 1) when any credential file is still there. Prebuilds never carry a
+// subscription sign-in (no turn runs there), but the check covers every place a harness keeps
+// one (TON-209): the Codex sign-ins ton618 places, Claude's and Codex's own credential files,
+// opencode's auth store.
+const CloudScrubScript = `set -u
+creds="$HOME/.ton618/env $HOME/.ton618/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
+for f in $creds; do rm -f "$f" 2>/dev/null; done
+rm -rf "$HOME/.ton618/codex-subscriptions" "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
+find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
+left=""
+for f in $creds; do [ -e "$f" ] && left="$left $f"; done
+[ -e "$HOME/.ton618/codex-subscriptions" ] && left="$left $HOME/.ton618/codex-subscriptions"
+if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
+echo scrubbed`
+
+// ProjectSize is the project's own cloud size ("" = none): prebuilds run at the size its
+// sandboxes start with (sandbox.BuildSizer).
+func (r cloudSetupRunner) ProjectSize(ctx context.Context, projectID string) string {
+	proj, err := r.c.store.GetProject(ctx, projectID)
+	if err != nil {
+		return ""
+	}
+	return r.c.projectCloudSize(ctx, proj)
+}
+
 // Scrub removes injected secrets and session state from a prebuild sandbox and verifies they
 // are gone; the snapshot is never taken when it fails.
 func (r cloudSetupRunner) Scrub(ctx context.Context, st *sandbox.Started, logf func(string)) error {
@@ -1011,14 +1039,7 @@ func (r cloudSetupRunner) Scrub(ctx context.Context, st *sandbox.Started, logf f
 	if err != nil {
 		return err
 	}
-	script := `set -u
-rm -f "$HOME/.ton618/env" "$HOME/.ton618/env.tmp" "$HOME/.git-credentials" 2>/dev/null
-rm -rf "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
-find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
-left=""
-for f in "$HOME/.ton618/env" "$HOME/.git-credentials"; do [ -e "$f" ] && left="$left $f"; done
-if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
-echo scrubbed`
+	script := CloudScrubScript
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: time.Minute})
 	if err != nil {
 		return err
