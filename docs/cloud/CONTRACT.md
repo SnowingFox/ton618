@@ -160,7 +160,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `E2B_SANDBOX_URL` | unset | One sandbox endpoint for all envd and port traffic, routed by the `E2b-Sandbox-Id` and `E2b-Sandbox-Port` headers; `http://` is allowed |
 | `E2B_MEMORY_SNAPSHOTS` | `auto` | `false` for filesystem-only endpoints (stop/start pause, filesystem snapshots) |
 | `TON618_E2B_CA_FILE` | unset | Extra PEM CA |
-| `TON618_E2B_TEMPLATE` | `ton618-agent` | Base template |
+| `TON618_E2B_TEMPLATE` | `ton618-agent` | Base template. A bare template works: bootstrap creates `/workspace`, puts the agent in (uploaded from `TON618_DOWNLOADS_DIR/daemon`, else downloaded) and installs the thread's harness CLI with npm when it isn't on PATH |
 
 **Policy**:
 
@@ -183,6 +183,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 
 | Env | Default | Meaning |
 |---|---|---|
+| `TON618_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`TON618_DOWNLOADS_DIR/daemon`) and the template has none |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
 
 ## Network: what a sandbox must reach
@@ -215,3 +216,5 @@ Outbound from the sandbox, besides the server: the git host of the project's rep
 | envd on port 49983: Connect-RPC `process.Process/Start` and `SendSignal`, `X-Access-Token` | yes |
 
 The `providers/e2b/e2btest` package is a fake server that doubles as the contract suite.
+
+Local development against a remote endpoint (path-restricted `/ws/nodes` tunnel) and the 5-minute smoke: [LOCAL.md](./LOCAL.md).
