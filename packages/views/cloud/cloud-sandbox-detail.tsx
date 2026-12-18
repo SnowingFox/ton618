@@ -204,7 +204,10 @@ export function CloudSandboxDetailView({
           <section data-slot="cloud-lifecycle" className="flex flex-col gap-2">
             <SectionLabel>Lifecycle</SectionLabel>
             <CloudTimeline rows={timeline} />
-            {sb.display === "ended" && sb.threadId && <NextSandboxRow sandbox={sb} />}
+            {/* Only when the thread stays in the cloud (not moved to a device or deleted). */}
+            {sb.display === "ended" && sb.threadId && sb.endReason !== "moved" && sb.endReason !== "thread_deleted" && (
+              <NextSandboxRow sandbox={sb} />
+            )}
           </section>
 
           {/* Resources (only once it ran) */}
