@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-reac
 import {
   newThreadDraftKey,
   useBootstrap,
+  useCloudConfig,
   useComposerStore,
   useCreateThread,
   useModels,
@@ -44,7 +45,8 @@ import { PHONE_SHEET } from "../settings/responsive";
 /**
  * New thread palette (TON-161, owner follow-up 2): the "+" on the Threads page opens a centered
  * palette instead of leaving the page. Breadcrumb "project › New thread", one input, a quiet
- * footer with the machine, branch and model, and ↵ Start / Esc Close. It reads and writes the
+ * footer with where it runs (Cloud or a device; no size picker, TON-204), branch and model, and
+ * ↵ Start / Esc Close. It reads and writes the
  * same composer choices as the home composer (project, machine, branch, model), so the two never
  * disagree. Funding checks, attachments and slash commands stay on the full composer (/new).
  */
@@ -101,8 +103,10 @@ function NewThreadPaletteBody({
   const bootstrapQuery = useBootstrap();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
+  const cloudConfigQuery = useCloudConfig();
   const modelsQuery = useModels();
   const createThread = useCreateThread();
+  const cloudEnabled = cloudConfigQuery.data?.enabled !== false;
 
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
@@ -126,13 +130,18 @@ function NewThreadPaletteBody({
 
   const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);
   const devices = React.useMemo(
-    () => (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t) && t.kind !== "docker"),
+    () => (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t) && t.kind !== "docker" && t.kind !== "cloud"),
     [targetsQuery.data],
   );
   const models = modelsQuery.data ?? [];
   const project = projects.find((p) => p.id === selectedProjectId) ?? null;
-  const onCloud = !selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID;
-  const target = onCloud ? undefined : devices.find((t) => t.id === selectedTargetId);
+  const explicitDevice =
+    selectedTargetId && selectedTargetId !== CLOUD_AUTO_TARGET_ID
+      ? devices.find((t) => t.id === selectedTargetId)
+      : undefined;
+  // Cloud when chosen (or nothing chosen) and the server has it; else the default device.
+  const onCloud = !explicitDevice && cloudEnabled;
+  const target = onCloud ? undefined : (explicitDevice ?? devices.find((t) => t.isDefault) ?? devices[0]);
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -272,11 +281,24 @@ function NewThreadPaletteBody({
             <ChevronDown className="size-3 shrink-0 text-muted-foreground-3" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64 flat-overlay">
-            <DropdownMenuLabel>Machine</DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => pickTarget("cloud")}>
-              <Cloud className="size-3.5" />
-              <span className="flex-1">Cloud</span>
-            </DropdownMenuItem>
+            <DropdownMenuLabel>Run in</DropdownMenuLabel>
+            {cloudEnabled ? (
+              <DropdownMenuItem data-slot="palette-cloud" onClick={() => pickTarget("cloud")}>
+                <Cloud className="size-3.5" />
+                <span className="flex-1">Cloud</span>
+                {(cloudConfigQuery.data?.running ?? 0) > 0 && (
+                  <span className="text-micro text-muted-foreground-3 tabular-nums">
+                    {cloudConfigQuery.data?.running} running
+                  </span>
+                )}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem disabled data-slot="palette-cloud-off" className="text-muted-foreground-2">
+                <Cloud className="size-3.5" />
+                <span className="flex-1">Cloud</span>
+                <span className="text-micro text-muted-foreground-3">not set up</span>
+              </DropdownMenuItem>
+            )}
             {devices.map((t) => (
               <DropdownMenuItem key={t.id} onClick={() => pickTarget(t)}>
                 <Laptop className="size-3.5" />
