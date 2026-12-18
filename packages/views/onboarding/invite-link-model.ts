@@ -8,6 +8,8 @@ import type { InviteLinkInfo } from "@galaxia/core";
  */
 export const INVITE_LINK_PATH = "/invite";
 export const INVITE_TOKEN_STORAGE_KEY = "galaxia.inviteLinkToken";
+/** Pre-rename (TON-187) key: a sign-in round trip that started on the old build still finds its token. */
+export const LEGACY_INVITE_TOKEN_STORAGE_KEY = "ton618.inviteLinkToken";
 
 const TOKEN_RE = /^inv_[A-Za-z0-9_-]{32}$/;
 
@@ -53,7 +55,8 @@ export function captureInviteToken(): string | undefined {
 
 export function readStoredInviteToken(): string | undefined {
   try {
-    const v = storage()?.getItem(INVITE_TOKEN_STORAGE_KEY) ?? undefined;
+    const store = storage();
+    const v = store?.getItem(INVITE_TOKEN_STORAGE_KEY) ?? store?.getItem(LEGACY_INVITE_TOKEN_STORAGE_KEY) ?? undefined;
     return v && TOKEN_RE.test(v) ? v : undefined;
   } catch {
     return undefined;
@@ -63,6 +66,7 @@ export function readStoredInviteToken(): string | undefined {
 export function clearStoredInviteToken(): void {
   try {
     storage()?.removeItem(INVITE_TOKEN_STORAGE_KEY);
+    storage()?.removeItem(LEGACY_INVITE_TOKEN_STORAGE_KEY);
   } catch {
     // ignore
   }

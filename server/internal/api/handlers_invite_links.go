@@ -31,11 +31,11 @@ import (
 // Declining is the page's own business: a link is for many people, so nothing is stored.
 
 const (
-	inviteLinkTokenPrefix   = "inv_"
-	inviteLinkTokenBytes    = 24
-	inviteLinkDefaultDays   = 7
-	inviteLinkMaxDays       = 30
-	inviteLinkMaxUsesLimit  = 1000
+	inviteLinkTokenPrefix  = "inv_"
+	inviteLinkTokenBytes   = 24
+	inviteLinkDefaultDays  = 7
+	inviteLinkMaxDays      = 30
+	inviteLinkMaxUsesLimit = 1000
 	// Rate limits per 10 minutes. The per-person ones are the real guard (a 192-bit token can't
 	// be guessed anyway). The per-address ones are loose: behind a reverse proxy that isn't
 	// Cloudflare every visitor shares one address, and a whole team may open a link at once.

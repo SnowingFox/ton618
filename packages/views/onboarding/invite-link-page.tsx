@@ -186,38 +186,38 @@ function InviteBody({
   switch (view.kind) {
     case "missing":
       return (
-        <Outcome art={errorArt} title="This link is incomplete" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="This link is incomplete" action="Go to Galaxia" onAction={onHome}>
           Open the full invite link you were sent.
         </Outcome>
       );
     case "invalid":
       return (
-        <Outcome art={errorArt} title="This invite link doesn't work" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="This invite link doesn't work" action="Go to Galaxia" onAction={onHome}>
           It may have been revoked. Ask the person who sent it for a new one.
         </Outcome>
       );
     case "expired":
       return (
-        <Outcome art={errorArt} title="This invite link has expired" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="This invite link has expired" action="Go to Galaxia" onAction={onHome}>
           Ask the person who sent it for a new one.
         </Outcome>
       );
     case "used_up":
       return (
-        <Outcome art={errorArt} title="This invite link is used up" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="This invite link is used up" action="Go to Galaxia" onAction={onHome}>
           It has been used as many times as it allows. Ask for a new one.
         </Outcome>
       );
     case "removed":
       return (
-        <Outcome art={errorArt} title="You can't join with this link" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="You can't join with this link" action="Go to Galaxia" onAction={onHome}>
           {view.message}
         </Outcome>
       );
     case "rate_limited":
     case "error":
       return (
-        <Outcome art={errorArt} title="Couldn't open this invite" action="Go to galaxia" onAction={onHome}>
+        <Outcome art={errorArt} title="Couldn't open this invite" action="Go to Galaxia" onAction={onHome}>
           {view.message}
         </Outcome>
       );
