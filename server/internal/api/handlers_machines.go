@@ -88,6 +88,8 @@ func writeMachineError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, machines.ErrDeleted):
 		writeError(w, http.StatusGone, "machine_deleted", err.Error())
+	case errors.Is(err, lifecycle.ErrNoProvider):
+		writeError(w, http.StatusServiceUnavailable, "machines_unavailable", err.Error())
 	case errors.Is(err, lifecycle.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	case errors.Is(err, machines.ErrOutOfCredits):

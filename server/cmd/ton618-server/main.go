@@ -543,7 +543,9 @@ func main() {
 
 	// W1: machine providers. The docker provider is retired (TON-207): machines are frozen and
 	// operator-only, Cloud sandboxes replace them; only Cloudflare remains when configured.
+	// Docker machines left from before are reaped once (containers, volumes, rows).
 	machineProviders := machines.NewRegistry()
+	go reapRetiredDockerMachines(cfg, store, nodeHub, logger)
 	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
 	if err := cloudflare.RegisterIfEnabled(machineProviders, cfg); err != nil {
 		logger.Fatalf("failed to configure the Cloudflare machine provider: %v", err)

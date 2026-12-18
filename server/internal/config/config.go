@@ -444,6 +444,11 @@ func Load() Config {
 	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
 	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
 	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"))
+	// A server that configured the Cloudflare machine provider keeps its machines on (TON-207
+	// flipped the default for everyone else); TON618_MACHINES_ENABLED=false still turns them off.
+	if !cfg.Machines.Enabled && cfg.Cloudflare.Enabled() && strings.TrimSpace(os.Getenv("TON618_MACHINES_ENABLED")) == "" {
+		cfg.Machines.Enabled = true
+	}
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
 
 	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)

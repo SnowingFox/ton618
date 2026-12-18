@@ -105,9 +105,10 @@ Prerequisites:
 
 - A Cloudflare account with Containers (Workers Paid).
 - Docker running locally: the deploy builds the machine image for `linux/amd64`.
-- A machine image Dockerfile. The repo's `deploy/machines/` image was retired with the docker
-  provider (TON-207); this worker is frozen with the operator-only machines and needs your own
-  image until machines are deleted.
+- A machine image Dockerfile at `container/machine/Dockerfile` (`wrangler.jsonc`). The repo's
+  `deploy/machines/` image was retired with the docker provider (TON-207); this worker is frozen
+  with the operator-only machines, so bring your own image until machines are deleted. Without
+  it, `wrangler deploy` stops at the missing Dockerfile.
 
 ```sh
 cd deploy/cloudflare/machines-worker
@@ -174,7 +175,8 @@ Local caveats (Colima on Apple silicon):
   `host.docker.internal`:
   `TON618_MACHINE_SERVER_WS=ws://host.docker.internal:<port>/ws/nodes`.
 - **Daemon image.** To run the real daemon locally, point `images.machine.dockerfile` in
-  `wrangler.local.jsonc` at `deploy/machines/Dockerfile` and drop `DEFAULT_ENTRYPOINT`.
+  `wrangler.local.jsonc` at your own machine Dockerfile (the repo's `deploy/machines/` image was
+  retired in TON-207) and drop `DEFAULT_ENTRYPOINT`.
 
 Smoke test (token from `.dev.vars`):
 

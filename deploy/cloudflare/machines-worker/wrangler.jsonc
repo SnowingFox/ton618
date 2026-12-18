@@ -24,7 +24,9 @@
       "scheduling_policy": "durable_object",
       "images": {
         "machine": {
-          "dockerfile": "../../machines/Dockerfile",
+          // The repo's machine image was retired (TON-207): set this to your own Dockerfile
+          // (daemon + ton CLI + harness) before deploying.
+          "dockerfile": "./container/machine/Dockerfile",
           "build_context": "../../.."
         }
       }

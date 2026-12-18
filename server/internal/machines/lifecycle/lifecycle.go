@@ -58,6 +58,9 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	if provID == "" {
 		provID = c.defaultProvider()
 	}
+	if provID == "" {
+		return MachineDetail{}, ErrNoProvider
+	}
 	prov, err := c.reg.Get(provID)
 	if err != nil {
 		return MachineDetail{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)

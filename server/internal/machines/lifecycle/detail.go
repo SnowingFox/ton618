@@ -229,7 +229,7 @@ func (c *Controller) Config(ctx context.Context, workspaceID string) MachinesCon
 	def := c.defaultProvider()
 	provs := c.reg.List()
 	view := MachinesConfigView{
-		Enabled: c.cfg.Machines.Enabled || len(provs) > 0, Sizes: []SizeView{}, Providers: []ProviderInfo{},
+		Enabled: len(provs) > 0, Sizes: []SizeView{}, Providers: []ProviderInfo{}, // no provider = nothing to run on
 		DefaultProvider: def,
 		Policy: PolicyView{
 			IdleSleepAfterSeconds: secs(c.policy.IdleSleepAfter), WindDownSeconds: secs(c.policy.WindDown),
