@@ -1,0 +1,335 @@
+// Package sandbox is the cloud sandbox layer (TON-201/203): disposable compute for one thread
+// or one project prebuild, behind a provider-agnostic interface. Users see it as "Cloud".
+// Contract: docs/cloud/CONTRACT.md.
+//
+// A Provider is a type ("e2b", "fake"). A Service is one configured endpoint of a provider
+// (several per provider); a Driver is a Provider bound to one service's config. The Service
+// layer (service.go) owns records, the state machine, failover, policy and reconciliation;
+// drivers only talk to their endpoint.
+package sandbox
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// ProviderID names a provider type.
+type ProviderID string
+
+const (
+	ProviderE2B  ProviderID = "e2b"
+	ProviderFake ProviderID = "fake"
+)
+
+// Isolation is the boundary between a sandbox and its host, as the provider documents it.
+type Isolation string
+
+const (
+	IsolationMicroVM   Isolation = "microvm"
+	IsolationGVisor    Isolation = "gvisor"
+	IsolationContainer Isolation = "container"
+	IsolationNone      Isolation = "none"
+)
+
+// Size is one rung of the size ladder.
+type Size struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	VCPU     int    `json:"vcpu"`
+	MemoryMB int    `json:"memoryMb"`
+	DiskMB   int    `json:"diskMb"`
+	Template string `json:"template,omitempty"`
+}
+
+// Capabilities tell the service which lifecycle strategy to use.
+type Capabilities struct {
+	Pause           bool
+	MemoryPause     bool          // pause keeps RAM + processes
+	TimeoutAction   bool          // provider pauses/kills on its own at the TTL
+	PausedRetention bool          // provider deletes paused sandboxes after a retention
+	MaxRun          time.Duration // 0 = unlimited
+	Isolation       Isolation
+	Snapshots       bool
+	MemorySnapshot  bool
+	Metrics         bool
+	Logs            bool
+}
+
+// TimeoutAction is what the provider does at a sandbox's TTL.
+type TimeoutAction string
+
+const (
+	OnTimeoutPause TimeoutAction = "pause"
+	OnTimeoutKill  TimeoutAction = "kill"
+)
+
+// CallMeta travels with every provider call: the ton618 request id (sent as X-Request-Id).
+type CallMeta struct {
+	RequestID string
+}
+
+// CallResult carries what a provider call learned beyond its payload.
+type CallResult struct {
+	// ProviderRequestID is the provider's own request/trace id from the response, when any.
+	ProviderRequestID string
+}
+
+// CreateSpec asks for a new sandbox. Create is idempotent on Key.
+type CreateSpec struct {
+	Key             string // cloud_sandboxes.id
+	Template        string
+	FromSnapshot    string // start from this snapshot instead of Template ("" = template)
+	Size            Size
+	Timeout         time.Duration
+	OnTimeout       TimeoutAction
+	PausedRetention time.Duration
+	Metadata        map[string]string // never secrets
+	Env             map[string]string // non-secret env only
+}
+
+// ProviderState is what the provider reports.
+type ProviderState string
+
+const (
+	ProviderRunning ProviderState = "running"
+	ProviderPausing ProviderState = "pausing"
+	ProviderPaused  ProviderState = "paused"
+	ProviderStopped ProviderState = "stopped" // filesystem kept, no memory
+	ProviderGone    ProviderState = "gone"    // killed, deleted or unknown
+)
+
+// Info is a provider's view of one sandbox.
+type Info struct {
+	Ref          string
+	State        ProviderState
+	StartedAt    time.Time
+	EndAt        time.Time
+	VCPU         int
+	MemoryMB     int
+	DiskMB       int
+	Template     string
+	AgentVersion string
+	PauseMode    string // full | filesystem
+	Metadata     map[string]string
+}
+
+// Conn is how the service reaches a sandbox after Create/Connect.
+type Conn struct {
+	Ref         string
+	Domain      string
+	AccessToken string // never sent to browsers; sealed at rest
+}
+
+// ExecSpec runs a command in a sandbox.
+type ExecSpec struct {
+	Cmd        []string
+	Env        map[string]string // may hold secrets (node token); never logged
+	Cwd        string
+	User       string
+	Background bool
+	Timeout    time.Duration
+}
+
+// ExecResult is a finished (or started, when Background) command.
+type ExecResult struct {
+	ExitCode int
+	Stdout   string
+	Stderr   string
+	PID      int
+}
+
+// PauseResult says what a pause kept.
+type PauseResult struct {
+	Mode string // full | filesystem
+}
+
+// SnapshotSpec captures a sandbox as a reusable start point.
+type SnapshotSpec struct {
+	Name   string
+	Memory bool
+}
+
+// SnapshotRef is a saved snapshot.
+type SnapshotRef struct {
+	Ref       string
+	SizeBytes int64
+	CreatedAt time.Time
+}
+
+// Metric is one resource sample.
+type Metric struct {
+	At         time.Time
+	CPUCount   int
+	CPUUsedPct float64
+	MemUsed    int64
+	MemTotal   int64
+	DiskUsed   int64
+	DiskTotal  int64
+}
+
+// LogLine is one provider log line.
+type LogLine struct {
+	At      time.Time
+	Level   string
+	Message string
+}
+
+// LogPage is a page of provider logs.
+type LogPage struct {
+	Lines []LogLine
+	Next  string
+}
+
+// Driver is a provider bound to one service. Every verb is idempotent; Kill of an unknown ref
+// is nil. Implementations must send meta.RequestID as X-Request-Id on every HTTP call.
+type Driver interface {
+	Provider() ProviderID
+	Capabilities() Capabilities
+	// Check verifies the endpoint (health, auth, list) and returns per-step results.
+	Check(ctx context.Context, meta CallMeta) CheckResult
+
+	Create(ctx context.Context, meta CallMeta, spec CreateSpec) (Conn, Info, CallResult, error)
+	// Connect returns a live connection, resuming a paused sandbox, and extends its TTL to at
+	// least timeout from now (never shortens).
+	Connect(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (Conn, Info, CallResult, error)
+	// SetTimeout sets the TTL to timeout from now; may shorten.
+	SetTimeout(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (CallResult, error)
+	Pause(ctx context.Context, meta CallMeta, ref string) (PauseResult, CallResult, error)
+	Kill(ctx context.Context, meta CallMeta, ref string) (CallResult, error)
+	Info(ctx context.Context, meta CallMeta, ref string) (Info, error)
+	// List returns sandboxes carrying metadata ton618.scope = scope.
+	List(ctx context.Context, meta CallMeta, scope string) ([]Info, error)
+	Exec(ctx context.Context, meta CallMeta, c Conn, spec ExecSpec) (ExecResult, error)
+}
+
+// Snapshotter is implemented by drivers with Capabilities.Snapshots.
+type Snapshotter interface {
+	CreateSnapshot(ctx context.Context, meta CallMeta, c Conn, spec SnapshotSpec) (SnapshotRef, CallResult, error)
+	DeleteSnapshot(ctx context.Context, meta CallMeta, ref string) error
+}
+
+// MetricsReader is implemented by drivers with Capabilities.Metrics.
+type MetricsReader interface {
+	Metrics(ctx context.Context, meta CallMeta, ref string, from, to time.Time) ([]Metric, error)
+}
+
+// LogReader is implemented by drivers with Capabilities.Logs.
+type LogReader interface {
+	Logs(ctx context.Context, meta CallMeta, ref string, cursor, level string, limit int) (LogPage, error)
+}
+
+// CheckStep is one step of a connection test.
+type CheckStep struct {
+	Name  string
+	OK    bool
+	Error string
+	MS    int64
+}
+
+// CheckResult is a connection test.
+type CheckResult struct {
+	OK        bool
+	Error     string
+	LatencyMS int64
+	Steps     []CheckStep
+	Caps      *Capabilities // when detection learned something
+}
+
+// Errors drivers return (wrapped). The service decides failover and state from them.
+var (
+	// ErrRetryable: 5xx, timeout, capacity, rate limit; another service may succeed.
+	ErrRetryable = errors.New("retryable provider error")
+	// ErrNotFound: the provider does not know the sandbox (or snapshot).
+	ErrNotFound = errors.New("not found at provider")
+	// ErrUnsupported: the endpoint does not implement the call (404/501 on a route).
+	ErrUnsupported = errors.New("not supported by this endpoint")
+	// ErrAuth: the key was rejected.
+	ErrAuth = errors.New("provider rejected the API key")
+	// ErrConflict: the sandbox is changing state (409); retry shortly.
+	ErrConflict = errors.New("sandbox is changing state")
+)
+
+// ProviderError carries an HTTP status and the provider's request id.
+type ProviderError struct {
+	Op                string
+	Status            int
+	Message           string
+	ProviderRequestID string
+	Kind              error // one of the sentinel errors above, or nil
+}
+
+func (e *ProviderError) Error() string {
+	var b strings.Builder
+	b.WriteString(e.Op)
+	if e.Status > 0 {
+		b.WriteString(": ")
+		b.WriteString(http.StatusText(e.Status))
+		b.WriteString(" (")
+		b.WriteString(itoa(e.Status))
+		b.WriteString(")")
+	}
+	if e.Message != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Message)
+	}
+	return b.String()
+}
+
+func (e *ProviderError) Unwrap() error { return e.Kind }
+
+// ProviderRequestIDOf extracts a provider request id from err, if any.
+func ProviderRequestIDOf(err error) string {
+	var pe *ProviderError
+	if errors.As(err, &pe) {
+		return pe.ProviderRequestID
+	}
+	return ""
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+func randomID(prefix string, n int) string {
+	b := make([]byte, 15)
+	_, _ = rand.Read(b)
+	s := idEncoding.EncodeToString(b)
+	if len(s) > n {
+		s = s[:n]
+	}
+	return prefix + s
+}
+
+// NewRequestID returns a ton618 request id: "req_" + 24 lowercase base32 chars.
+func NewRequestID() string { return randomID("req_", 24) }
+
+// NewSandboxID returns a sandbox id: "sbx_" + 24 lowercase base32 chars.
+func NewSandboxID() string { return randomID("sbx_", 24) }
+
+// NewServiceID returns a service id: "svc_" + 16 chars.
+func NewServiceID() string { return randomID("svc_", 16) }

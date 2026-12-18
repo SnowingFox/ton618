@@ -1,0 +1,260 @@
+package sandbox
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is the Cloud policy and the env-seeded service (design §3.4). Read with LoadConfig.
+type Config struct {
+	// Provider: "" (Cloud off unless a service exists in the DB), "e2b", "fake".
+	Provider string
+
+	Sizes       []Size
+	DefaultSize string
+
+	IdleAction      TimeoutAction // pause | kill
+	IdleAfter       time.Duration
+	PausedRetention time.Duration
+	MaxRun          time.Duration
+	MaxRunning      int // per workspace
+	SnapshotMaxAge  time.Duration
+
+	// TurnLeaseTTL is the provider TTL kept while a turn holds the sandbox; it is refreshed
+	// every TurnLeaseHeartbeat. If ton618 dies, the provider acts on its own within the TTL.
+	TurnLeaseTTL       time.Duration
+	TurnLeaseHeartbeat time.Duration
+
+	// AgentWait bounds waiting for the daemon inside to register.
+	AgentWait time.Duration
+	// Reconcile / health intervals.
+	ReconcileEvery   time.Duration
+	HealthEvery      time.Duration
+	CircuitAfter     int           // consecutive failures that open the circuit
+	CircuitOpenFor   time.Duration // creates skip the service for this long
+	StuckAfter       time.Duration // creating/resuming/killing longer than this are re-driven
+	EventDataRetains time.Duration // event data older than this is pruned (rows stay)
+
+	// Rates (nano-USD per unit-second, to keep integer math).
+	RateVCPUSecondNanos int64
+	RateGiBSecondNanos  int64
+
+	// Template is the base template name when a size names none.
+	Template string
+
+	// Env-seeded e2b service (E2B_* variables). Empty APIKey = no env service.
+	EnvE2B EnvE2B
+}
+
+// EnvE2B is the "default" service seeded from the official E2B SDK variables.
+type EnvE2B struct {
+	APIKey          string
+	APIURL          string
+	SandboxURL      string
+	Domain          string
+	MemorySnapshots string // auto | true | false
+	CAFile          string
+}
+
+// E2B public rates: $0.000014 per vCPU-second, $0.0000045 per GiB-second.
+const (
+	defaultRateVCPUSecondNanos = 14_000 // 0.000014 USD = 14 µ¢… expressed in nano-USD
+	defaultRateGiBSecondNanos  = 4_500
+)
+
+// DefaultSizes is the fallback ladder: large (default) and xlarge.
+func DefaultSizes() []Size {
+	return []Size{
+		{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960},
+		{ID: "xlarge", Label: "XL", VCPU: 8, MemoryMB: 16384, DiskMB: 81920},
+	}
+}
+
+// LoadConfig reads the Cloud config from env (getenv = os.Getenv in production).
+func LoadConfig(getenv func(string) string) (Config, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
+	var errs []string
+	dur := func(k string, def time.Duration, floor time.Duration) time.Duration {
+		raw := get(k)
+		if raw == "" {
+			return def
+		}
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			errs = append(errs, fmt.Sprintf("%s=%q is not a duration", k, raw))
+			return def
+		}
+		if d < floor {
+			d = floor
+		}
+		return d
+	}
+	integer := func(k string, def int) int {
+		raw := get(k)
+		if raw == "" {
+			return def
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Sprintf("%s=%q is not a non-negative integer", k, raw))
+			return def
+		}
+		return n
+	}
+	nanos := func(k string, def int64) int64 {
+		raw := get(k)
+		if raw == "" {
+			return def
+		}
+		// Value is micro-USD per unit-second (may be fractional): store nano-USD.
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil || f < 0 {
+			errs = append(errs, fmt.Sprintf("%s=%q is not a rate", k, raw))
+			return def
+		}
+		return int64(f * 1000)
+	}
+
+	c := Config{
+		Provider:            strings.ToLower(get("TON618_CLOUD_PROVIDER")),
+		DefaultSize:         firstNonEmpty(get("TON618_CLOUD_DEFAULT_SIZE"), "large"),
+		IdleAfter:           dur("TON618_CLOUD_IDLE_AFTER", 5*time.Minute, time.Second),
+		PausedRetention:     dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
+		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
+		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
+		SnapshotMaxAge:      dur("TON618_CLOUD_SNAPSHOT_MAX_AGE", 7*24*time.Hour, time.Second),
+		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 15*time.Minute, time.Second),
+		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", 2*time.Minute, 100*time.Millisecond),
+		AgentWait:           dur("TON618_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),
+		ReconcileEvery:      dur("TON618_CLOUD_RECONCILE_EVERY", 30*time.Second, 100*time.Millisecond),
+		HealthEvery:         dur("TON618_CLOUD_HEALTH_EVERY", 30*time.Second, 100*time.Millisecond),
+		CircuitAfter:        integer("TON618_CLOUD_CIRCUIT_AFTER", 3),
+		CircuitOpenFor:      dur("TON618_CLOUD_CIRCUIT_OPEN", 2*time.Minute, 100*time.Millisecond),
+		StuckAfter:          dur("TON618_CLOUD_STUCK_AFTER", 5*time.Minute, 100*time.Millisecond),
+		EventDataRetains:    dur("TON618_CLOUD_EVENT_DATA_RETAIN", 90*24*time.Hour, time.Hour),
+		RateVCPUSecondNanos: nanos("TON618_CLOUD_RATE_VCPU_SECOND_MICROS", defaultRateVCPUSecondNanos),
+		RateGiBSecondNanos:  nanos("TON618_CLOUD_RATE_GIB_SECOND_MICROS", defaultRateGiBSecondNanos),
+		Template:            firstNonEmpty(get("TON618_E2B_TEMPLATE"), "ton618-agent"),
+		EnvE2B: EnvE2B{
+			APIKey:          get("E2B_API_KEY"),
+			APIURL:          get("E2B_API_URL"),
+			SandboxURL:      get("E2B_SANDBOX_URL"),
+			Domain:          get("E2B_DOMAIN"),
+			MemorySnapshots: strings.ToLower(firstNonEmpty(get("E2B_MEMORY_SNAPSHOTS"), "auto")),
+			CAFile:          get("TON618_E2B_CA_FILE"),
+		},
+	}
+	if c.CircuitAfter < 1 {
+		c.CircuitAfter = 1
+	}
+	switch strings.ToLower(get("TON618_CLOUD_IDLE_ACTION")) {
+	case "", "pause":
+		c.IdleAction = OnTimeoutPause
+	case "kill":
+		c.IdleAction = OnTimeoutKill
+	default:
+		errs = append(errs, "TON618_CLOUD_IDLE_ACTION must be pause or kill")
+		c.IdleAction = OnTimeoutPause
+	}
+	switch c.Provider {
+	case "", string(ProviderE2B), string(ProviderFake):
+	case "off", "none", "false", "0":
+		c.Provider = "off"
+	default:
+		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, fake or off", c.Provider))
+	}
+	if c.Provider == "" && c.EnvE2B.APIKey != "" {
+		c.Provider = string(ProviderE2B)
+	}
+	if raw := get("TON618_CLOUD_SIZES"); raw != "" {
+		var sizes []Size
+		if err := json.Unmarshal([]byte(raw), &sizes); err != nil {
+			errs = append(errs, "TON618_CLOUD_SIZES is not a JSON array of sizes: "+err.Error())
+		} else if err := ValidateSizes(sizes); err != nil {
+			errs = append(errs, "TON618_CLOUD_SIZES: "+err.Error())
+		} else {
+			c.Sizes = sizes
+		}
+	}
+	if len(c.Sizes) == 0 {
+		c.Sizes = DefaultSizes()
+	}
+	if _, ok := c.SizeByID(c.DefaultSize); !ok {
+		errs = append(errs, fmt.Sprintf("TON618_CLOUD_DEFAULT_SIZE=%q is not in the size ladder", c.DefaultSize))
+		c.DefaultSize = c.Sizes[0].ID
+	}
+	switch c.EnvE2B.MemorySnapshots {
+	case "auto", "true", "false":
+	default:
+		errs = append(errs, "E2B_MEMORY_SNAPSHOTS must be auto, true or false")
+		c.EnvE2B.MemorySnapshots = "auto"
+	}
+	if len(errs) > 0 {
+		return c, fmt.Errorf("cloud config: %s", strings.Join(errs, "; "))
+	}
+	return c, nil
+}
+
+// ValidateSizes checks a size ladder.
+func ValidateSizes(sizes []Size) error {
+	seen := map[string]bool{}
+	for i, s := range sizes {
+		id := strings.TrimSpace(s.ID)
+		if id == "" {
+			return fmt.Errorf("size %d has no id", i)
+		}
+		if seen[id] {
+			return fmt.Errorf("size %q is listed twice", id)
+		}
+		seen[id] = true
+		if s.VCPU < 1 || s.MemoryMB < 128 {
+			return fmt.Errorf("size %q needs vcpu >= 1 and memoryMb >= 128", id)
+		}
+	}
+	return nil
+}
+
+// SizeByID finds a size in the ladder.
+func (c Config) SizeByID(id string) (Size, bool) {
+	return findSize(c.Sizes, id)
+}
+
+func findSize(sizes []Size, id string) (Size, bool) {
+	for _, s := range sizes {
+		if s.ID == id {
+			if s.Label == "" {
+				s.Label = s.ID
+			}
+			return s, true
+		}
+	}
+	return Size{}, false
+}
+
+// CostMicros is the estimate for seconds at size (rounded down to whole micro-USD).
+func (c Config) CostMicros(seconds int64, vcpu, memoryMB int) int64 {
+	if seconds <= 0 {
+		return 0
+	}
+	nanos := seconds * (int64(vcpu)*c.RateVCPUSecondNanos + int64(memoryMB)*c.RateGiBSecondNanos/1024)
+	return nanos / 1000
+}
+
+// RatePerHourMicros is the estimate for one running hour at size.
+func (c Config) RatePerHourMicros(s Size) int64 { return c.CostMicros(3600, s.VCPU, s.MemoryMB) }
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
