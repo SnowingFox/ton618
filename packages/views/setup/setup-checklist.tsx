@@ -96,7 +96,7 @@ export function SetupChecklist({
   );
 }
 
-/** What each step's action does; shared by the card and the avatar menu's popover. */
+/** What each step's action does (the card's one action). */
 export function useSetupActions(): {
   run: (step: SetupStepId) => void;
   dialogs: React.ReactNode;

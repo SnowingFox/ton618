@@ -255,6 +255,8 @@ export interface DeviceFacts {
   magpie: boolean;
   /** The Magpie check ran (the device is online and not an SSH host). */
   magpieChecked: boolean;
+  /** This server can check Magpie on this device at all (false for SSH hosts): never wait. */
+  magpieCheckable?: boolean;
 }
 
 export interface DeviceAgentFacts {

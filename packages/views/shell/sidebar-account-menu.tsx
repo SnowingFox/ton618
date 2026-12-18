@@ -215,13 +215,9 @@ export function SidebarAccountMenu({
               <span>Finish setting up</span>
             </DropdownMenuItem>
           ) : setupLeft > 0 ? (
-            // TON-196: the same steps as the sidebar card; reopens it if it was closed.
-            <DropdownMenuItem
-              onClick={() => {
-                onCloseMobile?.();
-                openSetupChecklist();
-              }}
-            >
+            // TON-196: the same steps as the sidebar card; reopens it if it was closed. The card
+            // lives in this sidebar, so on phones the sidebar stays open to show it.
+            <DropdownMenuItem onClick={() => openSetupChecklist()}>
               <ListChecks />
               <span className="min-w-0 flex-1 truncate">Finish setting up</span>
               <DropdownMenuShortcut className="tabular-nums">

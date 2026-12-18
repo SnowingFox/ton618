@@ -14,6 +14,8 @@
  */
 import * as React from "react";
 import {
+  DEVICE_FACTS_POLL_LIMIT,
+  deviceFactsPending,
   useComposerStore,
   useDeviceFacts,
   useDevices,
@@ -24,6 +26,9 @@ import {
 import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
 
 type Access = PairedDevice["access"];
+
+/** The facts poll runs every 3 s up to DEVICE_FACTS_POLL_LIMIT times; then the rows settle. */
+const DEVICE_FACTS_SETTLE_MS = DEVICE_FACTS_POLL_LIMIT * 3_000;
 
 /** The device target id of a paired computer (or the SSH host's own target). */
 export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): string {
@@ -44,14 +49,17 @@ export function useNewDevice(
   const updateRef = React.useRef(update.mutate);
   updateRef.current = update.mutate;
   const known = React.useRef<Set<string> | null>(null);
-  const [freshId, setFreshId] = React.useState<string | null>(null);
+  // The device as first seen: kept, so a refetch without it (revoked elsewhere, a failed
+  // request) doesn't send the panel back to "Waiting"; the live copy wins while listed.
+  const [fresh, setFresh] = React.useState<PairedDevice | null>(null);
+  const freshId = fresh?.nodeId ?? null;
   const devices = devicesQuery.data;
   const kindsKey = kinds.join(",");
 
   React.useEffect(() => {
     if (!active) {
       known.current = null;
-      setFreshId(null);
+      setFresh(null);
     }
   }, [active]);
 
@@ -66,7 +74,7 @@ export function useNewDevice(
     const added = live.find((d) => !known.current?.has(d.nodeId));
     known.current = ids;
     if (!added) return;
-    setFreshId(added.nodeId);
+    setFresh(added);
     if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
       updateRef.current(
         { nodeId: added.nodeId, patch: { access: "shared" } },
@@ -75,8 +83,8 @@ export function useNewDevice(
     }
   }, [active, devices, access, freshId, kindsKey]);
 
-  if (!freshId) return null;
-  return devices?.find((d) => d.nodeId === freshId) ?? null;
+  if (!fresh) return null;
+  return devices?.find((d) => d.nodeId === fresh.nodeId) ?? fresh;
 }
 
 const AGENT_NAMES: Record<string, string> = {
@@ -110,7 +118,11 @@ export interface DeviceFactRow {
 }
 
 /** The facts shown under "<name> is connected", in a fixed order so nothing jumps. */
-export function deviceFactRows(device: PairedDevice, facts: DeviceFacts | undefined): DeviceFactRow[] {
+export function deviceFactRows(
+  device: PairedDevice,
+  facts: DeviceFacts | undefined,
+  opts: { settled?: boolean } = {},
+): DeviceFactRow[] {
   const rows: DeviceFactRow[] = [];
   if (device.kind === "ssh") {
     const ssh = device.ssh;
@@ -119,8 +131,11 @@ export function deviceFactRows(device: PairedDevice, facts: DeviceFacts | undefi
     rows.push({ label: "System", value: osLabel(device.os, device.arch) || "Unknown", muted: !device.os });
   }
   const installed = (facts?.agents ?? []).filter((a) => a.installed);
-  if (!facts || !facts.probed) {
+  const settled = opts.settled ?? false;
+  if (!facts || (!facts.probed && facts.online && !settled)) {
     rows.push({ label: "Agents", value: "Checking", pending: true });
+  } else if (!facts.probed) {
+    rows.push({ label: "Agents", value: facts.online ? "Not checked yet" : "Checked when it's online", muted: true });
   } else {
     rows.push({
       label: "Agents",
@@ -128,9 +143,11 @@ export function deviceFactRows(device: PairedDevice, facts: DeviceFacts | undefi
       muted: installed.length === 0,
     });
   }
-  if (device.kind !== "ssh") {
-    if (!facts || (!facts.magpieChecked && facts.online !== false)) {
+  if (device.kind !== "ssh" && facts?.magpieCheckable !== false) {
+    if (!facts || (!facts.magpieChecked && facts.online && !settled)) {
       rows.push({ label: "Magpie", value: "Checking", pending: true });
+    } else if (!facts.magpieChecked) {
+      rows.push({ label: "Magpie", value: facts.online ? "Not checked yet" : "Checked when it's online", muted: true });
     } else {
       rows.push({ label: "Magpie", value: facts.magpie ? "Found" : "Not found", muted: !facts.magpie });
     }
@@ -202,20 +219,46 @@ export function PairingConnected({
   className?: string;
 }): React.JSX.Element {
   const facts = useDeviceFacts(device.nodeId);
-  const rows = deviceFactRows(device, facts.data);
+  // After a minute of asking, show what we have instead of skeletons that never resolve.
+  const [mountedAt] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(mountedAt);
+  const pending = deviceFactsPending(facts.data);
+  React.useEffect(() => {
+    if (!pending) return;
+    const t = window.setTimeout(() => setNow(Date.now()), DEVICE_FACTS_SETTLE_MS);
+    return () => window.clearTimeout(t);
+  }, [pending]);
+  const settled = now - mountedAt >= DEVICE_FACTS_SETTLE_MS;
+  const rows = deviceFactRows(device, facts.data, { settled });
+  const online = device.online;
   return (
     <div
       data-slot="pairing-connected"
+      data-online={online ? "true" : "false"}
       role="status"
       aria-live="polite"
       className={cn("flex min-w-0 flex-col gap-3 rounded-lg border-[0.5px] border-border-2 px-3 py-3", className)}
     >
       <div className="flex min-h-7 min-w-0 items-center gap-3">
-        <ConnectedCheck />
+        {online ? (
+          <ConnectedCheck />
+        ) : (
+          <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full border-[0.5px] border-border-2">
+            <span className="size-1.5 rounded-full bg-muted-foreground-3" />
+          </span>
+        )}
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-caption font-medium text-foreground">{device.name} is connected</span>
+          <span className="truncate text-caption font-medium text-foreground">
+            {online ? `${device.name} is connected` : `${device.name} was added`}
+          </span>
           <span className="text-micro text-muted-foreground-2">
-            {device.access === "shared" ? "Shared with the workspace" : "Personal, only you can use it"}
+            {!online
+              ? device.kind === "ssh"
+                ? "Can't reach it yet; check the host and its key on Devices"
+                : "Offline right now; it connects when it's back"
+              : device.access === "shared"
+                ? "Shared with the workspace"
+                : "Personal, only you can use it"}
           </span>
         </span>
       </div>

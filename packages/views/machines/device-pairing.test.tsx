@@ -3,6 +3,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, createDefaultQueryClient, queryKeys, type DeviceFacts, type PairedDevice, type PlatformAdapter } from "@ton618/core";
 import { DeviceIllustration, RelayIllustration } from "./device-illustrations";
+import { deviceFactsPending } from "@ton618/core";
 import { PairingConnected, PairingWaiting, deviceFactRows, deviceTargetId, osLabel } from "./device-pairing";
 
 const WEB: PlatformAdapter = {
@@ -87,6 +88,31 @@ describe("pairing feedback (TON-196)", () => {
     expect(rows[0]!.value).toBe("ubuntu@devbox.example.com");
     expect(deviceTargetId(ssh)).toBe("tgt-ssh-1");
     expect(deviceTargetId(MAC)).toBe("tgt-device-1a2b");
+  });
+
+  test("polling stops once there is nothing left to wait for (SSH, no relay, offline, a probe with no CLIs)", () => {
+    expect(deviceFactsPending(undefined)).toBe(true);
+    expect(deviceFactsPending({ ...FACTS, probed: false })).toBe(true);
+    expect(deviceFactsPending({ ...FACTS, magpieChecked: false, magpieCheckable: true })).toBe(true);
+    expect(deviceFactsPending({ ...FACTS, magpieChecked: false, magpieCheckable: false })).toBe(false);
+    expect(deviceFactsPending({ ...FACTS, online: false, probed: false })).toBe(false);
+    expect(deviceFactsPending({ ...FACTS, agents: [], probed: true })).toBe(false);
+  });
+
+  test("after the poll window, rows say what they have instead of 'Checking' forever", () => {
+    const rows = deviceFactRows(MAC, { ...FACTS, probed: false, magpieChecked: false, magpieCheckable: true }, { settled: true });
+    expect(rows.some((r) => r.pending)).toBe(false);
+    expect(rows[1]).toMatchObject({ value: "Not checked yet", muted: true });
+    const noRelay = deviceFactRows(MAC, { ...FACTS, magpieChecked: false, magpieCheckable: false });
+    expect(noRelay.map((r) => r.label)).toEqual(["System", "Agents"]);
+  });
+
+  test("an offline device is 'added', never 'connected' with a green check", () => {
+    const html = render(<PairingConnected device={{ ...MAC, online: false }} onDone={() => undefined} />, { ...FACTS, online: false });
+    expect(html).toContain("Studio Mac was added");
+    expect(html).not.toContain("is connected");
+    expect(html).not.toContain('data-slot="connected-check"');
+    expect(html).toContain('data-online="false"');
   });
 
   test("os labels", () => {

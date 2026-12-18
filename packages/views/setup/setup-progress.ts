@@ -84,7 +84,7 @@ export function subscriptionReady(sub: SubscriptionInputs | undefined): boolean 
   if (!sub) return false;
   if (magpieAvailable(sub)) return true;
   const connectedQuota = (sub.quotas ?? []).some(
-    (q) => q.source !== "magpie" && q.connected !== false && (q.authState === "subscription" || q.authState === "api_key"),
+    (q) => q.source !== "magpie" && q.connected !== false && q.authState === "subscription",
   );
   if (connectedQuota) return true;
   return (sub.models ?? []).some(

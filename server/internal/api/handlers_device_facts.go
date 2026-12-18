@@ -19,7 +19,7 @@ type deviceFacts struct {
 	NodeID string `json:"nodeId"`
 	Online bool   `json:"online"`
 	// Probed: the device's CLIs were checked at least once (false right after pairing, while
-	// the probe that runs on connect is still going).
+	// the probe that runs on connect is still going). A probe that found no CLIs counts.
 	Probed bool               `json:"probed"`
 	Agents []deviceAgentFacts `json:"agents"`
 	// Magpie: a Magpie gateway answers on the device. Always false for SSH hosts (the server
@@ -27,6 +27,9 @@ type deviceFacts struct {
 	Magpie bool `json:"magpie"`
 	// MagpieChecked: the Magpie check ran (the device is online and can run it).
 	MagpieChecked bool `json:"magpieChecked"`
+	// MagpieCheckable: this server can check Magpie on this device at all (not an SSH host,
+	// relay configured). False means the Magpie fact is never coming; don't wait for it.
+	MagpieCheckable bool `json:"magpieCheckable"`
 }
 
 type deviceAgentFacts struct {
@@ -63,7 +66,7 @@ func (s *Server) collectDeviceFacts(ctx context.Context, n db.PairedDeviceRow) d
 		targetID = view.SSH.TargetID
 	}
 	if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && tgt.NodeID == n.NodeID {
-		out.Probed = strings.TrimSpace(tgt.LastProbedAt) != "" && len(tgt.Harnesses) > 0
+		out.Probed = strings.TrimSpace(tgt.LastProbedAt) != ""
 		for _, h := range tgt.Harnesses {
 			out.Agents = append(out.Agents, deviceAgentFacts{
 				Harness:   h.Harness,
@@ -74,7 +77,8 @@ func (s *Server) collectDeviceFacts(ctx context.Context, n db.PairedDeviceRow) d
 		}
 	}
 
-	if view.Online && n.Kind != "ssh" && s.gateway != nil {
+	out.MagpieCheckable = n.Kind != "ssh" && s.gateway != nil
+	if view.Online && out.MagpieCheckable {
 		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		out.Magpie = s.gateway.MagpieOnNode(probeCtx, n.NodeID)

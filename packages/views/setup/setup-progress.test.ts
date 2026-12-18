@@ -66,6 +66,7 @@ describe("Finish setting up", () => {
     expect(subscriptionReady({ quotas: [{ source: "magpie", provider: "magpie", authState: "subscription" }] })).toBe(true);
     expect(subscriptionReady({ quotas: [{ source: "cli", provider: "claude", authState: "subscription", connected: false }] })).toBe(false);
     expect(subscriptionReady({ quotas: [{ source: "cli", provider: "claude", authState: "subscription", connected: true }] })).toBe(true);
+    expect(subscriptionReady({ quotas: [{ source: "cli", provider: "claude", authState: "api_key", connected: true }] })).toBe(false);
     expect(subscriptionReady({ models: [{ routeKind: "subscription", unavailable: true }] })).toBe(false);
     expect(subscriptionReady({ models: [{ routeKind: "subscription" }] })).toBe(true);
     expect(subscriptionReady({ models: [{ routeKind: "byok" }, { routeKind: "official" }] })).toBe(false);

@@ -35,6 +35,18 @@ func TestDeviceFactsOwnerOnly(t *testing.T) {
 	if got.NodeID != dev.NodeID || got.Online || got.Probed || got.Magpie || got.MagpieChecked || len(got.Agents) != 0 {
 		t.Fatalf("fresh offline device facts = %+v, want offline, unprobed, no Magpie check", got)
 	}
+	// This fixture has no relay: the Magpie fact is never coming, so the client must not wait.
+	if got.MagpieCheckable {
+		t.Fatalf("magpieCheckable = true without a relay")
+	}
+
+	// A probe that found no CLIs still counts as probed (the UI stops saying "Checking").
+	if _, err := f.store.UpdateTargetProbe(ctx, tgt.ID, protocol.TargetStatusOnline, "", []protocol.HarnessProbeInfo{}); err != nil {
+		t.Fatalf("empty probe: %v", err)
+	}
+	if got := decodeBody[deviceFacts](t, f.do(t, f.victimTok, "", http.MethodGet, path, nil)); !got.Probed || len(got.Agents) != 0 {
+		t.Fatalf("empty probe facts = %+v, want probed with no agents", got)
+	}
 
 	// After the probe that runs on connect: the CLIs it found, never paths or account labels.
 	if _, err := f.store.UpdateTargetProbe(ctx, tgt.ID, protocol.TargetStatusOnline, "", []protocol.HarnessProbeInfo{

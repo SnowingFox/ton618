@@ -489,6 +489,9 @@ export function OnboardingPage(): React.JSX.Element {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (step >= TOTAL_STEPS) return;
+      // The device step has its own forms (SSH host: Enter tests the connection); Continue
+      // and Skip are explicit there.
+      if (step === S.device) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.dataset.onboardingEnter === "ignore") return;
