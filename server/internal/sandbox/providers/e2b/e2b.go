@@ -650,13 +650,56 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 	return sandbox.SnapshotRef{Ref: ref, CreatedAt: time.Now()}, res, nil
 }
 
-// DeleteSnapshot implements sandbox.Snapshotter (DELETE /templates/{id}; 404 = already gone).
+// DeleteSnapshot implements sandbox.Snapshotter; 404 = already gone.
+//
+// A named snapshot ref is "[namespace/]name:tag", and ton618 keys snapshots as <repo>:<branch>,
+// so one repository's branches are tags of one name. DELETE /templates/{id} removes the name
+// with every tag (E2B semantics), which would take the other branches' snapshots with it. A
+// tagged ref therefore deletes only its tag (DELETE /templates/tags {name, tags}); an untagged
+// ref (or the "default" tag) deletes the template. An endpoint without the tags route falls
+// back to deleting the template.
 func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string) error {
+	if name, tag, ok := splitSnapshotTag(ref); ok {
+		_, _, err := d.do(ctx, meta, "delete snapshot tag", http.MethodDelete, "/templates/tags", nil,
+			map[string]any{"name": name, "tags": []string{tag}}, "", nil)
+		switch {
+		case err == nil, errors.Is(err, sandbox.ErrNotFound) && !isRouteMissing(err, name):
+			return nil
+		case !errors.Is(err, sandbox.ErrUnsupported) && !isRouteMissing(err, name):
+			return err
+		}
+		// No tags route on this endpoint: delete the template (all of its tags).
+	}
 	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(ref), nil, nil, "", nil)
 	if errors.Is(err, sandbox.ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// splitSnapshotTag splits "[namespace/]name:tag" into "[namespace/]name" and tag. ok is false
+// for an untagged ref or the "default" tag (those delete the whole template).
+func splitSnapshotTag(ref string) (name, tag string, ok bool) {
+	name, tag, found := strings.Cut(strings.TrimSpace(ref), ":")
+	if !found || name == "" || tag == "" || strings.EqualFold(tag, "default") {
+		return "", "", false
+	}
+	return name, tag, true
+}
+
+// isRouteMissing reports a 404 for the route itself (an endpoint without it) rather than for
+// the snapshot: E2B's not-found body names the template ("template '<name>' not found"), a
+// missing route doesn't.
+func isRouteMissing(err error, name string) bool {
+	var pe *sandbox.ProviderError
+	if !errors.As(err, &pe) || pe.Status != http.StatusNotFound {
+		return false
+	}
+	bare := name
+	if i := strings.LastIndex(bare, "/"); i >= 0 {
+		bare = bare[i+1:]
+	}
+	return bare == "" || !strings.Contains(strings.ToLower(pe.Message), strings.ToLower(bare))
 }
 
 // Metrics implements sandbox.MetricsReader.

@@ -235,3 +235,65 @@ func TestE2BConfigValidation(t *testing.T) {
 		t.Fatalf("e2b.app default must be microvm: %+v", d.Capabilities())
 	}
 }
+
+// Named snapshots follow E2B: "<name>:<tag>" gives the id "<namespace>/<name>:<tag>", rebuilding
+// the same name and tag keeps the id, and deleting one tag (one branch) keeps the name's other
+// tags. A deleted or unknown snapshot is a clean not-found on create.
+func TestE2BNamedSnapshotTags(t *testing.T) {
+	srv := e2btest.New(e2btest.Options{APIKey: "k", FSOnly: true})
+	defer srv.Close()
+	d := newDriver(t, srv, "false")
+	ctx := context.Background()
+	conn, _, _, err := d.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "n", Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:main"})
+	if err != nil || main.Ref != e2btest.SnapshotNamespace+"/ton618-web-abc123:main" {
+		t.Fatalf("snapshot id: %q %v", main.Ref, err)
+	}
+	again, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:main"})
+	if err != nil || again.Ref != main.Ref {
+		t.Fatalf("rebuild keeps the id: %q vs %q %v", again.Ref, main.Ref, err)
+	}
+	feat, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:feat-x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteSnapshot(ctx, sandbox.CallMeta{RequestID: "req_del"}, feat.Ref); err != nil {
+		t.Fatalf("delete one tag: %v", err)
+	}
+	if got := srv.Snapshots(); len(got) != 1 || got[0] != main.Ref {
+		t.Fatalf("deleting a branch's tag must keep the others: %v", got)
+	}
+	var sawTagDelete bool
+	for _, r := range srv.Requests() {
+		if r.Method == http.MethodDelete && r.Path == "/templates/tags" {
+			sawTagDelete = strings.Contains(r.Body, `"name":"sandbox/ton618-web-abc123"`) && strings.Contains(r.Body, `"tags":["feat-x"]`)
+		}
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.Path, "/templates/sandbox") {
+			t.Fatalf("a tagged ref must not delete the whole template: %s", r.Path)
+		}
+	}
+	if !sawTagDelete {
+		t.Fatal("no DELETE /templates/tags {name, tags}")
+	}
+	if err := d.DeleteSnapshot(ctx, sandbox.CallMeta{}, feat.Ref); err != nil {
+		t.Fatalf("deleting a gone tag must be nil: %v", err)
+	}
+	if _, _, _, err := d.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "f", FromSnapshot: feat.Ref, Timeout: time.Minute}); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("create from a deleted tag: want ErrNotFound, got %v", err)
+	}
+	if _, _, _, err := d.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "m", FromSnapshot: main.Ref, Timeout: time.Minute}); err != nil {
+		t.Fatalf("create from the kept tag: %v", err)
+	}
+	// An endpoint without the tags route falls back to deleting the template.
+	srv2 := e2btest.New(e2btest.Options{APIKey: "k", FSOnly: true, NoTagDelete: true})
+	defer srv2.Close()
+	d2 := newDriver(t, srv2, "false")
+	c2, _, _, _ := d2.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "o", Timeout: time.Minute})
+	s2, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-def456:main"})
+	if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, s2.Ref); err != nil || len(srv2.Snapshots()) != 0 {
+		t.Fatalf("fallback delete: %v %v", err, srv2.Snapshots())
+	}
+}

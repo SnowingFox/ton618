@@ -49,6 +49,8 @@ type Options struct {
 	// NoPause / NoSnapshots: answer 404 on those routes (a partial implementation).
 	NoPause     bool
 	NoSnapshots bool
+	// NoTagDelete: no DELETE /templates/tags route (only whole-template deletes).
+	NoTagDelete bool
 	// TickEvery is how often the fake enforces timeouts and retention (default 50ms).
 	TickEvery time.Duration
 	// Root is where ExecSpawn sandboxes live (default a temp dir).
@@ -97,7 +99,8 @@ type Server struct {
 	seq       int
 	sandboxes map[string]*Sandbox
 	idem      map[string]string // idempotency key → sandbox id
-	snapshots map[string]string // snapshot id → template it came from
+	snapshots map[string]string // snapshot key (snapshotKey) → template it came from
+	builds    map[string]int    // named snapshot id → builds taken (a rebuild replaces in place)
 	requests  []Request
 	failNext  map[string][]int // route key → statuses to return next
 	down      bool
@@ -116,7 +119,7 @@ func New(opts Options) *Server {
 		opts.Root, _ = os.MkdirTemp("", "e2btest-")
 	}
 	s := &Server{opts: opts, sandboxes: map[string]*Sandbox{}, idem: map[string]string{}, snapshots: map[string]string{},
-		failNext: map[string][]int{}, stop: make(chan struct{})}
+		builds: map[string]int{}, failNext: map[string][]int{}, stop: make(chan struct{})}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	go s.loop()
 	return s
@@ -188,7 +191,7 @@ func (s *Server) Sandboxes() []string {
 	return out
 }
 
-// Snapshots returns ids of stored snapshots.
+// Snapshots returns the stored snapshots as normalized ids ("ns/name:tag", "snap-N:default").
 func (s *Server) Snapshots() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -366,8 +369,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.snapshot(w, parts[1], body)
 	case r.Method == http.MethodGet && r.URL.Path == "/snapshots":
 		s.listSnapshots(w, r)
-	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodDelete:
-		s.deleteSnapshot(w, parts[1])
+	case r.Method == http.MethodDelete && r.URL.Path == "/templates/tags":
+		s.deleteTags(w, body)
+	case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "templates" && r.Method == http.MethodDelete:
+		s.deleteSnapshot(w, strings.TrimPrefix(r.URL.Path, "/templates/"))
 	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "metrics" && r.Method == http.MethodGet:
 		s.metrics(w, parts[1])
 	case len(parts) == 4 && parts[0] == "v2" && parts[1] == "sandboxes" && parts[3] == "logs":
@@ -417,10 +422,10 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, body []byte) {
 			}
 		}
 	}
-	if tpl, ok := s.snapshots[req.TemplateID]; ok {
-		_ = tpl // starting from a snapshot works like a template
-	} else if strings.HasPrefix(req.TemplateID, "snap-") {
-		apiErr(w, http.StatusNotFound, "snapshot not found")
+	if _, ok := s.snapshots[snapshotKey(req.TemplateID)]; ok {
+		// Starting from a snapshot works like a template.
+	} else if strings.HasPrefix(req.TemplateID, "snap-") || strings.Contains(req.TemplateID, "/") || strings.Contains(req.TemplateID, ":") {
+		apiErr(w, http.StatusNotFound, "template '"+req.TemplateID+"' not found")
 		return
 	}
 	s.seq++
@@ -579,6 +584,28 @@ func (s *Server) connect(w http.ResponseWriter, id string, body []byte) {
 	writeJSON(w, status, s.created(sb))
 }
 
+// SnapshotNamespace is the team namespace named snapshots live in (E2B: the team slug).
+const SnapshotNamespace = "sandbox"
+
+// snapshotKey normalizes a snapshot ref ("[ns/]name[:tag]", tag default "default") to the id
+// the fake stores: "ns/name:tag" for named snapshots, "<id>:default" for unnamed ones.
+func snapshotKey(ref string) string {
+	ident, tag, hasTag := strings.Cut(strings.ToLower(strings.TrimSpace(ref)), ":")
+	if !hasTag || tag == "" {
+		tag = "default"
+	}
+	if strings.HasPrefix(ident, "snap-") {
+		return ident + ":" + tag
+	}
+	if !strings.Contains(ident, "/") {
+		ident = SnapshotNamespace + "/" + ident
+	}
+	return ident + ":" + tag
+}
+
+// snapshot is POST /sandboxes/{id}/snapshots. Named snapshots follow E2B: the id is
+// "<namespace>/<name>:<tag>", the same name and tag again replaces the build under the same id,
+// and other tags of the name coexist.
 func (s *Server) snapshot(w http.ResponseWriter, id string, body []byte) {
 	var req struct {
 		Name string `json:"name"`
@@ -592,12 +619,28 @@ func (s *Server) snapshot(w http.ResponseWriter, id string, body []byte) {
 		return
 	}
 	s.seq++
-	snap := fmt.Sprintf("snap-%d", s.seq)
+	var snapID string
+	var names []string
 	if req.Name != "" {
-		snap = fmt.Sprintf("snap-%s-%d", req.Name, s.seq)
+		ident, tag, hasTag := strings.Cut(strings.ToLower(req.Name), ":")
+		if !hasTag || tag == "" {
+			tag = "default"
+		}
+		if i := strings.LastIndex(ident, "/"); i >= 0 {
+			if ident[:i] != SnapshotNamespace {
+				apiErr(w, http.StatusBadRequest, "Invalid name: namespace must be '"+SnapshotNamespace+"'")
+				return
+			}
+			ident = ident[i+1:]
+		}
+		full := SnapshotNamespace + "/" + ident
+		snapID, names = full+":"+tag, []string{full}
+		s.builds[snapID]++
+	} else {
+		snapID = fmt.Sprintf("snap-%d", s.seq)
 	}
-	s.snapshots[snap] = sb.TemplateID
-	writeJSON(w, http.StatusCreated, map[string]any{"snapshotID": snap, "names": []string{snap}})
+	s.snapshots[snapshotKey(snapID)] = sb.TemplateID
+	writeJSON(w, http.StatusCreated, map[string]any{"snapshotID": snapID, "names": names})
 }
 
 func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
@@ -613,14 +656,58 @@ func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) deleteSnapshot(w http.ResponseWriter, id string) {
+// deleteSnapshot is DELETE /templates/{id}: the template with every tag of its name.
+func (s *Server) deleteSnapshot(w http.ResponseWriter, ref string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.snapshots[id]; !ok {
-		apiErr(w, http.StatusNotFound, "template not found")
+	key := snapshotKey(ref)
+	base, _, _ := strings.Cut(key, ":")
+	found := false
+	for id := range s.snapshots {
+		if b, _, _ := strings.Cut(id, ":"); b == base {
+			delete(s.snapshots, id)
+			found = true
+		}
+	}
+	if !found {
+		apiErr(w, http.StatusNotFound, "template '"+ref+"' not found")
 		return
 	}
-	delete(s.snapshots, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteTags is DELETE /templates/tags {name, tags}: only those tags of the name.
+func (s *Server) deleteTags(w http.ResponseWriter, body []byte) {
+	if s.opts.NoTagDelete {
+		apiErr(w, http.StatusNotFound, "no route DELETE /templates/tags")
+		return
+	}
+	var req struct {
+		Name string   `json:"name"`
+		Tags []string `json:"tags"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || req.Name == "" || len(req.Tags) == 0 {
+		apiErr(w, http.StatusBadRequest, "name and tags are required")
+		return
+	}
+	if strings.Contains(req.Name, ":") {
+		apiErr(w, http.StatusBadRequest, "Template name should not contain a tag, use the 'tags' field instead")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	for _, t := range req.Tags {
+		key := snapshotKey(req.Name + ":" + t)
+		if _, ok := s.snapshots[key]; ok {
+			delete(s.snapshots, key)
+			found = true
+		}
+	}
+	if !found {
+		apiErr(w, http.StatusNotFound, "template '"+req.Name+"' not found")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

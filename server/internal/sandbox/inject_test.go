@@ -261,7 +261,9 @@ func TestPrebuildScrubFailureMeansNoSnapshot(t *testing.T) {
 	runner := &scrubRunner{scrubErr: errors.New("secrets file still present")}
 	e.svc.SetSetupRunner(runner)
 	repo := "github.com/acme/scrub-" + e.thread.ID[:6]
-	t.Cleanup(func() { _, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo) })
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
 	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +285,9 @@ func TestSnapshotLookupOrderAndExpiry(t *testing.T) {
 	runner := &scrubRunner{}
 	e.svc.SetSetupRunner(runner)
 	repo := "github.com/acme/lookup-" + e.thread.ID[:6]
-	t.Cleanup(func() { _, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo) })
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
 	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
 	main, err := e.svc.RebuildSnapshot(ctx, "", e.ws, info, "")
 	if err != nil {
