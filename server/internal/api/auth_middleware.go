@@ -36,6 +36,9 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/providers":        true,
 	"/api/desktop/download":      true, // where this server's desktop app comes from (TON-190)
 	"/api/daemon/release":        true, // the daemon build devices update to (TON-198)
+	// The linux agent a cloud sandbox downloads when its template has none (TON-203): a release
+	// binary, no secret.
+	"/api/cloud/agent/ton618-daemon": true,
 	"/api/webhooks/stripe":       true,
 	// GitHub returns here from authorize/install pages; a single-use KV state, the browser's
 	// binding cookie and its session bind the flow (TON-117).
@@ -484,6 +487,8 @@ var turnReadPaths = map[string]bool{
 	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true, "/flows": true,
 	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
 	"/automations": true, "/wakeups": true,
+	// TON-203: Cloud availability and the token's own thread's sandboxes (the handler pins it).
+	"/cloud": true, "/cloud/sandboxes": true, "/cloud/agent/ton618-daemon": true,
 }
 
 // turnThreadActions are the thread sub-routes a turn token may call on threads it controls
@@ -538,8 +543,14 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
-		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues"):
-			return true // `ton env show`, `ton prs list`, `ton issues import-github`
+		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues" || seg[2] == "cloud-snapshots"):
+			return true // `ton env show`, `ton prs list`, `ton issues import-github`, `ton cloud snapshot`
+		case seg[0] == "projects" && len(seg) == 5 && seg[2] == "cloud-snapshots" && seg[4] == "log":
+			return true // `ton cloud snapshot` log tail
+		case seg[0] == "cloud" && len(seg) == 3 && seg[1] == "sandboxes" && seg[2] != "":
+			return true // GET /cloud/sandboxes/{id}: the handler allows only the token's own thread
+		case seg[0] == "cloud" && len(seg) == 4 && seg[1] == "sandboxes" && seg[3] == "events":
+			return true // its lifecycle (own thread only; metrics and logs are not for agents)
 		case seg[0] == "environments" && len(seg) == 3 && (seg[2] == "versions" || seg[2] == "prebuilds"):
 			return true
 		case seg[0] == "prebuilds" && len(seg) == 2:

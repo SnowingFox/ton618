@@ -3335,6 +3335,15 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
+	if isCloudTarget(tgtCfg) {
+		// A cloud thread's out-of-band work runs in its running sandbox (never resumes one).
+		node := c.runningSandboxNode(ctx, thread.ID)
+		if node == "" {
+			return nil, "", harness.TurnRequest{}
+		}
+		tgtCfg.NodeID = node
+		tgtCfg.Kind = protocol.TargetKindLocal
+	}
 	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
 	if err != nil {
 		return nil, "", harness.TurnRequest{}

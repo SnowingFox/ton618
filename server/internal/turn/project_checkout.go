@@ -202,7 +202,7 @@ func (c *Coordinator) ensureProjectCheckoutBackoff(ctx context.Context, execTarg
 		return e.path, e.err
 	}
 
-	device := tgtCfg.MachineID == ""
+	device := !remoteTarget(tgtCfg)
 	store, _ := c.store.(CheckoutStore)
 	opts := checkoutOptions{device: device, progress: progress}
 	if device && store != nil {
@@ -252,7 +252,7 @@ func (c *Coordinator) forgetCheckoutFailure(tgtCfg protocol.ExecutionTarget, pro
 // recordedProjectCheckout is the path recorded for project on a device target (TON-161:
 // a project kept on several machines), "" when none is recorded or this is a cloud machine.
 func (c *Coordinator) recordedProjectCheckout(ctx context.Context, tgtCfg protocol.ExecutionTarget, project protocol.Project) string {
-	if tgtCfg.MachineID != "" {
+	if remoteTarget(tgtCfg) {
 		return ""
 	}
 	store, ok := c.store.(CheckoutStore)
@@ -277,7 +277,7 @@ func (c *Coordinator) cachedProjectCheckout(tgtCfg protocol.ExecutionTarget, pro
 	if p := c.checkouts.cachedPath(checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)); p != "" {
 		return p
 	}
-	if tgtCfg.MachineID != "" {
+	if remoteTarget(tgtCfg) {
 		return ProjectCheckoutPath(project, true)
 	}
 	if store, ok := c.store.(CheckoutStore); ok {

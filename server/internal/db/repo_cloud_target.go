@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -92,4 +93,34 @@ func (d *DB) TurnSandboxRequestIDs(ctx context.Context, threadID string) (map[st
 		out[id] = req
 	}
 	return out, rows.Err()
+}
+
+// CloudReconcileLockID is the Postgres advisory lock one cloud reconcile pass holds, so server
+// generations sharing a database (a hot reload's draining peer, a second replica) never drive
+// the same sandboxes twice.
+const CloudReconcileLockID int64 = 618000203
+
+// WithCloudReconcileLock runs fn while holding the reconcile lock; ran is false (fn skipped)
+// when another server holds it. The lock is a session lock on a dedicated connection, released
+// when fn returns.
+func (d *DB) WithCloudReconcileLock(ctx context.Context, fn func(context.Context)) (ran bool, err error) {
+	conn, err := d.pool.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	var got bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, CloudReconcileLockID).Scan(&got); err != nil {
+		return false, err
+	}
+	if !got {
+		return false, nil
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, CloudReconcileLockID)
+	}()
+	fn(ctx)
+	return true, nil
 }

@@ -124,8 +124,8 @@ func (s *Server) SetCloud(svc *sandbox.Service) { s.cloud = svc }
 
 // CloudRepoInfo describes a project's primary repository for snapshot decisions: the
 // normalized remote, its default branch, the setup-inputs hash (environment version, template,
-// size) and whether "Use cloud snapshots" is on. Snapshots are on unless the project's
-// environment turned them off explicitly (spec.extra.cloudSnapshots = false).
+// size) and whether "Use cloud snapshots" is on (the environment's prebuild toggle; on for a
+// project without an environment yet, and new environments start with it on).
 func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandbox.RepoInfo {
 	info := sandbox.RepoInfo{
 		Repo:          protocol.NormalizeRepoRemote(proj.RepoURL),
@@ -139,9 +139,8 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 	if s.db != nil {
 		if env, err := s.db.GetEnvironmentByProject(ctx, proj.ID); err == nil {
 			envVersion, size = env.CurrentVersion, strings.TrimSpace(env.Spec.Size)
-			if v, ok := env.Spec.Extra["cloudSnapshots"].(bool); ok && !v {
-				info.Enabled = false
-			}
+			// "Use cloud snapshots" is the environment's prebuild toggle (on by default).
+			info.Enabled = env.Spec.Prebuild.Enabled
 		}
 	}
 	template := ""

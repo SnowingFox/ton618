@@ -849,9 +849,11 @@ func main() {
 	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")))
 	apiServer.StartFlowIdleSweep(watchCtx)
 	if cloudSvc != nil {
+		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
 		apiServer.SetCloud(cloudSvc)
 		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
-		cloudSvc.Start() // reconciler, health checks, snapshot expiry (advisory-locked)
+		cloudSvc.RecoverBuilds(context.Background())
+		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry
 	}
 
 	// W6: trace every turn (spans + runs row) and record the boot.

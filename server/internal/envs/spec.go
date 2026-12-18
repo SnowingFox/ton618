@@ -342,6 +342,9 @@ func DefaultSpec(repoURL, branch string) machines.EnvironmentSpec {
 		FormatVersion: CurrentFormat,
 		Size:          machines.DefaultSize,
 		Repositories:  []machines.EnvironmentRepo{},
+		// "Use cloud snapshots" is on by default (TON-203): the first cloud thread builds the
+		// repo's snapshot so the next ones start in seconds.
+		Prebuild: machines.PrebuildSettings{Enabled: true},
 	}
 	if strings.TrimSpace(repoURL) != "" {
 		spec.Repositories = append(spec.Repositories, machines.EnvironmentRepo{

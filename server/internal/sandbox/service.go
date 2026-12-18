@@ -16,6 +16,8 @@ import (
 // Store is the slice of *db.DB the service uses (tests may wrap it).
 type Store interface {
 	ListCloudServices(ctx context.Context) ([]db.CloudServiceRow, error)
+	DeleteCloudService(ctx context.Context, id string) error
+	ReorderCloudServices(ctx context.Context, ids []string) error
 	GetCloudService(ctx context.Context, id string) (db.CloudServiceRow, error)
 	UpsertCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool) (db.CloudServiceRow, error)
 	SetCloudServiceHealth(ctx context.Context, id string, h db.CloudServiceHealthUpdate) error
@@ -330,8 +332,27 @@ func (s *Service) Start() {
 	}()
 	go func() {
 		defer s.wg.Done()
-		s.loop(s.cfg.ReconcileEvery, func(ctx context.Context) { s.Reconcile(ctx) })
+		s.loop(s.cfg.ReconcileEvery, s.reconcileLeader)
 	}()
+}
+
+// ReconcileLocker is implemented by *db.DB: one reconcile pass at a time across every server
+// on the database (a Postgres advisory lock).
+type ReconcileLocker interface {
+	WithCloudReconcileLock(ctx context.Context, fn func(context.Context)) (bool, error)
+}
+
+// reconcileLeader runs a reconcile pass when this server holds the reconcile lock (always when
+// the store has no lock, e.g. tests).
+func (s *Service) reconcileLeader(ctx context.Context) {
+	l, ok := s.db.(ReconcileLocker)
+	if !ok {
+		s.Reconcile(ctx)
+		return
+	}
+	if _, err := l.WithCloudReconcileLock(ctx, s.Reconcile); err != nil && ctx.Err() == nil {
+		s.logf("cloud: reconcile lock: %v", err)
+	}
 }
 
 func (s *Service) loop(every time.Duration, fn func(context.Context)) {

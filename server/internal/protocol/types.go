@@ -613,6 +613,7 @@ type WorkspaceEvent struct {
 	Sandbox       *CloudSandbox  `json:"sandbox,omitempty"`
 	CloudSnapshot *CloudSnapshot `json:"cloudSnapshot,omitempty"`
 	ProjectIDs    []string       `json:"projectIds,omitempty"`   // cloud_snapshot.updated: projects on that repo
+	Deleted       bool           `json:"deleted,omitempty"`      // cloud_snapshot.updated: it expired or was removed
 	CloudService  *CloudService  `json:"cloudService,omitempty"` // cloud_service.updated (operator)
 	TS            string         `json:"ts,omitempty"`
 }

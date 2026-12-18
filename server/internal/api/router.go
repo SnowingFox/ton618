@@ -939,6 +939,8 @@ func (s *Server) Router() http.Handler {
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// TON-203: Cloud sandboxes
+		s.mountCloudRoutes(api)
 		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
 		if s.devAuth {
 			s.mountDevAuthRoutes(api)

@@ -221,9 +221,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		}
 		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
 	}
-	if st.RestartedAgent && st.Resumed {
+	switch {
+	case st.RestartedAgent && st.Resumed:
 		rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
-	} else {
+	case !st.Resumed:
+		rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepCompleted, "", "", "")
+	default:
 		rep.cloudStepDone(protocol.CheckoutStepAgentBootstrap, protocol.CheckoutStepCompleted, "")
 	}
 	_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: protocol.SandboxStageReady,
@@ -343,7 +346,14 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		in.repoPath = path
 		in.cwd = path
-		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, "-", "", "")
+		rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+			for i := range st.Steps {
+				if st.Steps[i].ID == protocol.CheckoutStepGitFetch {
+					st.Steps[i].Detail, st.Steps[i].Percent = "", nil
+				}
+			}
+		})
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, "", "", "")
 		return nil
 	case sandbox.StepGitCheckout:
 		branch := strings.TrimSpace(in.thread.Branch)
@@ -817,4 +827,17 @@ func (c *Coordinator) cloudServerBase() string {
 		}
 	}
 	return c.machineServerBase()
+}
+
+// runningSandboxNode is the node of the thread's running sandbox ("" when none is running).
+func (c *Coordinator) runningSandboxNode(ctx context.Context, threadID string) string {
+	svc, _ := c.cloudService()
+	if svc == nil {
+		return ""
+	}
+	row, err := svc.LiveThreadSandbox(ctx, threadID)
+	if err != nil || row.State != protocol.CloudSandboxRunning {
+		return ""
+	}
+	return sandbox.NodeIDFor(row.ID)
 }

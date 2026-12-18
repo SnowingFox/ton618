@@ -1,0 +1,269 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// ProviderInfoFor is the capability summary of a sandbox's service (detail pane panels).
+func (s *Service) ProviderInfoFor(serviceID string) *protocol.CloudProviderInfo {
+	e := s.entry(serviceID)
+	if e == nil || e.driver == nil {
+		return nil
+	}
+	ci := capsInfo(e.row, e.driver.Capabilities(), s.reachable(e, s.now()), "")
+	return &ci
+}
+
+// ErrNoMetrics / ErrNoLogs: the sandbox's service has no such reader.
+var (
+	ErrNoMetrics = errors.New("this sandbox's service has no metrics")
+	ErrNoLogs    = errors.New("this sandbox's service has no logs")
+)
+
+// Metrics reads a sandbox's resource samples over the last rng.
+func (s *Service) Metrics(ctx context.Context, r db.CloudSandboxRow, rng time.Duration) ([]protocol.CloudSandboxMetric, error) {
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return nil, ErrNoMetrics
+	}
+	mr, ok := e.driver.(MetricsReader)
+	if !ok || !e.driver.Capabilities().Metrics {
+		return nil, ErrNoMetrics
+	}
+	to := s.now()
+	if r.EndedAt != nil {
+		to = *r.EndedAt
+	}
+	ms, err := mr.Metrics(ctx, CallMeta{RequestID: NewRequestID()}, r.ProviderRef, to.Add(-rng), to)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]protocol.CloudSandboxMetric, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, protocol.CloudSandboxMetric{At: rfc(m.At), CPUCount: m.CPUCount, CPUUsedPct: m.CPUUsedPct,
+			MemUsed: m.MemUsed, MemTotal: m.MemTotal, DiskUsed: m.DiskUsed, DiskTotal: m.DiskTotal})
+	}
+	return out, nil
+}
+
+// Logs reads a page of a sandbox's provider logs.
+func (s *Service) Logs(ctx context.Context, r db.CloudSandboxRow, cursor, level string, limit int) (protocol.CloudSandboxLogPage, error) {
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return protocol.CloudSandboxLogPage{}, ErrNoLogs
+	}
+	lr, ok := e.driver.(LogReader)
+	if !ok || !e.driver.Capabilities().Logs {
+		return protocol.CloudSandboxLogPage{}, ErrNoLogs
+	}
+	pg, err := lr.Logs(ctx, CallMeta{RequestID: NewRequestID()}, r.ProviderRef, cursor, level, limit)
+	if err != nil {
+		return protocol.CloudSandboxLogPage{}, err
+	}
+	out := protocol.CloudSandboxLogPage{Lines: []protocol.CloudSandboxLogLine{}, Next: pg.Next}
+	for _, l := range pg.Lines {
+		out.Lines = append(out.Lines, protocol.CloudSandboxLogLine{At: rfc(l.At), Level: l.Level, Message: l.Message})
+	}
+	return out, nil
+}
+
+// Running counts a workspace's running (or starting) sandboxes.
+func (s *Service) Running(ctx context.Context, workspaceID string) int {
+	n, _ := s.db.CountRunningCloudSandboxes(ctx, workspaceID, "")
+	return n
+}
+
+// ConfigView is GET /api/cloud for a workspace.
+func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.CloudConfig {
+	cfg := s.cfg
+	out := protocol.CloudConfig{Enabled: s.Enabled(), DefaultSize: cfg.DefaultSize, Sizes: []protocol.CloudSize{},
+		Limits: protocol.CloudLimits{MaxRunning: cfg.MaxRunning, IdleAction: string(cfg.IdleAction),
+			IdleAfterSeconds: int64(cfg.IdleAfter / time.Second), PausedRetentionSeconds: int64(cfg.PausedRetention / time.Second),
+			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
+	for _, sz := range cfg.Sizes {
+		out.Sizes = append(out.Sizes, protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB,
+			DiskMB: sz.DiskMB})
+	}
+	if def, ok := cfg.SizeByID(cfg.DefaultSize); ok {
+		out.RatePerHourMicros = cfg.RatePerHourMicros(def)
+	}
+	if out.Enabled {
+		out.Provider = s.PrimaryProviderInfo()
+		if out.Provider != nil && !out.Provider.Available {
+			out.Enabled = out.Provider.Problem != "Public URL not set" && out.Enabled
+		}
+		out.Services = s.ServiceSummaries()
+		out.Running = s.Running(ctx, workspaceID)
+	}
+	return out
+}
+
+// --- operator: services ---
+
+// ErrServiceReadOnly: the env-seeded service's endpoint and key are owned by the environment.
+var ErrServiceReadOnly = errors.New("this service comes from the server's E2B_* environment; change its endpoint and key there")
+
+// SaveService creates (id "") or updates a service from operator input and reloads services.
+func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudServiceInput) (protocol.CloudService, error) {
+	var row db.CloudServiceRow
+	keepKey := true
+	if id != "" {
+		cur, err := s.db.GetCloudService(ctx, id)
+		if err != nil {
+			return protocol.CloudService{}, err
+		}
+		row = cur
+	} else {
+		row = db.CloudServiceRow{ID: NewServiceID(), Provider: firstNonEmpty(in.Provider, string(ProviderE2B)), Enabled: true, Source: "admin"}
+		services, _ := s.db.ListCloudServices(ctx)
+		row.Priority = len(services)
+	}
+	if row.Source == "env" && (in.E2B != nil || in.APIKey != "" || in.Name != nil) {
+		return protocol.CloudService{}, ErrServiceReadOnly
+	}
+	if row.Provider != string(ProviderE2B) {
+		return protocol.CloudService{}, fmt.Errorf("provider %q can't be configured here", row.Provider)
+	}
+	if in.Name != nil {
+		row.Name = strings.TrimSpace(*in.Name)
+	}
+	if row.Name == "" {
+		return protocol.CloudService{}, errors.New("name is required")
+	}
+	if in.Enabled != nil {
+		row.Enabled = *in.Enabled
+	}
+	if in.Priority != nil {
+		row.Priority = *in.Priority
+	}
+	if in.MaxRunning != nil {
+		if *in.MaxRunning < 0 {
+			return protocol.CloudService{}, errors.New("maxRunning must be 0 (no cap) or more")
+		}
+		row.MaxRunning = *in.MaxRunning
+	}
+	if in.E2B != nil {
+		for name, raw := range map[string]string{"apiUrl": in.E2B.APIURL, "sandboxUrl": in.E2B.SandboxURL} {
+			if v := strings.TrimSpace(raw); v != "" && !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
+				return protocol.CloudService{}, fmt.Errorf("%s must be an http(s) URL", name)
+			}
+		}
+		b, _ := json.Marshal(in.E2B)
+		row.Config = b
+	}
+	if k := strings.TrimSpace(in.APIKey); k != "" {
+		if protocol.IsMaskedSecret(k) {
+			return protocol.CloudService{}, errors.New("the API key is hidden once saved; type it again to change it")
+		}
+		row.APIKey = k
+		keepKey = false
+	} else if id == "" {
+		return protocol.CloudService{}, errors.New("apiKey is required")
+	}
+	if in.Sizes != nil {
+		var sizes []Size
+		for _, sz := range *in.Sizes {
+			sizes = append(sizes, Size{ID: sz.ID, Label: sz.Label, VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template})
+		}
+		if len(sizes) > 0 {
+			if err := ValidateSizes(sizes); err != nil {
+				return protocol.CloudService{}, err
+			}
+		}
+		row.Sizes = *in.Sizes
+	}
+	saved, err := s.db.UpsertCloudService(ctx, row, keepKey)
+	if err != nil {
+		return protocol.CloudService{}, err
+	}
+	if err := s.LoadServices(ctx); err != nil {
+		s.logf("cloud: reload services: %v", err)
+	}
+	s.serviceChanged()
+	return s.serviceViewByID(ctx, saved.ID), nil
+}
+
+// DeleteService removes a service (refused while it holds live sandboxes, or env-seeded).
+func (s *Service) DeleteService(ctx context.Context, id string) error {
+	cur, err := s.db.GetCloudService(ctx, id)
+	if err != nil {
+		return err
+	}
+	if cur.Source == "env" {
+		return ErrServiceReadOnly
+	}
+	if err := s.db.DeleteCloudService(ctx, id); err != nil {
+		return err
+	}
+	_ = s.LoadServices(ctx)
+	s.serviceChanged()
+	return nil
+}
+
+// ReorderServices sets the priority order and reloads.
+func (s *Service) ReorderServices(ctx context.Context, ids []string) ([]protocol.CloudService, error) {
+	if err := s.db.ReorderCloudServices(ctx, ids); err != nil {
+		return nil, err
+	}
+	_ = s.LoadServices(ctx)
+	s.serviceChanged()
+	return s.ServiceViews(ctx)
+}
+
+// AdminOverview groups services by provider type.
+func (s *Service) AdminOverview(ctx context.Context) (protocol.CloudAdminOverview, error) {
+	views, err := s.ServiceViews(ctx)
+	if err != nil {
+		return protocol.CloudAdminOverview{}, err
+	}
+	out := protocol.CloudAdminOverview{Providers: []protocol.CloudAdminProvider{}, EnvSeeded: s.cfg.EnvE2B.APIKey != ""}
+	byID := map[string]int{}
+	for _, v := range views {
+		i, ok := byID[v.Provider]
+		if !ok {
+			out.Providers = append(out.Providers, protocol.CloudAdminProvider{ID: v.Provider, Label: ProviderLabel(v.Provider), Services: []protocol.CloudService{}})
+			i = len(out.Providers) - 1
+			byID[v.Provider] = i
+		}
+		out.Providers[i].Services = append(out.Providers[i].Services, v)
+	}
+	if _, ok := byID[string(ProviderE2B)]; !ok {
+		out.Providers = append(out.Providers, protocol.CloudAdminProvider{ID: string(ProviderE2B), Label: ProviderLabel(string(ProviderE2B)), Services: []protocol.CloudService{}})
+	}
+	return out, nil
+}
+
+func (s *Service) serviceViewByID(ctx context.Context, id string) protocol.CloudService {
+	views, _ := s.ServiceViews(ctx)
+	for _, v := range views {
+		if v.ID == id {
+			return v
+		}
+	}
+	return protocol.CloudService{ID: id}
+}
+
+func (s *Service) serviceChanged() {
+	if s.onServiceChange != nil {
+		s.onServiceChange()
+	}
+}
+
+// SetCallbacks wires the WS broadcasts after construction (the API server exists later). Call
+// it before Start and before any turn can use the service: the callbacks are read unlocked.
+func (s *Service) SetCallbacks(onSandbox func(protocol.CloudSandbox), onSnapshot func(protocol.CloudSnapshot, []string, bool), onService func()) {
+	s.onSandbox, s.onSnapshot, s.onServiceChange = onSandbox, onSnapshot, onService
+}
+
+// LiveThreadSandbox returns a thread's live (not ended) sandbox.
+func (s *Service) LiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error) {
+	return s.db.GetLiveThreadSandbox(ctx, threadID)
+}
