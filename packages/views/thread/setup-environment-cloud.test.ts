@@ -15,10 +15,28 @@ describe("cloud setup steps (TON-204)", () => {
     expect(view?.phase).toBe("ready");
     expect(view?.sandboxNote).toBe("started from snapshot · main @ a1b2c3d");
     expect(view?.requestId).toBe(fixtureCheckoutFromSnapshot.sandbox?.requestId);
+    // Injection after every start, in order (owner: the sandbox is stateless).
+    expect(view!.steps.map((s) => s.id)).toEqual([
+      "sandbox_request",
+      "sandbox_start",
+      "agent_bootstrap",
+      "git_fetch",
+      "git_checkout",
+      "env_inject",
+      "harness_config",
+      "refresh",
+      "startup:dev",
+    ]);
     const phrases = view!.steps.map((s) => setupStepPhrase(s));
-    expect(phrases[0]).toEqual({ action: "Requested", object: "sandbox" });
-    expect(phrases[1]).toEqual({ action: "Started", object: "sandbox" });
-    expect(phrases[2]).toEqual({ action: "Updated", object: "acme/web" });
+    expect(phrases.slice(0, 7)).toEqual([
+      { action: "Requested", object: "sandbox" },
+      { action: "Started", object: "sandbox" },
+      { action: "Bootstrapped", object: "agent" },
+      { action: "Fetched", object: "acme/web" },
+      { action: "Switched", object: "to ton/fix-login" },
+      { action: "Wrote", object: "project secrets" },
+      { action: "Configured", object: "harness" },
+    ]);
   });
 
   test("from scratch while cloning: live header is the clone, note mentions the snapshot build", () => {

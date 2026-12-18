@@ -528,6 +528,11 @@ export function cloudTimeline(
         detail = join(branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit);
         break;
       }
+      case "wip_failed":
+        label = "Couldn't save work";
+        detail = join(dataString(d, "branch"), dataString(d, "error"));
+        tone = "error";
+        break;
       case "snapshot_failed":
         label = "Snapshot failed";
         detail = dataString(d, "error");
