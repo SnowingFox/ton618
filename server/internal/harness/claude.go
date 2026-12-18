@@ -173,6 +173,12 @@ func buildClaudeArgs(req TurnRequest) []string {
 		args = append(args, "--dangerously-skip-permissions")
 	}
 
+	for _, dir := range req.ExtraDirs {
+		if dir = strings.TrimSpace(dir); dir != "" {
+			args = append(args, "--add-dir", dir)
+		}
+	}
+
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		args = append(args, "--append-system-prompt", instr)
 	}

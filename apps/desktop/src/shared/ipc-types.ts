@@ -181,6 +181,8 @@ export interface DesktopBrowserHostStatus {
 export interface Ton618DesktopAPI {
   runtimeConfig: DesktopRuntimeConfig;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  /** Native dialog with multiSelections (TON-194): the picked folders in order, [] when cancelled. */
+  pickDirectories(defaultPath?: string): Promise<string[]>;
   openExternal(url: string): Promise<void>;
   notify(payload: NotificationPayload): Promise<void>;
   reportChrome(payload: ChromeReportPayload): void;
@@ -237,6 +239,7 @@ export interface Ton618DesktopAPI {
 export const IPC_CHANNELS = {
   RUNTIME_CONFIG_GET: "ton618:runtime-config:get",
   PICK_DIRECTORY: "ton618:dialog:pick-directory",
+  PICK_DIRECTORIES: "ton618:dialog:pick-directories",
   OPEN_EXTERNAL: "ton618:shell:open-external",
   NOTIFY: "ton618:notification:show",
   REPORT_CHROME: "ton618:window:report-chrome",

@@ -159,6 +159,30 @@ export function registerIpcHandlers({
     },
   );
 
+  // TON-194: several folders for one project. The order is the order macOS returns them in;
+  // the renderer keeps it and caps the list at the project limit.
+  trustedHandle(
+    IPC_CHANNELS.PICK_DIRECTORIES,
+    async (event, defaultPath?: unknown): Promise<string[]> => {
+      const win =
+        BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
+      const safeDefault =
+        typeof defaultPath === "string" && defaultPath.trim().length > 0
+          ? defaultPath.trim()
+          : undefined;
+      const options: Electron.OpenDialogOptions = {
+        properties: ["openDirectory", "multiSelections", "createDirectory"],
+        buttonLabel: "Add folders",
+        ...(safeDefault ? { defaultPath: safeDefault } : {}),
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled) return [];
+      return result.filePaths.filter((p) => typeof p === "string" && p.length > 0);
+    },
+  );
+
   trustedHandle(
     IPC_CHANNELS.OPEN_EXTERNAL,
     async (_event, url: unknown): Promise<void> => {
@@ -342,6 +366,7 @@ export function registerIpcHandlers({
     ipcMain.removeAllListeners(IPC_CHANNELS.REPORT_CHROME);
     ipcMain.removeAllListeners(IPC_CHANNELS.WINDOW_CLOSE);
     ipcMain.removeHandler(IPC_CHANNELS.PICK_DIRECTORY);
+    ipcMain.removeHandler(IPC_CHANNELS.PICK_DIRECTORIES);
     ipcMain.removeHandler(IPC_CHANNELS.OPEN_EXTERNAL);
     ipcMain.removeHandler(IPC_CHANNELS.NOTIFY);
     ipcMain.removeHandler(IPC_CHANNELS.DAEMON_GET_STATUS);

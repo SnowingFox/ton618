@@ -70,6 +70,9 @@ const ton618Desktop: Ton618DesktopAPI = {
   pickDirectory: (defaultPath?: string): Promise<string | null> =>
     ipcRenderer.invoke(IPC_CHANNELS.PICK_DIRECTORY, defaultPath),
 
+  pickDirectories: (defaultPath?: string): Promise<string[]> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PICK_DIRECTORIES, defaultPath),
+
   openExternal: (url: string): Promise<void> =>
     ipcRenderer.invoke(IPC_CHANNELS.OPEN_EXTERNAL, url),
 

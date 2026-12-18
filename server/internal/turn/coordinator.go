@@ -1364,6 +1364,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Resolve optional project instructions and effective working directory / worktree.
 	var systemInstructions string
+	// The project's other folders on this machine (TON-194): extra roots besides the cwd.
+	var folders projectFolderSet
 	thread = c.dropMainCheckoutWorktree(ctx, thread, execTarget)
 	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
 	if effectiveCwd == "" {
@@ -1467,6 +1469,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if ctx.Err() == nil {
 				rep.ready(effectiveCwd)
 			}
+			folders = c.projectFolders(ctx, execTarget, tgtCfg, proj, effectiveCwd)
 		}
 	}
 	if effectiveCwd == "" {
@@ -1715,6 +1718,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if section := c.relatedThreadsSection(ctx, thread); section != "" {
 		crewExtras = append(crewExtras, section)
 	}
+	if section := ProjectFoldersBrief(folders.PrimaryName, firstNonEmptyStr(folders.PrimaryPath, effectiveCwd), strings.TrimSpace(thread.WorktreePath) != "", folders.CwdNotPrimary, folders.Extras); section != "" {
+		crewExtras = append(crewExtras, section)
+	}
 	routeIDForCreds := strings.TrimSpace(routeInfo.Meta.RouteID)
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
@@ -1815,6 +1821,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		Effort:             thread.Effort,
 		FastMode:           thread.FastMode,
 		Cwd:                effectiveCwd,
+		ExtraDirs:          folders.Dirs(),
 		ProviderSessionID:  thread.HarnessSessionID,
 		ResumeSessionAt:    resumeAt,
 		ForkSession:        forkOnResume,

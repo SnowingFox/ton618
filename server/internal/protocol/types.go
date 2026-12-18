@@ -1192,6 +1192,33 @@ type Project struct {
 	// the code stays on the machines. Filtered per caller (a teammate's personal device never
 	// shows); nil when the response is not caller-specific.
 	Locations []ProjectLocation `json:"locations,omitempty"`
+	// Folders are the project's local folders in order (TON-194), at most MaxProjectFolders. The
+	// first is the primary: the thread's working directory (TargetID + Cwd, Locations), the only
+	// one a worktree is made for. The others are extra roots the agent may read and edit in place.
+	// Filtered per caller like Locations; nil when the response is not caller-specific.
+	Folders []ProjectFolder `json:"folders,omitempty"`
+}
+
+// MaxProjectFolders is the most folders one project may have (owner 2026-12-18: 最多选10个).
+const MaxProjectFolders = 10
+
+// ProjectFolder is one local folder of a project (TON-194).
+type ProjectFolder struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Primary is the thread's working directory: its paths are the project's Locations.
+	Primary bool `json:"primary"`
+	// RepoURL is the repository an extra folder came from ("" for the primary: Project.RepoURL).
+	RepoURL string `json:"repoUrl,omitempty"`
+	// Paths are where the folder is on each of the caller's machines. A machine of the project
+	// that is missing here is "Not on <machine>" for this folder.
+	Paths []ProjectFolderPath `json:"paths"`
+}
+
+// ProjectFolderPath is where one project folder is on one machine.
+type ProjectFolderPath struct {
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
 }
 
 // ProjectLocation is one machine a project is checked out on and where (TON-161).

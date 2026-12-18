@@ -31,6 +31,7 @@ import type {
   SetThreadWorktreeInput,
   SendTurnResult,
   UpdateProjectInput,
+  AddProjectFoldersInput,
   AddProjectLocationInput,
   UpdateProviderInput,
   UpdateTargetInput,
@@ -1813,6 +1814,34 @@ export function useRemoveProjectLocation() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },
   });
+}
+
+/** Project folders (TON-194): add, remove, make primary, locate on a machine. */
+export function useProjectFolderActions() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const settle = (project: Project) => {
+    queryClient.setQueryData(queryKeys.projects.detail(project.id), project);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+  };
+  const add = useMutation<Project, Error, { projectId: string } & AddProjectFoldersInput>({
+    mutationFn: ({ projectId, ...input }) => api.addProjectFolders(projectId, input),
+    onSuccess: settle,
+  });
+  const remove = useMutation<Project, Error, { projectId: string; folderId: string }>({
+    mutationFn: ({ projectId, folderId }) => api.removeProjectFolder(projectId, folderId),
+    onSuccess: settle,
+  });
+  const setPrimary = useMutation<Project, Error, { projectId: string; folderId: string; targetId?: string }>({
+    mutationFn: ({ projectId, folderId, targetId }) => api.setPrimaryProjectFolder(projectId, folderId, targetId),
+    onSuccess: settle,
+  });
+  const locate = useMutation<Project, Error, { projectId: string; folderId: string; targetId: string; path: string }>({
+    mutationFn: ({ projectId, folderId, targetId, path }) => api.putProjectFolderPath(projectId, folderId, targetId, path),
+    onSuccess: settle,
+  });
+  return { add, remove, setPrimary, locate };
 }
 
 export function useDeleteProject() {

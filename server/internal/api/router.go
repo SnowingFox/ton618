@@ -759,6 +759,12 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/projects/{id}", s.handleDeleteProject)
 		api.Post("/projects/{id}/locations", s.handleAddProjectLocation)
 		api.Delete("/projects/{id}/locations/{targetId}", s.handleRemoveProjectLocation)
+		api.Get("/projects/{id}/folders", s.handleListProjectFolders)
+		api.Post("/projects/{id}/folders", s.handleAddProjectFolders)
+		api.Delete("/projects/{id}/folders/{folderId}", s.handleRemoveProjectFolder)
+		api.Post("/projects/{id}/folders/{folderId}/primary", s.handleSetPrimaryProjectFolder)
+		api.Put("/projects/{id}/folders/{folderId}/paths/{targetId}", s.handlePutProjectFolderPath)
+		api.Delete("/projects/{id}/folders/{folderId}/paths/{targetId}", s.handleDeleteProjectFolderPath)
 
 		// Issues (native issue tracker, sub-issues, links, comments & GitHub import)
 		api.Get("/issues", s.handleListIssues)

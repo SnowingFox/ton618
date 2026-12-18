@@ -44,6 +44,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { projectCwdOnTarget } from "../projects/new-project-model";
+import { extraFoldersOnTarget } from "../projects/project-folders-model";
 import {
   buildAreaPath,
   buildLinePath,
@@ -497,6 +498,8 @@ export function TargetFooterPopover({
     : branch || gitQuery.data?.branch || thread?.branch || project?.defaultBranch;
   const isWorktree = !isFolder && Boolean(thread?.worktreePath);
   const folderName = effectiveCwd ? baseName(effectiveCwd) : "";
+  // The project's other folders on this machine (TON-194): extra roots besides the cwd.
+  const extraFolders = machine ? [] : extraFoldersOnTarget(project, thread?.targetId);
   const targetKind: ExecutionTarget["kind"] = target?.kind ?? "local";
   const targetName = target?.name ?? "Local Machine";
 
@@ -1010,6 +1013,21 @@ export function TargetFooterPopover({
                   >
                     {compactPath(effectiveCwd)}
                   </button>
+                )}
+                {extraFolders.length > 0 && (
+                  <div data-slot="footer-extra-folders" className="mt-1.5 flex flex-col gap-0.5 border-t-[0.5px] border-border-1 pt-1.5">
+                    <span className="text-[11px] text-muted-foreground-2">
+                      Also in this project · {extraFolders.length} {extraFolders.length === 1 ? "folder" : "folders"}
+                    </span>
+                    {extraFolders.map((f) => (
+                      <div key={f.name + (f.path ?? "")} className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                        <span className="shrink-0 text-muted-foreground-1">{f.name}</span>
+                        <span className="min-w-0 truncate font-mono text-muted-foreground-3">
+                          {f.path ? compactPath(f.path) : "Not on this machine"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}

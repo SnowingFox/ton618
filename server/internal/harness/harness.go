@@ -73,6 +73,10 @@ type TurnRequest struct {
 	Effort             protocol.EffortLevel
 	FastMode           bool
 	Cwd                string
+	// ExtraDirs are the project's other folders on this machine (TON-194), absolute paths. The
+	// agent may read and edit them in place besides Cwd: Claude Code gets --add-dir for each,
+	// Codex its writable roots; every harness also has them listed in SystemInstructions.
+	ExtraDirs          []string
 	ProviderSessionID  string
 	ResumeSessionAt    string
 	ForkSession        bool

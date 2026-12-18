@@ -153,9 +153,29 @@ func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 
 func (l *LocalTarget) resolveCwd(reqCwd string) string {
 	if strings.TrimSpace(reqCwd) != "" {
-		return reqCwd
+		return expandLocalHome(reqCwd)
 	}
-	return l.WorkDir
+	return expandLocalHome(l.WorkDir)
+}
+
+// expandLocalHome expands a leading "~" / "~/" / "$HOME/" in a working directory the way SSH and
+// device targets do in their shell (ShellPathExpr), so a folder picked as "~/dev/web" runs there
+// on the local machine too (TON-194: the folder browser keeps paths in their ~ form).
+func expandLocalHome(p string) string {
+	t := strings.TrimSpace(p)
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	switch {
+	case t == "~" || t == "~/" || t == "$HOME" || t == "$HOME/":
+		return home
+	case strings.HasPrefix(t, "~/"):
+		return filepath.Join(home, t[2:])
+	case strings.HasPrefix(t, "$HOME/"):
+		return filepath.Join(home, t[len("$HOME/"):])
+	}
+	return p
 }
 
 func (l *LocalTarget) buildCmd(req ExecRequest) *exec.Cmd {

@@ -242,6 +242,16 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 			return protocol.Project{}, fmt.Errorf("create project: %w", err)
 		}
 
+		// TON-194: every project starts with its one primary folder (its own target + cwd).
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_folders (id, project_id, position, name, is_primary, created_at, updated_at)
+			VALUES ($1, $2, 0, $3, TRUE, $4, $4)
+			ON CONFLICT (id) DO NOTHING
+		`, "pf-"+created.ID, created.ID, FolderNameFromPath(created.Cwd, created.Name), now); err != nil {
+			_ = tx.Rollback(ctx)
+			return protocol.Project{}, fmt.Errorf("create primary folder: %w", err)
+		}
+
 		if err := tx.Commit(ctx); err != nil {
 			return protocol.Project{}, fmt.Errorf("commit create project tx: %w", err)
 		}

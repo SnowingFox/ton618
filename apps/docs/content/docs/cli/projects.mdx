@@ -12,7 +12,7 @@ For concepts and workflows, see [Projects](/docs/workspace/projects).
 List and manage registered Ton618 projects
 
 ```bash
-ton projects <list|create|update|delete> [...args] [options]
+ton projects <list|create|update|delete|folders> [...args] [options]
 ```
 
 Aliases: `project`, `proj`.
@@ -23,8 +23,13 @@ Aliases: `project`, `proj`.
 | --- | --- |
 | `ton projects list` | List workspace projects |
 | `ton projects create --name <name> --cwd <path> [options]` | Register a new project |
+| `ton projects create --name <name> --folder <a> --folder <b> [options]` | One project with several folders (first = primary, max 10) |
 | `ton projects update <id> [options]` | Update project defaults or instructions |
 | `ton projects delete <id> [--yes]` | Delete a project |
+| `ton projects folders list <project>` | A project's folders and where each is on your machines |
+| `ton projects folders add <project> <path...> [--target <id>]` | Add existing folders (up to 10 per project) |
+| `ton projects folders remove <project> <folder>` | Remove an extra folder (files stay) |
+| `ton projects folders set-primary <project> <folder>` | Make a folder the primary (thread working directory) |
 
 **Flags**
 
@@ -33,6 +38,7 @@ Aliases: `project`, `proj`.
 | `--name <name>` | Project name |
 | `--target <id>` | Execution target ID or name, or "cloud" (default for --repo-url without --cwd) |
 | `--cwd <path>` | Project directory on target |
+| `--folder <path>` | A project folder, repeatable (up to 10): on create the first is the primary (working directory); also for folders add |
 | `--repo-url <url>` | Git remote URL |
 | `--clone` | Clone repository if missing |
 | `--branch <name>` | Default branch |
@@ -50,6 +56,15 @@ ton projects list
 
 # Register a local repository as a project.
 ton projects create --name ton618 --cwd /path/to/repo
+
+# One project with two folders; threads start in web.
+ton projects create --name stack --folder ~/dev/web --folder ~/dev/api
+
+# Add another folder to the project.
+ton projects folders add stack ~/dev/docs
+
+# Threads start in api from now on.
+ton projects folders set-primary stack api
 ```
 
 **Notes**

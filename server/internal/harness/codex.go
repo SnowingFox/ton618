@@ -267,9 +267,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		"input":          turnInput,
 		"cwd":            req.Cwd,
 		"approvalPolicy": approvalPolicy,
-		"sandboxPolicy": map[string]any{
-			"type": sandboxType,
-		},
+		"sandboxPolicy":  codexSandboxPolicy(sandboxType, req.ExtraDirs),
 	}
 	resolvedModel := codexEffectiveModelID(req)
 	if resolvedModel != "" {
@@ -1524,6 +1522,15 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	} else {
 		args = append(args, "--sandbox", "workspace-write")
 	}
+	// The project's other folders (TON-194) are writable too; `codex exec resume` has no
+	// --add-dir, so a resumed exec turn gets them from the brief only.
+	if strings.TrimSpace(req.ProviderSessionID) == "" {
+		for _, dir := range req.ExtraDirs {
+			if dir = strings.TrimSpace(dir); dir != "" {
+				args = append(args, "--add-dir", dir)
+			}
+		}
+	}
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
@@ -1842,4 +1849,23 @@ func (t *codexExecTurn) parseLine(line string) {
 			t.errMessage = "Codex turn failed"
 		}
 	}
+}
+
+// codexSandboxPolicy is the turn's sandbox policy; workspace-write also lists the project's other
+// folders as writable roots (TON-194). Read-only and full access take no roots.
+func codexSandboxPolicy(sandboxType string, extraDirs []string) map[string]any {
+	policy := map[string]any{"type": sandboxType}
+	if sandboxType != "workspaceWrite" {
+		return policy
+	}
+	roots := make([]string, 0, len(extraDirs))
+	for _, dir := range extraDirs {
+		if dir = strings.TrimSpace(dir); strings.HasPrefix(dir, "/") {
+			roots = append(roots, dir)
+		}
+	}
+	if len(roots) > 0 {
+		policy["writableRoots"] = roots
+	}
+	return policy
 }
