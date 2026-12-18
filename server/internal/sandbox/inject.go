@@ -78,8 +78,8 @@ func (s *Service) Inject(ctx context.Context, inj Injector, ic *InjectContext) e
 			return ctx.Err()
 		}
 		switch step {
-		case StepGitFetch, StepGitCheckout:
-			// No checkout means nothing to work on: fail the start.
+		case StepGitFetch, StepGitCheckout, StepHarnessConfig:
+			// No checkout means nothing to work on, no harness means nothing runs: fail the start.
 			return fmt.Errorf("%s: %w", step, err)
 		default:
 			s.logSandbox(ic.Started.Row, "inject %s: %v (continuing)", step, err)

@@ -129,7 +129,7 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 			last_probed_at, created_at, updated_at,
 			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
 			(ssh_key_enc IS NOT NULL)
-		FROM execution_targets WHERE workspace_id = $1 ORDER BY is_default DESC, created_at ASC
+		FROM execution_targets WHERE workspace_id = $1 AND kind <> 'cloud' ORDER BY is_default DESC, created_at ASC
 	`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list targets: %w", err)

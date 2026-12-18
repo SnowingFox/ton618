@@ -185,17 +185,17 @@ describe('ton devices', () => {
 });
 
 describe('ton devices: one noun for cloud machines and paired devices', () => {
-  test('list shows both kinds; --json returns {machines, devices}; --machines and --project list machines only', async () => {
+  test('list shows paired devices only (cloud machines are no longer devices); --machines lists machines', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('devices', '--ai'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
-    expect(text).toContain('Cloud machines (3):');
     expect(text).toContain('Paired devices (2):');
-    expect(text.indexOf('Cloud machines')).toBeLessThan(text.indexOf('Paired devices'));
+    expect(text).not.toContain('Cloud machines');
+    expect(requests.map((r) => r.path)).toEqual(['/api/devices']);
 
     output.stdout = '';
     expect(await runCli(ton('devices', 'list', '--json'), '/repo', runtime)).toBe(0);
-    expect(JSON.parse(output.stdout)).toEqual({ machines: ALL_MACHINES, devices });
+    expect(JSON.parse(output.stdout)).toEqual(devices);
 
     output.stdout = '';
     requests.length = 0;
@@ -207,13 +207,13 @@ describe('ton devices: one noun for cloud machines and paired devices', () => {
     expect(output.stderr).toContain('Pass at most one of --machines and --paired.');
   });
 
-  test('a server without cloud machines (or without access) still lists paired devices', async () => {
-    const { runtime, output } = createTestRuntime((req) =>
+  test('list never calls the machines API (a server without machines lists devices the same)', async () => {
+    const { runtime, output, requests } = createTestRuntime((req) =>
       req.path === '/api/machines' ? apiError(403, 'forbidden', 'scope machines required') : handler(req)
     );
     expect(await runCli(ton('devices'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Paired devices (2):');
-    expect(plain(output.stdout)).not.toContain('Cloud machines');
+    expect(requests.some((r) => r.path === '/api/machines')).toBe(false);
   });
 
   test('show resolves machines and paired devices by name, id prefix or hostname', async () => {

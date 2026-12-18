@@ -9,6 +9,7 @@ import {
 } from './help-data/api-keys';
 import { BILLING_COMMANDS, BILLING_GROUP_COMMAND } from './help-data/billing';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
+import { CLOUD_COMMANDS, CLOUD_GROUP_COMMAND } from './help-data/cloud';
 import { GRANTS_COMMANDS, GRANTS_GROUP_COMMAND } from './help-data/grants';
 import {
   AUTH_GROUP_COMMAND,
@@ -287,6 +288,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
   ...MACHINES_COMMANDS,
+  ...CLOUD_COMMANDS,
   ...BILLING_COMMANDS,
   ...API_KEYS_COMMANDS,
   ...GRANTS_COMMANDS,
@@ -349,6 +351,9 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   m: MACHINES_GROUP_COMMAND,
   devices: DEVICES_GROUP_COMMAND,
   device: DEVICES_GROUP_COMMAND,
+  cloud: CLOUD_GROUP_COMMAND,
+  sandbox: CLOUD_GROUP_COMMAND,
+  sandboxes: CLOUD_GROUP_COMMAND,
   env: ENV_GROUP_COMMAND,
   environment: ENV_GROUP_COMMAND,
   environments: ENV_GROUP_COMMAND,

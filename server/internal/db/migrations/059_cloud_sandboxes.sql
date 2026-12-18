@@ -165,3 +165,7 @@ CREATE TABLE IF NOT EXISTS cloud_snapshot_deletes (
 
 -- The plans' included machine minutes are now "included cloud hours" (same column, minutes of
 -- 1 vCPU / 4 GiB as before; Cloud meters sandbox seconds against it). Nothing to migrate.
+
+-- A cloud turn keeps the request id (req_…) of the sandbox it ran in or failed to start, so the
+-- failure line shows it after a reload.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS sandbox_request_id TEXT NOT NULL DEFAULT '';

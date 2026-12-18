@@ -117,6 +117,12 @@ type Options struct {
 	// DaemonCommand is the command line that starts the agent inside a sandbox
 	// (default: ton618-daemon sandbox).
 	DaemonCommand []string
+	// ServerBaseURL is the http(s) base URL sandboxes reach this server at
+	// (TON618_CLOUD_SERVER_URL, else the public URL): the agent download and the turn's API URL.
+	ServerBaseURL string
+	// NoPrepare skips the root prepare step before the agent starts (the local fake provider,
+	// where commands run as the server's own user).
+	NoPrepare bool
 }
 
 // Service owns cloud sandboxes: records, the state machine, service choice and failover,
@@ -137,6 +143,8 @@ type Service struct {
 	clock            func() time.Time
 	log              *log.Logger
 	daemonCmd        []string
+	serverBase       string
+	noPrepare        bool
 
 	mu       sync.Mutex
 	services map[string]*svcEntry
@@ -165,6 +173,7 @@ func New(o Options) *Service {
 	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
+		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*lease{}, building: map[string]bool{},
 		stop: make(chan struct{})}
 }
@@ -176,6 +185,9 @@ func (s *Service) Config() Config { return s.cfg }
 
 // Scope returns the scope label.
 func (s *Service) Scope() string { return s.scope }
+
+// ServerBaseURL is the base URL sandboxes reach this server at ("" when unknown).
+func (s *Service) ServerBaseURL() string { return s.serverBase }
 
 // NodeIDFor is the node id a sandbox's daemon registers as.
 func NodeIDFor(sandboxID string) string { return "sandbox-" + sandboxID }
@@ -352,4 +364,9 @@ func (s *Service) Stop() {
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
+}
+
+// SandboxRow returns a sandbox's record.
+func (s *Service) SandboxRow(ctx context.Context, id string) (db.CloudSandboxRow, error) {
+	return s.db.GetCloudSandbox(ctx, id)
 }

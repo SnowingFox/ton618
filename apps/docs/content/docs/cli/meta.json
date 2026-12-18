@@ -16,6 +16,7 @@
     "env",
     "targets",
     "devices",
+    "cloud",
     "projects",
     "models",
     "browser",

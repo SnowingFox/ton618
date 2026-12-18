@@ -37,7 +37,7 @@ func TestInjectionRunsInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inj := &recordingInjector{fail: map[sandbox.InjectStep]error{sandbox.StepHarnessConfig: errors.New("mcp server unreachable")}}
+	inj := &recordingInjector{fail: map[sandbox.InjectStep]error{sandbox.StepRefresh: errors.New("setup script exited 1")}}
 	var reported []string
 	if err := e.svc.Inject(context.Background(), inj, &sandbox.InjectContext{Started: st, ThreadID: e.thread.ID,
 		Report: func(r sandbox.StepReport) { reported = append(reported, r.ID) }}); err != nil {

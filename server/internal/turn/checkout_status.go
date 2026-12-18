@@ -673,3 +673,109 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	}
 	rep.ready(ready)
 }
+
+// --- cloud sandbox steps (TON-203) ---
+
+// cloudStep upserts one Setup environment step of a cloud thread (docs/cloud/CONTRACT.md
+// "Injection"): the sandbox, agent and injection steps around the checkout. A step that starts
+// running completes the one running before it. line is the status line under the message.
+func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line string) {
+	if r == nil {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
+		if st.Phase == "" || st.Phase == protocol.CheckoutPhaseReady || st.Phase == protocol.CheckoutPhaseError {
+			st.Phase = protocol.CheckoutPhasePreparing
+		}
+		if line != "" {
+			st.Step = line
+		}
+		st.Percent = nil
+		nowStr := now.Format(time.RFC3339Nano)
+		finish := func(s *protocol.CheckoutStep, to string) {
+			s.Status = to
+			s.Percent = nil
+			s.CompletedAt = nowStr
+			if started, ok := r.stepStarted[s.ID]; ok {
+				s.DurationMS = now.Sub(started).Milliseconds()
+			}
+		}
+		if status == protocol.CheckoutStepRunning {
+			for i := range st.Steps {
+				if st.Steps[i].Status == protocol.CheckoutStepRunning && st.Steps[i].ID != id {
+					finish(&st.Steps[i], protocol.CheckoutStepCompleted)
+				}
+			}
+		}
+		idx := -1
+		for i := range st.Steps {
+			if st.Steps[i].ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			st.Steps = append(st.Steps, protocol.CheckoutStep{ID: id, Label: label})
+			idx = len(st.Steps) - 1
+		}
+		s := &st.Steps[idx]
+		if label != "" {
+			s.Label = label
+		}
+		if detail != "" {
+			s.Detail = detail
+		}
+		if command != "" {
+			s.Command = command
+		}
+		switch status {
+		case protocol.CheckoutStepRunning:
+			if s.Status != protocol.CheckoutStepRunning {
+				s.StartedAt = nowStr
+				r.stepStarted[id] = now
+			}
+			s.Status = status
+		case protocol.CheckoutStepCompleted, protocol.CheckoutStepError:
+			if s.Status == protocol.CheckoutStepRunning {
+				finish(s, status)
+			} else {
+				s.Status = status
+				s.CompletedAt = nowStr
+			}
+		default:
+			s.Status = status
+		}
+	})
+}
+
+// cloudStepDone marks a cloud step completed (or error) when it exists, keeping its label.
+func (r *checkoutReporter) cloudStepDone(id, status, detail string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	found := false
+	if r.cur != nil {
+		for _, s := range r.cur.Steps {
+			if s.ID == id {
+				found = true
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	if found {
+		r.cloudStep(id, "", status, detail, "", "")
+	}
+}
+
+// setSandbox records which sandbox the steps ran in (the settled line and request id).
+func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
+	if r == nil {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+		cp := info
+		st.Sandbox = &cp
+	})
+}

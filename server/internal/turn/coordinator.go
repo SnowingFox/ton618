@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -367,6 +368,8 @@ type Coordinator struct {
 	crewWakeForward    func(botID, message string, source *protocol.MessageSource)
 	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate        machines.Gate
+	cloud              *sandbox.Service  // SetCloud: cloud sandboxes (nil = Cloud off)
+	cloudRepoInfo      CloudRepoInfoFunc // SetCloud: a project's repo for snapshot decisions
 	turnTokens         TurnTokenIssuer
 	subscriptionCreds  SubscriptionCredentials
 	turnTracer         TurnTracer
@@ -1048,7 +1051,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, fmt.Errorf("load execution target %s: %w", thread.TargetID, err)
 	}
 	var execTarget target.ExecutionTarget
-	if tgtCfg.MachineID == "" {
+	if isCloudTarget(tgtCfg) {
+		// Cloud (TON-203): the sandbox (and its node) is started or resumed in launchTurn.
+		if svc, _ := c.cloudService(); svc == nil || !svc.Enabled() {
+			return protocol.TurnRecord{}, fmt.Errorf("Cloud is not enabled on this server")
+		}
+	} else if tgtCfg.MachineID == "" {
 		rt, nerr := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
 		if errors.Is(nerr, ErrNodeNotAllowed) {
 			return protocol.TurnRecord{}, nerr
@@ -1285,9 +1293,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	c.mu.Lock()
 	l.m.res = res
-	l.m.isCloudMachine = tgtCfg.MachineID != ""
+	l.m.isCloudMachine = remoteTarget(tgtCfg)
 	l.m.targetName = tgtCfg.Name
-	if tgtCfg.MachineID == "" {
+	if !remoteTarget(tgtCfg) {
 		l.m.nodeID = tgtCfg.NodeID
 	}
 	if tgtCfg.NodeID != "" {
@@ -1299,6 +1307,57 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
 	var machineCLI machineCLIPath
+
+	// Cloud sandbox (TON-203): resume or start the thread's sandbox, inject, hold it for the turn.
+	var cloud *cloudLaunch
+	if isCloudTarget(tgtCfg) {
+		cl, ok := c.openCloud(ctx, l, thread, tgtCfg, res)
+		if !ok {
+			return
+		}
+		cloud = cl
+		res.cleanup = append(res.cleanup, func(ctx context.Context) { cl.release(ctx) })
+		tgtCfg = cl.tgtCfg
+		execTarget = cl.exec
+		l.execTarget = cl.exec
+		l.tgtCfg = cl.tgtCfg
+		c.mu.Lock()
+		l.m.runNode = cl.tgtCfg.NodeID
+		c.mu.Unlock()
+		inj := &cloudInjector{c: c, cl: cl, thread: &thread, l: l, res: res}
+		injStart := time.Now()
+		ierr := c.cloudServiceMust().Inject(ctx, inj, &sandbox.InjectContext{Started: cl.started, ThreadID: thread.ID, TurnID: l.turnRecord.ID, Snapshot: cl.started.Snapshot})
+		res.addSpan("cloud.inject", injStart, ierr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
+		if ierr != nil {
+			if ctx.Err() != nil {
+				cl.rep.cancelled()
+				c.failLaunch(l, "", nil)
+				return
+			}
+			line := ierr.Error()
+			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
+			return
+		}
+		if inj.cwd != "" {
+			cl.rep.ready(inj.cwd)
+			if strings.TrimSpace(thread.WorktreePath) == "" && strings.TrimSpace(thread.Cwd) != inj.cwd {
+				thread.Cwd = inj.cwd
+				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.Cwd) != inj.cwd {
+					latest.Cwd = inj.cwd
+					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+						thread = updated
+					}
+				}
+			}
+		} else {
+			cl.rep.ready("/workspace")
+		}
+		cliStart := time.Now()
+		cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
+		res.addSpan("cloud.cli_sync", cliStart, cliErr, map[string]any{"sandboxId": cl.started.Row.ID})
+		machineCLI = cliPath
+	}
 
 	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
 	// the whole turn, including turn_waiting on background tasks. Persistent devboxes skip this.
@@ -1383,6 +1442,16 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		systemInstructions = botCheckout.instructions
 		if effectiveCwd == "" {
 			effectiveCwd = strings.TrimSpace(thread.BotHome)
+		}
+	} else if cloud != nil {
+		// Cloud: the injection steps checked the project out (and switched to the branch).
+		if cloud.project != nil {
+			systemInstructions = cloud.project.Instructions
+		}
+		if wt := strings.TrimSpace(thread.WorktreePath); wt != "" {
+			effectiveCwd = wt
+		} else if cwd := strings.TrimSpace(thread.Cwd); cwd != "" {
+			effectiveCwd = cwd
 		}
 	} else if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
@@ -1538,7 +1607,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// A member's turn on another member's computer (local/SSH/docker target owned by the thread
 	// owner) never receives the member's own key in the environment either: their BYOK/Magpie
 	// route is proxied by the gateway like on a cloud machine.
-	viaGateway := tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
+	viaGateway := remoteTarget(tgtCfg) || routeInfo.RouteKind == protocol.RouteKindOfficial ||
 		(actingUserID != ownerUserID && ownerUserID != "" &&
 			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
@@ -1549,7 +1618,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
-			if tgtCfg.MachineID != "" {
+			if cloud != nil {
+				serverBase = c.cloudServerBase()
+			} else if tgtCfg.MachineID != "" {
 				// Live server machine listener URL wins over any older port saved in tgtCfg.Env.
 				if live := c.machineServerBase(); live != "" {
 					serverBase = live
@@ -1647,6 +1718,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	effectiveAPIURL := strings.TrimSpace(extraEnv["TON618_API_URL"])
 	switch {
+	case cloud != nil:
+		// Everything inside a sandbox reaches the server at TON618_CLOUD_SERVER_URL.
+		effectiveAPIURL = c.cloudServerBase()
 	case tgtCfg.MachineID != "" && c.machineServerBase() != "":
 		// Keep cloud machine turns pointed at the server's live machine listener even if the
 		// machine's target row was created before a port change.
@@ -1731,7 +1805,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.mu.Unlock()
 	}
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
-	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {
+	if res.token == "" && tokens != nil && (remoteTarget(tgtCfg) || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
 		// model route: the turn-token API allowlist, no gateway access. A turn acting for someone
@@ -1792,6 +1866,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + harness.ReadOnlySideThreadNote)
 	} else {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
+		if cloud != nil {
+			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudPushNote)
+		}
 	}
 
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
@@ -1940,6 +2017,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
 	}
 
+	if cloud != nil {
+		// Nothing may live only in a sandbox: push the thread's branch when the turn ends,
+		// before the sandbox is released (cleanups run in order; the lease release is first
+		// in the list, so prepend).
+		pushThread, pushCwd := thread, effectiveCwd
+		res.cleanup = append([]func(context.Context){func(context.Context) { c.pushCloudBranch(cloud, pushThread, pushCwd) }}, res.cleanup...)
+	}
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
 
@@ -3623,6 +3707,10 @@ func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread
 	strict := c.strictNodeTenancyEnabled()
 	if nodeID == "" && rt != nil {
 		nodeID = rt.Info().ID
+	}
+	// A cloud sandbox's node runs only its own thread (TON-203).
+	if err := c.cloudNodeAllowed(ctx, thread, nodeID); err != nil {
+		return err
 	}
 	var row protocol.NodeInfo
 	haveRow := false

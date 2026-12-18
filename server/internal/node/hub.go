@@ -335,6 +335,11 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		LastSeenAt:   nowStr,
 		CreatedAt:    nowStr,
 	}
+	if identity.Kind == "sandbox" {
+		// A cloud sandbox's daemon (TON-203): never a device. Lists filter it out and its row
+		// is not persisted; the sandbox service tracks it.
+		info.Kind = "sandbox"
+	}
 
 	ack, _ := marshalFrame(regFrame.ID, FrameNodeRegistered, RegisteredPayload{Node: info}, "")
 	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))

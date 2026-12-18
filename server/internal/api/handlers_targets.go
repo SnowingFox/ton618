@@ -54,6 +54,10 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = protocol.TargetKindLocal
 	}
+	if in.Kind == protocol.TargetKindCloud {
+		writeError(w, http.StatusBadRequest, "validation_error", "the cloud target is managed by the server; use runOn: \"cloud\" on a thread")
+		return
+	}
 	if in.Kind == protocol.TargetKindSSH {
 		// TON-160: an SSH host is added from Add a device (or `ton devices add-ssh`) with a key
 		// the server tests and stores; never as a bare target that borrows some computer's
@@ -114,7 +118,7 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, err := s.db.GetTarget(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) || existing.Kind == protocol.TargetKindCloud {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
@@ -267,7 +271,7 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tgt, err := s.db.GetTarget(ctx, id)
-	if err != nil || tgt.WorkspaceID != s.callerWorkspaceID(r) {
+	if err != nil || tgt.WorkspaceID != s.callerWorkspaceID(r) || tgt.Kind == protocol.TargetKindCloud {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}

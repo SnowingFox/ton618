@@ -199,8 +199,25 @@ func (l *Ledger) UsageSummary(ctx context.Context, workspaceID string, q Summary
 	if err != nil {
 		return UsageSummary{}, err
 	}
+	// Cloud sandbox time drawn from credits counts as billed, like machine time (TON-203).
+	cloudCredits, err := l.store.UsageSummaryCloudCredits(ctx, workspaceID, in.From, in.To)
+	if err != nil {
+		return UsageSummary{}, err
+	}
+	credits = append(credits, cloudCredits...)
 	in.Turns, in.Credits = turns, credits
 	in.Account, in.Plan, in.Now = acct, plan, now
+	if l.cloud.on() {
+		rows, err := l.store.CloudUsageRows(ctx, workspaceID, in.From, in.To)
+		if err != nil {
+			return UsageSummary{}, err
+		}
+		started, err := l.store.CountCloudSandboxesStarted(ctx, workspaceID, in.From, in.To)
+		if err != nil {
+			return UsageSummary{}, err
+		}
+		in.Cloud = &cloudSummary{Rows: rows, Sandboxes: started}
+	}
 	return BuildUsageSummary(in), nil
 }
 
@@ -217,6 +234,8 @@ type SummaryInput struct {
 	Now       time.Time
 	Turns     []db.UsageSummaryTurnRow
 	Credits   []db.UsageSummaryCreditRow
+	// Cloud is the metered sandbox time; nil when Cloud is off (the summary has no Cloud block).
+	Cloud *cloudSummary
 }
 
 // ResolveSummaryQuery fills defaults and validates the range, source and bucket.
@@ -491,6 +510,9 @@ func BuildUsageSummary(in SummaryInput) UsageSummary {
 			}
 			m := SummaryMetrics{BilledMicros: r.Micros}
 			key, label := SplitMachines, "Cloud machines"
+			if r.EntryType == EntrySandboxTime {
+				label = "Cloud"
+			}
 			if r.EntryType == EntryModelUsage {
 				out.Totals.ModelBilledMicros += r.Micros
 				label = modelLabelFor(r.ModelKey, name)
@@ -511,6 +533,9 @@ func BuildUsageSummary(in SummaryInput) UsageSummary {
 	}
 	sort.Strings(out.Totals.UnpricedModels)
 	out.Splits = SummarySplits{Model: models.list(), Member: members.list(), Private: private.list()}
+	if in.Cloud != nil {
+		out.Cloud = BuildCloudUsage(starts, in.To, in.Cloud.Rows, in.Cloud.Sandboxes, in.Account, in.Plan)
+	}
 	return out
 }
 

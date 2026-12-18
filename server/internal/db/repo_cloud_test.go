@@ -96,7 +96,9 @@ func TestCloudSandboxLifecycleRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCloudSandbox: %v", err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
+	})
 	if row.State != protocol.CloudSandboxRequested || row.ThreadCode == "" {
 		t.Fatalf("created row: %+v", row)
 	}
@@ -158,7 +160,9 @@ func TestCloudSandboxLifecycleRows(t *testing.T) {
 	if _, err := store.CreateCloudSandbox(ctx, db.CloudSandboxRow{ID: id2, RequestID: req + "b", WorkspaceID: db.DefaultWorkspaceID, ThreadID: th.ID}, db.CloudEventRow{}); err != nil {
 		t.Fatalf("new sandbox after kill: %v", err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id2) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id2)
+	})
 	live, err := store.GetLiveThreadSandbox(ctx, th.ID)
 	if err != nil || live.ID != id2 {
 		t.Fatalf("live thread sandbox: %+v %v", live, err)
@@ -199,7 +203,9 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 	if err != nil || main.Status != "none" || !main.IsDefaultBranch {
 		t.Fatalf("ensure: %+v %v", main, err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
 	if again, _ := store.EnsureCloudSnapshot(ctx, "snp_other"+suffix, db.DefaultWorkspaceID, repo, "main", true); again.ID != main.ID {
 		t.Fatal("ensure must return the existing row for the key")
 	}

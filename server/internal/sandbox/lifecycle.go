@@ -466,6 +466,10 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 		return gateErr(protocol.CloudErrUnavailable, st.Row, errors.New(s.serviceProblem(e)))
 	}
 	req.progress(protocol.SandboxStageConnecting, "Starting the agent", &st.Row)
+	if err := s.prepare(ctx, st, e); err != nil {
+		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventAgentDisconnected, Data: map[string]any{"error": "prepare: " + err.Error()}})
+		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("%w: prepare: %v", ErrStartFailed, err))
+	}
 	env := map[string]string{
 		"TON618_SERVER_WS":     s.serverWS,
 		"TON618_NODE_ID":       nodeID,

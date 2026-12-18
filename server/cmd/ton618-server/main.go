@@ -49,6 +49,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sdnotify"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -207,9 +208,17 @@ func main() {
 			stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
 	}
 
+	var cloudSvc *sandbox.Service
 	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(info protocol.NodeInfo) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if info.Kind == "sandbox" {
+			// A cloud sandbox's agent (TON-203): not a device, never persisted as a node.
+			if info.Status == protocol.NodeStatusOffline && cloudSvc != nil {
+				cloudSvc.AgentDisconnected(ctx, info.ID)
+			}
+			return
+		}
 		persisted, err := store.UpsertNode(ctx, info)
 		if err == nil {
 			info = persisted
@@ -648,6 +657,11 @@ func main() {
 	if machineController != nil {
 		coordinator.SetMachineGate(machineController.Gate()) // W2
 	}
+	// TON-203: Cloud = sandboxes (off unless a provider is configured).
+	cloudSvc = newCloudService(cfg, store, authSvc, nodeHub, billingLedger, logger, serverBaseURL)
+	if cloudSvc != nil {
+		billingLedger.SetCloudEnabled(cloudSvc.Enabled)
+	}
 	realtimeHub.SetActions(coordinator)
 
 	ln, inherited, err := hotreload.AcquireListener(cfg.Addr)
@@ -834,6 +848,11 @@ func main() {
 	// TON-205: nudge captains about flow steps that sat idle (the scheduler leader only).
 	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")))
 	apiServer.StartFlowIdleSweep(watchCtx)
+	if cloudSvc != nil {
+		apiServer.SetCloud(cloudSvc)
+		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
+		cloudSvc.Start() // reconciler, health checks, snapshot expiry (advisory-locked)
+	}
 
 	// W6: trace every turn (spans + runs row) and record the boot.
 	coordinator.SetTurnTracer(telemetryRT.Tracer)
@@ -945,6 +964,9 @@ func main() {
 			if machineController != nil {
 				machineController.Stop(watchStopCtx)
 			}
+			if cloudSvc != nil {
+				cloudSvc.Stop() // sandboxes keep their provider TTLs; the successor reconciles
+			}
 			cancelWatchStop()
 			jobManager.Close()
 
@@ -1046,6 +1068,9 @@ func main() {
 			coordinator.Shutdown(shutCtx)
 			if machineController != nil {
 				machineController.Stop(shutCtx)
+			}
+			if cloudSvc != nil {
+				cloudSvc.Stop()
 			}
 			jobManager.Close()
 			warmPool.CloseAll()
