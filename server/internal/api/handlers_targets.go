@@ -529,8 +529,12 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "target not found")
 		return
 	}
-	rt, ok := s.resolveTargetNode(tgtCfg)
+	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
 	if !ok {
+		if tgtCfg.Kind == protocol.TargetKindCloud {
+			writeSandboxNotRunning(w)
+			return
+		}
 		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
 			writeMachineAsleep(w)
 			return
@@ -621,8 +625,12 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "target not found")
 		return
 	}
-	rt, ok := s.resolveTargetNode(tgtCfg)
+	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
 	if !ok {
+		if tgtCfg.Kind == protocol.TargetKindCloud {
+			writeSandboxNotRunning(w)
+			return
+		}
 		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
 			writeMachineAsleep(w)
 			return

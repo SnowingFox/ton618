@@ -171,11 +171,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		IssueID         string `json:"issueId"`
 		// FlowID + FlowStep link the new (crew) thread to a step of its captain's flow; with
 		// IssueID the step also links that issue. A step key that does not exist yet is added.
-		FlowID             string                    `json:"flowId"`
-		FlowStep           string                    `json:"flowStep"`
+		FlowID   string `json:"flowId"`
+		FlowStep string `json:"flowStep"`
 		// OutcomeID (OC-n or id): this crew works for that outcome of its captain, though it is
 		// not on the plan flow (TON-185). Without it (or the plan flow) a crew never counts.
-		OutcomeID string `json:"outcomeId"`
+		OutcomeID          string                    `json:"outcomeId"`
 		Title              string                    `json:"title"`
 		Harness            protocol.HarnessID        `json:"harness"`
 		ModelKey           string                    `json:"modelKey"`
@@ -548,6 +548,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if isCloudTargetID(targetID) {
+		// A cloud sandbox is disposable: its work survives only when pushed, and ton618 never
+		// pushes the default branch. A cloud thread gets its own branch.
+		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), branch, title)
+	}
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -1078,6 +1083,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			existing.WorktreePath = ""
 			existing.HarnessSessionID = ""
 			existing.ResumeSessionAt = ""
+			if isCloudTargetID(newTargetID) && in.Branch == nil {
+				existing.Branch = s.cloudThreadBranch(r.Context(), existing.ProjectID, existing.Branch, existing.Title)
+			}
 			if in.Cwd == nil {
 				existing.Cwd = ""
 				if existing.ProjectID != "" {

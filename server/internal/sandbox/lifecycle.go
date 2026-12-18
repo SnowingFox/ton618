@@ -44,6 +44,8 @@ type Started struct {
 	SnapshotUnavailable bool
 	// RestartedAgent: the daemon had to be started again (filesystem-only resume).
 	RestartedAgent bool
+	// Reused: the sandbox was already running (a later turn on the same sandbox).
+	Reused bool
 }
 
 func (r *StartRequest) progress(stage, msg string, sb *db.CloudSandboxRow) {
@@ -76,7 +78,7 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				return started, nil
 			}
 			var ge *GateError
-			if errors.As(rerr, &ge) && ge.Code != protocol.CloudErrUnavailable {
+			if errors.As(rerr, &ge) && (ge.Code != protocol.CloudErrUnavailable || ge.transient) {
 				return nil, rerr
 			}
 			// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
@@ -422,7 +424,10 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if wasPaused {
 			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxPaused, db.CloudSandboxPatch{}, nil)
 		}
-		return nil, gateErr(protocol.CloudErrUnavailable, r, err)
+		// A transient failure (timeout, 5xx) leaves the sandbox as it was: the turn fails with
+		// the request id and the next message tries again. Only a gone sandbox or an
+		// unreachable service retires it.
+		return nil, &GateError{Code: protocol.CloudErrSandboxStartFailed, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
 	}
 	now = s.now()
 	expires := now.Add(s.cfg.TurnLeaseTTL)
@@ -449,7 +454,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		return nil, err
 	}
 	s.setConn(r.ID, conn)
-	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused}
+	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
 	if err := s.bootstrap(ctx, req, started); err != nil {
 		return nil, err
 	}
@@ -642,9 +647,11 @@ func (s *Service) release(ctx context.Context, l *lease, turnID string) {
 	now := s.now()
 	patch := db.CloudSandboxPatch{BusyHolder: strp(""), LastActiveAt: &now}
 	if r.State == protocol.CloudSandboxRunning {
-		// The idle timer starts now: the provider acts at IdleAfter unless a new turn holds it.
+		// The idle timer starts now. ton618 acts at IdleAfter (the reconciler saves uncommitted
+		// work as a WIP commit, then kills or pauses); the provider's own timeout is set a
+		// grace period later, so it only acts when ton618 could not (server down).
 		if e := s.entry(r.ServiceID); e != nil && e.driver != nil && s.reachable(e, now) {
-			if _, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter); err != nil {
+			if _, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter+s.idleGrace()); err != nil {
 				s.logSandbox(r, "set idle timeout: %v", err)
 			}
 		}
@@ -860,10 +867,15 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 }
 
 // EndThread ends a thread's live sandbox (thread deleted, archived, or moved to a device).
+// A running sandbox first saves uncommitted work as a WIP commit on the thread's branch (moved,
+// archived); a deleted thread has nowhere to keep it.
 func (s *Service) EndThread(ctx context.Context, threadID, reason string) {
 	live, err := s.db.GetLiveThreadSandbox(ctx, threadID)
 	if err != nil {
 		return
+	}
+	if reason != protocol.CloudEndThreadDeleted {
+		s.saveWorkBeforeKill(ctx, live)
 	}
 	if _, err := s.Kill(ctx, live.ID, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {
 		s.logSandbox(live, "end thread: %v", err)
@@ -877,4 +889,14 @@ func (s *Service) Exec(ctx context.Context, st *Started, spec ExecSpec) (ExecRes
 		return ExecResult{}, errors.New(s.serviceProblem(e))
 	}
 	return e.driver.Exec(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, spec)
+}
+
+// idleGrace is how long the provider's timeout trails ton618's idle deadline: enough for a few
+// reconcile passes and the WIP save (commit + push) before a kill.
+func (s *Service) idleGrace() time.Duration {
+	g := 3*s.cfg.ReconcileEvery + 2*time.Minute
+	if g > 10*time.Minute {
+		g = 10 * time.Minute
+	}
+	return g
 }

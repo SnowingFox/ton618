@@ -38,6 +38,7 @@ type Store interface {
 	GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (db.CloudSnapshotRow, error)
 	ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]db.CloudSnapshotRow, error)
 	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
+	ListBuildingCloudSnapshots(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
 	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger string) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
@@ -223,10 +224,14 @@ type GateError struct {
 	RequestID string
 	SandboxID string
 	Err       error
+	transient bool
 }
 
 func (e *GateError) Error() string { return e.Err.Error() }
-func (e *GateError) Unwrap() error { return e.Err }
+
+// Transient reports a failure worth retrying with the same sandbox (it was left as it was).
+func (e *GateError) Transient() bool { return e.transient }
+func (e *GateError) Unwrap() error   { return e.Err }
 
 // --- views ---
 

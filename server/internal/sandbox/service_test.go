@@ -236,7 +236,8 @@ func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
 		t.Fatalf("a held sandbox must keep running (heartbeat), got %s", r.State)
 	}
 	release(context.Background())
-	// Idle → the provider pauses at IdleAfter; the reconciler records it.
+	// Idle → ton618 pauses at IdleAfter (the provider's own timeout trails it, for when ton618
+	// is down).
 	r := e.waitState(st.Row.ID, protocol.CloudSandboxPaused, 3*time.Second)
 	if r.PauseMode == "" || r.ExpiresAt == nil || r.RunSeconds < 0 {
 		t.Fatalf("paused row: %+v", r)
@@ -252,10 +253,8 @@ func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
 			t.Fatalf("missing event %s in %v", typ, eventTypes(evs))
 		}
 	}
-	if !hasEvent(evs, "paused", func(ev db.CloudEventRow) bool {
-		return ev.ActorKind == protocol.CloudActorProvider && ev.Reason == "idle"
-	}) {
-		t.Fatalf("paused event must be by the provider for idle: %v", evs)
+	if !hasEvent(evs, "paused", func(ev db.CloudEventRow) bool { return ev.Reason == "idle" }) {
+		t.Fatalf("paused event must say idle: %v", evs)
 	}
 	if !hasEvent(evs, "killed", func(ev db.CloudEventRow) bool { return ev.Reason == protocol.CloudEndRetention }) {
 		t.Fatal("killed event must say retention")

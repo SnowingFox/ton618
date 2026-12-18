@@ -520,7 +520,7 @@ function MoveToDeviceView({
         </p>
       )}
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
-        The next message runs on the device. The sandbox pauses and is deleted later; push work you want to keep.
+        The next message runs on the device. Uncommitted work is saved as a WIP commit on the thread's branch, then the sandbox ends.
       </p>
       <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5">
         {targetsQuery.isLoading ? (

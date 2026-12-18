@@ -565,6 +565,8 @@ type WorkspaceEvent struct {
 	// OnlyUserIDs restricts delivery to these users (with OnlyUserID): the creator and editors
 	// of a private thread (see ScopeToThread).
 	OnlyUserIDs []string `json:"-"`
+	// ExceptUserIDs skips these users (they got a fuller copy of the same event).
+	ExceptUserIDs []string `json:"-"`
 
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`

@@ -665,27 +665,75 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 
 // --- realtime ---
 
-// BroadcastCloudSandbox sends cloud_sandbox.updated to the sandbox's owner, workspace admins
-// and readers of its thread (they get state only).
+// BroadcastCloudSandbox sends cloud_sandbox.updated: the full view to the sandbox's owner and
+// the workspace's owners and admins; the state-only view to the other readers of its thread. A
+// sandbox whose thread is gone (deleted) goes to the owner and admins only.
 func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if s.realtimeHub == nil || sb.WorkspaceID == "" {
 		return
 	}
-	full := sb
-	ev := protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent, ThreadID: sb.ThreadID, Sandbox: &full}
-	if sb.ThreadID != "" && s.db != nil {
-		if th, err := s.db.GetThread(context.Background(), sb.ThreadID); err == nil {
-			// Thread readers see the state; the owner and admins read details through the API.
-			st := stateOnly(sb)
-			ev.Sandbox = &st
-			if !ev.ScopeToThread(th) {
-				return
+	ctx := context.Background()
+	managers := map[string]bool{}
+	if sb.OwnerUserID != "" {
+		managers[sb.OwnerUserID] = true
+	}
+	if s.db != nil {
+		if members, err := s.db.ListWorkspaceMembers(ctx, sb.WorkspaceID); err == nil {
+			for _, m := range members {
+				if auth.Role(m.Role).AtLeast(auth.RoleAdmin) {
+					managers[m.UserID] = true
+				}
 			}
 		}
-	} else if sb.OwnerUserID != "" {
-		ev.OnlyUserID = sb.OwnerUserID
+	}
+	if s.cfg.AuthMode != "jwt" && s.userID != "" {
+		managers[s.userID] = true // the local owner
+	}
+	full := sb
+	if len(managers) > 0 {
+		ids := make([]string, 0, len(managers))
+		for id := range managers {
+			ids = append(ids, id)
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent,
+			ThreadID: sb.ThreadID, Sandbox: &full, OnlyUserIDs: ids})
+	}
+	if sb.ThreadID == "" || s.db == nil {
+		return
+	}
+	th, err := s.db.GetThread(ctx, sb.ThreadID)
+	if err != nil {
+		return // deleted thread: managers only
+	}
+	st := stateOnly(sb)
+	ev := protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent, ThreadID: sb.ThreadID, Sandbox: &st}
+	if !ev.ScopeToThread(th) {
+		return
+	}
+	// Thread readers besides the managers (who already have the full view).
+	if ev.OnlyUserIDs != nil {
+		var rest []string
+		for _, id := range ev.OnlyUserIDs {
+			if !managers[id] {
+				rest = append(rest, id)
+			}
+		}
+		if len(rest) == 0 {
+			return
+		}
+		ev.OnlyUserIDs = rest
+	} else {
+		ev.ExceptUserIDs = keysOf(managers)
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
+}
+
+func keysOf(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // BroadcastCloudSnapshot sends cloud_snapshot.updated to the workspace of its projects (project

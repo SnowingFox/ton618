@@ -64,6 +64,9 @@ func remoteTarget(t protocol.ExecutionTarget) bool { return t.MachineID != "" ||
 // cloudLaunch is what the gate returns to launchTurn.
 type cloudLaunch struct {
 	started *sandbox.Started
+	// reused: the sandbox was already running (an earlier turn set it up).
+	reused  bool
+	branch  string // the thread's branch
 	release func(context.Context)
 	tgtCfg  protocol.ExecutionTarget // the cloud target re-pointed at the sandbox's node
 	exec    target.ExecutionTarget
@@ -252,7 +255,8 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		c.failLaunch(l, protocol.CloudErrSandboxStartFailed, err)
 		return nil, false
 	}
-	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo}
+	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo, reused: st.Reused,
+		branch: strings.TrimSpace(thread.Branch)}
 	if proj != nil && repo.Repo != "" && repo.Enabled {
 		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use.
 		go svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, strings.TrimSpace(thread.Branch))
@@ -415,11 +419,18 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, "skills · instructions", "", "")
 		return nil
 	case sandbox.StepRefresh:
-		if in.repoPath == "" {
+		// Setup runs once per sandbox: on a fresh one (from the template, or a snapshot whose
+		// inputs changed). A resumed or still-running sandbox already has it.
+		if in.repoPath == "" || cl.started.Resumed || cl.reused {
 			return nil
 		}
 		return c.cloudRefresh(ctx, cl, in.cwd, ic.Snapshot)
 	case sandbox.StepStartup:
+		// Startup entries run when processes don't exist yet: a fresh sandbox, or a resume that
+		// lost them (filesystem-only). A still-running sandbox keeps its servers.
+		if cl.reused || (cl.started.Resumed && !cl.started.RestartedAgent) {
+			return nil
+		}
 		return c.cloudStartup(ctx, cl)
 	}
 	return nil
@@ -499,7 +510,8 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 		label = "Run refresh"
 		cur := ""
 		if cl.repo.InputsHash != nil {
-			cur = cl.repo.InputsHash(ctx, strings.TrimSpace(cl.started.Row.SnapshotRef))
+			// The inputs at the branch being worked on (the thread's, else the default).
+			cur = cl.repo.InputsHash(ctx, firstNonEmptyStr(cl.branch, cl.repo.DefaultBranch))
 		}
 		if cur != "" && cur == snap.InputsHash {
 			rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepCompleted, "skipped: inputs unchanged", "", "")
@@ -841,3 +853,6 @@ func (c *Coordinator) runningSandboxNode(ctx context.Context, threadID string) s
 	}
 	return sandbox.NodeIDFor(row.ID)
 }
+
+// isCloudThreadTarget reports whether a thread points at its workspace's cloud target.
+func isCloudThreadTarget(th protocol.Thread) bool { return db.IsCloudTargetID(th.TargetID) }

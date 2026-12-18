@@ -1,13 +1,20 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -53,7 +60,9 @@ func (s *Server) endCloudSandbox(ctx context.Context, threadID, reason string) {
 	if s.cloud == nil {
 		return
 	}
-	s.cloud.EndThread(context.WithoutCancel(ctx), threadID, reason)
+	// In the background: a moved or archived thread's work is saved (commit + push) first, and
+	// the request that ended it doesn't wait on that.
+	go s.cloud.EndThread(context.WithoutCancel(ctx), threadID, reason)
 }
 
 // errSandboxNotRunning: a cloud thread's sandbox is paused, ended or not started; target routes
@@ -105,18 +114,57 @@ func writeSandboxNotRunning(w http.ResponseWriter) {
 type cloudThreadKey struct{}
 
 // withCloudThread returns the request context carrying ?threadId= for cloud target routes, after
-// checking the caller may read that thread (unreadable = no thread = "not running").
+// checking the caller may use that thread's sandbox: read access for reads, write access for
+// anything else; a turn token only its own thread. Otherwise no thread = "not running".
 func (s *Server) withCloudThread(r *http.Request) context.Context {
 	ctx := r.Context()
-	tid := strings.TrimSpace(r.URL.Query().Get("threadId"))
-	if tid == "" || s.db == nil {
+	if s.db == nil {
 		return ctx
 	}
-	th, err := s.db.GetThread(ctx, tid)
-	if err != nil || !s.canAccessThread(auth.FromContext(ctx), th) {
+	p := auth.FromContext(ctx)
+	allowed := func(th protocol.Thread) bool {
+		if p.Kind == auth.PrincipalTurn && th.ID != p.ThreadID {
+			return false
+		}
+		if !s.canAccessThread(p, th) {
+			return false
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.canWriteThread(ctx, writerPrincipal(r), th) {
+			return false
+		}
+		return true
+	}
+	if tid := strings.TrimSpace(r.URL.Query().Get("threadId")); tid != "" {
+		if th, err := s.db.GetThread(ctx, tid); err == nil && allowed(th) {
+			return context.WithValue(ctx, cloudThreadKey{}, th.ID)
+		}
 		return ctx
 	}
-	return context.WithValue(ctx, cloudThreadKey{}, th.ID)
+	// No ?threadId=: the thread whose worktree (or cwd) is the directory asked about. Every
+	// cloud thread works on its own branch, so its worktree path names it.
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if cwd == "" {
+		var body struct {
+			Cwd string `json:"cwd"`
+		}
+		if r.Body != nil && r.Method != http.MethodGet {
+			if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil {
+				_ = json.Unmarshal(raw, &body)
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+			}
+		}
+		cwd = body.Cwd
+	}
+	threads, err := s.db.CloudThreadsAtCwd(ctx, s.callerWorkspaceID(r), cwd)
+	if err != nil {
+		return ctx
+	}
+	for _, th := range threads {
+		if allowed(th) {
+			return context.WithValue(ctx, cloudThreadKey{}, th.ID)
+		}
+	}
+	return ctx
 }
 
 // SetCloud wires the cloud sandbox service (nil = Cloud off).
@@ -150,8 +198,162 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 			size = s.cloud.Config().DefaultSize
 		}
 	}
-	info.InputsHash = func(context.Context, string) string {
-		return sandbox.InputsHash(envVersion, template, size, nil)
+	wsID, repoURL := proj.WorkspaceID, proj.RepoURL
+	info.InputsHash = func(ctx context.Context, branch string) string {
+		lock, ok := s.lockfileBlobs(ctx, wsID, repoURL, branch)
+		if !ok {
+			return "" // unknown: callers treat it as "can't tell" (no skip, no branch snapshot)
+		}
+		return sandbox.InputsHash(envVersion, template, size, lock)
 	}
 	return info
+}
+
+// lockfileBlobs returns the blob SHAs of the repo's lockfiles at branch (path → sha), read from
+// GitHub's tree API with the workspace's App token. Cached per (repo, branch) for a minute.
+func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch string) (map[string]string, bool) {
+	slug := githubapp.RepoSlugFromURL(repoURL)
+	branch = strings.TrimSpace(branch)
+	if slug == "" || branch == "" {
+		return nil, false
+	}
+	key := workspaceID + "\x00" + slug + "\x00" + branch
+	if v, ok := lockfileCache.get(key); ok {
+		return v, true
+	}
+	auth := s.cloneAuthFor(ctx, workspaceID, repoURL)
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "https://api.github.com/repos/"+slug+"/git/trees/"+url.PathEscape(branch)+"?recursive=1", nil)
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if auth.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+auth.Token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var tree struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&tree); err != nil {
+		return nil, false
+	}
+	want := map[string]bool{}
+	for _, n := range sandbox.LockfileNames {
+		want[n] = true
+	}
+	out := map[string]string{}
+	for _, e := range tree.Tree {
+		if e.Type != "blob" {
+			continue
+		}
+		base := e.Path
+		if i := strings.LastIndex(base, "/"); i >= 0 {
+			base = base[i+1:]
+		}
+		// Lockfiles at any depth up to three levels (monorepo packages), and the setup file.
+		if want[e.Path] || (want[base] && strings.Count(e.Path, "/") <= 3) {
+			out[e.Path] = e.SHA
+		}
+	}
+	lockfileCache.put(key, out)
+	return out, true
+}
+
+// lockfileCache keeps lockfile blob maps for a minute (a turn start asks twice: default branch
+// and thread branch).
+var lockfileCache = &ttlCache{ttl: time.Minute, m: map[string]ttlEntry{}}
+
+type ttlEntry struct {
+	v  map[string]string
+	at time.Time
+}
+
+type ttlCache struct {
+	mu  sync.Mutex
+	ttl time.Duration
+	m   map[string]ttlEntry
+}
+
+func (c *ttlCache) get(k string) (map[string]string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[k]
+	if !ok || time.Since(e.at) > c.ttl {
+		return nil, false
+	}
+	return e.v, true
+}
+
+func (c *ttlCache) put(k string, v map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.m) > 512 {
+		c.m = map[string]ttlEntry{}
+	}
+	c.m[k] = ttlEntry{v: v, at: time.Now()}
+}
+
+func cloudThreadOf(ctx context.Context) string {
+	id, _ := ctx.Value(cloudThreadKey{}).(string)
+	return id
+}
+
+// targetRuntimeFor resolves the node and the target config to run tgtCfg's commands on for a
+// request: the workspace cloud target resolves the running sandbox of ?threadId= (its config
+// re-pointed at the sandbox's node, kind local); every other target its own node.
+func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarget) (node.NodeRuntime, protocol.ExecutionTarget, bool) {
+	if tgtCfg.Kind != protocol.TargetKindCloud {
+		rt, ok := s.resolveTargetNode(tgtCfg)
+		return rt, tgtCfg, ok
+	}
+	threadID := cloudThreadOf(s.withCloudThread(r))
+	if s.cloud == nil || threadID == "" {
+		return nil, tgtCfg, false
+	}
+	row, err := s.db.GetLiveThreadSandbox(r.Context(), threadID)
+	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+		return nil, tgtCfg, false
+	}
+	nodeID := sandbox.NodeIDFor(row.ID)
+	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
+	if err != nil {
+		return nil, tgtCfg, false
+	}
+	cfg := tgtCfg
+	cfg.NodeID, cfg.Kind = nodeID, protocol.TargetKindLocal
+	return rt, cfg, true
+}
+
+// cloudThreadBranch is the branch a cloud thread works on: its own when it names one other than
+// the project's default branch, else a new "ton618/<title-slug>-<random>" branch (created from
+// the default branch by the first turn).
+func (s *Server) cloudThreadBranch(ctx context.Context, projectID, branch, title string) string {
+	branch = strings.TrimSpace(branch)
+	def := "main"
+	if projectID != "" && s.db != nil {
+		if p, err := s.db.GetProject(ctx, projectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
+			def = strings.TrimSpace(p.DefaultBranch)
+		}
+	}
+	if branch != "" && branch != def {
+		return branch
+	}
+	slug := slugifyBranchSegment(title, 32)
+	if slug == "" || slug == "new-thread" {
+		slug = "cloud"
+	}
+	return "ton618/" + slug + "-" + strings.ToLower(sandbox.NewRequestID()[4:10])
 }

@@ -163,7 +163,9 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		}
 		// Idle: providers with a timeout action act on their own; for the others (and as a
 		// backstop when the provider missed it), apply it here.
-		if !busy && r.ExpiresAt != nil && now.After(r.ExpiresAt.Add(s.backstop(caps))) {
+		// The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618 acts at
+		// ExpiresAt itself, with time to save work first.
+		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
 			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {
 				s.saveWorkBeforeKill(ctx, r)
 				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
@@ -179,15 +181,6 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
 		}
 	}
-}
-
-// backstop is how long after a TTL the reconciler waits for a provider with its own timeout
-// action before acting itself.
-func (s *Service) backstop(c Capabilities) time.Duration {
-	if c.TimeoutAction {
-		return s.cfg.ReconcileEvery * 2
-	}
-	return 0
 }
 
 // killOrphans kills provider sandboxes in this server's scope that no live row tracks.

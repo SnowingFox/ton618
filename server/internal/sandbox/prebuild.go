@@ -272,8 +272,12 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		return finish(db.CloudSnapshotResult{OK: false, Error: "setup failed: " + err.Error()})
 	}
 	e := s.entry(st.Row.ServiceID)
-	sn, ok := e.driver.(Snapshotter)
-	if e == nil || !ok || !e.driver.Capabilities().Snapshots {
+	var sn Snapshotter
+	ok := false
+	if e != nil && e.driver != nil {
+		sn, ok = e.driver.(Snapshotter)
+	}
+	if !ok || !e.driver.Capabilities().Snapshots {
 		killBuild()
 		return finish(db.CloudSnapshotResult{OK: false, Error: "this service can't take snapshots"})
 	}
@@ -393,5 +397,15 @@ func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID s
 func (s *Service) RecoverBuilds(ctx context.Context) {
 	if n, err := s.db.FailStaleCloudSnapshotBuilds(ctx, s.now().Add(time.Second)); err == nil && n > 0 {
 		s.logf("cloud: %d snapshot builds were interrupted by a restart", n)
+	}
+	// Builds queued but never started (a restart in between) start now.
+	rows, err := s.db.ListBuildingCloudSnapshots(ctx)
+	if err != nil {
+		return
+	}
+	for _, r := range rows {
+		if r.Status == string(protocol.CloudSnapshotQueued) && r.BuildProjectID != "" {
+			s.startBuild(r.ID)
+		}
 	}
 }

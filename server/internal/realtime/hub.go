@@ -428,10 +428,22 @@ func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 		h.mu.RUnlock()
 		return
 	}
+	var except map[string]bool
+	for _, id := range ev.ExceptUserIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			if except == nil {
+				except = map[string]bool{}
+			}
+			except[id] = true
+		}
+	}
 	var targets []*wsClient
 	collect := func(bucket map[*wsClient]struct{}) {
 		for c := range bucket {
 			if only != nil && !only[c.userID] {
+				continue
+			}
+			if except[c.userID] {
 				continue
 			}
 			targets = append(targets, c)

@@ -223,6 +223,9 @@ type managedTurn struct {
 	gwErrMessage      string
 	isCloudMachine    bool
 	usedPlatformRelay bool
+	// beforeRelease runs when the turn ends, before its resources are released (a cloud
+	// turn pushes its branch while it still holds the sandbox).
+	beforeRelease func()
 	// targetName is the computer the turn runs on; webSignIn is set when the turn carries the
 	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
 	targetName string
@@ -1196,7 +1199,11 @@ func (r *turnResources) release(status, errMsg string) {
 			r.tokens.RevokeTurnToken(ctx, r.token)
 		}
 		for _, fn := range r.cleanup {
-			fn(ctx)
+			// Each cleanup gets its own budget: a slow one never leaves the next one (the
+			// sandbox lease release) with an expired context.
+			cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
+			fn(cctx)
+			ccancel()
 		}
 		if r.lease != nil {
 			r.lease.Release(ctx)
@@ -2018,11 +2025,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 
 	if cloud != nil {
-		// Nothing may live only in a sandbox: push the thread's branch when the turn ends,
-		// before the sandbox is released (cleanups run in order; the lease release is first
-		// in the list, so prepend).
+		// Nothing may live only in a sandbox: push the thread's branch when the turn ends, while
+		// the sandbox is still held (finishTurn runs it before releasing resources, on its own
+		// timeout; the shared release context is short).
 		pushThread, pushCwd := thread, effectiveCwd
-		res.cleanup = append([]func(context.Context){func(context.Context) { c.pushCloudBranch(cloud, pushThread, pushCwd) }}, res.cleanup...)
+		l.m.beforeRelease = func() { c.pushCloudBranch(cloud, pushThread, pushCwd) }
 	}
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
@@ -2216,6 +2223,9 @@ func (c *Coordinator) finishTurn(
 	finalStatus, finalErr := "completed", ""
 	wakeStatus, wakeSummary := "", ""
 	defer func() {
+		if m.beforeRelease != nil {
+			m.beforeRelease()
+		}
 		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
 		c.mu.Lock()
@@ -3381,6 +3391,28 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 				routeInfo.Meta.BaseURL = relayURL
 			}
 		}
+	}
+
+	if remote := isCloudThreadTarget(thread) || tgtCfg.MachineID != ""; remote && routeInfo.RouteKind != protocol.RouteKindSubscription {
+		// Brain/hands: provider keys never enter a cloud sandbox or machine, for out-of-band work
+		// either. Proxy the route through the gateway with a short-lived turn-scoped token.
+		c.cfgMu.RLock()
+		tokens := c.turnTokens
+		c.cfgMu.RUnlock()
+		tok := ""
+		if tokens != nil {
+			tok, _ = tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, "", routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 15*time.Minute)
+		}
+		if tok == "" {
+			return nil, "", harness.TurnRequest{}
+		}
+		base := c.machineServerBase()
+		if isCloudThreadTarget(thread) {
+			base = c.cloudServerBase()
+		}
+		routeInfo.Meta.BaseURL = MachineGatewayURL(base, routeInfo.RouteKind, routeInfo.Meta.RouteID)
+		routeInfo.Meta.APIKey = tok
+		routeInfo.Meta.Headers = nil
 	}
 
 	extraEnv := make(map[string]string, len(tgtCfg.Env))
