@@ -226,14 +226,14 @@ func TestPairFlowAndSavedConfig(t *testing.T) {
 
 	var out bytes.Buffer
 	p := pairer{server: srv.URL, http: srv.Client(), out: &out, interval: 5 * time.Millisecond}
-	res, err := p.pair(context.Background(), pairStartRequest{Hostname: "vps", OS: "linux", Arch: "amd64", Name: "VPS", Kind: "pool"})
+	res, err := p.pair(context.Background(), pairStartRequest{Hostname: "vps", OS: "linux", Arch: "amd64", Name: "VPS", Kind: "device"})
 	if err != nil {
 		t.Fatalf("pair: %v", err)
 	}
 	if res.NodeID != "pool-0a1b2c3d" || res.Token != "ton_nt_pool" || fake.polls != 3 {
 		t.Fatalf("result %+v after %d polls", res, fake.polls)
 	}
-	if fake.started["kind"] != "pool" || fake.started["hostname"] != "vps" {
+	if fake.started["kind"] != "device" || fake.started["hostname"] != "vps" {
 		t.Fatalf("start body = %v", fake.started)
 	}
 	if !strings.Contains(out.String(), "Pairing code: ABCD-2345") || !strings.Contains(out.String(), "http://x/machines?pair=ABCD-2345") {
@@ -241,7 +241,7 @@ func TestPairFlowAndSavedConfig(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "nested", "daemon.json")
-	saved := savedConfig{Server: srv.URL, NodeID: res.NodeID, Token: res.Token, Kind: "pool", Name: "VPS"}
+	saved := savedConfig{Server: srv.URL, NodeID: res.NodeID, Token: res.Token, Kind: "device", Name: "VPS"}
 	if err := writeSavedConfig(path, saved); err != nil {
 		t.Fatal(err)
 	}

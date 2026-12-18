@@ -154,7 +154,7 @@ function NewMachineForm({
     : !config.enabled
       ? "Cloud machines are turned off on this server."
       : providers.length === 0
-        ? "No machine provider is available on this server."
+        ? "Cloud machines aren't available on this server."
         : undefined;
   const needsFunding =
     Boolean(config && !serverUnavailableReason) &&

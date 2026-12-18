@@ -105,8 +105,9 @@ Prerequisites:
 
 - A Cloudflare account with Containers (Workers Paid).
 - Docker running locally: the deploy builds the machine image for `linux/amd64`.
-- The ton618 base image Dockerfile at `deploy/machines/Dockerfile` (W1's `make machine-image`
-  layout). `wrangler.jsonc` builds it from the repo root.
+- A machine image Dockerfile. The repo's `deploy/machines/` image was retired with the docker
+  provider (TON-207); this worker is frozen with the operator-only machines and needs your own
+  image until machines are deleted.
 
 ```sh
 cd deploy/cloudflare/machines-worker

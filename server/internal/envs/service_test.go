@@ -464,7 +464,7 @@ func TestPrebuildLogIsCapped(t *testing.T) {
 	env := h.project(t, "p1", appSpec())
 	big := strings.Repeat("x", 1024)
 	h.svc = envs.NewService(h.store, envs.Options{
-		Repos: h.repos, Images: fakeImages{id: "img"},
+		Repos: h.repos, Images: fakeImages{id: "img"}, DefaultProvider: machines.ProviderDocker,
 		Builder: builderFunc(func(log func(string)) (string, error) {
 			for i := 0; i < 400; i++ {
 				log(big)

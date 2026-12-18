@@ -14,12 +14,12 @@ ton618 runs agents with broad permissions, so its security model is about **wher
 
 ## Local owner and the local secret
 
-In `local` auth mode the person at the computer running the server is the owner. Because containers (cloud machines) can reach the host's loopback ports, loopback alone is not trusted while machines are enabled. Instead the server writes a random secret to `~/.ton618/local-secret` (mode `0600`, override with `TON618_LOCAL_SECRET_FILE`), and only callers presenting it are the owner:
+In `local` auth mode the person at the computer running the server is the owner. Loopback alone is not trusted: other programs on the computer (containers, a dev server shared on the LAN, local test sandboxes) can reach the host's loopback ports. Instead the server writes a random secret to `~/.ton618/local-secret` (mode `0600`, override with `TON618_LOCAL_SECRET_FILE`), and only callers presenting it are the owner:
 
 - The `ton` CLI, the desktop app and the Vite dev proxy read the file and send `Authorization: Bearer ton_ls_…`.
 - A browser on the single-port server signs in once with a login link built from that file (`http://127.0.0.1:8618/?ls=<secret>`), which sets an `HttpOnly`, `SameSite=Strict` cookie. The startup log shows the command to build it but never prints the secret.
 
-`TON618_LOCAL_TRUST=loopback` restores trusting any loopback caller (the default when `TON618_MACHINES_ENABLED=false`). Use it only on computers that run no containers. Never add a Docker bridge to `TON618_AUTH_TRUSTED_NETWORKS`: every container on it would become the owner.
+`TON618_LOCAL_TRUST=loopback` opts in to trusting any loopback caller. Use it only on computers that run no containers and share nothing on the network. Never add a Docker bridge to `TON618_AUTH_TRUSTED_NETWORKS`: every container on it would become the owner.
 
 ## The machine listener
 

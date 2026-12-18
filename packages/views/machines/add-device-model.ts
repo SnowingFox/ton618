@@ -76,7 +76,7 @@ export interface DeviceRowView {
 /**
  * One paired device's row (TON-146 R2 + TON-143). Online: "Online · Background service".
  * Offline for a while: "Offline · last seen 2h ago" plus one fix (Open TON 618, or
- * `ton618-daemon start`). Pool hosts keep "Hosts cloud machines".
+ * `ton618-daemon start`). Pool hosts (they hosted the retired docker machines) read "Shared device".
  */
 export function deviceRowView(
   device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "kind" | "revokedAt" | "ssh">,

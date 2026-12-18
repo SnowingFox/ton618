@@ -147,7 +147,7 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 	}
 	if s.localTrust == "" {
 		// Hand-built configs (tests, embedders) keep the loopback behaviour; config.Load
-		// defaults to secret when machines are enabled.
+		// defaults to secret (TON-207: whatever else is enabled).
 		s.localTrust = config.LocalTrustLoopback
 	}
 	s.trusted = ParseNetworks(cfg.AuthTrustedNetworks)
@@ -378,7 +378,7 @@ func LocalHost(r *http.Request) bool {
 // this computer (cloudflared, Caddy) forwards every public caller from loopback with that
 // Host, which would make the internet the local owner.
 //
-// With TON618_LOCAL_TRUST=secret (the default when machines are enabled) loopback peers are not
+// With TON618_LOCAL_TRUST=secret (the default) loopback peers are not
 // trusted at all: the local owner must present the local secret (see LocalLoginHandler).
 func (s *Service) TrustedPeer(r *http.Request) bool {
 	if OnUntrustedListener(r) {

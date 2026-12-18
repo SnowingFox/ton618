@@ -288,20 +288,17 @@ type R2Config struct {
 
 // MachinesConfig configures the machine control plane.
 type MachinesConfig struct {
-	Enabled            bool    // TON618_MACHINES_ENABLED (default true)
-	DefaultProvider    string  // TON618_MACHINE_DEFAULT_PROVIDER: docker (default) | cloudflare
-	DockerPoolNodes    string  // TON618_MACHINE_DOCKER_NODES: comma list of node ids with docker; default: embedded node
-	Image              string  // TON618_MACHINE_IMAGE: base image (default ton618/machine:latest)
-	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: optional docker --cpus cap (0 = use real size up to host CPUs)
-	MaxLocalMemoryMB   int     // TON618_MACHINE_MAX_MEMORY_MB: optional docker --memory cap in MiB (0 = use real size up to host RAM)
-	ServerWSURL        string  // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener as host.docker.internal)
-	DaemonBinary       string  // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
-	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
-	WindDown           string  // TON618_MACHINE_WIND_DOWN (default 2m)
-	HibernateAfter     string  // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
-	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 336h)
-	ReconcileEvery     string  // TON618_MACHINE_RECONCILE_EVERY (default 30s)
-	PrebuildCheckEvery string  // TON618_PREBUILD_CHECK_EVERY (default 1h)
+	Enabled            bool   // TON618_MACHINES_ENABLED (default true)
+	DefaultProvider    string // TON618_MACHINE_DEFAULT_PROVIDER: "" (default) | cloudflare; the docker provider is retired (TON-207)
+	Image              string // TON618_MACHINE_IMAGE: base image for providers that take one ("" = the provider's own)
+	ServerWSURL        string // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener)
+	DaemonBinary       string // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
+	IdleSleepAfter     string // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
+	WindDown           string // TON618_MACHINE_WIND_DOWN (default 2m)
+	HibernateAfter     string // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
+	ReclaimAfter       string // TON618_MACHINE_RECLAIM_AFTER (default 336h)
+	ReconcileEvery     string // TON618_MACHINE_RECONCILE_EVERY (default 30s)
+	PrebuildCheckEvery string // TON618_PREBUILD_CHECK_EVERY (default 1h)
 }
 
 // CloudflareConfig configures the Cloudflare Containers machine provider. Disabled unless
@@ -414,12 +411,10 @@ func Load() Config {
 		Endpoint:        strings.TrimSpace(os.Getenv("TON618_R2_ENDPOINT")),
 	}
 	cfg.Machines = MachinesConfig{
-		Enabled:            envBool("TON618_MACHINES_ENABLED", true),
-		DefaultProvider:    envOr("TON618_MACHINE_DEFAULT_PROVIDER", "docker"),
-		DockerPoolNodes:    strings.TrimSpace(os.Getenv("TON618_MACHINE_DOCKER_NODES")),
-		Image:              envOr("TON618_MACHINE_IMAGE", "ton618/machine:latest"),
-		MaxLocalCPU:        envFloat("TON618_MACHINE_MAX_CPU", 0),
-		MaxLocalMemoryMB:   envInt("TON618_MACHINE_MAX_MEMORY_MB", 0),
+		// Off by default (TON-207): machines are frozen and operator-only; Cloud sandboxes replace them.
+		Enabled:            envBool("TON618_MACHINES_ENABLED", false),
+		DefaultProvider:    machineDefaultProvider(os.Getenv("TON618_MACHINE_DEFAULT_PROVIDER")),
+		Image:              strings.TrimSpace(os.Getenv("TON618_MACHINE_IMAGE")),
 		ServerWSURL:        strings.TrimSpace(os.Getenv("TON618_MACHINE_SERVER_WS")),
 		DaemonBinary:       strings.TrimSpace(os.Getenv("TON618_MACHINE_DAEMON_BIN")),
 		IdleSleepAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_IDLE_SLEEP")),
@@ -448,7 +443,7 @@ func Load() Config {
 	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
 	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
 	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
-	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"), cfg.Machines.Enabled)
+	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"))
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
 
 	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)
@@ -519,23 +514,25 @@ func firstEnv(keys ...string) string {
 	return ""
 }
 
-// ResolveLocalTrust returns the local trust mode: raw when it is "secret" or "loopback",
-// else secret when machines are enabled (the docker provider is registered with them, and
-// containers reach the host's loopback ports) and loopback otherwise. Unknown values are
-// secret: a typo must not open the owner to containers.
-func ResolveLocalTrust(raw string, machinesEnabled bool) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case LocalTrustLoopback:
-		return LocalTrustLoopback
-	case LocalTrustSecret:
-		return LocalTrustSecret
-	case "":
-		if machinesEnabled {
-			return LocalTrustSecret
-		}
+// ResolveLocalTrust returns the local trust mode: "loopback" only when raw asks for it, else
+// "secret" (TON-207: secret by default whatever else is enabled; the desktop app, LAN access to
+// the dev server and local sandbox agents all reach loopback). Unknown values are secret: a
+// typo must not open the owner to other local processes.
+func ResolveLocalTrust(raw string) string {
+	if strings.ToLower(strings.TrimSpace(raw)) == LocalTrustLoopback {
 		return LocalTrustLoopback
 	}
 	return LocalTrustSecret
+}
+
+// machineDefaultProvider is TON618_MACHINE_DEFAULT_PROVIDER without the retired docker provider.
+func machineDefaultProvider(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "docker" {
+		fmt.Fprintln(os.Stderr, "ton618: TON618_MACHINE_DEFAULT_PROVIDER=docker is ignored: the docker machine provider was retired (use Cloud sandboxes)")
+		return ""
+	}
+	return v
 }
 
 // DefaultLocalSecretFile is TON618_LOCAL_SECRET_FILE, else ~/.ton618/local-secret (getenv is
@@ -567,17 +564,12 @@ func ResolveMachineAddr(raw, mainAddr string) string {
 	return net.JoinHostPort(host, "0")
 }
 
-// containerHostAlias is the name docker machines use for the host (docker run --add-host
-// host.docker.internal:host-gateway; built in on Docker Desktop and Colima).
-const containerHostAlias = "host.docker.internal"
-
-// MachineBaseURL is the http(s) base URL machines use to reach this server (daemon, `ton`
-// CLI, model gateway): TON618_PUBLIC_URL when set (remote and Cloudflare machines), else the
-// machine listener (TON618_MACHINE_ADDR; with port 0, the address published at bind time by
-// PublishMachineAddr) with loopback and wildcard hosts as
-// host.docker.internal, since local machines are docker containers. With the machine listener
-// off it falls back to the main listener (tokens still work there; tokenless calls from
-// containers are refused).
+// MachineBaseURL is the http(s) base URL machines and local sandbox agents use to reach this
+// server (daemon, `ton` CLI, model gateway): TON618_PUBLIC_URL when set (remote machines and
+// sandboxes), else the machine listener (TON618_MACHINE_ADDR; with port 0, the address
+// published at bind time by PublishMachineAddr), a wildcard bind as 127.0.0.1. With the
+// listener off it falls back to the main listener (tokens still work there). The docker
+// machine provider is retired (TON-207), so loopback is no longer rewritten for containers.
 func (c Config) MachineBaseURL() string {
 	if pub := strings.TrimRight(strings.TrimSpace(c.PublicURL), "/"); pub != "" {
 		return pub
@@ -596,8 +588,8 @@ func (c Config) MachineBaseURL() string {
 		host, port, _ = net.SplitHostPort(DefaultAddr)
 	}
 	h := strings.ToLower(strings.Trim(host, "[]"))
-	if ip := net.ParseIP(h); h == "" || h == "localhost" || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified())) {
-		host = containerHostAlias
+	if ip := net.ParseIP(h); h == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port)
 }

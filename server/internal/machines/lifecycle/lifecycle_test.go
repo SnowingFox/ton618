@@ -26,7 +26,7 @@ func TestCreateProvisionsToReady(t *testing.T) {
 	if tgt.Env["TON618_API_URL"] != h.cfg.MachineBaseURL() || tgt.Env["TON618_MACHINE_ID"] != m.ID {
 		t.Fatalf("target env: %+v", tgt.Env)
 	}
-	if tgt.Env["TON618_API_URL"] != "http://host.docker.internal:8628" {
+	if tgt.Env["TON618_API_URL"] != "http://127.0.0.1:8628" {
 		t.Fatalf("target must use the machine listener, got %q", tgt.Env["TON618_API_URL"])
 	}
 
@@ -50,7 +50,7 @@ func TestCreateProvisionsToReady(t *testing.T) {
 			t.Fatalf("env %s = %q, want %q", k, env[k], v)
 		}
 	}
-	if env["TON618_SERVER_WS"] != "ws://host.docker.internal:8628/ws/nodes" {
+	if env["TON618_SERVER_WS"] != "ws://127.0.0.1:8628/ws/nodes" {
 		t.Fatalf("server ws: %q", env["TON618_SERVER_WS"])
 	}
 	inst, ok := h.store.instance(m.ID, 1)

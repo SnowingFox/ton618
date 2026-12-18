@@ -91,17 +91,11 @@ ton devices approve K7QX-2M9P --name gpu-box
 
 The code is the proof that you're at that computer: whoever types it adds the computer to their own workspace, so only type a code you see on a screen in front of you and never share it. Pending codes aren't listed for anyone to pick, a code works once and expires after 5 minutes, and repeated wrong codes are paused for a minute. When the device connects, the daemon prints who approved it; if that isn't you, stop the command and revoke the device.
 
-`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
+`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--config` (default `~/.ton618/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
 
 An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
 
-## Host cloud machines
-
-A **pool node** is a Docker server that runs the workspace's [cloud machines](/docs/workspace/machines#providers). It's always shared and doesn't run threads itself. Admins pair it from a terminal: `ton devices setup-key --pool` prints the same command with `--pool`:
-
-```bash
-ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_… --pool
-```
+Pool nodes (servers that hosted the retired docker cloud machines) are no longer added. An existing one shows as a shared device.
 
 The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
 

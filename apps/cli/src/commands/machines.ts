@@ -55,7 +55,8 @@ export type MachinesCommandOptions = GlobalCliOptions & {
 export const MACHINES_USAGE =
   'ton devices <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
 
-const PROVIDERS: readonly MachineProviderId[] = ['docker', 'cloudflare', 'aws'];
+// The docker provider is retired (TON-207); servers no longer offer it.
+const PROVIDERS: readonly MachineProviderId[] = ['cloudflare', 'aws'];
 
 /** Display statuses a wake ends in. `idle`/`active` mean ready. */
 const READY = new Set(['active', 'idle']);

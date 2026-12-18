@@ -69,7 +69,7 @@ describe('ton machines', () => {
 
     expect(
       await runCli(
-        ton('machines', 'create', '--name', '42', '--size', 'large', '--provider', 'docker', '--no-start'),
+        ton('machines', 'create', '--name', '42', '--size', 'large', '--provider', 'cloudflare', '--no-start'),
         '/repo',
         runtime
       )
@@ -78,7 +78,7 @@ describe('ton machines', () => {
     expect(requests[0]).toMatchObject({
       method: 'POST',
       path: '/api/machines',
-      body: { name: '42', size: 'large', provider: 'docker', start: false },
+      body: { name: '42', size: 'large', provider: 'cloudflare', start: false },
     });
     expect(plain(output.stdout)).toContain('Created machine 42');
     expect(plain(output.stdout)).toContain('Start it with `ton devices wake a1b2ffff`');
@@ -92,8 +92,15 @@ describe('ton machines', () => {
   test('create rejects an unknown provider before calling the API', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(ton('machines', 'create', '--provider', 'gcp'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('--provider must be one of docker, cloudflare, aws (got "gcp")');
+    expect(output.stderr).toContain('--provider must be one of cloudflare, aws (got "gcp")');
     expect(output.stderr).toContain('Run ton machines -h for detailed usage.');
+    expect(requests).toHaveLength(0);
+  });
+
+  test('create refuses the retired docker provider (TON-207)', async () => {
+    const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
+    expect(await runCli(ton('machines', 'create', '--provider', 'docker'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('--provider must be one of cloudflare, aws (got "docker")');
     expect(requests).toHaveLength(0);
   });
 
@@ -450,5 +457,15 @@ describe('ton machines', () => {
 
   test('ids used by the fixtures stay distinct', () => {
     expect(new Set([MACHINE_A, MACHINE_B, MACHINE_C]).size).toBe(3);
+  });
+});
+
+describe('ton devices setup-key --pool (TON-207)', () => {
+  test('is retired with a clear pointer to --shared, before calling the API', async () => {
+    const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
+    expect(await runCli(ton('devices', 'setup-key', '--pool'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Pool hosts are retired with the docker machines');
+    expect(output.stderr).toContain('ton devices setup-key --shared');
+    expect(requests).toHaveLength(0);
   });
 });

@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Run a fleet of coding agents. Review only what needs you.</b><br />
-  An open-source control plane for Claude Code, Codex and OpenCode, on your own devices or cloud machines.
+  An open-source control plane for Claude Code, Codex and OpenCode, on your own devices or in the cloud.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ton618 runs the agent CLIs you already use, Claude Code, Codex and OpenCode, as a fleet, and streams every turn into one workspace. Long-lived **captains** own the work: they file it as **issues**, start a **crew** thread per piece, and ship it as **stacked pull requests**. A captain can own a measurable **outcome** with a budget you approve, run on a schedule with **automations**, and wake itself up later. You review only what needs you: plans, approvals, questions and budgets.
 
-Threads run where your code is: on your own devices (the desktop app, a computer paired from the CLI, or an SSH host added with its key) or on cloud machines that sleep when idle. Everything in the UI is also in the `ton` CLI, so agents can coordinate each other.
+Threads run where your code is: on your own devices (the desktop app, a computer paired from the CLI, or an SSH host added with its key) or in Cloud: disposable sandboxes on an E2B-compatible endpoint. Everything in the UI is also in the `ton` CLI, so agents can coordinate each other.
 
 ## Features
 
@@ -84,8 +84,8 @@ Ask about a running thread with <code>/side</code> without interrupting it. A si
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/machines.webp" alt="The Devices page: this computer and an SSH host under Your devices" />
-<h3>Your devices, or cloud machines</h3>
-Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud machines sleep when idle and never hold your model keys or GitHub tokens. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
+<h3>Your devices, or Cloud</h3>
+Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes that never hold your model keys or GitHub tokens. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/fleet.webp" alt="The Fleet board: threads grouped into Needs you, Working, Waiting and Idle, with captains and background tasks" />
@@ -146,7 +146,6 @@ make server         # ton618-server on :8618, with the embedded local node
 make dev-web        # web app on :5178
 make dev-desktop    # or the Electron app (with the built-in browser)
 make link-cli       # build `ton` and link it to ~/.local/bin/ton
-make machine-image  # optional: the image cloud machines run
 ```
 
 `make help` lists every target. `make dev-auth` runs the server with multi-user sign-in ([auth setup](docs/auth-and-product-setup.md)). The [self-hosting guide](https://docs-ton618.ai-skills.sh/docs/get-started/self-host) covers production.
@@ -178,12 +177,12 @@ cd apps/site && bun run dev       # site + app on :5190; proxies /api, /ws, /gat
 <details>
 <summary>The local owner and the local secret</summary>
 
-In the default `local` auth mode, the person at this computer is the owner. Cloud machine containers can reach the host's loopback ports, so while machines are enabled (`TON618_MACHINES_ENABLED=true`, the default) loopback alone isn't trusted. The server writes a random secret to `~/.ton618/local-secret` (`0600`; override with `TON618_LOCAL_SECRET_FILE`), and only callers that present it are the owner:
+In the default `local` auth mode, the person at this computer is the owner. Other local processes (containers, the desktop app's helpers, anything on the LAN through the dev proxy) can reach loopback, so loopback alone isn't trusted. The server writes a random secret to `~/.ton618/local-secret` (`0600`; override with `TON618_LOCAL_SECRET_FILE`), and only callers that present it are the owner:
 
 - the `ton` CLI, the desktop app (and its daemon) and the Vite dev proxy read the file and send `Authorization: Bearer ton_ls_…` on their own;
 - a browser on the single-port server signs in once with a login link built from that file (`http://127.0.0.1:8618/?ls=<secret>`), which sets an `HttpOnly`, `SameSite=Strict` cookie. The startup log shows the command; it never prints the secret.
 
-`TON618_LOCAL_TRUST=loopback` trusts any loopback caller with a local `Host` again (the default when `TON618_MACHINES_ENABLED=false`); use it only on computers that run no containers. Details: [docs/machines/PLAN.md](docs/machines/PLAN.md) ("Machine listener").
+`TON618_LOCAL_TRUST=loopback` trusts any loopback caller with a local `Host` again; use it only on a computer where nothing else can reach loopback.
 
 </details>
 
@@ -204,7 +203,7 @@ flowchart LR
 
   subgraph Nodes[Where agents run]
     E["Embedded local node<br/>(the server's computer)"]
-    R["ton618-daemon<br/>(desktop, paired computer,<br/>pool host, cloud machine)"]
+    R["ton618-daemon<br/>(desktop, paired computer,<br/>cloud sandbox)"]
     H["SSH host<br/>(the server's key)"]
   end
 
@@ -218,7 +217,7 @@ flowchart LR
   E & R & H --> A
 ```
 
-One Go server holds all durable state in PostgreSQL: threads, turns, captains, issues, flows, outcomes, automations, devices, credentials and billing. It runs the turn coordinator and a scheduler for automations, wake-ups and outcome checks. Every other computer, including each cloud machine, joins through `ton618-daemon` over `/ws/nodes`; SSH hosts are reached directly with the key you add. Cloud machines get model calls through the server's gateway and short-lived, repository-scoped git credentials, so they never hold provider keys or GitHub tokens.
+One Go server holds all durable state in PostgreSQL: threads, turns, captains, issues, flows, outcomes, automations, devices, credentials and billing. It runs the turn coordinator and a scheduler for automations, wake-ups and outcome checks. Every other computer, including each cloud sandbox, joins through `ton618-daemon` over `/ws/nodes`; SSH hosts are reached directly with the key you add. Cloud sandboxes get model calls through the server's gateway and short-lived, repository-scoped git credentials, so they never hold provider keys or GitHub tokens ([docs/cloud/CONTRACT.md](docs/cloud/CONTRACT.md)).
 
 ```text
 apps/
@@ -232,8 +231,7 @@ packages/
   views/     Shared screens: threads, captains, outcomes, automations, fleet, issues, devices, settings
   ui/        Design system: primitives, tokens, the logo and the starfield
 deploy/
-  machines/    Cloud machine image (`ton618/machine:latest`, `make machine-image`)
-  cloudflare/  Cloudflare Containers worker
+  cloudflare/  Cloudflare Containers worker (frozen with the operator-only machines)
   lighthouse/  Single-host production deploy
 docs/
   images/      Shared screenshots used by this README, the docs and the site
@@ -248,7 +246,8 @@ server/
     harness/       Claude Code, Codex and OpenCode runners
     target/        Local, SSH and Docker targets, git and worktrees, skills
     node/          Embedded and remote nodes, the `/ws/nodes` hub
-    machines/      Cloud machine lifecycle, Docker and Cloudflare providers
+    sandbox/       Cloud sandboxes: provider interface, E2B and a local fake, lifecycle, snapshots
+    machines/      Retired cloud machines (frozen, operator-only; Cloudflare provider)
     db/            PostgreSQL migrations and repositories
     …              auth, billing, gateway, connectors, grants, telemetry and more
 ```
@@ -280,8 +279,7 @@ ton browser open http://localhost:5178 && ton browser snapshot
 ton618 is under active development. Not in `main` yet:
 
 - Webhook and GitHub-event triggers for automations.
-- Checkpoint storage on R2 / S3, next to local blobs.
-- Terminal tabs and port previews on cloud machines.
+- Terminal tabs and port previews on cloud sandboxes.
 - More connectors: Slack, Discord, Linear.
 - A signed and notarized macOS app, and a Windows build.
 

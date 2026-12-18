@@ -534,7 +534,7 @@ func (c *Controller) defaultProvider() machines.ProviderID {
 	if list := c.reg.List(); len(list) > 0 {
 		return list[0].ID()
 	}
-	return machines.ProviderDocker
+	return "" // no provider registered (the docker provider is retired, TON-207)
 }
 
 // poolNode returns the pool node an instance lives on (from its ref when the provider can

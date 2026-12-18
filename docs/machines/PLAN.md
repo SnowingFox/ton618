@@ -1,5 +1,7 @@
 # Machines round — shared contract
 
+> **Retired (TON-207, 2026-12-19).** Cloud machines are frozen and operator-only (`TON618_MACHINES_ENABLED` defaults to false); the docker provider, `make machine-image` and `deploy/machines/` are gone. Cloud sandboxes replace them: see [docs/cloud/CONTRACT.md](../cloud/CONTRACT.md). This document is kept as history until machines are deleted.
+
 Read this before touching code. Branch `feat/machines`; the plan is in `~/.claude/plans/cloud-machine-snug-bentley.md`. Cloudflare references: developers.cloudflare.com/sandbox (lifetime, save-a-sandbox-automatically), /containers (durable-object-container API, snapshots, limits, local-dev).
 
 ## Principles

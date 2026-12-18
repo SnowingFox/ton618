@@ -37,7 +37,7 @@ Aliases: `machine`, `m`.
 | `--name <name>` | Machine name (create) or device name (approve) |
 | `--project <id>` | Project ID or name (list: cloud machines of a project; create) |
 | `--size <id>` | Machine size (create; see `ton devices sizes`) |
-| `--provider <id>` | Provider: docker \| cloudflare \| aws (create) |
+| `--provider <id>` | Provider: cloudflare \| aws (create) |
 | `--no-start` | Create without starting (create) |
 | `--wait` | Block until the machine is ready (wake) |
 | `--wait-timeout <sec>` | Max seconds to wait (wake --wait, default 600) |
@@ -50,7 +50,7 @@ Aliases: `machine`, `m`.
 | `--key <file>` | Private key file, sent once and stored encrypted (add-ssh, ssh-key) |
 | `--passphrase <passphrase>` | Passphrase of an encrypted key, used once (add-ssh, ssh-key) |
 | `--cwd <path>` | Default folder on the SSH host (add-ssh) |
-| `--pool` | Command for a host of cloud machines (setup-key; admins, always shared) |
+| `--pool` | Retired (pool hosts ran the docker machines); use --shared |
 | `-y, --yes` | Skip delete/revoke and host key confirmation (required with --ai) |
 
 **Examples**
