@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  AlertCircle,
   Check,
   Copy,
   FileCode2,
@@ -517,6 +516,26 @@ export interface TurnViewProps {
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+}
+
+/**
+ * A turn's error, restrained (TON-188, owner rule 2026-12-14): a small muted error dot, the title
+ * in the normal foreground and the message muted below it; no card, no red text. Long messages
+ * wrap (they are often the only clue), monospace only when they look like a path or command.
+ */
+export function TurnErrorLine({ title, message }: { title: string; message?: string }): React.JSX.Element {
+  const text = message?.trim();
+  return (
+    <div data-slot="error-block" role="status" className="flex min-w-0 flex-col gap-0.5 text-[13px] leading-[18px]">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive/60" />
+        <span className="font-medium text-foreground/85">{title}</span>
+      </span>
+      {text && (
+        <span className="min-w-0 pl-3 whitespace-pre-wrap break-words text-muted-foreground-2">{text}</span>
+      )}
+    </div>
+  );
 }
 
 /** A turn that never started because its repository couldn't be checked out: one line in the
@@ -1522,21 +1541,11 @@ export const TurnView = React.memo(function TurnView({
                     model={turn.modelKey}
                   />
                 ) : (
-                  <div
+                  <TurnErrorLine
                     key={block.id}
-                    data-slot="error-block"
-                    className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive"
-                  >
-                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="font-medium">
-                        {formatGenericErrorTitle(block.code)}
-                      </span>
-                      <span className="whitespace-pre-wrap break-words opacity-90">
-                        {block.message}
-                      </span>
-                    </div>
-                  </div>
+                    title={formatGenericErrorTitle(block.code)}
+                    message={block.message}
+                  />
                 ),
               )}
 
@@ -1688,17 +1697,7 @@ export const TurnView = React.memo(function TurnView({
             />
           ) : (
             turn.errorMessage && (
-              <div className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive">
-                <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-medium">
-                    {formatGenericErrorTitle(turn.errorCode)}
-                  </span>
-                  <span className="whitespace-pre-wrap break-words opacity-90">
-                    {turn.errorMessage}
-                  </span>
-                </div>
-              </div>
+              <TurnErrorLine title={formatGenericErrorTitle(turn.errorCode)} message={turn.errorMessage} />
             )
           ))}
 

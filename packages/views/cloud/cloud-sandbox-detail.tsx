@@ -67,6 +67,8 @@ import {
   shortSandboxId,
   type TimelineRow,
 } from "./cloud-model";
+import { SetupStepRows } from "../thread/setup-environment-block";
+import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
 import { CloudLogsSheet } from "./cloud-logs-sheet";
 
@@ -199,6 +201,19 @@ export function CloudSandboxDetailView({
             />
             {(sb.unavailable || sb.display === "failed" || sb.error) && <CloudProblemLine sandbox={sb} />}
           </div>
+
+          {/* A snapshot build's steps (TON-209): the same rows as the project's Cloud snapshots. */}
+          {sb.kind === "prebuild" && (sb.setupSteps?.length ?? 0) > 0 && (
+            <section data-slot="cloud-build-steps" className="flex flex-col gap-2">
+              <SectionLabel>Build steps</SectionLabel>
+              <SetupStepRows
+                steps={normalizeServerSteps(
+                  sb.setupSteps ?? [],
+                  isCloudSandboxLive(sb) ? "running" : sb.setupSteps?.some((x) => x.status === "error") ? "error" : "ready",
+                )}
+              />
+            </section>
+          )}
 
           {/* Lifecycle */}
           <section data-slot="cloud-lifecycle" className="flex flex-col gap-2">

@@ -3,6 +3,7 @@ import {
   useConnectGitHubIntegration,
   useGitHubIntegration,
   usePlatform,
+  useProjectCloudSnapshots,
   useRetryCheckout,
   useUpdateThread,
   type Thread,
@@ -87,6 +88,53 @@ function SetupRunningLine({
       >
         <SetupStepRows steps={view.steps} />
       </CollapsibleStep>
+      <SnapshotBuildLine view={view} />
+    </div>
+  );
+}
+
+/**
+ * One quiet line when this start queued a snapshot build (TON-209): "Building a snapshot for main
+ * in the background · View", linking to the project's Cloud snapshots row.
+ */
+function SnapshotBuildLine({ view }: { view: SetupEnvironmentView }): React.JSX.Element | null {
+  return view.snapshotBuild ? <SnapshotBuildStatus build={view.snapshotBuild} /> : null;
+}
+
+function SnapshotBuildStatus({
+  build,
+}: {
+  build: NonNullable<SetupEnvironmentView["snapshotBuild"]>;
+}): React.JSX.Element {
+  const nav = useOptionalNavigation();
+  // The build's state now (shared per-project cache, live via cloud_snapshot.updated).
+  const snapshots = useProjectCloudSnapshots(build.projectId, { enabled: Boolean(build.projectId), staleTime: 30_000 });
+  const snap = snapshots.data?.snapshots.find((x) => x.id === build.id);
+  const href = build.projectId
+    ? `/projects/${encodeURIComponent(build.projectId)}?tab=environment&snapshot=${encodeURIComponent(build.id)}`
+    : undefined;
+  const branch = <span className="font-mono text-[12px]">{build.branch}</span>;
+  const text =
+    snap?.status === "ready" ? (
+      <>Snapshot for {branch} saved · the next sandbox starts from it</>
+    ) : snap?.status === "failed" ? (
+      <>Snapshot build for {branch} failed</>
+    ) : (
+      <>Building a snapshot for {branch} in the background</>
+    );
+  return (
+    <div
+      data-slot="setup-snapshot-build"
+      data-status={snap?.status ?? "building"}
+      className="flex min-h-6 min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-muted-foreground-3"
+    >
+      <span className="min-w-0 truncate">{text}</span>
+      {href && nav && (
+        <>
+          <span aria-hidden="true">·</span>
+          <SetupFixAction label="View" onClick={() => nav.push(href)} />
+        </>
+      )}
     </div>
   );
 }
@@ -122,15 +170,24 @@ function SetupReadyRow({
       <CollapsibleStep
         action={view.title}
         details={
-          view.sandboxNote || duration ? (
+          view.sandboxNote || duration || view.noCodeReason ? (
             <span className="inline-flex min-w-0 items-baseline gap-1.5">
-              {view.sandboxNote && (
+              {view.noCodeReason ? (
                 <>
                   <span className="text-muted-foreground-3">·</span>
-                  <span data-slot="setup-sandbox-note" className="min-w-0 truncate">
-                    {view.sandboxNote}
+                  <span data-slot="setup-no-code" className="min-w-0 truncate" title={view.noCodeReason}>
+                    no code: {view.noCodeReason}
                   </span>
                 </>
+              ) : (
+                view.sandboxNote && (
+                  <>
+                    <span className="text-muted-foreground-3">·</span>
+                    <span data-slot="setup-sandbox-note" className="min-w-0 truncate">
+                      {view.sandboxNote}
+                    </span>
+                  </>
+                )
               )}
               {duration && <span className="shrink-0 text-muted-foreground-3 tabular-nums">{duration}</span>}
             </span>
@@ -142,6 +199,7 @@ function SetupReadyRow({
       >
         <SetupStepRows steps={view.steps} />
       </CollapsibleStep>
+      <SnapshotBuildLine view={view} />
     </div>
   );
 }
@@ -263,8 +321,11 @@ export function SetupErrorLine({
   );
 }
 
-/** The steps as transcript rows under a hairline, like an opened "Ran N commands". */
-function SetupStepRows({ steps }: { steps: readonly SetupEnvironmentStep[] }): React.JSX.Element {
+/**
+ * The steps as transcript rows under a hairline, like an opened "Ran N commands". Also the
+ * snapshot build's steps on the project page and in Cloud history (TON-209: one step model).
+ */
+export function SetupStepRows({ steps }: { steps: readonly SetupEnvironmentStep[] }): React.JSX.Element {
   return (
     <ol
       data-slot="setup-step-list"

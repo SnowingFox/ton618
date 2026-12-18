@@ -17,11 +17,16 @@ import {
   DurationRoll,
   Skeleton,
   TextShimmer,
+  cn,
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
-import { formatBytes, formatUntil } from "../cloud/cloud-model";
+import { formatBytes, formatUntil, shortRequestId } from "../cloud/cloud-model";
+import { CopyableId } from "../cloud/cloud-state";
 import { useNow } from "../machines/use-live-ui";
+import { useOptionalNavigation } from "../navigation";
+import { SetupStepRows } from "../thread/setup-environment-block";
+import { normalizeServerSteps } from "../thread/setup-environment-model";
 
 const VISIBLE = 3;
 
@@ -156,6 +161,17 @@ function SnapshotRow({
 }): React.JSX.Element {
   const rebuild = useRebuildCloudSnapshot();
   const building = snap.status === "building" || snap.status === "queued";
+  // A thread's "View" link (?snapshot=<id>) lands here: the row it names is highlighted.
+  const nav = useOptionalNavigation();
+  const focused = nav?.searchParams.get("snapshot") === snap.id;
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (focused) rowRef.current?.scrollIntoView({ block: "center" });
+  }, [focused]);
+  const steps = React.useMemo(
+    () => normalizeServerSteps(snap.buildSteps ?? [], building ? "running" : snap.status === "failed" ? "error" : "ready"),
+    [snap.buildSteps, building, snap.status],
+  );
   const doRebuild = () =>
     rebuild.mutate(
       { projectId, branch: snap.isDefaultBranch ? undefined : snap.branch },
@@ -166,10 +182,15 @@ function SnapshotRow({
     );
   return (
     <div
+      ref={rowRef}
       data-slot="cloud-snapshot-row"
       data-status={snap.status}
       data-branch={snap.branch}
-      className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
+      data-focused={focused ? "true" : undefined}
+      className={cn(
+        "flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5",
+        focused && "bg-row-active/60",
+      )}
     >
       <span className="flex w-40 min-w-0 shrink-0 items-center gap-1.5 text-caption">
         <GitBranch className="size-3.5 shrink-0 text-muted-foreground-3" />
@@ -192,6 +213,12 @@ function SnapshotRow({
           </Button>
         )}
       </span>
+      {/* While building (TON-209): the build's steps live, in the setup block's row style. */}
+      {building && steps.length > 0 && (
+        <div data-slot="cloud-snapshot-steps" className="basis-full pt-1 pl-5">
+          <SetupStepRows steps={steps} />
+        </div>
+      )}
     </div>
   );
 }
@@ -351,7 +378,20 @@ function SnapshotLogSheet({
         {snap.status === "failed" && snap.error && (
           <div className="flex items-start gap-2 border-b-[0.5px] border-border-1 px-4 py-2 text-caption">
             <span aria-hidden className="mt-[6px] size-1.5 shrink-0 rounded-full bg-destructive/60" />
-            <span className="text-muted-foreground-1">{snap.error}</span>
+            <span className="min-w-0 flex-1 text-muted-foreground-1">{snap.error}</span>
+          </div>
+        )}
+        {(snap.buildSteps?.length ?? 0) > 0 && (
+          <div data-slot="cloud-snapshot-log-steps" className="flex max-h-[45%] shrink-0 flex-col gap-1 overflow-auto border-b-[0.5px] border-border-1 px-4 py-2.5">
+            <SetupStepRows
+              steps={normalizeServerSteps(snap.buildSteps ?? [], building ? "running" : snap.status === "failed" ? "error" : "ready")}
+            />
+            {snap.buildRequestId && (
+              <span className="inline-flex items-center gap-1 pt-1 text-caption text-muted-foreground-2">
+                <span>Request ID</span>
+                <CopyableId value={snap.buildRequestId} display={shortRequestId(snap.buildRequestId)} label="Request ID" iconAlways className="text-[12px]" />
+              </span>
+            )}
           </div>
         )}
         {logQuery.isLoading ? (
