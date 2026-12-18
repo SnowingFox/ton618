@@ -87,6 +87,7 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     'Draw a flow when a request has several steps or parallel crew; one-step asks need no flow.',
     'Flows accept FL-n, their id, or a bare number. Steps are addressed by key.',
     'Status is an issue status, taken from links: the linked issue (done, in_review, …), its crew thread (running -> in_progress; waiting on the owner or crashed -> needs_you), else todo. A todo step shows as waiting until everything before it is done.',
+    'A step that sits in progress or needs_you with nothing moving for 12 hours (TON618_FLOW_STALE_AFTER), or whose crew was released, shows a quiet "idle 14h" and its captain gets one `[flow stale]` wake to settle it. The server never changes the status itself.',
     "Only the captain and the owner change the plan; crew of that captain may propose and note progress on their own step. Agents can close or cancel a flow but not delete it.",
     'Aliases: "flow", "fl" (e.g. `ton fl show 3`).',
   ],
