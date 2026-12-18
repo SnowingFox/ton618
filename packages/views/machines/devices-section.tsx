@@ -59,7 +59,9 @@ import {
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
 import { SshKeyForm } from "./ssh-host-form";
-import { AddDevicePicker, WatchLine } from "./add-device-picker";
+import { AddDevicePicker } from "./add-device-picker";
+import { PairingStatus, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
+import { useNavigation } from "../navigation";
 
 type Access = PairedDevice["access"];
 
@@ -829,7 +831,7 @@ export function DesktopDownloadCard(): React.JSX.Element {
  * "This Mac" inside the desktop app: one click registers this computer with the signed-in
  * account (Remote mode) at the chosen scope. In Local mode it already is the Local Machine.
  */
-function ThisComputerRow({
+export function ThisComputerRow({
   access,
   onAdded,
 }: {
@@ -919,52 +921,6 @@ function ThisComputerRow({
 }
 
 /**
- * Watches the device list while the dialog is open: a computer that signs in to the desktop app
- * (or pairs) shows up as "Connected <name>", and gets the scope picked here.
- */
-function useNewDeviceWatcher(open: boolean, access: Access): PairedDevice | null {
-  const devicesQuery = useDevices({ enabled: open });
-  const update = useUpdateDevice();
-  const updateRef = React.useRef(update.mutate);
-  updateRef.current = update.mutate;
-  const known = React.useRef<Set<string> | null>(null);
-  const [fresh, setFresh] = React.useState<PairedDevice | null>(null);
-  const devices = devicesQuery.data;
-
-  React.useEffect(() => {
-    if (!open) {
-      known.current = null;
-      setFresh(null);
-    }
-  }, [open]);
-
-  React.useEffect(() => {
-    if (!open || !devices) return;
-    // Computers that sign in; an SSH host is added in this dialog's own form.
-    const live = devices.filter((d) => !d.revokedAt && d.kind !== "ssh");
-    const ids = new Set(live.map((d) => d.nodeId));
-    if (known.current === null) {
-      known.current = ids;
-      return;
-    }
-    const added = live.find((d) => !known.current?.has(d.nodeId));
-    known.current = ids;
-    if (!added) return;
-    setFresh(added);
-    if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
-      updateRef.current(
-        { nodeId: added.nodeId, patch: { access: "shared" } },
-        { onError: (err) => toast.error(err.message) },
-      );
-    }
-  }, [open, devices, access]);
-
-  if (!fresh) return null;
-  const current = devices?.find((d) => d.nodeId === fresh.nodeId);
-  return current ?? fresh;
-}
-
-/**
  * Add a device (TON-146, picker since TON-190): see add-device-picker.tsx. The Desktop step is
  * "Add this Mac" in the app and the download (from this server's download source) on the web;
  * the Command line step and SSH host carry this server's endpoint and a single-use pair code.
@@ -983,8 +939,10 @@ export function AddDeviceDialog({
   const canShare = useCanShareDevices();
   const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
   const [watchAccess, setWatchAccess] = React.useState<Access>("personal");
-  const fresh = useNewDeviceWatcher(open, watchAccess);
+  const fresh = useNewDevice(open, watchAccess);
   const info = useDesktopDownloadInfo();
+  const nav = useNavigation();
+  const startThread = useStartThreadOnDevice(nav.push);
 
   return (
     <AddDevicePicker
@@ -992,24 +950,35 @@ export function AddDeviceDialog({
       onOpenChange={onOpenChange}
       initialWay={initialMode === "ssh" ? "ssh" : initialMode === "cli" ? "cli" : undefined}
       canShare={canShare}
+      onStartThread={startThread}
       renderDesktop={(access, close) =>
         desktop ? (
           <>
-            <ThisComputerRow access={access} onAdded={close} />
+            <ThisComputerRow access={access} onAdded={() => undefined} />
             <AnotherComputerLine url={info.data?.pageUrl} name={info.data?.productName} />
           </>
         ) : (
           <DesktopDownloadCard />
         )
       }
-      watcher={(access) => {
+      watcher={(access, close, way) => {
         if (access !== watchAccess) queueMicrotask(() => setWatchAccess(access));
-        if (desktop) return null;
         return (
-          <WatchLine
-            state={fresh ? (fresh.online ? "connected" : "offline") : "detecting"}
-            label={fresh ? `Connected ${fresh.name}` : "Waiting for a computer to connect"}
-            detail={fresh ? (fresh.access === "shared" || access === "shared" ? "Shared" : "Personal") : undefined}
+          <PairingStatus
+            device={fresh}
+            waitingTitle={way === "desktop" && desktop ? "Waiting for a computer…" : undefined}
+            waitingHelp={
+              way === "cli"
+                ? "Run the command on the machine you want to add."
+                : desktop
+                  ? "Add this computer above, or sign in to the app on another one."
+                  : "Open the app and sign in with this account."
+            }
+            onDone={close}
+            onStartThread={(device) => {
+              close();
+              startThread(device);
+            }}
           />
         );
       }}

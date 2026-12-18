@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +30,8 @@ type UserPreferencesPatch struct {
 	DefaultFastMode *bool                         `json:"defaultFastMode,omitempty"`
 	ModelGrouping   *string                       `json:"modelGrouping,omitempty"`
 	Favorites       *[]protocol.FavoriteModelSlot `json:"favorites,omitempty"`
+	// DismissedCards replaces the list of closed sidebar cards (TON-196).
+	DismissedCards *[]string `json:"dismissedCards,omitempty"`
 }
 
 func (d *DB) GetUserPreferences(ctx context.Context, userID string) (protocol.UserPreferences, error) {
@@ -36,20 +40,20 @@ func (d *DB) GetUserPreferences(ctx context.Context, userID string) (protocol.Us
 	}
 	var p protocol.UserPreferences
 	var harness, effort string
-	var rawFavs []byte
+	var rawFavs, rawDismissed []byte
 	var updatedAt time.Time
 
 	err := d.pool.QueryRow(ctx, `
 		SELECT user_id, workspace_id, theme_mode, color_theme, code_font_size,
 			diff_view, diff_colors, bg_effect, enter_to_send,
 			default_harness, default_model_key, default_route_id, default_effort,
-			default_fast_mode, model_grouping, favorites, updated_at
+			default_fast_mode, model_grouping, favorites, dismissed_cards, updated_at
 		FROM user_preferences WHERE user_id = $1
 	`, userID).Scan(
 		&p.UserID, &p.WorkspaceID, &p.ThemeMode, &p.ColorTheme, &p.CodeFontSize,
 		&p.DiffView, &p.DiffColors, &p.BgEffect, &p.EnterToSend,
 		&harness, &p.DefaultModelKey, &p.DefaultRouteID, &effort,
-		&p.DefaultFastMode, &p.ModelGrouping, &rawFavs, &updatedAt,
+		&p.DefaultFastMode, &p.ModelGrouping, &rawFavs, &rawDismissed, &updatedAt,
 	)
 	if err != nil {
 		return protocol.UserPreferences{}, mapNotFound(err)
@@ -58,6 +62,7 @@ func (d *DB) GetUserPreferences(ctx context.Context, userID string) (protocol.Us
 	p.DefaultEffort = protocol.EffortLevel(effort)
 	p.Favorites = []protocol.FavoriteModelSlot{}
 	_ = json.Unmarshal(rawFavs, &p.Favorites)
+	p.DismissedCards = decodeDismissedCards(rawDismissed)
 	p.UpdatedAt = formatTS(updatedAt)
 	return p, nil
 }
@@ -109,15 +114,22 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 	if patch.Favorites != nil {
 		cur.Favorites = *patch.Favorites
 	}
+	if patch.DismissedCards != nil {
+		cur.DismissedCards = NormalizeDismissedCards(*patch.DismissedCards)
+	}
 
 	favsJSON, err := json.Marshal(cur.Favorites)
 	if err != nil {
 		return protocol.UserPreferences{}, fmt.Errorf("marshal favorites: %w", err)
 	}
+	dismissedJSON, err := json.Marshal(NormalizeDismissedCards(cur.DismissedCards))
+	if err != nil {
+		return protocol.UserPreferences{}, fmt.Errorf("marshal dismissed cards: %w", err)
+	}
 
 	now := time.Now().UTC()
 	var harness, effort string
-	var rawFavs []byte
+	var rawFavs, rawDismissed []byte
 	var updatedAt time.Time
 
 	err = d.pool.QueryRow(ctx, `
@@ -126,21 +138,21 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 			diff_view = $5, diff_colors = $6, bg_effect = $7, enter_to_send = $8,
 			default_harness = $9, default_model_key = $10, default_route_id = $11,
 			default_effort = $12, default_fast_mode = $13, model_grouping = $14,
-			favorites = $15, updated_at = $16
+			favorites = $15, updated_at = $16, dismissed_cards = $17
 		WHERE user_id = $1
 		RETURNING user_id, workspace_id, theme_mode, color_theme, code_font_size,
 			diff_view, diff_colors, bg_effect, enter_to_send,
 			default_harness, default_model_key, default_route_id, default_effort,
-			default_fast_mode, model_grouping, favorites, updated_at
+			default_fast_mode, model_grouping, favorites, dismissed_cards, updated_at
 	`, cur.UserID, cur.ThemeMode, cur.ColorTheme, cur.CodeFontSize,
 		cur.DiffView, cur.DiffColors, cur.BgEffect, cur.EnterToSend,
 		string(cur.DefaultHarness), cur.DefaultModelKey, cur.DefaultRouteID,
 		string(cur.DefaultEffort), cur.DefaultFastMode, cur.ModelGrouping,
-		favsJSON, now).Scan(
+		favsJSON, now, dismissedJSON).Scan(
 		&cur.UserID, &cur.WorkspaceID, &cur.ThemeMode, &cur.ColorTheme, &cur.CodeFontSize,
 		&cur.DiffView, &cur.DiffColors, &cur.BgEffect, &cur.EnterToSend,
 		&harness, &cur.DefaultModelKey, &cur.DefaultRouteID, &effort,
-		&cur.DefaultFastMode, &cur.ModelGrouping, &rawFavs, &updatedAt,
+		&cur.DefaultFastMode, &cur.ModelGrouping, &rawFavs, &rawDismissed, &updatedAt,
 	)
 	if err != nil {
 		return protocol.UserPreferences{}, mapNotFound(err)
@@ -149,8 +161,35 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 	cur.DefaultEffort = protocol.EffortLevel(effort)
 	cur.Favorites = []protocol.FavoriteModelSlot{}
 	_ = json.Unmarshal(rawFavs, &cur.Favorites)
+	cur.DismissedCards = decodeDismissedCards(rawDismissed)
 	cur.UpdatedAt = formatTS(updatedAt)
 	return cur, nil
+}
+
+// DismissibleCards are the sidebar cards a person may close (TON-196). Other ids are dropped,
+// so the column never grows with arbitrary client input.
+var DismissibleCards = map[string]bool{"finish-setup": true, "magpie-guide": true}
+
+// NormalizeDismissedCards keeps known card ids, once each, in a stable order.
+func NormalizeDismissedCards(ids []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if !DismissibleCards[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func decodeDismissedCards(raw []byte) []string {
+	var ids []string
+	_ = json.Unmarshal(raw, &ids)
+	return NormalizeDismissedCards(ids)
 }
 
 // --- MCP Servers ---

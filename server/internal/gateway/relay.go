@@ -400,6 +400,22 @@ func (r *Relay) resolveNodeFor(ctx context.Context, workspaceID, userID string, 
 	return firstOnline, firstURL, false
 }
 
+// MagpieOnNode reports whether a Magpie gateway answers on one connected node (TON-196: the
+// "Magpie found" fact after pairing and the Magpie guide's waiting → found state). It shares the
+// relay's per-node probe cache and never relays a request. The caller checks that the person
+// may see the node; offline or unknown nodes report false.
+func (r *Relay) MagpieOnNode(ctx context.Context, nodeID string) bool {
+	if r == nil || r.nodeHub == nil || strings.TrimSpace(nodeID) == "" {
+		return false
+	}
+	rt, ok := r.nodeHub.GetNode(nodeID)
+	if !ok || rt == nil {
+		return false
+	}
+	_, reachable := r.probeNodeMagpie(ctx, nodeID, rt, false)
+	return reachable
+}
+
 func (r *Relay) probeNodeMagpie(ctx context.Context, nodeID string, rt node.NodeRuntime, force bool) (string, bool) {
 	if !force {
 		r.mu.RLock()

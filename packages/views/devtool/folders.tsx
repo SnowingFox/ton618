@@ -399,7 +399,7 @@ export function FlowsFolder({ page }: { page: DevToolPage }): React.JSX.Element 
       </div>
       <Row label="Onboarding">
         <span className="tdt-buttons" style={{ flexWrap: "nowrap" }}>
-          {[1, 2, 3, 4, 5, 6].map((step) => (
+          {[1, 2, 3, 4, 5, 6, 7].map((step) => (
             <DevButton key={step} onClick={() => page.navigate(`/onboarding?step=${step}`)}>
               {step}
             </DevButton>

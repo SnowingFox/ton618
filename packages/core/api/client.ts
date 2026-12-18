@@ -170,6 +170,7 @@ import type {
   MachineDetail,
   MachinesConfig,
   PairedDevice,
+  DeviceFacts,
   SSHHostCreated,
   SSHHostInput,
   SSHHostTest,
@@ -2470,6 +2471,11 @@ export class Ton618ApiClient {
   async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
     const data = await this.request<unknown>("/api/devices", { signal });
     return asArray<PairedDevice>(data);
+  }
+
+  /** A device's agent CLIs and whether Magpie answers there (TON-196). */
+  getDeviceFacts(nodeId: string, signal?: AbortSignal): Promise<DeviceFacts> {
+    return this.request<DeviceFacts>(`/api/devices/${enc(nodeId)}/facts`, { signal });
   }
 
   /** Mint a single-use setup key: `pair --key` then connects with this scope, no approval step. */

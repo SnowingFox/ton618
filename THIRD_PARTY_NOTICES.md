@@ -20,6 +20,10 @@ assets, each governed by its respective license:
 - **Lark / Feishu mark** — the official three-color bird (`LarkLogo` in `packages/ui/icons/logos.tsx`),
   copied from the logo the Lark desktop client ships. Trademark of Beijing Feishu Technology Co., Ltd.;
   used only to identify the Lark / Feishu integration.
+- **Magpie app icon** — Copyright (c) yetone, from the Magpie repository README
+  (`https://github.com/yetone/magpie`, `site/public/img/icon-256.png`), License: MIT.
+  Downscaled to 128 px and inlined as `MagpieAppIcon` in `packages/ui/icons/magpie-app-icon.tsx`;
+  used only to identify Magpie in the setup card and guide.
 
 ## File-Type Icons
 

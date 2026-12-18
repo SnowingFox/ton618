@@ -1,3 +1,5 @@
+import type { HarnessId } from "./blocks";
+import type { QuotaAuthState } from "./models";
 import type { ExecutionTarget } from "./targets";
 /**
  * Cloud machines (control plane) — mirrors server/internal/machines + api handlers_machines.go.
@@ -236,6 +238,32 @@ export interface PairedDevice {
   runsAs?: "service" | "desktop" | "terminal" | "ssh";
   /** Set for an SSH host. */
   ssh?: PairedDeviceSSH;
+}
+
+/**
+ * What the Add a device "connected" state shows about one device (TON-196,
+ * `GET /api/devices/{nodeId}/facts`): its agent CLIs from the last probe and whether Magpie
+ * answers there. A personal device's facts are its owner's only.
+ */
+export interface DeviceFacts {
+  nodeId: string;
+  online: boolean;
+  /** The CLIs were checked at least once (false right after pairing, while that probe runs). */
+  probed: boolean;
+  agents: DeviceAgentFacts[];
+  /** A Magpie gateway answers on the device (never for SSH hosts or offline devices). */
+  magpie: boolean;
+  /** The Magpie check ran (the device is online and not an SSH host). */
+  magpieChecked: boolean;
+  /** This server can check Magpie on this device at all (false for SSH hosts): never wait. */
+  magpieCheckable?: boolean;
+}
+
+export interface DeviceAgentFacts {
+  harness: HarnessId;
+  installed: boolean;
+  version?: string;
+  authState?: QuotaAuthState;
 }
 
 /** What an SSH host's row shows. The private key itself is write-only. */

@@ -1,0 +1,190 @@
+/**
+ * "Finish setting up" (TON-196, Capy ref-2): a hairline card above the sidebar's bottom bar while
+ * steps remain. Title and ×, a thin progress bar with "n of N", the steps with dashed-circle
+ * glyphs that turn into checks, and one outline action for the next undone step.
+ *
+ * Steps come from real state (setup-progress.ts). × closes it for this person (stored on the
+ * server); the avatar menu's "Finish setting up" opens the same steps again. It goes away by
+ * itself once everything is done. While its inputs load, nothing renders: the card only ever
+ * appears with the right count, it never pops in empty.
+ */
+import * as React from "react";
+import { Check, X } from "lucide-react";
+import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
+import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
+import { useNavigation } from "../navigation";
+import { openNewThreadPalette } from "../threads/new-thread-palette";
+import { AddDeviceDialog } from "../machines/devices-section";
+import type { SetupStep, SetupStepId, SetupProgress } from "./setup-progress";
+import { OPEN_SETUP_CHECKLIST_EVENT, openMagpieGuide, useDismissedCards, useSetupState } from "./use-setup-state";
+
+/** The dashed ring of an undone step, a quiet check once done. 14px, like the row's text. */
+function StepGlyph({ done }: { done: boolean }): React.JSX.Element {
+  return done ? (
+    <span
+      aria-hidden="true"
+      className="grid size-3.5 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground-1"
+    >
+      <Check className="size-2.5" strokeWidth={2.5} />
+    </span>
+  ) : (
+    <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border border-dashed border-muted-foreground-3" />
+  );
+}
+
+export function SetupChecklist({
+  progress,
+  onAction,
+  onClose,
+  className,
+}: {
+  progress: SetupProgress;
+  onAction: (step: SetupStepId) => void;
+  onClose?: () => void;
+  className?: string;
+}): React.JSX.Element {
+  const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  return (
+    <section data-slot="setup-checklist" aria-label="Finish setting up" className={cn(CARD_CLASS, "flex flex-col gap-2.5 px-3 pt-2.5 pb-3", className)}>
+      <div className="flex h-6 items-center justify-between gap-2">
+        <h2 className="truncate text-label font-medium text-foreground">Finish setting up</h2>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Finish setting up"
+            className="-mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
+      <div className="flex items-center gap-2.5">
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={progress.total}
+          aria-valuenow={progress.done}
+          aria-label={`${progress.done} of ${progress.total} done`}
+          className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary"
+        >
+          <div
+            className="h-full rounded-full bg-muted-foreground-2 transition-[width] duration-200 ease-out motion-reduce:transition-none"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <span className="shrink-0 text-micro text-muted-foreground-2 tabular-nums">
+          {progress.done} of {progress.total}
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1.5">
+        {progress.steps.map((step) => (
+          <li key={step.id} data-step={step.id} data-done={step.done ? "true" : "false"} className="flex min-w-0 items-center gap-2.5">
+            <StepGlyph done={step.done} />
+            <span className={cn("min-w-0 truncate text-caption", step.done ? "text-muted-foreground-2" : "text-foreground")}>
+              {step.label}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {progress.next && (
+        <Button type="button" variant="outline" size="sm" className="mt-0.5 w-full" onClick={() => onAction(progress.next!.id)}>
+          {progress.next.action}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** What each step's action does (the card's one action). */
+export function useSetupActions(): {
+  run: (step: SetupStepId) => void;
+  dialogs: React.ReactNode;
+} {
+  const nav = useNavigation();
+  const platform = usePlatform();
+  const connectGitHub = useConnectGitHubIntegration();
+  const [deviceOpen, setDeviceOpen] = React.useState(false);
+  const run = React.useCallback(
+    (step: SetupStepId) => {
+      switch (step) {
+        case "github":
+          connectGitHub.mutate(
+            { returnTo: nav.pathname || "/new", intent: "install" },
+            {
+              onSuccess: ({ url }) => {
+                if (platform.isDesktop) {
+                  void platform.openExternal(url);
+                  toast.message("Continue on GitHub in your browser, then come back here.");
+                } else {
+                  window.location.assign(url);
+                }
+              },
+              onError: () => nav.push("/settings/integrations/github"),
+            },
+          );
+          return;
+        case "device":
+          setDeviceOpen(true);
+          return;
+        case "subscription":
+          openMagpieGuide();
+          return;
+        case "thread":
+          openNewThreadPalette();
+          return;
+      }
+    },
+    [connectGitHub, nav, platform],
+  );
+  return {
+    run,
+    dialogs: <AddDeviceDialog open={deviceOpen} onOpenChange={setDeviceOpen} />,
+  };
+}
+
+/**
+ * The sidebar card: shown while steps remain and the person hasn't closed it. The avatar menu's
+ * "Finish setting up" brings it back (clears the dismissal), even when everything is done.
+ */
+export function SidebarSetupCard({ className }: { className?: string }): React.JSX.Element | null {
+  const setup = useSetupState();
+  const dismissed = useDismissedCards();
+  const actions = useSetupActions();
+  const [forced, setForced] = React.useState(false);
+
+  React.useEffect(() => {
+    const onOpen = () => {
+      setForced(true);
+      dismissed.restore("finish-setup");
+    };
+    window.addEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SETUP_CHECKLIST_EVENT, onOpen);
+  }, [dismissed]);
+
+  const { progress } = setup;
+  const show =
+    progress.ready &&
+    dismissed.loaded &&
+    (forced || (!progress.complete && !dismissed.isDismissed("finish-setup")));
+
+  return (
+    <>
+      {show && (
+        <div className={cn("glass-rise-in px-2 pb-2", className)} data-slot="sidebar-setup-card">
+          <SetupChecklist
+            progress={progress}
+            onAction={actions.run}
+            onClose={() => {
+              setForced(false);
+              dismissed.dismiss("finish-setup");
+            }}
+          />
+        </div>
+      )}
+      {actions.dialogs}
+    </>
+  );
+}
+
+export type { SetupStep };

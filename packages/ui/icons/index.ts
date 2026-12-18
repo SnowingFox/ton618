@@ -67,3 +67,5 @@ export {
   type FileTypeIconProps,
   type FolderTypeIconProps,
 } from "./file-type-icons"
+
+export { MagpieAppIcon, MAGPIE_APP_ICON_DATA_URL } from "./magpie-app-icon"

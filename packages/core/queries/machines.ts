@@ -38,6 +38,7 @@ import type {
   MachineDetail,
   MachinesConfig,
   PairedDevice,
+  DeviceFacts,
   Prebuild,
   SSHHostCreated,
   SSHHostInput,
@@ -382,6 +383,37 @@ export function useDevices(
     ...options,
     queryKey: queryKeys.devices.list(),
     queryFn: ({ signal }) => api.listDevices(signal),
+  });
+}
+
+/** Whether `facts` still waits for an answer that is on its way (the probe on connect, Magpie). */
+export function deviceFactsPending(facts: DeviceFacts | undefined): boolean {
+  if (!facts) return true;
+  if (!facts.online) return false;
+  if (!facts.probed) return true;
+  return facts.magpieCheckable !== false && !facts.magpieChecked;
+}
+
+/** How long the connected state keeps asking before it shows what it has. */
+export const DEVICE_FACTS_POLL_LIMIT = 20;
+
+/**
+ * A device's facts for the "connected" state (TON-196). Its CLIs arrive with the probe that runs
+ * when the device connects, so while that probe is pending this asks again every 3 s, and stops
+ * once it has an answer, the device is offline, or after a minute.
+ */
+export function useDeviceFacts(
+  nodeId: string | null | undefined,
+  options?: Overrides<DeviceFacts, ReturnType<typeof queryKeys.devices.facts>>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: (query) =>
+      deviceFactsPending(query.state.data) && query.state.dataUpdateCount < DEVICE_FACTS_POLL_LIMIT ? 3_000 : false,
+    ...options,
+    enabled: enabledWhen(Boolean(nodeId), options?.enabled),
+    queryKey: queryKeys.devices.facts(nodeId ?? ""),
+    queryFn: ({ signal }) => api.getDeviceFacts(nodeId!, signal),
   });
 }
 

@@ -1746,7 +1746,9 @@ type UserPreferences struct {
 	DefaultFastMode bool                `json:"defaultFastMode"`
 	ModelGrouping   string              `json:"modelGrouping"` // "route" | "provider"
 	Favorites       []FavoriteModelSlot `json:"favorites"`
-	UpdatedAt       string              `json:"updatedAt,omitempty"`
+	// DismissedCards: sidebar cards the person closed ("finish-setup", "magpie-guide"; TON-196).
+	DismissedCards []string `json:"dismissedCards"`
+	UpdatedAt      string   `json:"updatedAt,omitempty"`
 }
 
 // Workspace matches @ton618/core/protocol Workspace.

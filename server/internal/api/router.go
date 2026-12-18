@@ -736,6 +736,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/devices/pairings/{id}/approve", s.handleApprovePairing)
 		api.Post("/devices/pairings/{id}/reject", s.handleRejectPairing)
 		api.Get("/devices", s.handleListDevices)
+		api.Get("/devices/{nodeId}/facts", s.handleDeviceFacts)
 		api.Patch("/devices/{nodeId}", s.handleUpdateDevice)
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 		s.mountSSHHostRoutes(api)

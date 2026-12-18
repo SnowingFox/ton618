@@ -128,8 +128,13 @@ export interface UserPreferences {
   defaultFastMode: boolean;
   modelGrouping: ModelGroupingMode;
   favorites: FavoriteModelSlot[];
+  /** Sidebar cards this person closed (TON-196): "finish-setup", "magpie-guide". */
+  dismissedCards?: DismissibleCard[];
   updatedAt?: string;
 }
+
+/** Sidebar cards a person may close; the server keeps only these ids. */
+export type DismissibleCard = "finish-setup" | "magpie-guide";
 
 export interface Workspace {
   id: string;
