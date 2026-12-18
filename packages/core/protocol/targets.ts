@@ -634,8 +634,12 @@ export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
 /** One fix action for a failed checkout; the thread shows a single button for it. */
 export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud";
 
-/** Lifecycle state of a single step inside the thread's Setup environment block. */
-export type CheckoutStepStatus = "pending" | "running" | "completed" | "error";
+/**
+ * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the
+ * step had nothing to do this time and `detail` says why ("skipped: inputs unchanged"); every
+ * cloud injection step is listed on every start (TON-209).
+ */
+export type CheckoutStepStatus = "pending" | "running" | "completed" | "error" | "skipped";
 
 /**
  * One structured initialization step (e.g. boot sandbox, clone repo, create worktree, run
@@ -699,6 +703,8 @@ export type CheckoutSandboxStepId =
   | "sandbox_request"
   | "sandbox_start"
   | "sandbox_resume"
+  | "sandbox_reuse"
+  | "snapshot"
   | "agent_restart"
   | "agent_bootstrap"
   | "git_fetch"
@@ -720,6 +726,17 @@ export interface CheckoutSandboxInfo {
   snapshotBuilding?: boolean;
   /** The snapshot was missing (evicted) or broken; set up from scratch. */
   snapshotUnavailable?: boolean;
+  /** The restored snapshot: provider name ("ton618-acme-web-1a2b3c:main"), size and when taken. */
+  snapshotName?: string;
+  snapshotBytes?: number;
+  snapshotAt?: string;
+  /** The snapshot this start queued in the background ("Building a snapshot for main · View"). */
+  snapshotBuildId?: string;
+  snapshotBuildBranch?: string;
+  projectId?: string;
+  /** The sandbox has no project code; `noCodeReason` says why (TON-209). */
+  noCode?: boolean;
+  noCodeReason?: string;
   providerLabel?: string;
   serviceName?: string;
   size?: string;
@@ -829,11 +846,16 @@ export interface TurnRecord {
   status: TurnStatus;
   usage?: TurnUsage;
   steers?: string[];
-  /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable. */
+  /** Cloud turns: sandbox_start_failed | out_of_credits | limit_reached | cloud_unavailable | harness_missing. */
   errorCode?: string;
   errorMessage?: string;
   /** Cloud turns: the sandbox request id (req_…), kept so a failed start shows it after a reload. */
   sandboxRequestId?: string;
+  /**
+   * Cloud turns: the Setup environment block this turn ran, kept on the turn (TON-209) so every
+   * turn shows its own steps after a reload (the thread's checkoutStatus is only the newest).
+   */
+  setupStatus?: ThreadCheckoutStatus;
   startedAt: string;
   completedAt?: string;
   durationMs?: number;

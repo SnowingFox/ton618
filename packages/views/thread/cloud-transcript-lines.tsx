@@ -4,6 +4,7 @@ import { DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";
+import { openModelPicker } from "../model-picker/model-picker";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -56,6 +57,7 @@ const FAILED_REASON: Record<string, string> = {
   out_of_credits: "out of credits",
   limit_reached: "too many sandboxes running",
   cloud_unavailable: "Cloud is unavailable",
+  harness_missing: "",
 };
 
 /** The cloud failure codes this line owns (else the turn's generic error renders). */
@@ -79,17 +81,21 @@ export function CloudStartFailedLine({
   onRetry?: () => void;
 }): React.JSX.Element {
   const [fundingOpen, setFundingOpen] = React.useState(false);
-  const reason = (code && FAILED_REASON[code]) || shortReason(message);
+  const harness = code === "harness_missing";
+  const reason = harness ? undefined : (code && FAILED_REASON[code]) || shortReason(message);
   const credits = code === "out_of_credits";
   const fix = credits ? (
     <QuietAction onClick={() => setFundingOpen(true)}>Add credits</QuietAction>
+  ) : harness ? (
+    // TON-209: the harness CLI isn't in the sandbox and couldn't be installed.
+    <QuietAction onClick={() => openModelPicker()}>Switch harness</QuietAction>
   ) : onRetry ? (
     <QuietAction onClick={onRetry}>Retry</QuietAction>
   ) : null;
   return (
     <div data-slot="cloud-start-failed" data-code={code} className="flex min-w-0 flex-col">
       <SetupErrorLine
-        title="Couldn't start a cloud sandbox"
+        title={harness ? message?.trim() || "The harness isn't available in this cloud sandbox" : "Couldn't start a cloud sandbox"}
         reason={reason}
         fullMessage={message}
         action={

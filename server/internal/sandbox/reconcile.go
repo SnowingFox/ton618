@@ -109,11 +109,15 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		r, _ = s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{Unavailable: boolp(false)}, &db.CloudEventRow{Type: protocol.CloudEventAvailable})
 	}
 
-	// Meter the running time so far.
+	// Meter the running time so far, and tell viewers (run time and cost on the footer).
 	if r.State == protocol.CloudSandboxRunning {
+		before := r.CostMicros
 		s.meter(ctx, r, now)
 		if fresh, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
 			r = fresh
+			if r.CostMicros != before {
+				s.emit(r)
+			}
 		}
 	}
 
@@ -237,7 +241,8 @@ func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
 		SourceCommit: c.SourceCommit, OtherRepoCommits: c.OtherRepoCommits, SizeBytes: c.SnapshotBytes, SnapshotAt: rfcPtr(c.SnapshotAt),
 		LastUsedAt: rfcPtr(c.LastUsedAt), Provider: c.Provider, ServiceID: c.ServiceID, ServiceName: c.ServiceName, Size: c.Size,
 		Trigger: c.Trigger, BuildSandboxID: c.BuildSandboxID, BuildStartedAt: rfcPtr(c.BuildStartedAt), BuildFinishedAt: rfcPtr(c.BuildFinishedAt),
-		Error: c.Error, HasSnapshot: c.SnapshotRef != ""}
+		Error: c.Error, HasSnapshot: c.SnapshotRef != "", BuildSteps: c.BuildSteps, BuildRequestID: c.BuildRequestID,
+		Name: SnapshotName(c.WorkspaceID, c.Repo, c.Branch)}
 	base := c.LastUsedAt
 	if base == nil {
 		base = c.SnapshotAt

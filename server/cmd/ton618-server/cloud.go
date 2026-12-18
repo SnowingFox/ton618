@@ -60,7 +60,7 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 			return e2b.New(ec)
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
-			return fake.New(fake.Options{Root: fakeRoot}), nil
+			return fake.New(fake.Options{Root: fakeRoot, Path: strings.TrimSpace(os.Getenv("TON618_FAKE_SANDBOX_PATH"))}), nil
 		},
 	}
 }

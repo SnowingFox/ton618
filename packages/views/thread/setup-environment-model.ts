@@ -42,6 +42,16 @@ export interface SetupEnvironmentView {
   /** Cloud threads: the sandbox request id (copyable on a failure). */
   requestId?: string;
   /**
+   * Cloud threads (TON-209): the sandbox has no project code, and why ("ton618 has no git remote
+   * (its folder is on MacBook)"). Said once, as the settled line's note.
+   */
+  noCodeReason?: string;
+  /**
+   * Cloud threads (TON-209): the snapshot build this start queued in the background, for the quiet
+   * "Building a snapshot for main in the background · View" line.
+   */
+  snapshotBuild?: { id: string; branch: string; projectId?: string };
+  /**
    * The line's lead words: "Starting environment" (running), "Set up environment" (ready) or the
    * error headline ("Couldn't clone acme/web").
    */
@@ -141,7 +151,8 @@ export function formatSetupStepDetail(
   return undefined;
 }
 
-function normalizeServerSteps(
+/** Server steps as rows (the snapshot build list reuses this: TON-209, one step model). */
+export function normalizeServerSteps(
   raw: readonly CheckoutStep[],
   phase: SetupEnvironmentPhase,
 ): SetupEnvironmentStep[] {
@@ -303,6 +314,7 @@ function resolveElapsedMs(status: ThreadCheckoutStatus): number | undefined {
  */
 export function sandboxSetupNote(sandbox: ThreadCheckoutStatus["sandbox"]): string | undefined {
   if (!sandbox) return undefined;
+  if (sandbox.noCode) return "no project code in the sandbox";
   if (sandbox.snapshotUnavailable) return "Project snapshot unavailable · setting up from scratch";
   if (sandbox.resumed) return "resumed sandbox";
   if (sandbox.startedFrom === "snapshot") {
@@ -349,9 +361,19 @@ export function setupEnvironmentView(
   const elapsedMs = resolveElapsedMs(status);
   const sandboxNote = sandboxSetupNote(status.sandbox);
   const requestId = status.sandbox?.requestId || undefined;
+  const noCodeReason = status.sandbox?.noCode ? status.sandbox.noCodeReason?.trim() || undefined : undefined;
+  const build = status.sandbox?.snapshotBuildId
+    ? {
+        id: status.sandbox.snapshotBuildId,
+        branch: status.sandbox.snapshotBuildBranch?.trim() || "the default branch",
+        ...(status.sandbox.projectId ? { projectId: status.sandbox.projectId } : {}),
+      }
+    : undefined;
   const cloudExtras = {
     ...(sandboxNote ? { sandboxNote } : {}),
     ...(requestId ? { requestId } : {}),
+    ...(noCodeReason ? { noCodeReason } : {}),
+    ...(build ? { snapshotBuild: build } : {}),
   };
 
   if (status.phase === "ready") {
@@ -481,6 +503,7 @@ const STEP_VERBS: Record<string, readonly [running: string, done: string]> = {
   run: ["Running", "Ran"],
   start: ["Starting", "Started"],
   sync: ["Syncing", "Synced"],
+  use: ["Using", "Used"],
   wake: ["Waking", "Woke"],
 };
 
@@ -517,6 +540,12 @@ export function setupStepPhrase(
 /** Where the setup line goes: under the message of the turn it belongs to, or on its own. */
 export type SetupAnchor = { kind: "turn"; turnId: string } | { kind: "standalone" } | null;
 
+/**
+ * Turn error codes whose failure is the setup itself: the failed setup line belongs to that turn
+ * (one line, under its message), never a second one at the end of the thread (TON-209).
+ */
+const SETUP_FAILURE_CODES = new Set(["checkout_failed", "harness_missing", "sandbox_start_failed"]);
+
 /** Slack for comparing the server's setup and turn timestamps. */
 const SETUP_ANCHOR_SLACK_MS = 2_000;
 
@@ -552,7 +581,7 @@ export function resolveSetupAnchor(
     return latest && latestLive ? { kind: "turn", turnId: latest.id } : { kind: "standalone" };
   }
   if (view.phase === "error" && !view.continued) {
-    if (latest && (latestLive || (latest.status === "failed" && latest.errorCode === "checkout_failed"))) {
+    if (latest && (latestLive || (latest.status === "failed" && SETUP_FAILURE_CODES.has(latest.errorCode ?? "")))) {
       return { kind: "turn", turnId: latest.id };
     }
     return { kind: "standalone" };

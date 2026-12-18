@@ -213,6 +213,8 @@ type CloudSize struct {
 	DiskMB   int    `json:"diskMb"`
 	// Template is the provider template for this size ("" = the provider's default template).
 	Template string `json:"template,omitempty"`
+	// RatePerHourMicros is the running estimate at the deployment's rates (0 = no rates).
+	RatePerHourMicros int64 `json:"ratePerHourMicros,omitempty"`
 }
 
 // CloudProviderInfo describes one configured provider (GET /api/cloud).
@@ -347,11 +349,21 @@ type CloudLimits struct {
 // CloudConfig is GET /api/cloud: is Cloud on here, with which provider, sizes and limits,
 // and how many sandboxes are running in the caller's workspace.
 type CloudConfig struct {
-	Enabled     bool               `json:"enabled"`
-	Provider    *CloudProviderInfo `json:"provider,omitempty"`
-	Sizes       []CloudSize        `json:"sizes"`
-	DefaultSize string             `json:"defaultSize"`
-	Limits      CloudLimits        `json:"limits"`
+	Enabled  bool               `json:"enabled"`
+	Provider *CloudProviderInfo `json:"provider,omitempty"`
+	Sizes    []CloudSize        `json:"sizes"`
+	// DefaultSize is the size new sandboxes get without a project override: the workspace's
+	// default when set, else the deployment's.
+	DefaultSize string `json:"defaultSize"`
+	// DeploymentDefaultSize / WorkspaceDefaultSize: where DefaultSize comes from (TON-209,
+	// "Default size" in Devices › Cloud). WorkspaceDefaultSize "" = the deployment default.
+	DeploymentDefaultSize string `json:"deploymentDefaultSize,omitempty"`
+	WorkspaceDefaultSize  string `json:"workspaceDefaultSize,omitempty"`
+	// CanSetDefaultSize: the caller is a workspace owner or admin.
+	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
+	// RatesSet: the deployment has per-second rates, so sizes may show a price.
+	RatesSet bool        `json:"ratesSet,omitempty"`
+	Limits   CloudLimits `json:"limits"`
 	// Running counts the caller's workspace sandboxes in running|pausing|resuming|creating.
 	Running int `json:"running"`
 	// RatePerHourMicros is the estimate for the default size (micro-USD per running hour).
@@ -368,6 +380,11 @@ type CloudServiceSummary struct {
 	Provider      string `json:"provider"`
 	ProviderLabel string `json:"providerLabel"`
 	Available     bool   `json:"available"`
+}
+
+// CloudDefaultSizeInput is PATCH /api/cloud/default-size {size} ("" = the deployment default).
+type CloudDefaultSizeInput struct {
+	Size string `json:"size"`
 }
 
 // CloudThreadRef is the thread a sandbox serves, for rows and the detail header.
@@ -437,6 +454,21 @@ type CloudSandbox struct {
 	CostMicros int64  `json:"costMicros"`
 	Runs       int    `json:"runs"` // execution count (create + every resume)
 	Error      string `json:"error,omitempty"`
+	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
+	// Cloud snapshots list. Owner/admin view only.
+	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`
+}
+
+// CloudThreadUsage is GET /api/threads/{id}/cloud-usage: every sandbox the thread used, and its
+// newest one (live or ended) so the footer can say "Ended · idle timeout" and switch to the next
+// sandbox without a reload (TON-209). Cost fields are 0 for viewers who don't see costs.
+type CloudThreadUsage struct {
+	Sandboxes  int           `json:"sandboxes"`
+	Runs       int           `json:"runs"`
+	RunSeconds int64         `json:"runSeconds"`
+	CostMicros int64         `json:"costMicros"`
+	ShowsCost  bool          `json:"showsCost"`
+	Latest     *CloudSandbox `json:"latest,omitempty"`
 }
 
 // CloudSandboxEvent is one lifecycle log row.
@@ -602,7 +634,25 @@ type CloudSnapshot struct {
 	Error           string `json:"error,omitempty"`
 	// HasSnapshot: a usable snapshot exists (it may predate a failed or running build).
 	HasSnapshot bool `json:"hasSnapshot"`
+	// Name is the provider snapshot name ("ton618-<repo>-<hash>:<branch>").
+	Name string `json:"name,omitempty"`
+	// BuildSteps are the last (or running) build's steps (TON-209): start_sandbox, clone,
+	// initialize, scrub, snapshot, saved; each with status, duration and detail (commit, bytes,
+	// request id). A failed step carries the last lines of its log in Output.
+	BuildSteps []CheckoutStep `json:"buildSteps,omitempty"`
+	// BuildRequestID is the request id of the last build's sandbox.
+	BuildRequestID string `json:"buildRequestId,omitempty"`
 }
+
+// Snapshot build step ids (CloudSnapshot.BuildSteps, CloudSandbox.SetupSteps of a prebuild).
+const (
+	SnapshotStepStart    = "start_sandbox" // "Start sandbox" (detail: request id)
+	SnapshotStepClone    = "clone"         // "Clone <repo>" (detail: branch @ commit)
+	SnapshotStepInit     = "initialize"    // "Run initialize script" (skipped: no script)
+	SnapshotStepScrub    = "scrub"         // "Scrub secrets"
+	SnapshotStepSnapshot = "snapshot"      // "Take snapshot"
+	SnapshotStepSaved    = "saved"         // "Save <name>" (detail: size)
+)
 
 // CloudProjectSnapshots is GET /api/projects/{id}/cloud-snapshots: the snapshots of the
 // project's primary repo, default branch first.
@@ -623,6 +673,9 @@ const (
 	CloudErrOutOfCredits       = "out_of_credits"
 	CloudErrLimitReached       = "limit_reached"
 	CloudErrUnavailable        = "cloud_unavailable"
+	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
+	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
+	CloudErrHarnessMissing = "harness_missing"
 )
 
 // CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox

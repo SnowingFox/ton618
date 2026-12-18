@@ -84,15 +84,22 @@ func (s *Service) Running(ctx context.Context, workspaceID string) int {
 // ConfigView is GET /api/cloud for a workspace.
 func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.CloudConfig {
 	cfg := s.cfg
-	out := protocol.CloudConfig{Enabled: s.Enabled(), DefaultSize: cfg.DefaultSize, Sizes: []protocol.CloudSize{},
+	out := protocol.CloudConfig{Enabled: s.Enabled(), DefaultSize: cfg.DefaultSize, DeploymentDefaultSize: cfg.DefaultSize, Sizes: []protocol.CloudSize{},
 		Limits: protocol.CloudLimits{MaxRunning: cfg.MaxRunning, IdleAction: string(cfg.IdleAction),
 			IdleAfterSeconds: int64(cfg.IdleAfter / time.Second), PausedRetentionSeconds: int64(cfg.PausedRetention / time.Second),
 			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
+	out.RatesSet = cfg.RatesSet
 	for _, sz := range cfg.Sizes {
-		out.Sizes = append(out.Sizes, protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB,
-			DiskMB: sz.DiskMB})
+		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB}
+		if cfg.RatesSet {
+			v.RatePerHourMicros = cfg.RatePerHourMicros(sz)
+		}
+		out.Sizes = append(out.Sizes, v)
 	}
-	if def, ok := cfg.SizeByID(cfg.DefaultSize); ok {
+	if ws := s.WorkspaceDefaultSize(ctx, workspaceID); ws != "" {
+		out.WorkspaceDefaultSize, out.DefaultSize = ws, ws
+	}
+	if def, ok := cfg.SizeByID(out.DefaultSize); ok {
 		out.RatePerHourMicros = cfg.RatePerHourMicros(def)
 	}
 	if out.Enabled {
@@ -263,4 +270,35 @@ func (s *Service) SetCallbacks(onSandbox func(protocol.CloudSandbox), onSnapshot
 // LiveThreadSandbox returns a thread's live (not ended) sandbox.
 func (s *Service) LiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error) {
 	return s.db.GetLiveThreadSandbox(ctx, threadID)
+}
+
+// WorkspaceDefaultSize is the workspace's default sandbox size ("" = the deployment default; a
+// size the ladder no longer has counts as unset).
+func (s *Service) WorkspaceDefaultSize(ctx context.Context, workspaceID string) string {
+	if workspaceID == "" {
+		return ""
+	}
+	ws, err := s.db.GetWorkspaceCloudDefaultSize(ctx, workspaceID)
+	if err != nil || ws == "" {
+		return ""
+	}
+	if _, ok := s.cfg.SizeByID(ws); !ok {
+		return ""
+	}
+	return ws
+}
+
+// ErrUnknownSize is a size id that isn't on the deployment's ladder.
+var ErrUnknownSize = errors.New("unknown cloud size")
+
+// SetWorkspaceDefaultSize sets the workspace default ("" = back to the deployment default). It
+// applies to the next sandbox; running ones keep their size.
+func (s *Service) SetWorkspaceDefaultSize(ctx context.Context, workspaceID, size string) error {
+	size = strings.TrimSpace(size)
+	if size != "" {
+		if _, ok := s.cfg.SizeByID(size); !ok {
+			return fmt.Errorf("%w %q (sizes: %s)", ErrUnknownSize, size, strings.Join(s.cfg.SizeIDs(), ", "))
+		}
+	}
+	return s.db.SetWorkspaceCloudDefaultSize(ctx, workspaceID, size)
 }

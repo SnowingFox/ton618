@@ -4,6 +4,14 @@ Cloud sandboxes run on an E2B-compatible endpoint somewhere else, but the agent 
 
 **Rule: expose only `/ws/nodes` (and the agent download), never the rest of the local API.** Do not put the whole local server behind a public quick tunnel. Your local server trusts loopback callers in local auth mode, so exposing it would hand that trust to the internet.
 
+> **Warning: the `fake` provider runs harnesses on this computer.** `TON618_CLOUD_PROVIDER=fake` (local auth mode only) starts each "sandbox" as a directory under `~/.ton618/fake-sandboxes` and runs the agent, git and the harness CLI as your user. A real `claude`, `codex` or `opencode` on PATH answers with your own login and spends your subscription or keys. For anything but unit tests:
+>
+> - run the server with its own `HOME` (a temp dir), so nothing reads your `~/.claude`, `~/.codex` or keychain-backed login;
+> - set `TON618_FAKE_SANDBOX_PATH` to a directory of stub CLIs (plus `/usr/bin:/bin`). Sandbox processes then see only that PATH and get `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` inside the sandbox dir;
+> - check with a turn that runs `command -v claude codex opencode` and resolves only to your stubs.
+>
+> Real end-to-end turns belong on a staging server with a real E2B endpoint and a route you own.
+
 ## What you need
 
 - The endpoint's `E2B_*` variables in a file outside the repo (mode 0600), for example `~/.ton618/secrets/e2b.env`:

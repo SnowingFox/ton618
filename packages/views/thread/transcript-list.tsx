@@ -36,6 +36,7 @@ import { SetupEnvironmentLine } from "./setup-environment-block";
 import { WaitingLine } from "./waiting-line";
 import {
   resolveSetupAnchor,
+  setupEnvironmentView,
   type SetupEnvironmentView,
 } from "./setup-environment-model";
 
@@ -68,9 +69,16 @@ const TURN_ROW_STYLE: React.CSSProperties = { contain: "layout" };
 const TranscriptTurnRow = React.memo(function TranscriptTurnRow(
   props: TurnViewProps,
 ): React.JSX.Element {
+  // A cloud turn keeps its own Setup environment block (TON-209): earlier turns show what their
+  // sandbox did after a reload, even though the thread's status is only the newest one.
+  const ownSetup = props.turn.setupStatus;
+  const persistedView = React.useMemo(
+    () => (ownSetup && !props.setupView ? setupEnvironmentView(ownSetup, { isCloud: true }) : null),
+    [ownSetup, props.setupView],
+  );
   return (
     <div data-slot="transcript-turn" data-transcript-turn={props.turn.id} style={TURN_ROW_STYLE}>
-      <TurnView {...props} />
+      <TurnView {...props} setupView={props.setupView ?? persistedView} />
     </div>
   );
 });

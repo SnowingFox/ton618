@@ -169,6 +169,9 @@ const (
 	CheckoutStepRunning   = "running"
 	CheckoutStepCompleted = "completed"
 	CheckoutStepError     = "error"
+	// CheckoutStepSkipped: the step had nothing to do this time; Detail says why ("skipped: …").
+	// Every injection step is listed on every start, never dropped silently (TON-209).
+	CheckoutStepSkipped = "skipped"
 )
 
 // CheckoutStep is one structured initialization step (e.g. boot sandbox, clone repo, create
@@ -228,9 +231,23 @@ type CheckoutSandboxInfo struct {
 	// SnapshotBranch / SnapshotCommit: the snapshot a sandbox started from ("main @ a1b2c3d").
 	SnapshotBranch string `json:"snapshotBranch,omitempty"`
 	SnapshotCommit string `json:"snapshotCommit,omitempty"`
-	ProviderLabel  string `json:"providerLabel,omitempty"`
-	ServiceName    string `json:"serviceName,omitempty"`
-	Size           string `json:"size,omitempty"`
+	// SnapshotName / SnapshotBytes / SnapshotAt: the restored snapshot ("ton618-acme-web-1a2b3c:main",
+	// its size and when it was taken), for "Restored snapshot … · a1b2c3d · 1.2 GB · 2d old".
+	SnapshotName  string `json:"snapshotName,omitempty"`
+	SnapshotBytes int64  `json:"snapshotBytes,omitempty"`
+	SnapshotAt    string `json:"snapshotAt,omitempty"`
+	// SnapshotBuildID / SnapshotBuildBranch / ProjectID: the snapshot this start queued in the
+	// background, for "Building a snapshot for main in the background · View" (TON-209).
+	SnapshotBuildID     string `json:"snapshotBuildId,omitempty"`
+	SnapshotBuildBranch string `json:"snapshotBuildBranch,omitempty"`
+	ProjectID           string `json:"projectId,omitempty"`
+	// NoCode: the sandbox has no project code (no project, no git remote, or an empty project);
+	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
+	NoCode        bool   `json:"noCode,omitempty"`
+	NoCodeReason  string `json:"noCodeReason,omitempty"`
+	ProviderLabel string `json:"providerLabel,omitempty"`
+	ServiceName   string `json:"serviceName,omitempty"`
+	Size          string `json:"size,omitempty"`
 }
 
 // Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.
@@ -238,7 +255,12 @@ const (
 	CheckoutStepSandboxRequest = "sandbox_request" // "Request sandbox"
 	CheckoutStepSandboxStart   = "sandbox_start"   // "Start sandbox" (detail "E2B · default · Large" or "from snapshot · 6h old")
 	CheckoutStepSandboxResume  = "sandbox_resume"  // "Resume sandbox"
-	CheckoutStepAgentRestart   = "agent_restart"   // "Restart agent" (filesystem-only resume)
+	CheckoutStepSandboxReuse   = "sandbox_reuse"   // "Use running sandbox" (a later turn on the same sandbox)
+	// CheckoutStepSnapshot is the snapshot line after the start: "Restore snapshot <name>"
+	// (completed), "No snapshot yet" / "Snapshot unavailable (404)" (skipped, detail says what
+	// happens instead).
+	CheckoutStepSnapshot     = "snapshot"
+	CheckoutStepAgentRestart = "agent_restart" // "Restart agent" (filesystem-only resume)
 	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
 	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
 	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"

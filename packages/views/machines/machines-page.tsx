@@ -8,6 +8,7 @@ import { TopBar } from "../shell/topbar";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import { cloudDevicesRow } from "../cloud/cloud-model";
+import { CloudSizeSection } from "../cloud/cloud-size-section";
 import {
   AddDeviceDialog,
   ConnectedDeviceRows,
@@ -63,7 +64,10 @@ export function MachinesPage(): React.JSX.Element {
       <div className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
           <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-6">
-            <CloudDevicesRow />
+            <div className="flex flex-col gap-3">
+              <CloudDevicesRow />
+              <CloudSizeSection />
+            </div>
 
             {/* Your devices (this computer + any connected machines) */}
             <SettingsSection

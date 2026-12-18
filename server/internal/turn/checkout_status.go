@@ -32,8 +32,11 @@ type checkoutReporter struct {
 	base    protocol.ThreadCheckoutStatus
 	started time.Time
 
-	mu          sync.Mutex
-	cur         *protocol.ThreadCheckoutStatus
+	mu  sync.Mutex
+	cur *protocol.ThreadCheckoutStatus
+	// build is the snapshot build this start queued (noteSnapshotBuild), merged into what is
+	// published and saved from then on.
+	build       *protocol.CheckoutSandboxInfo
 	stepStarted map[string]time.Time
 	persistedAt time.Time
 	persistedPh string
@@ -307,6 +310,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 		r.cur = &cp
 	}
 	mut(r.cur, now)
+	r.mergeBuildLocked(r.cur)
 	r.cur.UpdatedAt = now.Format(time.RFC3339Nano)
 	r.cur.ElapsedMS = now.Sub(r.started).Milliseconds()
 	snap := *r.cur
@@ -735,6 +739,8 @@ func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line st
 				r.stepStarted[id] = now
 			}
 			s.Status = status
+		case protocol.CheckoutStepSkipped:
+			s.Status, s.Percent, s.CompletedAt, s.DurationMS = status, nil, nowStr, 0
 		case protocol.CheckoutStepCompleted, protocol.CheckoutStepError:
 			if s.Status == protocol.CheckoutStepRunning {
 				finish(s, status)
@@ -769,13 +775,88 @@ func (r *checkoutReporter) cloudStepDone(id, status, detail string) {
 	}
 }
 
-// setSandbox records which sandbox the steps ran in (the settled line and request id).
+// setSandbox records which sandbox the steps ran in (the settled line and request id). The
+// no-code note survives (it is set by injection, after the start).
 func (r *checkoutReporter) setSandbox(info protocol.CheckoutSandboxInfo) {
 	if r == nil {
 		return
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
 		cp := info
+		if st.Sandbox != nil && st.Sandbox.NoCode && !cp.NoCode {
+			cp.NoCode, cp.NoCodeReason = true, st.Sandbox.NoCodeReason
+		}
 		st.Sandbox = &cp
 	})
+}
+
+// noteSnapshotBuild records the snapshot build this start queued (the quiet "Building a snapshot
+// for main in the background · View" line). It runs in the background, so it never republishes:
+// while the setup is still running the build is kept for the next publish; once it settled, it is
+// written to this turn's saved block only. A cancelled or replaced setup is left alone.
+func (r *checkoutReporter) noteSnapshotBuild(turnID, id, branch string) {
+	if r == nil || id == "" {
+		return
+	}
+	r.mu.Lock()
+	r.build = &protocol.CheckoutSandboxInfo{SnapshotBuildID: id, SnapshotBuildBranch: branch}
+	cur := r.cur
+	settled := cur != nil && (cur.Phase == protocol.CheckoutPhaseReady || cur.Phase == protocol.CheckoutPhaseError)
+	r.mu.Unlock()
+	if settled {
+		r.saveOnTurn(turnID)
+	}
+}
+
+func (r *checkoutReporter) mergeBuildLocked(st *protocol.ThreadCheckoutStatus) {
+	if r.build == nil || st == nil || st.Sandbox == nil {
+		return
+	}
+	st.Sandbox.SnapshotBuildID, st.Sandbox.SnapshotBuildBranch, st.Sandbox.SnapshotBuilding = r.build.SnapshotBuildID, r.build.SnapshotBuildBranch, true
+}
+
+// setNoCode marks the cloud start as having no project code, with the reason (TON-209).
+func (r *checkoutReporter) setNoCode(reason string) {
+	if r == nil {
+		return
+	}
+	r.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+		if st.Sandbox == nil {
+			st.Sandbox = &protocol.CheckoutSandboxInfo{}
+		}
+		st.Sandbox.NoCode, st.Sandbox.NoCodeReason = true, reason
+	})
+}
+
+// TurnSetupStore is an optional Store extension (implemented by *db.DB): the Setup environment
+// block kept on the turn that ran it (TON-209).
+type TurnSetupStore interface {
+	SetTurnSetupStatus(ctx context.Context, turnID string, st *protocol.ThreadCheckoutStatus) error
+}
+
+// saveOnTurn keeps the settled block on turnID so the turn shows its own steps after a reload,
+// even when a later turn replaced the thread's status.
+func (r *checkoutReporter) saveOnTurn(turnID string) {
+	if r == nil || turnID == "" {
+		return
+	}
+	r.mu.Lock()
+	if r.cur == nil {
+		r.mu.Unlock()
+		return
+	}
+	r.mergeBuildLocked(r.cur)
+	snap := *r.cur
+	snap.Percent = nil
+	snap.Steps = cloneCheckoutSteps(r.cur.Steps)
+	if r.cur.Sandbox != nil {
+		sb := *r.cur.Sandbox
+		snap.Sandbox = &sb
+	}
+	r.mu.Unlock()
+	if store, ok := r.c.store.(TurnSetupStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = store.SetTurnSetupStatus(ctx, turnID, &snap)
+		cancel()
+	}
 }

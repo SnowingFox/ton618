@@ -23,6 +23,7 @@ import type {
   CloudSandbox,
   CloudSandboxDetail,
   CloudSandboxPage,
+  CloudThreadUsage,
   ListAdminCloudSandboxesParams,
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
@@ -189,6 +190,7 @@ export const queryKeys = {
     metrics: (id: string, range = "1h") => ["cloud", "metrics", id, range] as const,
     logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
     thread: (threadId: string) => ["cloud", "thread", threadId] as const,
+    threadUsage: (threadId: string) => ["cloud", "thread-usage", threadId] as const,
     snapshots: (projectId: string) => ["cloud", "snapshots", projectId] as const,
     snapshotLog: (projectId: string, snapshotId: string) => ["cloud", "snapshot-log", projectId, snapshotId] as const,
     admin: () => ["cloud", "admin"] as const,
@@ -434,6 +436,23 @@ function issueMatchesListParams(
     }
   }
   return true;
+}
+
+/**
+ * The thread's live sandbox after a cloud_sandbox.updated (TON-209). A thread has one live
+ * sandbox at a time, so a live sandbox always wins (a new one after an idle kill whose end we
+ * missed included). An ended one clears only itself; an older sandbox never replaces a newer one.
+ */
+export function nextThreadSandbox(prev: CloudSandbox | null | undefined, sb: CloudSandbox): CloudSandbox | null | undefined {
+  const ended = sb.state === "killed" || sb.state === "failed";
+  if (prev && prev.id !== sb.id) {
+    if (ended) return prev;
+    const older = Date.parse(sb.requestedAt) < Date.parse(prev.requestedAt);
+    const prevLive = prev.state !== "killed" && prev.state !== "failed";
+    if (older && prevLive) return prev;
+    return sb;
+  }
+  return ended ? null : sb;
 }
 
 export function applyWorkspaceEventToQueryClient(
@@ -936,9 +955,19 @@ export function applyWorkspaceEventToQueryClient(
           prev ? { ...prev, sandbox: sb } : prev,
         );
         if (sb.threadId) {
-          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), () =>
-            sb.state === "killed" || sb.state === "failed" ? null : sb,
+          // The thread's live sandbox follows the newest one (a new sandbox after an idle kill
+          // replaces the ended one without a reload, TON-209). A late event about an older
+          // sandbox never overwrites a newer one; its end clears only itself.
+          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
+            nextThreadSandbox(prev, sb),
           );
+          queryClient.setQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage(sb.threadId), (prev) => {
+            if (!prev) return prev;
+            const latest = prev.latest;
+            if (latest && latest.id !== sb.id && Date.parse(sb.requestedAt) < Date.parse(latest.requestedAt)) return prev;
+            return { ...prev, latest: sb };
+          });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       }

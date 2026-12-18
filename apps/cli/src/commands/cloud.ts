@@ -55,12 +55,13 @@ export type CloudCommandOptions = GlobalCliOptions & {
   follow?: boolean;
   level?: string;
   branch?: string | number;
+  set?: string | number;
 };
 
 type Client = ReturnType<TonCommandRuntime['createClient']>;
 
 export const CLOUD_USAGE =
-  'ton cloud [list|show|kill|extend|logs|snapshot] [...args]';
+  'ton cloud [list|show|kill|extend|logs|snapshot|size] [...args]';
 
 const STATE_FILTERS: readonly CloudSandboxStateFilter[] = [
   'starting',
@@ -368,6 +369,17 @@ export const formatSnapshotsText = (
     );
     const failed = snaps.snapshots.filter((s) => s.error);
     for (const s of failed) lines.push(`  ${s.branch}: ${s.error}`);
+    // The build's steps (TON-209): the shown branch's last or running build.
+    const shown = (log && snaps.snapshots.find((s) => s.branch === log.branch)) || undefined;
+    if (shown?.buildSteps?.length) {
+      lines.push('');
+      lines.push(bold(`Build steps (${shown.branch}${shown.buildRequestId ? `, request ${shown.buildRequestId}` : ''}):`));
+      for (const st of shown.buildSteps) {
+        const mark = st.status === 'completed' ? 'ok ' : st.status === 'error' ? 'ERR' : st.status === 'skipped' ? '-- ' : st.status === 'running' ? '.. ' : '   ';
+        const dur = st.durationMs ? ` ${(st.durationMs / 1000).toFixed(1)}s` : '';
+        lines.push(`  ${paint(mark, st.status === 'error' ? 'bad' : 'muted', colorize)} ${st.label}${st.detail ? ` · ${st.detail}` : ''}${dur}`);
+      }
+    }
     lines.push(
       `  * default branch. A snapshot unused for ${formatSecondsShort(snaps.expireAfterSeconds)} is deleted; the next cloud thread rebuilds it.`
     );
@@ -378,6 +390,37 @@ export const formatSnapshotsText = (
     lines.push(bold(`Build log (${log.branch}, last ${tail.length} lines):`));
     for (const l of tail) lines.push(`  ${l}`);
   }
+  return lines.join('\n');
+};
+
+// ── Sizes ────────────────────────────────────────────────────────────────
+
+const mib = (n: number) => (n >= 1024 ? `${Math.round((n / 1024) * 10) / 10} GB` : `${n} MB`);
+
+/** The size ladder with the workspace default marked (`ton cloud size`). */
+export const formatCloudSizesText = (cfg: CloudConfig, colorize: boolean, changed: boolean): string => {
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const from = cfg.workspaceDefaultSize ? 'workspace default' : 'server default';
+  const lines = [bold(`Default cloud size: ${cfg.defaultSize} (${from})`)];
+  lines.push(
+    renderTable(
+      ['', 'SIZE', 'CPU', 'RAM', 'DISK', ...(cfg.ratesSet ? ['PER HOUR'] : [])],
+      cfg.sizes.map((s) => [
+        s.id === cfg.defaultSize ? '*' : '',
+        `${s.id}${s.label && s.label !== s.id ? ` (${s.label})` : ''}`,
+        `${s.vcpu} vCPU`,
+        mib(s.memoryMb),
+        mib(s.diskMb),
+        ...(cfg.ratesSet ? [s.ratePerHourMicros ? `$${(s.ratePerHourMicros / 1_000_000).toFixed(2)}` : '-'] : []),
+      ]),
+      colorize
+    )
+  );
+  lines.push(
+    changed
+      ? '  Applies to the next sandbox; a running one keeps its size. A project\'s own Cloud size still wins.'
+      : '  Change it with `ton cloud size --set <id>` (owners and admins; `--set default` = the server default). A project\'s own Cloud size wins.'
+  );
   return lines.join('\n');
 };
 
@@ -679,6 +722,31 @@ export const runCloudCommand = async (
         return 0;
       }
 
+      case 'size': {
+        // The workspace's default sandbox size (TON-209): read, or --set <id> (owners/admins;
+        // `--set default` = the deployment's). Project overrides win over it.
+        const raw = optString(options.set);
+        let cfg = await client.getCloudConfig();
+        if (raw !== undefined) {
+          const want = raw === 'default' ? '' : raw;
+          if (want && !cfg.sizes.some((s) => s.id === want)) {
+            throw new SilentError(`Unknown size "${want}". Sizes: ${cfg.sizes.map((s) => s.id).join(', ')}.`);
+          }
+          cfg = await client.setCloudDefaultSize(want);
+        }
+        if (json) {
+          writeJson(runtime, {
+            defaultSize: cfg.defaultSize,
+            workspaceDefaultSize: cfg.workspaceDefaultSize ?? '',
+            deploymentDefaultSize: cfg.deploymentDefaultSize ?? '',
+            sizes: cfg.sizes,
+          });
+          return 0;
+        }
+        writeLine(runtime, formatCloudSizesText(cfg, colorize, raw !== undefined));
+        return 0;
+      }
+
       default:
         throw new SilentError(`Unknown cloud subcommand "${subcommand}". Usage: ${CLOUD_USAGE}`);
     }
@@ -703,6 +771,7 @@ export const registerCloudCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('--level <level>', 'Lowest log level: debug | info | warn | error (logs)')
     .option('--branch <branch>', 'Branch whose snapshot to show the log of or rebuild (snapshot; default: the default branch)')
     .option('-y, --yes', 'Skip the end confirmation (kill; required with --ai)')
+    .option('--set <size>', 'Set the workspace default sandbox size: a size id, or default (size; owners and admins)')
     .action((args: string[] | undefined, options: CloudCommandOptions) =>
       runCloudCommand((args ?? []).map(String), options, runtime)
     );

@@ -1013,6 +1013,10 @@ type CloudSnapshotRow struct {
 	PendingDeletes   []CloudSnapshotDelete
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// BuildSteps / BuildRequestID: the last (or running) build's steps and its sandbox's request
+	// id (TON-209, migration 061).
+	BuildSteps     []protocol.CheckoutStep
+	BuildRequestID string
 
 	ServiceName string // joined
 }
@@ -1028,17 +1032,17 @@ type CloudSnapshotDelete struct {
 const cloudSnapshotCols = `c.id, c.workspace_id, c.repo, c.branch, c.is_default_branch, c.provider, c.service_id, c.size,
 	c.snapshot_ref, c.snapshot_at, c.snapshot_bytes, c.last_used_at, c.source_commit, c.other_repo_commits, c.inputs_hash,
 	c.status, c.trigger, c.pending_trigger, c.build_project_id, c.build_sandbox_id, c.build_started_at, c.build_finished_at,
-	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, COALESCE(cs.name, '')`
+	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, c.build_steps, c.build_request_id, COALESCE(cs.name, '')`
 
 const cloudSnapshotFrom = ` FROM cloud_snapshots c LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> ''`
 
 func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	var c CloudSnapshotRow
-	var pend, other []byte
+	var pend, other, steps []byte
 	if err := row.Scan(&c.ID, &c.WorkspaceID, &c.Repo, &c.Branch, &c.IsDefaultBranch, &c.Provider, &c.ServiceID, &c.Size,
 		&c.SnapshotRef, &c.SnapshotAt, &c.SnapshotBytes, &c.LastUsedAt, &c.SourceCommit, &other, &c.InputsHash,
 		&c.Status, &c.Trigger, &c.PendingTrigger, &c.BuildProjectID, &c.BuildSandboxID, &c.BuildStartedAt, &c.BuildFinishedAt,
-		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &c.ServiceName); err != nil {
+		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &steps, &c.BuildRequestID, &c.ServiceName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, ErrNotFound
 		}
@@ -1049,6 +1053,9 @@ func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	}
 	if len(other) > 2 {
 		_ = json.Unmarshal(other, &c.OtherRepoCommits)
+	}
+	if len(steps) > 2 {
+		_ = json.Unmarshal(steps, &c.BuildSteps)
 	}
 	return c, nil
 }
@@ -1152,7 +1159,8 @@ func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID,
 // StartCloudSnapshotBuild moves queued → building (CAS on status). false = someone else did.
 func (d *DB) StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error) {
 	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'building', build_sandbox_id = $2,
-		build_started_at = $3, build_finished_at = NULL, build_log = '', error = '', updated_at = NOW()
+		build_started_at = $3, build_finished_at = NULL, build_log = '', error = '', build_steps = '[]'::jsonb,
+		build_request_id = '', updated_at = NOW()
 		WHERE id = $1 AND status = 'queued'`, snapshotID, buildSandboxID, at.UTC())
 	if err != nil {
 		return false, err
@@ -1164,6 +1172,28 @@ func (d *DB) StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandb
 func (d *DB) SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET build_sandbox_id = $2, updated_at = NOW() WHERE id = $1`, snapshotID, sandboxID)
 	return err
+}
+
+// SetCloudSnapshotBuildSteps stores the running build's steps and its sandbox's request id.
+func (d *DB) SetCloudSnapshotBuildSteps(ctx context.Context, snapshotID string, steps []protocol.CheckoutStep, requestID string) error {
+	if steps == nil {
+		steps = []protocol.CheckoutStep{}
+	}
+	raw, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	_, err = d.pool.Exec(ctx, `UPDATE cloud_snapshots SET build_steps = $2, build_request_id = $3 WHERE id = $1`, snapshotID, raw, requestID)
+	return err
+}
+
+// GetCloudSnapshotByBuildRequest returns the snapshot whose last build ran in the sandbox with
+// requestID (a prebuild sandbox's detail shows that build's steps).
+func (d *DB) GetCloudSnapshotByBuildRequest(ctx context.Context, requestID string) (CloudSnapshotRow, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return CloudSnapshotRow{}, ErrNotFound
+	}
+	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.build_request_id = $1 LIMIT 1`, requestID))
 }
 
 // UpdateCloudSnapshotLog stores the running build log (tail-capped by the caller).
@@ -1345,12 +1375,33 @@ func (d *DB) ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done boo
 // FailStaleCloudSnapshotBuilds marks builds left in building by a dead process as failed
 // (keeping the previous snapshot). Returns how many.
 func (d *DB) FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
-		build_finished_at = NOW(), build_sandbox_id = '', updated_at = NOW() WHERE status = 'building' AND build_started_at < $1`, olderThan.UTC())
+	rows, err := d.querySnapshots(ctx, `c.status = 'building' AND c.build_started_at < $1`, olderThan.UTC())
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	var n int64
+	for _, r := range rows {
+		// The step that was running fails with the interruption; steps that never ran go (TON-209:
+		// a failed build must not show a live step forever).
+		steps := make([]protocol.CheckoutStep, 0, len(r.BuildSteps))
+		for _, st := range r.BuildSteps {
+			switch st.Status {
+			case protocol.CheckoutStepPending:
+				continue
+			case protocol.CheckoutStepRunning:
+				st.Status, st.Detail = protocol.CheckoutStepError, "interrupted: the server restarted"
+			}
+			steps = append(steps, st)
+		}
+		raw, _ := json.Marshal(steps)
+		tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
+			build_finished_at = NOW(), build_sandbox_id = '', build_steps = $2, updated_at = NOW() WHERE id = $1 AND status = 'building'`, r.ID, raw)
+		if err != nil {
+			return n, err
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
 }
 
 // ProjectIDsForRepo returns the projects of a workspace whose primary repo normalizes to repo.

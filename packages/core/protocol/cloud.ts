@@ -91,6 +91,8 @@ export interface CloudSize {
   memoryMb: number;
   diskMb: number;
   template?: string;
+  /** Running estimate at the deployment's rates (micro-USD per hour); absent = no rates set. */
+  ratePerHourMicros?: number;
 }
 
 export type CloudIsolation = "microvm" | "gvisor" | "container" | "none";
@@ -242,7 +244,16 @@ export interface CloudConfig {
   enabled: boolean;
   provider?: CloudProviderInfo;
   sizes: CloudSize[];
+  /** What new sandboxes get without a project override: the workspace default, else the deployment's. */
   defaultSize: string;
+  /** The deployment's default (TON618_CLOUD_DEFAULT_SIZE). */
+  deploymentDefaultSize?: string;
+  /** The workspace's own default (TON-209, Devices › Cloud); absent = the deployment's. */
+  workspaceDefaultSize?: string;
+  /** The caller is a workspace owner or admin (may change the workspace default). */
+  canSetDefaultSize?: boolean;
+  /** The operator set rates: sizes may show a price. */
+  ratesSet?: boolean;
   limits: CloudLimits;
   /** Sandboxes of the caller's workspace in creating|running|pausing|resuming. */
   running: number;
@@ -319,6 +330,21 @@ export interface CloudSandbox {
   /** Executions: create + every resume. */
   runs: number;
   error?: string;
+  /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */
+  setupSteps?: import("./targets").CheckoutStep[];
+}
+
+/**
+ * GET /api/threads/{id}/cloud-usage: every sandbox the thread used and its newest one, live or
+ * ended (TON-209). Cost fields are 0 when `showsCost` is false (viewers).
+ */
+export interface CloudThreadUsage {
+  sandboxes: number;
+  runs: number;
+  runSeconds: number;
+  costMicros: number;
+  showsCost: boolean;
+  latest?: CloudSandbox;
 }
 
 export interface CloudSandboxEvent {
@@ -443,6 +469,15 @@ export interface CloudSnapshot {
   error?: string;
   /** A usable snapshot exists (it may predate a failed or running build). */
   hasSnapshot: boolean;
+  /** Provider snapshot name ("ton618-<repo>-<hash>:<branch>"). */
+  name?: string;
+  /**
+   * The last (or running) build's steps (TON-209): start_sandbox, clone, initialize, scrub,
+   * snapshot, saved. A failed step carries the last lines of its log in `output`.
+   */
+  buildSteps?: import("./targets").CheckoutStep[];
+  /** The request id of the last build's sandbox. */
+  buildRequestId?: string;
 }
 
 /** GET /api/projects/{id}/cloud-snapshots: the primary repo's snapshots, default branch first. */
@@ -530,7 +565,13 @@ export function isCloudSandboxTerminal(state: CloudSandboxState): boolean {
 }
 
 /** Cloud turn error codes (TurnRecord.errorCode; the request id is TurnRecord.sandboxRequestId). */
-export type CloudTurnErrorCode = "sandbox_start_failed" | "out_of_credits" | "limit_reached" | "cloud_unavailable";
+export type CloudTurnErrorCode =
+  | "sandbox_start_failed"
+  | "out_of_credits"
+  | "limit_reached"
+  | "cloud_unavailable"
+  /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
+  | "harness_missing";
 
 /** GET /api/usage/summary → `cloud`: sandbox running time, count and cost over the range. */
 export interface CloudUsage {

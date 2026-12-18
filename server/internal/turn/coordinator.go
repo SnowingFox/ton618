@@ -1318,6 +1318,25 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Cloud sandbox (TON-203): resume or start the thread's sandbox, inject, hold it for the turn.
 	var cloud *cloudLaunch
 	if isCloudTarget(tgtCfg) {
+		// The route first (TON-209): a turn that can't run in a sandbox fails before one starts
+		// (and is billed). A sandbox runs only on a gateway route of the turn's user.
+		{
+			actor := TurnActingUser(thread, input.UserID)
+			var ri RouteInfo
+			c.cfgMu.RLock()
+			urf := c.userRouteFn
+			c.cfgMu.RUnlock()
+			if urf != nil {
+				ri = urf(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
+			} else {
+				ri = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+			}
+			if rerr := cloudRouteError(thread.Harness, ri, tokens != nil); rerr != nil {
+				res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(ri.RouteKind)})
+				c.failLaunch(l, rerr.Code, rerr)
+				return
+			}
+		}
 		cl, ok := c.openCloud(ctx, l, thread, tgtCfg, res)
 		if !ok {
 			return
@@ -1342,23 +1361,34 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				return
 			}
 			line := ierr.Error()
+			code := ErrorCodeCheckoutFailed
+			var he *cloudHarnessError
+			if errors.As(ierr, &he) {
+				line, code = he.line, protocol.CloudErrHarnessMissing
+			}
 			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
-			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
+			cl.rep.saveOnTurn(l.turnRecord.ID)
+			c.failLaunch(l, code, errors.New(line))
 			return
 		}
-		if inj.cwd != "" {
-			cl.rep.ready(inj.cwd)
-			if strings.TrimSpace(thread.WorktreePath) == "" && strings.TrimSpace(thread.Cwd) != inj.cwd {
-				thread.Cwd = inj.cwd
-				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.Cwd) != inj.cwd {
-					latest.Cwd = inj.cwd
-					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-						thread = updated
-					}
+		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
+		cl.codeNote = inj.codeNote
+		cl.rep.ready(cl.cwd())
+		cl.rep.saveOnTurn(l.turnRecord.ID)
+		// Persist the sandbox paths so nothing (git status, files, the next turn) reads a device
+		// path for a cloud thread: Cwd is the checkout root (or the empty workspace), the
+		// worktree stays in WorktreePath only (a linked worktree keeps Cwd at the repo root).
+		root := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
+		if strings.TrimSpace(thread.Cwd) != root || (inj.worktree == "" && strings.TrimSpace(thread.WorktreePath) != "") {
+			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
+				latest.Cwd = root
+				if inj.worktree == "" {
+					latest.WorktreePath = ""
+				}
+				if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+					thread = updated
 				}
 			}
-		} else {
-			cl.rep.ready("/workspace")
 		}
 		cliStart := time.Now()
 		cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
@@ -1451,15 +1481,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			effectiveCwd = strings.TrimSpace(thread.BotHome)
 		}
 	} else if cloud != nil {
-		// Cloud: the injection steps checked the project out (and switched to the branch).
+		// Cloud: the injection steps checked the project out (and switched to the branch). A
+		// cloud turn never runs in a device path (TON-209: a folder-only project's thread keeps
+		// its Mac cwd, which doesn't exist in the sandbox): the sandbox checkout, else the
+		// project checkout, else /workspace.
 		if cloud.project != nil {
 			systemInstructions = cloud.project.Instructions
 		}
-		if wt := strings.TrimSpace(thread.WorktreePath); wt != "" {
-			effectiveCwd = wt
-		} else if cwd := strings.TrimSpace(thread.Cwd); cwd != "" {
-			effectiveCwd = cwd
-		}
+		effectiveCwd = cloud.cwd()
 	} else if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
@@ -1806,10 +1835,32 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
+	// A subscription sign-in (Claude OAuth token, Codex auth.json) is never placed in a cloud
+	// sandbox (TON-209 guard; TON-210 proxies subscriptions through the gateway): the agent there
+	// could read it. Devices keep the web sign-in.
+	if cloud == nil && c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true
 		c.mu.Unlock()
+	}
+	if cloud != nil {
+		// In a cloud sandbox the harness runs only on the thread's ton618 route through the
+		// gateway (TON-209). Checked before the sandbox started; this is the backstop for a route
+		// whose gateway token couldn't be issued.
+		if rerr := cloudRouteError(thread.Harness, routeInfo, usedPlatformRelay); rerr != nil {
+			res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(routeInfo.RouteKind)})
+			c.failLaunch(l, rerr.Code, rerr)
+			return
+		}
+		for k, v := range cloudHarnessLock(thread.Harness, routeInfo) {
+			extraEnv[k] = v
+		}
+		if thread.Harness == protocol.HarnessOpenCode {
+			// opencode selects "<provider>/<model>": the gateway provider, the route's full id.
+			if m := cloudOpenCodeModel(routeInfo); m != "" {
+				routeInfo.Meta.ProviderModelID = m
+			}
+		}
 	}
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
 	if res.token == "" && tokens != nil && (remoteTarget(tgtCfg) || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {
@@ -1875,6 +1926,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 		if cloud != nil {
 			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudPushNote)
+			if cloud.codeNote != "" {
+				// No code in the sandbox: say why, once, so the agent tells the user instead of
+				// guessing (TON-209).
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n" + cloud.codeNote)
+			}
 		}
 	}
 

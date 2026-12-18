@@ -21,12 +21,13 @@ import type {
   CloudSandboxMetric,
   CloudSandboxPage,
   CloudService,
+  CloudThreadUsage,
   CloudServiceInput,
   CloudServiceTestResult,
   ListAdminCloudSandboxesParams,
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
-import { queryKeys } from "./keys";
+import { nextThreadSandbox, queryKeys } from "./keys";
 
 // ==================== Cloud sandboxes (TON-203) ====================
 // Contract: docs/cloud/CONTRACT.md. Live updates arrive as `cloud_sandbox.updated`,
@@ -133,6 +134,36 @@ export function useCloudSandboxLogs(
   });
 }
 
+/**
+ * Every sandbox the thread used ("This thread · 3 sandboxes · $0.09") and its newest one, live or
+ * ended (TON-209). Patched and refetched on cloud_sandbox.updated.
+ */
+export function useThreadCloudUsage(
+  threadId: string | null | undefined,
+  options?: QueryOptionOverrides<CloudThreadUsage, ReturnType<typeof queryKeys.cloud.threadUsage>>,
+) {
+  const api = useApi();
+  const key = threadId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.threadUsage(key),
+    queryFn: ({ signal }) => api.getThreadCloudUsage(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+/** Set the workspace's default sandbox size (owners/admins; "" = the deployment default). */
+export function useSetCloudDefaultSize() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudConfig, Error, { size: string }>({
+    mutationFn: ({ size }) => api.setCloudDefaultSize(size),
+    onSuccess: (cfg) => {
+      queryClient.setQueryData(queryKeys.cloud.config(), cfg);
+    },
+  });
+}
+
 /** Write a sandbox into every cached place it appears. */
 export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
@@ -144,9 +175,10 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
     prev ? { ...prev, sandbox: sb } : prev,
   );
   if (sb.threadId) {
-    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), () =>
-      sb.state === "killed" || sb.state === "failed" ? null : sb,
+    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
+      nextThreadSandbox(prev, sb),
     );
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
   }
 }
 

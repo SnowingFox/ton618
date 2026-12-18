@@ -35,6 +35,16 @@ type SetupJob struct {
 	WorkspaceID string
 	Repo        string // normalized remote
 	Branch      string
+	// Step reports the clone and initialize build steps (TON-209): ids SnapshotStepClone,
+	// SnapshotStepInit; status running|completed|skipped|error; detail ("main @ a1b2c3d",
+	// "skipped: no initialize script"). Nil-safe for callers that don't track steps.
+	Step func(id, status, detail string)
+}
+
+func (j SetupJob) Report(id, status, detail string) {
+	if j.Step != nil {
+		j.Step(id, status, detail)
+	}
 }
 
 // SetupResult is a finished setup.
@@ -53,6 +63,13 @@ type RepoInfo struct {
 	InputsHash func(ctx context.Context, branch string) string
 	// Enabled: "Use cloud snapshots" (environment toggle).
 	Enabled bool
+}
+
+// BuildSizer is an optional SetupRunner extension: the size a project's sandboxes start with now
+// (its environment's override, "" = none). A build uses it, else the workspace default, else the
+// deployment's: the same precedence the setup-inputs hash uses (TON-209).
+type BuildSizer interface {
+	ProjectSize(ctx context.Context, projectID string) string
 }
 
 // SetSetupRunner wires the setup runner (nil disables prebuilds).
@@ -78,21 +95,29 @@ func (s *Service) SnapshotsSupported() bool {
 	return false
 }
 
+// PlannedBuild is the snapshot build PlanSnapshots queued ("" ID = none).
+type PlannedBuild struct {
+	ID     string
+	Branch string
+}
+
 // PlanSnapshots decides, at thread start, which prebuild to queue (design: the default branch on
 // first use or when its inputs changed; a branch snapshot only when the branch's inputs differ
-// from the default branch's). It never blocks the turn.
-func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo, branch string) {
+// from the default branch's). It never blocks the turn. It returns the build it queued (the
+// branch one when both were), so the thread can link to it (TON-209).
+func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo, branch string) PlannedBuild {
+	var out PlannedBuild
 	if !repo.Enabled || repo.Repo == "" || s.setupRunner() == nil || !s.SnapshotsSupported() {
-		return
+		return out
 	}
 	def := repo.DefaultBranch
 	if def == "" {
-		return
+		return out
 	}
 	mainRow, err := s.db.EnsureCloudSnapshot(ctx, newSnapshotID(), workspaceID, repo.Repo, def, true)
 	if err != nil {
 		s.logf("cloud: ensure snapshot %s@%s: %v", repo.Repo, def, err)
-		return
+		return out
 	}
 	defHash := ""
 	if repo.InputsHash != nil {
@@ -101,29 +126,34 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	switch {
 	case mainRow.SnapshotRef == "" && (mainRow.Status == string(protocol.CloudSnapshotNone) || mainRow.Status == string(protocol.CloudSnapshotMissing)):
 		s.QueuePrebuild(ctx, projectID, mainRow.ID, protocol.CloudTriggerFirstUse)
+		out = PlannedBuild{ID: mainRow.ID, Branch: def}
 	case mainRow.SnapshotRef != "" && defHash != "" && mainRow.InputsHash != "" && defHash != mainRow.InputsHash:
 		s.QueuePrebuild(ctx, projectID, mainRow.ID, protocol.CloudTriggerLockfile)
+		out = PlannedBuild{ID: mainRow.ID, Branch: def}
+	case mainRow.SnapshotRef == "" && (mainRow.Status == string(protocol.CloudSnapshotQueued) || mainRow.Status == string(protocol.CloudSnapshotBuilding)):
+		out = PlannedBuild{ID: mainRow.ID, Branch: def} // already building: link to it
 	}
 	if branch == "" || branch == def || repo.InputsHash == nil {
-		return
+		return out
 	}
 	brHash := repo.InputsHash(ctx, branch)
 	if brHash == "" || brHash == defHash {
-		return // same setup inputs: reuse the default-branch snapshot
+		return out // same setup inputs: reuse the default-branch snapshot
 	}
 	existing, err := s.db.GetCloudSnapshotByKey(ctx, workspaceID, repo.Repo, branch)
 	if err == nil && existing.SnapshotRef != "" && existing.InputsHash == brHash {
-		return
+		return out
 	}
 	brRow, err := s.db.EnsureCloudSnapshot(ctx, newSnapshotID(), workspaceID, repo.Repo, branch, false)
 	if err != nil {
-		return
+		return out
 	}
 	trigger := protocol.CloudTriggerBranch
 	if brRow.SnapshotRef != "" {
 		trigger = protocol.CloudTriggerLockfile
 	}
 	s.QueuePrebuild(ctx, projectID, brRow.ID, trigger)
+	return PlannedBuild{ID: brRow.ID, Branch: branch}
 }
 
 // RebuildSnapshot queues a manual rebuild of a branch's snapshot (default branch when "").
@@ -210,6 +240,136 @@ func (l *buildLog) String() string {
 	return l.b.String()
 }
 
+// buildSteps records a prebuild's steps (TON-209): start sandbox → clone → initialize → scrub →
+// snapshot → saved, each with status, duration and detail, stored on the snapshot row (live, so
+// the project page shows them while building) and on the build sandbox (/devices/cloud).
+type buildSteps struct {
+	s          *Service
+	snapshotID string
+	logs       *buildLog
+	mu         sync.Mutex
+	steps      []protocol.CheckoutStep
+	started    map[string]time.Time
+	requestID  string
+}
+
+var buildStepLabels = map[string]string{
+	protocol.SnapshotStepStart:    "Start sandbox",
+	protocol.SnapshotStepClone:    "Clone repository",
+	protocol.SnapshotStepInit:     "Run initialize script",
+	protocol.SnapshotStepScrub:    "Scrub secrets",
+	protocol.SnapshotStepSnapshot: "Take snapshot",
+	protocol.SnapshotStepSaved:    "Save snapshot",
+}
+
+func newBuildSteps(s *Service, snapshotID string, logs *buildLog) *buildSteps {
+	b := &buildSteps{s: s, snapshotID: snapshotID, logs: logs, started: map[string]time.Time{}}
+	for _, id := range []string{protocol.SnapshotStepStart, protocol.SnapshotStepClone, protocol.SnapshotStepInit,
+		protocol.SnapshotStepScrub, protocol.SnapshotStepSnapshot, protocol.SnapshotStepSaved} {
+		b.steps = append(b.steps, protocol.CheckoutStep{ID: id, Label: buildStepLabels[id], Status: protocol.CheckoutStepPending})
+	}
+	return b
+}
+
+// set updates one step (label "" keeps it) and persists the list.
+func (b *buildSteps) set(id, label, status, detail string) {
+	now := b.s.now()
+	b.mu.Lock()
+	for i := range b.steps {
+		st := &b.steps[i]
+		if st.ID != id {
+			continue
+		}
+		if label != "" {
+			st.Label = label
+		}
+		if detail != "" {
+			st.Detail = detail
+		}
+		switch status {
+		case protocol.CheckoutStepRunning:
+			st.StartedAt = now.UTC().Format(time.RFC3339Nano)
+			b.started[id] = now
+		case protocol.CheckoutStepCompleted, protocol.CheckoutStepError, protocol.CheckoutStepSkipped:
+			if st.Status == protocol.CheckoutStepError && status == protocol.CheckoutStepError && st.Output != "" {
+				break // already failed with its log tail
+			}
+			st.CompletedAt = now.UTC().Format(time.RFC3339Nano)
+			if t, ok := b.started[id]; ok && status != protocol.CheckoutStepSkipped {
+				st.DurationMS = now.Sub(t).Milliseconds()
+			}
+			if status == protocol.CheckoutStepError {
+				st.Output = lastLogLines(b.logs.String(), 12)
+			}
+		}
+		st.Status = status
+	}
+	steps := append([]protocol.CheckoutStep(nil), b.steps...)
+	reqID := b.requestID
+	b.mu.Unlock()
+	_ = b.s.db.SetCloudSnapshotBuildSteps(context.Background(), b.snapshotID, steps, reqID)
+	b.s.snapshotChanged(context.Background(), b.snapshotID, false)
+}
+
+// failRunning marks the running step failed (or the first pending one when none runs).
+func (b *buildSteps) failRunning(detail string) {
+	b.mu.Lock()
+	id, already := "", ""
+	for _, st := range b.steps {
+		if st.Status == protocol.CheckoutStepError && already == "" {
+			already = st.ID
+		}
+		if st.Status == protocol.CheckoutStepRunning && id == "" {
+			id = st.ID
+		}
+	}
+	if id == "" && already == "" {
+		for _, st := range b.steps {
+			if st.Status == protocol.CheckoutStepPending {
+				id = st.ID
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+	if already != "" {
+		// The runner already reported the failed step (with its reason): keep it, and attach
+		// the log tail to it.
+		id, detail = already, ""
+	}
+	if id != "" {
+		b.set(id, "", protocol.CheckoutStepError, detail)
+	}
+	// Steps after a failure never ran: drop their pending rows.
+	b.mu.Lock()
+	kept := b.steps[:0]
+	for _, st := range b.steps {
+		if st.Status != protocol.CheckoutStepPending {
+			kept = append(kept, st)
+		}
+	}
+	b.steps = kept
+	steps := append([]protocol.CheckoutStep(nil), b.steps...)
+	reqID := b.requestID
+	b.mu.Unlock()
+	_ = b.s.db.SetCloudSnapshotBuildSteps(context.Background(), b.snapshotID, steps, reqID)
+}
+
+func (b *buildSteps) list() []protocol.CheckoutStep {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]protocol.CheckoutStep(nil), b.steps...)
+}
+
+// lastLogLines is the tail of a build log (timestamps kept) for a failed step.
+func lastLogLines(log string, n int) string {
+	lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
 // runBuild executes one queued build: a prebuild sandbox runs the setup, is snapshotted and
 // killed; the snapshot replaces the key's previous one. Returns the pending trigger ("" = done).
 func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
@@ -224,9 +384,12 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	if ok, err := s.db.StartCloudSnapshotBuild(ctx, snapshotID, "", s.now()); err != nil || !ok {
 		return ""
 	}
-	s.snapshotChanged(ctx, snapshotID, false)
 	logs := &buildLog{}
+	steps := newBuildSteps(s, snapshotID, logs)
+	_ = s.db.SetCloudSnapshotBuildSteps(ctx, snapshotID, steps.list(), "")
+	s.snapshotChanged(ctx, snapshotID, false)
 	logs.Line(fmt.Sprintf("prebuild %s@%s (trigger %s)", snap.Repo, snap.Branch, snap.Trigger))
+	var buildSandboxID string
 	finish := func(r db.CloudSnapshotResult) string {
 		r.Log = logs.String()
 		r.FinishedAt = s.now()
@@ -234,42 +397,70 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		if err != nil {
 			s.logf("cloud: finish prebuild %s: %v", snapshotID, err)
 		}
+		if buildSandboxID != "" {
+			// The build sandbox's detail reads its steps from the snapshot (by request id).
+			if row, err := s.db.GetCloudSandbox(context.Background(), buildSandboxID); err == nil {
+				s.emit(row)
+			}
+		}
 		s.snapshotChanged(context.Background(), snapshotID, false)
 		return pending
 	}
+	fail := func(detail, errMsg string) string {
+		logs.Line(errMsg)
+		steps.failRunning(detail)
+		return finish(db.CloudSnapshotResult{OK: false, Error: errMsg})
+	}
+	steps.set(protocol.SnapshotStepStart, "", protocol.CheckoutStepRunning, "")
 	st, err := s.Ensure(ctx, StartRequest{WorkspaceID: snap.WorkspaceID, ProjectID: snap.BuildProjectID, Kind: protocol.CloudSandboxKindPrebuild,
-		Size: firstNonEmpty(snap.Size, s.cfg.DefaultSize), NoSnapshot: true,
+		Size: s.buildSize(ctx, runner, snap), NoSnapshot: true,
 		Progress: func(stage, message string, sb *db.CloudSandboxRow) {
 			if sb != nil && sb.ID != "" {
+				buildSandboxID = sb.ID
 				_ = s.db.SetCloudSnapshotBuildSandbox(context.Background(), snapshotID, sb.ID)
+				if steps.requestID == "" && sb.RequestID != "" {
+					steps.mu.Lock()
+					steps.requestID = sb.RequestID
+					steps.mu.Unlock()
+					steps.set(protocol.SnapshotStepStart, "", protocol.CheckoutStepRunning, "request "+sb.RequestID)
+				}
 			}
 			logs.Line(message)
 		}})
 	if err != nil {
-		logs.Line("couldn't start a sandbox: " + err.Error())
 		var ge *GateError
-		if errors.As(err, &ge) {
+		if errors.As(err, &ge) && ge.RequestID != "" {
 			logs.Line("request id " + ge.RequestID)
 		}
-		return finish(db.CloudSnapshotResult{OK: false, Error: "couldn't start a sandbox: " + err.Error()})
+		return fail(lastLine(err.Error()), "couldn't start a sandbox: "+err.Error())
 	}
+	buildSandboxID = st.Row.ID
+	steps.mu.Lock()
+	steps.requestID = st.Row.RequestID
+	steps.mu.Unlock()
 	_ = s.db.SetCloudSnapshotBuildSandbox(ctx, snapshotID, st.Row.ID)
 	release := s.Hold(ctx, st, "prebuild", "")
 	killBuild := func() {
 		release(context.Background())
 		_, _ = s.Kill(context.Background(), st.Row.ID, Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndPrebuildDone)
 	}
+	sizeLabel := st.Row.Size
+	if sz, ok := s.cfg.SizeByID(st.Row.Size); ok {
+		sizeLabel = sz.Label
+	}
+	steps.set(protocol.SnapshotStepStart, "", protocol.CheckoutStepCompleted, strings.Trim(sizeLabel+" · request "+st.Row.RequestID, " ·"))
 	logs.Line(fmt.Sprintf("sandbox %s (request id %s) on %s", st.Row.ID, st.Row.RequestID, st.Row.ServiceID))
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupStarted, Data: map[string]any{"repo": snap.Repo, "branch": snap.Branch}})
 	t0 := s.now()
-	res, err := runner.RunSetup(ctx, st, SetupJob{ProjectID: snap.BuildProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch}, logs.Line)
+	steps.set(protocol.SnapshotStepClone, "Clone "+repoShortName(snap.Repo), protocol.CheckoutStepRunning, snap.Branch)
+	res, err := runner.RunSetup(ctx, st, SetupJob{ProjectID: snap.BuildProjectID, WorkspaceID: snap.WorkspaceID, Repo: snap.Repo, Branch: snap.Branch,
+		Step: func(id, status, detail string) { steps.set(id, "", status, detail) }}, logs.Line)
 	_ = s.db.UpdateCloudSnapshotLog(ctx, snapshotID, logs.String())
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupFinished,
 		Data: map[string]any{"ok": err == nil, "duration_ms": s.now().Sub(t0).Milliseconds(), "error": errString(err)}})
 	if err != nil {
-		logs.Line("setup failed: " + err.Error())
 		killBuild()
-		return finish(db.CloudSnapshotResult{OK: false, Error: "setup failed: " + err.Error()})
+		return fail(lastLine(err.Error()), "setup failed: "+err.Error())
 	}
 	e := s.entry(st.Row.ServiceID)
 	var sn Snapshotter
@@ -279,31 +470,76 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	}
 	if !ok || !e.driver.Capabilities().Snapshots {
 		killBuild()
-		return finish(db.CloudSnapshotResult{OK: false, Error: "this service can't take snapshots"})
+		steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepSkipped, "skipped: no snapshot to take")
+		return fail("this service can't take snapshots", "this service can't take snapshots")
 	}
-	logs.Line("taking snapshot")
 	name := SnapshotName(snap.WorkspaceID, snap.Repo, snap.Branch)
 	logs.Line("scrubbing secrets")
+	steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepRunning, "")
 	if err := runner.Scrub(ctx, st, logs.Line); err != nil {
 		logs.Line("scrub failed: " + err.Error())
 		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSnapshotFailed, Data: map[string]any{"error": "scrub: " + err.Error()}})
 		killBuild()
-		return finish(db.CloudSnapshotResult{OK: false, Error: "couldn't verify the secrets scrub: " + err.Error()})
+		return fail("couldn't verify the scrub", "couldn't verify the secrets scrub: "+err.Error())
 	}
+	steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepCompleted, "verified")
+	logs.Line("taking snapshot " + name)
+	steps.set(protocol.SnapshotStepSnapshot, "", protocol.CheckoutStepRunning, name)
 	ref, cres, err := sn.CreateSnapshot(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, SnapshotSpec{Name: name, Memory: false})
 	if err != nil {
-		logs.Line("snapshot failed: " + err.Error())
 		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSnapshotFailed, ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(err), cres.ProviderRequestID),
 			Data: map[string]any{"error": err.Error()}})
 		killBuild()
-		return finish(db.CloudSnapshotResult{OK: false, Error: "snapshot failed: " + err.Error()})
+		return fail(lastLine(err.Error()), "snapshot failed: "+err.Error())
 	}
+	steps.set(protocol.SnapshotStepSnapshot, "", protocol.CheckoutStepCompleted, "")
 	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSnapshotSaved, ProviderRequestID: cres.ProviderRequestID,
 		Data: map[string]any{"snapshot_ref": ref.Ref, "size_bytes": ref.SizeBytes, "snapshot_id": snapshotID}})
 	logs.Line("snapshot " + ref.Ref)
+	saved := name
+	if ref.SizeBytes > 0 {
+		saved += " · " + formatBytes(ref.SizeBytes)
+	}
+	steps.set(protocol.SnapshotStepSaved, "Saved", protocol.CheckoutStepCompleted, saved)
 	killBuild()
 	return finish(db.CloudSnapshotResult{OK: true, Provider: st.Row.Provider, ServiceID: st.Row.ServiceID, Size: st.Row.Size, SnapshotRef: ref.Ref,
 		SnapshotAt: s.now(), Bytes: ref.SizeBytes, SourceCommit: res.SourceCommit, OtherRepoCommits: res.OtherRepoCommits, InputsHash: res.InputsHash})
+}
+
+// buildSize is the size a build runs at: the project's override, else the workspace default,
+// else the deployment's. Never the previous build's size, so a changed default rebuilds at it.
+func (s *Service) buildSize(ctx context.Context, runner SetupRunner, snap db.CloudSnapshotRow) string {
+	if bs, ok := runner.(BuildSizer); ok && snap.BuildProjectID != "" {
+		if sz := strings.TrimSpace(bs.ProjectSize(ctx, snap.BuildProjectID)); sz != "" {
+			if _, ok := s.cfg.SizeByID(sz); ok {
+				return sz
+			}
+		}
+	}
+	return firstNonEmpty(s.WorkspaceDefaultSize(ctx, snap.WorkspaceID), s.cfg.DefaultSize)
+}
+
+// repoShortName is "acme/web" from "github.com/acme/web".
+func repoShortName(repo string) string {
+	if i := strings.Index(repo, "/"); i >= 0 && strings.Contains(repo[:i], ".") {
+		return repo[i+1:]
+	}
+	return repo
+}
+
+// formatBytes is "1.2 GB", "340 MB", "12 KB".
+func formatBytes(n int64) string {
+	const k = 1024.0
+	f := float64(n)
+	switch {
+	case f >= k*k*k:
+		return fmt.Sprintf("%.1f GB", f/(k*k*k))
+	case f >= k*k:
+		return fmt.Sprintf("%.0f MB", f/(k*k))
+	case f >= k:
+		return fmt.Sprintf("%.0f KB", f/k)
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func newSnapshotID() string { return randomID("snp_", 20) }
@@ -408,4 +644,17 @@ func (s *Service) RecoverBuilds(ctx context.Context) {
 			s.startBuild(r.ID)
 		}
 	}
+}
+
+// PrebuildSteps is a prebuild sandbox's build steps (from the snapshot it built, matched by
+// request id; nil for thread sandboxes or a build that has since been replaced).
+func (s *Service) PrebuildSteps(ctx context.Context, r db.CloudSandboxRow) []protocol.CheckoutStep {
+	if r.Kind != string(protocol.CloudSandboxKindPrebuild) || r.RequestID == "" {
+		return nil
+	}
+	snap, err := s.db.GetCloudSnapshotByBuildRequest(ctx, r.RequestID)
+	if err != nil {
+		return nil
+	}
+	return snap.BuildSteps
 }

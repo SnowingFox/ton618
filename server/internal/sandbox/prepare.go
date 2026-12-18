@@ -63,31 +63,52 @@ var HarnessInstall = map[string][2]string{
 	"opencode":    {"opencode", "npm install -g --no-audit --no-fund opencode-ai"},
 }
 
-// EnsureHarness installs the harness CLI in the sandbox when it is missing (root, global).
-func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string) (installed bool, err error) {
+// HarnessResult says what EnsureHarness found: the CLI and whether it had to install it.
+type HarnessResult struct {
+	Binary    string // "opencode"
+	Installed bool
+}
+
+// EnsureHarness checks that the harness CLI is in the sandbox and installs it (root, global,
+// through the template's npm registry) when it is missing (TON-209: a missing CLI must fail the
+// turn early with a clear line, never with "fork/exec …: no such file or directory").
+func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string) (HarnessResult, error) {
 	h, ok := HarnessInstall[harness]
 	if !ok {
-		return false, nil
+		return HarnessResult{}, nil
 	}
+	out := HarnessResult{Binary: h[0]}
 	e := s.entry(st.Row.ServiceID)
 	if e == nil || e.driver == nil || e.driver.Capabilities().Isolation == IsolationNone {
-		return false, nil
+		return out, nil
 	}
-	script := `if command -v ` + h[0] + ` >/dev/null 2>&1 || [ -x /usr/local/bin/` + h[0] + ` ]; then echo present; exit 0; fi
-command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
-` + h[1] + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
-echo installed`
+	script := harnessScript(h[0], h[1])
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn,
 		ExecSpec{Cmd: []string{"/bin/bash", "-c", script}, User: "root", Cwd: "/", Timeout: 6 * time.Minute})
 	if err != nil {
-		return false, err
+		return out, err
 	}
 	if res.ExitCode != 0 {
-		return false, fmt.Errorf("install %s: exit %d: %s", h[0], res.ExitCode, lastLine(firstNonEmpty(res.Stderr, res.Stdout, "failed")))
+		return out, fmt.Errorf("install %s: exit %d: %s", h[0], res.ExitCode, lastLine(firstNonEmpty(res.Stderr, res.Stdout, "failed")))
 	}
-	return strings.Contains(res.Stdout, "installed"), nil
+	out.Installed = strings.Contains(res.Stdout, "installed")
+	return out, nil
+}
+
+// harnessScript finds bin (PATH, /usr/local/bin, npm's global bin), else installs it with
+// install and checks it runs. Prints "present" or "installed"; exit 4 = no npm, 5 = install
+// failed, 6 = installed but not runnable.
+func harnessScript(bin, install string) string {
+	return `find_bin() { command -v ` + bin + ` >/dev/null 2>&1 && return 0; [ -x /usr/local/bin/` + bin + ` ] && return 0
+  p=$(npm prefix -g 2>/dev/null) && [ -x "$p/bin/` + bin + `" ] && { ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + `; return 0; }
+  return 1; }
+if find_bin; then echo present; exit 0; fi
+command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
+` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
+find_bin || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
+echo installed`
 }
 
 // prepare makes the sandbox ready for the agent (see prepareScript).

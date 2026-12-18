@@ -46,7 +46,7 @@ Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sa
 
 ## Injection (after every create or resume, in this order)
 
-Each step is a `thread.checkoutStatus.steps` entry with a stable id:
+Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every step is listed on every start** (TON-209): a step with nothing to do has status `skipped` and its reason in `detail` ("skipped: ton618 has no git remote (its folder is on MacBook)", "skipped: inputs unchanged", "skipped: no startup entries"). The block is also kept on the turn (`TurnRecord.setupStatus`), so every turn shows its own steps after a reload. A cloud turn never runs in a device path: its cwd is the sandbox worktree, else the project checkout, else `/workspace`. When the sandbox has no project code (no project, no git remote, an empty project), `sandbox.noCode`/`noCodeReason` say why and the agent brief says it in one line.
 
 | # | Step id | Label | What happens |
 |---|---|---|---|
@@ -59,7 +59,11 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id:
 | 7 | `startup:<name>` | Start \<entry\> | Startup entries |
 | — | — | — | The conversation continues through TON-141 carry-over (server-side) |
 
-`sandbox_request` and `sandbox_start` / `sandbox_resume` come before these; `agent_restart` replaces `agent_bootstrap` after a filesystem-only resume.
+`sandbox_request` and `sandbox_start` / `sandbox_resume` (or `sandbox_reuse`, "Use running sandbox", for a later turn on the same sandbox) come before these, then `snapshot`: "Restore snapshot <name>" (detail `a1b2c3d · 1.2 GB · 2d old`), or skipped "No snapshot yet" (building one in the background), "Snapshot unavailable (404)" (set up from scratch), or why snapshots don't apply. `agent_restart` replaces `agent_bootstrap` after a filesystem-only resume. A harness CLI that isn't in the sandbox is installed in `harness_config`; when that fails the turn ends early with `errorCode: "harness_missing"` ("OpenCode isn't available in this cloud sandbox").
+
+**Snapshot builds** record their steps on the snapshot (`CloudSnapshot.buildSteps`, `buildRequestId`): `start_sandbox`, `clone` (detail `main @ a1b2c3d`), `initialize` (skipped without a script), `scrub`, `snapshot`, `saved` (detail `<name> · 1.2 GB`), live while building. A failed step keeps the last lines of the build log in `output`; later steps are dropped. A prebuild sandbox's detail returns the same steps as `CloudSandbox.setupSteps`. The thread that queued a build carries `sandbox.snapshotBuildId`/`snapshotBuildBranch` for its "Building a snapshot for main in the background · View" line.
+
+**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Devices › Cloud) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
 
 ## States
 
@@ -103,6 +107,8 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /cloud/sandboxes/{id}/kill` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
+| `GET /threads/{id}/cloud-usage` | thread readers | own thread | `CloudThreadUsage` (sandbox count, runs, time, cost, newest sandbox live or ended; costs only for full viewers) |
+| `PATCH /cloud/default-size {size}` | workspace owners and admins | **no** | `CloudConfig` (422 `unknown_size` off the ladder; `""` = deployment default) |
 | `GET /projects/{id}/cloud-snapshots` | project readers | read | `CloudProjectSnapshots` (the primary repo's snapshots, default branch first) |
 | `GET /projects/{id}/cloud-snapshots/{snapshotId}/log` | project readers | read | `{log}` |
 | `POST /projects/{id}/cloud-snapshots/rebuild {branch?}` (no branch = default) | project editors | **no** | `CloudSnapshot` |
@@ -135,7 +141,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 
 `sandbox_status.status` is one of `requesting`, `starting`, `resuming`, `connecting`, `ready`, `failed`, `unavailable`. Reducers mirror it onto `TurnRecord.sandboxStatus` until `ready`.
 
-`keys.ts` patches the list, detail, thread-sandbox and admin caches on `cloud_sandbox.updated`.
+`keys.ts` patches the list, detail, thread-sandbox, thread-usage and admin caches on `cloud_sandbox.updated`. The thread's live sandbox only moves forward: a newer sandbox replaces an ended one, and a late event about an older sandbox is ignored. The keep-alive heartbeat (new `expiresAt`) and the meter (run time, cost) broadcast too.
 
 ## Transcript (persisted, survives reloads)
 
