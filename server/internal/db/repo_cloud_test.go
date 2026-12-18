@@ -143,7 +143,7 @@ func TestCloudSandboxLifecycleRows(t *testing.T) {
 			t.Fatalf("search %q: %d %v", q, len(page), err)
 		}
 	}
-	n, err := store.CountRunningCloudSandboxes(ctx, db.DefaultWorkspaceID)
+	n, err := store.CountRunningCloudSandboxes(ctx, db.DefaultWorkspaceID, "")
 	if err != nil || n < 1 {
 		t.Fatalf("count running: %d %v", n, err)
 	}

@@ -690,8 +690,23 @@ export interface ThreadCheckoutStatus {
   sandbox?: CheckoutSandboxInfo;
 }
 
-/** Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.steps. */
-export type CheckoutSandboxStepId = "sandbox_request" | "sandbox_start" | "sandbox_resume" | "agent_restart";
+/**
+ * Stable ids of the cloud steps in ThreadCheckoutStatus.steps, in order: sandbox_request,
+ * sandbox_start | sandbox_resume, then the injection steps (docs/cloud/CONTRACT.md "Injection").
+ * `startup:<name>` repeats per startup entry.
+ */
+export type CheckoutSandboxStepId =
+  | "sandbox_request"
+  | "sandbox_start"
+  | "sandbox_resume"
+  | "agent_restart"
+  | "agent_bootstrap"
+  | "git_fetch"
+  | "git_checkout"
+  | "env_inject"
+  | "harness_config"
+  | "refresh"
+  | "startup";
 
 export interface CheckoutSandboxInfo {
   sandboxId: string;

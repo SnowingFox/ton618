@@ -910,10 +910,10 @@ func (d *DB) ListLiveCloudSandboxes(ctx context.Context) ([]CloudSandboxRow, err
 
 // CountRunningCloudSandboxes counts a workspace's sandboxes that hold compute (creating,
 // running, pausing, resuming; paused ones don't count, like E2B concurrency).
-func (d *DB) CountRunningCloudSandboxes(ctx context.Context, workspaceID string) (int, error) {
+func (d *DB) CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error) {
 	var n int
 	err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1
-		AND state IN ('requested','creating','running','pausing','resuming')`, workspaceID).Scan(&n)
+		AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, workspaceID, excludeID).Scan(&n)
 	return n, err
 }
 

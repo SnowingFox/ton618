@@ -239,6 +239,14 @@ const (
 	CheckoutStepSandboxStart   = "sandbox_start"   // "Start sandbox" (detail "E2B · default · Large" or "from snapshot · 6h old")
 	CheckoutStepSandboxResume  = "sandbox_resume"  // "Resume sandbox"
 	CheckoutStepAgentRestart   = "agent_restart"   // "Restart agent" (filesystem-only resume)
+	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
+	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
+	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
+	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
+	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
+	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
+	CheckoutStepStartup        = "startup"         // "Start <entry>" (one per entry: id startup:<name>)
 )
 
 // Active reports whether the checkout is still in progress.

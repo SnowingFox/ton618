@@ -233,7 +233,7 @@ export interface CloudLimits {
   idleAfterSeconds: number;
   pausedRetentionSeconds: number;
   maxRunSeconds: number;
-  /** A snapshot unused this long expires (14 days by default). */
+  /** A snapshot unused this long expires (7 days by default). */
   snapshotExpireAfterSeconds: number;
 }
 
@@ -406,7 +406,8 @@ export interface CloudSandboxLogPage {
 // ---------------------------------------------------------------------------
 // Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
 // One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
-// that started no sandbox for 14 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires.
+// that started no sandbox for 7 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
+// named snapshots: name from the repo, tag from the branch.
 // Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
 // ---------------------------------------------------------------------------
 
@@ -429,7 +430,7 @@ export interface CloudSnapshot {
   sizeBytes?: number;
   snapshotAt?: string;
   lastUsedAt?: string;
-  /** (lastUsedAt ?? snapshotAt) + expire-after: show "expires in 9d". */
+  /** (lastUsedAt ?? snapshotAt) + expire-after: show "expires in 5d". */
   expiresAt?: string;
   provider?: string;
   serviceId?: string;
@@ -454,7 +455,7 @@ export interface CloudProjectSnapshots {
   repo?: string;
   defaultBranch?: string;
   snapshots: CloudSnapshot[];
-  /** Unused-expiry window in seconds (14 days by default). */
+  /** Unused-expiry window in seconds (7 days by default). */
   expireAfterSeconds: number;
 }
 

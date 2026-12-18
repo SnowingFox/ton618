@@ -1,0 +1,355 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// Store is the slice of *db.DB the service uses (tests may wrap it).
+type Store interface {
+	ListCloudServices(ctx context.Context) ([]db.CloudServiceRow, error)
+	GetCloudService(ctx context.Context, id string) (db.CloudServiceRow, error)
+	UpsertCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool) (db.CloudServiceRow, error)
+	SetCloudServiceHealth(ctx context.Context, id string, h db.CloudServiceHealthUpdate) error
+	CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error)
+
+	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
+	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
+	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
+	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
+	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
+	MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error
+	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
+	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
+	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
+
+	EnsureCloudSnapshot(ctx context.Context, id, workspaceID, repo, branch string, isDefault bool) (db.CloudSnapshotRow, error)
+	GetCloudSnapshot(ctx context.Context, id string) (db.CloudSnapshotRow, error)
+	GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (db.CloudSnapshotRow, error)
+	ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]db.CloudSnapshotRow, error)
+	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
+	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
+	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger string) (db.CloudSnapshotRow, bool, error)
+	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
+	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
+	UpdateCloudSnapshotLog(ctx context.Context, snapshotID, log string) error
+	FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r db.CloudSnapshotResult) (string, error)
+	TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error
+	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error
+	SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, pend []db.CloudSnapshotDelete) error
+	ExpireCloudSnapshot(ctx context.Context, snapshotID string) (db.CloudSnapshotRow, error)
+	ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]db.OrphanSnapshotDelete, error)
+	ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error
+	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
+	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
+}
+
+// Billing is what the service needs from billing (admission + metering).
+type Billing interface {
+	// AdmitSandbox checks credits before a sandbox starts or resumes.
+	AdmitSandbox(ctx context.Context, workspaceID string) (ok bool, code, message string)
+	// RecordSandboxUsage bills one metered window (idempotent on key).
+	RecordSandboxUsage(ctx context.Context, u SandboxUsage) error
+}
+
+// SandboxUsage is one metered window.
+type SandboxUsage struct {
+	WorkspaceID    string
+	SandboxID      string
+	ThreadID       string
+	RequestID      string
+	Seconds        int64
+	VCPU           int
+	MemoryMB       int
+	Micros         int64
+	From, To       time.Time
+	IdempotencyKey string
+}
+
+// NoopBilling admits everything and bills nothing.
+type NoopBilling struct{}
+
+func (NoopBilling) AdmitSandbox(context.Context, string) (bool, string, string) { return true, "", "" }
+func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error      { return nil }
+
+// NodeTokens mints the scoped token a sandbox's daemon registers with.
+type NodeTokens interface {
+	IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error)
+	RevokeNodeTokens(ctx context.Context, nodeID string) error
+}
+
+// Nodes reports whether a sandbox's daemon is connected.
+type Nodes interface {
+	Connected(nodeID string) bool
+}
+
+// Options wire a Service.
+type Options struct {
+	Store     Store
+	Config    Config
+	Factories map[ProviderID]DriverFactory
+	Billing   Billing
+	Tokens    NodeTokens
+	Nodes     Nodes
+	// Scope labels sandboxes this server owns (orphan GC only kills sandboxes with its scope).
+	Scope string
+	// ServerWSURL is what daemons inside sandboxes dial (/ws/nodes on the public URL).
+	ServerWSURL string
+	// PublicURLMissing reports a provider that needs a public URL the server doesn't have.
+	PublicURLMissing func(provider string) bool
+	// OnSandbox is called after every sandbox change (WS broadcast).
+	OnSandbox func(s protocol.CloudSandbox)
+	// OnSnapshot is called after a snapshot change (WS broadcast); deleted = expired.
+	OnSnapshot func(snap protocol.CloudSnapshot, projectIDs []string, deleted bool)
+	// OnServiceChange is called when a service's health changes.
+	OnServiceChange func()
+	// Clock overrides time.Now (tests).
+	Clock  func() time.Time
+	Logger *log.Logger
+	// DaemonCommand is the command line that starts the agent inside a sandbox
+	// (default: ton618-daemon sandbox).
+	DaemonCommand []string
+}
+
+// Service owns cloud sandboxes: records, the state machine, service choice and failover,
+// lifecycle policy, metering and reconciliation.
+type Service struct {
+	db               Store
+	cfg              Config
+	factories        map[ProviderID]DriverFactory
+	billing          Billing
+	tokens           NodeTokens
+	nodes            Nodes
+	scope            string
+	serverWS         string
+	publicURLMissing func(string) bool
+	onSandbox        func(protocol.CloudSandbox)
+	onSnapshot       func(protocol.CloudSnapshot, []string, bool)
+	onServiceChange  func()
+	clock            func() time.Time
+	log              *log.Logger
+	daemonCmd        []string
+
+	mu       sync.Mutex
+	services map[string]*svcEntry
+	order    []string
+	conns    map[string]Conn // sandbox id → live connection (access token in memory)
+	leases   map[string]*lease
+	building map[string]bool // snapshot ids being built in this process
+	setup    SetupRunner
+	saver    WorkSaver
+
+	stop chan struct{}
+	wg   sync.WaitGroup
+}
+
+// New builds a Service. Call LoadServices before use and Start to run its loops.
+func New(o Options) *Service {
+	if o.Billing == nil {
+		o.Billing = NoopBilling{}
+	}
+	if o.Clock == nil {
+		o.Clock = time.Now
+	}
+	if len(o.DaemonCommand) == 0 {
+		o.DaemonCommand = []string{"ton618-daemon", "sandbox"}
+	}
+	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
+		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
+		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
+		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*lease{}, building: map[string]bool{},
+		stop: make(chan struct{})}
+}
+
+func (s *Service) now() time.Time { return s.clock() }
+
+// Config returns the effective config.
+func (s *Service) Config() Config { return s.cfg }
+
+// Scope returns the scope label.
+func (s *Service) Scope() string { return s.scope }
+
+// NodeIDFor is the node id a sandbox's daemon registers as.
+func NodeIDFor(sandboxID string) string { return "sandbox-" + sandboxID }
+
+// SandboxIDFromNode returns the sandbox id of a sandbox node ("" when it isn't one).
+func SandboxIDFromNode(nodeID string) string {
+	if strings.HasPrefix(nodeID, "sandbox-") {
+		return strings.TrimPrefix(nodeID, "sandbox-")
+	}
+	return ""
+}
+
+// Errors the gate returns (wrapped); the coordinator maps them to turn error codes.
+var (
+	ErrCloudOff       = errors.New("cloud is not set up on this server")
+	ErrOutOfCredits   = errors.New("out of credits")
+	ErrLimitReached   = errors.New("too many running cloud sandboxes")
+	ErrNoService      = errors.New("no cloud service can start a sandbox right now")
+	ErrStartFailed    = errors.New("couldn't start a cloud sandbox")
+	ErrAgentTimeout   = errors.New("the agent inside the sandbox did not connect")
+	ErrNotThreadOwner = errors.New("sandbox belongs to another thread")
+)
+
+// GateError carries the request id and the turn error code for a failed start.
+type GateError struct {
+	Code      string // protocol.CloudErr*
+	RequestID string
+	SandboxID string
+	Err       error
+}
+
+func (e *GateError) Error() string { return e.Err.Error() }
+func (e *GateError) Unwrap() error { return e.Err }
+
+// --- views ---
+
+// View renders a row for the API.
+func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
+	e := s.entry(r.ServiceID)
+	v := protocol.CloudSandbox{
+		ID: r.ID, WorkspaceID: r.WorkspaceID, OwnerUserID: r.OwnerUserID, OwnerName: r.OwnerName, Kind: protocol.CloudSandboxKind(r.Kind),
+		ThreadID: r.ThreadID, ProjectID: r.ProjectID, ProjectName: r.ProjectName, Provider: r.Provider, ProviderLabel: ProviderLabel(r.Provider),
+		ServiceID: r.ServiceID, ServiceName: r.ServiceName, RequestID: r.RequestID, ProviderRef: r.ProviderRef, Region: r.Region,
+		Template: r.Template, StartedFrom: r.StartedFrom, Size: r.Size, VCPU: r.VCPU, MemoryMB: r.MemoryMB, DiskMB: r.DiskMB,
+		State: r.State, StateReason: r.StateReason, Busy: r.BusyHolder != "", PauseMode: r.PauseMode,
+		AgentConnected: r.AgentConnectedAt != nil, RequestedAt: rfc(r.RequestedAt), StartedAt: rfcPtr(r.StartedAt),
+		LastRunningAt: rfcPtr(r.LastRunningAt), LastActiveAt: rfcPtr(r.LastActiveAt), ExpiresAt: rfcPtr(r.ExpiresAt),
+		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
+		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
+		Unavailable: r.Unavailable,
+	}
+	if v.ServiceName == "" && e != nil {
+		v.ServiceName = e.row.Name
+	}
+	if r.ThreadID != "" {
+		v.Thread = &protocol.CloudThreadRef{ID: r.ThreadID, Code: r.ThreadCode, Title: r.ThreadTitle}
+	}
+	if r.Unavailable && r.State.Live() {
+		v.ServiceProblem = s.serviceProblem(e)
+	}
+	v.Display = protocol.SandboxDisplay(r.State, r.Unavailable)
+	return v
+}
+
+// EventView renders an event for the API.
+func EventView(e db.CloudEventRow) protocol.CloudSandboxEvent {
+	return protocol.CloudSandboxEvent{ID: e.ID, SandboxID: e.SandboxID, Type: e.Type, FromState: e.FromState, ToState: e.ToState,
+		Reason: e.Reason, ActorKind: e.ActorKind, ActorID: e.ActorID, ActorName: e.ActorName, TurnID: e.TurnID, Run: e.ExecutionSeq,
+		RequestID: e.RequestID, ProviderRequestID: e.ProviderRequestID, ServiceID: e.ServiceID, ServiceName: e.ServiceName,
+		Data: e.Data, At: rfc(e.At)}
+}
+
+func (s *Service) emit(r db.CloudSandboxRow) {
+	if s.onSandbox != nil {
+		s.onSandbox(s.View(r))
+	}
+}
+
+// logSandbox logs one line about a sandbox, always with its request id.
+func (s *Service) logSandbox(r db.CloudSandboxRow, format string, args ...any) {
+	s.logf("cloud: sandbox=%s request_id=%s service=%s: %s", r.ID, r.RequestID, r.ServiceID, fmt.Sprintf(format, args...))
+}
+
+// transition is TransitionCloudSandbox with the change broadcast.
+func (s *Service) transition(ctx context.Context, r db.CloudSandboxRow, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
+	out, err := s.db.TransitionCloudSandbox(ctx, r.ID, r.StateVersion, to, patch, ev)
+	if err != nil {
+		return r, err
+	}
+	s.emit(out)
+	return out, nil
+}
+
+// forceTransition ignores the version (policy/reconciler decisions made on a fresh read).
+func (s *Service) forceTransition(ctx context.Context, id string, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
+	out, err := s.db.TransitionCloudSandbox(ctx, id, -1, to, patch, ev)
+	if err != nil {
+		return out, err
+	}
+	s.emit(out)
+	return out, nil
+}
+
+func strp(s string) *string           { return &s }
+func intp(n int) *int                 { return &n }
+func boolp(b bool) *bool              { return &b }
+func timep(t time.Time) *time.Time    { return &t }
+func timepp(t *time.Time) **time.Time { return &t }
+func nilTime() **time.Time            { var t *time.Time; return &t }
+
+// conn returns the cached connection of a sandbox, else one built from its row.
+func (s *Service) conn(r db.CloudSandboxRow) Conn {
+	s.mu.Lock()
+	c, ok := s.conns[r.ID]
+	s.mu.Unlock()
+	if ok {
+		return c
+	}
+	return Conn{Ref: r.ProviderRef, Domain: r.ProviderDomain, AccessToken: r.AccessToken}
+}
+
+func (s *Service) setConn(id string, c Conn) {
+	s.mu.Lock()
+	s.conns[id] = c
+	s.mu.Unlock()
+}
+
+func (s *Service) dropConn(id string) {
+	s.mu.Lock()
+	delete(s.conns, id)
+	s.mu.Unlock()
+}
+
+// Start runs the policy/reconcile, health and expiry loops until Stop.
+func (s *Service) Start() {
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		s.loop(s.cfg.HealthEvery, func(ctx context.Context) { s.HealthCheckAll(ctx) })
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.loop(s.cfg.ReconcileEvery, func(ctx context.Context) { s.Reconcile(ctx) })
+	}()
+}
+
+func (s *Service) loop(every time.Duration, fn func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { <-s.stop; cancel() }()
+	fn(ctx)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			fn(ctx)
+		}
+	}
+}
+
+// Stop ends the loops (sandboxes keep their provider TTLs and act on their own).
+func (s *Service) Stop() {
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
+	s.mu.Lock()
+	for _, l := range s.leases {
+		l.stopHeartbeat()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}

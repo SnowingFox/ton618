@@ -28,8 +28,38 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
   - **Prebuilds**:
     - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
     - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
-  - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 336h, i.e. 14 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
+  - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
+  - **E2B named snapshots**: the name comes from the repo and the tag from the branch, giving `ton618-<repo-slug>:<branch-slug>` (sanitized, with a hash suffix when truncated).
+    - Create with `POST /sandboxes/{id}/snapshots {name}`.
+    - Start a sandbox with `templateID` = the snapshot id.
+    - Delete with `DELETE /templates/{id}`.
+    - A rebuild takes a new snapshot under the same name, then deletes the old build.
   - **Evicted by the service**: lookups fall back, the row is marked `missing`, and a rebuild is queued only for the default branch.
+
+## The sandbox is stateless
+
+Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sandbox at its timeout: 5 minutes after the last turn, with a heartbeat keeping it alive while a turn runs. `TON618_CLOUD_IDLE_ACTION=pause` keeps it instead, and the paused retention then applies.
+
+- At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
+- Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
+- The next sandbox gets everything back through injection.
+
+## Injection (after every create or resume, in this order)
+
+Each step is a `thread.checkoutStatus.steps` entry with a stable id:
+
+| # | Step id | Label | What happens |
+|---|---|---|---|
+| 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register |
+| 2 | `git_fetch` | Fetch \<repo\> | Clone (from template) or `git fetch` (from snapshot). Credentials come from the `node.credential` helper; no token on disk |
+| 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
+| 4 | `env_inject` | Write project secrets | Project env vars and secrets go into a protected file outside the repos (`0600`, sourced by shells). Values are never shown. They are scrubbed before every snapshot, and a prebuild fails if the scrub can't be verified |
+| 5 | `harness_config` | Configure harness | Thread harness config, MCP and instructions (detail "MCP · instructions") |
+| 6 | `refresh` | Run refresh / Run setup | `initialize` from the template. From a snapshot, `refresh` runs only if the setup or lockfile inputs differ from the snapshot's (detail "skipped: inputs unchanged") |
+| 7 | `startup:<name>` | Start \<entry\> | Startup entries |
+| — | — | — | The conversation continues through TON-141 carry-over (server-side) |
+
+`sandbox_request` and `sandbox_start` / `sandbox_resume` come before these; `agent_restart` replaces `agent_bootstrap` after a filesystem-only resume.
 
 ## States
 
@@ -51,7 +81,7 @@ End reasons: `request`, `retention`, `idle` (idle action = kill), `max_run`, `th
 Event types:
 - Lifecycle: `requested`, `admission_refused`, `creating`, `created`, `create_failed`, `create_attempt_failed`, `pausing`, `paused`, `pause_refused`, `resuming`, `resumed`, `killing`, `killed`, `updated`.
 - Agent and service: `agent_connected`, `agent_disconnected`, `service_unavailable`, `service_available`.
-- Turns and user actions: `turn_started`, `turn_ended`, `extended`.
+- Turns and user actions: `turn_started`, `turn_ended`, `extended`, `wip_pushed`, `wip_failed`.
 - Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
 Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`.
@@ -139,12 +169,13 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
-| `TON618_CLOUD_IDLE_ACTION` | `pause` (or `kill`) |
-| `TON618_CLOUD_IDLE_AFTER` | `5m` |
-| `TON618_CLOUD_PAUSED_RETENTION` | `168h` |
+| `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
+| `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
+| `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
+| `TON618_CLOUD_PAUSED_RETENTION` | `168h` (only with `IDLE_ACTION=pause`) |
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
-| `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `336h` (14 days unused, then deleted) |
+| `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 

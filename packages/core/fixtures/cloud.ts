@@ -56,11 +56,11 @@ export const fixtureFsOnlyCapabilities: CloudProviderInfo = {
 
 const limits = {
   maxRunning: 5,
-  idleAction: "pause" as const,
+  idleAction: "kill" as const,
   idleAfterSeconds: 300,
   pausedRetentionSeconds: 7 * 86400,
   maxRunSeconds: 24 * 3600,
-  snapshotExpireAfterSeconds: 14 * 86400,
+  snapshotExpireAfterSeconds: 7 * 86400,
 };
 
 // ---------------------------------------------------------------------------
@@ -560,7 +560,7 @@ export const fixtureLogs: CloudSandboxLogPage = {
 // Snapshots (git-keyed): every status, default branch first
 // ---------------------------------------------------------------------------
 
-const EXPIRE_AFTER_MIN = 14 * 24 * 60;
+const EXPIRE_AFTER_MIN = 7 * 24 * 60;
 const snapBase = {
   repo: "github.com/acme/web",
   provider: "e2b",
@@ -605,8 +605,8 @@ export const fixtureSnapshotBranchReady: CloudSnapshot = {
   sourceCommit: "9f8e7d6c5b4a",
   sizeBytes: 1.3 * 1024 ** 3,
   snapshotAt: at(3 * 24 * 60),
-  lastUsedAt: at(5 * 24 * 60),
-  expiresAt: inMin(EXPIRE_AFTER_MIN - 5 * 24 * 60),
+  lastUsedAt: at(2 * 24 * 60),
+  expiresAt: inMin(EXPIRE_AFTER_MIN - 2 * 24 * 60),
   trigger: "branch",
 };
 
@@ -631,9 +631,9 @@ export const fixtureSnapshotBranchMissing: CloudSnapshot = {
   status: "missing",
   hasSnapshot: false,
   sourceCommit: "1b2c3d4e5f60",
-  snapshotAt: at(10 * 24 * 60),
-  lastUsedAt: at(10 * 24 * 60),
-  expiresAt: inMin(EXPIRE_AFTER_MIN - 10 * 24 * 60),
+  snapshotAt: at(5 * 24 * 60),
+  lastUsedAt: at(5 * 24 * 60),
+  expiresAt: inMin(EXPIRE_AFTER_MIN - 5 * 24 * 60),
   error: "The service no longer has this snapshot",
 };
 
@@ -653,7 +653,7 @@ export const fixtureProjectSnapshots: CloudProjectSnapshots = {
   enabled: true,
   repo: "github.com/acme/web",
   defaultBranch: "main",
-  expireAfterSeconds: 14 * 86400,
+  expireAfterSeconds: 7 * 86400,
   snapshots: [fixtureSnapshotMainReady, fixtureSnapshotBranchReady, fixtureSnapshotBranchFailed, fixtureSnapshotBranchMissing],
 };
 
@@ -673,7 +673,7 @@ export const fixtureProjectSnapshotsUnsupported: CloudProjectSnapshots = {
   enabled: true,
   repo: "github.com/acme/web",
   defaultBranch: "main",
-  expireAfterSeconds: 14 * 86400,
+  expireAfterSeconds: 7 * 86400,
   snapshots: [],
 };
 
@@ -781,8 +781,13 @@ export const fixtureCheckoutFromSnapshot: ThreadCheckoutStatus = {
   steps: [
     { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 200 },
     { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "from snapshot · main @ a1b2c3d", durationMs: 910 },
-    { id: "fetch", label: "Update acme/web", status: "completed", detail: "ton/fix-login · 3 new commits", durationMs: 640 },
-    { id: "refresh", label: "Run refresh", status: "completed", command: "pnpm install", detail: "lockfile unchanged: skipped", durationMs: 350 },
+    { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 1400 },
+    { id: "git_fetch", label: "Fetch acme/web", status: "completed", detail: "3 new commits", durationMs: 640 },
+    { id: "git_checkout", label: "Switch to ton/fix-login", status: "completed", durationMs: 90 },
+    { id: "env_inject", label: "Write project secrets", status: "completed", detail: "4 variables", durationMs: 40 },
+    { id: "harness_config", label: "Configure harness", status: "completed", detail: "MCP · instructions", durationMs: 60 },
+    { id: "refresh", label: "Run refresh", status: "completed", detail: "skipped: inputs unchanged" },
+    { id: "startup:dev", label: "Start dev", status: "completed", command: "pnpm dev", durationMs: 2100 },
   ],
 };
 
@@ -808,8 +813,12 @@ export const fixtureCheckoutFromScratch: ThreadCheckoutStatus = {
   steps: [
     { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 180 },
     { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "E2B · default · Large", durationMs: 1240 },
-    { id: "clone", label: "Clone acme/web", status: "running", detail: "ton/fix-login", percent: 42 },
-    { id: "initialize", label: "Run setup", status: "pending", command: "pnpm install" },
+    { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 1500 },
+    { id: "git_fetch", label: "Fetch acme/web", status: "running", detail: "Receiving objects", percent: 42 },
+    { id: "git_checkout", label: "Switch to ton/fix-login", status: "pending", detail: "new from main" },
+    { id: "env_inject", label: "Write project secrets", status: "pending" },
+    { id: "harness_config", label: "Configure harness", status: "pending" },
+    { id: "refresh", label: "Run setup", status: "pending", command: "pnpm install" },
   ],
 };
 
