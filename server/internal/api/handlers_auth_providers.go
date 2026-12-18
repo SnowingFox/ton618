@@ -75,6 +75,12 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	api.Get("/invitations/pending", s.handleListPendingInvitations)
 	api.Post("/invitations/{id}/accept", s.handleAcceptInvitation)
 	api.Post("/invitations/{id}/decline", s.handleDeclineInvitation)
+	// Invite links (TON-197): the token only ever travels in POST bodies, never in a path.
+	api.Get("/workspaces/{id}/invite-links", s.handleListWorkspaceInviteLinks)
+	api.Post("/workspaces/{id}/invite-links", s.handleCreateWorkspaceInviteLink)
+	api.Delete("/workspaces/{id}/invite-links/{linkId}", s.handleRevokeWorkspaceInviteLink)
+	api.Post("/invite-links/lookup", s.handleLookupInviteLink)
+	api.Post("/invite-links/accept", s.handleAcceptInviteLink)
 
 	// Shared & personal Skills (importable from ~/.claude, ~/.codex, ~/.agents & synced to machines)
 	api.Get("/skills", s.handleListWorkspaceSkills)
@@ -696,9 +702,11 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 	if p.Kind != auth.PrincipalLocalOwner {
 		// The role is re-read from workspace_members here, not taken from the principal: a
 		// member finishing onboarding inside someone else's team changes only their own profile
-		// and preferences, never the workspace or its invitations (TON-105, TON-18).
+		// and preferences, never the workspace or its invitations (TON-105, TON-18). Onboarding
+		// sets up your own workspace, so only its owner's answers apply: an admin who just joined
+		// a team (by invite link or email, TON-197) doesn't rename it or turn it personal.
 		role, err := s.memberRole(ctx, activeWS, uid)
-		if err != nil || !auth.Role(role).AtLeast(auth.RoleAdmin) {
+		if err != nil || auth.Role(role) != auth.RoleOwner {
 			wsID = ""
 		}
 	}

@@ -292,7 +292,7 @@ func (s *Server) handleRemoveWorkspaceMember(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	if err := s.db.RemoveWorkspaceMember(r.Context(), wsID, targetUserID); err != nil {
+	if err := s.db.RemoveWorkspaceMember(r.Context(), wsID, targetUserID, p.UserID); err != nil {
 		handleDBError(w, err, "member not found")
 		return
 	}

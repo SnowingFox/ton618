@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useAuthMe,
+  useAuthProviders,
   useBootstrap,
   useCreateWorkspaceInvitation,
   useRemoveWorkspaceMember,
@@ -44,6 +45,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { SettingsPageHeader } from "./settings-page-header";
+import { WorkspaceInviteLinks } from "./workspace-invite-links";
 
 function getInitials(name: string, email?: string): string {
   const src = name.trim() || email?.split("@")[0] || "U";
@@ -71,6 +73,7 @@ function formatDate(iso?: string): string {
  */
 export function WorkspaceSettings(): React.JSX.Element {
   const authMe = useAuthMe();
+  const providers = useAuthProviders();
   const bootstrap = useBootstrap();
   const workspacesQuery = useWorkspaces();
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
@@ -172,7 +175,11 @@ export function WorkspaceSettings(): React.JSX.Element {
       { workspaceId, input: { email, role: inviteRole } },
       {
         onSuccess: (inv) => {
-          toast.success(`Invitation sent to ${inv.email}`);
+          toast.success(
+            inviteEmails
+              ? `Invitation sent to ${inv.email}`
+              : `Invited ${inv.email}. They'll see it when they sign in with that address.`,
+          );
           setInviteEmail("");
           setInviteRole("member");
         },
@@ -180,6 +187,10 @@ export function WorkspaceSettings(): React.JSX.Element {
       },
     );
   };
+
+  // Email invitations reach the person only when this server sends mail (TON-197); without
+  // it they still work, the person finds the invitation when they sign in with that address.
+  const inviteEmails = providers.data?.inviteEmails ?? false;
 
   const currentKind = workspace?.kind ?? "personal";
   const currentVisibility = workspace?.defaultThreadVisibility ?? "workspace";
@@ -189,7 +200,7 @@ export function WorkspaceSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Workspace"
-        description="Manage workspace identity, thread privacy defaults, team members, and pending invitations."
+        description="Manage workspace identity, thread privacy defaults, team members, invite links and invitations."
         actions={
           !canAdmin && workspace ? (
             <Pill tone="neutral">
@@ -501,10 +512,17 @@ export function WorkspaceSettings(): React.JSX.Element {
         </SettingsCard>
       </SettingsSection>
 
+      {/* Invite links (TON-197): admins only, the list holds usable links. */}
+      {canAdmin && <WorkspaceInviteLinks workspaceId={workspaceId} />}
+
       {/* Invitations */}
       <SettingsSection
         title="Invitations"
-        description="Invite teammates by email. Sending an invitation automatically enables team mode."
+        description={
+          inviteEmails
+            ? "Invite teammates by email. Sending an invitation automatically enables team mode."
+            : "Invite teammates by email address. This server doesn't send email, so they see the invitation when they sign in with that address. Use an invite link to share it yourself."
+        }
       >
         <SettingsCard>
           {canAdmin && (
@@ -559,7 +577,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                   ) : (
                     <>
                       <Send className="size-3.5" />
-                      <span>Send invite</span>
+                      <span>{inviteEmails ? "Send invite" : "Invite"}</span>
                     </>
                   )}
                 </Button>

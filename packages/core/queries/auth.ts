@@ -10,6 +10,7 @@ import type {
   ChangePasswordInput,
   CreateWorkspaceInput,
   CreateWorkspaceInvitationInput,
+  CreateWorkspaceInviteLinkInput,
   ImportMCPServersInput,
   ImportWorkspaceSkillsInput,
   PasswordLoginInput,
@@ -23,7 +24,9 @@ import type {
   EmailOtpVerifyResult,
   LocalDiscoveryResult,
   OnboardingCompleteInput,
+  InviteLinkInfo,
   WorkspaceInvitation,
+  WorkspaceInviteLink,
   WorkspaceMember,
   WorkspaceSkill,
 } from "../protocol/auth";
@@ -62,6 +65,8 @@ export const workspaceKeys = {
   invitations: (workspaceId: string) =>
     ["workspaces", workspaceId, "invitations"] as const,
   pendingInvitations: ["invitations", "pending"] as const,
+  inviteLinks: (workspaceId: string) =>
+    ["workspaces", workspaceId, "invite-links"] as const,
   skills: ["skills"] as const,
 };
 
@@ -388,6 +393,113 @@ export function useDeclineInvitation() {
         queryKey: workspaceKeys.pendingInvitations,
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
+    },
+  });
+}
+
+// ==================== Invite links (TON-197) ====================
+
+/** The workspace's live invite links (admins only). */
+export function useWorkspaceInviteLinks(
+  workspaceId: string | undefined,
+  options?: Overrides<
+    WorkspaceInviteLink[],
+    ReturnType<typeof workspaceKeys.inviteLinks>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: workspaceKeys.inviteLinks(workspaceId ?? ""),
+    queryFn: ({ signal }) => api.listWorkspaceInviteLinks(workspaceId!, signal),
+    enabled: combineEnabled(Boolean(workspaceId), options?.enabled),
+  });
+}
+
+export function useCreateWorkspaceInviteLink() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    WorkspaceInviteLink,
+    Error,
+    { workspaceId: string; input: CreateWorkspaceInviteLinkInput }
+  >({
+    mutationFn: ({ workspaceId, input }) =>
+      api.createWorkspaceInviteLink(workspaceId, input),
+    onSuccess: (link, { workspaceId }) => {
+      queryClient.setQueryData<WorkspaceInviteLink[]>(
+        workspaceKeys.inviteLinks(workspaceId),
+        (prev) =>
+          Array.isArray(prev)
+            ? [link, ...prev.filter((l) => l.id !== link.id)]
+            : prev,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.inviteLinks(workspaceId),
+      });
+      // A personal workspace becomes a team when someone is invited.
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.all, exact: true });
+    },
+  });
+}
+
+export function useRevokeWorkspaceInviteLink() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { workspaceId: string; linkId: string }>({
+    mutationFn: ({ workspaceId, linkId }) =>
+      api.revokeWorkspaceInviteLink(workspaceId, linkId),
+    onSuccess: (_void, { workspaceId, linkId }) => {
+      queryClient.setQueryData<WorkspaceInviteLink[]>(
+        workspaceKeys.inviteLinks(workspaceId),
+        (prev) =>
+          Array.isArray(prev) ? prev.filter((l) => l.id !== linkId) : prev,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.inviteLinks(workspaceId),
+      });
+    },
+  });
+}
+
+/** A short, non-reversible cache key for an invite token (FNV-1a), so the token itself never
+ * lands in a query key, devtool or cache dump while two links still get separate entries. */
+export function inviteTokenCacheKey(token: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/** What an invite link opens (workspace, inviter, role). */
+export function useInviteLinkInfo(token: string | undefined) {
+  const api = useApi();
+  return useQuery<InviteLinkInfo, Error>({
+    queryKey: ["invite-links", "lookup", token ? inviteTokenCacheKey(token) : ""],
+    queryFn: ({ signal }) => api.lookupInviteLink(token!, signal),
+    enabled: Boolean(token),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+export function useAcceptInviteLink() {
+  const api = useApi();
+  const { workspaceWs } = useCore();
+  const queryClient = useQueryClient();
+  return useMutation<InviteLinkInfo, Error, string>({
+    mutationFn: (token) => api.acceptInviteLink(token),
+    onSuccess: (info) => {
+      useWorkspaceStore.getState().setActiveWorkspaceId(info.workspaceId);
+      const status = workspaceWs.getStatus();
+      if (status !== "idle" && status !== "closed") {
+        workspaceWs.reconnect();
+      }
+      queryClient.removeQueries({ queryKey: ["invite-links", "lookup"] });
+      void queryClient.invalidateQueries();
     },
   });
 }

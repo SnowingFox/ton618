@@ -45,6 +45,7 @@ export { SignInPage } from "./settings/signin-page";
 export { CliAuthPage } from "./settings/cli-auth-page";
 export { OnboardingPage } from "./onboarding/onboarding-page";
 export { InvitationsPage } from "./onboarding/invitations-page";
+export { InviteLinkPage } from "./onboarding/invite-link-page";
 export { BillingSettings } from "./settings/billing-settings";
 export { WorkspaceSettings } from "./settings/workspace-settings";
 export { LarkIntegrationPage } from "./settings/connectors/lark-integration-page";

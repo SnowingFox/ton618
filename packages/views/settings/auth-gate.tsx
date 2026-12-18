@@ -6,6 +6,8 @@ import {
   DISMISSED_INVITES_STORAGE_KEY,
   InvitationsPage,
 } from "../onboarding/invitations-page";
+import { captureInviteToken, INVITE_LINK_PATH } from "../onboarding/invite-link-model";
+import { InviteLinkPage } from "../onboarding/invite-link-page";
 import { OnboardingPage } from "../onboarding/onboarding-page";
 import { CliAuthPage } from "./cli-auth-page";
 import { LarkBindPage } from "./lark-bind-page";
@@ -37,7 +39,7 @@ function AuthCheckSplash(): React.JSX.Element {
 
 /**
  * Renders bare full-screen auth/onboarding routes (/signin, /cli-auth, /invitations,
- * /onboarding, /lark/bind) outside the app shell and routes remote users through sign-in,
+ * /onboarding, /lark/bind, /invite) outside the app shell and routes remote users through sign-in,
  * pending invitations, and onboarding. Local mode never interrupts normal app usage.
  */
 export function AuthGate({
@@ -54,7 +56,8 @@ export function AuthGate({
   const onInvitations = pathname === "/invitations";
   const onOnboarding = pathname === "/onboarding";
   const onLarkBind = pathname === "/lark/bind";
-  const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding || onLarkBind;
+  const onInviteLink = pathname === INVITE_LINK_PATH;
+  const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding || onLarkBind || onInviteLink;
 
   const providers = useAuthProviders({
     enabled: !onSignIn,
@@ -85,6 +88,9 @@ export function AuthGate({
 
   React.useEffect(() => {
     if (signedOut) {
+      // An invite link's token rides in the fragment: keep it in this tab (sessionStorage)
+      // before sign-in, so the return path below is just /invite (TON-197).
+      if (location.pathname === INVITE_LINK_PATH) captureInviteToken();
       const back = `${location.pathname}${location.search}`;
       navigate(`/signin?return=${encodeURIComponent(back)}`, { replace: true });
       return;
@@ -112,6 +118,7 @@ export function AuthGate({
     if (me.isLoading) return <AuthCheckSplash />;
     if (onCliAuth) return <CliAuthPage />;
     if (onLarkBind) return <LarkBindPage />;
+    if (onInviteLink) return <InviteLinkPage />;
     if (onInvitations) return <InvitationsPage />;
     return <OnboardingPage />;
   }

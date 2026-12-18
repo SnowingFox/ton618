@@ -92,7 +92,8 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 			return p, true
 		}
 		path := r.URL.Path
-		if strings.HasPrefix(path, "/api/auth/") || path == "/api/workspaces" || strings.HasPrefix(path, "/api/invitations/") {
+		if strings.HasPrefix(path, "/api/auth/") || path == "/api/workspaces" || strings.HasPrefix(path, "/api/invitations/") ||
+			strings.HasPrefix(path, "/api/invite-links/") {
 			// Account routes work for a person outside any team (sign-in, invitations), so a
 			// workspace they are not a member of is dropped, never kept: the principal falls back
 			// to their own default workspace with its role (TON-118, review A3).

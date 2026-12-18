@@ -221,6 +221,8 @@ import type {
   GitHubAppStatus,
   GitHubInstallation,
   WorkspaceInvitation,
+  WorkspaceInviteLink,
+  InviteLinkInfo,
   WorkspaceMember,
   WorkspaceSkill,
   WorkspaceUser,
@@ -871,6 +873,14 @@ export type UpdateWorkspaceInput = Partial<{
 export interface CreateWorkspaceInvitationInput {
   email: string;
   role?: "admin" | "member";
+}
+
+export interface CreateWorkspaceInviteLinkInput {
+  role?: "admin" | "member";
+  /** 1–30, default 7. */
+  expiresInDays?: number;
+  /** Unset or 0 = no limit. */
+  maxUses?: number;
 }
 
 export interface ImportWorkspaceSkillsInput {
@@ -2869,6 +2879,50 @@ export class Ton618ApiClient {
   declineInvitation(id: string): Promise<void> {
     return this.request<void>(`/api/invitations/${enc(id)}/decline`, {
       method: "POST",
+    });
+  }
+
+  // Invite links (TON-197). The token only travels in POST bodies, never in a URL path.
+  async listWorkspaceInviteLinks(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceInviteLink[]> {
+    const data = await this.request<unknown>(
+      `/api/workspaces/${enc(workspaceId)}/invite-links`,
+      { signal },
+    );
+    return asArray<WorkspaceInviteLink>(data);
+  }
+
+  createWorkspaceInviteLink(
+    workspaceId: string,
+    input: CreateWorkspaceInviteLinkInput,
+  ): Promise<WorkspaceInviteLink> {
+    return this.request<WorkspaceInviteLink>(
+      `/api/workspaces/${enc(workspaceId)}/invite-links`,
+      { method: "POST", body: input },
+    );
+  }
+
+  revokeWorkspaceInviteLink(workspaceId: string, linkId: string): Promise<void> {
+    return this.request<void>(
+      `/api/workspaces/${enc(workspaceId)}/invite-links/${enc(linkId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  lookupInviteLink(token: string, signal?: AbortSignal): Promise<InviteLinkInfo> {
+    return this.request<InviteLinkInfo>("/api/invite-links/lookup", {
+      method: "POST",
+      body: { token },
+      signal,
+    });
+  }
+
+  acceptInviteLink(token: string): Promise<InviteLinkInfo> {
+    return this.request<InviteLinkInfo>("/api/invite-links/accept", {
+      method: "POST",
+      body: { token },
     });
   }
 

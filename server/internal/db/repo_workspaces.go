@@ -308,7 +308,11 @@ func (d *DB) SetWorkspaceMemberRole(ctx context.Context, workspaceID, userID, ro
 //     member's computer. Pool hosts are workspace infrastructure and stay.
 //
 // The caller disconnects the revoked devices' live daemons (node hub) and the member's sockets.
-func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID string) error {
+// RemoveWorkspaceMember removes userID from workspaceID, revoking the API keys they made there
+// and the devices they added. removedBy is who removed them: when it's someone else (an admin),
+// the removal is recorded so an invite link made before it doesn't let them back in (TON-197,
+// TON-118). Leaving on your own (removedBy == userID) records nothing.
+func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID, removedBy string) error {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("remove workspace member: %w", err)
@@ -335,6 +339,15 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID stri
 		UPDATE node_tokens SET revoked_at = NOW()
 		WHERE node_id IN (SELECT id FROM revoked) AND revoked_at IS NULL`, workspaceID, userID); err != nil {
 		return fmt.Errorf("revoke removed member's devices: %w", err)
+	}
+	if removedBy != "" && removedBy != userID {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO workspace_member_removals (workspace_id, user_id, removed_by_user_id, removed_at)
+			VALUES ($1, $2, $3, NOW())
+			ON CONFLICT (workspace_id, user_id) DO UPDATE SET removed_by_user_id = EXCLUDED.removed_by_user_id, removed_at = EXCLUDED.removed_at`,
+			workspaceID, userID, removedBy); err != nil {
+			return fmt.Errorf("record member removal: %w", err)
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -511,6 +524,10 @@ func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID
 		ON CONFLICT (workspace_id, user_id) DO NOTHING
 	`, wsID, userID, role); err != nil {
 		return WorkspaceInvitationRow{}, fmt.Errorf("accept invitation membership: %w", err)
+	}
+	// An admin invited them by name again, so an earlier removal no longer stands (TON-197).
+	if _, err := tx.Exec(ctx, `DELETE FROM workspace_member_removals WHERE workspace_id = $1 AND user_id = $2`, wsID, userID); err != nil {
+		return WorkspaceInvitationRow{}, fmt.Errorf("clear member removal: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return WorkspaceInvitationRow{}, err

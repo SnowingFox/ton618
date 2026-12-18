@@ -363,11 +363,12 @@ func RequiredAccess(method, path string) Access {
 	case (p == "/workspaces" || strings.HasPrefix(p, "/workspaces/") || strings.HasPrefix(p, "/invitations/")) && read:
 		return Access{Scope: auth.ScopeRead}
 	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
-		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") ||
+		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") || strings.HasPrefix(p, "/invite-links/") ||
 		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
 		// Sessions (TON-118) are refused to every API key in the handler as well.
 		// The person's own account: mint a `ton login` session, create a workspace, switch,
-		// accept or decline invitations. A key does that only with full access (TON-105).
+		// accept or decline invitations, open or accept an invite link (TON-197). A key does
+		// that only with full access (TON-105), and the handlers refuse keys for links.
 		return Access{Scope: auth.ScopeAll}
 	case strings.HasPrefix(p, "/workspaces/"):
 		// Workspace settings, members, roles and invitations: the admin scope on top of the
