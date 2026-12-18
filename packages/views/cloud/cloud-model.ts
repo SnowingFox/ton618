@@ -5,6 +5,7 @@ import type {
   CloudSandboxEvent,
   CloudSandboxStateFilter,
   CloudSize,
+  CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
 
@@ -730,4 +731,41 @@ export function cloudFooterState(
   }
   if (meta.tone === "ended" || meta.tone === "failed") return null;
   return { label: meta.label, live: false, dotClass: meta.dotClass };
+}
+
+// ---------------------------------------------------------------------------
+// Usage
+// ---------------------------------------------------------------------------
+
+/** The Usage "Cloud" tile: "3h 12m 4s" over "14 sandboxes · $0.54" (no zero counts). */
+export function cloudUsageView(cloud: CloudUsage | undefined): { value: string; sub: string } {
+  if (!cloud) return { value: "—", sub: "Cloud isn't set up here" };
+  if (cloud.seconds <= 0 && cloud.sandboxes <= 0) return { value: "—", sub: "No sandboxes in this range" };
+  const sub = [
+    cloud.sandboxes > 0 ? `${cloud.sandboxes} ${cloud.sandboxes === 1 ? "sandbox" : "sandboxes"}` : "",
+    cloud.micros > 0 ? formatCloudCost(cloud.micros) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { value: cloud.seconds > 0 ? formatDuration(cloud.seconds * 1000) : "—", sub };
+}
+
+/** Included cloud hours ("12 h") from seconds; one decimal under 10 h. */
+export function formatCloudHours(seconds: number): string {
+  const h = Math.max(0, seconds) / 3600;
+  if (h === 0) return "0 h";
+  return `${h < 10 && !Number.isInteger(h) ? h.toFixed(1) : Math.round(h).toLocaleString("en-US")} h`;
+}
+
+/** Per-day Cloud points (local day keys) from the summary's buckets and series. */
+export function cloudDailyPoints(
+  buckets: readonly { start: string }[],
+  cloud: CloudUsage | undefined,
+): { day: string; seconds: number; micros: number }[] {
+  if (!cloud) return [];
+  return buckets.map((b, i) => {
+    const d = new Date(Date.parse(b.start));
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return { day, seconds: cloud.secondsSeries[i] ?? 0, micros: cloud.microsSeries[i] ?? 0 };
+  });
 }

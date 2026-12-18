@@ -2,6 +2,7 @@ import * as React from "react";
 import { Cloud } from "lucide-react";
 import type {
   BillingUsageBucket,
+  CloudUsage,
   UsageBreakdownRow,
   UsageDailyPoint,
   UsageTotals,
@@ -29,6 +30,7 @@ import {
   type MixSegment,
   type UsageRangeState,
 } from "./usage-model";
+import { cloudUsageView, formatCloudCost } from "../../cloud/cloud-model";
 
 function formatAwakeSeconds(seconds: number | undefined | null): string {
   const s = Math.max(0, Math.round(seconds ?? 0));
@@ -78,22 +80,17 @@ export function UsageCard({
 export const UsageStatGrid = React.memo(function UsageStatGrid({
   totals,
   loading,
-  machineTotals,
-  machineLoading = false,
+  cloud,
+  cloudLoading = false,
 }: {
   totals: UsageTotals | undefined;
   loading: boolean;
-  machineTotals?: BillingUsageBucket;
-  machineLoading?: boolean;
+  /** Cloud sandbox time over the range (TON-204); absent when Cloud is off here. */
+  cloud?: CloudUsage;
+  cloudLoading?: boolean;
 }): React.JSX.Element {
   const hit = totals ? cacheHitRate(totals) : 0;
-  const awakeSecs = machineTotals?.awakeSeconds ?? 0;
-  const overageMicros = machineTotals?.machineMicros ?? 0;
-  const machineSub = machineTotals
-    ? `${formatAwakeSeconds(awakeSecs)} awake${
-        overageMicros > 0 ? ` · ${formatMicros(overageMicros)} overage` : ""
-      }`
-    : undefined;
+  const cloudView = cloudUsageView(cloud);
 
   const stats: {
     label: string;
@@ -133,10 +130,10 @@ export const UsageStatGrid = React.memo(function UsageStatGrid({
       tileLoading: loading,
     },
     {
-      label: "Cloud machine time",
-      value: `${formatCount(machineTotals?.machineMinutes ?? 0)} m-min`,
-      sub: machineSub,
-      tileLoading: machineLoading,
+      label: "Cloud",
+      value: cloudView.value,
+      sub: cloudView.sub,
+      tileLoading: cloudLoading,
     },
   ];
   return (
@@ -232,57 +229,57 @@ const HEAT_SHADE: Record<HeatCell["intensity"], string> = {
 /** At or below this many days the bars get a fixed width and their own date labels. */
 const SHORT_SERIES_DAYS = 14;
 
-type DailyActivityMode = "tokens" | "machines";
+type DailyActivityMode = "tokens" | "cloud";
+
+/** One day of Cloud sandbox time (TON-204). */
+export interface CloudDailyPoint {
+  day: string;
+  seconds: number;
+  micros: number;
+}
 
 export const DailyActivityCard = React.memo(function DailyActivityCard({
   daily,
-  machineDaily = [],
+  cloudDaily = [],
   rangeState,
   rangeLabel,
 }: {
   daily: readonly UsageDailyPoint[];
-  machineDaily?: readonly BillingUsageBucket[];
+  cloudDaily?: readonly CloudDailyPoint[];
   rangeState: UsageRangeState;
   rangeLabel: string;
 }): React.JSX.Element {
   const [mode, setMode] = React.useState<DailyActivityMode>("tokens");
   const [hovered, setHovered] = React.useState<string | null>(null);
 
-  const machineByDay = React.useMemo(() => {
-    const map = new Map<string, BillingUsageBucket>();
-    for (const b of machineDaily) {
-      map.set(b.key, b);
+  const cloudByDay = React.useMemo(() => {
+    const map = new Map<string, CloudDailyPoint>();
+    for (const b of cloudDaily) {
+      const prev = map.get(b.day);
+      map.set(b.day, prev ? { day: b.day, seconds: prev.seconds + b.seconds, micros: prev.micros + b.micros } : b);
     }
     return map;
-  }, [machineDaily]);
+  }, [cloudDaily]);
 
-  const machineSeriesInput = React.useMemo<UsageDailyPoint[]>(() => {
-    const maxMin = machineDaily.reduce(
-      (m, b) => Math.max(m, b.machineMinutes),
-      0,
-    );
-    return machineDaily.map((b) => ({
-      day: b.key,
-      totalTokens: b.machineMinutes,
+  const cloudSeriesInput = React.useMemo<UsageDailyPoint[]>(() => {
+    const days = [...cloudByDay.values()];
+    const maxSec = days.reduce((m, b) => Math.max(m, b.seconds), 0);
+    return days.map((b) => ({
+      day: b.day,
+      totalTokens: b.seconds,
       inputTokens: 0,
       outputTokens: 0,
       cacheTokens: 0,
-      costUsd: b.machineMicros / 1_000_000,
-      turns: b.awakeSeconds ?? 0,
+      costUsd: b.micros / 1_000_000,
+      turns: 0,
       intensity:
-        b.machineMinutes <= 0 || maxMin <= 0
-          ? 0
-          : Math.min(4, Math.max(1, Math.ceil((b.machineMinutes / maxMin) * 4))),
+        b.seconds <= 0 || maxSec <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((b.seconds / maxSec) * 4))),
     }));
-  }, [machineDaily]);
+  }, [cloudByDay]);
 
   const sorted = React.useMemo(
-    () =>
-      fillDailySeries(
-        mode === "machines" ? machineSeriesInput : daily,
-        rangeState,
-      ),
-    [daily, machineSeriesInput, mode, rangeState],
+    () => fillDailySeries(mode === "cloud" ? cloudSeriesInput : daily, rangeState),
+    [daily, cloudSeriesInput, mode, rangeState],
   );
   const weeks = React.useMemo(() => buildHeatmapWeeks(sorted), [sorted]);
   const heatRef = React.useRef<HTMLDivElement>(null);
@@ -309,18 +306,15 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
   const focus = hovered ? sorted.find((p) => p.day === hovered) : null;
 
   const readout = React.useMemo(() => {
-    if (mode === "machines") {
+    if (mode === "cloud") {
       if (focus) {
-        const bucket = machineByDay.get(focus.day);
-        const mins = bucket?.machineMinutes ?? focus.totalTokens;
-        const awake = formatAwakeSeconds(bucket?.awakeSeconds ?? focus.turns);
-        const micros = bucket?.machineMicros ?? 0;
-        return `${formatDay(focus.day)} · ${formatCount(mins)} m-min · ${awake} awake${
-          micros > 0 ? ` · ${formatMicros(micros)}` : ""
-        }`;
+        const bucket = cloudByDay.get(focus.day);
+        const secs = bucket?.seconds ?? focus.totalTokens;
+        const micros = bucket?.micros ?? 0;
+        return `${formatDay(focus.day)} · ${formatAwakeSeconds(secs)}${micros > 0 ? ` · ${formatCloudCost(micros)}` : ""}`;
       }
       if (best && best.totalTokens > 0) {
-        return `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)} (${formatCount(best.totalTokens)} m-min)`;
+        return `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)} (${formatAwakeSeconds(best.totalTokens)})`;
       }
       return rangeLabel;
     }
@@ -331,7 +325,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
       return `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)}`;
     }
     return rangeLabel;
-  }, [activeDays, best, focus, machineByDay, mode, rangeLabel]);
+  }, [activeDays, best, focus, cloudByDay, mode, rangeLabel]);
 
   return (
     <UsageCard
@@ -346,7 +340,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
             {(
               [
                 { id: "tokens", label: "Tokens" },
-                { id: "machines", label: "Cloud machines" },
+                { id: "cloud", label: "Cloud" },
               ] as const
             ).map((tab) => (
               <button
@@ -375,9 +369,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
     >
       {activeDays === 0 ? (
         <div className="py-8 text-center text-caption text-muted-foreground-2">
-          {mode === "machines"
-            ? "No cloud machine activity in this range."
-            : "No activity in this range."}
+          {mode === "cloud" ? "No Cloud sandboxes in this range." : "No activity in this range."}
         </div>
       ) : (
         <div className="flex min-w-0 flex-col gap-4 @2xl:flex-row @2xl:items-end">
@@ -386,9 +378,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
               ref={heatRef}
               className="no-scrollbar flex gap-[3px] overflow-x-auto overscroll-x-contain"
               aria-label={
-                mode === "machines"
-                  ? "Daily cloud machine heatmap"
-                  : "Daily token heatmap"
+                mode === "cloud" ? "Daily Cloud heatmap" : "Daily token heatmap"
               }
               onMouseLeave={() => setHovered(null)}
             >
@@ -551,103 +541,54 @@ export const BreakdownCard = React.memo(function BreakdownCard({
 });
 
 // ---------------------------------------------------------------------------
-// Breakdown by cloud machine
+// Cloud (TON-204): sandbox time over the range, with a way into Cloud history
 // ---------------------------------------------------------------------------
 
-export const MachineBreakdownCard = React.memo(function MachineBreakdownCard({
-  buckets,
+export const CloudUsageCard = React.memo(function CloudUsageCard({
+  cloud,
   loading = false,
+  historyLink,
 }: {
-  buckets: readonly BillingUsageBucket[];
+  cloud?: CloudUsage;
   loading?: boolean;
+  /** "Cloud history ›" (a link the page renders, so this file stays router-free). */
+  historyLink?: React.ReactNode;
 }): React.JSX.Element {
-  const [showAll, setShowAll] = React.useState(false);
-
-  const rows = React.useMemo(
-    () =>
-      buckets
-        .filter(
-          (b) =>
-            Boolean(b.key) &&
-            (b.machineMinutes > 0 ||
-              b.machineMicros > 0 ||
-              (b.awakeSeconds ?? 0) > 0),
-        )
-        .slice()
-        .sort(
-          (a, b) =>
-            b.machineMinutes - a.machineMinutes ||
-            b.machineMicros - a.machineMicros ||
-            a.key.localeCompare(b.key),
-        ),
-    [buckets],
-  );
-
-  const totalMinutes = rows.reduce((sum, r) => sum + r.machineMinutes, 0);
-  const visible = showAll ? rows : rows.slice(0, 6);
-
+  const view = cloudUsageView(cloud);
+  const included = cloud && cloud.includedSeconds > 0 ? cloud : undefined;
   return (
-    <UsageCard
-      title="By cloud machine"
-      aside={rows.length > 0 ? `${rows.length}` : undefined}
-    >
+    <UsageCard title="Cloud" aside={historyLink}>
       {loading ? (
-        <div className="flex flex-col gap-3">
-          {Array.from({ length: 3 }, (_, i) => (
-            <div key={i} className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Skeleton className="h-3.5 w-32" />
-                <Skeleton className="h-3.5 w-20" />
-              </div>
-              <Skeleton className="h-1 w-full rounded-full" />
-              <Skeleton className="h-3 w-28" />
-            </div>
-          ))}
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-7 w-28" />
+          <Skeleton className="h-3.5 w-40" />
+          <Skeleton className="h-1 w-full rounded-full" />
         </div>
-      ) : rows.length === 0 ? (
-        <div className="py-6 text-center text-caption text-muted-foreground-2">
-          No cloud machine usage in this range.
+      ) : !cloud ? (
+        <div className="flex items-center gap-2 py-4 text-caption text-muted-foreground-2">
+          <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
+          Cloud isn't set up on this server.
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          {visible.map((row) => {
-            const share =
-              totalMinutes > 0 ? row.machineMinutes / totalMinutes : 0;
-            const name = row.label || row.key;
-            return (
-              <div key={row.key} className="flex flex-col gap-1.5">
-                <div className="flex min-w-0 items-center gap-2 text-caption">
-                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                  <span className="min-w-0 truncate text-foreground" title={row.key}>
-                    {name}
-                  </span>
-                  <span className="ml-auto shrink-0 text-muted-foreground-2 tabular-nums">
-                    {formatCount(row.machineMinutes)} m-min
-                  </span>
-                  <span className="w-16 shrink-0 text-right text-foreground tabular-nums">
-                    {formatMicros(row.machineMicros)}
-                  </span>
-                </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
-                  <div
-                    className="h-full rounded-full bg-foreground/70 transition-[width] duration-500 ease-out"
-                    style={{ width: `${Math.max(1, share * 100)}%` }}
-                  />
-                </div>
-                <span className="text-micro text-muted-foreground-3 tabular-nums">
-                  {Math.round(share * 100)}% · {formatAwakeSeconds(row.awakeSeconds)} awake
-                </span>
+        <div className="flex flex-col gap-2">
+          <span data-slot="usage-cloud-total" className="text-title font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {view.value}
+          </span>
+          <span className="text-caption text-muted-foreground-2 tabular-nums">{view.sub}</span>
+          {included && (
+            <>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-foreground/70 transition-[width] duration-500 ease-out motion-reduce:transition-none"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, (1 - included.includedRemaining / included.includedSeconds) * 100))}%`,
+                  }}
+                />
               </div>
-            );
-          })}
-          {rows.length > 6 && (
-            <button
-              type="button"
-              onClick={() => setShowAll((v) => !v)}
-              className="w-fit cursor-pointer text-caption text-muted-foreground-2 hover:text-foreground"
-            >
-              {showAll ? "Show less" : `Show ${rows.length - 6} more`}
-            </button>
+              <span className="text-micro text-muted-foreground-3 tabular-nums">
+                {formatAwakeSeconds(included.includedRemaining)} of included cloud hours left this period
+              </span>
+            </>
           )}
         </div>
       )}

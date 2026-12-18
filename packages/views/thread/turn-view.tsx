@@ -74,6 +74,7 @@ import {
 import { RouteErrorNotice, isRouteError } from "./route-error-notice";
 import { queuedForCheckoutHint } from "./checkout-status-model";
 import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
+import { CloudStartFailedLine, SandboxStatusLine, isCloudStartFailure } from "./cloud-transcript-lines";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { ActionCardRow } from "./action-card-row";
@@ -887,6 +888,16 @@ export const TurnView = React.memo(function TurnView({
     (isActiveTurn || turn.status === "running" || turn.status === "queued")
       ? turn.machineStatus
       : undefined;
+  // The turn's cloud sandbox is starting or resuming (TON-204), until ready.
+  const sandboxStatus =
+    turn.sandboxStatus &&
+    turn.sandboxStatus.stage !== "ready" &&
+    turn.sandboxStatus.stage !== "failed" &&
+    (isActiveTurn || turn.status === "running" || turn.status === "queued") &&
+    // The persisted setup steps say the same once they arrive.
+    setupView?.phase !== "running"
+      ? turn.sandboxStatus
+      : undefined;
   // The environment is still being set up for this turn: its one status line (TON-88).
   const setupRunning = setupView?.phase === "running" && !machineStatus;
   // A live turn whose setup just failed says so where its status line was (the turn
@@ -910,6 +921,7 @@ export const TurnView = React.memo(function TurnView({
     blocks.length === 0;
   const machineWaking =
     Boolean(machineStatus && machineStatus.stage !== "failed") ||
+    Boolean(sandboxStatus) ||
     repoWaiting ||
     setupRunning ||
     setupFailedLive;
@@ -1169,6 +1181,7 @@ export const TurnView = React.memo(function TurnView({
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
         {machineStatus && <MachineStatusLine status={machineStatus} />}
+        {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
         {(setupRunning || setupFailedLive) && setupView && (
           <SetupEnvironmentLine view={setupView} thread={setupThread} />
         )}
@@ -1657,6 +1670,12 @@ export const TurnView = React.memo(function TurnView({
               code={turn.errorCode}
               message={turn.errorMessage}
               model={turn.modelKey}
+            />
+          ) : isCloudStartFailure(turn.errorCode) ? (
+            <CloudStartFailedLine
+              code={turn.errorCode}
+              message={turn.errorMessage}
+              requestId={turn.sandboxRequestId ?? turn.sandboxStatus?.requestId}
             />
           ) : machineFailureCopy(turn.errorCode) ? (
             <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />

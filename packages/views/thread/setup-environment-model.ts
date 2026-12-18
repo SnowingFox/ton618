@@ -31,8 +31,16 @@ export interface SetupEnvironmentView {
   rawPhase: CheckoutPhase;
   /** Display repository name ("acme/web", else project name). */
   repo: string;
-  /** Optional target label ("MacBook", "Cloud machine"). */
+  /** Optional target label ("MacBook", "Cloud"). */
   targetName?: string;
+  /**
+   * Cloud threads (TON-204): how the sandbox started, said once after the title in the settled
+   * line ("started from project snapshot", "setting up from scratch · project snapshot building",
+   * "Project snapshot unavailable · setting up from scratch", "resumed sandbox").
+   */
+  sandboxNote?: string;
+  /** Cloud threads: the sandbox request id (copyable on a failure). */
+  requestId?: string;
   /**
    * The line's lead words: "Starting environment" (running), "Set up environment" (ready) or the
    * error headline ("Couldn't clone acme/web").
@@ -66,7 +74,7 @@ export interface SetupEnvironmentView {
 }
 
 export interface SetupEnvironmentOptions {
-  /** Thread runs on a cloud machine ("Use a cloud machine" fix is replaced by "Retry"). */
+  /** Thread runs in the cloud (the "Continue in cloud" fix is replaced by "Retry"). */
   isCloud?: boolean;
   /** Thread branch name (used for worktree step detail when synthesizing fallback steps). */
   branch?: string;
@@ -80,7 +88,7 @@ const FIX_LABELS: Record<CheckoutFix, string> = {
   retry: "Retry",
   connect_github: "Connect GitHub",
   add_repo_access: "Add repository access",
-  use_cloud: "Use a cloud machine",
+  use_cloud: "Continue in cloud",
 };
 
 function clampPercent(value: unknown): number | undefined {
@@ -254,11 +262,15 @@ function resolveActiveHeaderLabel(
   repo: string,
   steps: readonly SetupEnvironmentStep[],
 ): string {
+  const runningSandbox = steps.find((s) => s.status === "running" && sandboxActiveLabel(s.id));
+  if (runningSandbox) return sandboxActiveLabel(runningSandbox.id)!;
   if (status.phase === "cloning") {
     return `Cloning ${repo}`;
   }
   const running = steps.find((s) => s.status === "running");
   if (running) {
+    const sandboxLabel = sandboxActiveLabel(running.id);
+    if (sandboxLabel) return sandboxLabel;
     if (running.id === "clone") return `Cloning ${repo}`;
     if (running.id === "fetch") return `Fetching ${repo}`;
     if (running.id === "worktree") return "Creating worktree";
@@ -286,6 +298,36 @@ function resolveElapsedMs(status: ThreadCheckoutStatus): number | undefined {
 }
 
 /**
+ * The settled line's sandbox phrase for a cloud thread (TON-204, design §8.4). Nothing for
+ * device threads.
+ */
+export function sandboxSetupNote(sandbox: ThreadCheckoutStatus["sandbox"]): string | undefined {
+  if (!sandbox) return undefined;
+  if (sandbox.snapshotUnavailable) return "Project snapshot unavailable · setting up from scratch";
+  if (sandbox.resumed) return "resumed sandbox";
+  if (sandbox.startedFrom === "snapshot") return "started from project snapshot";
+  if (sandbox.startedFrom === "template") {
+    return sandbox.snapshotBuilding ? "setting up from scratch · project snapshot building" : "setting up from scratch";
+  }
+  return undefined;
+}
+
+/** Live header wording for a running sandbox step ("Starting sandbox", "Resuming sandbox"). */
+function sandboxActiveLabel(stepId: string): string | undefined {
+  switch (stepId) {
+    case "sandbox_request":
+      return "Requesting sandbox";
+    case "sandbox_start":
+      return "Starting sandbox";
+    case "sandbox_resume":
+      return "Resuming sandbox";
+    case "agent_restart":
+      return "Restarting agent";
+  }
+  return undefined;
+}
+
+/**
  * Pure view model for the setup line (`SetupEnvironmentLine`).
  * Returns null for threads without a setup/checkout phase or stale abandoned live phases.
  * Accepts server-supplied `status.steps` directly (so future sandbox steps plug straight in)
@@ -300,6 +342,12 @@ export function setupEnvironmentView(
   const repo = status.repo?.trim() || "the repository";
   const targetName = status.targetName?.trim() || undefined;
   const elapsedMs = resolveElapsedMs(status);
+  const sandboxNote = sandboxSetupNote(status.sandbox);
+  const requestId = status.sandbox?.requestId || undefined;
+  const cloudExtras = {
+    ...(sandboxNote ? { sandboxNote } : {}),
+    ...(requestId ? { requestId } : {}),
+  };
 
   if (status.phase === "ready") {
     const hasMetadata = Boolean(
@@ -319,6 +367,7 @@ export function setupEnvironmentView(
       repo,
       targetName,
       title: "Set up environment",
+      ...cloudExtras,
       path: compactCheckoutPath(status.path),
       startedAt: status.startedAt,
       updatedAt: status.updatedAt,
@@ -349,6 +398,7 @@ export function setupEnvironmentView(
       error,
       errorReason: reason,
       fix: { kind, label: FIX_LABELS[kind] },
+      ...cloudExtras,
       ...(status.continued ? { continued: true } : {}),
       startedAt: status.startedAt,
       updatedAt: status.updatedAt,
@@ -375,6 +425,7 @@ export function setupEnvironmentView(
     repo,
     targetName,
     title: "Starting environment",
+    ...cloudExtras,
     activeLabel: resolveActiveHeaderLabel(status, repo, steps),
     percent,
     startedAt: status.startedAt,
@@ -398,6 +449,10 @@ export function splitSetupError(message: string): { title: string; reason?: stri
 /** Present and past tense of the verbs setup steps start with ("Clone", "Boot", "Run"). */
 const STEP_VERBS: Record<string, readonly [running: string, done: string]> = {
   boot: ["Booting", "Booted"],
+  request: ["Requesting", "Requested"],
+  resume: ["Resuming", "Resumed"],
+  restart: ["Restarting", "Restarted"],
+  update: ["Updating", "Updated"],
   build: ["Building", "Built"],
   check: ["Checking", "Checked"],
   clone: ["Cloning", "Cloned"],
