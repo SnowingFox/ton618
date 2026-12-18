@@ -43,7 +43,7 @@ import { AdminOnlyNote } from "../common/admin-only-note";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
 import { formatCloudSizeSpec } from "../cloud/cloud-model";
-import { CloudSnapshotRow } from "./cloud-snapshot-row";
+import { CloudSnapshotsList } from "./cloud-snapshots-list";
 import {
   INITIALIZE_TIMEOUT_DEFAULT,
   REFRESH_TIMEOUT_DEFAULT,
@@ -372,14 +372,14 @@ function EnvironmentEditor({
           </SettingsSection>
 
           <SettingsSection
-            title="Cloud snapshot"
-            description="One snapshot per project. New cloud sandboxes start from it, so a thread's first turn only fetches and switches branch."
+            title="Cloud snapshots"
+            description="One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, so a first turn only fetches and switches branch. Unused snapshots expire after 14 days."
           >
             <SettingsCard>
-              <CloudSnapshotRow projectId={project.id} canRebuild={isAdmin} />
+              <CloudSnapshotsList projectId={project.id} canRebuild={isAdmin} />
               <SettingsRow
-                title="Use a project snapshot"
-                description="Rebuilt on setup, lockfile or size changes, or when it gets old. Off: every sandbox sets up from scratch."
+                title="Use cloud snapshots"
+                description="Rebuilt on setup, lockfile or size changes, or with Rebuild. Off: every sandbox sets up from scratch."
                 control={
                   <Switch
                     checked={draft.prebuildEnabled}

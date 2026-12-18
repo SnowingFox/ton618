@@ -13,7 +13,7 @@ describe("cloud setup steps (TON-204)", () => {
   test("from the project snapshot: settled line says so, steps in past tense", () => {
     const view = setupEnvironmentView(fixtureCheckoutFromSnapshot, { isCloud: true, now: NOW });
     expect(view?.phase).toBe("ready");
-    expect(view?.sandboxNote).toBe("started from project snapshot");
+    expect(view?.sandboxNote).toBe("started from snapshot · main @ a1b2c3d");
     expect(view?.requestId).toBe(fixtureCheckoutFromSnapshot.sandbox?.requestId);
     const phrases = view!.steps.map((s) => setupStepPhrase(s));
     expect(phrases[0]).toEqual({ action: "Requested", object: "sandbox" });

@@ -183,7 +183,7 @@ describe("devices row and footer", () => {
       idleAfterSeconds: 300,
       pausedRetentionSeconds: 604_800,
       maxRunSeconds: 86_400,
-      snapshotMaxAgeSeconds: 604_800,
+      snapshotExpireAfterSeconds: 1_209_600,
     },
     running: 0,
     ratePerHourMicros: 330_000,

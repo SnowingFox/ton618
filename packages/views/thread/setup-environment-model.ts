@@ -305,7 +305,12 @@ export function sandboxSetupNote(sandbox: ThreadCheckoutStatus["sandbox"]): stri
   if (!sandbox) return undefined;
   if (sandbox.snapshotUnavailable) return "Project snapshot unavailable · setting up from scratch";
   if (sandbox.resumed) return "resumed sandbox";
-  if (sandbox.startedFrom === "snapshot") return "started from project snapshot";
+  if (sandbox.startedFrom === "snapshot") {
+    const at = [sandbox.snapshotBranch, sandbox.snapshotCommit ? sandbox.snapshotCommit.slice(0, 7) : ""]
+      .filter(Boolean)
+      .join(" @ ");
+    return at ? `started from snapshot · ${at}` : "started from snapshot";
+  }
   if (sandbox.startedFrom === "template") {
     return sandbox.snapshotBuilding ? "setting up from scratch · project snapshot building" : "setting up from scratch";
   }

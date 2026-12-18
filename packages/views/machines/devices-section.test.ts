@@ -139,7 +139,7 @@ describe("Add a device", () => {
       fragile: true,
     });
     expect(deviceRowView({ online: true, runsAs: "service", kind: "pool" }, null).detail).toBe(
-      "Hosts cloud machines",
+      "Shared device",
     );
     expect(deviceRowView({ online: true, kind: "device" }, null).detail).toBeUndefined();
     expect(
