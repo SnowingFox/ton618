@@ -141,7 +141,7 @@ func TestPackerFilesOnlyIgnoresSecretsAndCaps(t *testing.T) {
 		}
 		paths = append(paths, h.Name)
 	}
-	want := "manifest.json,files/.env.example,files/.gitignore,files/.galaxiaignore,files/logs/ok.log,files/src/.gitignore,files/src/credential.go,files/src/file.txt,files/src/id_helper.go"
+	want := "manifest.json,files/.env.example,files/.galaxiaignore,files/.gitignore,files/logs/ok.log,files/src/.gitignore,files/src/credential.go,files/src/file.txt,files/src/id_helper.go"
 	if got := strings.Join(paths, ","); got != want {
 		t.Fatalf("tar paths:\ngot:  %s\nwant: %s", got, want)
 	}
@@ -527,5 +527,47 @@ func TestEndpointDirectionAndPathGuards(t *testing.T) {
 		if _, err := ep.Handle(t.Context(), Request{Action: "pack", Kind: Folder, Dir: bad}, false); err == nil {
 			t.Fatalf("accepted unsafe dir %q", bad)
 		}
+	}
+}
+
+// TON-187: pre-rename .ton618 directories are still denied as secrets and a root .ton618ignore is
+// still honoured alongside .galaxiaignore during folder upload.
+func TestPackerPreRenameSecretDirAndIgnoreFile(t *testing.T) {
+	if !IsSecretPath(".ton618/local-secret") || !IsSecretPath(".galaxia/local-secret") || !IsSecretPath("sub/.ton618/daemon.json") {
+		t.Fatal("both .galaxia and pre-rename .ton618 paths must be denied as secrets")
+	}
+	dir := t.TempDir()
+	put(t, dir, "keep.txt", "ok")
+	put(t, dir, "old-ignored/skip.txt", "skip")
+	put(t, dir, ".ton618ignore", "old-ignored/\n")
+	put(t, dir, ".ton618/local-secret", "secret")
+
+	var b bytes.Buffer
+	var s Summary
+	if err := pack(t.Context(), dir, nil, Policy(), &s, &b); err != nil {
+		t.Fatal(err)
+	}
+	if s.Secrets != 1 {
+		t.Fatalf("secrets = %d, want 1", s.Secrets)
+	}
+	zr, err := zstd.NewReader(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	tr := tar.NewReader(zr)
+	var paths []string
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, h.Name)
+	}
+	if got := strings.Join(paths, ","); got != "manifest.json,files/.ton618ignore,files/keep.txt" {
+		t.Fatalf("archive = %s", got)
 	}
 }

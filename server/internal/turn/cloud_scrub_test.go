@@ -57,3 +57,30 @@ func TestCloudScrubScriptFailsWhenACredentialStays(t *testing.T) {
 		t.Fatalf("scrub must fail and name the file: %v %s", err, out)
 	}
 }
+
+// TON-187: a sandbox or snapshot made before the rename keeps its secrets under ~/.ton618; the
+// scrub removes those too.
+func TestCloudScrubScriptRemovesPreRenameCredentials(t *testing.T) {
+	home := t.TempDir()
+	files := []string{".ton618/env", ".ton618/env.tmp", ".ton618/codex-subscriptions/conn1/auth.json", ".ton618/sessions/s.json"}
+	for _, f := range files {
+		p := filepath.Join(home, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", CloudScrubScript)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "scrubbed") {
+		t.Fatalf("scrub: %v %s", err, out)
+	}
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(home, f)); err == nil {
+			t.Fatalf("%s is still there after the scrub", f)
+		}
+	}
+}

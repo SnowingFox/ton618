@@ -415,6 +415,9 @@ export class DaemonManager {
     const hostName = hostname() || "desktop";
     const env: NodeJS.ProcessEnv = { ...process.env };
     // Never pass node tokens on the command line (visible in process listings).
+    // The daemon maps pre-rename TON618_* names (TON-187): never let inherited ones through.
+    delete env.TON618_NODE_TOKEN;
+    delete env.TON618_NODE_ID;
     if (nodeToken) {
       env.GALAXIA_NODE_TOKEN = nodeToken;
     } else {

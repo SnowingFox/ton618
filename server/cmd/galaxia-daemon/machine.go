@@ -94,6 +94,7 @@ func runMachineMode(args []string) int {
 	// W14: agent processes the daemon starts inherit its environment; they must not see the
 	// node token (the daemon keeps it in memory for reconnects).
 	_ = os.Unsetenv("GALAXIA_NODE_TOKEN")
+	_ = os.Unsetenv("TON618_NODE_TOKEN") // the pre-rename name (TON-187) a server may still send
 	logger := newLogger()
 	var client *node.DaemonClient
 	client = node.NewDaemonClient(node.DaemonConfig{

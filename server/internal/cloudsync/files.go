@@ -175,7 +175,7 @@ func secret(p string) bool {
 		// Secret directories and exact config/credential files anywhere in the path.
 		switch part {
 		case ".npmrc", ".netrc", ".pypirc", ".git-credentials",
-			".ssh", ".aws", ".gnupg", ".kube", ".docker", ".galaxia", ".claude", ".codex",
+			".ssh", ".aws", ".gnupg", ".kube", ".docker", ".galaxia", ".ton618", ".claude", ".codex",
 			"auth.json", "secrets.json", "credentials", ".credentials",
 			"credentials.json", ".credentials.json",
 			"service-account.json", "application_default_credentials.json":
@@ -391,9 +391,12 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 	}
 	g.env = []string{"GIT_DIR=" + tmp, "GIT_WORK_TREE=" + dir}
 	args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
-	// Optional root .galaxiaignore (applied before defaults; secrets are still unconditionally denied below).
-	if st, err := os.Lstat(filepath.Join(dir, ".galaxiaignore")); err == nil && st.Mode().IsRegular() {
-		args = append(args, "--exclude-from="+filepath.Join(dir, ".galaxiaignore"))
+	// Optional root .galaxiaignore (and pre-rename .ton618ignore, TON-187; applied before defaults;
+	// secrets are still unconditionally denied below).
+	for _, name := range []string{".galaxiaignore", ".ton618ignore"} {
+		if st, err := os.Lstat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+			args = append(args, "--exclude-from="+filepath.Join(dir, name))
+		}
 	}
 	for _, pat := range defaultIgnorePatterns {
 		args = append(args, "--exclude="+pat)

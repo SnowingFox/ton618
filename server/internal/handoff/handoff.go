@@ -348,6 +348,9 @@ func killChildGroup(pid int) {
 	})
 }
 
+// legacyEnvName is the pre-rename (TON-187) name of a GALAXIA_* variable.
+func legacyEnvName(k string) string { return "TON618_" + strings.TrimPrefix(k, "GALAXIA_") }
+
 func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []string {
 	merged := make(map[string]string, len(base)+len(extra)+2)
 	for _, kv := range base {
@@ -356,6 +359,12 @@ func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []
 			continue
 		}
 		merged[k] = v
+	}
+	// A server started by a pre-rename parent still carries TON618_* twins of the handoff
+	// variables (TON-187). The child's config.NormalizeLegacyEnv would copy a stale twin back
+	// when the GALAXIA_* name is unset (e.g. no machine listener this time): drop them all.
+	for _, k := range []string{EnvInheritedListenerFD, EnvInheritedMachineListenerFD, EnvInheritedMachineAddr, EnvReadyFD} {
+		delete(merged, legacyEnvName(k))
 	}
 	if !hasMachineLn {
 		delete(merged, EnvInheritedMachineListenerFD)

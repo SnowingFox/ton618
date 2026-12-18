@@ -104,6 +104,7 @@ func runSandboxMode(args []string) int {
 	// Agent processes inherit the daemon's environment: they must not see the node token (the
 	// daemon keeps it in memory for reconnects) or the request id plumbing.
 	_ = os.Unsetenv("GALAXIA_NODE_TOKEN")
+	_ = os.Unsetenv("TON618_NODE_TOKEN") // the pre-rename name (TON-187) a server may still send
 	// Belt and braces for TON-198: nothing in this process may start the self-updater.
 	_ = os.Setenv(autoUpdateEnv, "0")
 	logger := newLogger()

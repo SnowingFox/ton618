@@ -620,7 +620,8 @@ func InputsHash(envVersion int, template, size string, lockfiles map[string]stri
 
 // LockfileNames are the files whose content changes trigger a refresh / rebuild.
 var LockfileNames = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "go.sum",
-	"Cargo.lock", "poetry.lock", "uv.lock", "requirements.txt", "Gemfile.lock", ".galaxia/setup.json"}
+	"Cargo.lock", "poetry.lock", "uv.lock", "requirements.txt", "Gemfile.lock", ".galaxia/setup.json",
+	".ton618/setup.json"} // the pre-rename setup file (TON-187), still read by envs.FetchSetupFile
 
 // ProjectSnapshots lists the snapshots of a repo for a project page.
 func (s *Service) ProjectSnapshots(ctx context.Context, projectID, workspaceID string, repo RepoInfo) (protocol.CloudProjectSnapshots, error) {

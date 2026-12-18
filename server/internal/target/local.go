@@ -91,6 +91,12 @@ func AugmentedPath(basePath string) string {
 	return strings.Join(out, string(os.PathListSeparator))
 }
 
+// envPrefix / legacyEnvPrefix mirror config.EnvPrefix / config.LegacyEnvPrefix (TON-187).
+const (
+	envPrefix       = "GALAXIA_"
+	legacyEnvPrefix = "TON618_"
+)
+
 // serverPrivateEnvVars are galaxia-server's own runtime secrets and database/listener
 // settings that must not be inherited from os.Environ() by spawned agents or target commands
 // (otherwise e.g. an agent running `go test` connects to the live server's DATABASE_URL and
@@ -115,13 +121,19 @@ var serverPrivateEnvVars = map[string]bool{
 // isServerPrivateEnv reports a variable a target command must never inherit from the server or
 // daemon process: the fixed list above and every GALAXIA_* secret (keys, tokens, passwords,
 // private keys), e.g. GALAXIA_SECRET_KEY, GALAXIA_GITHUB_APP_PRIVATE_KEY, GALAXIA_SMTP_PASS. A turn
-// still gets its own GALAXIA_TOKEN through the request's explicit Env.
+// still gets its own GALAXIA_TOKEN through the request's explicit Env. The pre-rename TON618_*
+// names (TON-187) are filtered the same way: config.NormalizeLegacyEnv copies them to GALAXIA_*
+// but leaves them set, so TON618_SECRET_KEY or TON618_NODE_TOKEN would otherwise leak.
 func isServerPrivateEnv(k string) bool {
+	u := strings.ToUpper(k)
+	if strings.HasPrefix(u, legacyEnvPrefix) {
+		k = envPrefix + k[len(legacyEnvPrefix):]
+		u = envPrefix + u[len(legacyEnvPrefix):]
+	}
 	if serverPrivateEnvVars[k] {
 		return true
 	}
-	u := strings.ToUpper(k)
-	if !strings.HasPrefix(u, "GALAXIA_") {
+	if !strings.HasPrefix(u, envPrefix) {
 		return false
 	}
 	for _, marker := range []string{"SECRET", "TOKEN", "PASS", "PRIVATE", "_KEY", "DATABASE_URL"} {

@@ -132,6 +132,7 @@ export class DaemonServiceController {
   private env(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...this.baseEnv, GALAXIA_SERVICE_LABEL: this.label };
     delete env.GALAXIA_NODE_TOKEN;
+    delete env.TON618_NODE_TOKEN; // the daemon maps the pre-rename name (TON-187)
     for (const [k, v] of Object.entries(extra)) {
       if (v === undefined) delete env[k];
       else env[k] = v;

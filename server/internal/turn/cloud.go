@@ -1317,14 +1317,18 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 // subscription sign-in (no turn runs there), but the check covers every place a harness keeps
 // one (TON-209): the Codex sign-ins galaxia places, Claude's and Codex's own credential files,
 // opencode's auth store.
+//
+// ~/.ton618 is the pre-rename (TON-187) location: a sandbox or snapshot made before the rename
+// (or a template whose daemon still writes there) may carry it, so both are removed and checked.
 const CloudScrubScript = `set -u
-creds="$HOME/.galaxia/env $HOME/.galaxia/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
+creds="$HOME/.galaxia/env $HOME/.galaxia/env.tmp $HOME/.ton618/env $HOME/.ton618/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
 for f in $creds; do rm -f "$f" 2>/dev/null; done
-rm -rf "$HOME/.galaxia/codex-subscriptions" "$HOME/.galaxia/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
+rm -rf "$HOME/.galaxia/codex-subscriptions" "$HOME/.ton618/codex-subscriptions" "$HOME/.galaxia/sessions" "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
 find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
 left=""
 for f in $creds; do [ -e "$f" ] && left="$left $f"; done
 [ -e "$HOME/.galaxia/codex-subscriptions" ] && left="$left $HOME/.galaxia/codex-subscriptions"
+[ -e "$HOME/.ton618/codex-subscriptions" ] && left="$left $HOME/.ton618/codex-subscriptions"
 if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
 echo scrubbed`
 
