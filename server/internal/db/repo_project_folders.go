@@ -236,22 +236,35 @@ func (d *DB) DeleteProjectFolderPath(ctx context.Context, folderID, targetID str
 // RemoveProjectFolder deletes an extra folder (its paths go with it; files are never touched).
 // The primary can't be removed here: make another folder primary first.
 func (d *DB) RemoveProjectFolder(ctx context.Context, projectID, folderID string) error {
-	tag, err := d.pool.Exec(ctx, `DELETE FROM project_folders WHERE id = $1 AND project_id = $2 AND NOT is_primary`, folderID, projectID)
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The project row lock serializes this with SwapPrimaryFolder and AddProjectFolders.
+	if _, err := tx.Exec(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, projectID); err != nil {
+		return mapNotFound(err)
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM project_folders WHERE id = $1 AND project_id = $2 AND NOT is_primary`, folderID, projectID)
 	if err != nil {
 		return fmt.Errorf("remove project folder: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	_, _ = d.pool.Exec(ctx, `UPDATE projects SET updated_at = NOW() WHERE id = $1`, projectID)
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE projects SET updated_at = NOW() WHERE id = $1`, projectID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // SwapPrimaryFolder makes folderID the project's primary folder in one transaction. Its paths
 // become the project's own (home target + cwd, checkouts on other machines) and the old primary's
-// own paths move into project_folder_paths, so nothing about either folder is lost. homeTarget is
-// the machine the project's home moves to (one where the new primary has a path), repoURL the new
-// primary's repository ("" for a plain folder). The old primary keeps position 0's slot.
+// own paths (every member's machines) move into project_folder_paths, so nothing about either
+// folder is lost: on a machine where the new primary has no path yet, the primary is "Not on" it
+// and the old folder stays found where it was. homeTarget is the machine the project's home moves
+// to (one where the new primary has a path). The old primary takes the new one's position. The
+// default branch is cleared here; the caller sets the new primary's current branch.
 func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTarget string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -283,7 +296,11 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	if strings.TrimSpace(oldTarget) != "" && strings.TrimSpace(oldCwd) != "" {
 		oldPaths[oldTarget] = oldCwd
 	}
-	crow, err := tx.Query(ctx, `SELECT target_id, path FROM project_checkouts WHERE project_id = $1`, projectID)
+	// Device checkouts only: a cloud machine's checkout is per-thread scratch space, not a folder
+	// anyone picked, so it is dropped rather than carried over as a folder path.
+	crow, err := tx.Query(ctx, `
+		SELECT c.target_id, c.path FROM project_checkouts c
+		WHERE c.project_id = $1 AND NOT EXISTS (SELECT 1 FROM machines m WHERE m.target_id = c.target_id)`, projectID)
 	if err != nil {
 		return err
 	}
@@ -334,9 +351,13 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 		}
 	}
 	// New primary: position 0, its paths become the project's.
-	if _, err := tx.Exec(ctx, `UPDATE project_folders SET is_primary = TRUE, position = 0, repo_url = '', updated_at = $2 WHERE id = $1`,
-		folderID, now); err != nil {
+	promoted, err := tx.Exec(ctx, `UPDATE project_folders SET is_primary = TRUE, position = 0, repo_url = '', updated_at = $2 WHERE id = $1`,
+		folderID, now)
+	if err != nil {
 		return fmt.Errorf("promote folder: %w", err)
+	}
+	if promoted.RowsAffected() == 0 {
+		return ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM project_folder_paths WHERE folder_id = $1`, folderID); err != nil {
 		return err

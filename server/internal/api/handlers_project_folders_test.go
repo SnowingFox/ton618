@@ -163,7 +163,7 @@ func TestProjectFolders(t *testing.T) {
 		t.Fatalf("api path = %+v", proj.Folders[1])
 	}
 
-	// Duplicate add: 409.
+	// Duplicate add: 409, also for the same folder written with "~/" (the device resolves both).
 	rec = do("POST", "/api/projects/"+proj.ID+"/folders", map[string]any{"targetId": tMac, "path": "/Users/alice/docs/"})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "folder_exists") {
 		t.Fatalf("duplicate: %d %s", rec.Code, rec.Body.String())

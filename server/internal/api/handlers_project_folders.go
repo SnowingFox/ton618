@@ -105,10 +105,75 @@ func writeTooManyFolders(w http.ResponseWriter) {
 		fmt.Sprintf("A project has at most %d folders.", protocol.MaxProjectFolders))
 }
 
-// samePathOnTarget reports whether a and b are the same folder on one machine (trailing slashes
-// and "~/" vs the absolute home form aside, as far as the server can tell without asking).
+// samePathOnTarget reports whether a and b are the same folder on one machine as written
+// (trailing slashes aside). resolveDirs answers the "~/x" vs "/Users/me/x" and symlink cases.
 func samePathOnTarget(a, b string) bool {
 	return sameDirPath(a, b)
+}
+
+// resolveDirs returns, per path, its physical absolute path on the machine (`pwd -P`, "~"
+// expanded there), "" for a path that is not a directory. One shell call for all of them.
+func resolveDirs(ctx context.Context, execTarget target.ExecutionTarget, paths []string) []string {
+	out := make([]string, len(paths))
+	if execTarget == nil || len(paths) == 0 {
+		return out
+	}
+	var script strings.Builder
+	idx := []int{}
+	for i, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" || target.ValidateTargetPath(p) != nil {
+			continue
+		}
+		idx = append(idx, i)
+		script.WriteString(`p=` + target.ShellPathExpr(p) + `; if [ -d "$p" ]; then (cd -- "$p" && pwd -P) || echo; else echo; fi` + "\n")
+	}
+	if len(idx) == 0 {
+		return out
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{Command: script.String(), Shell: true, Timeout: 8 * time.Second})
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return out
+	}
+	lines := strings.Split(strings.TrimRight(res.Stdout, "\n"), "\n")
+	for n, i := range idx {
+		if n < len(lines) {
+			if p := strings.TrimSpace(lines[n]); strings.HasPrefix(p, "/") {
+				out[i] = p
+			}
+		}
+	}
+	return out
+}
+
+// takenSet is the folders a project already has on one machine, by written and physical path.
+type takenSet struct{ written, physical []string }
+
+func (t *takenSet) has(written, physical string) bool {
+	for _, w := range t.written {
+		if samePathOnTarget(w, written) {
+			return true
+		}
+	}
+	if physical != "" {
+		for _, p := range t.physical {
+			if p != "" && p == physical {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (t *takenSet) add(written, physical string) {
+	t.written = append(t.written, written)
+	t.physical = append(t.physical, physical)
+}
+
+func newTakenSet(ctx context.Context, execTarget target.ExecutionTarget, paths []string) *takenSet {
+	return &takenSet{written: paths, physical: resolveDirs(ctx, execTarget, paths)}
 }
 
 type folderInput struct {
@@ -119,15 +184,15 @@ type folderInput struct {
 // resolveFolderOnTarget checks one picked folder on the machine: it must exist there (the server
 // never creates folders here). It returns the path to record (what the person picked, a relative
 // one pinned to its absolute form) and the repository it is a checkout of, if any.
-func resolveFolderOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (string, string, bool) {
-	exists, resolved := dirExistsOnTarget(ctx, execTarget, path)
+func resolveFolderOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (string, string, string, bool) {
+	exists, physical := dirExistsOnTarget(ctx, execTarget, path)
 	if !exists {
-		return "", "", false
+		return "", "", "", false
 	}
-	if resolved != "" && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
-		path = resolved
+	if physical != "" && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
+		path = physical
 	}
-	return path, folderRemote(ctx, execTarget, path), true
+	return path, physical, folderRemote(ctx, execTarget, path), true
 }
 
 // folderRemote is the folder's origin URL with credentials stripped, "" for a plain folder.
@@ -246,39 +311,37 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	// What the project already has on this machine (primary + extras), for duplicates.
-	taken := []string{}
+	// What the project already has on this machine (primary + extras), for duplicates: compared
+	// as written and as the physical path there ("~/x" and "/Users/me/x" are the same folder).
+	written := []string{}
 	if p := s.projectCwdOnTarget(ctx, proj, tgtCfg.ID); p != "" {
-		taken = append(taken, p)
+		written = append(written, p)
 	}
 	for _, row := range rows {
 		for _, fp := range row.Paths {
 			if fp.TargetID == tgtCfg.ID {
-				taken = append(taken, fp.Path)
+				written = append(written, fp.Path)
 			}
 		}
 	}
+	taken := newTakenSet(ctx, execTarget, written)
 	add := make([]db.ProjectFolderInput, 0, len(in.Folders))
 	for _, f := range in.Folders {
 		path := strings.TrimSpace(f.Path)
-		for _, t := range taken {
-			if samePathOnTarget(t, path) {
-				writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
-				return
-			}
+		if taken.has(path, "") {
+			writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
+			return
 		}
-		resolved, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
+		resolved, physical, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
 		if !exists {
 			writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
 			return
 		}
-		for _, t := range taken {
-			if samePathOnTarget(t, resolved) {
-				writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
-				return
-			}
+		if taken.has(resolved, physical) {
+			writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
+			return
 		}
-		taken = append(taken, resolved)
+		taken.add(resolved, physical)
 		name := strings.TrimSpace(f.Name)
 		if name == "" {
 			name = db.FolderNameFromPath(resolved, path)
@@ -381,6 +444,7 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 		handleDBError(w, err, "folder not found")
 		return
 	}
+	s.detectDefaultBranch(ctx, proj.ID)
 	s.writeProject(w, r, proj.ID, http.StatusOK)
 }
 
@@ -429,7 +493,7 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	resolved, _, exists := resolveFolderOnTarget(ctx, execTarget, path)
+	resolved, _, _, exists := resolveFolderOnTarget(ctx, execTarget, path)
 	if !exists {
 		writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
 		return
@@ -488,36 +552,58 @@ func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget,
 	if execTarget == nil {
 		return nil, errors.New("Your device is offline")
 	}
-	taken := []string{primary}
+	taken := newTakenSet(ctx, execTarget, []string{primary})
 	add := make([]db.ProjectFolderInput, 0, len(extra))
 	for _, raw := range extra {
 		path := strings.TrimSpace(raw)
-		if path == "" {
+		if path == "" || taken.has(path, "") {
 			continue
 		}
-		dup := false
-		for _, t := range taken {
-			if samePathOnTarget(t, path) {
-				dup = true
-			}
-		}
-		if dup {
-			continue
-		}
-		resolved, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
+		resolved, physical, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
 		if !exists {
 			return nil, fmt.Errorf("No folder at %s", path)
 		}
-		for _, t := range taken {
-			if samePathOnTarget(t, resolved) {
-				dup = true
-			}
-		}
-		if dup {
+		if taken.has(resolved, physical) {
 			continue
 		}
-		taken = append(taken, resolved)
+		taken.add(resolved, physical)
 		add = append(add, db.ProjectFolderInput{Name: db.FolderNameFromPath(resolved, path), TargetID: targetID, Path: resolved, RepoURL: remote})
 	}
 	return add, nil
+}
+
+// detectDefaultBranch sets the project's default branch to the primary folder's current branch
+// (after Make primary): best effort, left empty for a plain folder or an offline machine.
+func (s *Server) detectDefaultBranch(ctx context.Context, projectID string) {
+	proj, err := s.db.GetProject(ctx, projectID)
+	if err != nil || strings.TrimSpace(proj.TargetID) == "" || strings.TrimSpace(proj.Cwd) == "" {
+		return
+	}
+	tgtCfg, err := s.db.GetTarget(ctx, proj.TargetID)
+	if err != nil {
+		return
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		return
+	}
+	bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	list, err := execTarget.ListBranches(bctx, proj.Cwd)
+	if err != nil || list == nil {
+		return
+	}
+	branch := strings.TrimSpace(list.Current)
+	if branch == "" || branch == "HEAD" {
+		branch = strings.TrimSpace(list.DefaultBranch)
+	}
+	if branch == "" || target.ValidateBranchName(branch) != nil {
+		return
+	}
+	proj.DefaultBranch = branch
+	_, _ = s.db.UpdateProject(ctx, proj)
 }

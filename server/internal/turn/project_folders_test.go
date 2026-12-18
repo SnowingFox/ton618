@@ -9,10 +9,10 @@ import (
 )
 
 func TestProjectFoldersBrief(t *testing.T) {
-	if got := ProjectFoldersBrief("web", "/w/web", false, nil); got != "" {
+	if got := ProjectFoldersBrief("web", "/w/web", false, false, nil); got != "" {
 		t.Fatalf("single-folder brief = %q", got)
 	}
-	got := ProjectFoldersBrief("web", "/w/web", true, []extraFolder{
+	got := ProjectFoldersBrief("web", "/w/web", true, false, []extraFolder{
 		{Name: "api", Path: "/w/api"},
 		{Name: "docs", Recorded: "~/docs"},
 	})
@@ -58,5 +58,19 @@ func TestResolveExtraFolders(t *testing.T) {
 	resolveExtraFolders(context.Background(), nil, offline)
 	if offline[0].Path != "/w/api" || offline[1].Path != "" {
 		t.Fatalf("offline = %+v", offline)
+	}
+}
+
+// A thread that started before api was made primary still works in web: web is named as the
+// working directory and is not passed again as an extra root.
+func TestDropWorkingDirAfterPrimarySwap(t *testing.T) {
+	set := projectFolderSet{PrimaryName: "api", PrimaryPath: "/w/web/"}
+	extras := dropWorkingDir(&set, []extraFolder{{Name: "web", Path: "/w/web"}, {Name: "docs", Path: "/w/docs"}})
+	if set.PrimaryName != "web" || !set.CwdNotPrimary || len(extras) != 1 || extras[0].Name != "docs" {
+		t.Fatalf("set=%+v extras=%+v", set, extras)
+	}
+	if b := ProjectFoldersBrief(set.PrimaryName, set.PrimaryPath, false, true, extras); !strings.Contains(b, "web (cwd), docs") ||
+		!strings.Contains(b, "- web (your working directory): `/w/web/`") {
+		t.Fatalf("brief after swap:\n%s", b)
 	}
 }

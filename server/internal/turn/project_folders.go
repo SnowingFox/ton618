@@ -36,7 +36,10 @@ type projectFolderSet struct {
 	PrimaryName string
 	// PrimaryPath is the working directory as an absolute path on the machine ("" when unknown).
 	PrimaryPath string
-	Extras      []extraFolder
+	// CwdNotPrimary: the thread works in a folder that is no longer the primary (it started
+	// before another folder was made primary).
+	CwdNotPrimary bool
+	Extras        []extraFolder
 }
 
 // Dirs are the extra folders that exist on the machine (absolute paths, in order).
@@ -89,8 +92,31 @@ func (c *Coordinator) projectFolders(ctx context.Context, execTarget target.Exec
 	all := append([]extraFolder{{Name: set.PrimaryName, Recorded: strings.TrimSpace(cwd)}}, set.Extras...)
 	resolveExtraFolders(ctx, execTarget, all)
 	set.PrimaryPath = all[0].Path
-	set.Extras = all[1:]
+	set.Extras = dropWorkingDir(&set, all[1:])
 	return set
+}
+
+// dropWorkingDir removes the folder the thread already works in from the extra roots and names
+// the working directory after it. That happens to a thread that started before another folder
+// was made primary: it keeps its cwd (the old primary), which is now an extra folder.
+func dropWorkingDir(set *projectFolderSet, extras []extraFolder) []extraFolder {
+	if set.PrimaryPath == "" {
+		return extras
+	}
+	out := make([]extraFolder, 0, len(extras))
+	for _, f := range extras {
+		if f.Path != "" && sameFolderPath(f.Path, set.PrimaryPath) {
+			set.PrimaryName = f.Name
+			set.CwdNotPrimary = true
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func sameFolderPath(a, b string) bool {
+	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
 // resolveExtraFolders fills Path for every recorded folder that is a directory on the machine
@@ -140,11 +166,15 @@ func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget,
 // ProjectFoldersBrief is the "## Project folders" section of a multi-folder project's brief: the
 // primary (the working directory) and every other folder with its absolute path, or that it isn't
 // on this machine. Empty for a single-folder project.
-func ProjectFoldersBrief(primaryName, cwd string, inWorktree bool, extras []extraFolder) string {
+func ProjectFoldersBrief(primaryName, cwd string, inWorktree, cwdNotPrimary bool, extras []extraFolder) string {
 	if len(extras) == 0 {
 		return ""
 	}
-	names := []string{primaryName + " (primary, cwd)"}
+	role := "primary, cwd"
+	if cwdNotPrimary {
+		role = "cwd"
+	}
+	names := []string{primaryName + " (" + role + ")"}
 	for _, f := range extras {
 		names = append(names, f.Name)
 	}
@@ -155,7 +185,10 @@ func ProjectFoldersBrief(primaryName, cwd string, inWorktree bool, extras []extr
 	if inWorktree {
 		where = "your working directory, an isolated worktree"
 	}
-	sb.WriteString(fmt.Sprintf("- %s (primary, %s): `%s`\n", primaryName, where, cwd))
+	if !cwdNotPrimary {
+		where = "primary, " + where
+	}
+	sb.WriteString(fmt.Sprintf("- %s (%s): `%s`\n", primaryName, where, cwd))
 	missing := []string{}
 	for _, f := range extras {
 		if f.Path == "" {
