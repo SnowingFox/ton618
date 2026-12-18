@@ -10,7 +10,7 @@ import {
 import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
-import { shortRequestId } from "../cloud/cloud-model";
+import { runtimeSwitchError, shortRequestId } from "../cloud/cloud-model";
 import {
   formatSettledSetupDuration,
   setupStepPhrase,
@@ -444,7 +444,11 @@ function SetupFixButton({
               toast.success("Continuing in cloud");
               retry.mutate(thread.id, { onError: () => undefined });
             },
-            onError: (e) => toast.error(e.message),
+            onError: (e) => {
+              const r = runtimeSwitchError(e);
+              if (r.quiet) toast.message(r.message);
+              else toast.error(r.message);
+            },
           },
         );
         return;

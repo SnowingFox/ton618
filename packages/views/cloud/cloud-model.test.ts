@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CloudConfig, CloudSandbox, CloudSandboxEvent } from "@ton618/core";
 import {
+  runtimeSwitchError,
   cloudDevicesRow,
   cloudEndReasonLabel,
   cloudFooterState,
@@ -234,5 +235,16 @@ describe("review nits (captain)", () => {
       const meta = cloudStateMeta(sandbox({ display, unavailable: display === "unavailable" }));
       expect(meta.dotClass).toMatch(/\/\d{2}$/);
     }
+  });
+});
+
+describe("runtimeSwitchError", () => {
+  test("409 while a turn runs is a quiet note, never an error toast", () => {
+    expect(runtimeSwitchError({ status: 409, code: "thread_running", message: "wait for the current turn to finish before switching runtime" })).toEqual({
+      quiet: true,
+      message: "Wait for the current turn to finish, then switch.",
+    });
+    expect(runtimeSwitchError({ status: 503, code: "cloud_unavailable" }).quiet).toBe(true);
+    expect(runtimeSwitchError({ status: 500, message: "boom" })).toEqual({ quiet: false, message: "boom" });
   });
 });

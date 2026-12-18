@@ -39,6 +39,7 @@ import {
   StreamingNote,
 } from "./cloud-footer";
 import { useThreadReadOnly } from "./thread-read-only";
+import { runtimeSwitchError } from "../cloud/cloud-model";
 
 function baseName(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
@@ -209,7 +210,11 @@ function DeviceTargetFooter({
           setOpen(false);
           setView("summary");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          const r = runtimeSwitchError(err);
+          if (r.quiet) toast.message(r.message);
+          else toast.error(r.message);
+        },
       },
     );
   };

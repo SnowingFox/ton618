@@ -818,3 +818,25 @@ export function cloudDailyPoints(
     return { day, seconds: cloud.secondsSeries[i] ?? 0, micros: cloud.microsSeries[i] ?? 0 };
   });
 }
+
+// ---------------------------------------------------------------------------
+// Runtime switches (Continue in cloud / on a device)
+// ---------------------------------------------------------------------------
+
+/**
+ * A refused runtime switch, worded for a quiet inline note. 409 means a turn is still running
+ * (the switch is never forced); Cloud off and turn tokens get their own line; anything else keeps
+ * the server's message.
+ */
+export function runtimeSwitchError(err: unknown): { quiet: boolean; message: string } {
+  const e = err as { status?: number; code?: string; message?: string } | null;
+  const code = e?.code ?? "";
+  if (e?.status === 409 || code === "thread_running" || code === "turn_already_active") {
+    return { quiet: true, message: "Wait for the current turn to finish, then switch." };
+  }
+  if (code === "cloud_unavailable" || e?.status === 503) {
+    return { quiet: true, message: "Cloud isn't available on this server right now." };
+  }
+  if (e?.status === 403) return { quiet: true, message: "Only people who can edit this thread can move it." };
+  return { quiet: false, message: e?.message || "Couldn't switch where this thread runs." };
+}

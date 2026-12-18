@@ -59,6 +59,7 @@ import {
   formatRetention,
   formatUntil,
   isCloudSandboxLive,
+  runtimeSwitchError,
   isCloudSandboxTicking,
 } from "../cloud/cloud-model";
 import { CloudStateMark } from "../cloud/cloud-state";
@@ -488,6 +489,7 @@ function MoveToDeviceView({
 }): React.JSX.Element {
   const targetsQuery = useTargets();
   const updateThread = useUpdateThread();
+  const [note, setNote] = React.useState<string | null>(null);
   const devices = (targetsQuery.data ?? []).filter(
     (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
   );
@@ -500,7 +502,11 @@ function MoveToDeviceView({
           toast.success(`Continuing on ${t.name}`);
           onDone();
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          const r = runtimeSwitchError(err);
+          if (r.quiet) setNote(r.message);
+          else toast.error(r.message);
+        },
       },
     );
   };
@@ -508,6 +514,11 @@ function MoveToDeviceView({
     <div className="flex flex-col">
       <RuntimeHeader title="Continue on a device" onBack={onBack} />
       {isStreaming && <StreamingNote />}
+      {note && !isStreaming && (
+        <p role="status" className="border-b-[0.5px] border-border-1 bg-secondary/40 px-3 py-2 text-[11.5px] text-muted-foreground-1">
+          {note}
+        </p>
+      )}
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
         The next message runs on the device. The sandbox pauses and is deleted later; push work you want to keep.
       </p>
@@ -604,6 +615,7 @@ export function ContinueInCloudPanel({
 }): React.JSX.Element {
   const configQuery = useCloudConfig();
   const updateThread = useUpdateThread();
+  const [note, setNote] = React.useState<string | null>(null);
   const enabled = configQuery.data?.enabled;
   if (configQuery.isLoading) {
     return (
@@ -623,6 +635,7 @@ export function ContinueInCloudPanel({
   }
   const go = () => {
     if (isStreaming || updateThread.isPending) return;
+    setNote(null);
     updateThread.mutate(
       { id: thread.id, patch: { runOn: "cloud" } },
       {
@@ -630,7 +643,11 @@ export function ContinueInCloudPanel({
           toast.success("The next message runs in the cloud");
           onDone();
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          const r = runtimeSwitchError(err);
+          if (r.quiet) setNote(r.message);
+          else toast.error(r.message);
+        },
       },
     );
   };
@@ -645,6 +662,11 @@ export function ContinueInCloudPanel({
         ) : null}
         .{dirty ? ` Uncommitted changes stay on ${targetName || "this device"}.` : ""}
       </p>
+      {note && (
+        <p data-slot="continue-in-cloud-note" role="status" className="text-caption leading-[18px] text-muted-foreground-2">
+          {note}
+        </p>
+      )}
       <div className="flex justify-end">
         <Button
           variant="outline"
