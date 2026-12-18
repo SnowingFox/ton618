@@ -252,6 +252,8 @@ function CloudFooterSummary({
     : formatCloudSize({ size: config?.defaultSize }, sizes);
   const provider = live ? cloudServiceLabel(live) : config?.provider?.label;
   const idle = formatIdleAfter(config?.limits.idleAfterSeconds);
+  // E2B default: the sandbox ends at the idle timeout; `pause` keeps it resumable instead.
+  const pauses = config?.limits.idleAction === "pause";
   const retention = formatRetention(config?.limits.pausedRetentionSeconds);
   const starting = sandboxStatus && sandboxStatus.stage !== "ready" && sandboxStatus.stage !== "failed";
 
@@ -277,8 +279,8 @@ function CloudFooterSummary({
   const rows: { label: string; value: React.ReactNode }[] = [];
   if (live && isCloudSandboxTicking(live)) {
     rows.push({ label: "Running for", value: <DurationRoll ms={cloudRunMs(live, now)} /> });
-    if (live.expiresAt && !live.busy) rows.push({ label: "Pauses", value: formatUntil(live.expiresAt, now) });
-    else if (idle) rows.push({ label: "Pauses after", value: idle });
+    if (live.expiresAt && !live.busy) rows.push({ label: pauses ? "Pauses" : "Ends", value: formatUntil(live.expiresAt, now) });
+    else if (idle) rows.push({ label: pauses ? "Pauses after" : "Ends after", value: idle });
   } else if (live && live.display === "paused") {
     rows.push({ label: "Resumes", value: "on your next message" });
     if (live.expiresAt) rows.push({ label: "Deleted", value: formatUntil(live.expiresAt, now) });
@@ -286,7 +288,7 @@ function CloudFooterSummary({
     rows.push({ label: "Service", value: live.serviceProblem || "unreachable" });
   } else if (!live) {
     rows.push({ label: "Next message", value: "starts a sandbox" });
-    if (idle) rows.push({ label: "Pauses after", value: idle });
+    if (idle) rows.push({ label: pauses ? "Pauses after" : "Ends after", value: idle });
   }
   if (live && (live.runs > 0 || live.costMicros > 0)) {
     rows.push({
@@ -299,7 +301,7 @@ function CloudFooterSummary({
         .join(" · "),
     });
   }
-  if (!live && retention) rows.push({ label: "Kept paused", value: retention });
+  if (!live && pauses && retention) rows.push({ label: "Kept paused", value: retention });
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">

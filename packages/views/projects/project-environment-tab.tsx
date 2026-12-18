@@ -42,7 +42,7 @@ import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
-import { formatCloudSizeSpec } from "../cloud/cloud-model";
+import { formatCloudSizeSpec, formatRetention } from "../cloud/cloud-model";
 import { CloudSnapshotsList } from "./cloud-snapshots-list";
 import {
   INITIALIZE_TIMEOUT_DEFAULT,
@@ -141,6 +141,7 @@ function EnvironmentEditor({
     );
   };
 
+  const snapshotExpiry = formatRetention(configQuery.data?.limits.snapshotExpireAfterSeconds);
   // Cloud size comes from the deployment's ladder (TON618_CLOUD_SIZES); default is its default.
   const sizes = configQuery.data?.sizes ?? [];
   const defaultSize = sizes.find((s) => s.id === configQuery.data?.defaultSize);
@@ -373,7 +374,9 @@ function EnvironmentEditor({
 
           <SettingsSection
             title="Cloud snapshots"
-            description="One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, so a first turn only fetches and switches branch. Unused snapshots expire after 14 days."
+            description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
+              snapshotExpiry ? ` Unused snapshots expire after ${snapshotExpiry}.` : ""
+            }`}
           >
             <SettingsCard>
               <CloudSnapshotsList projectId={project.id} canRebuild={isAdmin} />

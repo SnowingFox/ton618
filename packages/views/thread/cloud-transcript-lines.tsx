@@ -162,17 +162,15 @@ export function SandboxIdleLine({
     text = "Sandbox paused";
     hint = "resumes on next message";
   } else if (sandbox.state === "killed") {
+    // Sandboxes are disposable (E2B default: kill at the idle timeout); the next message starts
+    // a fresh one from the snapshot and gets the work back through injection.
     mark = "ended";
     const retention = formatRetention(retentionSeconds);
     text =
       sandbox.endReason === "retention"
-        ? `Sandbox ended after ${retention || "its retention"} idle`
-        : sandbox.endReason === "request"
-          ? "Sandbox ended"
-          : sandbox.endReason === "idle"
-            ? "Sandbox ended when idle"
-            : "Sandbox ended";
-    hint = "next message starts a fresh one";
+        ? `Sandbox ended after ${retention || "its retention"} paused`
+        : "Sandbox ended";
+    hint = "the next message starts a fresh one from the snapshot";
   }
   if (!mark) return null;
   return (

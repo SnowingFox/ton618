@@ -42,7 +42,7 @@ export function CloudStateLabel({
   sandbox,
   className,
 }: {
-  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable">;
+  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable"> & { state?: CloudSandbox["state"] };
   className?: string;
 }): React.JSX.Element {
   const meta = cloudStateMeta(sandbox);

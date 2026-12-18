@@ -43,12 +43,15 @@ const STATE_META: Record<CloudStateTone, Omit<CloudStateMeta, "tone">> = {
 
 /** The sandbox's chip: Starting · Working · Running · Paused · Unavailable · Ended · Failed. */
 export function cloudStateMeta(
-  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable">,
+  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable"> & { state?: CloudSandbox["state"] },
 ): CloudStateMeta {
   let tone: CloudStateTone = sandbox.display;
   if (sandbox.unavailable && tone !== "ended" && tone !== "failed") tone = "unavailable";
   else if (tone === "running" && sandbox.busy) tone = "working";
-  return { tone, ...STATE_META[tone] };
+  const meta = { tone, ...STATE_META[tone] };
+  // Same group, more exact word for a paused sandbox coming back.
+  if (tone === "starting" && sandbox.state === "resuming") meta.label = "Resuming";
+  return meta;
 }
 
 /** A sandbox still holds (or is about to hold) provider resources. */
@@ -183,8 +186,8 @@ export function formatCloudStarted(iso: string | undefined, now: number): string
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   if (sameDay(d, today)) return time;
   const yesterday = new Date(now - 86_400_000);
-  if (sameDay(d, yesterday)) return `Yesterday ${time}`;
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  if (sameDay(d, yesterday)) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 /** "14:02:11" for timeline rows. */
@@ -409,7 +412,8 @@ export function cloudTimeline(
       }
       case "create_failed":
         label = "Couldn't start";
-        detail = dataString(d, "error") ?? cloudEndReasonLabel(e.reason);
+        // The reason only when it adds something ("Couldn't start · Couldn't start" says nothing).
+        detail = dataString(d, "error") ?? (e.reason && e.reason !== "create_failed" ? cloudEndReasonLabel(e.reason) : undefined);
         tone = "error";
         break;
       case "agent_connected":
@@ -514,6 +518,14 @@ export function cloudTimeline(
         label = "Snapshot saved";
         const bytes = dataNumber(d, "size_bytes", "sizeBytes");
         detail = bytes ? formatBytes(bytes) : undefined;
+        break;
+      }
+      case "wip_pushed":
+      case "work_saved": {
+        const branch = dataString(d, "branch");
+        const commit = dataString(d, "commit");
+        label = "Saved work";
+        detail = join(branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit);
         break;
       }
       case "snapshot_failed":

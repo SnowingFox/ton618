@@ -180,7 +180,7 @@ export function CloudHistoryPage(): React.JSX.Element {
             {/* The list: one hairline card of 40px rows. */}
             <div
               data-slot="cloud-history-list"
-              className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
+              className="@container/clist overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
             >
               <ListHeader />
               {listQuery.isLoading ? (
@@ -233,9 +233,15 @@ export function CloudHistoryPage(): React.JSX.Element {
 // Rows
 // ---------------------------------------------------------------------------
 
-/** Column template shared by the header and rows (narrow screens drop columns). */
+/**
+ * Column template shared by the header and rows. Columns follow the list's own width (container
+ * queries), so opening the detail pane beside it drops columns instead of squeezing them.
+ */
 const ROW_GRID =
-  "grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 sm:grid-cols-[104px_minmax(0,1fr)_96px_88px_72px] lg:grid-cols-[104px_minmax(0,1fr)_120px_96px_88px_64px_64px_148px]";
+  "grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 @xl/clist:grid-cols-[104px_minmax(0,1fr)_96px_80px_64px] @4xl/clist:grid-cols-[104px_minmax(0,1fr)_112px_112px_88px_56px_64px_148px]";
+/** Cells shown from the middle width (started, cost) and from the wide width (project, size, request id). */
+const MID = "hidden @xl/clist:block";
+const WIDE = "hidden @4xl/clist:block";
 
 function ListHeader(): React.JSX.Element {
   return (
@@ -248,12 +254,12 @@ function ListHeader(): React.JSX.Element {
     >
       <span>State</span>
       <span>Thread</span>
-      <span className="max-lg:hidden">Project</span>
-      <span className="max-sm:hidden">Started</span>
+      <span className={WIDE}>Project</span>
+      <span className={MID}>Started</span>
       <span className="text-right">Ran</span>
-      <span className="max-lg:hidden">Size</span>
-      <span className="text-right max-sm:hidden">Cost</span>
-      <span className="max-lg:hidden">Request ID</span>
+      <span className={WIDE}>Size</span>
+      <span className={cn(MID, "text-right")}>Cost</span>
+      <span className={WIDE}>Request ID</span>
     </div>
   );
 }
@@ -324,18 +330,18 @@ export function CloudSandboxRow({
         {/* Phones: the project rides along under the title row. */}
       </span>
 
-      <span className="min-w-0 truncate text-muted-foreground-1 max-lg:hidden">{sandbox.projectName || "—"}</span>
-      <span className="truncate text-muted-foreground-2 tabular-nums max-sm:hidden">
+      <span className={cn(WIDE, "min-w-0 truncate text-muted-foreground-1")}>{sandbox.projectName || "—"}</span>
+      <span className={cn(MID, "truncate text-muted-foreground-2 tabular-nums")}>
         {formatCloudStarted(sandbox.startedAt ?? sandbox.requestedAt, now)}
       </span>
       <span className="text-right text-muted-foreground-1 tabular-nums">
         {ticking ? <DurationRoll ms={runMs} align="end" /> : formatCloudRunTime(runMs)}
       </span>
-      <span className="truncate text-muted-foreground-2 max-lg:hidden">{cloudSizeLabel(sandbox, sizes)}</span>
-      <span className="text-right text-muted-foreground-1 tabular-nums max-sm:hidden">
+      <span className={cn(WIDE, "truncate text-muted-foreground-2")}>{cloudSizeLabel(sandbox, sizes)}</span>
+      <span className={cn(MID, "text-right text-muted-foreground-1 tabular-nums")}>
         {formatCloudCost(sandbox.costMicros)}
       </span>
-      <span className="min-w-0 max-lg:hidden">
+      <span className={cn(WIDE, "min-w-0")}>
         {sandbox.requestId ? (
           <CopyableId value={sandbox.requestId} label="Request ID" className="max-w-full text-micro" />
         ) : (
@@ -358,12 +364,12 @@ function CloudRowSkeleton(): React.JSX.Element {
         <Skeleton className="h-3 w-12 rounded-[3px]" />
         <Skeleton className="h-3 w-40 max-w-full rounded-[3px]" />
       </span>
-      <Skeleton className="h-3 w-16 rounded-[3px] max-lg:hidden" />
-      <Skeleton className="h-3 w-12 rounded-[3px] max-sm:hidden" />
+      <Skeleton className={cn(WIDE, "h-3 w-16 rounded-[3px]")} />
+      <Skeleton className={cn(MID, "h-3 w-12 rounded-[3px]")} />
       <Skeleton className="ml-auto h-3 w-12 rounded-[3px]" />
-      <Skeleton className="h-3 w-10 rounded-[3px] max-lg:hidden" />
-      <Skeleton className="ml-auto h-3 w-9 rounded-[3px] max-sm:hidden" />
-      <Skeleton className="h-3 w-24 rounded-[3px] max-lg:hidden" />
+      <Skeleton className={cn(WIDE, "h-3 w-10 rounded-[3px]")} />
+      <Skeleton className={cn(MID, "ml-auto h-3 w-9 rounded-[3px]")} />
+      <Skeleton className={cn(WIDE, "h-3 w-24 rounded-[3px]")} />
     </div>
   );
 }

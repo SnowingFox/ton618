@@ -178,13 +178,23 @@ export function CloudSandboxDetailView({
                   sb.requestId ? (
                     <span key="req" className="inline-flex min-w-0 items-center gap-1">
                       <span className="text-muted-foreground-3">Request</span>
-                      <CopyableId value={sb.requestId} label="Request ID" iconAlways />
+                      <CopyableId
+                        value={sb.requestId}
+                        display={sb.requestId.length > 16 ? `${sb.requestId.slice(0, 10)}…${sb.requestId.slice(-4)}` : undefined}
+                        label="Request ID"
+                        iconAlways
+                      />
                     </span>
                   ) : null,
                 ]}
               />
             </div>
-            <CloudPropertyChips sandbox={sb} sizes={sizes} now={now} />
+            <CloudPropertyChips
+              sandbox={sb}
+              sizes={sizes}
+              now={now}
+              idleAction={configQuery.data?.limits.idleAction}
+            />
             {(sb.unavailable || sb.display === "failed" || sb.error) && <CloudProblemLine sandbox={sb} />}
           </div>
 
@@ -194,11 +204,13 @@ export function CloudSandboxDetailView({
             <CloudTimeline rows={timeline} />
           </section>
 
-          {/* Resources */}
-          <section data-slot="cloud-resources" className="flex flex-col gap-2">
-            <SectionLabel>Resources</SectionLabel>
-            <CloudResources sandbox={sb} sizes={sizes} provider={provider} />
-          </section>
+          {/* Resources (only once it ran) */}
+          {sb.startedAt && (
+            <section data-slot="cloud-resources" className="flex flex-col gap-2">
+              <SectionLabel>Resources</SectionLabel>
+              <CloudResources sandbox={sb} sizes={sizes} provider={provider} />
+            </section>
+          )}
 
           {/* Turns */}
           {sb.kind !== "prebuild" && (
@@ -239,10 +251,12 @@ function CloudPropertyChips({
   sandbox: sb,
   sizes,
   now,
+  idleAction,
 }: {
   sandbox: CloudSandbox;
   sizes: readonly CloudSize[];
   now: number;
+  idleAction?: "pause" | "kill";
 }): React.JSX.Element {
   const meta = cloudStateMeta(sb);
   const ticking = isCloudSandboxTicking(sb);
@@ -253,7 +267,7 @@ function CloudPropertyChips({
       ? sb.display === "paused"
         ? { label: "Deleted", at: sb.expiresAt }
         : sb.display === "running"
-          ? { label: "Pauses", at: sb.expiresAt }
+          ? { label: idleAction === "pause" ? "Pauses" : "Ends", at: sb.expiresAt }
           : null
       : null;
   return (
@@ -268,10 +282,12 @@ function CloudPropertyChips({
         <span className="text-muted-foreground-2">Started</span>
         <span className="tabular-nums">{formatCloudStarted(started, now)}</span>
       </PropertyChip>
-      <PropertyChip>
-        <span className="text-muted-foreground-2">Ran</span>
-        <span className="tabular-nums">{ticking ? <DurationRoll ms={runMs} /> : formatCloudRunTime(runMs)}</span>
-      </PropertyChip>
+      {(ticking || runMs >= 1000) && (
+        <PropertyChip>
+          <span className="text-muted-foreground-2">Ran</span>
+          <span className="tabular-nums">{ticking ? <DurationRoll ms={runMs} /> : formatCloudRunTime(runMs)}</span>
+        </PropertyChip>
+      )}
       {expiry && (
         <PropertyChip>
           <span className="text-muted-foreground-2">{expiry.label}</span>
@@ -280,15 +296,17 @@ function CloudPropertyChips({
           </span>
         </PropertyChip>
       )}
-      {!isCloudSandboxLive(sb) && sb.endReason && (
+      {sb.display === "ended" && sb.endReason && (
         <PropertyChip>
           <span className="truncate">{cloudEndReasonLabel(sb.endReason)}</span>
         </PropertyChip>
       )}
       {sb.size && <PropertyChip>{formatCloudSize(sb, sizes, {})}</PropertyChip>}
-      <PropertyChip>
-        <span className="tabular-nums">{formatCloudCost(sb.costMicros)}</span>
-      </PropertyChip>
+      {sb.costMicros > 0 && (
+        <PropertyChip>
+          <span className="tabular-nums">{formatCloudCost(sb.costMicros)}</span>
+        </PropertyChip>
+      )}
     </div>
   );
 }
@@ -524,7 +542,8 @@ function CloudResources({
   const atPause = !live && Boolean(latest);
 
   return (
-    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card sm:grid-cols-2 sm:divide-x-[0.5px] sm:divide-y-0">
+    <div className="@container/res overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 @xl/res:grid-cols-2 @xl/res:divide-x-[0.5px] @xl/res:divide-y-0">
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
         <ResourceRow label="CPU" value={vcpu ? `${vcpu} vCPU` : "—"}>
           {latest && <CpuSpark samples={samples} />}
@@ -548,8 +567,9 @@ function CloudResources({
           {sb.template && sb.region && <span>{sb.region}</span>}
         </ResourceRow>
       </div>
+    </div>
       {(atPause || (metrics.isLoading && live)) && (
-        <div className="px-3.5 py-1.5 text-micro text-muted-foreground-3 sm:col-span-2 sm:border-t-[0.5px] sm:border-border-1">
+        <div className="border-t-[0.5px] border-border-1 px-3.5 py-1.5 text-micro text-muted-foreground-3">
           {metrics.isLoading ? "Collecting metrics…" : "Last sample before it paused"}
         </div>
       )}
@@ -571,7 +591,9 @@ function ResourceRow({
   return (
     <div className="flex h-9 min-w-0 items-center gap-3 px-3.5 text-caption">
       <span className="w-16 shrink-0 text-muted-foreground-2">{label}</span>
-      <span className={cn("min-w-0 truncate text-foreground tabular-nums", mono && "font-mono text-micro")}>{value}</span>
+      <span className={cn("min-w-[52px] truncate text-foreground tabular-nums", mono ? "shrink font-mono text-micro" : "shrink-0")}>
+        {value}
+      </span>
       <span className="ml-auto flex shrink-0 items-center gap-2 text-micro text-muted-foreground-2">{children}</span>
     </div>
   );
