@@ -7,7 +7,7 @@ description: "Flows: the plan graph per request on the captain Overview."
 
 ## ton flows
 
-A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step.
+A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step. Keep each step true (done/cancelled when finished or dropped, needs_you only while waiting on the owner, todo + note + `ton wake` when waiting on later data); a step idle for 12h gets the captain one `[flow stale]` wake.
 
 Workflow: owner asks for something with several parts -\> `ton flows create '<title>' --step ...` (quotes their message) -\> `ton issues create` + `ton threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -\> crew note progress on their own step and propose plan changes (`ton flows propose`) -\> the captain accepts or declines (`ton flows accept|decline`) -\> `ton flows note` keeps the one-line summary current -\> `ton flows close`.
 
@@ -97,6 +97,6 @@ ton flows close FL-3
 - Draw a flow when a request has several steps or parallel crew; one-step asks need no flow.
 - Flows accept FL-n, their id, or a bare number. Steps are addressed by key.
 - Status is an issue status, taken from links: the linked issue (done, in_review, …), its crew thread (running -\> in_progress; waiting on the owner or crashed -\> needs_you), else todo. A todo step shows as waiting until everything before it is done.
-- Keep each step true: done or cancelled once finished or dropped, needs_you only while waiting on the owner (with a note), todo with a note and a `ton wake` when it waits on later data. A step that sits in progress or needs_you with nothing moving for 12 hours (`TON618_FLOW_STALE_AFTER`), or whose crew was released, shows a quiet "idle 14h" and its captain gets one `[flow stale]` wake to settle it. ton618 never changes the status itself.
+- A step that sits in progress or needs_you with nothing moving for 12 hours (TON618_FLOW_STALE_AFTER), or whose crew was released, shows a quiet "idle 14h" and its captain gets one `[flow stale]` wake to settle it. The server never changes the status itself.
 - Only the captain and the owner change the plan; crew of that captain may propose and note progress on their own step. Agents can close or cancel a flow but not delete it.
 - Aliases: "flow", "fl" (e.g. `ton fl show 3`).
