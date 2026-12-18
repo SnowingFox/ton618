@@ -82,7 +82,7 @@ export function CloudSizeSection(): React.JSX.Element | null {
                 </span>
                 {rate && <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">{rate}</span>}
                 {size.id === cfg.deploymentDefaultSize && !isSelected && (
-                  <span className="shrink-0 text-micro text-muted-foreground-3">server default</span>
+                  <span className="hidden shrink-0 text-micro text-muted-foreground-3 sm:inline">server default</span>
                 )}
                 <span className="inline-flex size-4 shrink-0 items-center justify-center">
                   {pending === size.id ? (

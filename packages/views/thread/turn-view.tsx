@@ -950,6 +950,13 @@ export const TurnView = React.memo(function TurnView({
     setupView?.phase === "ready" ? (
       <SetupEnvironmentLine view={setupView} thread={setupThread} />
     ) : null;
+  // A cloud setup that has something to say (no code in the sandbox, a snapshot build started)
+  // shows even when the turn did no tool work (TON-209: the owner's turn hid that /workspace was
+  // empty). Otherwise it folds into the first "Worked for" group as before.
+  const setupSaysSomething =
+    setupView?.phase === "ready" && Boolean(setupView.noCodeReason || setupView.snapshotBuild);
+  const setupStandaloneRow =
+    setupReadyRow && setupSaysSomething && firstWorkChunkId === undefined && !isActiveTurn ? setupReadyRow : null;
   // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".
   const retrying =
     turn.retrying && (isActiveTurn || turn.status === "running")
@@ -1205,6 +1212,7 @@ export const TurnView = React.memo(function TurnView({
           <SetupEnvironmentLine view={setupView} thread={setupThread} />
         )}
         {!machineStatus && setupFailedNote}
+        {!machineStatus && setupStandaloneRow}
         {repoWaiting && (
           <div
             data-slot="turn-waiting-for-repo"
