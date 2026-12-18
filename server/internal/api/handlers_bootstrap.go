@@ -143,7 +143,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Providers:     providers,
 		Models:        models,
 		Quotas:        quotas,
-		Preferences:   prefs,
+		Preferences:   s.preferencesWithoutOfficial(prefs),
 		Captains:      captains,
 		Jobs:          jobList,
 		GatewayStatus: gwStatus,

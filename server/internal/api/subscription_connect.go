@@ -212,6 +212,9 @@ func (s *Server) refuseIncompatibleModel(w http.ResponseWriter, r *http.Request,
 // its route with harness h (or no model is named).
 func (s *Server) incompatibleModelError(r *http.Request, h protocol.HarnessID, routeID, modelKey string) (int, string, string) {
 	modelKey, routeID = strings.TrimSpace(modelKey), strings.TrimSpace(routeID)
+	if st, code, msg := s.officialOffError(routeID, modelKey); st != 0 {
+		return st, code, msg
+	}
 	if modelKey == "" {
 		return 0, "", ""
 	}

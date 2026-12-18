@@ -415,6 +415,10 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	if in.Effort == "" {
 		in.Effort = protocol.EffortHigh
 	}
+	if !s.refuseOfficialOff(w, in.RouteID, in.ModelKey) {
+		return
+	}
+	modelKey, routeID = s.dropOfficialDefault(modelKey, routeID) // TON-200: inherited from a project
 	if !s.refuseIncompatibleModel(w, r, harnessID, routeID, modelKey) {
 		return
 	}

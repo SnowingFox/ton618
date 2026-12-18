@@ -114,6 +114,8 @@ export function GatewaySection(): React.JSX.Element {
   const online = Boolean(status?.daemonOnline);
   const available = !magpieDisconnected && online && Boolean(status?.magpieReachable);
   const officialActive = Boolean(status?.officialAvailable);
+  // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official card at all.
+  const officialOff = Boolean(status?.officialOff);
   // Older servers don't send officialConfigured; treat "available" as configured there.
   const officialConfigured = status?.officialConfigured ?? officialActive;
   const officialModels = React.useMemo(
@@ -193,114 +195,120 @@ export function GatewaySection(): React.JSX.Element {
   return (
     <SettingsSection
       title="Gateways & relay"
-      description="Use the platform Official Gateway billed to workspace credits, or relay your private local Magpie from TON 618 Desktop at $0."
+      description={
+        officialOff
+          ? "Relay your private local Magpie from TON 618 Desktop at $0."
+          : "Use the platform Official Gateway billed to workspace credits, or relay your private local Magpie from TON 618 Desktop at $0."
+      }
     >
       <div className="flex flex-col gap-3">
         {/* Card 1: TON 618 Official Gateway */}
-        <SettingsCard>
-          <div className="flex items-center gap-3 px-4 py-3.5">
-            <span className="flex size-9 shrink-0 items-center justify-center">
-              <Ton618Mark size={16} className="text-foreground" />
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-label font-medium text-foreground">
-                TON 618 Official Gateway
+        {!officialOff && (
+          <SettingsCard>
+            <div className="flex items-center gap-3 px-4 py-3.5">
+              <span className="flex size-9 shrink-0 items-center justify-center">
+                <Ton618Mark size={16} className="text-foreground" />
               </span>
-              <span className="text-caption text-muted-foreground-2">
-                {gatewayQuery.isLoading
-                  ? "Checking official gateway…"
-                  : officialActive
-                    ? "Claude, GPT, Grok, Gemini, Kimi, GLM, DeepSeek, Qwen and MiniMax at provider list price, billed to workspace credits."
-                    : officialConfigured
-                      ? (status?.officialReason ??
-                        "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
-                      : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
-              </span>
-            </div>
-            <ConnectionStatusPill
-              tone={
-                gatewayQuery.isLoading
-                  ? "busy"
-                  : officialActive
-                    ? "connected"
-                    : "muted"
-              }
-              label={
-                gatewayQuery.isLoading
-                  ? "Checking"
-                  : officialActive
-                    ? "Connected"
-                    : officialConfigured
-                      ? "Unavailable"
-                      : "Not set up"
-              }
-            />
-          </div>
-
-          {gatewayQuery.isLoading ? (
-            <div className="flex flex-col gap-2 px-4 py-3">
-              <Skeleton className="h-4 w-1/2" />
-              <Skeleton className="h-4 w-2/3" />
-            </div>
-          ) : (
-            <>
-              <StatusLine label="Billing">
-                {billingQuery.isLoading ? (
-                  <Skeleton className="h-4 w-36" />
-                ) : account ? (
-                  <span className="truncate text-caption text-foreground tabular-nums">
-                    {account.plan.name} ·{" "}
-                    {account.modelMicrosIncluded > 0
-                      ? `${formatMicros(modelCreditsLeft)} included left`
-                      : `${formatMicros(account.balanceMicros)} balance`}
-                  </span>
-                ) : (
-                  <span className="text-caption text-muted-foreground-2">
-                    Billed to workspace credits
-                  </span>
-                )}
-                <AppLink
-                  to="/settings/billing"
-                  className="inline-flex shrink-0 items-center gap-1 text-micro font-medium text-foreground underline-offset-4 hover:underline"
-                >
-                  <span>Billing</span>
-                  <ArrowRight className="size-3" />
-                </AppLink>
-              </StatusLine>
-              <StatusLine label="Scope">
-                <span className="text-caption text-muted-foreground-1">
-                  Workspace-wide · Web &amp; Desktop
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-label font-medium text-foreground">
+                  TON 618 Official Gateway
                 </span>
-              </StatusLine>
-              {officialMakers.length > 0 && (
-                <StatusLine label="Models">
-                  <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                    {officialMakers.map((m) => (
-                      <span
-                        key={m.key}
-                        title={`${providerLabel(m.key)} · ${m.count} ${m.count === 1 ? "model" : "models"}`}
-                        className={cn(
-                          "inline-flex h-5 items-center gap-1 rounded-md bg-secondary/70 px-1.5 text-micro text-muted-foreground-1",
-                          !officialActive && "opacity-60",
-                        )}
-                      >
-                        <ProviderLogo provider={m.key} size={11} mono />
-                        <span>{providerLabel(m.key)}</span>
-                      </span>
-                    ))}
+                <span className="text-caption text-muted-foreground-2">
+                  {gatewayQuery.isLoading
+                    ? "Checking official gateway…"
+                    : officialActive
+                      ? "Claude, GPT, Grok, Gemini, Kimi, GLM, DeepSeek, Qwen and MiniMax at provider list price, billed to workspace credits."
+                      : officialConfigured
+                        ? (status?.officialReason ??
+                          "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
+                        : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
+                </span>
+              </div>
+              <ConnectionStatusPill
+                tone={
+                  gatewayQuery.isLoading
+                    ? "busy"
+                    : officialActive
+                      ? "connected"
+                      : "muted"
+                }
+                label={
+                  gatewayQuery.isLoading
+                    ? "Checking"
+                    : officialActive
+                      ? "Connected"
+                      : officialConfigured
+                        ? "Unavailable"
+                        : "Not set up"
+                }
+              />
+            </div>
+
+            {gatewayQuery.isLoading ? (
+              <div className="flex flex-col gap-2 px-4 py-3">
+                <Skeleton className="h-4 w-1/2" />
+                <Skeleton className="h-4 w-2/3" />
+              </div>
+            ) : (
+              <>
+                <StatusLine label="Billing">
+                  {billingQuery.isLoading ? (
+                    <Skeleton className="h-4 w-36" />
+                  ) : account ? (
+                    <span className="truncate text-caption text-foreground tabular-nums">
+                      {account.plan.name} ·{" "}
+                      {account.modelMicrosIncluded > 0
+                        ? `${formatMicros(modelCreditsLeft)} included left`
+                        : `${formatMicros(account.balanceMicros)} balance`}
+                    </span>
+                  ) : (
+                    <span className="text-caption text-muted-foreground-2">
+                      Billed to workspace credits
+                    </span>
+                  )}
+                  <AppLink
+                    to="/settings/billing"
+                    className="inline-flex shrink-0 items-center gap-1 text-micro font-medium text-foreground underline-offset-4 hover:underline"
+                  >
+                    <span>Billing</span>
+                    <ArrowRight className="size-3" />
+                  </AppLink>
+                </StatusLine>
+                <StatusLine label="Scope">
+                  <span className="text-caption text-muted-foreground-1">
+                    Workspace-wide · Web &amp; Desktop
                   </span>
                 </StatusLine>
-              )}
-              {!officialActive && (
-                <StatusLine label="Meanwhile">
-                  <span className="text-caption text-muted-foreground-2">
-                    Run these models on your own API key (Add connection → API keys)
-                  </span>
-                </StatusLine>
-              )}
-            </>
-          )}
-        </SettingsCard>
+                {officialMakers.length > 0 && (
+                  <StatusLine label="Models">
+                    <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                      {officialMakers.map((m) => (
+                        <span
+                          key={m.key}
+                          title={`${providerLabel(m.key)} · ${m.count} ${m.count === 1 ? "model" : "models"}`}
+                          className={cn(
+                            "inline-flex h-5 items-center gap-1 rounded-md bg-secondary/70 px-1.5 text-micro text-muted-foreground-1",
+                            !officialActive && "opacity-60",
+                          )}
+                        >
+                          <ProviderLogo provider={m.key} size={11} mono />
+                          <span>{providerLabel(m.key)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </StatusLine>
+                )}
+                {!officialActive && (
+                  <StatusLine label="Meanwhile">
+                    <span className="text-caption text-muted-foreground-2">
+                      Run these models on your own API key (Add connection → API keys)
+                    </span>
+                  </StatusLine>
+                )}
+              </>
+            )}
+          </SettingsCard>
+        )}
 
         {/* Card 2: Personal Desktop Magpie Relay */}
         <SettingsCard>

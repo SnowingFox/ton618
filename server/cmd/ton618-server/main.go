@@ -251,17 +251,7 @@ func main() {
 	}
 
 	officialSource := provider.NewOfficialSource(cfg.OfficialUpstream())
-	aggregator := provider.NewAggregator(
-		db.DefaultWorkspaceID,
-		store,
-		provider.NewMagpieSource(cfg.MagpieURL),
-		provider.NewClaudeSource(),
-		provider.NewCodexSource(),
-		provider.NewOpenCodeSource(),
-		provider.NewBYOKSource(store, db.DefaultWorkspaceID),
-		// W4: the built-in Official catalog (official/<maker>/<model>), billed to workspace credits.
-		officialSource,
-	)
+	aggregator := provider.NewAggregator(db.DefaultWorkspaceID, store, modelSources(cfg, store, officialSource)...)
 
 	warmPool := harness.NewWarmSessionPool(harness.DefaultWarmIdleTTL)
 	defer warmPool.CloseAll()
@@ -472,6 +462,7 @@ func main() {
 		UpstreamURL: officialUpstreamURL,
 		UpstreamKey: officialUpstreamKey,
 		Official:    officialRouting,
+		OfficialOff: cfg.OfficialRoutesOff,
 		Auth:        authSvc,
 		Limiter:     auth.NewRateLimiter(kvStore),
 		Billing:     billingLedger,
@@ -509,7 +500,7 @@ func main() {
 				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI}, nil
 		},
 	})
-	if og := cfg.OfficialGateway; og.GatewayURL != "" {
+	if og := cfg.OfficialGateway; og.GatewayURL != "" && !cfg.OfficialRoutesOff {
 		ownerUser, ownerWS := og.OwnerUserID, og.OwnerWorkspaceID
 		modelGateway.SetRemoteOfficial(&gateway.RemoteOfficial{
 			URL: og.GatewayURL, Token: og.GatewayToken, PrincipalKey: []byte(og.GatewayPrincipalKey),
@@ -529,7 +520,9 @@ func main() {
 	}
 	go modelGateway.Warm(context.Background())
 	officialSource.SetStatus(modelGateway.OfficialStatus)
-	if !modelGateway.OfficialConfigured() {
+	if cfg.OfficialRoutesOff {
+		logger.Printf("official gateway: off (TON618_OFFICIAL_ROUTES=off); no Official models, routes or /gateway/official on this server")
+	} else if !modelGateway.OfficialConfigured() {
 		logger.Printf("official gateway: not configured (set TON618_OFFICIAL_UPSTREAM_URL); Official models are listed disabled")
 	}
 	// Web sign-in for subscriptions (Codex device code, Claude setup token), sealed with the
@@ -1212,4 +1205,21 @@ func drainTimeout() time.Duration {
 		}
 	}
 	return defaultDrainTimeout
+}
+
+// modelSources lists the model catalog sources. The built-in Official catalog
+// (official/<maker>/<model>, billed to workspace credits) is left out on a server with
+// TON618_OFFICIAL_ROUTES=off, so no client ever sees an Official provider there (TON-200).
+func modelSources(cfg config.Config, byok provider.ProviderConfigLister, official provider.Source) []provider.Source {
+	sources := []provider.Source{
+		provider.NewMagpieSource(cfg.MagpieURL),
+		provider.NewClaudeSource(),
+		provider.NewCodexSource(),
+		provider.NewOpenCodeSource(),
+		provider.NewBYOKSource(byok, db.DefaultWorkspaceID),
+	}
+	if !cfg.OfficialRoutesOff {
+		sources = append(sources, official)
+	}
+	return sources
 }
