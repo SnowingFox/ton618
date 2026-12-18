@@ -79,6 +79,7 @@ import { AppLink, useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { useDebouncedValue } from "./combobox";
 import { ProjectEnvironmentTab } from "./project-environment-tab";
+import { ProjectFoldersCard } from "./project-folders-card";
 import {
   ProjectGlyph,
   authorInitials,
@@ -967,7 +968,8 @@ export function ProjectDetailPage(): React.JSX.Element {
             />
 
             {/* README tab */}
-            <TabsContent value="readme">
+            <TabsContent value="readme" className="flex flex-col gap-6">
+              <ProjectFoldersCard project={project} targets={targetsQuery.data ?? []} />
               <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
                 <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-5">
                   <span className="font-mono text-caption text-muted-foreground-2">

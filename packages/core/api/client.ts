@@ -387,6 +387,18 @@ export interface CreateProjectInput {
    * there, at `~/.ton618/workbench/<name>` unless `cwd` is given (TON-161).
    */
   empty?: boolean;
+  /**
+   * Several existing folders on `targetId`, in order (TON-194): the first is the primary (the
+   * thread working directory, used as `cwd` when it is empty), the rest are extra folders. At
+   * most MAX_PROJECT_FOLDERS (422 past it).
+   */
+  folders?: string[];
+}
+
+/** POST /api/projects/{id}/folders: more folders that exist on one machine, in order (TON-194). */
+export interface AddProjectFoldersInput {
+  targetId: string;
+  folders: { path: string; name?: string }[];
 }
 
 /** POST /api/projects/{id}/locations: the project also lives on this machine (TON-161). */
@@ -1686,6 +1698,40 @@ export class Ton618ApiClient {
   removeProjectLocation(projectId: string, targetId: string): Promise<Project> {
     return this.request<Project>(
       `/api/projects/${enc(projectId)}/locations/${enc(targetId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  addProjectFolders(projectId: string, input: AddProjectFoldersInput): Promise<Project> {
+    return this.request<Project>(`/api/projects/${enc(projectId)}/folders`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  removeProjectFolder(projectId: string, folderId: string): Promise<Project> {
+    return this.request<Project>(`/api/projects/${enc(projectId)}/folders/${enc(folderId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  setPrimaryProjectFolder(projectId: string, folderId: string, targetId?: string): Promise<Project> {
+    return this.request<Project>(`/api/projects/${enc(projectId)}/folders/${enc(folderId)}/primary`, {
+      method: "POST",
+      body: targetId ? { targetId } : {},
+    });
+  }
+
+  putProjectFolderPath(projectId: string, folderId: string, targetId: string, path: string): Promise<Project> {
+    return this.request<Project>(
+      `/api/projects/${enc(projectId)}/folders/${enc(folderId)}/paths/${enc(targetId)}`,
+      { method: "PUT", body: { path } },
+    );
+  }
+
+  deleteProjectFolderPath(projectId: string, folderId: string, targetId: string): Promise<Project> {
+    return this.request<Project>(
+      `/api/projects/${enc(projectId)}/folders/${enc(folderId)}/paths/${enc(targetId)}`,
       { method: "DELETE" },
     );
   }

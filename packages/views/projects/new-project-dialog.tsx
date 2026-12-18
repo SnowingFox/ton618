@@ -1,17 +1,21 @@
 import * as React from "react";
 import {
+  AlertTriangle,
   ArrowUpLeft,
   Check,
   ChevronRight,
   Cloud,
   Folder,
   FolderGit2,
+  FolderOpen,
   GitBranch,
   Inbox,
   Link2,
   Monitor,
+  MoreHorizontal,
   Plus,
   Search,
+  X,
 } from "lucide-react";
 import {
   useCreateProject,
@@ -19,6 +23,8 @@ import {
   useGitHubIntegration,
   useGitHubIntegrationRepos,
   useMachinesConfig,
+  usePlatform,
+  useProjectFolderActions,
   useTargetBranches,
   useTargetDirs,
   useTargets,
@@ -34,8 +40,13 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   GitHubLogo,
   Kbd,
+  PROPERTY_CHIP_STATIC,
   Skeleton,
   SpinningLoader,
   cn,
@@ -70,6 +81,16 @@ import {
   type NewProjectSource,
   type NewProjectStep,
 } from "./new-project-model";
+import {
+  MAX_PROJECT_FOLDERS,
+  addPicks,
+  folderKey,
+  makePrimaryPick,
+  nestedPicks,
+  pickCounter,
+  projectNameForPicks,
+  togglePick,
+} from "./project-folders-model";
 
 /*
  * New project (TON-161): one keyboard-first dialog. Source → (GitHub repo | machine → folder |
@@ -115,6 +136,16 @@ export interface NewProjectDialogProps {
   addLocationFor?: Project | null;
   /** Adds the location (Projects page wires useAddProjectLocation here). */
   onAddLocation?: (input: { projectId: string; targetId: string; path?: string; clone?: boolean }) => Promise<unknown>;
+  /**
+   * Add more folders to this project (TON-194, the Folders card's "+ Add folder"): opens at the
+   * machine chooser (or straight at the folder browser when `folderTargetId` is set) with room for
+   * the folders the project still has.
+   */
+  addFoldersFor?: Project | null;
+  /** Machine to browse when adding folders (the project's home). */
+  folderTargetId?: string;
+  /** Locate one folder on a machine where it is missing ("Not on <machine>" → Locate). */
+  locateFolder?: { project: Project; folderId: string; folderName: string; targetId: string } | null;
 }
 
 /** Kept for existing callers (captain dialog, new machine, composer). */
@@ -140,11 +171,22 @@ interface Draft {
   name: string;
   nameTouched: boolean;
   branch?: string;
+  /** Folder source (TON-194): the picked folders in order; path is the first (the primary). */
+  folders?: string[];
 }
 
 const EMPTY_DRAFT: Draft = { source: "github", name: "", nameTouched: false };
 
-function initialStack(addLocationFor: Project | null | undefined): NewProjectStep[] {
+function initialStack(
+  addLocationFor: Project | null | undefined,
+  addFoldersFor?: Project | null,
+  folderTargetId?: string,
+  locate?: NewProjectDialogProps["locateFolder"],
+): NewProjectStep[] {
+  if (locate) return [{ kind: "folder", targetId: locate.targetId, addLocation: true }];
+  if (addFoldersFor) {
+    return folderTargetId ? [{ kind: "folder", targetId: folderTargetId }] : [{ kind: "machine", purpose: "folder" }];
+  }
   if (addLocationFor) return [{ kind: "machine", purpose: "add-location" }];
   return [{ kind: "source" }];
 }
@@ -161,6 +203,9 @@ export function NewProjectDialog({
   finalFocus,
   addLocationFor,
   onAddLocation,
+  addFoldersFor,
+  folderTargetId,
+  locateFolder,
 }: NewProjectDialogProps): React.JSX.Element {
   const flowRef = React.useRef<{ back: () => void } | null>(null);
   return (
@@ -186,7 +231,15 @@ export function NewProjectDialog({
           PHONE_SHEET,
         )}
       >
-        <DialogTitle className="sr-only">{addLocationFor ? `Add a machine to ${addLocationFor.name}` : "New project"}</DialogTitle>
+        <DialogTitle className="sr-only">
+          {locateFolder
+            ? `Locate ${locateFolder.folderName}`
+            : addFoldersFor
+              ? `Add folders to ${addFoldersFor.name}`
+              : addLocationFor
+                ? `Add a machine to ${addLocationFor.name}`
+                : "New project"}
+        </DialogTitle>
         <DialogDescription className="sr-only">Choose where the project lives.</DialogDescription>
         {open && (
           <NewProjectFlow
@@ -194,6 +247,9 @@ export function NewProjectDialog({
             defaultTargetId={defaultTargetId}
             addLocationFor={addLocationFor ?? null}
             onAddLocation={onAddLocation}
+            addFoldersFor={addFoldersFor ?? null}
+            folderTargetId={folderTargetId}
+            locateFolder={locateFolder ?? null}
             onClose={() => onOpenChange(false)}
             onCreated={onCreated}
           />
@@ -207,12 +263,15 @@ interface FlowProps {
   defaultTargetId?: string | null;
   addLocationFor: Project | null;
   onAddLocation?: NewProjectDialogProps["onAddLocation"];
+  addFoldersFor: Project | null;
+  folderTargetId?: string;
+  locateFolder: NewProjectDialogProps["locateFolder"] | null;
   onClose: () => void;
   onCreated?: (project: Project) => void;
 }
 
 const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(function NewProjectFlow(
-  { defaultTargetId, addLocationFor, onAddLocation, onClose, onCreated },
+  { defaultTargetId, addLocationFor, onAddLocation, addFoldersFor, folderTargetId, locateFolder, onClose, onCreated },
   ref,
 ) {
   const nav = useNavigation();
@@ -221,6 +280,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
   const cloudEnabled = machinesConfig.data?.enabled ?? true;
   const createProject = useCreateProject();
   const updateProject = useUpdateProject();
+  const folderActions = useProjectFolderActions();
 
   // Machines = my devices and devboxes (the server hides teammates' personal devices); cloud
   // machines' own targets are not places to keep a project.
@@ -234,7 +294,9 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
     machines.find((t) => t.isDefault && t.status === "online") ??
     machines.find((t) => t.status === "online");
 
-  const [stack, setStack] = React.useState<NewProjectStep[]>(() => initialStack(addLocationFor));
+  const [stack, setStack] = React.useState<NewProjectStep[]>(() =>
+    initialStack(addLocationFor, addFoldersFor, folderTargetId, locateFolder),
+  );
   const [direction, setDirection] = React.useState<"forward" | "back">("forward");
   const [draft, setDraft] = React.useState<Draft>(EMPTY_DRAFT);
   const [error, setError] = React.useState<string | null>(null);
@@ -285,11 +347,13 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
       const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
       let created: Project;
       if (d.source === "folder") {
+        const folders = (d.folders ?? []).map((f) => f.trim()).filter(Boolean);
         created = await createProject.mutateAsync({
           name,
           cwd: d.path!.trim(),
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
+          ...(folders.length > 1 ? { folders } : {}),
         });
       } else if (d.source === "empty") {
         created = await createProject.mutateAsync({
@@ -322,22 +386,36 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
     }
   };
 
-  /** Several checked folders at once: one project each, named after the folder. */
-  const createMany = async (targetId: string, paths: string[]) => {
-    if (pending || paths.length === 0) return;
+  /** "+ Add folder" on the project page: more folders for an existing project (TON-194). */
+  const addFolders = async (targetId: string, paths: string[]) => {
+    if (!addFoldersFor || pending || paths.length === 0) return;
     setPending(true);
     setError(null);
-    const made: Project[] = [];
     try {
-      for (const path of paths) {
-        made.push(await createProject.mutateAsync({ name: basenameOfPath(path) || path, cwd: path, targetId }));
-      }
+      await folderActions.add.mutateAsync({ projectId: addFoldersFor.id, targetId, folders: paths.map((path) => ({ path })) });
       setPending(false);
-      toast.success(made.length === 1 ? `Created ${made[0]!.name}` : `Created ${made.length} projects`);
+      toast.success(
+        paths.length === 1
+          ? `Added ${basenameOfPath(paths[0]!)} to ${addFoldersFor.name}`
+          : `Added ${paths.length} folders to ${addFoldersFor.name}`,
+      );
       onClose();
-      if (made.length === 1) onCreated?.(made[0]!);
     } catch (err) {
-      if (made.length > 0) toast.success(`Created ${made.map((p) => p.name).join(", ")}`);
+      fail(err);
+    }
+  };
+
+  /** Locate one folder on a machine where the project doesn't know it yet. */
+  const locate = async (targetId: string, path: string) => {
+    if (!locateFolder || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await folderActions.locate.mutateAsync({ projectId: locateFolder.project.id, folderId: locateFolder.folderId, targetId, path });
+      setPending(false);
+      toast.success(`${locateFolder.folderName} is on ${targetById(targetId)?.name ?? "that machine"}`);
+      onClose();
+    } catch (err) {
       fail(err);
     }
   };
@@ -426,14 +504,35 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
     go({ kind: "create" });
   };
 
-  const pickFolder = (targetId: string, path: string) => {
-    if (addLocationFor) {
-      void addLocation(targetId, path);
+  /** The folder browser's pick: one folder, or several in order (the first is the primary). */
+  const pickFolders = (targetId: string, paths: string[]) => {
+    const first = paths[0];
+    if (!first) return;
+    if (locateFolder) {
+      void locate(targetId, first);
       return;
     }
-    setDraft((d) => ({ ...withName(d, basenameOfPath(path)), targetId, path, branch: undefined }));
+    if (addFoldersFor) {
+      void addFolders(targetId, paths);
+      return;
+    }
+    if (addLocationFor) {
+      void addLocation(targetId, first);
+      return;
+    }
+    setDraft((d) => ({
+      ...withName(d, projectNameForPicks(paths)),
+      targetId,
+      path: first,
+      folders: paths.length > 1 ? paths : undefined,
+      branch: undefined,
+    }));
     go({ kind: "create" });
   };
+
+  // Adding folders: how many the project has room for, and what it already has on that machine.
+  const existingFolders = addFoldersFor?.folders ?? [];
+  const folderRoom = addFoldersFor ? Math.max(0, MAX_PROJECT_FOLDERS - Math.max(1, existingFolders.length)) : MAX_PROJECT_FOLDERS;
 
   /* ---------------- render ---------------- */
 
@@ -480,7 +579,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
             step.purpose === "add-location" && addLocationFor
               ? `Add ${addLocationFor.name} to a machine`
               : step.purpose === "folder"
-                ? "Which machine has the folder?"
+                ? "Which machine has the folders?"
                 : step.purpose === "location"
                   ? "Where does it run?"
                   : step.purpose === "git-url"
@@ -506,10 +605,14 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
       body = target ? (
         <FolderStep
           target={target}
-          multi={!addLocationFor}
+          multi={!addLocationFor && !locateFolder}
+          max={folderRoom}
+          taken={addFoldersFor ? existingFolders.flatMap((f) => f.paths.filter((p) => p.targetId === target.id).map((p) => p.path)) : []}
+          mode={locateFolder ? "locate" : addFoldersFor ? "add" : addLocationFor ? "location" : "create"}
+          subject={locateFolder?.folderName ?? addFoldersFor?.name}
+          initialPicks={!addFoldersFor && !locateFolder && !addLocationFor ? draft.folders : undefined}
           pending={pending}
-          onPick={(path) => pickFolder(target.id, path)}
-          onPickMany={(paths) => void createMany(target.id, paths)}
+          onPick={(paths) => pickFolders(target.id, paths)}
           onBack={back}
         />
       ) : null;
@@ -1148,24 +1251,40 @@ function MachineStep({
 /* Folder browser                                                              */
 /* -------------------------------------------------------------------------- */
 
+type FolderStepMode = "create" | "add" | "location" | "locate";
+
 function FolderStep({
   target,
   multi,
+  max,
+  taken,
+  mode,
+  subject,
+  initialPicks,
   pending,
   onPick,
-  onPickMany,
   onBack,
 }: {
   target: ExecutionTarget;
-  /** Checkboxes to create several projects at once (not when adding a machine). */
+  /** Checkboxes: several folders for one project (TON-194). Not when adding a machine or locating. */
   multi: boolean;
+  /** How many folders may be ticked (10, or the room an existing project has left). */
+  max: number;
+  /** Folders the project already has on this machine (can't be ticked again). */
+  taken: readonly string[];
+  mode: FolderStepMode;
+  /** The project (add) or folder (locate) name, for the action label. */
+  subject?: string;
+  /** Folders picked earlier (back from the Create sheet keeps them). */
+  initialPicks?: readonly string[];
   pending: boolean;
-  onPick: (path: string) => void;
-  onPickMany: (paths: string[]) => void;
+  onPick: (paths: string[]) => void;
   onBack: () => void;
 }): React.JSX.Element {
+  const platform = usePlatform();
   const [input, setInput] = React.useState("~/");
-  const [checked, setChecked] = React.useState<string[]>([]);
+  const [picks, setPicks] = React.useState<string[]>(() => [...(initialPicks ?? [])]);
+  const [limitHint, setLimitHint] = React.useState(false);
   const [home, setHome] = React.useState<string | undefined>();
   const listRef = React.useRef<HTMLDivElement>(null);
   const { dir, filter } = splitBrowseInput(input);
@@ -1178,6 +1297,11 @@ function FolderStep({
   React.useEffect(() => {
     if (query === "~/" && dirsQuery.data && !home) setHome(homeFromEntries(dirsQuery.data));
   }, [query, dirsQuery.data, home]);
+  React.useEffect(() => {
+    if (!limitHint) return;
+    const t = window.setTimeout(() => setLimitHint(false), 2400);
+    return () => window.clearTimeout(t);
+  }, [limitHint]);
 
   const entries = React.useMemo(() => {
     const listed = (dirsQuery.data ?? []).filter((e) => !e.name.startsWith("."));
@@ -1191,6 +1315,13 @@ function FolderStep({
 
   const offline = target.status !== "online" || (dirsQuery.error as { status?: number } | null)?.status === 503;
   const loading = dirsQuery.isPending || (dirsQuery.isFetching && query !== dir);
+  const takenKeys = React.useMemo(() => new Set(taken.map((t) => folderKey(t, home))), [taken, home]);
+  const isTaken = (path: string) => takenKeys.has(folderKey(path, home)) || takenKeys.has(folderKey(compactHome(path, home), home));
+  const nested = React.useMemo(() => nestedPicks(picks, home), [picks, home]);
+  const atLimit = picks.length >= max;
+  // The native dialog lists this computer's folders: offer it only for this computer's target.
+  const thisComputer = useIsThisComputer(target);
+  const canNative = multi && Boolean(platform.pickDirectories) && thisComputer;
 
   const open = (row: DirEntry | "up" | undefined) => {
     if (!row) return;
@@ -1201,30 +1332,50 @@ function FolderStep({
     setInput(asDir(compactHome(row.path, home)));
   };
   const toggle = (row: DirEntry | "up" | undefined) => {
-    if (!multi || !row || row === "up") return;
-    setChecked((c) => (c.includes(row.path) ? c.filter((p) => p !== row.path) : [...c, row.path]));
+    if (!multi || !row || row === "up" || isTaken(row.path)) return;
+    const path = compactHome(row.path, home);
+    const r = togglePick(picks, path, max, home);
+    if (r.kind === "limit") setLimitHint(true);
+    else setLimitHint(false);
+    setPicks(r.picks);
+  };
+  const browseNative = async () => {
+    if (!platform.pickDirectories) return;
+    const picked = await platform.pickDirectories({ defaultPath: home ? `${home}/${dir.replace(/^~\/?/, "")}` : undefined, title: "Add folders" });
+    if (picked.length === 0) return;
+    const fresh = picked.map((p) => compactHome(p, home)).filter((p) => !isTaken(p));
+    const r = addPicks(picks, fresh, max, home);
+    setPicks(r.picks);
+    setLimitHint(r.skipped > 0);
   };
   const select = () => {
     if (pending) return;
-    if (checked.length > 1) {
-      onPickMany(checked);
-      return;
-    }
-    if (checked.length === 1) {
-      onPick(checked[0]!);
+    if (picks.length > 0) {
+      onPick(picks);
       return;
     }
     const row = rows[cursor.active];
     if (row && row !== "up" && filter) {
-      onPick(row.path);
+      onPick([row.path]);
       return;
     }
-    // Nothing highlighted below the folder: the folder being browsed.
-    onPick(dir.replace(/\/+$/, "") || "/");
+    // Nothing ticked or highlighted below the folder: the folder being browsed.
+    onPick([dir.replace(/\/+$/, "") || "/"]);
   };
 
+  const browsed = basenameOfPath(dir) || dir;
   const selectLabel =
-    checked.length > 1 ? `Create ${checked.length} projects` : checked.length === 1 ? `Select ${basenameOfPath(checked[0]!)}` : `Select ${basenameOfPath(dir) || dir}`;
+    mode === "locate"
+      ? `Use ${browsed} for ${subject ?? "this folder"}`
+      : mode === "add"
+        ? picks.length > 1
+          ? `Add ${picks.length} folders`
+          : `Add ${basenameOfPath(picks[0] ?? dir) || browsed}`
+        : picks.length > 1
+          ? `Use ${picks.length} folders`
+          : picks.length === 1
+            ? `Select ${basenameOfPath(picks[0]!)}`
+            : `Select ${browsed}`;
 
   return (
     <>
@@ -1248,12 +1399,29 @@ function FolderStep({
         aria-label={`Folder on ${target.name}`}
         className="font-mono text-label"
       />
+      {multi && picks.length > 0 && (
+        <FolderPickChips
+          picks={picks}
+          nested={nested}
+          onRemove={(p) => {
+            setPicks((c) => c.filter((x) => x !== p));
+            setLimitHint(false);
+          }}
+          onMakePrimary={(p) => setPicks((c) => makePrimaryPick(c, p))}
+          primaryLabel={mode === "add" ? undefined : "Primary"}
+        />
+      )}
       <div className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-caption text-muted-foreground-2">
         <DevboxKindIcon kind={getDevboxKind(target)} className="size-3.5 shrink-0" />
-        <span className="truncate">
+        <span className="min-w-0 truncate">
           {target.name} · {compactPath(dir.replace(/\/+$/, "") || "/") || "~"}
         </span>
-        {dirsQuery.isFetching && !loading && <SpinningLoader size={10} className="ml-auto shrink-0" />}
+        {dirsQuery.isFetching && !loading && <SpinningLoader size={10} className="shrink-0" />}
+        {multi && (
+          <span data-slot="folder-pick-counter" className="ml-auto shrink-0 tabular-nums text-muted-foreground-3">
+            {limitHint ? `Up to ${max} ${max === 1 ? "folder" : "folders"}` : pickCounter(picks.length, max)}
+          </span>
+        )}
       </div>
       <div ref={listRef} role="listbox" aria-label="Folders" aria-multiselectable={multi || undefined} className="no-scrollbar flex h-[min(340px,48dvh)] flex-col overflow-y-auto p-1.5 pt-0 max-sm:h-auto max-sm:flex-1">
         {offline ? (
@@ -1282,7 +1450,11 @@ function FolderStep({
                   </div>
                 );
               }
-              const isChecked = checked.includes(row.path);
+              const shown = compactHome(row.path, home);
+              const already = isTaken(row.path);
+              const pickIdx = picks.findIndex((p) => folderKey(p, home) === folderKey(shown, home));
+              const isChecked = pickIdx >= 0;
+              const blocked = !isChecked && (already || atLimit);
               const remote = shortRemote(row.remoteUrl);
               return (
                 <div
@@ -1302,22 +1474,28 @@ function FolderStep({
                   )}
                   <span className="min-w-0 flex-1 truncate text-foreground">{row.name}</span>
                   <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground-3">
-                    {remote || (row.isGitRepo ? (row.branch ? `git · ${row.branch}` : "git") : "No git remote")}
+                    {already
+                      ? "In this project"
+                      : remote || (row.isGitRepo ? (row.branch ? `git · ${row.branch}` : "git") : "No git remote")}
                   </span>
                   {multi && (
                     <button
                       type="button"
                       role="checkbox"
                       aria-checked={isChecked}
+                      aria-disabled={blocked || undefined}
                       aria-label={`Select ${row.name}`}
+                      title={already ? "Already in this project" : blocked ? `Up to ${max} folders` : undefined}
                       tabIndex={-1}
                       onClick={(e) => {
                         e.stopPropagation();
                         toggle(row);
+                        if (blocked && !already) setLimitHint(true);
                       }}
                       className={cn(
                         "grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border transition-colors max-sm:size-5",
                         isChecked ? "border-tint bg-tint text-tint-text" : "border-border-2 bg-field-bg",
+                        blocked && "cursor-not-allowed opacity-40",
                       )}
                     >
                       {isChecked && <Check className="size-3" strokeWidth={2.5} />}
@@ -1335,7 +1513,7 @@ function FolderStep({
       </div>
       <PaletteFooter
         hints={multi ? [
-          { keys: "Space", label: "Toggle" },
+          { keys: "Space", label: "Tick" },
           { keys: "↵", label: "Open" },
           { keys: "Esc", label: "Back" },
         ] : [
@@ -1345,6 +1523,16 @@ function FolderStep({
         action={
           <>
             <MobileBack onBack={onBack} />
+            {canNative && (
+              <button
+                type="button"
+                onClick={() => void browseNative()}
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground-1 transition-colors outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover max-sm:hidden"
+              >
+                <FolderOpen className="size-3.5" />
+                Browse…
+              </button>
+            )}
             <PrimaryButton onClick={select} pending={pending} disabled={offline}>
               {selectLabel}
             </PrimaryButton>
@@ -1352,6 +1540,105 @@ function FolderStep({
         }
       />
     </>
+  );
+}
+
+/**
+ * Whether target is the computer this desktop app runs on: the built-in Local Machine of a local
+ * server, or the paired device whose node is this app's own (signed in to a remote server).
+ */
+function useIsThisComputer(target: ExecutionTarget): boolean {
+  const platform = usePlatform();
+  const [nodeId, setNodeId] = React.useState<string | null | undefined>(undefined);
+  const desktopAuth = platform.desktopAuth;
+  React.useEffect(() => {
+    if (!desktopAuth) return;
+    let alive = true;
+    desktopAuth
+      .getConnection()
+      .then((c) => alive && setNodeId(c?.mode === "remote" ? (c.nodeId ?? null) : null))
+      .catch(() => alive && setNodeId(null));
+    return () => {
+      alive = false;
+    };
+  }, [desktopAuth]);
+  if (!platform.isDesktop) return false;
+  if (nodeId) return target.nodeId === nodeId;
+  return target.id === "local-target";
+}
+
+/**
+ * The picked folders as removable chips above the list (TON-194), in selection order. The first is
+ * the primary (the thread working directory) and says so; any chip can become primary from its ⋯.
+ * A folder inside another picked folder carries a quiet warning.
+ */
+function FolderPickChips({
+  picks,
+  nested,
+  primaryLabel,
+  onRemove,
+  onMakePrimary,
+}: {
+  picks: readonly string[];
+  nested: ReadonlyMap<string, string>;
+  /** Shown on the first chip; undefined when adding to a project (its primary stays). */
+  primaryLabel?: string;
+  onRemove: (path: string) => void;
+  onMakePrimary: (path: string) => void;
+}): React.JSX.Element {
+  return (
+    <div data-slot="folder-pick-chips" className="flex flex-wrap gap-1.5 border-b-[0.5px] border-border-1 px-4 py-2.5">
+      {picks.map((p, i) => {
+        const overlap = nested.get(p);
+        const primary = i === 0 && Boolean(primaryLabel);
+        return (
+          <span
+            key={p}
+            data-slot="folder-pick-chip"
+            title={overlap ? `Overlaps ${overlap}` : p}
+            className={cn(PROPERTY_CHIP_STATIC, "h-6 max-w-[220px] gap-1 pr-0.5 pl-1.5 font-normal")}
+          >
+            {overlap ? (
+              <AlertTriangle className="size-3 shrink-0 text-warning-fg" aria-label={`Inside ${overlap}`} />
+            ) : (
+              <Folder className="size-3 shrink-0 text-muted-foreground-2" />
+            )}
+            <span className="min-w-0 truncate">{basenameOfPath(p) || p}</span>
+            {primary && <span className="shrink-0 text-micro text-muted-foreground-2">{primaryLabel}</span>}
+            {primaryLabel && picks.length > 1 && !primary ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={`More for ${basenameOfPath(p)}`}
+                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted-foreground-2 outline-none hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
+                    />
+                  }
+                >
+                  <MoreHorizontal className="size-3" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-44">
+                  <DropdownMenuItem onClick={() => onMakePrimary(p)}>Make primary</DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => onRemove(p)}>
+                    Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Remove ${basenameOfPath(p)}`}
+                onClick={() => onRemove(p)}
+                className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted-foreground-2 outline-none hover:bg-secondary hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </span>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1531,6 +1818,7 @@ function CreateStep({
     draft.source === "empty" ? emptyProjectDir(draft.name || "project") : draft.path ?? "";
   const where = onCloud ? "Cloud" : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
   const name = draft.name.trim();
+  const folders = draft.source === "folder" && (draft.folders?.length ?? 0) > 1 ? draft.folders! : null;
 
   type Row = { id: "create" | "location" | "branch"; run: () => void };
   const rows: Row[] = [
@@ -1585,11 +1873,26 @@ function CreateStep({
           ) : (
             <Monitor className="size-4 shrink-0 text-muted-foreground-2" />
           )}
-          <span className="min-w-0 flex-1 truncate text-foreground">Location</span>
+          <span className="min-w-0 flex-1 truncate text-foreground">{folders ? "Folders" : "Location"}</span>
           <span className="max-w-[60%] shrink-0 truncate text-caption text-muted-foreground-2">
-            {onCloud ? "Cloud · checked out per thread" : where}
+            {onCloud
+              ? "Cloud · checked out per thread"
+              : folders
+                ? `${target?.name ?? "Machine"} · ${folders.length} folders`
+                : where}
           </span>
         </div>
+        {folders && (
+          <div data-slot="create-folders" className="flex flex-col gap-0.5 pb-1 pl-10 pr-3">
+            {folders.map((f, i) => (
+              <div key={f} className="flex h-6 min-w-0 items-center gap-2 text-caption">
+                <span className="min-w-0 truncate text-foreground">{basenameOfPath(f) || f}</span>
+                {i === 0 && <span className="shrink-0 text-micro text-muted-foreground-2">Primary · working directory</span>}
+                <span className="ml-auto min-w-0 truncate font-mono text-micro text-muted-foreground-3">{compactPath(f)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {rows.some((r) => r.id === "branch") && (
           <div
             role="button"

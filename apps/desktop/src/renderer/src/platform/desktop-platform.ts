@@ -143,6 +143,9 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
     pickDirectory: desktop
       ? (options) => desktop.pickDirectory(options?.defaultPath)
       : undefined,
+    pickDirectories: desktop?.pickDirectories
+      ? (options) => desktop.pickDirectories(options?.defaultPath)
+      : undefined,
 
     openExternal: async (url: string) => {
       if (desktop) {

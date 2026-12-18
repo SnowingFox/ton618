@@ -90,6 +90,7 @@ export function matchesProject(p: Project, q: string, targetName: (id: string) =
     p.repoUrl ?? "",
     p.cwd,
     ...projectLocations(p).flatMap((l) => [l.path, targetName(l.targetId) ?? ""]),
+    ...(p.folders ?? []).flatMap((f) => [f.name, ...f.paths.map((x) => x.path)]),
   ]
     .join("\n")
     .toLowerCase();
@@ -267,10 +268,17 @@ function SourceCell({ project }: { project: Project }): React.JSX.Element {
     ) : (
       <Folder className="size-3 shrink-0" />
     );
+  // Several folders (TON-194): "web + 2 folders", the names in the tooltip of the row's page.
+  const extra = (project.folders ?? []).filter((f) => !f.primary).length;
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
       {icon}
       <span className="truncate">{src.text}</span>
+      {extra > 0 && (
+        <span className="shrink-0 text-muted-foreground-3" title={(project.folders ?? []).map((f) => f.name).join(", ")}>
+          + {extra} {extra === 1 ? "folder" : "folders"}
+        </span>
+      )}
     </span>
   );
 }

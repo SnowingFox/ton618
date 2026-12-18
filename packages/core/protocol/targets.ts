@@ -414,6 +414,32 @@ export interface Project {
    * keeps the paths, never the code.
    */
   locations?: ProjectLocation[];
+  /**
+   * The project's local folders in order (TON-194), at most `MAX_PROJECT_FOLDERS`. The first is
+   * the primary: the thread's working directory (its paths are `locations`), the only folder a
+   * worktree is made for. The others are extra roots the agent reads and edits in place.
+   */
+  folders?: ProjectFolder[];
+}
+
+/** The most folders one project may have (owner 2026-12-18; the server answers 422 past it). */
+export const MAX_PROJECT_FOLDERS = 10;
+
+/** One local folder of a project (TON-194). */
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  /** The thread's working directory; its paths are the project's locations. */
+  primary: boolean;
+  /** The repository an extra folder is a checkout of. */
+  repoUrl?: string;
+  /** Where the folder is on each of the caller's machines; a project machine missing here is "Not on <machine>". */
+  paths: ProjectFolderPath[];
+}
+
+export interface ProjectFolderPath {
+  targetId: string;
+  path: string;
 }
 
 /** One machine a project is checked out on, and where (TON-161). */

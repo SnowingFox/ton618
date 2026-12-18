@@ -23,7 +23,7 @@ Projects keep the order you give them; they never reorder because a thread becam
 | GitHub not connected | One **Connect GitHub** button: authorize your account, then choose the repositories for the app on GitHub, and you come back to the list. |
 | A repository is missing | **Add repositories on GitHub** opens the installation settings; the list refreshes when you come back. |
 
-**Folder** is for code that already sits on a device or devbox: pick the device, then the folder on it.
+**Folder** is for code that already sits on a device or devbox: pick the device, then the folder on it. Tick several folders to make one project of them (see [Several folders](#several-folders)).
 
 | Field | Meaning |
 | --- | --- |
@@ -38,7 +38,39 @@ A cloud project's README, commits, files, pull requests and GitHub issues come f
 ton projects create --repo-url https://github.com/acme/api.git            # cloud project
 ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
 ton projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.ton618/workbench/acme/api
+ton projects create --name stack --folder ~/code/web --folder ~/code/api --target my-laptop            # one project, two folders
 ```
+
+## Several folders
+
+One project can hold up to **10 folders**, for work that spans repositories (a web app and its API, a service and its docs).
+
+**Picking them.** In **Folder on a machine**, tick a checkbox per folder (or press **Space** on a row). The ticked folders show as chips above the list, in the order you ticked them, with a counter: *3 selected · max 10*. The **first** one is the **primary**: its chip says *Primary*, and any other chip can be made primary from its **⋯**. After 10, more rows can't be ticked and the counter says so. A folder inside another ticked folder gets a warning mark. In the desktop app, **Browse…** opens the system folder dialog with multi-select for folders on this computer.
+
+**How threads use them.** A thread works in the **primary** folder: that is its working directory, and the only folder a worktree is made for. The other folders are extra roots the agent can read and edit in place:
+
+| Agent | How it gets the other folders |
+| --- | --- |
+| Claude Code | `--add-dir` for each folder |
+| Codex | writable roots of its sandbox (`--add-dir` for `codex exec`) |
+| OpenCode | listed in its brief |
+
+Every agent's brief also lists them with absolute paths, for example *This project has 3 folders: web (primary, cwd), api, docs*, and says which folders are not on the current machine. The extra folders are used in place, not in worktrees, so changes there are visible to other threads at once.
+
+**The Folders card.** The project page's **Folders** card lists each folder with its path, its git branch when it is a repository, and a *Primary* mark. Its **⋯** has **Make primary** and **Remove from project** (files stay). **+ Add folder** opens the folder browser with room for the folders the project has left; it is disabled at 10. On a project that lives on [several machines](#several-machines), each folder shows its path per machine, and a folder that isn't on a machine shows *Not on &lt;machine&gt;* with **Locate** to pick it there.
+
+A single-folder project looks and works exactly as before; its Folders card has one row.
+
+```bash
+ton projects folders list stack
+ton projects folders add stack ~/code/docs
+ton projects folders set-primary stack api     # threads start in api from now on
+ton projects folders remove stack docs         # files stay
+```
+
+## Several machines
+
+A project can also live on more than one of your machines: **Projects → ▸ → Add a machine** records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
 
 ## Where repositories are cloned
 

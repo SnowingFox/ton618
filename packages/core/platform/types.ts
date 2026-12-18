@@ -244,6 +244,13 @@ export interface PlatformAdapter {
   pickDirectory?(
     options?: PlatformDirectoryPickerOptions,
   ): Promise<string | null>;
+  /**
+   * Desktop only (TON-194): the native folder dialog with multi-select. Resolves to the picked
+   * absolute paths in order, [] when cancelled. Folders on this computer only.
+   */
+  pickDirectories?(
+    options?: PlatformDirectoryPickerOptions,
+  ): Promise<string[]>;
   openExternal(url: string): Promise<void> | void;
   notify?(options: PlatformNotificationOptions): Promise<void> | void;
   reportChrome?(state: PlatformChromeState): void;
