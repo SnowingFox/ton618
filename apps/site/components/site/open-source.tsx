@@ -31,6 +31,16 @@ const INSTALLS = [
     ],
   },
   {
+    value: "cli",
+    label: "CLI",
+    note: "The ton CLI from npm (Node.js 20.19+). Sign in to the hosted workspace or your own server.",
+    lines: [
+      "npm i -g @ton618io/cli",
+      "ton login --server https://ton618.ai-skills.sh",
+      "ton fleet --attention",
+    ],
+  },
+  {
     value: "source",
     label: "From source",
     note: "Bun for the apps, Go for the control plane, PostgreSQL 17 for state.",

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const TAGLINE = 'Control plane CLI for Ton618 fleets, bots, and sessions.';
 
 /**
- * Read the CLI version from the nearest `@ton618/cli` package.json.
+ * Read the CLI version from the nearest `@ton618io/cli` package.json.
  * Works from source (`src/`), bundled (`dist/cli.js`), or linked installs.
  */
 export const getCliVersion = (): string => {
@@ -19,7 +19,7 @@ export const getCliVersion = (): string => {
           name?: string;
           version?: string;
         };
-        if (pkg.name === '@ton618/cli' && pkg.version) {
+        if (pkg.name === '@ton618io/cli' && pkg.version) {
           return pkg.version;
         }
       } catch {

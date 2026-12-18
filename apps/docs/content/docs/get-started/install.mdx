@@ -69,13 +69,15 @@ The layout adapts down to phone width: the Fleet board, threads and gates all wo
 
 ## The ton CLI
 
-`ton` is a Node 20+ / Bun program in `apps/cli`. From a checkout:
+`ton` needs Node.js 20.19 or newer (Bun works too). Install it from npm as [`@ton618io/cli`](https://www.npmjs.com/package/@ton618io/cli):
 
 ```bash
-make link-cli      # builds apps/cli/dist/cli.js and links ~/.local/bin/ton
+npm i -g @ton618io/cli
 ton --version
 ton status         # server health, gateway, nodes, machines, fleet, jobs
 ```
+
+From a checkout, `make link-cli` builds `apps/cli/dist/cli.js` and links it to `~/.local/bin/ton` instead.
 
 Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the cloud machine image too) along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
 

@@ -148,7 +148,7 @@ machine-daemon:
 		-ldflags "-s -w -X main.version=$(MACHINE_VERSION)" -o ../$(MACHINE_BIN)/ton618-daemon ./cmd/ton618-daemon
 	bun run build:cli
 	cp apps/cli/dist/cli.js $(MACHINE_BIN)/ton-cli/cli.js
-	node -e 'const path=require("path");const pkg=require("./apps/cli/package.json");const deps={};for(const [n,v] of Object.entries(pkg.dependencies||{})){if(String(v).startsWith("workspace:"))continue;let ver=v;try{ver=require(path.join(path.dirname(require.resolve(n+"/package.json",{paths:["apps/cli"]})),"package.json")).version}catch{}deps[n]=ver}require("fs").writeFileSync("$(MACHINE_BIN)/ton-cli/package.json",JSON.stringify({name:"@ton618/cli",private:true,type:pkg.type||"module",bin:{ton:"./cli.js"},dependencies:deps},null,2)+"\n")'
+	node -e 'const path=require("path");const pkg=require("./apps/cli/package.json");const deps={};for(const [n,v] of Object.entries(pkg.dependencies||{})){if(String(v).startsWith("workspace:"))continue;let ver=v;try{ver=require(path.join(path.dirname(require.resolve(n+"/package.json",{paths:["apps/cli"]})),"package.json")).version}catch{}deps[n]=ver}require("fs").writeFileSync("$(MACHINE_BIN)/ton-cli/package.json",JSON.stringify({name:"@ton618io/cli",private:true,type:pkg.type||"module",bin:{ton:"./cli.js"},dependencies:deps},null,2)+"\n")'
 
 machine-image: machine-daemon
 	docker build -t $(MACHINE_IMAGE) deploy/machines
