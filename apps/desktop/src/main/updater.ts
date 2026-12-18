@@ -311,6 +311,16 @@ function readWindowsAppUpdateYml(): string | null {
  * The release asset a user of this platform/arch downloads, as electron-builder names it
  * (electron-builder.yml `artifactName`). Linux AppImage runs set `APPIMAGE`.
  */
+/**
+ * File-name prefix of the desktop packages of release `v` (TON-187): releases before 0.3.0 were
+ * published as `ton618-desktop-*`, 0.3.0 and later as `galaxia-desktop-*`.
+ */
+export function desktopArtifactPrefix(version: string): string {
+  const m = /^(\d+)\.(\d+)\./.exec(normalizeVersion(version));
+  if (m && Number(m[1]) === 0 && Number(m[2]) < 3) return "ton618-desktop";
+  return "galaxia-desktop";
+}
+
 export function releaseAssetName(
   version: string,
   platform: NodeJS.Platform,
@@ -318,20 +328,21 @@ export function releaseAssetName(
   opts: { appImage?: boolean } = {},
 ): string | null {
   const v = normalizeVersion(version);
+  const prefix = desktopArtifactPrefix(v);
   switch (platform) {
     case "darwin":
-      return arch === "arm64" || arch === "x64" ? `galaxia-desktop-${v}-mac-${arch}.dmg` : null;
+      return arch === "arm64" || arch === "x64" ? `${prefix}-${v}-mac-${arch}.dmg` : null;
     case "linux":
       if (opts.appImage) {
-        if (arch === "x64") return `galaxia-desktop-${v}-linux-x86_64.AppImage`;
-        if (arch === "arm64") return `galaxia-desktop-${v}-linux-arm64.AppImage`;
+        if (arch === "x64") return `${prefix}-${v}-linux-x86_64.AppImage`;
+        if (arch === "arm64") return `${prefix}-${v}-linux-arm64.AppImage`;
         return null;
       }
-      if (arch === "x64") return `galaxia-desktop-${v}-linux-amd64.deb`;
-      if (arch === "arm64") return `galaxia-desktop-${v}-linux-arm64.deb`;
+      if (arch === "x64") return `${prefix}-${v}-linux-amd64.deb`;
+      if (arch === "arm64") return `${prefix}-${v}-linux-arm64.deb`;
       return null;
     case "win32":
-      return arch === "x64" || arch === "arm64" ? `galaxia-desktop-${v}-windows-${arch}.exe` : null;
+      return arch === "x64" || arch === "arm64" ? `${prefix}-${v}-windows-${arch}.exe` : null;
     default:
       return null;
   }

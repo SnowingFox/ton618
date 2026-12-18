@@ -40,7 +40,7 @@ func TestDesktopDownloadDefaultsToGitHubRelease(t *testing.T) {
 		t.Fatalf("info = %+v", info)
 	}
 	want := "https://github.com/SnowingFox/ton618/releases/download/v" + config.DefaultDesktopRelease +
-		"/galaxia-desktop-" + config.DefaultDesktopRelease + "-mac-arm64.dmg"
+		"/" + desktopArtifactPrefix(config.DefaultDesktopRelease) + config.DefaultDesktopRelease + "-mac-arm64.dmg"
 	if info.Assets[0].URL != want || info.Assets[0].OS != "macos" || info.Assets[0].Arch != "arm64" {
 		t.Fatalf("first asset = %+v", info.Assets[0])
 	}
@@ -180,5 +180,26 @@ func TestInstallScriptMatchesSite(t *testing.T) {
 	}
 	if string(site) != installScript {
 		t.Fatal("server/internal/api/assets/install.sh differs from apps/site/public/install.sh: copy it over")
+	}
+}
+
+// TON-187: releases before 0.3.0 were published as ton618-desktop-*, so the links for those
+// releases keep the old prefix; 0.3.0 and later are galaxia-desktop-*.
+func TestDesktopArtifactPrefixFollowsTheRelease(t *testing.T) {
+	for v, want := range map[string]string{
+		"0.2.1":      "ton618-desktop-",
+		"0.2.0":      "ton618-desktop-",
+		"0.3.0":      "galaxia-desktop-",
+		"0.3.1":      "galaxia-desktop-",
+		"1.0.0":      "galaxia-desktop-",
+		"not-semver": "galaxia-desktop-",
+	} {
+		if got := desktopArtifactPrefix(v); got != want {
+			t.Errorf("desktopArtifactPrefix(%q) = %q, want %q", v, got, want)
+		}
+	}
+	info := githubDesktopDownload(config.Config{DesktopRelease: "0.2.1", DesktopReleaseRepo: "SnowingFox/ton618"})
+	if info.Assets[0].Name != "ton618-desktop-0.2.1-mac-arm64.dmg" {
+		t.Fatalf("0.2.1 asset = %q (the published release uses ton618-desktop-*)", info.Assets[0].Name)
 	}
 }

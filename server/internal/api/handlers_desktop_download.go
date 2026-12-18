@@ -68,6 +68,15 @@ func artifactOS(o string) string {
 	return o
 }
 
+// desktopArtifactPrefix is the file-name prefix of the desktop packages of release v (TON-187):
+// releases before 0.3.0 were published as ton618-desktop-*, 0.3.0 and later as galaxia-desktop-*.
+func desktopArtifactPrefix(v string) string {
+	if p, ok := parseSemver(v); ok && p.major == 0 && p.minor < 3 {
+		return "ton618-desktop-"
+	}
+	return "galaxia-desktop-"
+}
+
 // githubDesktopDownload is the public answer: the GitHub release cfg.DesktopRelease.
 func githubDesktopDownload(cfg config.Config) DesktopDownloadInfo {
 	v := strings.TrimPrefix(strings.TrimSpace(cfg.DesktopRelease), "v")
@@ -82,7 +91,7 @@ func githubDesktopDownload(cfg config.Config) DesktopDownloadInfo {
 	asset := func(os, arch, kind, name string) DesktopDownloadAsset {
 		return DesktopDownloadAsset{OS: os, Arch: arch, Kind: kind, Name: name, URL: base + "/download/v" + v + "/" + name}
 	}
-	p := "galaxia-desktop-" + v
+	p := desktopArtifactPrefix(v) + v
 	return DesktopDownloadInfo{
 		Source:      "github",
 		Version:     v,

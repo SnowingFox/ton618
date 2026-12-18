@@ -81,7 +81,7 @@ describe("composer chips", () => {
     expect(pruneMentionAttachments("nothing left", atts).map((a) => a.id)).toEqual(["img"]);
   });
   test("an email is not a mention, and the longest name wins", () => {
-    const short: TurnAttachment = { id: "captain:c3", kind: "captain", name: "galaxia", ref: "TH-3", token: "captain:ton" };
+    const short: TurnAttachment = { id: "captain:c3", kind: "captain", name: "gal", ref: "TH-3", token: "captain:gal" };
     const keys = mentionKeyMap([short, captain], "message");
     expect(findMentions("mail x@captain:galaxia", keys)).toEqual([]);
     expect(findMentions("@captain:galaxia!", keys).map((m) => m.attachmentId)).toEqual(["captain:c1"]);
@@ -150,7 +150,7 @@ describe("file cards", () => {
 
 describe("typed prefixes in the picker", () => {
   test("@captain: opens Captains, the rest filters it", () => {
-    expect(parseMentionQuery("captain:ton")).toEqual({ category: "captains", query: "galaxia", prefixLength: 8 });
+    expect(parseMentionQuery("captain:gal")).toEqual({ category: "captains", query: "gal", prefixLength: 8 });
     expect(parseMentionQuery("captins:")).toEqual({ category: "captains", query: "", prefixLength: 8 });
     expect(parseMentionQuery("thread:TH-1").category).toBe("threads");
     expect(parseMentionQuery("issue:").category).toBe("issues");
@@ -170,7 +170,7 @@ describe("typed prefixes in the picker", () => {
       token,
       attachment: { id: `${category}:${token}`, kind: category === "captains" ? "captain" : "thread", name: label, ref: token },
     });
-    const { category, query } = parseMentionQuery("captain:ton");
+    const { category, query } = parseMentionQuery("captain:gal");
     const rows = buildMentionRows({
       query,
       category,

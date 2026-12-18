@@ -223,49 +223,52 @@ describe("canSelfUpdate (TON-115)", () => {
 describe("release checksums (TON-115)", () => {
   const sha = "d677a53aeb360bd50ab574114f97c0029dec7ce413425758e9fd8b6e79669d40";
   const other = "0".repeat(64);
-  const sums = `${sha}  galaxia-desktop-0.2.1-mac-arm64.dmg\n${other}  galaxia-desktop-0.2.1-mac-x64.dmg\n`;
+  const sums = `${sha}  ton618-desktop-0.2.1-mac-arm64.dmg\n${other}  ton618-desktop-0.2.1-mac-x64.dmg\n`;
 
   it("names the platform asset like electron-builder.yml", () => {
-    assert.equal(releaseAssetName("v0.2.1", "darwin", "arm64"), "galaxia-desktop-0.2.1-mac-arm64.dmg");
-    assert.equal(releaseAssetName("0.2.1", "linux", "x64", { appImage: true }), "galaxia-desktop-0.2.1-linux-x86_64.AppImage");
-    assert.equal(releaseAssetName("0.2.1", "linux", "arm64"), "galaxia-desktop-0.2.1-linux-arm64.deb");
+    assert.equal(releaseAssetName("v0.2.1", "darwin", "arm64"), "ton618-desktop-0.2.1-mac-arm64.dmg");
+    assert.equal(releaseAssetName("0.2.1", "linux", "x64", { appImage: true }), "ton618-desktop-0.2.1-linux-x86_64.AppImage");
+    assert.equal(releaseAssetName("0.2.1", "linux", "arm64"), "ton618-desktop-0.2.1-linux-arm64.deb");
     assert.equal(releaseAssetName("0.2.1", "freebsd", "x64"), null);
+    // TON-187: 0.3.0 and later are published as galaxia-desktop-*.
+    assert.equal(releaseAssetName("v0.3.0", "darwin", "arm64"), "galaxia-desktop-0.3.0-mac-arm64.dmg");
+    assert.equal(releaseAssetName("0.4.2", "linux", "x64"), "galaxia-desktop-0.4.2-linux-amd64.deb");
   });
 
   it("parses sha256sum output", () => {
     const parsed = parseSha256Sums(`${sums}garbage line\n`);
-    assert.equal(parsed.get("galaxia-desktop-0.2.1-mac-arm64.dmg"), sha);
+    assert.equal(parsed.get("ton618-desktop-0.2.1-mac-arm64.dmg"), sha);
     assert.equal(parsed.size, 2);
   });
 
   it("accepts an asset whose GitHub digest matches SHA256SUMS.txt", () => {
     const res = verifyReleaseChecksum(
-      [{ name: "galaxia-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
       sums,
-      "galaxia-desktop-0.2.1-mac-arm64.dmg",
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
     );
-    assert.deepEqual(res, { ok: true, checksum: { assetName: "galaxia-desktop-0.2.1-mac-arm64.dmg", sha256: sha } });
+    assert.deepEqual(res, { ok: true, checksum: { assetName: "ton618-desktop-0.2.1-mac-arm64.dmg", sha256: sha } });
   });
 
   it("flags a replaced asset or sums file as a mismatch", () => {
     const replaced = verifyReleaseChecksum(
-      [{ name: "galaxia-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${other}` }],
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${other}` }],
       sums,
-      "galaxia-desktop-0.2.1-mac-arm64.dmg",
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
     );
     assert.equal(replaced.ok, false);
     if (!replaced.ok) assert.equal(replaced.mismatch, true);
     const unlisted = verifyReleaseChecksum(
-      [{ name: "galaxia-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
+      [{ name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${sha}` }],
       `${other}  something-else.dmg\n`,
-      "galaxia-desktop-0.2.1-mac-arm64.dmg",
+      "ton618-desktop-0.2.1-mac-arm64.dmg",
     );
     assert.equal(unlisted.ok, false);
     if (!unlisted.ok) assert.equal(unlisted.mismatch, true);
   });
 
   it("reports (but does not block on) releases without sums or assets", () => {
-    const noSums = verifyReleaseChecksum([{ name: "galaxia-desktop-0.2.1-mac-arm64.dmg" }], null, "galaxia-desktop-0.2.1-mac-arm64.dmg");
+    const noSums = verifyReleaseChecksum([{ name: "ton618-desktop-0.2.1-mac-arm64.dmg" }], null, "ton618-desktop-0.2.1-mac-arm64.dmg");
     assert.equal(noSums.ok, false);
     if (!noSums.ok) assert.equal(noSums.mismatch, false);
   });
@@ -278,7 +281,7 @@ describe("release checksums (TON-115)", () => {
             tag_name: "v0.2.1",
             html_url: "https://github.com/SnowingFox/ton618/releases/tag/v0.2.1",
             assets: [
-              { name: "galaxia-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${digest}`, browser_download_url: "https://github.com/x/y/releases/download/v0.2.1/galaxia-desktop-0.2.1-mac-arm64.dmg" },
+              { name: "ton618-desktop-0.2.1-mac-arm64.dmg", digest: `sha256:${digest}`, browser_download_url: "https://github.com/x/y/releases/download/v0.2.1/ton618-desktop-0.2.1-mac-arm64.dmg" },
               { name: "SHA256SUMS.txt", browser_download_url: "https://github.com/SnowingFox/ton618/releases/download/v0.2.1/SHA256SUMS.txt" },
             ],
           }),
@@ -296,7 +299,7 @@ describe("release checksums (TON-115)", () => {
     if (res.ok) {
       assert.equal(res.available, true);
       assert.equal(res.latestVersion, "0.2.1");
-      assert.deepEqual(res.checksum, { assetName: "galaxia-desktop-0.2.1-mac-arm64.dmg", sha256: sha });
+      assert.deepEqual(res.checksum, { assetName: "ton618-desktop-0.2.1-mac-arm64.dmg", sha256: sha });
     }
   });
 

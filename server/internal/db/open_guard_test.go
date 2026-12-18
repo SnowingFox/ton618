@@ -17,7 +17,7 @@ func TestOpenRefusesLiveDatabaseInTests(t *testing.T) {
 	defer cancel()
 	for _, dsn := range []string{
 		config.DefaultDatabaseURL,
-		"postgres://ton618:ton618@127.0.0.1:1/galaxia?sslmode=disable",
+		"postgres://ton618:ton618@127.0.0.1:1/ton618?sslmode=disable",
 		"postgres://ton618:ton618@127.0.0.1:1/ton618_dev?sslmode=disable",
 	} {
 		store, err := db.Open(ctx, dsn)

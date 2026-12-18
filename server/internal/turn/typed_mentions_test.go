@@ -68,7 +68,7 @@ func TestParseTypedMentions(t *testing.T) {
 
 func TestMentionSlugMatchesComposer(t *testing.T) {
 	for in, want := range map[string]string{
-		"galaxia":          "galaxia",
+		"galaxia":         "galaxia",
 		"  Captain  Ops ": "captain-ops",
 		"Ops / Release!":  "ops-release",
 		"运维 Bot":          "运维-bot",

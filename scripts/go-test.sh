@@ -57,7 +57,8 @@ case "$TON618_TEST_DATABASE_URL" in
 *) echo "go-test: TON618_TEST_DATABASE_URL must name a ton618_test_* database" >&2; exit 1 ;;
 esac
 
-# DATABASE_URL / GALAXIA_TELEMETRY_DATABASE_URL usually point at the live server; never pass them on.
+# DATABASE_URL / GALAXIA_TELEMETRY_DATABASE_URL (and its pre-rename TON618_ name) usually point at
+# the live server; never pass them on.
 # shellcheck disable=SC2086 # GO_TEST_ARGS is a word list on purpose
-env -u DATABASE_URL -u GALAXIA_TELEMETRY_DATABASE_URL TON618_TEST_DATABASE_URL="$TON618_TEST_DATABASE_URL" \
+env -u DATABASE_URL -u GALAXIA_TELEMETRY_DATABASE_URL -u TON618_TELEMETRY_DATABASE_URL TON618_TEST_DATABASE_URL="$TON618_TEST_DATABASE_URL" \
 	go test -race $GO_TEST_ARGS
