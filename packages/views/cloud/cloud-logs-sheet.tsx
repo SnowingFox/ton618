@@ -124,7 +124,7 @@ function LogsBody({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element {
                   line.level === "error"
                     ? "text-destructive/80"
                     : line.level === "warn"
-                      ? "text-warning"
+                      ? "text-warning-fg"
                       : "text-muted-foreground-3",
                 )}
               >

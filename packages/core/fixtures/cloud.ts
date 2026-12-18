@@ -215,6 +215,7 @@ export const fixtureSandboxRunningIdle = sb({
   costMicros: 164_700,
 });
 
+/** The one pause example: paused by its owner (idle sandboxes end by default, E2B onTimeout=kill). */
 export const fixtureSandboxPaused = sb({
   id: "sbx_01paused0000000000000000",
   requestId: "req_n5q1v8k3x9m2c7b4z6h0t1p5",
@@ -243,21 +244,20 @@ export const fixtureSandboxUnavailable = sb({
   providerRef: "m4q7v1x9k2c5b8z3",
   serviceId: "svc_backup",
   serviceName: "backup",
-  state: "paused",
+  state: "running",
   display: "unavailable",
   unavailable: true,
   serviceProblem: "E2B · backup is unreachable (3 failed checks)",
-  pauseMode: "filesystem",
   threadId: "thr_unavail",
   thread: { id: "thr_unavail", code: "TH-2705", title: "Generate API docs" },
-  requestedAt: at(400),
-  startedAt: at(399),
-  lastRunningAt: at(399),
-  pausedAt: at(340),
-  expiresAt: inMin(7 * 24 * 60 - 340),
-  runSeconds: 3540,
-  meteredAt: at(340),
-  costMicros: 325_700,
+  startedFrom: "snapshot",
+  requestedAt: at(40),
+  startedAt: at(39.5),
+  lastRunningAt: at(39.5),
+  lastActiveAt: at(31),
+  runSeconds: 510,
+  meteredAt: at(31),
+  costMicros: 46_900,
 });
 
 /** Created on the second service after the first one refused (attempts = 2). */
@@ -285,22 +285,51 @@ export const fixtureSandboxFailedOver = sb({
   costMicros: 29_400,
 });
 
-export const fixtureSandboxKilledRetention = sb({
-  id: "sbx_01killret000000000000000",
+/** The default story: the sandbox ended at the idle timeout after its turn (E2B onTimeout=kill). */
+export const fixtureSandboxEndedIdle = sb({
+  id: "sbx_01endidle00000000000000",
+  template: "acme-web:main",
   requestId: "req_k1x7m3q9v5n2c8b4z6h0t7p1",
   providerRef: "q5v1k8m2x6c9b3z7",
   state: "killed",
   display: "ended",
-  endReason: "retention",
+  endReason: "idle",
   threadId: "thr_old",
   thread: { id: "thr_old", code: "TH-2601", title: "Bump eslint to v10" },
+  startedFrom: "snapshot",
   requestedAt: at(9 * 24 * 60),
-  startedAt: at(9 * 24 * 60 - 1),
-  pausedAt: at(8 * 24 * 60),
-  endedAt: at(24 * 60),
-  runSeconds: 412,
-  meteredAt: at(8 * 24 * 60),
-  costMicros: 37_900,
+  startedAt: at(9 * 24 * 60 - 0.1),
+  lastRunningAt: at(9 * 24 * 60 - 0.1),
+  lastActiveAt: at(9 * 24 * 60 - 7),
+  endedAt: at(9 * 24 * 60 - 12),
+  runSeconds: 712,
+  meteredAt: at(9 * 24 * 60 - 12),
+  costMicros: 65_500,
+});
+
+/** Kept for older imports: the default ended story is now the idle timeout. */
+export const fixtureSandboxKilledRetention = fixtureSandboxEndedIdle;
+
+/** TH-2731's previous sandbox: ended at the idle timeout; the next turn started the running one from the snapshot. */
+export const fixtureSandboxEndedIdlePrev = sb({
+  id: "sbx_01endprev00000000000000",
+  template: "acme-web:main",
+  requestId: "req_w2n6k9q3v7x1m5c8b4z0h3t6",
+  providerRef: "t4m8q2v6k1x9c3b7",
+  state: "killed",
+  display: "ended",
+  endReason: "idle",
+  threadId: "thr_busy",
+  thread: { id: "thr_busy", code: "TH-2731", title: "Fix login redirect loop" },
+  startedFrom: "snapshot",
+  requestedAt: at(95),
+  startedAt: at(94.9),
+  lastRunningAt: at(94.9),
+  lastActiveAt: at(52),
+  endedAt: at(47),
+  runSeconds: 2870,
+  meteredAt: at(47),
+  costMicros: 264_000,
 });
 
 export const fixtureSandboxKilledByUser = sb({
@@ -397,14 +426,14 @@ export const fixtureSandboxes: CloudSandbox[] = [
   fixtureSandboxFailedOver,
   fixtureSandboxRunningBusy,
   fixtureSandboxRunningIdle,
-  fixtureSandboxResuming,
-  fixtureSandboxPaused,
   fixtureSandboxUnavailable,
+  fixtureSandboxEndedIdlePrev,
+  fixtureSandboxPaused,
   fixtureSandboxKilledByUser,
   fixtureSandboxFailedCredits,
   fixtureSandboxKilledMoved,
   fixtureSandboxFailedCreate,
-  fixtureSandboxKilledRetention,
+  fixtureSandboxEndedIdle,
 ];
 
 // ---------------------------------------------------------------------------
@@ -460,10 +489,10 @@ export const fixtureDetailPaused: CloudSandboxDetail = {
     ev(13, paused.id, paused.requestId, 179, { type: "created", fromState: "creating", toState: "running", actorKind: "provider", run: 1, data: { duration_ms: 1240 } }),
     ev(14, paused.id, paused.requestId, 178.9, { type: "setup_started", data: { repo: "acme/web" } }),
     ev(15, paused.id, paused.requestId, 176, { type: "setup_finished", data: { ok: true, warnings: 0, duration_ms: 172_000 } }),
-    ev(16, paused.id, paused.requestId, 150, { type: "paused", fromState: "pausing", toState: "paused", actorKind: "policy", reason: "idle", run: 1, data: { pause_mode: "full", run_ms: 1_740_000, vcpu: 4, memory_mb: 8192 } }),
+    ev(16, paused.id, paused.requestId, 150, { type: "paused", fromState: "pausing", toState: "paused", actorKind: "user", actorId: "usr_owner", actorName: "Snow", reason: "request", run: 1, requestId: "req_u7m3k9q1v5x2n8c4b6z0h7t3", data: { pause_mode: "full", run_ms: 1_740_000, vcpu: 4, memory_mb: 8192 } }),
     ev(17, paused.id, paused.requestId, 120, { type: "resumed", fromState: "resuming", toState: "running", actorKind: "turn", turnId: "trn_b", run: 2, data: { resume_mode: "restore", duration_ms: 1100 } }),
     ev(18, paused.id, paused.requestId, 70, { type: "turn_ended", actorKind: "turn", turnId: "trn_b" }),
-    ev(19, paused.id, paused.requestId, 65, { type: "paused", fromState: "pausing", toState: "paused", actorKind: "policy", reason: "idle", run: 2, data: { pause_mode: "full", run_ms: 3_060_000 } }),
+    ev(19, paused.id, paused.requestId, 65, { type: "paused", fromState: "pausing", toState: "paused", actorKind: "user", actorId: "usr_owner", actorName: "Snow", reason: "request", run: 2, requestId: "req_u1q5k8m2v9x3n7c6b4z0h1t8", data: { pause_mode: "full", run_ms: 3_060_000 } }),
   ],
 };
 
@@ -521,8 +550,10 @@ export const fixtureDetailUnavailable: CloudSandboxDetail = {
   canManage: true,
   provider: fixtureFsOnlyCapabilities,
   events: [
-    ev(41, un.id, un.requestId, 400, { type: "created", toState: "running", actorKind: "provider", run: 1, serviceId: "svc_backup", serviceName: "backup" }),
-    ev(42, un.id, un.requestId, 340, { type: "paused", fromState: "pausing", toState: "paused", actorKind: "policy", reason: "idle", serviceId: "svc_backup", serviceName: "backup", data: { pause_mode: "filesystem" } }),
+    ev(40, un.id, un.requestId, 40, { type: "requested", toState: "requested", actorKind: "turn", turnId: "trn_u1", serviceId: "svc_backup", serviceName: "backup" }),
+    ev(41, un.id, un.requestId, 39.5, { type: "created", fromState: "creating", toState: "running", actorKind: "provider", run: 1, serviceId: "svc_backup", serviceName: "backup", data: { started_from: "snapshot", duration_ms: 1700 } }),
+    ev(44, un.id, un.requestId, 39.4, { type: "turn_started", actorKind: "turn", turnId: "trn_u1", serviceId: "svc_backup", serviceName: "backup" }),
+    ev(45, un.id, un.requestId, 31, { type: "turn_ended", actorKind: "turn", turnId: "trn_u1", serviceId: "svc_backup", serviceName: "backup", data: { duration_ms: 504_000 } }),
     ev(43, un.id, un.requestId, 30, { type: "service_unavailable", serviceId: "svc_backup", serviceName: "backup", data: { error: "connect: connection refused" } }),
   ],
 };
@@ -537,6 +568,39 @@ export const fixtureDetailKilled: CloudSandboxDetail = {
     ev(53, fixtureSandboxKilledByUser.id, fixtureSandboxKilledByUser.requestId, 24 * 60, { type: "killed", fromState: "killing", toState: "killed", actorKind: "provider", reason: "request", data: { run_ms: 7_380_000 } }),
   ],
 };
+
+function endedIdleEvents(s: CloudSandbox, firstId: number, startMin: number, turnMin: number, endMin: number, branch: string, turnId: string): CloudSandboxEvent[] {
+  return [
+    ev(firstId, s.id, s.requestId, startMin, { type: "requested", toState: "requested", actorKind: "turn", turnId }),
+    ev(firstId + 1, s.id, s.requestId, startMin - 0.05, { type: "creating", fromState: "requested", toState: "creating", data: { started_from: "snapshot" } }),
+    ev(firstId + 2, s.id, s.requestId, startMin - 0.1, { type: "created", fromState: "creating", toState: "running", actorKind: "provider", run: 1, data: { started_from: "snapshot", template: "acme-web:main", duration_ms: 880 } }),
+    ev(firstId + 3, s.id, s.requestId, startMin - 0.12, { type: "agent_connected", run: 1 }),
+    ev(firstId + 4, s.id, s.requestId, startMin - 0.15, { type: "turn_started", actorKind: "turn", turnId }),
+    ev(firstId + 5, s.id, s.requestId, turnMin, { type: "turn_ended", actorKind: "turn", turnId, data: { duration_ms: Math.round((startMin - 0.15 - turnMin) * 60_000) } }),
+    ev(firstId + 6, s.id, s.requestId, endMin + 0.05, { type: "wip_pushed", actorKind: "system", data: { branch, commit: "5d1e9a07c3b2" } }),
+    ev(firstId + 7, s.id, s.requestId, endMin + 0.02, { type: "killing", fromState: "running", toState: "killing", actorKind: "policy", reason: "idle" }),
+    ev(firstId + 8, s.id, s.requestId, endMin, { type: "killed", fromState: "killing", toState: "killed", actorKind: "provider", reason: "idle", data: { run_ms: s.runSeconds * 1000 } }),
+  ];
+}
+
+/** Default story: ran a turn, idled 5 min, work saved, ended at the idle timeout. */
+export const fixtureDetailEndedIdle: CloudSandboxDetail = {
+  sandbox: fixtureSandboxEndedIdle,
+  canManage: true,
+  provider: fixtureE2BCapabilities,
+  events: endedIdleEvents(fixtureSandboxEndedIdle, 61, 9 * 24 * 60, 9 * 24 * 60 - 7, 9 * 24 * 60 - 12, "ton/eslint-10", "trn_e1"),
+};
+
+/** TH-2731's earlier sandbox: ended idle; the next turn started a new one from the snapshot. */
+export const fixtureDetailEndedIdlePrev: CloudSandboxDetail = {
+  sandbox: fixtureSandboxEndedIdlePrev,
+  canManage: true,
+  provider: fixtureE2BCapabilities,
+  events: endedIdleEvents(fixtureSandboxEndedIdlePrev, 71, 95, 52, 47, "ton/fix-login", "trn_0"),
+};
+
+/** Kept for older imports. */
+export const fixtureDetailKilledRetention = fixtureDetailEndedIdle;
 
 export const fixtureMetrics: CloudSandboxMetric[] = Array.from({ length: 12 }, (_, i) => ({
   at: at(12 - i),

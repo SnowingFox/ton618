@@ -576,7 +576,7 @@ export function DeviceRow({
         </span>
       </span>
       <span
-        className={cn("size-1.5 shrink-0 rounded-full", target.status === "online" ? "bg-success" : "bg-muted-foreground-3")}
+        className={cn("size-1.5 shrink-0 rounded-full", target.status === "online" ? "bg-success/70" : "bg-muted-foreground-3")}
       />
       {current && <span className="text-micro text-muted-foreground-3">current</span>}
     </button>

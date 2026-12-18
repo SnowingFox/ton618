@@ -135,7 +135,7 @@ export function CloudDevicesRow(): React.JSX.Element {
             <>
               <span aria-hidden className="text-muted-foreground-3">·</span>
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning/70" />
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-fg/60" />
                 <span className="truncate">{view.problem}</span>
               </span>
             </>

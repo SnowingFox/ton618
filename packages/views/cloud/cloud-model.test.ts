@@ -202,3 +202,37 @@ describe("devices row and footer", () => {
     expect(cloudFooterState(null)).toBeNull();
   });
 });
+
+describe("review nits (captain)", () => {
+  test("a sandbox that ran never shows an empty timeline", () => {
+    const rows = cloudTimeline([], {
+      id: "sbx_x",
+      state: "killed",
+      busy: false,
+      requestedAt: "2026-12-09T14:20:00Z",
+      startedAt: "2026-12-09T14:20:06Z",
+      endedAt: "2026-12-09T14:32:00Z",
+      endReason: "idle",
+      runSeconds: 712,
+      startedFrom: "snapshot",
+      serviceName: "default",
+      requestId: "req_abc",
+    });
+    expect(rows.map((r) => r.label)).toEqual(["Requested", "Created", "Ended"]);
+    expect(rows[2]!.detail).toBe("Idle timeout · ran 11m 52s");
+  });
+  test("the idle-kill default reads as an idle timeout, and work saved shows its branch", () => {
+    const rows = cloudTimeline([
+      ev(1, "wip_pushed", "2026-12-18T14:00:00Z", { data: { branch: "ton/fix-login", commit: "5d1e9a07c3b2" } }),
+      ev(2, "killed", "2026-12-18T14:00:01Z", { reason: "idle", data: { run_ms: 2_870_000 } }),
+    ]);
+    expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/fix-login @ 5d1e9a0" });
+    expect(rows[1]).toMatchObject({ label: "Ended", detail: "Idle timeout · ran 47m 50s" });
+  });
+  test("state dots use muted tones", () => {
+    for (const display of ["failed", "unavailable", "running"] as const) {
+      const meta = cloudStateMeta(sandbox({ display, unavailable: display === "unavailable" }));
+      expect(meta.dotClass).toMatch(/\/\d{2}$/);
+    }
+  });
+});

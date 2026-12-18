@@ -10,6 +10,7 @@ import {
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
+  useThreadSandbox,
   type CloudProviderInfo,
   type CloudSandbox,
   type CloudSandboxDetail,
@@ -203,6 +204,7 @@ export function CloudSandboxDetailView({
           <section data-slot="cloud-lifecycle" className="flex flex-col gap-2">
             <SectionLabel>Lifecycle</SectionLabel>
             <CloudTimeline rows={timeline} />
+            {sb.display === "ended" && sb.threadId && <NextSandboxRow sandbox={sb} />}
           </section>
 
           {/* Resources (only once it ran) */}
@@ -299,7 +301,8 @@ function CloudPropertyChips({
       )}
       {sb.display === "ended" && sb.endReason && (
         <PropertyChip>
-          <span className="truncate">{cloudEndReasonLabel(sb.endReason)}</span>
+          <span className="text-muted-foreground-2">Ended</span>
+          <span className="truncate">{cloudEndReasonLabel(sb.endReason).replace(/^Ended /, "")}</span>
         </PropertyChip>
       )}
       {sb.size && <PropertyChip>{formatCloudSize(sb, sizes, {})}</PropertyChip>}
@@ -322,7 +325,7 @@ function CloudProblemLine({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX
     <div data-slot="cloud-problem" className="flex items-start gap-2 text-caption leading-[18px]">
       <span
         aria-hidden
-        className={cn("mt-[6px] size-1.5 shrink-0 rounded-full", unavailable ? "bg-warning/70" : "bg-destructive/60")}
+        className={cn("mt-[6px] size-1.5 shrink-0 rounded-full", unavailable ? "bg-warning-fg/60" : "bg-destructive/60")}
       />
       <span className="min-w-0 text-muted-foreground-1">{text}</span>
     </div>
@@ -614,6 +617,36 @@ function CpuSpark({ samples }: { samples: readonly CloudSandboxMetric[] }): Reac
   );
 }
 
+/**
+ * After an idle timeout the thread's next message starts a fresh sandbox from the snapshot:
+ * link to it when it exists, else say what will happen.
+ */
+function NextSandboxRow({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.Element {
+  const next = useThreadSandbox(sb.threadId);
+  const live = next.data && next.data.id !== sb.id ? next.data : null;
+  return (
+    <div data-slot="cloud-next-sandbox" className="flex min-h-8 items-center gap-2 px-0.5 text-caption text-muted-foreground-2">
+      <span aria-hidden className="text-muted-foreground-3">↳</span>
+      {live ? (
+        <>
+          <span>Next sandbox</span>
+          <AppLink
+            to={`/devices/cloud/${encodeURIComponent(live.id)}`}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/85 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+          >
+            <span className="font-mono text-micro tabular-nums">{shortSandboxId(live.id)}</span>
+            <span className="text-muted-foreground-2">
+              {live.startedFrom === "snapshot" ? "from snapshot" : live.startedFrom === "template" ? "from scratch" : ""}
+            </span>
+          </AppLink>
+        </>
+      ) : (
+        <span>The next message starts a fresh sandbox from the snapshot.</span>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Turns
 // ---------------------------------------------------------------------------
@@ -630,7 +663,7 @@ function CloudTurnList({
   if (turns.length === 0) {
     return (
       <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-4 text-center text-caption text-muted-foreground-2 shadow-card">
-        No turns ran here.
+        {sb.startedAt ? "Turn details aren't available for this run." : "It never started, so no turns ran."}
       </div>
     );
   }

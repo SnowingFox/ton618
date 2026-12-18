@@ -36,7 +36,7 @@ const STATE_META: Record<CloudStateTone, Omit<CloudStateMeta, "tone">> = {
   working: { label: "Working", live: true, dotClass: "bg-success/70" },
   running: { label: "Running", live: false, dotClass: "bg-success/70" },
   paused: { label: "Paused", live: false, dotClass: "bg-muted-foreground-2" },
-  unavailable: { label: "Unavailable", live: false, dotClass: "bg-warning/70" },
+  unavailable: { label: "Unavailable", live: false, dotClass: "bg-warning-fg/60" },
   ended: { label: "Ended", live: false, dotClass: "bg-muted-foreground-3" },
   failed: { label: "Failed", live: false, dotClass: "bg-destructive/60" },
 };
@@ -251,7 +251,7 @@ export function formatRetention(seconds: number | undefined): string {
 const END_REASON: Record<string, string> = {
   request: "Ended by you",
   retention: "Deleted after its paused retention",
-  idle: "Ended when idle",
+  idle: "Idle timeout",
   max_run: "Reached the longest run",
   thread_deleted: "Thread deleted",
   moved: "Thread moved",
@@ -346,10 +346,11 @@ const QUIET_TYPES = new Set(["creating", "pausing", "resuming", "killing", "agen
  */
 export function cloudTimeline(
   events: readonly CloudSandboxEvent[],
-  sandbox?: Pick<CloudSandbox, "busy" | "state">,
+  sandbox?: Pick<CloudSandbox, "busy" | "state"> & Partial<CloudSandbox>,
   opts: { me?: string } = {},
 ): TimelineRow[] {
-  const sorted = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
+  const source = events.length > 0 || !sandbox ? events : recordEvents(sandbox);
+  const sorted = [...source].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
   const turnNo = turnIndexer();
   const rows: TimelineRow[] = [];
   const types = new Set(sorted.map((e) => e.type));
@@ -568,6 +569,32 @@ export function cloudTimeline(
     }
   }
   return rows;
+}
+
+/**
+ * A timeline from the record itself when no events came back (pruned data, an older server):
+ * a sandbox that ran always shows at least requested → created → (paused) → ended.
+ */
+export function recordEvents(sb: Partial<CloudSandbox> & Pick<CloudSandbox, "state">): CloudSandboxEvent[] {
+  const id = sb.id ?? "";
+  const out: CloudSandboxEvent[] = [];
+  let n = -1;
+  const push = (type: string, at: string | undefined, extra: Partial<CloudSandboxEvent> = {}) => {
+    if (at) out.push({ id: n--, sandboxId: id, type, at, ...extra });
+  };
+  push("requested", sb.requestedAt, { requestId: sb.requestId });
+  if (sb.startedAt) {
+    push("created", sb.startedAt, {
+      data: { started_from: sb.startedFrom, service: sb.serviceName },
+      requestId: sb.requestId,
+    });
+  }
+  if (sb.pausedAt) push("paused", sb.pausedAt, { data: { pause_mode: sb.pauseMode } });
+  if (sb.state === "failed") push("create_failed", sb.endedAt ?? sb.requestedAt, { reason: sb.endReason, data: { error: sb.error } });
+  else if (sb.state === "killed" || sb.state === "killing") {
+    push("killed", sb.endedAt, { reason: sb.endReason, data: { run_ms: (sb.runSeconds ?? 0) * 1000 } });
+  }
+  return out;
 }
 
 function join(...parts: (string | undefined | false | null)[]): string | undefined {

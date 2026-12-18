@@ -153,7 +153,7 @@ const HEALTH: Record<string, { label: string; dot: string }> = {
   unhealthy: { label: "Unhealthy", dot: "bg-destructive/60" },
   unknown: { label: "Not checked", dot: "bg-muted-foreground-3" },
   disabled: { label: "Disabled", dot: "bg-muted-foreground-3" },
-  misconfigured: { label: "Misconfigured", dot: "bg-warning/70" },
+  misconfigured: { label: "Misconfigured", dot: "bg-warning-fg/60" },
 };
 
 function ProviderGroup({
