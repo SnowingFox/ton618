@@ -20,6 +20,7 @@ import {
   useExtendCloudSandbox,
   useKillCloudSandbox,
   usePauseCloudSandbox,
+  useProjects,
   useTargets,
   useThreadCloudUsage,
   useThreadSandbox,
@@ -627,8 +628,12 @@ export function ContinueInCloudPanel({
 }): React.JSX.Element {
   const configQuery = useCloudConfig();
   const updateThread = useUpdateThread();
+  const projectsQuery = useProjects();
   const [note, setNote] = React.useState<string | null>(null);
   const enabled = configQuery.data?.enabled;
+  // A folder project (no git remote) has no code to fetch there (TON-209): say so before moving.
+  const project = thread.projectId ? projectsQuery.data?.find((p) => p.id === thread.projectId) : undefined;
+  const noRemote = Boolean(project && !project.repoUrl?.trim());
   if (configQuery.isLoading) {
     return (
       <div className="flex flex-col gap-2 px-3.5 py-3">
@@ -674,6 +679,11 @@ export function ContinueInCloudPanel({
         ) : null}
         .{dirty ? ` Uncommitted changes stay on ${targetName || "this device"}.` : ""}
       </p>
+      {noRemote && (
+        <p data-slot="continue-in-cloud-no-remote" className="text-caption leading-[18px] text-muted-foreground-2">
+          No git remote: the cloud starts empty.
+        </p>
+      )}
       {note && (
         <p data-slot="continue-in-cloud-note" role="status" className="text-caption leading-[18px] text-muted-foreground-2">
           {note}

@@ -371,6 +371,34 @@ describe('ton cloud', () => {
     expect(old.output.stderr).toContain('no cloud sandboxes API');
   });
 
+  test('size lists the ladder with the default marked; --set PATCHes it and rejects unknown ids', async () => {
+    let patched: unknown;
+    const sized: MockRouteHandler = (req) => {
+      if (req.method === 'PATCH' && req.path === '/api/cloud/default-size') {
+        patched = req.body;
+        return { body: { ...config, defaultSize: 'xlarge', workspaceDefaultSize: 'xlarge', deploymentDefaultSize: 'large' } };
+      }
+      return handler(req);
+    };
+    const { runtime, output } = createTestRuntime(sized);
+    expect(await runCli(ton('cloud', 'size'), '/repo', runtime)).toBe(0);
+    let text = plain(output.stdout);
+    expect(text).toContain('Default cloud size: large (server default)');
+    expect(text).toContain('ton cloud size --set <id>');
+
+    output.stdout = '';
+    expect(await runCli(ton('cloud', 'size', '--set', 'xlarge'), '/repo', runtime)).toBe(0);
+    expect(patched).toEqual({ size: 'xlarge' });
+    text = plain(output.stdout);
+    expect(text).toContain('Default cloud size: xlarge (workspace default)');
+    expect(text).toContain('Applies to the next sandbox');
+
+    output.stdout = '';
+    output.stderr = '';
+    expect(await runCli(ton('cloud', 'size', '--set', 'giant'), '/repo', runtime)).not.toBe(0);
+    expect(plain(output.stderr + output.stdout)).toContain('Unknown size "giant"');
+  });
+
   test('parseSince accepts s/m/h/d/w and rejects junk', () => {
     const now = new Date('2026-12-10T00:00:00.000Z');
     expect(parseSince('24h', now)).toBe('2026-12-09T00:00:00.000Z');
