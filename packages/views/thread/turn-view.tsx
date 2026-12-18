@@ -1671,7 +1671,8 @@ export const TurnView = React.memo(function TurnView({
               message={turn.errorMessage}
               model={turn.modelKey}
             />
-          ) : isCloudStartFailure(turn.errorCode) ? (
+          ) : isCloudStartFailure(turn.errorCode) &&
+            (isCloud || Boolean(turn.sandboxRequestId) || Boolean(turn.sandboxStatus)) ? (
             <CloudStartFailedLine
               code={turn.errorCode}
               message={turn.errorMessage}

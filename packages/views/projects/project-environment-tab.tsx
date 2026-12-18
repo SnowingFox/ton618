@@ -372,6 +372,10 @@ function EnvironmentEditor({
             </SettingsCard>
           </SettingsSection>
 
+        </fieldset>
+
+        {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
+            rebuild, everyone reads logs) even when the setup comes from the repository file. */}
           <SettingsSection
             title="Cloud snapshots"
             description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
@@ -387,13 +391,13 @@ function EnvironmentEditor({
                   <Switch
                     checked={draft.prebuildEnabled}
                     disabled={readOnly}
+                    aria-label="Use cloud snapshots"
                     onCheckedChange={(checked) => patch({ prebuildEnabled: Boolean(checked) })}
                   />
                 }
               />
             </SettingsCard>
           </SettingsSection>
-        </fieldset>
 
         {!readOnly && (
           <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card/95 px-3 py-2 shadow-card backdrop-blur-xs">

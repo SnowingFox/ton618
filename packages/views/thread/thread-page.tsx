@@ -39,6 +39,7 @@ import {
   useTargets,
   useThreadSandbox,
   useCloudConfig,
+  useCloudSandboxes,
   useThreadInteractionStore,
   useThreadPRs,
   useThreadStream,
@@ -413,6 +414,12 @@ function ThreadPageContent({
   // A thread in the cloud runs in a sandbox (TON-204); its virtual target is never listed.
   const onCloud = thread?.runOn === "cloud";
   const threadSandboxQuery = useThreadSandbox(onCloud ? thread?.id : undefined);
+  // No live sandbox: the newest record says whether it ended (and why) for the quiet idle line.
+  const lastSandboxQuery = useCloudSandboxes(
+    { threadId: thread?.id, limit: 1 },
+    { enabled: onCloud && Boolean(thread?.id) && threadSandboxQuery.data === null },
+  );
+  const idleSandbox = threadSandboxQuery.data ?? lastSandboxQuery.data?.sandboxes[0] ?? null;
   const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
   const projects = projectsQuery.data ?? [];
   const project = React.useMemo(
@@ -2640,7 +2647,7 @@ function ThreadPageContent({
                   cloudIdleLine={
                     onCloud ? (
                       <SandboxIdleLine
-                        sandbox={threadSandboxQuery.data ?? null}
+                        sandbox={idleSandbox}
                         retentionSeconds={cloudConfigQuery.data?.limits.pausedRetentionSeconds}
                       />
                     ) : undefined

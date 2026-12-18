@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
   Kbd,
   ModelName,
+  Skeleton,
   cn,
   toast,
 } from "@ton618/ui";
@@ -106,7 +107,9 @@ function NewThreadPaletteBody({
   const cloudConfigQuery = useCloudConfig();
   const modelsQuery = useModels();
   const createThread = useCreateThread();
-  const cloudEnabled = cloudConfigQuery.data?.enabled !== false;
+  // Cloud only when the server says it's on (never while unknown, never after a failed fetch).
+  const cloudEnabled = cloudConfigQuery.data?.enabled === true;
+  const cloudLoading = cloudConfigQuery.isLoading;
 
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
@@ -175,7 +178,7 @@ function NewThreadPaletteBody({
 
   const start = async () => {
     const text = draft.trim();
-    if (!text || createThread.isPending) return;
+    if (!text || createThread.isPending || (cloudLoading && !explicitDevice)) return;
     const resolved = model;
     if (resolved && (resolved.key !== modelKey || resolved.routeId !== routeId)) {
       setModel(resolved.key, resolved.routeId);
@@ -266,12 +269,16 @@ function NewThreadPaletteBody({
             }
           >
             {onCloud ? <Cloud className="size-3.5 shrink-0" /> : <Laptop className="size-3.5 shrink-0" />}
+            {cloudLoading && !explicitDevice ? (
+              <Skeleton className="h-3 w-16 rounded-[3px]" />
+            ) : (
             <span className="max-w-[200px] truncate">
               {onCloud ? "Cloud" : target?.name ?? "Machine"}
               {!onCloud && project && projectCwdOnTarget(project, target?.id) ? (
                 <span className="text-muted-foreground-3"> · {machineSubtitleForProject(project, target!.id)}</span>
               ) : null}
             </span>
+            )}
             {!onCloud && target && (
               <span
                 aria-label={target.status}

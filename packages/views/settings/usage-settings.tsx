@@ -95,7 +95,14 @@ export function UsageSettings(): React.JSX.Element {
     [range.range, range.from, range.to],
   );
   // Cloud sandbox time over the same range comes with the usage summary (TON-204).
-  const cloudSummaryQuery = useUsageSummary({ ...billingBounds, bucket: "day", tz: localTimeZone() });
+  // The summary allows at most 400 days ("All" starts in 2020): clamp to the last 399.
+  const cloudBounds = React.useMemo(() => {
+    const minFrom = Date.parse(billingBounds.to) - 399 * DAY_MS;
+    return Date.parse(billingBounds.from) < minFrom
+      ? { ...billingBounds, from: new Date(minFrom).toISOString() }
+      : billingBounds;
+  }, [billingBounds]);
+  const cloudSummaryQuery = useUsageSummary({ ...cloudBounds, bucket: "day", tz: localTimeZone() });
   const cloudUsage = cloudSummaryQuery.data?.cloud;
   const cloudDaily = React.useMemo(
     () => cloudDailyPoints(cloudSummaryQuery.data?.buckets ?? [], cloudSummaryQuery.data?.cloud),
@@ -197,6 +204,7 @@ export function UsageSettings(): React.JSX.Element {
           loading={usageQuery.isLoading}
           cloud={cloudUsage}
           cloudLoading={cloudSummaryQuery.isLoading}
+          cloudError={cloudSummaryQuery.isError}
         />
 
         <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
@@ -222,6 +230,7 @@ export function UsageSettings(): React.JSX.Element {
           <CloudUsageCard
             cloud={cloudUsage}
             loading={cloudSummaryQuery.isLoading}
+            error={cloudSummaryQuery.isError ? cloudSummaryQuery.error?.message || "Couldn't load Cloud usage" : undefined}
             historyLink={
               cloudUsage ? (
                 <AppLink to="/devices/cloud" className="transition-colors hover:text-foreground">

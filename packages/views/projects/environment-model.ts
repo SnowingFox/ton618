@@ -152,8 +152,7 @@ export function specToDraft(spec: EnvironmentSpec): EnvironmentDraft {
       port: str(c.port),
     })),
     env: formatEnvVars(spec.env),
-    // "Use cloud snapshots" is on unless turned off (TON-204, design §5.1).
-    prebuildEnabled: spec.prebuild?.enabled !== false,
+    prebuildEnabled: Boolean(spec.prebuild?.enabled),
     prebuildSmallerSizes: Boolean(spec.prebuild?.smallerSizes),
   };
 }

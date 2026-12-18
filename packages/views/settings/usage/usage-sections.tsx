@@ -82,15 +82,18 @@ export const UsageStatGrid = React.memo(function UsageStatGrid({
   loading,
   cloud,
   cloudLoading = false,
+  cloudError = false,
 }: {
   totals: UsageTotals | undefined;
   loading: boolean;
   /** Cloud sandbox time over the range (TON-204); absent when Cloud is off here. */
   cloud?: CloudUsage;
   cloudLoading?: boolean;
+  /** The summary request failed: say so, never "not set up". */
+  cloudError?: boolean;
 }): React.JSX.Element {
   const hit = totals ? cacheHitRate(totals) : 0;
-  const cloudView = cloudUsageView(cloud);
+  const cloudView = cloudError ? { value: "—", sub: "Couldn't load" } : cloudUsageView(cloud);
 
   const stats: {
     label: string;
@@ -547,10 +550,13 @@ export const BreakdownCard = React.memo(function BreakdownCard({
 export const CloudUsageCard = React.memo(function CloudUsageCard({
   cloud,
   loading = false,
+  error,
   historyLink,
 }: {
   cloud?: CloudUsage;
   loading?: boolean;
+  /** The summary request failed (shown instead of "not set up"). */
+  error?: string;
   /** "Cloud history ›" (a link the page renders, so this file stays router-free). */
   historyLink?: React.ReactNode;
 }): React.JSX.Element {
@@ -564,6 +570,8 @@ export const CloudUsageCard = React.memo(function CloudUsageCard({
           <Skeleton className="h-3.5 w-40" />
           <Skeleton className="h-1 w-full rounded-full" />
         </div>
+      ) : error ? (
+        <div className="py-4 text-caption text-muted-foreground-2">Couldn't load Cloud usage. {error}</div>
       ) : !cloud ? (
         <div className="flex items-center gap-2 py-4 text-caption text-muted-foreground-2">
           <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
