@@ -86,7 +86,7 @@ export function BypassPermissionNotice({
         ) : (
           <>
             <p className="text-foreground/85">
-              Cloud machines enable{" "}
+              Cloud sandboxes enable{" "}
               <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">
                 --dangerously-skip-permissions
               </code>{" "}

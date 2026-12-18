@@ -1,5 +1,23 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import type {
+  CloudAdminOverview,
+  CloudConfig,
+  CloudMetricsRange,
+  CloudService,
+  CloudServiceInput,
+  CloudServiceTestResult,
+  ListAdminCloudSandboxesParams,
+  CloudProjectSnapshots,
+  CloudSnapshot,
+  CloudSandbox,
+  CloudSandboxDetail,
+  CloudSandboxEvent,
+  CloudSandboxLogPage,
+  CloudSandboxMetric,
+  CloudSandboxPage,
+  ListCloudSandboxesParams,
+} from "../protocol/cloud";
+import type {
   Automation,
   AutomationDetail,
   AutomationRun,
@@ -527,7 +545,11 @@ export interface CreateThreadInput {
   targetId?: string;
   /** Run on this cloud machine (woken on send when asleep). */
   machineId?: string;
+  /** "cloud" runs the thread in a cloud sandbox (TON-203); "target" on targetId. */
   runOn?: "cloud" | "target";
+  /** Size id from the Cloud size ladder (GET /api/cloud); default: the project's or "large". */
+  cloudSize?: string;
+  /** @deprecated cloud machines (operator-only). */
   machineSize?: string;
   machineProvider?: string;
   visibility?: "workspace" | "private";
@@ -582,6 +604,8 @@ export interface UpdateThreadInput {
   /** Switch runtime to a target (local / SSH host) or a cloud machine. */
   targetId?: string;
   machineId?: string;
+  /** "Continue in cloud" (TON-203): the next turn runs in a cloud sandbox. Refused while a turn is live. */
+  runOn?: "cloud";
 }
 
 export interface SendTurnInput {
@@ -3393,6 +3417,162 @@ export class Ton618ApiClient {
 
   deleteFlow(idOrCode: string): Promise<void> {
     return this.request<void>(`/api/flows/${enc(idOrCode)}`, { method: "DELETE" });
+  }
+
+  // Cloud sandboxes (TON-203). docs/cloud/CONTRACT.md
+  getCloudConfig(signal?: AbortSignal): Promise<CloudConfig> {
+    return this.request<CloudConfig>("/api/cloud", { signal });
+  }
+
+  async listCloudSandboxes(params?: ListCloudSandboxesParams, signal?: AbortSignal): Promise<CloudSandboxPage> {
+    const data = await this.request<CloudSandboxPage | null>("/api/cloud/sandboxes", {
+      query: params
+        ? {
+            state: params.state?.length ? params.state.join(",") : undefined,
+            threadId: params.threadId,
+            projectId: params.projectId,
+            ownerId: params.ownerId,
+            kind: params.kind,
+            from: params.from,
+            to: params.to,
+            cursor: params.cursor,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return { sandboxes: asArray<CloudSandbox>(data?.sandboxes), next: data?.next || undefined };
+  }
+
+  getCloudSandbox(id: string, signal?: AbortSignal): Promise<CloudSandboxDetail> {
+    return this.request<CloudSandboxDetail>(`/api/cloud/sandboxes/${enc(id)}`, { signal });
+  }
+
+  async listCloudSandboxEvents(
+    id: string,
+    params?: { cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<{ events: CloudSandboxEvent[]; next?: string }> {
+    const data = await this.request<{ events?: CloudSandboxEvent[]; next?: string } | null>(
+      `/api/cloud/sandboxes/${enc(id)}/events`,
+      { query: { cursor: params?.cursor, limit: params?.limit }, signal },
+    );
+    return { events: asArray<CloudSandboxEvent>(data?.events), next: data?.next || undefined };
+  }
+
+  async getCloudSandboxMetrics(id: string, range: CloudMetricsRange = "1h", signal?: AbortSignal): Promise<CloudSandboxMetric[]> {
+    const data = await this.request<unknown>(`/api/cloud/sandboxes/${enc(id)}/metrics`, { query: { range }, signal });
+    return asArray<CloudSandboxMetric>(data);
+  }
+
+  async getCloudSandboxLogs(
+    id: string,
+    params?: { cursor?: string; level?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<CloudSandboxLogPage> {
+    const data = await this.request<CloudSandboxLogPage | null>(`/api/cloud/sandboxes/${enc(id)}/logs`, {
+      query: { cursor: params?.cursor, level: params?.level, limit: params?.limit },
+      signal,
+    });
+    return { lines: asArray(data?.lines), next: data?.next || undefined };
+  }
+
+  pauseCloudSandbox(id: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/pause`, { method: "POST", body: {} });
+  }
+
+  resumeCloudSandbox(id: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/resume`, { method: "POST", body: {} });
+  }
+
+  killCloudSandbox(id: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: {} });
+  }
+
+  /** Extend a running sandbox: its idle timer restarts `minutes` from now (1..240, default 60). */
+  extendCloudSandbox(id: string, minutes = 60): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/timeout`, { method: "POST", body: { minutes } });
+  }
+
+  /** The thread's live sandbox, or null (204) when it has none. */
+  async getThreadSandbox(threadId: string, signal?: AbortSignal): Promise<CloudSandbox | null> {
+    const data = await this.request<CloudSandbox | null | undefined>(`/api/threads/${enc(threadId)}/sandbox`, { signal });
+    return data && typeof data === "object" && "id" in data ? data : null;
+  }
+
+  getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
+    return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
+  }
+
+  /** Rebuild a branch's snapshot (no branch = the default branch). */
+  rebuildCloudSnapshot(projectId: string, branch?: string): Promise<CloudSnapshot> {
+    return this.request<CloudSnapshot>(`/api/projects/${enc(projectId)}/cloud-snapshots/rebuild`, {
+      method: "POST",
+      body: branch ? { branch } : {},
+    });
+  }
+
+  async getCloudSnapshotLog(projectId: string, snapshotId: string, signal?: AbortSignal): Promise<string> {
+    const data = await this.request<{ log?: string } | null>(
+      `/api/projects/${enc(projectId)}/cloud-snapshots/${enc(snapshotId)}/log`,
+      { signal },
+    );
+    return data?.log ?? "";
+  }
+
+  // Cloud providers and services (operator only): /api/admin/cloud/*
+  getAdminCloud(signal?: AbortSignal): Promise<CloudAdminOverview> {
+    return this.request<CloudAdminOverview>("/api/admin/cloud", { signal });
+  }
+
+  createCloudService(input: CloudServiceInput): Promise<CloudService> {
+    return this.request<CloudService>("/api/admin/cloud/services", { method: "POST", body: input });
+  }
+
+  updateCloudService(id: string, patch: CloudServiceInput): Promise<CloudService> {
+    return this.request<CloudService>(`/api/admin/cloud/services/${enc(id)}`, { method: "PATCH", body: patch });
+  }
+
+  deleteCloudService(id: string): Promise<void> {
+    return this.request<void>(`/api/admin/cloud/services/${enc(id)}`, { method: "DELETE" });
+  }
+
+  /** New priority order, first = tried first. */
+  async reorderCloudServices(ids: string[]): Promise<CloudService[]> {
+    const data = await this.request<unknown>("/api/admin/cloud/services/reorder", { method: "POST", body: { ids } });
+    return asArray<CloudService>(data);
+  }
+
+  testCloudService(id: string): Promise<CloudServiceTestResult> {
+    return this.request<CloudServiceTestResult>(`/api/admin/cloud/services/${enc(id)}/test`, { method: "POST", body: {} });
+  }
+
+  async listAdminCloudSandboxes(params?: ListAdminCloudSandboxesParams, signal?: AbortSignal): Promise<CloudSandboxPage> {
+    const data = await this.request<CloudSandboxPage | null>("/api/admin/cloud/sandboxes", {
+      query: params
+        ? {
+            q: params.q,
+            workspaceId: params.workspaceId,
+            serviceId: params.serviceId,
+            state: params.state?.length ? params.state.join(",") : undefined,
+            threadId: params.threadId,
+            projectId: params.projectId,
+            ownerId: params.ownerId,
+            kind: params.kind,
+            from: params.from,
+            to: params.to,
+            cursor: params.cursor,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return { sandboxes: asArray<CloudSandbox>(data?.sandboxes), next: data?.next || undefined };
+  }
+
+  /** Operator view of any sandbox (cross-workspace), same shape as the member detail. */
+  getAdminCloudSandbox(id: string, signal?: AbortSignal): Promise<CloudSandboxDetail> {
+    return this.request<CloudSandboxDetail>(`/api/admin/cloud/sandboxes/${enc(id)}`, { signal });
   }
 
   // Outcomes (a captain's measurable goal: readings, budget, task plan)

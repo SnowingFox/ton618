@@ -136,7 +136,7 @@ function ExistingDevices({ devices, loading }: { devices: PairedDevice[]; loadin
           {devices.length > 3 ? ` and ${devices.length - 3} more` : ""}.
         </>
       ) : (
-        "You can skip this: cloud machines work without a device, and you can add one later from Devices."
+        "You can skip this: Cloud works without a device, and you can add one later from Devices."
       )}
     </div>
   );

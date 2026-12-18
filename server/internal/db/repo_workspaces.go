@@ -772,7 +772,7 @@ func (d *DB) ListNodes(ctx context.Context, workspaceID string) ([]protocol.Node
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+nodeColumns+`
-		FROM nodes WHERE workspace_id = $1 AND revoked_at IS NULL
+		FROM nodes WHERE workspace_id = $1 AND revoked_at IS NULL AND kind NOT IN ('cloud', 'sandbox')
 		ORDER BY embedded DESC, created_at ASC
 	`, workspaceID)
 	if err != nil {

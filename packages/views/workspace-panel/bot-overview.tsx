@@ -213,10 +213,10 @@ function CrewThreadRow({
         threadId={member.id}
         status={member.status}
         line={THREAD_ROW_TITLE_LINE}
-        title={isCloud ? "Cloud machine" : "Local"}
+        title={isCloud ? "Cloud" : "Local"}
         restIcon={
           <EnvIcon
-            aria-label={isCloud ? "Cloud machine" : "Local"}
+            aria-label={isCloud ? "Cloud" : "Local"}
             strokeWidth={1.75}
             className="size-3.5 text-muted-foreground-2"
           />
@@ -421,10 +421,10 @@ function NeedsYouThreadRow({
         threadId={member.id}
         status={member.status}
         line={THREAD_ROW_TITLE_LINE}
-        title={isCloud ? "Cloud machine" : "Local"}
+        title={isCloud ? "Cloud" : "Local"}
         restIcon={
           <EnvIcon
-            aria-label={isCloud ? "Cloud machine" : "Local"}
+            aria-label={isCloud ? "Cloud" : "Local"}
             strokeWidth={1.75}
             className="size-3.5 text-muted-foreground-2"
           />

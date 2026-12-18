@@ -3,23 +3,12 @@ import type { HelpCommand } from './types';
 export const DEVICES_GROUP_COMMAND: HelpCommand = {
   name: 'devices',
   description:
-    'Devices (the web app\'s Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints), paired always-on devices (pairing, revoke) and SSH hosts (add with a key)',
+    'Devices (the web app\'s Devices page): paired always-on computers (pairing, revoke) and SSH hosts (add with a key). Cloud sandboxes are `ton cloud`. The legacy cloud machine commands (wake, sleep, keep awake, checkpoints) remain for operators and admins',
   usageText:
     'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args] [options]',
   subcommands: [
-    ['devices list [--machines|--paired] [--project <id>]', 'Cloud machines (status, sleep countdown, threads), paired devices and SSH hosts (Online, Offline, Needs a key)'],
-    ['devices show <id|name>', 'A cloud machine (leases, instance, checkpoints, metrics) or a paired device (node, platform, last seen)'],
-    ['devices wake <id> [--wait]', 'Wake a sleeping cloud machine; --wait blocks until it is ready'],
-    ['devices sleep <id>', 'Checkpoint and stop a cloud machine now instead of waiting for the idle timeout'],
-    ['devices keep-awake <id> [--hours 1-4]', 'Hold a cloud machine awake with a manual lease'],
-    ['devices cancel-keep-awake <id>', 'Release the manual keep-awake lease'],
-    ['devices create [--name] [--project] [--size] [--provider] [--no-start]', 'Create a cloud machine (provisions in the background)'],
-    ['devices checkpoint <id>', 'Capture a portable checkpoint (repos, unpushed work, sessions)'],
-    ['devices restore <id> <checkpointId>', 'Restore a checkpoint onto a fresh instance'],
-    ['devices delete <id> [--yes]', 'Delete a cloud machine, its disk and snapshots'],
-    ['devices events <id> [--limit <n>]', 'Lifecycle and telemetry events for one cloud machine'],
-    ['devices sizes', 'Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
-    ['devices config', 'Machine providers, lifecycle policy, and the default provider'],
+    ['devices list [--paired]', 'Paired computers and SSH hosts (Online, Offline, Needs a key). Cloud sandboxes: `ton cloud list`'],
+    ['devices show <id|name>', 'A paired device (node, platform, last seen) or SSH host; operators: also a cloud machine'],
     ['devices setup-key [--shared] [--pool]', 'Install line + `ton618-daemon pair --key …` for a headless computer (single use, 15 min)'],
     ['devices add-ssh --host <h> --user <u> --key <file> [--port 22] [--name] [--shared] [--yes]', 'Add an SSH host with its private key: tests the connection, shows the host key to trust, stores the key encrypted'],
     ['devices ssh-key <device> --key <file> [--yes]', 'Add or replace the key of an SSH host (a "Needs a key" row)'],
@@ -27,19 +16,31 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
     ['devices approve <code|pairingId> [--name] [--shared]', 'Approve the device showing <code>'],
     ['devices reject <code|pairingId>', 'Reject a pairing request'],
     ['devices revoke <nodeId> [--yes]', 'Revoke a paired device and disconnect it'],
-    ['devices rm <id|name> [--yes]', 'Delete a cloud machine, revoke a paired device or remove an SSH host, whichever the id names'],
+    ['devices rm <id|name> [--yes]', 'Revoke a paired device or remove an SSH host (operators: also delete a cloud machine)'],
+    ['devices list --machines [--project <id>]', 'Operators and admins: legacy cloud machines (status, sleep countdown, threads)'],
+    ['devices wake <id> [--wait]', 'Operators and admins: wake a sleeping cloud machine; --wait blocks until it is ready'],
+    ['devices sleep <id>', 'Operators and admins: checkpoint and stop a cloud machine now'],
+    ['devices keep-awake <id> [--hours 1-4]', 'Operators and admins: hold a cloud machine awake with a manual lease'],
+    ['devices cancel-keep-awake <id>', 'Operators and admins: release the manual keep-awake lease'],
+    ['devices create [--name] [--project] [--size] [--provider] [--no-start]', 'Operators and admins: create a cloud machine'],
+    ['devices checkpoint <id>', 'Operators and admins: capture a portable checkpoint (repos, unpushed work, sessions)'],
+    ['devices restore <id> <checkpointId>', 'Operators and admins: restore a checkpoint onto a fresh instance'],
+    ['devices delete <id> [--yes]', 'Operators and admins: delete a cloud machine, its disk and snapshots'],
+    ['devices events <id> [--limit <n>]', 'Operators and admins: lifecycle and telemetry events for one cloud machine'],
+    ['devices sizes', 'Operators and admins: machine sizes with vCPU, memory, disk, $/h and plan locks'],
+    ['devices config', 'Operators and admins: machine providers, lifecycle policy, and the default provider'],
   ],
   optionGroups: [
     {
       title: 'Listing',
       options: [
-        ['--machines', 'Only cloud machines (list)'],
-        ['--paired', 'Only paired devices (list)'],
-        ['--project <id>', 'Cloud machines of a project (list, create)'],
+        ['--paired', 'Only paired devices (list; the default now)'],
+        ['--machines', 'Operators and admins: legacy cloud machines (list)'],
+        ['--project <id>', 'Operators and admins: cloud machines of a project (list, create)'],
       ],
     },
     {
-      title: 'Cloud machine lifecycle',
+      title: 'Cloud machines (operators and admins)',
       options: [
         ['--name <name>', 'Machine name (create) or device name (approve)'],
         ['--size <id>', 'Size ID from `ton devices sizes` (create)'],
@@ -68,13 +69,11 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
   options: [],
   exampleGroups: [
     {
-      title: 'Everyday lifecycle',
+      title: 'Everyday',
       examples: [
-        ['ton devices list', 'Cloud machines and paired devices: which are awake, asleep, online, and when machines sleep.'],
-        ['ton devices wake 3f2a --wait', 'Wake a cloud machine by id prefix and wait until it is ready.'],
-        ['ton devices keep-awake 3f2a --hours 2', 'Stop it from idling to sleep for two hours.'],
-        ['ton devices create --name api --project ton618 --size medium', 'Create a medium cloud machine for a project.'],
-        ['ton devices delete 3f2a --yes --ai', 'Delete without a prompt (scripts and agents).'],
+        ['ton devices list', 'Paired computers and SSH hosts: which are online. Cloud sandboxes: `ton cloud list`.'],
+        ['ton devices list --machines', 'Operators and admins: legacy cloud machines.'],
+        ['ton devices wake 3f2a --wait', 'Operators and admins: wake a cloud machine and wait until it is ready.'],
       ],
     },
     {
@@ -94,10 +93,11 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
     },
   ],
   notes: [
-    'Alias: "device". `ton machines` (aliases "machine", "m") is the same command; its `list` and `show` cover cloud machines only.',
+    'Alias: "device". `ton machines` (aliases "machine", "m") is the same command for operators and admins; its `list` and `show` cover cloud machines only.',
+    'Threads that run in the cloud use disposable cloud sandboxes, not devices: see `ton cloud`.',
     'Ids accept a unique prefix or the name; paired devices also match their hostname.',
     'Cloud machine statuses: starting, active (a run holds it), idle (sleeps after the idle timeout), saving, sleeping, hibernated, reclaimed, waking, error.',
-    'Cloud machines sleep on their own when idle; agents wake them automatically when a turn starts. Paired devices are always on: no sleep, wake, keep-awake or billing.',
+    'Cloud machines (operators and admins) sleep on their own when idle. Paired devices are always on: no sleep, wake, keep-awake or billing.',
     'SSH hosts connect from the server with their own key only: the CLI reads the key file you name and sends it once; it never reads ~/.ssh/config or uses an ssh-agent. The key is stored encrypted and never shown again; the host key is pinned when you add the host.',
     'Errors: machine_asleep (409) → wake it; out_of_credits (402) → `ton billing account`.',
   ],
@@ -108,7 +108,7 @@ export const MACHINES_GROUP_COMMAND: HelpCommand = {
   ...DEVICES_GROUP_COMMAND,
   name: 'machines',
   description:
-    'Alias of `ton devices` (cloud machines and paired devices). `ton machines` and `ton machines list` list cloud machines only.',
+    'Operators and admins: alias of `ton devices` for legacy cloud machines. `ton machines` and `ton machines list` list cloud machines only. Cloud sandboxes are `ton cloud`.',
   usageText:
     'ton machines <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args] [options]',
   subcommands: [
@@ -164,9 +164,7 @@ export const ENV_GROUP_COMMAND: HelpCommand = {
 };
 
 export const MACHINES_COMMANDS: HelpCommand[] = [
-  { name: 'devices list', description: 'Cloud machines and paired devices with their state', options: [] },
-  { name: 'devices wake', description: 'Wake a cloud machine (--wait until ready)', options: [] },
-  { name: 'devices keep-awake', description: 'Hold a cloud machine awake (1-4 hours)', options: [] },
+  { name: 'devices list', description: 'Paired computers and SSH hosts with their state', options: [] },
   { name: 'devices pairings', description: 'Pending device pairings', options: [] },
   { name: 'env show', description: "Show a project's machine environment", options: [] },
 ];

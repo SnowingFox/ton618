@@ -159,7 +159,7 @@ describe("setupEnvironmentView", () => {
     ).toBeNull();
   });
 
-  test("errors are one concise line with one fix; no cloud fix on a cloud machine", () => {
+  test("errors are one concise line with one fix; no cloud fix on a cloud thread", () => {
     const err: ThreadCheckoutStatus = {
       phase: "error",
       repo: "acme/web",
@@ -168,7 +168,7 @@ describe("setupEnvironmentView", () => {
     };
     expect(setupEnvironmentView(err)?.fix).toEqual({
       kind: "use_cloud",
-      label: "Use a cloud machine",
+      label: "Continue in cloud",
     });
     expect(setupEnvironmentView(err, { isCloud: true })?.fix).toEqual({
       kind: "retry",

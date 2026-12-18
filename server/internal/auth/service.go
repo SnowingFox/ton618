@@ -604,14 +604,19 @@ func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind,
 		return "", fmt.Errorf("%w: node id is required", ErrInvalidInput)
 	}
 	switch kind {
-	case "machine":
+	case "machine", "sandbox":
+		// sandbox (TON-203): machineID carries the sandbox id, generation its execution seq;
+		// the token may only register as sandbox-<id>.
 		if strings.TrimSpace(machineID) == "" {
-			return "", fmt.Errorf("%w: machine tokens need a machine id", ErrInvalidInput)
+			return "", fmt.Errorf("%w: %s tokens need an id", ErrInvalidInput, kind)
+		}
+		if kind == "sandbox" && nodeID != "sandbox-"+strings.TrimSpace(machineID) {
+			return "", fmt.Errorf("%w: a sandbox token is for node sandbox-<id>", ErrInvalidInput)
 		}
 	case "device", "pool":
 		machineID, generation = "", 0
 	default:
-		return "", fmt.Errorf("%w: node token kind must be machine, device or pool", ErrInvalidInput)
+		return "", fmt.Errorf("%w: node token kind must be machine, sandbox, device or pool", ErrInvalidInput)
 	}
 	secret, err := NewSecret(NodeTokenPrefix)
 	if err != nil {
@@ -850,7 +855,7 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 			}
 			// Ids of token-bound kinds (machines, paired devices, pool hosts) can't be
 			// claimed without their token, so a local process can't take one over.
-			if reg.Kind == "machine" || reg.Kind == "device" || reg.Kind == "pool" || reservedNodeID(id) {
+			if reg.Kind == "machine" || reg.Kind == "sandbox" || reg.Kind == "device" || reg.Kind == "pool" || reservedNodeID(id) {
 				return node.NodeIdentity{}, fmt.Errorf("%w: node %s needs a node token", ErrUnauthorized, id)
 			}
 			return node.NodeIdentity{NodeID: id, WorkspaceID: firstNonEmpty(strings.TrimSpace(reg.WorkspaceID), s.workspaceID), Kind: "daemon"}, nil
@@ -877,11 +882,16 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 		}
 		id.MachineID, id.Generation = row.MachineID, row.Generation
 	}
+	if row.Kind == "sandbox" {
+		// A sandbox token registers only as its own node; the execution seq is informational
+		// (a resumed sandbox keeps its token).
+		id.MachineID = row.MachineID
+	}
 	return id, nil
 }
 
 func reservedNodeID(id string) bool {
-	for _, p := range []string{"machine-", "device-", "pool-"} {
+	for _, p := range []string{"machine-", "sandbox-", "device-", "pool-"} {
 		if strings.HasPrefix(id, p) {
 			return true
 		}
@@ -1096,4 +1106,10 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// IssueSandboxNodeToken mints the scoped token a cloud sandbox's daemon registers with
+// (sandbox.NodeTokens). ttl bounds it to the sandbox's longest life.
+func (s *Service) IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error) {
+	return s.IssueNodeToken(ctx, workspaceID, nodeID, "sandbox", sandboxID, execution, ttl)
 }

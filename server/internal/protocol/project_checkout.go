@@ -209,7 +209,45 @@ type ThreadCheckoutStatus struct {
 	// Continued: the checkout failed but the turn ran anyway without it (a captain runs in its
 	// home; TON-140), so the error is a note on that turn, not a turn that never started.
 	Continued bool `json:"continued,omitempty"`
+	// Sandbox (cloud threads, TON-203): which sandbox the steps ran in. Steps then start with
+	// sandbox_request, sandbox_start | sandbox_resume, optionally agent_restart.
+	Sandbox *CheckoutSandboxInfo `json:"sandbox,omitempty"`
 }
+
+// CheckoutSandboxInfo is the persisted sandbox part of a cloud thread's Setup environment
+// block, so the settled line reads right after a reload too.
+type CheckoutSandboxInfo struct {
+	SandboxID   string `json:"sandboxId"`
+	RequestID   string `json:"requestId"`
+	StartedFrom string `json:"startedFrom,omitempty"` // snapshot | template
+	Resumed     bool   `json:"resumed,omitempty"`
+	// SnapshotBuilding: no snapshot for this repo yet; one is building in the background.
+	SnapshotBuilding bool `json:"snapshotBuilding,omitempty"`
+	// SnapshotUnavailable: the snapshot was missing (evicted) or broken; set up from scratch.
+	SnapshotUnavailable bool `json:"snapshotUnavailable,omitempty"`
+	// SnapshotBranch / SnapshotCommit: the snapshot a sandbox started from ("main @ a1b2c3d").
+	SnapshotBranch string `json:"snapshotBranch,omitempty"`
+	SnapshotCommit string `json:"snapshotCommit,omitempty"`
+	ProviderLabel  string `json:"providerLabel,omitempty"`
+	ServiceName    string `json:"serviceName,omitempty"`
+	Size           string `json:"size,omitempty"`
+}
+
+// Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.
+const (
+	CheckoutStepSandboxRequest = "sandbox_request" // "Request sandbox"
+	CheckoutStepSandboxStart   = "sandbox_start"   // "Start sandbox" (detail "E2B · default · Large" or "from snapshot · 6h old")
+	CheckoutStepSandboxResume  = "sandbox_resume"  // "Resume sandbox"
+	CheckoutStepAgentRestart   = "agent_restart"   // "Restart agent" (filesystem-only resume)
+	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
+	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
+	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
+	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
+	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
+	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
+	CheckoutStepStartup        = "startup"         // "Start <entry>" (one per entry: id startup:<name>)
+)
 
 // Active reports whether the checkout is still in progress.
 func (s *ThreadCheckoutStatus) Active() bool {

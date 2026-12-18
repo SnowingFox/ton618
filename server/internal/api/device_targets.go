@@ -20,8 +20,8 @@ import (
 // (unless shared), and (TON-114) any other target only when p may use the node it runs on, so
 // a target row pointing at another tenant's node or a colleague's personal device is dead.
 func (s *Server) targetUsableBy(ctx context.Context, p auth.Principal, tgt protocol.ExecutionTarget) bool {
-	if s.db == nil || tgt.MachineID != "" {
-		return true
+	if s.db == nil || tgt.MachineID != "" || tgt.Kind == protocol.TargetKindCloud {
+		return true // cloud machines and the workspace cloud target belong to the workspace
 	}
 	if !strings.HasPrefix(tgt.ID, "tgt-") || tgt.ID != db.DeviceTargetID(tgt.NodeID) {
 		return s.nodeUsableBy(ctx, p, tgt.NodeID)

@@ -627,7 +627,7 @@ export function SignInPage(): React.JSX.Element {
             </h2>
             <p className="max-w-sm text-label text-balance text-muted-foreground-1">
               Orchestrate Claude Code, Codex, and OpenCode across local worktrees and
-              instant cloud machines with zero model markup.
+              instant Cloud sandboxes with zero model markup.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -635,7 +635,7 @@ export function SignInPage(): React.JSX.Element {
               Bring your subscriptions
             </Pill>
             <Pill tone="outline" className="text-muted-foreground-1">
-              Local + cloud machines
+              Local + Cloud
             </Pill>
             <Pill tone="outline" className="text-muted-foreground-1">
               Shared Skills &amp; MCP

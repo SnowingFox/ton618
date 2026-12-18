@@ -94,7 +94,7 @@ describe("credits on hosted ton618 with zero credits", () => {
 
   test("Usage explains what is paused and what isn't", () => {
     const n = usageCreditsNotice(hosted)!;
-    expect(n.body).toContain("Official models and cloud machines");
+    expect(n.body).toContain("Official models and Cloud");
     expect(n.body).toContain("aren't affected");
   });
 

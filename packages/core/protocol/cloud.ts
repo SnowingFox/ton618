@@ -1,0 +1,547 @@
+// ---------------------------------------------------------------------------
+// Cloud sandboxes (TON-201/203). Mirrors server/internal/protocol/cloud.go.
+// Contract: docs/cloud/CONTRACT.md.
+//
+// A cloud sandbox is disposable compute for one thread (kind "thread") or one project's
+// environment prebuild (kind "prebuild"). Records are history: they are never deleted.
+// ---------------------------------------------------------------------------
+
+/** Lifecycle state (design §4.2). `killed` and `failed` are terminal. */
+export type CloudSandboxState =
+  | "requested"
+  | "creating"
+  | "running"
+  | "pausing"
+  | "paused"
+  | "resuming"
+  | "killing"
+  | "killed"
+  | "failed";
+
+/**
+ * UI grouping of states: starting = requested|creating|resuming, paused = pausing|paused,
+ * ended = killing|killed. "Working" is `display === "running" && busy`. "unavailable" is a live
+ * sandbox whose service is down right now (never shown as failed; `serviceProblem` says why).
+ */
+export type CloudSandboxDisplay = "starting" | "running" | "paused" | "ended" | "failed" | "unavailable";
+
+/** List filter values: display groups, plus "live" (every non-terminal state). */
+export type CloudSandboxStateFilter = CloudSandboxDisplay | "working" | "live";
+
+export type CloudSandboxKind = "thread" | "prebuild";
+
+/** Why a sandbox ended (`endReason`). */
+export type CloudSandboxEndReason =
+  | "request"
+  | "retention"
+  | "idle"
+  | "max_run"
+  | "thread_deleted"
+  | "moved"
+  | "template_outdated"
+  | "lost"
+  | "orphan"
+  | "create_failed"
+  | "out_of_credits"
+  | "limit_reached"
+  | "provider_unavailable"
+  | "admin"
+  | "provider_error"
+  | "prebuild_done"
+  | "broken_snapshot";
+
+/** Lifecycle event types (design §4.4). */
+export type CloudSandboxEventType =
+  | "requested"
+  | "admission_refused"
+  | "creating"
+  | "created"
+  | "create_failed"
+  | "agent_connected"
+  | "agent_disconnected"
+  | "updated"
+  | "pausing"
+  | "paused"
+  | "pause_refused"
+  | "resuming"
+  | "resumed"
+  | "killing"
+  | "killed"
+  | "turn_started"
+  | "turn_ended"
+  | "extended"
+  | "setup_started"
+  | "setup_finished"
+  | "snapshot_saved"
+  | "snapshot_failed"
+  | "snapshot_expired"
+  /** One service refused or failed a create; the next one was tried (data: error, retryable). */
+  | "create_attempt_failed"
+  /** The service the sandbox lives on went down / came back. */
+  | "service_unavailable"
+  | "service_available";
+
+export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
+
+/** One rung of the deployment's size ladder (TON618_CLOUD_SIZES). */
+export interface CloudSize {
+  id: string;
+  label: string;
+  vcpu: number;
+  memoryMb: number;
+  diskMb: number;
+  template?: string;
+}
+
+export type CloudIsolation = "microvm" | "gvisor" | "container" | "none";
+
+export interface CloudProviderInfo {
+  /** "e2b" | "fake" */
+  id: string;
+  /** "E2B" | "Local test sandbox" */
+  label: string;
+  available: boolean;
+  /** Why it is unavailable ("E2B endpoint unreachable", "API key rejected", "Public URL not set"). */
+  problem?: string;
+  isolation: CloudIsolation;
+  pause: boolean;
+  memoryPause: boolean;
+  snapshots: boolean;
+  memorySnapshot: boolean;
+  metrics: boolean;
+  logs: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Providers and services (owner, 2026-12-18): a provider is a type ("e2b"); a service is one
+// configured endpoint of it. Creates try services in priority order and fail over. Services are
+// operator-only (admin); members see only provider label + service name.
+// ---------------------------------------------------------------------------
+
+export type CloudServiceHealth = "healthy" | "unhealthy" | "unknown" | "disabled" | "misconfigured";
+
+/** Endpoint config of an e2b service (same meaning as the official E2B SDK variables). */
+export interface CloudServiceE2BConfig {
+  /** Default https://api.<domain>. */
+  apiUrl?: string;
+  /** One endpoint for all sandbox traffic, routed by E2b-Sandbox-Id / E2b-Sandbox-Port headers. */
+  sandboxUrl?: string;
+  /** Default e2b.app; <port>-<id>.<domain> hosts when sandboxUrl is unset. */
+  domain?: string;
+  /** "auto" (detect) | "true" | "false" (filesystem-only endpoint). */
+  memorySnapshots?: "auto" | "true" | "false";
+  /** Extra PEM CA bundle (public). */
+  caPem?: string;
+  /** Base template override for this service. */
+  template?: string;
+}
+
+/** One configured provider endpoint (operator-only). */
+export interface CloudService {
+  /** svc_… */
+  id: string;
+  /** Admin label ("default", "us-east"). */
+  name: string;
+  /** Provider type: "e2b" | "fake". */
+  provider: string;
+  /** "E2B" */
+  providerLabel: string;
+  enabled: boolean;
+  /** Lower is tried first. */
+  priority: number;
+  /** Cap on live sandboxes across all workspaces (0 = none). */
+  maxRunning: number;
+  /** "db" (added in admin) | "env" (seeded from E2B_* env; endpoint and key read-only). */
+  source: "db" | "env";
+  e2b?: CloudServiceE2BConfig;
+  /** The key is write-only: only whether it is set and a 4-char hint ("…3f9a"). */
+  apiKeySet: boolean;
+  apiKeyHint?: string;
+  /** Size ladder override (empty = deployment ladder). */
+  sizes?: CloudSize[];
+  capabilities?: CloudProviderInfo;
+  health: CloudServiceHealth;
+  healthError?: string;
+  lastCheckedAt?: string;
+  latencyMs?: number;
+  consecutiveFailures?: number;
+  /** Creates skip it until then (circuit breaker). */
+  circuitOpenUntil?: string;
+  running: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** POST / PATCH /api/admin/cloud/services. `apiKey` is write-only; omit to keep the stored key. */
+export interface CloudServiceInput {
+  name?: string;
+  provider?: string;
+  enabled?: boolean;
+  priority?: number;
+  maxRunning?: number;
+  e2b?: CloudServiceE2BConfig;
+  apiKey?: string;
+  sizes?: CloudSize[];
+}
+
+export interface CloudServiceTestStep {
+  /** "health" | "auth" | "list" */
+  name: string;
+  ok: boolean;
+  error?: string;
+  ms: number;
+}
+
+/** POST /api/admin/cloud/services/{id}/test */
+export interface CloudServiceTestResult {
+  ok: boolean;
+  health: CloudServiceHealth;
+  error?: string;
+  latencyMs: number;
+  steps: CloudServiceTestStep[];
+  capabilities?: CloudProviderInfo;
+  requestId?: string;
+}
+
+/** GET /api/admin/cloud */
+export interface CloudAdminOverview {
+  providers: { id: string; label: string; services: CloudService[] }[];
+  /** E2B_* env is set: its service is the read-only "default" (source "env"). */
+  envSeeded: boolean;
+}
+
+/** What members see of a service (GET /api/cloud). */
+export interface CloudServiceSummary {
+  id: string;
+  name: string;
+  provider: string;
+  providerLabel: string;
+  available: boolean;
+}
+
+/** GET /api/admin/cloud/sandboxes: cross-workspace, operator-only. */
+export interface ListAdminCloudSandboxesParams extends ListCloudSandboxesParams {
+  /** Request id, sandbox id, provider sandbox id, thread code/id or workspace id/name. */
+  q?: string;
+  workspaceId?: string;
+  serviceId?: string;
+}
+
+export interface CloudLimits {
+  maxRunning: number;
+  idleAction: "pause" | "kill";
+  idleAfterSeconds: number;
+  pausedRetentionSeconds: number;
+  maxRunSeconds: number;
+  /** A snapshot unused this long expires (7 days by default). */
+  snapshotExpireAfterSeconds: number;
+}
+
+/** GET /api/cloud */
+export interface CloudConfig {
+  enabled: boolean;
+  provider?: CloudProviderInfo;
+  sizes: CloudSize[];
+  defaultSize: string;
+  limits: CloudLimits;
+  /** Sandboxes of the caller's workspace in creating|running|pausing|resuming. */
+  running: number;
+  /** Estimate for the default size (micro-USD per running hour). */
+  ratePerHourMicros: number;
+  /** Services in priority order (names and up/down only). */
+  services?: CloudServiceSummary[];
+}
+
+export interface CloudThreadRef {
+  id: string;
+  /** TH-123 */
+  code?: string;
+  title?: string;
+}
+
+/** One sandbox record. */
+export interface CloudSandbox {
+  /** sbx_<ulid> */
+  id: string;
+  workspaceId?: string;
+  ownerUserId?: string;
+  ownerName?: string;
+  kind: CloudSandboxKind;
+  threadId?: string;
+  thread?: CloudThreadRef;
+  projectId?: string;
+  projectName?: string;
+  provider: string;
+  /** "E2B" */
+  providerLabel?: string;
+  /** The service it lives on (pinned for life): show "E2B · default". */
+  serviceId?: string;
+  serviceName?: string;
+  /** ton618 request id (req_…): sent as X-Request-Id on every provider call; quote it when debugging. */
+  requestId: string;
+  /** Provider sandbox id (copyable). */
+  providerRef?: string;
+  /** Its service is down right now: display is "unavailable", never failed. */
+  unavailable?: boolean;
+  serviceProblem?: string;
+  /** Services a create tried (1 = first choice; >1 = failed over). */
+  attempts?: number;
+  region?: string;
+  template?: string;
+  startedFrom?: "snapshot" | "template";
+  size?: string;
+  vcpu?: number;
+  memoryMb?: number;
+  diskMb?: number;
+  state: CloudSandboxState;
+  display: CloudSandboxDisplay;
+  stateReason?: string;
+  /** A turn (or a prebuild) holds it now: show "Working". */
+  busy?: boolean;
+  pauseMode?: "full" | "filesystem";
+  /** The ton618 daemon inside is connected. */
+  agentConnected?: boolean;
+  requestedAt: string;
+  startedAt?: string;
+  lastRunningAt?: string;
+  lastActiveAt?: string;
+  /** Running: when the idle action fires. Paused: when retention deletes it. */
+  expiresAt?: string;
+  pausedAt?: string;
+  endedAt?: string;
+  endReason?: CloudSandboxEndReason | string;
+  /** Metered running seconds over all runs (paused time excluded), as of `meteredAt`. */
+  runSeconds: number;
+  /** While running, show runSeconds + (now - meteredAt) live. */
+  meteredAt?: string;
+  /** Estimate in micro-USD. */
+  costMicros: number;
+  /** Executions: create + every resume. */
+  runs: number;
+  error?: string;
+}
+
+export interface CloudSandboxEvent {
+  id: number;
+  sandboxId: string;
+  type: CloudSandboxEventType | string;
+  fromState?: CloudSandboxState | string;
+  toState?: CloudSandboxState | string;
+  reason?: string;
+  actorKind?: CloudActorKind | string;
+  actorId?: string;
+  actorName?: string;
+  turnId?: string;
+  run?: number;
+  /** ton618 request id of the call that caused the event. */
+  requestId?: string;
+  /** The provider's own request / trace id from its response, when it gave one. */
+  providerRequestId?: string;
+  serviceId?: string;
+  serviceName?: string;
+  /**
+   * pause_mode, resume_mode, run_ms, vcpu, memory_mb, set_timeout, started_from, snapshot_ref,
+   * size_bytes, ok, warnings, error, duration_ms.
+   */
+  data?: Record<string, unknown>;
+  at: string;
+}
+
+/** GET /api/cloud/sandboxes/{id} */
+export interface CloudSandboxDetail {
+  sandbox: CloudSandbox;
+  /** Oldest first, newest 200. */
+  events: CloudSandboxEvent[];
+  /** The caller may Pause / Extend / End it (owner or workspace admin). */
+  canManage: boolean;
+  provider?: CloudProviderInfo;
+}
+
+/** GET /api/cloud/sandboxes */
+export interface CloudSandboxPage {
+  sandboxes: CloudSandbox[];
+  /** Opaque cursor for the next page. */
+  next?: string;
+}
+
+export interface ListCloudSandboxesParams {
+  /** Display groups or "live"; several allowed. */
+  state?: CloudSandboxStateFilter[];
+  threadId?: string;
+  projectId?: string;
+  /** Admins only; members always see their own. */
+  ownerId?: string;
+  kind?: CloudSandboxKind;
+  /** RFC3339 bounds on requestedAt. */
+  from?: string;
+  to?: string;
+  cursor?: string;
+  /** Default 50, max 200. */
+  limit?: number;
+}
+
+export interface CloudSandboxMetric {
+  at: string;
+  cpuCount: number;
+  cpuUsedPct: number;
+  memUsed: number;
+  memTotal: number;
+  diskUsed: number;
+  diskTotal: number;
+}
+
+export type CloudMetricsRange = "15m" | "1h" | "6h" | "24h";
+
+export interface CloudSandboxLogLine {
+  at: string;
+  level?: "debug" | "info" | "warn" | "error" | string;
+  message: string;
+}
+
+export interface CloudSandboxLogPage {
+  lines: CloudSandboxLogLine[];
+  next?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
+// One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
+// that started no sandbox for 7 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
+// named snapshots: name from the repo, tag from the branch.
+// Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
+// ---------------------------------------------------------------------------
+
+/** "missing": the service evicted it on its own; lookups fall back. */
+export type CloudSnapshotStatus = "none" | "queued" | "building" | "ready" | "failed" | "missing";
+
+export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "branch";
+
+export interface CloudSnapshot {
+  /** snp_… */
+  id: string;
+  /** Normalized remote, "github.com/acme/web". */
+  repo: string;
+  branch: string;
+  isDefaultBranch: boolean;
+  status: CloudSnapshotStatus;
+  sourceCommit?: string;
+  /** Multi-repo projects: the other repos' commits (url → sha). */
+  otherRepoCommits?: Record<string, string>;
+  sizeBytes?: number;
+  snapshotAt?: string;
+  lastUsedAt?: string;
+  /** (lastUsedAt ?? snapshotAt) + expire-after: show "expires in 5d". */
+  expiresAt?: string;
+  provider?: string;
+  serviceId?: string;
+  serviceName?: string;
+  size?: string;
+  trigger?: CloudSnapshotTrigger | string;
+  buildSandboxId?: string;
+  buildStartedAt?: string;
+  buildFinishedAt?: string;
+  error?: string;
+  /** A usable snapshot exists (it may predate a failed or running build). */
+  hasSnapshot: boolean;
+}
+
+/** GET /api/projects/{id}/cloud-snapshots: the primary repo's snapshots, default branch first. */
+export interface CloudProjectSnapshots {
+  projectId: string;
+  /** A service supports snapshots. */
+  supported: boolean;
+  /** "Use cloud snapshots" (on by default). */
+  enabled: boolean;
+  repo?: string;
+  defaultBranch?: string;
+  snapshots: CloudSnapshot[];
+  /** Unused-expiry window in seconds (7 days by default). */
+  expireAfterSeconds: number;
+}
+
+// ---------------------------------------------------------------------------
+// Transcript: sandbox_status stream event (stage of the turn's sandbox).
+// ---------------------------------------------------------------------------
+
+/** "unavailable": the sandbox's service is down; the turn starts a fresh one elsewhere. */
+export type SandboxStatusStage =
+  | "requesting"
+  | "starting"
+  | "resuming"
+  | "connecting"
+  | "ready"
+  | "failed"
+  | "unavailable";
+
+/** Labels for each display group, in the restrained tone the UI uses. */
+export const CLOUD_DISPLAY_LABEL: Record<CloudSandboxDisplay, string> = {
+  starting: "Starting",
+  running: "Running",
+  paused: "Paused",
+  ended: "Ended",
+  failed: "Failed",
+  unavailable: "Unavailable",
+};
+
+/** Human wording for end reasons (detail pane, timeline). */
+export const CLOUD_END_REASON_LABEL: Record<CloudSandboxEndReason, string> = {
+  request: "Ended by you",
+  retention: "Deleted after being paused 7 days",
+  idle: "Ended when idle",
+  max_run: "Reached the longest run",
+  thread_deleted: "Thread deleted",
+  moved: "Thread moved",
+  template_outdated: "Agent version outdated",
+  lost: "Lost by the provider",
+  orphan: "Cleaned up",
+  create_failed: "Couldn't start",
+  out_of_credits: "Out of credits",
+  limit_reached: "Too many running sandboxes",
+  provider_unavailable: "Cloud unavailable",
+  admin: "Ended by an admin",
+  provider_error: "Ended by the provider",
+  prebuild_done: "Snapshot saved",
+  broken_snapshot: "Project snapshot unavailable",
+};
+
+/** UI grouping of a state (same mapping as the server's SandboxDisplay()). */
+export function cloudSandboxDisplay(state: CloudSandboxState, unavailable = false): CloudSandboxDisplay {
+  if (unavailable && !isCloudSandboxTerminal(state)) return "unavailable";
+  switch (state) {
+    case "requested":
+    case "creating":
+    case "resuming":
+      return "starting";
+    case "running":
+      return "running";
+    case "pausing":
+    case "paused":
+      return "paused";
+    case "failed":
+      return "failed";
+    default:
+      return "ended";
+  }
+}
+
+/** Terminal states keep the row as history only. */
+export function isCloudSandboxTerminal(state: CloudSandboxState): boolean {
+  return state === "killed" || state === "failed";
+}
+
+/** Cloud turn error codes (TurnRecord.errorCode; the request id is TurnRecord.sandboxRequestId). */
+export type CloudTurnErrorCode = "sandbox_start_failed" | "out_of_credits" | "limit_reached" | "cloud_unavailable";
+
+/** GET /api/usage/summary → `cloud`: sandbox running time, count and cost over the range. */
+export interface CloudUsage {
+  seconds: number;
+  /** Sandboxes created or resumed in the range. */
+  sandboxes: number;
+  micros: number;
+  /** Aligned with UsageSummary.buckets. */
+  secondsSeries: number[];
+  microsSeries: number[];
+  /** The plan's included cloud hours this period, in seconds (0 = none). */
+  includedSeconds: number;
+  includedRemaining: number;
+}

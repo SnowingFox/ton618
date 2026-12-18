@@ -156,7 +156,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "machines",
     groupLabel: "Devices",
     title: "Devices",
-    description: "Default execution target, connected nodes, and cloud machine lifecycle.",
+    description: "Default place to run, connected devices, Cloud.",
     rows: [
       { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine"] },
       { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded", "paired", "device"] },
@@ -198,7 +198,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "What's left", keywords: ["credits", "remaining", "machine minutes", "runs out", "reset", "period", "billing"] },
       { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
       { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
-      { title: "Cloud machine time", keywords: ["cloud", "machine", "minutes", "hours", "awake", "ram", "compute"] },
+      { title: "Cloud", keywords: ["cloud", "sandbox", "compute", "hours", "minutes"] },
       { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
       { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
       { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
@@ -212,7 +212,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "system",
     groupLabel: "System",
     title: "Billing",
-    description: "Plan tier, included cloud machine minutes, model credits, balance top-up, and ledger.",
+    description: "Plan tier, included cloud hours, model credits, balance top-up, and ledger.",
     rows: [
       { title: "Plan & allowances", keywords: ["plan", "free", "lite", "pro", "max", "subscription", "upgrade"] },
       { title: "Credits & top-up", keywords: ["credits", "balance", "topup", "recharge", "stripe", "payment"] },

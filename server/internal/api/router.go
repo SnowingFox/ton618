@@ -39,6 +39,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -103,6 +104,8 @@ type Server struct {
 	envs *envs.Service
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	machines *lifecycle.Controller
+	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
+	cloud *sandbox.Service
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -936,6 +939,8 @@ func (s *Server) Router() http.Handler {
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// TON-203: Cloud sandboxes
+		s.mountCloudRoutes(api)
 		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
 		if s.devAuth {
 			s.mountDevAuthRoutes(api)

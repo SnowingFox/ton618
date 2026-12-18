@@ -32,6 +32,12 @@ func (s *Server) execTargetFor(ctx context.Context, targetID string) (protocol.E
 	if tgtCfg.MachineID != "" && s.machineAsleep(ctx, tgtCfg.ID) {
 		return tgtCfg, nil, errMachineAsleep
 	}
+	if tgtCfg.Kind == protocol.TargetKindCloud {
+		// The workspace cloud target has no node of its own: callers that know the thread use
+		// execTargetForThread (its live sandbox).
+		threadID, _ := ctx.Value(cloudThreadKey{}).(string)
+		return s.cloudExecTarget(ctx, tgtCfg, threadID)
+	}
 	rt, err := node.ResolveTargetNode(s.nodeLookup(), tgtCfg)
 	if err != nil {
 		return tgtCfg, nil, err
@@ -50,6 +56,8 @@ func writeTargetResolveError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 	case errors.Is(err, errMachineAsleep):
 		writeMachineAsleep(w)
+	case errors.Is(err, errSandboxNotRunning):
+		writeSandboxNotRunning(w)
 	case errors.Is(err, errNodeOffline):
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 	default:
@@ -83,7 +91,7 @@ func writeGitError(w http.ResponseWriter, err error) {
 // targetGitContext resolves {id} + cwd (query or JSON body) into a git-capable target.
 func (s *Server) targetGitContext(w http.ResponseWriter, r *http.Request, cwd string) (protocol.ExecutionTarget, target.GitTarget, string, bool) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	tgtCfg, execTarget, err := s.execTargetFor(r.Context(), id)
+	tgtCfg, execTarget, err := s.execTargetFor(s.withCloudThread(r), id)
 	if err != nil {
 		writeTargetResolveError(w, err)
 		return tgtCfg, nil, "", false
@@ -440,7 +448,7 @@ func (s *Server) threadGitContext(ctx context.Context, threadID string) (protoco
 	if err != nil {
 		return protocol.Thread{}, protocol.ExecutionTarget{}, nil, "", err
 	}
-	tgtCfg, execTarget, err := s.execTargetFor(ctx, thread.TargetID)
+	tgtCfg, execTarget, err := s.execTargetForThread(ctx, thread)
 	if err != nil {
 		return thread, tgtCfg, nil, "", err
 	}
@@ -652,9 +660,9 @@ func repointThread(t protocol.Thread, repoRoot, wtPath, branch string, isMain bo
 // checkout of the same repository, and an omitted branch follows the new checkout's HEAD.
 // Returns a non-zero status on validation failure.
 func (s *Server) validateThreadRepoint(ctx context.Context, t protocol.Thread, cwd, branch, worktreePath *string) (protocol.Thread, int, string, string) {
-	_, execTarget, err := s.execTargetFor(ctx, t.TargetID)
+	_, execTarget, err := s.execTargetForThread(ctx, t)
 	if err != nil {
-		if errors.Is(err, errNodeOffline) {
+		if errors.Is(err, errNodeOffline) || errors.Is(err, errSandboxNotRunning) {
 			return t, http.StatusServiceUnavailable, "node_unavailable", err.Error()
 		}
 		return t, http.StatusBadRequest, "target_error", err.Error()

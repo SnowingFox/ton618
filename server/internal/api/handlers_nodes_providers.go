@@ -39,7 +39,7 @@ func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []pr
 	if err != nil {
 		out := make([]protocol.NodeInfo, 0, len(liveByID))
 		for _, n := range liveByID {
-			if s.canAccessNode(p, n) {
+			if n.Kind != "sandbox" && s.canAccessNode(p, n) {
 				out = append(out, n)
 			}
 		}
@@ -65,6 +65,9 @@ func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []pr
 		out = append(out, n)
 	}
 	for id, live := range liveByID {
+		if live.Kind == "sandbox" {
+			continue // cloud sandboxes are not devices (TON-203)
+		}
 		if !seen[id] && live.WorkspaceID == wsID && s.canAccessNode(p, live) {
 			out = append(out, live)
 		}

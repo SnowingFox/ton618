@@ -114,7 +114,7 @@ const GROUPS: Group[] = [
   {
     slug: "machines",
     title: "ton machines",
-    description: "Alias of ton devices for cloud machines: lifecycle, keep-awake, checkpoints, sizes.",
+    description: "Operators and admins: alias of ton devices for legacy cloud machines.",
     commands: ["machines"],
     guide: { href: "/docs/workspace/machines", label: "Machines" },
     intro: "`ton machines` is an alias of [`ton devices`](/docs/cli/devices); prefer `ton devices`. Its `list` and `show` cover cloud machines only.",
@@ -136,9 +136,17 @@ const GROUPS: Group[] = [
   {
     slug: "devices",
     title: "ton devices",
-    description: "Devices: cloud machines (wake, sleep, keep awake, checkpoints) and paired devices (pairing).",
+    description: "Devices: paired computers and SSH hosts (pairing, keys); legacy cloud machines for operators.",
     commands: ["devices"],
     guide: { href: "/docs/workspace/devices", label: "Devices & pairing" },
+  },
+  {
+    slug: "cloud",
+    title: "ton cloud",
+    description: "Cloud sandboxes: availability, history with request ids, end, extend, logs, project snapshots.",
+    commands: ["cloud"],
+    intro:
+      "A thread that runs in the cloud gets a disposable sandbox: created on its first cloud turn, reused while it is up, ended when idle. Every sandbox has a request id (`req_…`) sent with each call to its service; quote it when something goes wrong. `ton sandbox` is an alias.",
   },
   {
     slug: "projects",

@@ -18,6 +18,15 @@ import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
+  CloudAdminOverview,
+  CloudProjectSnapshots,
+  CloudSandbox,
+  CloudSandboxDetail,
+  CloudSandboxPage,
+  ListAdminCloudSandboxesParams,
+  ListCloudSandboxesParams,
+} from "../protocol/cloud";
+import type {
   DevicePairing,
   Environment,
   MachineDetail,
@@ -169,6 +178,22 @@ export const queryKeys = {
   },
   fleet: {
     summary: () => ["fleet", "summary"] as const,
+  },
+  cloud: {
+    all: ["cloud"] as const,
+    config: () => ["cloud", "config"] as const,
+    lists: () => ["cloud", "sandboxes"] as const,
+    list: (params?: ListCloudSandboxesParams) => ["cloud", "sandboxes", params ?? {}] as const,
+    detail: (id: string) => ["cloud", "sandbox", id] as const,
+    events: (id: string) => ["cloud", "events", id] as const,
+    metrics: (id: string, range = "1h") => ["cloud", "metrics", id, range] as const,
+    logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
+    thread: (threadId: string) => ["cloud", "thread", threadId] as const,
+    snapshots: (projectId: string) => ["cloud", "snapshots", projectId] as const,
+    snapshotLog: (projectId: string, snapshotId: string) => ["cloud", "snapshot-log", projectId, snapshotId] as const,
+    admin: () => ["cloud", "admin"] as const,
+    adminSandboxes: (params?: ListAdminCloudSandboxesParams) => ["cloud", "admin-sandboxes", params ?? {}] as const,
+    adminSandbox: (id: string) => ["cloud", "admin-sandbox", id] as const,
   },
   machines: {
     all: ["machines"] as const,
@@ -893,6 +918,71 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
+      break;
+    }
+
+    case "cloud_sandbox.updated": {
+      // Patch the row everywhere it is cached (lists, detail, the thread's live sandbox), then
+      // refetch lists (filters by state) and the config (running count). Details refetch for
+      // the new timeline rows the event does not carry.
+      const sb = event.sandbox;
+      if (sb) {
+        queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
+          prev && Array.isArray(prev.sandboxes)
+            ? { ...prev, sandboxes: prev.sandboxes.map((item) => (item.id === sb.id ? sb : item)) }
+            : prev,
+        );
+        queryClient.setQueryData<CloudSandboxDetail>(queryKeys.cloud.detail(sb.id), (prev) =>
+          prev ? { ...prev, sandbox: sb } : prev,
+        );
+        if (sb.threadId) {
+          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), () =>
+            sb.state === "killed" || sb.state === "failed" ? null : sb,
+          );
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+      break;
+    }
+
+    case "cloud_service.updated": {
+      const svc = event.cloudService;
+      if (svc) {
+        queryClient.setQueryData<CloudAdminOverview>(queryKeys.cloud.admin(), (prev) =>
+          prev
+            ? {
+                ...prev,
+                providers: prev.providers.map((p) => ({
+                  ...p,
+                  services: p.services.map((item) => (item.id === svc.id ? svc : item)),
+                })),
+              }
+            : prev,
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+      break;
+    }
+
+    case "cloud_snapshot.updated": {
+      // Snapshots are shared by every project on the repo: patch each project's list.
+      const snap = event.cloudSnapshot;
+      for (const projectId of event.projectIds ?? []) {
+        queryClient.setQueryData<CloudProjectSnapshots>(queryKeys.cloud.snapshots(projectId), (prev) => {
+          if (!prev || !snap) return prev;
+          const rest = prev.snapshots.filter((item) => item.id !== snap.id);
+          if (event.deleted) return { ...prev, snapshots: rest };
+          const idx = prev.snapshots.findIndex((item) => item.id === snap.id);
+          const snapshots =
+            idx >= 0 ? prev.snapshots.map((item) => (item.id === snap.id ? snap : item)) : [...rest, snap];
+          snapshots.sort((a, b) => Number(b.isDefaultBranch) - Number(a.isDefaultBranch) || a.branch.localeCompare(b.branch));
+          return { ...prev, snapshots };
+        });
+        if (snap) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.snapshotLog(projectId, snap.id) });
+      }
       break;
     }
 

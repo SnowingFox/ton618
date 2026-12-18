@@ -169,6 +169,8 @@ export interface UsageSummary {
     member: UsageSummarySeries[];
     private: UsageSummarySeries[];
   };
+  /** Cloud sandbox time over the range (TON-203); absent when Cloud is off here. */
+  cloud?: import("./cloud").CloudUsage;
 }
 
 /** POST /api/admin/billing/topup (server operator only): a manual grant, no payment. */

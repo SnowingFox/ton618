@@ -154,7 +154,8 @@ describe("CaptainForm", () => {
     expect(html).toContain('placeholder="e.g. Keep CI green and triage flaky tests"');
     expect(html).toContain("Project");
     expect(html).toContain("Runtime");
-    expect(html).toContain('aria-label="New cloud machine"');
+    // Cloud machines are operator-only (TON-204): no "New cloud machine" here.
+    expect(html).not.toContain('aria-label="New cloud machine"');
     expect(html).toContain("Harness");
     expect(html).toContain("Model");
     expect(html).toContain("Create Captain");

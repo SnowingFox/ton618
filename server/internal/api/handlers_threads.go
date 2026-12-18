@@ -160,7 +160,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		ProjectID       string `json:"projectId"`
 		TargetID        string `json:"targetId"`
 		MachineID       string `json:"machineId"`
-		RunOn           string `json:"runOn"`           // "cloud" | "target" (lazy cloud machine when "cloud" & machineId == "")
+		RunOn           string `json:"runOn"`           // "cloud" | "target" (cloud sandbox when Cloud is on; legacy lazy cloud machine otherwise)
 		MachineSize     string `json:"machineSize"`     // optional size for lazy cloud machine
 		MachineProvider string `json:"machineProvider"` // optional provider for lazy cloud machine
 		Visibility      string `json:"visibility"`      // "workspace" | "private"
@@ -171,11 +171,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		IssueID         string `json:"issueId"`
 		// FlowID + FlowStep link the new (crew) thread to a step of its captain's flow; with
 		// IssueID the step also links that issue. A step key that does not exist yet is added.
-		FlowID             string                    `json:"flowId"`
-		FlowStep           string                    `json:"flowStep"`
+		FlowID   string `json:"flowId"`
+		FlowStep string `json:"flowStep"`
 		// OutcomeID (OC-n or id): this crew works for that outcome of its captain, though it is
 		// not on the plan flow (TON-185). Without it (or the plan flow) a crew never counts.
-		OutcomeID string `json:"outcomeId"`
+		OutcomeID          string                    `json:"outcomeId"`
 		Title              string                    `json:"title"`
 		Harness            protocol.HarnessID        `json:"harness"`
 		ModelKey           string                    `json:"modelKey"`
@@ -269,19 +269,33 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
-	// A cloud project (no device, TON-74) runs on a cloud machine unless the request names a
-	// target or machine.
-	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && s.machines != nil {
+	// A cloud project (no device, TON-74) runs in the cloud unless the request names a target or
+	// machine.
+	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && (s.cloudEnabled() || s.machines != nil) {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID && strings.TrimSpace(proj.TargetID) == "" {
 			in.RunOn = "cloud"
 		}
 	}
 
-	// Capy-style lazy cloud machine provisioning: when runOn == "cloud" with no pre-existing
-	// machineId, create a sleeping cloud machine attached to this thread/project (starts on first run).
+	// Cloud (TON-203): runOn == "cloud" binds the workspace cloud target; the first turn starts
+	// the thread's sandbox. Turn tokens may only when their own thread runs in the cloud.
+	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" && s.cloudEnabled() {
+		if !s.turnMayUseCloud(ctx, auth.FromContext(ctx)) {
+			writeError(w, http.StatusForbidden, "forbidden", "turn tokens can start cloud threads only from a cloud thread")
+			return
+		}
+		tid, ok := s.cloudTargetFor(ctx, w, r, wsID)
+		if !ok {
+			return
+		}
+		targetID = tid
+	}
+
+	// Legacy lazy cloud machine (Cloud off, machines on): create a sleeping cloud machine attached
+	// to this thread/project (starts on first run).
 	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
 		if s.machines == nil {
-			writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
+			writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 			return
 		}
 		autoName := strings.TrimSpace(in.Title)
@@ -534,6 +548,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if isCloudTargetID(targetID) {
+		// A cloud sandbox is disposable: its work survives only when pushed, and ton618 never
+		// pushes the default branch. A cloud thread gets its own branch.
+		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), branch, title)
+	}
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -937,6 +956,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// Switch the thread's execution runtime (local / SSH devbox / cloud machine).
 		TargetID  *string `json:"targetId"`
 		MachineID *string `json:"machineId"`
+		// RunOn "cloud" is "Continue in cloud" (TON-203): the thread moves to the workspace
+		// cloud target. "target" is accepted for symmetry and needs targetId.
+		RunOn *string `json:"runOn"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -954,7 +976,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "side_thread_sharing", "a side thread is shared like its parent thread; change the parent's sharing")
 			return
 		}
-		if in.TargetID != nil || in.MachineID != nil || in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil ||
+		if in.TargetID != nil || in.MachineID != nil || in.RunOn != nil || in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil ||
 			in.IsCaptain != nil || in.CaptainID != nil || (in.PlanMode != nil && *in.PlanMode) {
 			writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
 			return
@@ -970,7 +992,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		in.Effort != nil || in.FastMode != nil || in.PlanMode != nil || in.PermissionMode != nil ||
 		in.Pinned != nil || in.IsCaptain != nil || in.CaptainID != nil || in.CaptainDescription != nil ||
 		in.CaptainAvatar != nil || in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil ||
-		in.TargetID != nil || in.MachineID != nil
+		in.TargetID != nil || in.MachineID != nil || in.RunOn != nil
 	switch {
 	case changesContent && !canWrite,
 		in.Archived != nil && !canWrite && !isWorkspaceAdmin(p):
@@ -998,13 +1020,36 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 
 	var switchedRuntime bool
 	var nextMachineID string
-	if in.TargetID != nil || in.MachineID != nil {
+	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
+	if in.RunOn != nil && !toCloud && strings.TrimSpace(*in.RunOn) != "target" && strings.TrimSpace(*in.RunOn) != "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "runOn must be cloud or target")
+		return
+	}
+	if toCloud && ((in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "") || (in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "")) {
+		writeError(w, http.StatusBadRequest, "validation_error", "runOn cloud takes no targetId or machineId")
+		return
+	}
+	if in.TargetID != nil || in.MachineID != nil || toCloud {
 		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
 			return
 		}
 		var newTargetID string
-		if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
+		if toCloud {
+			if !s.turnMayUseCloud(r.Context(), auth.FromContext(r.Context())) {
+				writeError(w, http.StatusForbidden, "forbidden", "turn tokens cannot move a thread to the cloud")
+				return
+			}
+			ws, _ := s.machineWorkspace(r)
+			if existing.WorkspaceID != "" {
+				ws = existing.WorkspaceID
+			}
+			tid, ok := s.cloudTargetFor(r.Context(), w, r, ws)
+			if !ok {
+				return
+			}
+			newTargetID = tid
+		} else if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
 			mid := strings.TrimSpace(*in.MachineID)
 			mt, ok := s.machineTargetForThread(r.Context(), w, r, mid)
 			if !ok {
@@ -1038,6 +1083,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			existing.WorktreePath = ""
 			existing.HarnessSessionID = ""
 			existing.ResumeSessionAt = ""
+			if isCloudTargetID(newTargetID) && in.Branch == nil {
+				existing.Branch = s.cloudThreadBranch(r.Context(), existing.ProjectID, existing.Branch, existing.Title)
+			}
 			if in.Cwd == nil {
 				existing.Cwd = ""
 				if existing.ProjectID != "" {
@@ -1175,10 +1223,17 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
+		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
+	}
 	if switchedRuntime {
 		if err := s.db.SetThreadMachineID(r.Context(), updated.ID, nextMachineID); err != nil {
 			handleDBError(w, err, "bind thread to runtime failed")
 			return
+		}
+		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
+			// Moved off the cloud: its sandbox ends (the work was pushed at the end of each turn).
+			s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndMoved)
 		}
 	}
 	if demotedCaptain {
@@ -1285,6 +1340,8 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Its cloud sandbox ends with it (the row stays as history).
+	s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	if err := s.db.DeleteThread(r.Context(), id); err != nil {
 		handleDBError(w, err, "thread not found")
 		return

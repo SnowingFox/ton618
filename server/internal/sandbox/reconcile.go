@@ -1,0 +1,360 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+func jsonUnmarshal(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, v)
+}
+
+// meter bills running time from metered_at to at.
+func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time) {
+	from := r.MeteredAt
+	if from == nil {
+		from = r.LastRunningAt
+	}
+	if from == nil || !at.After(*from) {
+		return
+	}
+	secs := int64(at.Sub(*from) / time.Second)
+	if secs <= 0 {
+		return
+	}
+	micros := s.cfg.CostMicros(secs, r.VCPU, r.MemoryMB)
+	to := from.Add(time.Duration(secs) * time.Second)
+	if err := s.db.MeterCloudSandbox(ctx, r.ID, secs, micros, to); err != nil {
+		s.logSandbox(r, "meter: %v", err)
+		return
+	}
+	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
+		Seconds: secs, VCPU: r.VCPU, MemoryMB: r.MemoryMB, Micros: micros, From: *from, To: to,
+		IdempotencyKey: fmt.Sprintf("sandbox:%s:%d", r.ID, to.Unix())}); err != nil {
+		s.logSandbox(r, "bill: %v", err)
+	}
+}
+
+// Reconcile runs one pass: meter running sandboxes, apply the idle/retention/max-run policy
+// where the provider doesn't, sync state with providers, kill orphans, re-drive stuck rows,
+// delete replaced snapshots and expire unused ones.
+func (s *Service) Reconcile(ctx context.Context) {
+	if s.db == nil {
+		return
+	}
+	now := s.now()
+	rows, err := s.db.ListLiveCloudSandboxes(ctx)
+	if err != nil {
+		s.logf("cloud: reconcile list: %v", err)
+		return
+	}
+	known := map[string]map[string]bool{} // service id → provider refs we track
+	for _, r := range rows {
+		if r.ServiceID != "" && r.ProviderRef != "" {
+			if known[r.ServiceID] == nil {
+				known[r.ServiceID] = map[string]bool{}
+			}
+			known[r.ServiceID][r.ProviderRef] = true
+		}
+		s.reconcileOne(ctx, r, now)
+	}
+	s.killOrphans(ctx, known)
+	s.reconcileSnapshots(ctx, now)
+}
+
+func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now time.Time) {
+	e := s.entry(r.ServiceID)
+	// Stuck in a transient state.
+	stuck := now.Sub(r.UpdatedAt) > s.cfg.StuckAfter
+	switch r.State {
+	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
+		if stuck {
+			// A create that never finished (process died mid-create). If the provider made it,
+			// orphan GC kills it by scope; the row ends as failed.
+			end := now
+			reason := protocol.CloudEndCreateFailed
+			_, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp("create did not finish")},
+				&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"error": "create did not finish (re-driven by the reconciler)"}})
+		}
+		return
+	case protocol.CloudSandboxKilling:
+		if stuck || e == nil || e.driver == nil || s.reachable(e, now) {
+			if e == nil || e.driver == nil || r.ProviderRef == "" {
+				_, _ = s.markKilled(ctx, r.ID, firstNonEmpty(r.EndReason, protocol.CloudEndRequest), Actor{Kind: protocol.CloudActorSystem}, r.RequestID, "")
+				return
+			}
+			if _, err := e.driver.Kill(ctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef); err == nil {
+				_, _ = s.markKilled(ctx, r.ID, firstNonEmpty(r.EndReason, protocol.CloudEndRequest), Actor{Kind: protocol.CloudActorSystem}, r.RequestID, "")
+			}
+		}
+		return
+	}
+	if e == nil || e.driver == nil || !s.reachable(e, now) {
+		if !r.Unavailable {
+			_, _ = s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{Unavailable: boolp(true)},
+				&db.CloudEventRow{Type: protocol.CloudEventUnavailable, Data: map[string]any{"error": s.serviceProblem(e)}})
+		}
+		return
+	}
+	if r.Unavailable {
+		r, _ = s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{Unavailable: boolp(false)}, &db.CloudEventRow{Type: protocol.CloudEventAvailable})
+	}
+
+	// Meter the running time so far.
+	if r.State == protocol.CloudSandboxRunning {
+		s.meter(ctx, r, now)
+		if fresh, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
+			r = fresh
+		}
+	}
+
+	// What does the provider say?
+	info, err := e.driver.Info(ctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
+	if err != nil {
+		s.recordCallFailure(ctx, e, err)
+		return
+	}
+	caps := e.driver.Capabilities()
+	switch info.State {
+	case ProviderGone:
+		reason := protocol.CloudEndLost
+		// A paused sandbox the provider deleted is its paused retention (the provider's clock
+		// starts at its own pause, which may be earlier than when we recorded it).
+		if r.State == protocol.CloudSandboxPaused && (caps.PausedRetention || (r.ExpiresAt != nil && !now.Before(*r.ExpiresAt))) {
+			reason = protocol.CloudEndRetention
+		} else if r.State == protocol.CloudSandboxRunning && r.BusyHolder == "" && r.ExpiresAt != nil && !now.Before(*r.ExpiresAt) {
+			reason = protocol.CloudEndIdle // the provider ended it at its timeout (onTimeout kill)
+		}
+		_, _ = s.markKilled(ctx, r.ID, reason, Actor{Kind: protocol.CloudActorProvider}, r.RequestID, "")
+		return
+	case ProviderPaused, ProviderStopped:
+		if r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxPausing || r.State == protocol.CloudSandboxResuming {
+			// The provider paused it on its own (idle timeout, or the heartbeat stopped).
+			mode := firstNonEmpty(info.PauseMode, "filesystem")
+			if info.State == ProviderPaused && info.PauseMode == "" && caps.MemoryPause {
+				mode = "full"
+			}
+			_, _ = s.markPaused(ctx, r.ID, mode, Actor{Kind: protocol.CloudActorProvider}, "idle", r.RequestID, "")
+			return
+		}
+	}
+
+	switch r.State {
+	case protocol.CloudSandboxRunning:
+		busy := r.BusyHolder != ""
+		// Longest continuous run.
+		if s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun {
+			if caps.Pause && s.cfg.IdleAction == OnTimeoutPause {
+				_, _ = s.Pause(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
+			} else {
+				s.saveWorkBeforeKill(ctx, r)
+				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
+			}
+			return
+		}
+		// Idle: providers with a timeout action act on their own; for the others (and as a
+		// backstop when the provider missed it), apply it here.
+		// The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618 acts at
+		// ExpiresAt itself, with time to save work first.
+		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
+			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {
+				s.saveWorkBeforeKill(ctx, r)
+				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
+			} else {
+				_, _ = s.Pause(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, "idle")
+			}
+		}
+	case protocol.CloudSandboxPaused:
+		// Retention: providers with paused retention delete on their own (the Gone branch above
+		// records it); apply it here when the provider has none or the retention is shorter
+		// than its minimum.
+		if r.PausedAt != nil && now.Sub(*r.PausedAt) >= s.cfg.PausedRetention {
+			_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
+		}
+	}
+}
+
+// killOrphans kills provider sandboxes in this server's scope that no live row tracks.
+func (s *Service) killOrphans(ctx context.Context, known map[string]map[string]bool) {
+	if s.scope == "" {
+		return
+	}
+	now := s.now()
+	for _, e := range s.entries() {
+		if e == nil || e.driver == nil || !s.reachable(e, now) {
+			continue
+		}
+		list, err := e.driver.List(ctx, CallMeta{RequestID: NewRequestID()}, s.scope)
+		if err != nil {
+			continue
+		}
+		for _, info := range list {
+			if known[e.row.ID][info.Ref] {
+				continue
+			}
+			// Created in the last moments by a create still in flight? Its row is creating and
+			// has no ref yet; give it StuckAfter.
+			if !info.StartedAt.IsZero() && now.Sub(info.StartedAt) < s.cfg.StuckAfter {
+				if id := info.Metadata["ton618.sandbox"]; id != "" {
+					if r, err := s.db.GetCloudSandbox(ctx, id); err == nil && r.State == protocol.CloudSandboxCreating {
+						continue
+					}
+				}
+			}
+			reqID := info.Metadata["ton618.request"]
+			if reqID == "" {
+				reqID = NewRequestID()
+			}
+			if _, err := e.driver.Kill(ctx, CallMeta{RequestID: reqID}, info.Ref); err != nil {
+				s.logf("cloud: orphan %s on %s: kill: %v (request_id=%s)", info.Ref, e.row.ID, err, reqID)
+				continue
+			}
+			s.logf("cloud: killed orphan %s on %s (sandbox=%s request_id=%s)", info.Ref, e.row.ID, info.Metadata["ton618.sandbox"], reqID)
+			if id := info.Metadata["ton618.sandbox"]; id != "" {
+				_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: id, Type: protocol.CloudEventKilled, Reason: protocol.CloudEndOrphan,
+					ActorKind: protocol.CloudActorSystem, ServiceID: e.row.ID, RequestID: reqID, Data: map[string]any{"provider_ref": info.Ref}})
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots (git-keyed)
+// ---------------------------------------------------------------------------
+
+// SnapshotView renders a snapshot row.
+func (s *Service) SnapshotView(c db.CloudSnapshotRow) protocol.CloudSnapshot {
+	v := protocol.CloudSnapshot{ID: c.ID, Repo: c.Repo, Branch: c.Branch, IsDefaultBranch: c.IsDefaultBranch, Status: protocol.CloudSnapshotStatus(c.Status),
+		SourceCommit: c.SourceCommit, OtherRepoCommits: c.OtherRepoCommits, SizeBytes: c.SnapshotBytes, SnapshotAt: rfcPtr(c.SnapshotAt),
+		LastUsedAt: rfcPtr(c.LastUsedAt), Provider: c.Provider, ServiceID: c.ServiceID, ServiceName: c.ServiceName, Size: c.Size,
+		Trigger: c.Trigger, BuildSandboxID: c.BuildSandboxID, BuildStartedAt: rfcPtr(c.BuildStartedAt), BuildFinishedAt: rfcPtr(c.BuildFinishedAt),
+		Error: c.Error, HasSnapshot: c.SnapshotRef != ""}
+	base := c.LastUsedAt
+	if base == nil {
+		base = c.SnapshotAt
+	}
+	if base != nil && c.SnapshotRef != "" {
+		v.ExpiresAt = base.Add(s.cfg.SnapshotExpireAfter).UTC().Format(time.RFC3339)
+	}
+	if v.ServiceName == "" {
+		if e := s.entry(c.ServiceID); e != nil {
+			v.ServiceName = e.row.Name
+		}
+	}
+	return v
+}
+
+// snapshotChanged broadcasts a snapshot to every project on its repo.
+func (s *Service) snapshotChanged(ctx context.Context, id string, deleted bool) {
+	if s.onSnapshot == nil {
+		return
+	}
+	c, err := s.db.GetCloudSnapshot(ctx, id)
+	if err != nil {
+		return
+	}
+	s.emitSnapshot(ctx, c, deleted)
+}
+
+func (s *Service) emitSnapshot(ctx context.Context, c db.CloudSnapshotRow, deleted bool) {
+	if s.onSnapshot == nil {
+		return
+	}
+	ids, _ := s.db.ProjectIDsForRepo(ctx, c.WorkspaceID, c.Repo)
+	s.onSnapshot(s.SnapshotView(c), ids, deleted)
+}
+
+// reconcileSnapshots retries replaced-snapshot deletes and expires unused snapshots.
+func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
+	// Pending deletes on live rows (a rebuild replaced the ref).
+	if rows, err := s.db.ListCloudSnapshotsWithPendingDeletes(ctx); err == nil {
+		for _, c := range rows {
+			var keep []db.CloudSnapshotDelete
+			for _, d := range c.PendingDeletes {
+				if err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref); err != nil {
+					d.Attempts++
+					d.LastError = err.Error()
+					keep = append(keep, d)
+					s.logf("cloud: delete replaced snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts, err)
+				}
+			}
+			if len(keep) != len(c.PendingDeletes) || len(keep) > 0 {
+				_ = s.db.SetCloudSnapshotPendingDeletes(ctx, c.ID, keep)
+			}
+		}
+	}
+	// Expire snapshots unused for SnapshotExpireAfter: remove the row, then delete at the service.
+	if s.cfg.SnapshotExpireAfter > 0 {
+		if rows, err := s.db.ListExpiredCloudSnapshots(ctx, now.Add(-s.cfg.SnapshotExpireAfter)); err == nil {
+			for _, c := range rows {
+				row, err := s.db.ExpireCloudSnapshot(ctx, c.ID)
+				if err != nil {
+					continue
+				}
+				s.logf("cloud: snapshot %s (%s@%s) expired: unused since %s", c.ID, c.Repo, c.Branch, rfcPtr(firstTime(c.LastUsedAt, c.SnapshotAt, &c.CreatedAt)))
+				if c.BuildSandboxID != "" {
+					_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: c.BuildSandboxID, Type: protocol.CloudEventSnapshotExpired, ActorKind: protocol.CloudActorPolicy,
+						ServiceID: c.ServiceID, Data: map[string]any{"snapshot_id": c.ID, "snapshot_ref": c.SnapshotRef, "repo": c.Repo, "branch": c.Branch}})
+				}
+				s.emitSnapshot(ctx, row, true)
+			}
+		}
+	}
+	// Refs owed a delete after their row expired.
+	if dels, err := s.db.ListOrphanSnapshotDeletes(ctx, 100); err == nil {
+		for _, d := range dels {
+			err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
+			if err != nil {
+				s.logf("cloud: delete expired snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts+1, err)
+			}
+			_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, err == nil, errString(err))
+		}
+	}
+}
+
+func firstTime(ts ...*time.Time) *time.Time {
+	for _, t := range ts {
+		if t != nil && !t.IsZero() {
+			return t
+		}
+	}
+	return nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// deleteSnapshotAt deletes a provider snapshot on its service (nil when the service is gone:
+// nothing left to delete there).
+func (s *Service) deleteSnapshotAt(ctx context.Context, serviceID, ref string) error {
+	if ref == "" {
+		return nil
+	}
+	e := s.entry(serviceID)
+	if e == nil {
+		return nil
+	}
+	if e.driver == nil || !s.reachable(e, s.now()) {
+		return errors.New(s.serviceProblem(e))
+	}
+	sn, ok := e.driver.(Snapshotter)
+	if !ok {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return sn.DeleteSnapshot(cctx, CallMeta{RequestID: NewRequestID()}, ref)
+}

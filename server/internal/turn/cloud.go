@@ -1,0 +1,858 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// Continue in cloud (TON-203, docs/cloud/CONTRACT.md). A thread whose target is the workspace's
+// cloud target (kind "cloud") runs in a cloud sandbox: the turn gate below resumes the thread's
+// live sandbox or starts one (from the repo's snapshot when there is one), waits for the agent
+// inside (node "sandbox-<id>"), runs the ordered injection steps, and holds the sandbox for the
+// turn. The sandbox is stateless: everything it needs is injected on every start, and nothing
+// lives only there (the branch is pushed at the end of each turn; a WIP commit is pushed before
+// a policy kill).
+
+// CloudRepoInfoFunc describes a project's primary repository for snapshot decisions (the API
+// layer knows environments and lockfiles).
+type CloudRepoInfoFunc func(ctx context.Context, proj protocol.Project) sandbox.RepoInfo
+
+// CloudSandboxStore is the slice of *db.DB the cloud gate uses besides Store.
+type CloudSandboxStore interface {
+	SetTurnSandboxRequestID(ctx context.Context, turnID, requestID string) error
+}
+
+// CloudPushNote is the agent wording for cloud threads (the sandbox is disposable).
+const CloudPushNote = "## Cloud sandbox\nThis thread runs in a disposable cloud sandbox: it is deleted when it goes idle, and the next message starts a fresh one from the repository. Commit and push your work to this thread's branch before you finish a turn; anything not pushed can be lost."
+
+// SetCloud wires the cloud sandbox service (nil = Cloud off) and the project repo describer.
+func (c *Coordinator) SetCloud(svc *sandbox.Service, repoInfo CloudRepoInfoFunc) {
+	c.cfgMu.Lock()
+	c.cloud = svc
+	c.cloudRepoInfo = repoInfo
+	c.cfgMu.Unlock()
+	if svc != nil {
+		svc.SetWorkSaver(cloudWorkSaver{c: c})
+		svc.SetSetupRunner(cloudSetupRunner{c: c})
+	}
+}
+
+func (c *Coordinator) cloudService() (*sandbox.Service, CloudRepoInfoFunc) {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.cloud, c.cloudRepoInfo
+}
+
+// isCloudTarget reports whether a target is the workspace cloud target.
+func isCloudTarget(t protocol.ExecutionTarget) bool { return t.Kind == protocol.TargetKindCloud }
+
+// remoteTarget reports whether turns on t run on a managed remote computer (a cloud machine or
+// a cloud sandbox): no provider keys there, the server reached over its public URL, checkouts
+// under /workspace.
+func remoteTarget(t protocol.ExecutionTarget) bool { return t.MachineID != "" || isCloudTarget(t) }
+
+// cloudLaunch is what the gate returns to launchTurn.
+type cloudLaunch struct {
+	started *sandbox.Started
+	// reused: the sandbox was already running (an earlier turn set it up).
+	reused  bool
+	branch  string // the thread's branch
+	release func(context.Context)
+	tgtCfg  protocol.ExecutionTarget // the cloud target re-pointed at the sandbox's node
+	exec    target.ExecutionTarget
+	rep     *checkoutReporter
+	project *protocol.Project
+	repo    sandbox.RepoInfo
+}
+
+// cloudGateCode maps a gate error to the turn's error code.
+func cloudGateCode(err error) string {
+	var ge *sandbox.GateError
+	if errors.As(err, &ge) && ge.Code != "" {
+		return ge.Code
+	}
+	return protocol.CloudErrSandboxStartFailed
+}
+
+// cloudGateMessage is the one-line failure a turn shows.
+func cloudGateMessage(err error) string {
+	var ge *sandbox.GateError
+	msg := err.Error()
+	if errors.As(err, &ge) {
+		msg = ge.Err.Error()
+	}
+	switch cloudGateCode(err) {
+	case protocol.CloudErrOutOfCredits:
+		return "Out of credits for cloud sandboxes"
+	case protocol.CloudErrLimitReached:
+		return "Too many cloud sandboxes are running in this workspace: " + msg
+	case protocol.CloudErrUnavailable:
+		return "Cloud is unavailable: " + msg
+	}
+	return "Couldn't start a cloud sandbox: " + msg
+}
+
+// openCloud starts or resumes the thread's sandbox and injects what the turn needs. On failure
+// it has already ended the turn (failLaunch) and returns ok=false.
+func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, res *turnResources) (*cloudLaunch, bool) {
+	svc, repoInfoFn := c.cloudService()
+	if svc == nil || !svc.Enabled() {
+		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New("Cloud is not enabled on this server"))
+		return nil, false
+	}
+	var proj *protocol.Project
+	if thread.ProjectID != "" {
+		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
+			proj = &p
+		}
+	}
+	var repo sandbox.RepoInfo
+	if proj != nil && repoInfoFn != nil {
+		repo = repoInfoFn(ctx, *proj)
+	} else if proj != nil {
+		repo = sandbox.RepoInfo{Repo: protocol.NormalizeRepoRemote(proj.RepoURL), DefaultBranch: strings.TrimSpace(proj.DefaultBranch), Enabled: true}
+	}
+	if repo.DefaultBranch == "" && proj != nil {
+		repo.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
+	}
+	var rep *checkoutReporter
+	if proj != nil {
+		rep = c.newCheckoutReporter(thread, *proj, tgtCfg)
+	} else {
+		rep = c.newCheckoutReporter(thread, protocol.Project{Name: "Cloud"}, tgtCfg)
+	}
+	turnID := l.turnRecord.ID
+	emit := func(stage, msg string, sb *db.CloudSandboxRow) {
+		ev := protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: stage, Message: msg}
+		if sb != nil {
+			ev.SandboxID, ev.StartedFrom, ev.RequestID = sb.ID, sb.StartedFrom, sb.RequestID
+		}
+		_, _ = l.norm.Emit(context.Background(), ev)
+		switch stage {
+		case protocol.SandboxStageRequesting:
+			rep.cloudStep(protocol.CheckoutStepSandboxRequest, "Request sandbox", protocol.CheckoutStepRunning, "", "", "Requesting sandbox")
+		case protocol.SandboxStageStarting:
+			detail := ""
+			if sb != nil && sb.StartedFrom == "snapshot" {
+				detail = "from snapshot"
+			}
+			rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepRunning, detail, "", "Starting sandbox")
+		case protocol.SandboxStageResuming:
+			rep.cloudStep(protocol.CheckoutStepSandboxResume, "Resume sandbox", protocol.CheckoutStepRunning, "", "", "Resuming sandbox")
+		case protocol.SandboxStageConnecting:
+			rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepRunning, "", "", "Starting the agent")
+		}
+	}
+	size := ""
+	if proj != nil {
+		size = c.projectCloudSize(ctx, *proj)
+	}
+	t0 := time.Now()
+	st, err := svc.Ensure(ctx, sandbox.StartRequest{
+		WorkspaceID: thread.WorkspaceID, OwnerUserID: firstNonEmptyStr(thread.CreatedByUserID, l.turnRecord.UserID),
+		ThreadID: thread.ID, ProjectID: thread.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
+		Repo: repo.Repo, Branch: strings.TrimSpace(thread.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
+		Progress: emit,
+	})
+	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID})
+	if err != nil {
+		if ctx.Err() != nil {
+			rep.cancelled()
+			c.failLaunch(l, "", nil)
+			return nil, false
+		}
+		var ge *sandbox.GateError
+		if errors.As(err, &ge) && ge.RequestID != "" {
+			c.recordTurnSandboxRequest(l.turnRecord.ID, ge.RequestID)
+			rep.setSandbox(protocol.CheckoutSandboxInfo{SandboxID: ge.SandboxID, RequestID: ge.RequestID})
+		}
+		_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: protocol.SandboxStageFailed,
+			Message: cloudGateMessage(err), RequestID: requestIDOf(ge)})
+		line := cloudGateMessage(err)
+		if id := requestIDOf(ge); id != "" {
+			line += " · Request ID " + id
+		}
+		rep.fail(line, "")
+		c.failLaunch(l, cloudGateCode(err), errors.New(cloudGateMessage(err)))
+		return nil, false
+	}
+	c.recordTurnSandboxRequest(l.turnRecord.ID, st.Row.RequestID)
+	release := svc.Hold(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+	info := protocol.CheckoutSandboxInfo{SandboxID: st.Row.ID, RequestID: st.Row.RequestID, StartedFrom: st.Row.StartedFrom, Resumed: st.Resumed,
+		SnapshotUnavailable: st.SnapshotUnavailable, ProviderLabel: sandbox.ProviderLabel(st.Row.Provider), ServiceName: st.Row.ServiceName, Size: st.Row.Size}
+	if st.Snapshot != nil {
+		info.SnapshotBranch, info.SnapshotCommit = st.Snapshot.Branch, st.Snapshot.SourceCommit
+	}
+	if info.ServiceName == "" {
+		for _, s := range svc.ServiceSummaries() {
+			if s.ID == st.Row.ServiceID {
+				info.ServiceName = s.Name
+			}
+		}
+	}
+	if st.Snapshot == nil && repo.Repo != "" && repo.Enabled && svc.SnapshotsSupported() {
+		info.SnapshotBuilding = true
+	}
+	rep.setSandbox(info)
+	// Settle the sandbox steps.
+	if st.Resumed {
+		rep.cloudStepDone(protocol.CheckoutStepSandboxResume, protocol.CheckoutStepCompleted, "")
+	} else {
+		rep.cloudStepDone(protocol.CheckoutStepSandboxRequest, protocol.CheckoutStepCompleted, "")
+		detail := sandbox.ProviderLabel(st.Row.Provider)
+		if info.ServiceName != "" {
+			detail += " · " + info.ServiceName
+		}
+		if sz, ok := svc.Config().SizeByID(st.Row.Size); ok {
+			detail += " · " + sz.Label
+		}
+		if st.Snapshot != nil {
+			detail = "from snapshot · " + st.Snapshot.Branch
+			if cm := shortSHA(st.Snapshot.SourceCommit); cm != "" {
+				detail += " @ " + cm
+			}
+		}
+		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
+	}
+	switch {
+	case st.RestartedAgent && st.Resumed:
+		rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
+	case !st.Resumed:
+		rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepCompleted, "", "", "")
+	default:
+		rep.cloudStepDone(protocol.CheckoutStepAgentBootstrap, protocol.CheckoutStepCompleted, "")
+	}
+	_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: protocol.SandboxStageReady,
+		SandboxID: st.Row.ID, StartedFrom: st.Row.StartedFrom, RequestID: st.Row.RequestID})
+
+	// The sandbox's node: a local-kind runtime on the agent inside.
+	cfg := tgtCfg
+	cfg.NodeID = st.NodeID
+	rt, nerr := c.resolveThreadNode(ctx, thread, st.NodeID)
+	if nerr != nil {
+		release(context.Background())
+		line := "The cloud sandbox's agent is not connected · Request ID " + st.Row.RequestID
+		rep.fail(line, "")
+		c.failLaunch(l, protocol.CloudErrSandboxStartFailed, errors.New(line))
+		return nil, false
+	}
+	execCfg := cfg
+	execCfg.Kind = protocol.TargetKindLocal // commands run on the agent's own host
+	built, err := rt.Target(execCfg)
+	if err != nil {
+		release(context.Background())
+		rep.fail("Couldn't reach the cloud sandbox: "+err.Error(), "")
+		c.failLaunch(l, protocol.CloudErrSandboxStartFailed, err)
+		return nil, false
+	}
+	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo, reused: st.Reused,
+		branch: strings.TrimSpace(thread.Branch)}
+	if proj != nil && repo.Repo != "" && repo.Enabled {
+		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use.
+		go svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, strings.TrimSpace(thread.Branch))
+	}
+	return cl, true
+}
+
+func requestIDOf(ge *sandbox.GateError) string {
+	if ge == nil {
+		return ""
+	}
+	return ge.RequestID
+}
+
+func (c *Coordinator) recordTurnSandboxRequest(turnID, requestID string) {
+	if requestID == "" {
+		return
+	}
+	if st, ok := c.store.(CloudSandboxStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = st.SetTurnSandboxRequestID(ctx, turnID, requestID)
+		cancel()
+	}
+}
+
+// CloudEnvironmentStore is an optional Store extension (implemented by *db.DB): the project's
+// environment (setup scripts, startup entries, variables, size).
+type CloudEnvironmentStore interface {
+	GetEnvironmentByProject(ctx context.Context, projectID string) (machines.Environment, error)
+}
+
+// projectCloudSize is the project's cloud size ("" = the deployment default).
+func (c *Coordinator) projectCloudSize(ctx context.Context, proj protocol.Project) string {
+	if spec := c.projectEnvSpec(ctx, &proj); spec != nil {
+		return strings.TrimSpace(spec.Size)
+	}
+	return ""
+}
+
+// --- injection (docs/cloud/CONTRACT.md "Injection") ---
+
+// cloudInjector runs the injection steps of one turn start on the sandbox's agent.
+type cloudInjector struct {
+	c        *Coordinator
+	cl       *cloudLaunch
+	thread   *protocol.Thread
+	l        turnLaunch
+	res      *turnResources
+	repoPath string // the project checkout (/workspace/<name>)
+	cwd      string // where the turn runs (the worktree for a branch thread)
+}
+
+func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
+	c, cl, rep := in.c, in.cl, in.cl.rep
+	proj := cl.project
+	switch step {
+	case sandbox.StepGitFetch:
+		if proj == nil || strings.TrimSpace(proj.RepoURL) == "" {
+			return nil
+		}
+		repoName := protocol.RepoDisplayName(*proj)
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "Fetch "+repoName, protocol.CheckoutStepRunning, "", "", "Fetching "+repoName)
+		progress := func(phase, step string, pct *int) {
+			line := step
+			if line == "" && phase == protocol.CheckoutPhaseCloning {
+				line = "Cloning " + repoName
+			}
+			if line != "" {
+				rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+					st.Step = line
+					for i := range st.Steps {
+						if st.Steps[i].ID == protocol.CheckoutStepGitFetch && st.Steps[i].Status == protocol.CheckoutStepRunning {
+							st.Steps[i].Detail = line
+							if pct != nil {
+								v := *pct
+								st.Steps[i].Percent = &v
+							}
+						}
+					}
+				})
+			}
+		}
+		t0 := time.Now()
+		path, err := c.ensureProjectCheckoutWithProgress(ctx, cl.exec, cl.tgtCfg, *proj, in.thread.WorkspaceID, progress)
+		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path})
+		if err != nil {
+			auth := c.cloneAuth(ctx, in.thread.WorkspaceID, proj.RepoURL)
+			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, auth, true)
+			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, line, "", "")
+			return errors.New(line)
+		}
+		in.repoPath = path
+		in.cwd = path
+		rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+			for i := range st.Steps {
+				if st.Steps[i].ID == protocol.CheckoutStepGitFetch {
+					st.Steps[i].Detail, st.Steps[i].Percent = "", nil
+				}
+			}
+		})
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, "", "", "")
+		return nil
+	case sandbox.StepGitCheckout:
+		branch := strings.TrimSpace(in.thread.Branch)
+		if in.repoPath == "" || branch == "" {
+			return nil
+		}
+		detail := ""
+		if exists, err := target.Git(cl.exec).BranchExists(ctx, in.repoPath, branch); err == nil && !exists {
+			if def := firstNonEmptyStr(cl.repo.DefaultBranch, "main"); def != "" {
+				detail = "new from " + def
+			}
+		}
+		rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, detail, "", "Switching to "+branch)
+		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
+		if err != nil {
+			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, err.Error(), "", "")
+			return err
+		}
+		if wt != "" {
+			in.cwd = wt
+			if in.thread.WorktreePath != wt {
+				in.thread.WorktreePath = wt
+				if latest, err := c.store.GetThread(ctx, in.thread.ID); err == nil {
+					latest.WorktreePath = wt
+					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+						*in.thread = updated
+					}
+				}
+			}
+		}
+		rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepCompleted, "", "", "")
+		return nil
+	case sandbox.StepEnvInject:
+		vars := c.cloudEnvVars(ctx, proj)
+		if len(vars) == 0 {
+			return nil
+		}
+		rep.cloudStep(protocol.CheckoutStepEnvInject, "Write project secrets", protocol.CheckoutStepRunning, "", "", "Writing project secrets")
+		if err := writeCloudEnvFile(ctx, cl.exec, vars); err != nil {
+			rep.cloudStep(protocol.CheckoutStepEnvInject, "", protocol.CheckoutStepError, "couldn't write the variables", "", "")
+			return err
+		}
+		rep.cloudStep(protocol.CheckoutStepEnvInject, "", protocol.CheckoutStepCompleted, fmt.Sprintf("%d variables", len(vars)), "", "")
+		return nil
+	case sandbox.StepHarnessConfig:
+		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
+		t0 := time.Now()
+		if svc, _ := c.cloudService(); svc != nil {
+			installed, herr := svc.EnsureHarness(ctx, cl.started, string(in.thread.Harness))
+			in.res.addSpan("cloud.harness_install", t0, herr, map[string]any{"harness": string(in.thread.Harness), "installed": installed})
+			if herr != nil {
+				rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, herr.Error(), "", "")
+				return herr
+			}
+		}
+		_, idErr := refreshMachineGitIdentity(ctx, cl.exec, *in.thread)
+		in.res.addSpan("cloud.git_identity", t0, idErr, nil)
+		c.syncSkillsToMachine(ctx, cl.exec, *in.thread)
+		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, "skills · instructions", "", "")
+		return nil
+	case sandbox.StepRefresh:
+		// Setup runs once per sandbox: on a fresh one (from the template, or a snapshot whose
+		// inputs changed). A resumed or still-running sandbox already has it.
+		if in.repoPath == "" || cl.started.Resumed || cl.reused {
+			return nil
+		}
+		return c.cloudRefresh(ctx, cl, in.cwd, ic.Snapshot)
+	case sandbox.StepStartup:
+		// Startup entries run when processes don't exist yet: a fresh sandbox, or a resume that
+		// lost them (filesystem-only). A still-running sandbox keeps its servers.
+		if cl.reused || (cl.started.Resumed && !cl.started.RestartedAgent) {
+			return nil
+		}
+		return c.cloudStartup(ctx, cl)
+	}
+	return nil
+}
+
+// cloudEnvVars is the project's environment variables for the sandbox (non-secret env from the
+// environment spec; secret values arrive through the same file and are never shown).
+func (c *Coordinator) cloudEnvVars(ctx context.Context, proj *protocol.Project) map[string]string {
+	if proj == nil {
+		return nil
+	}
+	if es, ok := c.store.(CloudEnvironmentStore); ok {
+		if env, err := es.GetEnvironmentByProject(ctx, proj.ID); err == nil && len(env.Spec.EnvVars) > 0 {
+			out := make(map[string]string, len(env.Spec.EnvVars))
+			for k, v := range env.Spec.EnvVars {
+				if validEnvName(k) {
+					out[k] = v
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+func validEnvName(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, r := range k {
+		if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// CloudEnvFile is where injected project variables live inside a sandbox (outside every repo,
+// 0600, sourced by login and interactive shells). Scrubbed before every snapshot.
+const CloudEnvFile = "/home/user/.ton618/env"
+
+// writeCloudEnvFile writes vars to CloudEnvFile; the values travel on stdin, never argv.
+func writeCloudEnvFile(ctx context.Context, tgt target.ExecutionTarget, vars map[string]string) error {
+	var b strings.Builder
+	for k, v := range vars {
+		b.WriteString("export " + k + "=" + target.ShellQuote(v) + "\n")
+	}
+	script := `set -eu
+f="$HOME/.ton618/env"
+mkdir -p "$HOME/.ton618" && chmod 700 "$HOME/.ton618"
+umask 077
+cat > "$f.tmp" && mv "$f.tmp" "$f" && chmod 600 "$f"
+for rc in "$HOME/.bashrc" "$HOME/.profile"; do
+  grep -qs 'ton618/env' "$rc" || printf '\n[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"\n' >> "$rc"
+done`
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Stdin: []byte(b.String()), Timeout: 30 * time.Second})
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("exit %d", res.ExitCode)
+	}
+	return nil
+}
+
+// cloudRefresh runs the environment's setup in the checkout: initialize on a fresh clone (from
+// the template), refresh only when the setup inputs differ from the snapshot's.
+func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow) error {
+	rep := cl.rep
+	repoEnv := c.projectEnvRepo(ctx, cl.project)
+	if repoEnv == nil {
+		return nil
+	}
+	script, label := strings.TrimSpace(repoEnv.Scripts.Initialize), "Run setup"
+	if snap != nil {
+		label = "Run refresh"
+		cur := ""
+		if cl.repo.InputsHash != nil {
+			// The inputs at the branch being worked on (the thread's, else the default).
+			cur = cl.repo.InputsHash(ctx, firstNonEmptyStr(cl.branch, cl.repo.DefaultBranch))
+		}
+		if cur != "" && cur == snap.InputsHash {
+			rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepCompleted, "skipped: inputs unchanged", "", "")
+			return nil
+		}
+		script = firstNonEmptyStr(strings.TrimSpace(repoEnv.Scripts.Refresh), script)
+	}
+	if script == "" {
+		return nil
+	}
+	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", scriptHead(script), label)
+	timeout := 15 * time.Minute
+	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
+	switch {
+	case err != nil:
+		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, err.Error(), "", "")
+		return err
+	case res.ExitCode != 0:
+		detail := fmt.Sprintf("exit %d", res.ExitCode)
+		if tail := lastLines(res.Stderr+"\n"+res.Stdout, 2); tail != "" {
+			detail += ": " + tail
+		}
+		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, detail, "", "")
+		return errors.New(detail)
+	}
+	rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepCompleted, "", "", "")
+	return nil
+}
+
+// cloudStartup launches the environment's startup entries in the background.
+func (c *Coordinator) cloudStartup(ctx context.Context, cl *cloudLaunch) error {
+	spec := c.projectEnvSpec(ctx, cl.project)
+	if spec == nil {
+		return nil
+	}
+	for _, t := range spec.Startup {
+		name := strings.TrimSpace(t.Name)
+		if name == "" || strings.TrimSpace(t.Command) == "" {
+			continue
+		}
+		id := protocol.CheckoutStepStartup + ":" + name
+		cl.rep.cloudStep(id, "Start "+name, protocol.CheckoutStepRunning, "", t.Command, "Starting "+name)
+		launch := fmt.Sprintf(`mkdir -p /workspace/.ton618/logs; cd %s 2>/dev/null || cd /workspace; [ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; setsid nohup bash -c %s > /workspace/.ton618/logs/%s.log 2>&1 < /dev/null & echo started`,
+			target.ShellQuote(firstNonEmptyStr(strings.TrimSpace(t.Cwd), "/workspace")), target.ShellQuote(t.Command), target.ShellQuote(safePathSegment(name)))
+		res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: launch, Shell: true, Timeout: 30 * time.Second})
+		if err != nil || res.ExitCode != 0 {
+			cl.rep.cloudStep(id, "", protocol.CheckoutStepError, "couldn't start", "", "")
+			continue
+		}
+		cl.rep.cloudStep(id, "", protocol.CheckoutStepCompleted, "", "", "")
+	}
+	return nil
+}
+
+func scriptHead(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return strings.TrimSpace(s[:i]) + " …"
+	}
+	return s
+}
+
+func lastLines(s string, n int) string {
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
+
+// --- end of turn: nothing may live only in a sandbox ---
+
+// pushCloudBranch pushes the thread's branch at the end of a cloud turn (never the default
+// branch). Best effort: a failure is logged and recorded as an event, never fails the turn.
+func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string) {
+	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" {
+		return
+	}
+	branch := strings.TrimSpace(thread.Branch)
+	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
+	if branch == "" || branch == def {
+		return
+	}
+	// The thread's next turn waits for this (the sandbox is still held): keep it short.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	script := `set -eu
+cur=$(git rev-parse --abbrev-ref HEAD)
+[ "$cur" = ` + target.ShellQuote(branch) + ` ] || { echo "on $cur, not pushing" >&2; exit 3; }
+if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo up-to-date; exit 0; fi
+[ -n "$(git log --oneline -1 2>/dev/null)" ] || exit 0
+git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
+	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 60 * time.Second})
+	if err != nil || res.ExitCode != 0 {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			msg = execFailure(res)
+		}
+		log.Printf("cloud: thread %s: push %s at the end of the turn: %s (request_id=%s)", thread.ID, branch, msg, cl.started.Row.RequestID)
+	}
+}
+
+// cloudWorkSaver commits uncommitted work as WIP on the thread's own branch and pushes it before
+// a policy kill (sandbox.WorkSaver). It never touches the default branch or another branch.
+type cloudWorkSaver struct{ c *Coordinator }
+
+func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threadID string) (string, string, error) {
+	c := w.c
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return "", "", err
+	}
+	branch := strings.TrimSpace(thread.Branch)
+	def := "main"
+	if thread.ProjectID != "" {
+		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
+			def = strings.TrimSpace(p.DefaultBranch)
+		}
+	}
+	if branch == "" || branch == def {
+		return branch, "", sandbox.ErrProtectedBranch
+	}
+	cwd := strings.TrimSpace(thread.WorktreePath)
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.Cwd)
+	}
+	if cwd == "" {
+		return branch, "", errors.New("the thread has no checkout in its sandbox")
+	}
+	rt, ok := c.resolveNode(st.NodeID)
+	if !ok {
+		return branch, "", fmt.Errorf("the sandbox's agent is not connected")
+	}
+	tgt, err := rt.Target(protocol.ExecutionTarget{ID: db.CloudTargetID(thread.WorkspaceID), NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
+	if err != nil {
+		return branch, "", err
+	}
+	argv := sandbox.WIPScript(branch, def, "saved before the cloud sandbox ended")
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 80 * time.Second})
+	if err != nil {
+		return branch, "", err
+	}
+	switch {
+	case res.ExitCode == 3:
+		return branch, "", sandbox.ErrProtectedBranch
+	case res.ExitCode != 0:
+		return branch, "", errors.New(execFailure(res))
+	}
+	out := strings.TrimSpace(res.Stdout)
+	if commit, ok := strings.CutPrefix(out, "pushed "); ok {
+		return branch, strings.TrimSpace(commit), nil
+	}
+	return branch, "", nil
+}
+
+// --- prebuilds (sandbox.SetupRunner) ---
+
+type cloudSetupRunner struct{ c *Coordinator }
+
+// RunSetup clones the project's repository at the branch in a prebuild sandbox and runs the
+// environment's initialize script there.
+func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
+	c := r.c
+	proj, err := c.store.GetProject(ctx, job.ProjectID)
+	if err != nil {
+		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
+	}
+	rt, ok := c.resolveNode(st.NodeID)
+	if !ok {
+		return sandbox.SetupResult{}, errors.New("the prebuild sandbox's agent is not connected")
+	}
+	tgtCfg := protocol.ExecutionTarget{ID: db.CloudTargetID(job.WorkspaceID), WorkspaceID: job.WorkspaceID, NodeID: st.NodeID, Kind: protocol.TargetKindCloud}
+	execCfg := tgtCfg
+	execCfg.Kind = protocol.TargetKindLocal
+	tgt, err := rt.Target(execCfg)
+	if err != nil {
+		return sandbox.SetupResult{}, err
+	}
+	logf("cloning " + protocol.RepoDisplayName(proj))
+	path, err := c.ensureProjectCheckoutWithProgress(ctx, tgt, tgtCfg, proj, job.WorkspaceID, nil)
+	if err != nil {
+		return sandbox.SetupResult{}, fmt.Errorf("clone: %w", err)
+	}
+	if job.Branch != "" {
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"checkout", "-q", "-B", job.Branch, "origin/" + job.Branch}, Cwd: path, Timeout: time.Minute})
+		if err != nil || res.ExitCode != 0 {
+			logf("branch " + job.Branch + " is not on origin; using the default branch")
+		}
+	}
+	if repoEnv := c.projectEnvRepo(ctx, &proj); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
+		logf("running setup")
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: repoEnv.Scripts.Initialize, Shell: true, Cwd: path, Timeout: 30 * time.Minute})
+		if res != nil {
+			for _, line := range strings.Split(strings.TrimSpace(res.Stdout+"\n"+res.Stderr), "\n") {
+				if strings.TrimSpace(line) != "" {
+					logf(line)
+				}
+			}
+		}
+		if err != nil {
+			return sandbox.SetupResult{}, err
+		}
+		if res.ExitCode != 0 {
+			return sandbox.SetupResult{}, fmt.Errorf("setup exited %d", res.ExitCode)
+		}
+	}
+	head, _ := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "HEAD"}, Cwd: path, Timeout: 20 * time.Second})
+	out := sandbox.SetupResult{}
+	if head != nil {
+		out.SourceCommit = strings.TrimSpace(head.Stdout)
+	}
+	if _, fn := c.cloudService(); fn != nil {
+		if info := fn(ctx, proj); info.InputsHash != nil {
+			out.InputsHash = info.InputsHash(ctx, job.Branch)
+		}
+	}
+	return out, nil
+}
+
+// Scrub removes injected secrets and session state from a prebuild sandbox and verifies they
+// are gone; the snapshot is never taken when it fails.
+func (r cloudSetupRunner) Scrub(ctx context.Context, st *sandbox.Started, logf func(string)) error {
+	rt, ok := r.c.resolveNode(st.NodeID)
+	if !ok {
+		return errors.New("the prebuild sandbox's agent is not connected")
+	}
+	tgt, err := rt.Target(protocol.ExecutionTarget{NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
+	if err != nil {
+		return err
+	}
+	script := `set -u
+rm -f "$HOME/.ton618/env" "$HOME/.ton618/env.tmp" "$HOME/.git-credentials" 2>/dev/null
+rm -rf "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
+find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
+left=""
+for f in "$HOME/.ton618/env" "$HOME/.git-credentials"; do [ -e "$f" ] && left="$left $f"; done
+if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
+echo scrubbed`
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: time.Minute})
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return errors.New(execFailure(res))
+	}
+	logf("secrets scrubbed and verified")
+	return nil
+}
+
+// projectEnvSpec is the project's environment spec (nil when it has none).
+func (c *Coordinator) projectEnvSpec(ctx context.Context, proj *protocol.Project) *machines.EnvironmentSpec {
+	if proj == nil {
+		return nil
+	}
+	es, ok := c.store.(CloudEnvironmentStore)
+	if !ok {
+		return nil
+	}
+	env, err := es.GetEnvironmentByProject(ctx, proj.ID)
+	if err != nil {
+		return nil
+	}
+	spec := env.Spec
+	return &spec
+}
+
+// projectEnvRepo is the environment's entry for the project's primary repository.
+func (c *Coordinator) projectEnvRepo(ctx context.Context, proj *protocol.Project) *machines.EnvironmentRepo {
+	spec := c.projectEnvSpec(ctx, proj)
+	if spec == nil || proj == nil {
+		return nil
+	}
+	want := protocol.NormalizeRepoRemote(proj.RepoURL)
+	for i := range spec.Repositories {
+		if want == "" || protocol.NormalizeRepoRemote(spec.Repositories[i].URL) == want {
+			r := spec.Repositories[i]
+			return &r
+		}
+	}
+	return nil
+}
+
+// cloudNodeAllowed enforces sandbox node tenancy: a "sandbox-<id>" node runs only turns of the
+// thread its live sandbox serves.
+func (c *Coordinator) cloudNodeAllowed(ctx context.Context, thread protocol.Thread, nodeID string) error {
+	sbID := sandbox.SandboxIDFromNode(nodeID)
+	if sbID == "" {
+		return nil
+	}
+	svc, _ := c.cloudService()
+	if svc == nil {
+		return fmt.Errorf("%w: cloud is off", ErrNodeNotAllowed)
+	}
+	row, err := svc.SandboxRow(ctx, sbID)
+	if err != nil {
+		return fmt.Errorf("%w: unknown sandbox %s", ErrNodeNotAllowed, sbID)
+	}
+	if row.WorkspaceID != thread.WorkspaceID {
+		return fmt.Errorf("%w: sandbox %s belongs to another workspace", ErrNodeNotAllowed, sbID)
+	}
+	if row.Kind == string(protocol.CloudSandboxKindThread) && row.ThreadID != thread.ID {
+		return fmt.Errorf("%w: sandbox %s serves another thread", ErrNodeNotAllowed, sbID)
+	}
+	return nil
+}
+
+// cloudServiceMust is the cloud service (only called after openCloud checked it).
+func (c *Coordinator) cloudServiceMust() *sandbox.Service {
+	svc, _ := c.cloudService()
+	return svc
+}
+
+// cloudServerBase is the base URL agents in a sandbox reach the server at.
+func (c *Coordinator) cloudServerBase() string {
+	if svc, _ := c.cloudService(); svc != nil {
+		if b := svc.ServerBaseURL(); b != "" {
+			return b
+		}
+	}
+	return c.machineServerBase()
+}
+
+// runningSandboxNode is the node of the thread's running sandbox ("" when none is running).
+func (c *Coordinator) runningSandboxNode(ctx context.Context, threadID string) string {
+	svc, _ := c.cloudService()
+	if svc == nil {
+		return ""
+	}
+	row, err := svc.LiveThreadSandbox(ctx, threadID)
+	if err != nil || row.State != protocol.CloudSandboxRunning {
+		return ""
+	}
+	return sandbox.NodeIDFor(row.ID)
+}
+
+// isCloudThreadTarget reports whether a thread points at its workspace's cloud target.
+func isCloudThreadTarget(th protocol.Thread) bool { return db.IsCloudTargetID(th.TargetID) }

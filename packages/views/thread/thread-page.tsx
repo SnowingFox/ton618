@@ -37,6 +37,9 @@ import {
   useSteerTurn,
   useTargetGit,
   useTargets,
+  useThreadSandbox,
+  useCloudConfig,
+  useCloudSandboxes,
   useThreadInteractionStore,
   useThreadPRs,
   useThreadStream,
@@ -135,6 +138,7 @@ import {
   type QueuedSteer,
 } from "./steer-queue";
 import { TargetFooterPopover } from "./target-footer-popover";
+import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { isOfficialSelection } from "../billing/credits-model";
@@ -407,6 +411,16 @@ function ThreadPageContent({
     () => targets.find((t) => t.id === thread?.targetId),
     [targets, thread?.targetId],
   );
+  // A thread in the cloud runs in a sandbox (TON-204); its virtual target is never listed.
+  const onCloud = thread?.runOn === "cloud";
+  const threadSandboxQuery = useThreadSandbox(onCloud ? thread?.id : undefined);
+  // No live sandbox: the newest record says whether it ended (and why) for the quiet idle line.
+  const lastSandboxQuery = useCloudSandboxes(
+    { threadId: thread?.id, limit: 1 },
+    { enabled: onCloud && Boolean(thread?.id) && threadSandboxQuery.data === null },
+  );
+  const idleSandbox = threadSandboxQuery.data ?? lastSandboxQuery.data?.sandboxes[0] ?? null;
+  const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
   const projects = projectsQuery.data ?? [];
   const project = React.useMemo(
     () =>
@@ -826,9 +840,9 @@ function ThreadPageContent({
       const targetThreadId = threadId;
       const composer = useComposerStore.getState();
 
-      // Pre-send funding check for cloud machine / official model turns.
+      // Pre-send funding check for Cloud / official model turns.
       const currentTarget = (targetsQuery.data ?? []).find((t) => t.id === detail?.thread.targetId);
-      const runsOnCloud = Boolean(currentTarget?.machineId);
+      const runsOnCloud = detail?.thread.runOn === "cloud" || Boolean(currentTarget?.machineId);
       const usesOfficialModel = isOfficialSelection(composer.routeId, composer.modelKey);
       if (runsOnCloud || usesOfficialModel) {
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
@@ -2038,11 +2052,11 @@ function ThreadPageContent({
   const setupView = React.useMemo(
     () =>
       setupEnvironmentView(thread?.checkoutStatus, {
-        isCloud: Boolean(target?.machineId),
+        isCloud: onCloud,
         branch: thread?.branch,
         setupScript: project?.setupScript,
       }),
-    [thread?.checkoutStatus, target?.machineId, thread?.branch, project?.setupScript],
+    [thread?.checkoutStatus, onCloud, thread?.branch, project?.setupScript],
   );
 
   const threadTopBarActions = (
@@ -2609,7 +2623,7 @@ function ThreadPageContent({
                   key={threadId ?? "empty"}
                   threadId={threadId ?? ""}
                   targetId={thread?.targetId}
-                  isCloud={Boolean(target?.machineId)}
+                  isCloud={onCloud}
                   cwd={effectiveCwd || thread?.cwd}
                   stream={transcriptStream}
                   tasks={threadTasks}
@@ -2630,6 +2644,14 @@ function ThreadPageContent({
                   setupView={setupView}
                   setupThread={thread}
                   waitingThread={thread}
+                  cloudIdleLine={
+                    onCloud ? (
+                      <SandboxIdleLine
+                        sandbox={idleSandbox}
+                        retentionSeconds={cloudConfigQuery.data?.limits.pausedRetentionSeconds}
+                      />
+                    ) : undefined
+                  }
                 />
               )}
 
@@ -2887,7 +2909,7 @@ function ThreadPageContent({
                   {!readOnly && (
                   <ComposerCreditsNotice
                     usesOfficialModel={isOfficialSelection(routeId, modelKey)}
-                    runsOnCloud={Boolean(target?.machineId)}
+                    runsOnCloud={onCloud}
                   />
                   )}
 
@@ -2964,9 +2986,9 @@ function ThreadPageContent({
                         (Boolean(thread?.targetId) && targetsQuery.isLoading)
                       }
                       isStreaming={isStreaming}
-                      machineStatus={
+                      sandboxStatus={
                         activeTurnId
-                          ? stream?.turnsById[activeTurnId]?.machineStatus
+                          ? stream?.turnsById[activeTurnId]?.sandboxStatus
                           : undefined
                       }
                     />
@@ -3011,7 +3033,7 @@ function ThreadPageContent({
           onOpenBrowser={handleOpenBrowserTab}
           onOpenWorkspaceFile={(p) => openFileTab(threadId, p)}
           onOpenWorkspaceChanges={() => handleOpenDiff()}
-          isCloud={Boolean(target?.machineId)}
+          isCloud={onCloud}
           onNavigateThread={(id) => nav.push(`/threads/${id}`)}
           onOpenEditBotDialog={
             isBot ? () => openEditCaptainDialog(threadId) : undefined

@@ -105,7 +105,7 @@ describe('help for the machines round groups', () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(ton('--help'), '/repo', runtime)).toBe(0);
     const root = plain(output.stdout);
-    for (const line of ['ton help devices', 'ton help billing', 'ton help admin', 'devices list', 'devices keep-awake', 'whoami']) {
+    for (const line of ['ton help devices', 'ton help cloud', 'ton help billing', 'ton help admin', 'devices list', 'cloud list', 'whoami']) {
       expect(root).toContain(line);
     }
     output.stdout = '';
@@ -113,6 +113,6 @@ describe('help for the machines round groups', () => {
     expect(plain(output.stdout)).toContain('devices keep-awake <id> [--hours 1-4]');
     output.stdout = '';
     expect(await runCli(ton('machines', '-h'), '/repo', runtime)).toBe(0);
-    expect(plain(output.stdout)).toContain('Alias of `ton devices`');
+    expect(plain(output.stdout)).toContain('alias of `ton devices` for legacy cloud machines');
   });
 });

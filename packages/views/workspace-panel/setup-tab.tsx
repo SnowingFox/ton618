@@ -482,7 +482,7 @@ export function SetupTab({
     if (value === SAME_AS_BOT) return sameLabel ?? "Same as bot";
     if (value.startsWith(MACHINE_PREFIX)) {
       const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
-      if (!m) return "Cloud machine";
+      if (!m) return "Cloud machine (no longer available)";
       const meta = machineStatusMeta(m);
       return (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -694,23 +694,6 @@ export function SetupTab({
                       ))}
                     </SelectGroup>
                   )}
-                  {machines.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Cloud machines</SelectLabel>
-                      {machines.map((m) => {
-                        const meta = machineStatusMeta(m);
-                        return (
-                          <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                              <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-                              <span className="truncate">{m.name}</span>
-                            </span>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectGroup>
-                  )}
                 </SelectContent>
               </Select>
             </SetupFieldRow>
@@ -742,23 +725,6 @@ export function SetupTab({
                           </span>
                         </SelectItem>
                       ))}
-                    </SelectGroup>
-                  )}
-                  {machines.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Cloud machines</SelectLabel>
-                      {machines.map((m) => {
-                        const meta = machineStatusMeta(m);
-                        return (
-                          <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                              <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-                              <span className="truncate">{m.name}</span>
-                            </span>
-                          </SelectItem>
-                        );
-                      })}
                     </SelectGroup>
                   )}
                 </SelectContent>

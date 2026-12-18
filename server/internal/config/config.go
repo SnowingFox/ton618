@@ -34,7 +34,13 @@ type Config struct {
 	WorktreeRoot      string
 
 	// Machines round (see docs/machines/PLAN.md).
-	PublicURL              string // TON618_PUBLIC_URL: base URL machines/daemons use to reach this server
+	PublicURL string // TON618_PUBLIC_URL: base URL machines/daemons use to reach this server
+	// CloudServerURL (TON618_CLOUD_SERVER_URL, default PublicURL): the base URL everything inside
+	// a cloud sandbox uses to reach this server (daemon /ws/nodes, the turn's TON618_API_URL,
+	// /gateway). Set it when sandboxes reach the server another way than browsers do (a relay on
+	// the sandbox network). Plain http is accepted: node and turn tokens travel over that hop,
+	// so http is only acceptable on a private bridge between the sandbox network and the server.
+	CloudServerURL         string
 	RedisURL               string // TON618_REDIS_URL: optional; in-memory kv when empty
 	TelemetryDatabaseURL   string // TON618_TELEMETRY_DATABASE_URL: default <DatabaseURL db>_telemetry
 	TelemetryOTLPEndpoint  string // TON618_OTLP_ENDPOINT: optional OTLP/HTTP export in addition to PG
@@ -393,6 +399,7 @@ func Load() Config {
 		cfg.WebDist = ExpandHome(cfg.WebDist)
 	}
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/")
+	cfg.CloudServerURL = strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_CLOUD_SERVER_URL")), "/")
 	cfg.RedisURL = strings.TrimSpace(os.Getenv("TON618_REDIS_URL"))
 	cfg.TelemetryDatabaseURL = strings.TrimSpace(os.Getenv("TON618_TELEMETRY_DATABASE_URL"))
 	cfg.TelemetryOTLPEndpoint = strings.TrimSpace(os.Getenv("TON618_OTLP_ENDPOINT"))
@@ -593,6 +600,35 @@ func (c Config) MachineBaseURL() string {
 		host = containerHostAlias
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// CloudBaseURL is the http(s) base URL cloud sandboxes use to reach this server:
+// TON618_CLOUD_SERVER_URL, else TON618_PUBLIC_URL; "" when neither is set (sandboxes on a remote
+// endpoint can't reach a server without one; the local fake provider gets the listen address).
+func (c Config) CloudBaseURL() string {
+	if v := strings.TrimRight(strings.TrimSpace(c.CloudServerURL), "/"); v != "" {
+		return v
+	}
+	return strings.TrimRight(strings.TrimSpace(c.PublicURL), "/")
+}
+
+// CloudWSURL is the /ws/nodes URL a sandbox daemon dials (ws or wss to match CloudBaseURL).
+func (c Config) CloudWSURL() string {
+	return WSURLFor(c.CloudBaseURL())
+}
+
+// WSURLFor turns an http(s) base URL into its /ws/nodes URL ("" for "").
+func WSURLFor(base string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	switch {
+	case base == "":
+		return ""
+	case strings.HasPrefix(base, "https://"):
+		base = "wss://" + strings.TrimPrefix(base, "https://")
+	case strings.HasPrefix(base, "http://"):
+		base = "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	return base + "/ws/nodes"
 }
 
 // MachineWSURL is the /ws/nodes URL a daemon inside a machine dials: TON618_MACHINE_SERVER_WS

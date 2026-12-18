@@ -252,8 +252,8 @@ function SidebarThreadRow({
           {isCloud && (
             <span
               data-slot="sidebar-thread-cloud"
-              title="Cloud machine"
-              aria-label="Cloud machine"
+              title="Cloud"
+              aria-label="Cloud"
               className="flex shrink-0 items-center justify-center text-muted-foreground-2"
             >
               <Cloud className="size-3" />

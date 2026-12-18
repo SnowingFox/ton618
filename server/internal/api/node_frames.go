@@ -252,7 +252,7 @@ var errNoNodeCredentials = errors.New("this node does not receive credentials fr
 // can never name a teammate's thread to borrow their GitHub token, and a removed member's
 // device mints nothing even before its token is revoked.
 func (s *Server) credentialFramesAllowed(id node.NodeIdentity) error {
-	if id.Kind == "machine" && strings.TrimSpace(id.MachineID) != "" {
+	if (id.Kind == "machine" || id.Kind == "sandbox") && strings.TrimSpace(id.MachineID) != "" {
 		return nil
 	}
 	s.telemetry.Audit(telemetry.AuditEntry{
@@ -275,6 +275,14 @@ func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, wor
 	th, err := s.db.GetThread(ctx, threadID)
 	if err != nil || th.WorkspaceID != workspaceID {
 		return ""
+	}
+	if id.Kind == "sandbox" {
+		// A cloud sandbox acts only for the thread it serves (its live row's thread).
+		sb, err := s.db.GetCloudSandbox(ctx, id.MachineID)
+		if err != nil || sb.WorkspaceID != workspaceID || sb.ThreadID == "" || sb.ThreadID != th.ID || sb.State.Terminal() {
+			return ""
+		}
+		return th.ID
 	}
 	m, err := s.db.GetMachine(ctx, id.MachineID)
 	if err != nil || m.WorkspaceID != workspaceID || strings.TrimSpace(m.TargetID) == "" || th.TargetID != m.TargetID {
@@ -310,7 +318,7 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
 		principals = append(principals, grants.PrincipalRef{Type: "thread", ID: t})
 	}
-	if id.MachineID != "" {
+	if id.MachineID != "" && id.Kind == "machine" {
 		principals = append(principals, grants.PrincipalRef{Type: "machine", ID: id.MachineID})
 	}
 	principals = append(principals, grants.PrincipalRef{Type: "workspace", ID: workspaceID})

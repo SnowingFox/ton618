@@ -1,0 +1,210 @@
+package turn_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/testdb"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// Continue in cloud (TON-203): a thread on the workspace cloud target runs in a sandbox the
+// turn starts (fake provider, recorded), with injection steps in the Setup block, the request
+// id on the turn, the agent wording, and the branch pushed at the end.
+
+type cloudTokens struct{}
+
+func (cloudTokens) IssueSandboxNodeToken(context.Context, string, string, string, int64, time.Duration) (string, error) {
+	return "ton_nt_test", nil
+}
+func (cloudTokens) RevokeNodeTokens(context.Context, string) error { return nil }
+
+type cloudNodesUp struct{}
+
+func (cloudNodesUp) Connected(string) bool { return true }
+
+// cloudStore adds the sandbox request id column to memStore.
+type cloudStore struct {
+	*memStore
+	mu   sync.Mutex
+	reqs map[string]string
+}
+
+func (s *cloudStore) SetTurnSandboxRequestID(_ context.Context, turnID, requestID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reqs[turnID] = requestID
+	return nil
+}
+
+func cloudFixture(t *testing.T) (*db.DB, string) {
+	t.Helper()
+	dsn := testdb.DSN(t)
+	store, err := db.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(store.Close)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	ws, err := store.CreateWorkspace(context.Background(), protocol.Workspace{Name: "cloud-turn-" + suffix, Slug: "cloud-turn-" + suffix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID) })
+	return store, ws.ID
+}
+
+func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
+	pg, wsID := cloudFixture(t)
+	ctx := context.Background()
+	remote := bareRemote(t)
+
+	// The sandbox: a fake provider service in this workspace's DB, recorded (no processes).
+	svcID := fmt.Sprintf("svc_turn_%d", time.Now().UnixNano())
+	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
+	t.Cleanup(drv.Close)
+	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	svc := sandbox.New(sandbox.Options{Store: pg, Config: cfg, Scope: "turn-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+			if r.ID != svcID {
+				return nil, errors.New("not this test's service")
+			}
+			return drv, nil
+		}},
+		Tokens: cloudTokens{}, Nodes: cloudNodesUp{}, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud-test.example"})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The coordinator: memStore threads/turns; the sandbox's node is a shell target with a
+	// clone-able remote.
+	f := newMachineTurnFixture(t, remote, protocol.Thread{ID: "th-cloud", ProjectID: "p-skills", Title: "Skills", Branch: "ton/fix"})
+	cs := &cloudStore{memStore: f.store, reqs: map[string]string{}}
+	cloudTgt := protocol.ExecutionTarget{ID: db.CloudTargetID(wsID), WorkspaceID: wsID, NodeID: db.CloudPlaceholderNodeID(wsID), Name: "Cloud", Kind: protocol.TargetKindCloud, Status: protocol.TargetStatusOnline}
+	f.store.targets[cloudTgt.ID] = cloudTgt
+	th := f.store.threads["th-cloud"]
+	th.TargetID, th.WorkspaceID = cloudTgt.ID, wsID
+	f.store.threads["th-cloud"] = th
+	proj := f.store.projects["p-skills"]
+	proj.WorkspaceID, proj.TargetID = wsID, ""
+	f.store.projects["p-skills"] = proj
+
+	// The sandbox's "remote" thread row must exist for the live-sandbox uniqueness index.
+	if _, err := pg.Pool().Exec(ctx, `INSERT INTO threads (id, workspace_id, target_id, title, harness, status) VALUES ($1, $2, 'local-target', 't', 'claude-code', 'idle') ON CONFLICT DO NOTHING`, "th-cloud", wsID); err != nil {
+		t.Logf("thread row (optional): %v", err)
+	}
+	reg := harness.NewRegistry(nil)
+	var reqs []harness.TurnRequest
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		reqs = append(reqs, req)
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	bc := &captureBroadcaster{}
+	coord := turn.NewCoordinator(cs, stubNodeResolver{rt: &stubNodeRuntime{tgt: f.mach}}, reg, bc, nil)
+	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
+		return "Test title", nil
+	})
+	coord.SetCloud(svc, nil)
+
+	rec, err := coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "go"})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	if err := coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	if len(reqs) != 1 {
+		turnRec := f.store.turns[rec.ID]
+		t.Fatalf("harness runs = %d (turn %s %s: %s)", len(reqs), turnRec.Status, turnRec.ErrorCode, turnRec.ErrorMessage)
+	}
+	req := reqs[0]
+	// It ran in the thread's worktree of a fresh clone, with the cloud wording.
+	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "disposable cloud sandbox") {
+		t.Fatalf("cwd %q / instructions missing cloud note", req.Cwd)
+	}
+	if got := req.ExtraEnv["TON618_API_URL"]; got != "https://cloud-test.example" {
+		t.Fatalf("TON618_API_URL = %q, want the cloud server URL", got)
+	}
+	// The request id is on the turn and the stream carried sandbox_status ... ready.
+	reqID := cs.reqs[rec.ID]
+	if !strings.HasPrefix(reqID, "req_") {
+		t.Fatalf("turn sandbox request id = %q", reqID)
+	}
+	var stages []string
+	for _, ev := range f.store.events["th-cloud"] {
+		if ev.Event.Type == "sandbox_status" {
+			stages = append(stages, ev.Event.Status)
+			if ev.Event.RequestID != "" && ev.Event.RequestID != reqID {
+				t.Fatalf("stream request id %q != turn %q", ev.Event.RequestID, reqID)
+			}
+		}
+	}
+	if len(stages) == 0 || stages[len(stages)-1] != protocol.SandboxStageReady {
+		t.Fatalf("sandbox stages = %v, want … ready", stages)
+	}
+	// Setup block: sandbox and injection steps (the last published thread.checkout).
+	var st *protocol.ThreadCheckoutStatus
+	bc.mu.Lock()
+	for _, ev := range bc.wsEv {
+		if ev.Type == "thread.checkout" && ev.ThreadID == "th-cloud" && ev.Checkout != nil {
+			st = ev.Checkout
+		}
+	}
+	bc.mu.Unlock()
+	if st == nil || st.Sandbox == nil || st.Sandbox.RequestID != reqID || st.Phase != protocol.CheckoutPhaseReady {
+		t.Fatalf("checkout status = %+v", st)
+	}
+	ids := map[string]bool{}
+	for _, s := range st.Steps {
+		ids[s.ID] = true
+	}
+	for _, want := range []string{protocol.CheckoutStepSandboxRequest, protocol.CheckoutStepSandboxStart, protocol.CheckoutStepAgentBootstrap,
+		protocol.CheckoutStepGitFetch, protocol.CheckoutStepGitCheckout, protocol.CheckoutStepHarnessConfig} {
+		if !ids[want] {
+			t.Fatalf("missing step %s in %+v", want, st.Steps)
+		}
+	}
+	// The sandbox is live, held no more, and the branch was pushed at the end.
+	live, err := pg.GetLiveThreadSandbox(ctx, "th-cloud")
+	if err != nil || live.BusyHolder != "" || live.State != protocol.CloudSandboxRunning {
+		t.Fatalf("live sandbox %+v err %v", live, err)
+	}
+	if f.mach.count(func(r target.ExecRequest) bool {
+		return r.Shell && strings.Contains(r.Command, "git push -q -u origin")
+	}) == 0 {
+		t.Fatal("the thread branch was not pushed at the end of the turn")
+	}
+
+	// A second turn reuses the sandbox (same request id), no second clone.
+	rec2, err := coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "again"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(ctx, "th-cloud")
+	if cs.reqs[rec2.ID] != reqID {
+		t.Fatalf("second turn sandbox %q, want the same %q", cs.reqs[rec2.ID], reqID)
+	}
+	if n := f.mach.count(isClone); n != 1 {
+		t.Fatalf("clones = %d, want 1", n)
+	}
+}

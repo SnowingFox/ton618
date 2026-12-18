@@ -375,30 +375,19 @@ export const runDevicesCommand = async (
       if (options.machines === true && options.paired === true) {
         throw new SilentError('Pass at most one of --machines and --paired.');
       }
-      // Paired devices belong to no project: --project lists that project's cloud machines.
+      // Cloud machines (operators and admins only now): --machines, or --project for a project's.
       if (options.machines === true || (optString(options.project) && options.paired !== true)) {
         return runMachinesCommand(['list'], options, runtime);
       }
+      // Cloud machines are no longer devices (TON-201): `ton devices` lists paired computers and
+      // SSH hosts. Cloud sandboxes are `ton cloud`; machines stay reachable with --machines (admins).
       return withApiHints({ feature: 'device pairing' }, async () => {
-        const [machineList, deviceList] = await Promise.all([
-          options.paired === true
-            ? Promise.resolve<Optional<MachineDetail>>({})
-            : optionalList(() => client.listMachines()),
-          optionalList(() => client.listDevices()),
-        ]);
-        const machines = machineList.value;
-        const devices = deviceList.value;
-        // Neither side readable: report why (the paired-devices API is on every server).
-        if (devices === undefined && machines === undefined) throw deviceList.error;
-        if (options.paired === true && devices === undefined) throw deviceList.error;
+        const devices = await client.listDevices();
         if (json) {
-          writeJson(
-            runtime,
-            options.paired === true ? (devices ?? []) : { machines: machines ?? [], devices: devices ?? [] }
-          );
+          writeJson(runtime, devices);
           return 0;
         }
-        writeLine(runtime, formatDevicesOverviewText(machines, devices, colorize, now));
+        writeLine(runtime, formatDeviceListText(devices, colorize, now, 'Paired devices'));
         return 0;
       });
     }
@@ -657,8 +646,8 @@ const setSshKey = async (ref: string, options: DevicesCommandOptions, runtime: T
 /** Flags shared by `ton devices` and its `ton machines` alias. */
 const deviceOptions = (command: ReturnType<CAC['command']>) =>
   command
-    .option('--machines', 'Only cloud machines (list)')
-    .option('--paired', 'Only paired devices (list)')
+    .option('--machines', 'Operators and admins: legacy cloud machines (list)')
+    .option('--paired', 'Only paired devices (list; the default)')
     .option('--name <name>', 'Machine name (create) or device name (approve)')
     .option('--project <id>', 'Project ID or name (list: cloud machines of a project; create)')
     .option('--size <id>', 'Machine size (create; see `ton devices sizes`)')
@@ -689,7 +678,7 @@ export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => 
     cli
       .command(
         'devices [...args]',
-        'Devices: cloud machines (wake, sleep, keep awake, checkpoints), paired devices and SSH hosts'
+        'Devices: paired computers and SSH hosts (cloud sandboxes are `ton cloud`; legacy cloud machines for operators)'
       )
       .alias('device')
       .usage(USAGE)
@@ -699,7 +688,7 @@ export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => 
 
   deviceOptions(
     cli
-      .command('machines [...args]', 'Alias of `ton devices` (cloud machines list by default)')
+      .command('machines [...args]', 'Operators and admins: alias of `ton devices` for legacy cloud machines')
       .alias('machine')
       .alias('m')
       .usage(MACHINES_USAGE.replace('ton devices', 'ton machines'))

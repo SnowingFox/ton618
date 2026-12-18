@@ -37,7 +37,7 @@ export function deviceAwareErrorMessage(err: unknown, fallback = "Something went
 }
 
 export interface DeviceOfflineNoticeProps {
-  /** Primary fix: move the work onto a cloud machine. Hidden when not given. */
+  /** Primary fix: move the work to the cloud. Hidden when not given. */
   onUseCloud?: () => void;
   /** Inline single row (default) or a slightly roomier block. */
   compact?: boolean;
@@ -47,7 +47,7 @@ export interface DeviceOfflineNoticeProps {
 }
 
 /**
- * "Your device is offline." with one primary in-app fix (Use a cloud machine) and a quiet
+ * "Your device is offline." with one primary in-app fix (Continue in cloud) and a quiet
  * link to Devices. Used wherever a request needed a paired device that isn't connected.
  */
 export function DeviceOfflineNotice({
@@ -76,7 +76,7 @@ export function DeviceOfflineNotice({
         {onUseCloud && (
           <Button variant="outline" type="button" size="xs" onClick={onUseCloud}>
             <Cloud className="size-3" />
-            <span>Use a cloud machine</span>
+            <span>Continue in cloud</span>
           </Button>
         )}
       </span>

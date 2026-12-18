@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -27,8 +28,15 @@ func (s *Server) handleListTargetSkills(w http.ResponseWriter, r *http.Request) 
 		writeMachineAsleep(w)
 		return
 	}
-	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
-	if !ok {
+	var rt node.NodeRuntime
+	var ok bool
+	if tgtCfg.Kind == protocol.TargetKindCloud {
+		rt, tgtCfg, ok = s.targetRuntimeFor(r, tgtCfg)
+		if !ok {
+			writeSandboxNotRunning(w)
+			return
+		}
+	} else if rt, ok = s.resolveNodeRuntime(tgtCfg.NodeID); !ok {
 		writeError(w, http.StatusServiceUnavailable, "node_offline", "Your device is offline")
 		return
 	}

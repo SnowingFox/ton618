@@ -1210,7 +1210,7 @@ function MachineStep({
                 <span className="min-w-0 flex-1 truncate">
                   <span className="text-foreground">{isCloud ? "Cloud" : it.name}</span>
                   <span className="ml-2 text-caption text-muted-foreground-3">
-                    {isCloud ? "A cloud machine per thread" : getDevboxSubtitle(it)}
+                    {isCloud ? "A sandbox per thread" : getDevboxSubtitle(it)}
                   </span>
                 </span>
                 {!isCloud && (

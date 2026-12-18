@@ -29,7 +29,7 @@ export const MENTION_CATEGORIES: readonly MentionCategory[] = [
   { id: "prs", label: "Pull requests", description: "Open and recent pull requests", prefix: "pr" },
   { id: "skills", label: "Skills", description: "Skills available to the agent", prefix: "skill" },
   { id: "subagents", label: "Subagents", description: "Agents this thread launched", prefix: "subagent" },
-  { id: "devices", label: "Devices", description: "Cloud machines and paired computers", prefix: "device" },
+  { id: "devices", label: "Devices", description: "Your computers and SSH hosts", prefix: "device" },
   { id: "files", label: "Files", description: "Files and folders in the workspace", prefix: "file" },
 ];
 

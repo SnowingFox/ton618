@@ -4,6 +4,7 @@ import { registerAdminCommand } from './admin';
 import { registerApiKeysCommands } from './api-keys';
 import { registerBillingCommand } from './billing';
 import { registerCaptainsCommand } from './captains';
+import { registerCloudCommand } from './cloud';
 import { registerDevicesCommand } from './devices';
 import { registerEnvCommand } from './env';
 import { registerAgentContextCommand } from './agent-context';
@@ -57,6 +58,7 @@ export const registerCoreCommands = (
   registerNodesCommands(cli, runtime);
   registerTelemetryCommands(cli, runtime);
   registerDevicesCommand(cli, runtime);
+  registerCloudCommand(cli, runtime);
   registerEnvCommand(cli, runtime);
   registerBillingCommand(cli, runtime);
   registerApiKeysCommands(cli, runtime);

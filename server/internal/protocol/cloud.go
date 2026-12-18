@@ -1,0 +1,672 @@
+package protocol
+
+import "strings"
+
+// Cloud sandboxes (TON-201/203). Mirrors packages/core/protocol/cloud.ts. Contract:
+// docs/cloud/CONTRACT.md.
+//
+// A cloud sandbox is disposable compute for one thread (kind "thread") or one project's
+// environment prebuild (kind "prebuild"). Sandbox rows are history: they are never deleted.
+
+// TargetKindCloud is the per-workspace virtual target threads "in the cloud" point at. Its
+// node is resolved per turn to the thread's live sandbox (`sandbox-<id>`).
+const TargetKindCloud TargetKind = "cloud"
+
+// CloudSandboxState is a sandbox's lifecycle state (design §4.2).
+type CloudSandboxState string
+
+const (
+	CloudSandboxRequested CloudSandboxState = "requested" // a turn asked for it; admission pending
+	CloudSandboxCreating  CloudSandboxState = "creating"  // provider create in flight
+	CloudSandboxRunning   CloudSandboxState = "running"
+	CloudSandboxPausing   CloudSandboxState = "pausing"
+	CloudSandboxPaused    CloudSandboxState = "paused"
+	CloudSandboxResuming  CloudSandboxState = "resuming"
+	CloudSandboxKilling   CloudSandboxState = "killing"
+	CloudSandboxKilled    CloudSandboxState = "killed" // terminal
+	CloudSandboxFailed    CloudSandboxState = "failed" // terminal: never ran (admission or create failed)
+)
+
+// Terminal reports a state no transition leaves.
+func (s CloudSandboxState) Terminal() bool {
+	return s == CloudSandboxKilled || s == CloudSandboxFailed
+}
+
+// Live reports a state that holds (or is about to hold) provider resources.
+func (s CloudSandboxState) Live() bool { return s != "" && !s.Terminal() }
+
+// CloudSandboxDisplay is the UI grouping of states (design §4.2).
+type CloudSandboxDisplay string
+
+const (
+	CloudDisplayStarting CloudSandboxDisplay = "starting" // requested | creating | resuming
+	CloudDisplayRunning  CloudSandboxDisplay = "running"
+	CloudDisplayPaused   CloudSandboxDisplay = "paused" // pausing | paused
+	CloudDisplayEnded    CloudSandboxDisplay = "ended"  // killing | killed
+	CloudDisplayFailed   CloudSandboxDisplay = "failed"
+	// CloudDisplayUnavailable: a live sandbox whose service is down right now (never "failed";
+	// its state is unchanged and it comes back when the service does).
+	CloudDisplayUnavailable CloudSandboxDisplay = "unavailable"
+)
+
+// Display maps a state to its UI group ("working" is derived on the client from busy).
+func (s CloudSandboxState) Display() CloudSandboxDisplay {
+	switch s {
+	case CloudSandboxRequested, CloudSandboxCreating, CloudSandboxResuming:
+		return CloudDisplayStarting
+	case CloudSandboxRunning:
+		return CloudDisplayRunning
+	case CloudSandboxPausing, CloudSandboxPaused:
+		return CloudDisplayPaused
+	case CloudSandboxKilling, CloudSandboxKilled:
+		return CloudDisplayEnded
+	case CloudSandboxFailed:
+		return CloudDisplayFailed
+	}
+	return CloudDisplayEnded
+}
+
+// SandboxDisplay is the UI group of a sandbox row: Unavailable wins over the state's group for
+// live sandboxes (a sandbox on a down service is never shown as failed).
+func SandboxDisplay(state CloudSandboxState, unavailable bool) CloudSandboxDisplay {
+	if unavailable && state.Live() {
+		return CloudDisplayUnavailable
+	}
+	return state.Display()
+}
+
+// CloudSandboxStatesForDisplay expands display groups (the list filter) into states.
+func CloudSandboxStatesForDisplay(groups []string) []CloudSandboxState {
+	var out []CloudSandboxState
+	seen := map[CloudSandboxState]bool{}
+	add := func(ss ...CloudSandboxState) {
+		for _, s := range ss {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	for _, g := range groups {
+		switch strings.ToLower(strings.TrimSpace(g)) {
+		case "starting":
+			add(CloudSandboxRequested, CloudSandboxCreating, CloudSandboxResuming)
+		case "running", "working":
+			add(CloudSandboxRunning)
+		case "paused":
+			add(CloudSandboxPausing, CloudSandboxPaused)
+		case "ended":
+			add(CloudSandboxKilling, CloudSandboxKilled)
+		case "failed":
+			add(CloudSandboxFailed)
+		case "unavailable":
+			// Unavailable is a live sandbox on a down service; filtered on the row flag.
+			add(CloudSandboxRunning, CloudSandboxPausing, CloudSandboxPaused, CloudSandboxResuming)
+		case "live":
+			add(CloudSandboxRequested, CloudSandboxCreating, CloudSandboxRunning, CloudSandboxPausing,
+				CloudSandboxPaused, CloudSandboxResuming, CloudSandboxKilling)
+		default:
+			if st := CloudSandboxState(strings.ToLower(strings.TrimSpace(g))); st.Valid() {
+				add(st)
+			}
+		}
+	}
+	return out
+}
+
+// Valid reports a known state.
+func (s CloudSandboxState) Valid() bool {
+	switch s {
+	case CloudSandboxRequested, CloudSandboxCreating, CloudSandboxRunning, CloudSandboxPausing,
+		CloudSandboxPaused, CloudSandboxResuming, CloudSandboxKilling, CloudSandboxKilled, CloudSandboxFailed:
+		return true
+	}
+	return false
+}
+
+// CloudSandboxKind is what a sandbox serves.
+type CloudSandboxKind string
+
+const (
+	CloudSandboxKindThread   CloudSandboxKind = "thread"
+	CloudSandboxKindPrebuild CloudSandboxKind = "prebuild"
+)
+
+// End reasons (cloud_sandboxes.end_reason; E2B kill_reason extended, design §4.3).
+const (
+	CloudEndRequest             = "request"
+	CloudEndRetention           = "retention"
+	CloudEndIdle                = "idle" // idle action = kill (D7 switch)
+	CloudEndMaxRun              = "max_run"
+	CloudEndThreadDeleted       = "thread_deleted"
+	CloudEndMoved               = "moved"
+	CloudEndTemplateOutdated    = "template_outdated"
+	CloudEndLost                = "lost"
+	CloudEndOrphan              = "orphan"
+	CloudEndCreateFailed        = "create_failed"
+	CloudEndOutOfCredits        = "out_of_credits"
+	CloudEndLimitReached        = "limit_reached"
+	CloudEndProviderUnavailable = "provider_unavailable"
+	CloudEndAdmin               = "admin"
+	CloudEndProviderError       = "provider_error"
+	CloudEndPrebuildDone        = "prebuild_done" // a prebuild sandbox ended after saving its snapshot
+	CloudEndBrokenSnapshot      = "broken_snapshot"
+)
+
+// Event types (cloud_sandbox_events.type, design §4.4).
+const (
+	CloudEventRequested         = "requested"
+	CloudEventAdmissionRefused  = "admission_refused"
+	CloudEventCreating          = "creating"
+	CloudEventCreated           = "created"
+	CloudEventCreateFailed      = "create_failed"
+	CloudEventAgentConnected    = "agent_connected"
+	CloudEventAgentDisconnected = "agent_disconnected"
+	CloudEventUpdated           = "updated"
+	CloudEventPausing           = "pausing"
+	CloudEventPaused            = "paused"
+	CloudEventPauseRefused      = "pause_refused"
+	CloudEventResuming          = "resuming"
+	CloudEventResumed           = "resumed"
+	CloudEventKilling           = "killing"
+	CloudEventKilled            = "killed"
+	CloudEventTurnStarted       = "turn_started"
+	CloudEventTurnEnded         = "turn_ended"
+	CloudEventExtended          = "extended"
+	CloudEventSetupStarted      = "setup_started"
+	CloudEventSetupFinished     = "setup_finished"
+	CloudEventSnapshotSaved     = "snapshot_saved"
+	CloudEventSnapshotFailed    = "snapshot_failed"
+	// CloudEventSnapshotExpired / CloudEventSnapshotMissing are written on the prebuild sandbox
+	// that built the snapshot (when it still exists) and logged; snapshots also carry their own
+	// status.
+	CloudEventSnapshotExpired = "snapshot_expired"
+	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
+	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
+	CloudEventWIPPushed = "wip_pushed"
+	// CloudEventWIPFailed: the WIP push before a kill failed (data: branch, error).
+	CloudEventWIPFailed = "wip_failed"
+	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
+	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
+	CloudEventCreateAttemptFailed = "create_attempt_failed"
+	// CloudEventUnavailable / CloudEventAvailable: the service the sandbox lives on went down /
+	// came back. The sandbox keeps its state; the UI shows "Unavailable".
+	CloudEventUnavailable = "service_unavailable"
+	CloudEventAvailable   = "service_available"
+)
+
+// Actor kinds on events.
+const (
+	CloudActorUser     = "user"
+	CloudActorSystem   = "system"
+	CloudActorPolicy   = "policy"
+	CloudActorProvider = "provider"
+	CloudActorTurn     = "turn"
+)
+
+// CloudSize is one rung of the deployment's size ladder (TON618_CLOUD_SIZES).
+type CloudSize struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	VCPU     int    `json:"vcpu"`
+	MemoryMB int    `json:"memoryMb"`
+	DiskMB   int    `json:"diskMb"`
+	// Template is the provider template for this size ("" = the provider's default template).
+	Template string `json:"template,omitempty"`
+}
+
+// CloudProviderInfo describes one configured provider (GET /api/cloud).
+type CloudProviderInfo struct {
+	ID    string `json:"id"`    // "e2b" | "fake"
+	Label string `json:"label"` // "E2B" | "Local test sandbox"
+	// Available is false when the provider is configured but cannot place sandboxes now.
+	Available bool `json:"available"`
+	// Problem says why it is unavailable ("E2B endpoint unreachable", "API key rejected",
+	// "Public URL not set"); empty when available.
+	Problem   string `json:"problem,omitempty"`
+	Isolation string `json:"isolation"` // microvm | gvisor | container | none
+	// Capability flags the UI reads (pause, snapshots, metrics, logs).
+	Pause          bool `json:"pause"`
+	MemoryPause    bool `json:"memoryPause"`
+	Snapshots      bool `json:"snapshots"`
+	MemorySnapshot bool `json:"memorySnapshot"`
+	Metrics        bool `json:"metrics"`
+	Logs           bool `json:"logs"`
+}
+
+// CloudServiceHealth is a service's last health check.
+type CloudServiceHealth string
+
+const (
+	CloudServiceHealthy   CloudServiceHealth = "healthy"
+	CloudServiceUnhealthy CloudServiceHealth = "unhealthy" // last checks failed; circuit open
+	CloudServiceUnknown   CloudServiceHealth = "unknown"   // not checked yet
+	CloudServiceDisabled  CloudServiceHealth = "disabled"  // enabled = false
+	CloudServiceMisconfig CloudServiceHealth = "misconfigured"
+)
+
+// CloudServiceE2BConfig is the endpoint config of an e2b service (same meaning as the official
+// E2B SDK variables; design §3.4).
+type CloudServiceE2BConfig struct {
+	APIURL     string `json:"apiUrl,omitempty"`     // default https://api.<domain>
+	SandboxURL string `json:"sandboxUrl,omitempty"` // one endpoint, header-routed (E2b-Sandbox-Id/-Port)
+	Domain     string `json:"domain,omitempty"`     // default e2b.app; <port>-<id>.<domain> hosts
+	// MemorySnapshots: "auto" (detect) | "true" | "false" (filesystem-only endpoint).
+	MemorySnapshots string `json:"memorySnapshots,omitempty"`
+	// CAPEM is an extra PEM CA bundle for a private-CA endpoint (public, not a secret).
+	CAPEM string `json:"caPem,omitempty"`
+	// Template overrides the base template name for this service ("" = server default).
+	Template string `json:"template,omitempty"`
+}
+
+// CloudService is one configured endpoint of a provider (operator-only; design §3.5). A
+// provider type ("e2b") can have several services; creates try them in priority order.
+type CloudService struct {
+	ID       string `json:"id"`       // svc_<...>
+	Name     string `json:"name"`     // admin label ("default", "us-east", ...)
+	Provider string `json:"provider"` // provider type: "e2b" | "fake"
+	// ProviderLabel is the provider's display name ("E2B").
+	ProviderLabel string `json:"providerLabel"`
+	Enabled       bool   `json:"enabled"`
+	// Priority: lower is tried first.
+	Priority int `json:"priority"`
+	// MaxRunning caps live sandboxes on this service across all workspaces (0 = no cap).
+	MaxRunning int `json:"maxRunning"`
+	// Source: "db" (added in admin) | "env" (seeded from E2B_* env; read-only endpoint + key).
+	Source string                 `json:"source"`
+	E2B    *CloudServiceE2BConfig `json:"e2b,omitempty"`
+	// APIKeySet / APIKeyHint: the key is write-only and sealed; only "set" and a 4-char hint
+	// ("…3f9a") are ever returned.
+	APIKeySet  bool   `json:"apiKeySet"`
+	APIKeyHint string `json:"apiKeyHint,omitempty"`
+	// Sizes overrides the deployment size ladder on this service (empty = deployment ladder).
+	Sizes []CloudSize `json:"sizes,omitempty"`
+	// Capabilities as last detected.
+	Capabilities *CloudProviderInfo `json:"capabilities,omitempty"`
+	// Health.
+	Health              CloudServiceHealth `json:"health"`
+	HealthError         string             `json:"healthError,omitempty"`
+	LastCheckedAt       string             `json:"lastCheckedAt,omitempty"`
+	LatencyMS           int64              `json:"latencyMs,omitempty"`
+	ConsecutiveFailures int                `json:"consecutiveFailures,omitempty"`
+	// CircuitOpenUntil: creates skip this service until then (after N consecutive failures).
+	CircuitOpenUntil string `json:"circuitOpenUntil,omitempty"`
+	Running          int    `json:"running"`
+	CreatedAt        string `json:"createdAt,omitempty"`
+	UpdatedAt        string `json:"updatedAt,omitempty"`
+}
+
+// CloudServiceInput creates or patches a service (POST/PATCH /api/admin/cloud/services).
+// APIKey is write-only: "" on PATCH keeps the stored key.
+type CloudServiceInput struct {
+	Name       *string                `json:"name,omitempty"`
+	Provider   string                 `json:"provider,omitempty"`
+	Enabled    *bool                  `json:"enabled,omitempty"`
+	Priority   *int                   `json:"priority,omitempty"`
+	MaxRunning *int                   `json:"maxRunning,omitempty"`
+	E2B        *CloudServiceE2BConfig `json:"e2b,omitempty"`
+	APIKey     string                 `json:"apiKey,omitempty"`
+	Sizes      *[]CloudSize           `json:"sizes,omitempty"`
+}
+
+// CloudServiceReorderInput is POST /api/admin/cloud/services/reorder: ids in the new priority
+// order (first = tried first). Services not listed keep their relative order after them.
+type CloudServiceReorderInput struct {
+	IDs []string `json:"ids"`
+}
+
+// CloudServiceTestResult is POST /api/admin/cloud/services/{id}/test.
+type CloudServiceTestResult struct {
+	OK        bool               `json:"ok"`
+	Health    CloudServiceHealth `json:"health"`
+	Error     string             `json:"error,omitempty"`
+	LatencyMS int64              `json:"latencyMs"`
+	// Steps: "health", "auth", "list" with ok/error each.
+	Steps        []CloudServiceTestStep `json:"steps"`
+	Capabilities *CloudProviderInfo     `json:"capabilities,omitempty"`
+	RequestID    string                 `json:"requestId,omitempty"`
+}
+
+type CloudServiceTestStep struct {
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	MS    int64  `json:"ms"`
+}
+
+// CloudLimits are the workspace's effective lifecycle limits.
+type CloudLimits struct {
+	MaxRunning                 int    `json:"maxRunning"`
+	IdleAction                 string `json:"idleAction"` // pause | kill
+	IdleAfterSeconds           int64  `json:"idleAfterSeconds"`
+	PausedRetentionSeconds     int64  `json:"pausedRetentionSeconds"`
+	MaxRunSeconds              int64  `json:"maxRunSeconds"`
+	SnapshotExpireAfterSeconds int64  `json:"snapshotExpireAfterSeconds"`
+}
+
+// CloudConfig is GET /api/cloud: is Cloud on here, with which provider, sizes and limits,
+// and how many sandboxes are running in the caller's workspace.
+type CloudConfig struct {
+	Enabled     bool               `json:"enabled"`
+	Provider    *CloudProviderInfo `json:"provider,omitempty"`
+	Sizes       []CloudSize        `json:"sizes"`
+	DefaultSize string             `json:"defaultSize"`
+	Limits      CloudLimits        `json:"limits"`
+	// Running counts the caller's workspace sandboxes in running|pausing|resuming|creating.
+	Running int `json:"running"`
+	// RatePerHourMicros is the estimate for the default size (micro-USD per running hour).
+	RatePerHourMicros int64 `json:"ratePerHourMicros"`
+	// Services is the user-visible summary: provider label + service name + up/down, in
+	// priority order (no endpoints, keys or health detail; those are operator-only).
+	Services []CloudServiceSummary `json:"services,omitempty"`
+}
+
+// CloudServiceSummary is what a member sees of a service.
+type CloudServiceSummary struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	ProviderLabel string `json:"providerLabel"`
+	Available     bool   `json:"available"`
+}
+
+// CloudThreadRef is the thread a sandbox serves, for rows and the detail header.
+type CloudThreadRef struct {
+	ID    string `json:"id"`
+	Code  string `json:"code,omitempty"` // TH-123
+	Title string `json:"title,omitempty"`
+}
+
+// CloudSandbox is one sandbox record (GET /api/cloud/sandboxes[/{id}]).
+type CloudSandbox struct {
+	ID          string           `json:"id"` // sbx_<ulid>
+	WorkspaceID string           `json:"workspaceId,omitempty"`
+	OwnerUserID string           `json:"ownerUserId,omitempty"`
+	OwnerName   string           `json:"ownerName,omitempty"`
+	Kind        CloudSandboxKind `json:"kind"`
+	ThreadID    string           `json:"threadId,omitempty"`
+	Thread      *CloudThreadRef  `json:"thread,omitempty"`
+	ProjectID   string           `json:"projectId,omitempty"`
+	ProjectName string           `json:"projectName,omitempty"`
+	Provider    string           `json:"provider"`
+	// ProviderLabel is the provider's display name ("E2B").
+	ProviderLabel string `json:"providerLabel,omitempty"`
+	// ServiceID / ServiceName: the provider service the sandbox lives on (pinned for life).
+	ServiceID   string `json:"serviceId,omitempty"`
+	ServiceName string `json:"serviceName,omitempty"`
+	// RequestID is the ton618 request id (req_…): sent as X-Request-Id on every provider call
+	// for this sandbox and stored on each event. Users quote it when something goes wrong.
+	RequestID   string `json:"requestId"`
+	ProviderRef string `json:"providerRef,omitempty"` // provider sandbox id (copyable)
+	// Unavailable: the service it lives on is down right now (state unchanged, not failed);
+	// Display is then "unavailable" and ServiceProblem says why.
+	Unavailable    bool   `json:"unavailable,omitempty"`
+	ServiceProblem string `json:"serviceProblem,omitempty"`
+	// Attempts is how many services a create tried (1 = first choice; >1 = it failed over).
+	Attempts    int               `json:"attempts,omitempty"`
+	Region      string            `json:"region,omitempty"`
+	Template    string            `json:"template,omitempty"`
+	StartedFrom string            `json:"startedFrom,omitempty"` // snapshot | template
+	Size        string            `json:"size,omitempty"`
+	VCPU        int               `json:"vcpu,omitempty"`
+	MemoryMB    int               `json:"memoryMb,omitempty"`
+	DiskMB      int               `json:"diskMb,omitempty"`
+	State       CloudSandboxState `json:"state"`
+	// Display is the UI group of State (starting|running|paused|ended|failed).
+	Display     CloudSandboxDisplay `json:"display"`
+	StateReason string              `json:"stateReason,omitempty"`
+	// Busy is true while a turn (or a prebuild) holds the sandbox: the UI shows "Working".
+	Busy      bool   `json:"busy,omitempty"`
+	PauseMode string `json:"pauseMode,omitempty"` // full | filesystem
+	// AgentConnected: the ton618 daemon inside is on /ws/nodes now.
+	AgentConnected bool   `json:"agentConnected,omitempty"`
+	RequestedAt    string `json:"requestedAt"`
+	StartedAt      string `json:"startedAt,omitempty"`
+	LastRunningAt  string `json:"lastRunningAt,omitempty"`
+	LastActiveAt   string `json:"lastActiveAt,omitempty"`
+	// ExpiresAt: running = when the idle action fires (TTL); paused = when retention deletes it.
+	ExpiresAt string `json:"expiresAt,omitempty"`
+	PausedAt  string `json:"pausedAt,omitempty"`
+	EndedAt   string `json:"endedAt,omitempty"`
+	EndReason string `json:"endReason,omitempty"`
+	// RunSeconds is metered running time over all runs (paused time excluded), as of
+	// MeteredAt. While running, the UI shows RunSeconds + (now - MeteredAt) live.
+	RunSeconds int64  `json:"runSeconds"`
+	MeteredAt  string `json:"meteredAt,omitempty"`
+	// CostMicros is the estimate at the configured rates (micro-USD).
+	CostMicros int64  `json:"costMicros"`
+	Runs       int    `json:"runs"` // execution count (create + every resume)
+	Error      string `json:"error,omitempty"`
+}
+
+// CloudSandboxEvent is one lifecycle log row.
+type CloudSandboxEvent struct {
+	ID        int64  `json:"id"`
+	SandboxID string `json:"sandboxId"`
+	Type      string `json:"type"`
+	FromState string `json:"fromState,omitempty"`
+	ToState   string `json:"toState,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	ActorKind string `json:"actorKind,omitempty"`
+	ActorID   string `json:"actorId,omitempty"`
+	ActorName string `json:"actorName,omitempty"`
+	TurnID    string `json:"turnId,omitempty"`
+	Run       int    `json:"run,omitempty"`
+	// RequestID: the ton618 request id of the call that caused the event (the sandbox's own,
+	// or the per-call id for admin/user actions). ProviderRequestID: the provider's own request
+	// or trace id from the response, when it returns one.
+	RequestID         string         `json:"requestId,omitempty"`
+	ProviderRequestID string         `json:"providerRequestId,omitempty"`
+	ServiceID         string         `json:"serviceId,omitempty"`
+	ServiceName       string         `json:"serviceName,omitempty"`
+	Data              map[string]any `json:"data,omitempty"`
+	At                string         `json:"at"`
+}
+
+// CloudSandboxDetail is GET /api/cloud/sandboxes/{id}: the record, its newest events (oldest
+// first, up to 200) and whether the caller may act on it.
+type CloudSandboxDetail struct {
+	Sandbox   CloudSandbox        `json:"sandbox"`
+	Events    []CloudSandboxEvent `json:"events"`
+	CanManage bool                `json:"canManage"`
+	// Capabilities of its provider (logs/metrics panels, Pause action).
+	Provider *CloudProviderInfo `json:"provider,omitempty"`
+}
+
+// CloudSandboxPage is a list page (cursor = opaque "next").
+type CloudSandboxPage struct {
+	Sandboxes []CloudSandbox `json:"sandboxes"`
+	Next      string         `json:"next,omitempty"`
+}
+
+// CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type.
+type CloudAdminOverview struct {
+	Providers []CloudAdminProvider `json:"providers"`
+	// EnvSeeded: E2B_* env is set; its service is the read-only "default" (source "env").
+	EnvSeeded bool `json:"envSeeded"`
+}
+
+// CloudAdminProvider is one provider type with its services (priority order).
+type CloudAdminProvider struct {
+	ID       string         `json:"id"`    // "e2b"
+	Label    string         `json:"label"` // "E2B"
+	Services []CloudService `json:"services"`
+}
+
+// CloudSandboxMetric is one resource sample.
+type CloudSandboxMetric struct {
+	At         string  `json:"at"`
+	CPUCount   int     `json:"cpuCount"`
+	CPUUsedPct float64 `json:"cpuUsedPct"`
+	MemUsed    int64   `json:"memUsed"`
+	MemTotal   int64   `json:"memTotal"`
+	DiskUsed   int64   `json:"diskUsed"`
+	DiskTotal  int64   `json:"diskTotal"`
+}
+
+// CloudSandboxLogLine is one provider log line.
+type CloudSandboxLogLine struct {
+	At      string `json:"at"`
+	Level   string `json:"level,omitempty"`
+	Message string `json:"message"`
+}
+
+// CloudSandboxLogPage is GET /api/cloud/sandboxes/{id}/logs.
+type CloudSandboxLogPage struct {
+	Lines []CloudSandboxLogLine `json:"lines"`
+	Next  string                `json:"next,omitempty"`
+}
+
+// Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
+// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them.
+// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
+// expires: deleted at its service and its row removed.
+type CloudSnapshotStatus string
+
+const (
+	CloudSnapshotNone     CloudSnapshotStatus = "none"
+	CloudSnapshotQueued   CloudSnapshotStatus = "queued"
+	CloudSnapshotBuilding CloudSnapshotStatus = "building"
+	CloudSnapshotReady    CloudSnapshotStatus = "ready"
+	CloudSnapshotFailed   CloudSnapshotStatus = "failed"
+	// CloudSnapshotMissing: the service evicted it on its own; lookups fall back.
+	CloudSnapshotMissing CloudSnapshotStatus = "missing"
+)
+
+// Prebuild triggers.
+const (
+	CloudTriggerFirstUse = "first_use"
+	CloudTriggerConfig   = "config"
+	CloudTriggerLockfile = "lockfile"
+	CloudTriggerManual   = "manual"
+	CloudTriggerBroken   = "broken"
+	CloudTriggerBranch   = "branch" // first cloud use of a branch whose setup inputs differ from the default branch
+)
+
+// NormalizeRepoRemote turns a git remote into a stable key: "host/owner/repo", lowercase host,
+// no scheme, user, ".git" or trailing slash ("" when it is not a remote).
+func NormalizeRepoRemote(remote string) string {
+	s := strings.TrimSpace(remote)
+	if s == "" {
+		return ""
+	}
+	owner, repo := RepoOwnerAndName(s)
+	if owner == "" || repo == "" {
+		return ""
+	}
+	host := ""
+	switch {
+	case strings.Contains(s, "://"):
+		rest := s[strings.Index(s, "://")+3:]
+		if at := strings.LastIndex(rest[:strings.IndexByte(rest+"/", '/')], "@"); at >= 0 {
+			rest = rest[at+1:]
+		}
+		host = rest[:strings.IndexByte(rest+"/", '/')]
+	default:
+		i := strings.Index(s, ":")
+		host = s[:i]
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			host = host[at+1:]
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, ":443"))
+	if host == "" {
+		host = "github.com"
+	}
+	return host + "/" + owner + "/" + repo
+}
+
+// CloudSnapshot is one git-keyed snapshot.
+type CloudSnapshot struct {
+	ID              string              `json:"id"`   // snp_<…>
+	Repo            string              `json:"repo"` // normalized remote "github.com/acme/web"
+	Branch          string              `json:"branch"`
+	IsDefaultBranch bool                `json:"isDefaultBranch"`
+	Status          CloudSnapshotStatus `json:"status"`
+	// SourceCommit of the primary repo; OtherRepoCommits for multi-repo projects (url → sha).
+	SourceCommit     string            `json:"sourceCommit,omitempty"`
+	OtherRepoCommits map[string]string `json:"otherRepoCommits,omitempty"`
+	SizeBytes        int64             `json:"sizeBytes,omitempty"`
+	SnapshotAt       string            `json:"snapshotAt,omitempty"`
+	LastUsedAt       string            `json:"lastUsedAt,omitempty"`
+	// ExpiresAt = (lastUsedAt, else snapshotAt) + expire-after.
+	ExpiresAt       string `json:"expiresAt,omitempty"`
+	Provider        string `json:"provider,omitempty"`
+	ServiceID       string `json:"serviceId,omitempty"`
+	ServiceName     string `json:"serviceName,omitempty"`
+	Size            string `json:"size,omitempty"`
+	Trigger         string `json:"trigger,omitempty"`
+	BuildSandboxID  string `json:"buildSandboxId,omitempty"`
+	BuildStartedAt  string `json:"buildStartedAt,omitempty"`
+	BuildFinishedAt string `json:"buildFinishedAt,omitempty"`
+	Error           string `json:"error,omitempty"`
+	// HasSnapshot: a usable snapshot exists (it may predate a failed or running build).
+	HasSnapshot bool `json:"hasSnapshot"`
+}
+
+// CloudProjectSnapshots is GET /api/projects/{id}/cloud-snapshots: the snapshots of the
+// project's primary repo, default branch first.
+type CloudProjectSnapshots struct {
+	ProjectID     string          `json:"projectId"`
+	Supported     bool            `json:"supported"` // a service supports snapshots
+	Enabled       bool            `json:"enabled"`   // "Use cloud snapshots" (environment toggle)
+	Repo          string          `json:"repo,omitempty"`
+	DefaultBranch string          `json:"defaultBranch,omitempty"`
+	Snapshots     []CloudSnapshot `json:"snapshots"`
+	// ExpireAfterSeconds is the unused-expiry window (14 days by default).
+	ExpireAfterSeconds int64 `json:"expireAfterSeconds"`
+}
+
+// Cloud turn error codes (TurnRecord.ErrorCode; the request id is TurnRecord.SandboxRequestID).
+const (
+	CloudErrSandboxStartFailed = "sandbox_start_failed"
+	CloudErrOutOfCredits       = "out_of_credits"
+	CloudErrLimitReached       = "limit_reached"
+	CloudErrUnavailable        = "cloud_unavailable"
+)
+
+// CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox
+// count and cost over the range, plus a series aligned with UsageSummary.buckets.
+type CloudUsage struct {
+	Seconds int64 `json:"seconds"`
+	// Sandboxes started (created or resumed at least once) in the range.
+	Sandboxes int   `json:"sandboxes"`
+	Micros    int64 `json:"micros"`
+	// Series per bucket (same length and order as UsageSummary.buckets).
+	SecondsSeries []int64 `json:"secondsSeries"`
+	MicrosSeries  []int64 `json:"microsSeries"`
+	// IncludedSeconds / IncludedRemaining: the plan's included cloud hours this period (0 = none).
+	IncludedSeconds   int64 `json:"includedSeconds"`
+	IncludedRemaining int64 `json:"includedRemaining"`
+}
+
+// Sandbox status stages (StreamEvent type "sandbox_status", Status = stage).
+const (
+	SandboxStageRequesting = "requesting"
+	SandboxStageStarting   = "starting"
+	SandboxStageResuming   = "resuming"
+	SandboxStageConnecting = "connecting" // waiting for the daemon inside to register
+	SandboxStageReady      = "ready"
+	SandboxStageFailed     = "failed"
+	// SandboxStageUnavailable: the sandbox's service is down; the turn starts a fresh sandbox
+	// on another service (message says which).
+	SandboxStageUnavailable = "unavailable"
+)
+
+// SandboxStatusEvent fields on protocol.StreamEvent: Status (stage), Message, SandboxID,
+// StartedFrom, RequestID.
+
+// CloudRequestIDPrefix starts every ton618 sandbox request id ("req_" + 24 lowercase base32
+// chars, generated in internal/sandbox).
+const CloudRequestIDPrefix = "req_"
+
+// CloudServiceUpdatedEvent: a service changed (health, priority, enabled), operator-scoped.
+const CloudServiceUpdatedEvent = "cloud_service.updated"
+
+// CloudSandboxUpdatedEvent is the WorkspaceEvent type for a sandbox change; the sandbox is in
+// WorkspaceEvent.Sandbox. CloudSnapshotUpdatedEvent carries WorkspaceEvent.CloudSnapshot and
+// WorkspaceEvent.ProjectIDs (every project on that repo).
+const (
+	CloudSandboxUpdatedEvent  = "cloud_sandbox.updated"
+	CloudSnapshotUpdatedEvent = "cloud_snapshot.updated"
+)

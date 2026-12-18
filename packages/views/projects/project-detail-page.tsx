@@ -1012,7 +1012,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                       <DeviceOfflineNotice
                         message={
                           project.repoUrl
-                            ? "Open it on a cloud machine, or reconnect the device."
+                            ? "Continue in cloud, or reconnect the device."
                             : "Reconnect the device to read this folder."
                         }
                         onUseCloud={

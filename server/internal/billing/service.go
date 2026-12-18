@@ -208,6 +208,8 @@ type Ledger struct {
 	stripeConfigured bool
 	enforce          bool
 	notifier         *throttle
+	// cloud reports whether Cloud is on (SetCloudEnabled): the usage summary's Cloud block.
+	cloud cloudGate
 }
 
 var _ Service = (*Ledger)(nil)

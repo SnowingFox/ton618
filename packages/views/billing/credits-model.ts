@@ -81,7 +81,7 @@ export function creditsNoticeCopy(
 
   if (official && cloud) {
     return {
-      title: "Official models and cloud machines need credits",
+      title: "Official models and Cloud need credits",
       body: "Your workspace has used its credits. Add credits to send this, or switch to your own model and machine.",
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
@@ -96,9 +96,9 @@ export function creditsNoticeCopy(
     };
   }
   return {
-    title: noPlan ? "Cloud machines need a plan or credits" : "Cloud machines need credits",
+    title: noPlan ? "Cloud needs a plan or credits" : "Cloud needs credits",
     body: noPlan
-      ? "Pick a plan or add credits to start a cloud machine. Your own devices are free."
+      ? "Pick a plan or add credits to run in the cloud. Your own devices are free."
       : "Your workspace has used its credits. Your own devices are free.",
     actionLabel,
     alternative: { kind: "local", label: "Run on your device" },
@@ -112,6 +112,6 @@ export function usageCreditsNotice(
   if (!creditsExhausted(account)) return undefined;
   return {
     title: "Credits used up",
-    body: "Official models and cloud machines pause until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.",
+    body: "Official models and Cloud pause until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.",
   };
 }

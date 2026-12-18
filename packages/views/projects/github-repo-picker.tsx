@@ -451,7 +451,7 @@ function GitHubConnectNotice({
       : state.kind === "connect"
         ? {
             title: state.reconnect ? "Reconnect GitHub" : "Connect GitHub",
-            body: "Pick a repository and clone it onto a cloud machine. You choose which repositories the ton618 app can reach.",
+            body: "Pick a repository to run in the cloud. You choose which repositories the ton618 app can reach.",
           }
         : {
             title: "Install the ton618 app on your repositories",

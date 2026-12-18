@@ -57,7 +57,6 @@ import {
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { machineStatusMeta } from "../machines/machine-model";
-import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation } from "../navigation";
 import { AddProjectDialog } from "../projects/add-project-dialog";
@@ -494,8 +493,7 @@ export function CaptainForm({
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
 
-  // New cloud machine / Add project sub-dialogs & edit-mode delete confirmation
-  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  // Add project sub-dialog & edit-mode delete confirmation
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -671,7 +669,7 @@ export function CaptainForm({
     if (value === SAME_AS_CAPTAIN) return sameFallback ?? "Same as captain";
     if (value.startsWith(MACHINE_PREFIX)) {
       const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
-      if (!m) return "Cloud machine";
+      if (!m) return "Cloud machine (no longer available)";
       const meta = machineStatusMeta(m);
       return (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -933,7 +931,7 @@ export function CaptainForm({
               </Select>
             </DialogRow>
 
-            {/* Runtime: Local / SSH targets + Cloud Machines + flat "+" button */}
+            {/* Runtime: your devices (Local / SSH). Cloud machines are operator-only (TON-204). */}
             <div className="flex flex-col">
               <DialogRow label="Runtime">
                 <div className="-mr-1.5 flex min-w-0 items-center justify-end gap-0.5">
@@ -979,44 +977,8 @@ export function CaptainForm({
                         </SelectGroup>
                       )}
 
-                      {machines.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>Cloud machines</SelectLabel>
-                          {machines.map((m) => {
-                            const meta = machineStatusMeta(m);
-                            return (
-                              <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                                  <span
-                                    className={cn(
-                                      "size-1.5 shrink-0 rounded-full",
-                                      meta.dotClass,
-                                    )}
-                                  />
-                                  <span className="truncate">{m.name}</span>
-                                  <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
-                                    {meta.label}
-                                  </span>
-                                </span>
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectGroup>
-                      )}
                     </SelectContent>
                   </Select>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    title="New cloud machine"
-                    aria-label="New cloud machine"
-                    onClick={() => setNewMachineOpen(true)}
-                    className="size-7 text-muted-foreground-2 transition-colors duration-150 hover:bg-secondary/65 hover:text-foreground"
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                  </Button>
                 </div>
               </DialogRow>
               {machineProjectMismatch && (
@@ -1152,31 +1114,6 @@ export function CaptainForm({
                                       </span>
                                     </SelectItem>
                                   ))}
-                                </SelectGroup>
-                              )}
-                              {machines.length > 0 && (
-                                <SelectGroup>
-                                  <SelectLabel>Cloud machines</SelectLabel>
-                                  {machines.map((m) => {
-                                    const meta = machineStatusMeta(m);
-                                    return (
-                                      <SelectItem
-                                        key={m.id}
-                                        value={`${MACHINE_PREFIX}${m.id}`}
-                                      >
-                                        <span className="flex min-w-0 items-center gap-1.5">
-                                          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                                          <span
-                                            className={cn(
-                                              "size-1.5 shrink-0 rounded-full",
-                                              meta.dotClass,
-                                            )}
-                                          />
-                                          <span className="truncate">{m.name}</span>
-                                        </span>
-                                      </SelectItem>
-                                    );
-                                  })}
                                 </SelectGroup>
                               )}
                             </SelectContent>
@@ -1460,16 +1397,6 @@ export function CaptainForm({
           </div>
         </div>
       </form>
-
-      <NewMachineDialog
-        open={newMachineOpen}
-        onOpenChange={setNewMachineOpen}
-        defaultProjectId={selectedProject?.id}
-        onCreated={(machine) => {
-          setRuntimeValue(`${MACHINE_PREFIX}${machine.id}`);
-          setRuntimeTouched(true);
-        }}
-      />
 
       <AddProjectDialog
         open={addProjectOpen}
