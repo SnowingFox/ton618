@@ -803,6 +803,10 @@ type pairedDevice struct {
 	RunsAs string `json:"runsAs,omitempty"`
 	// SSH is set for an SSH host (kind "ssh").
 	SSH *pairedDeviceSSH `json:"ssh,omitempty"`
+	// Version is the daemon version (live while connected, else the last one it connected
+	// with); Update is its self-update state and the latest version (TON-198).
+	Version string              `json:"version,omitempty"`
+	Update  *pairedDeviceUpdate `json:"update,omitempty"`
 }
 
 // pairedDeviceSSH is what an SSH host's row shows. The private key itself is never returned.
@@ -844,17 +848,22 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 		s.sshHostDeviceFields(context.Background(), &out, n)
 		return out
 	}
+	var live *protocol.NodeInfo
 	if n.RevokedAt != nil {
 		out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
 	} else if s.nodeHub != nil {
 		if rt, ok := s.nodeHub.GetNode(n.NodeID); ok {
 			info := rt.Info()
+			live = &info
 			out.Online = info.Status == protocol.NodeStatusOnline
 			out.LastSeenAt = info.LastSeenAt
 			if info.RunsAs != "" {
 				out.RunsAs = info.RunsAs
 			}
 		}
+	}
+	if n.RevokedAt == nil {
+		s.deviceVersionFields(&out, n, live)
 	}
 	return out
 }

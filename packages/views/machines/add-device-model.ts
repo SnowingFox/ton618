@@ -154,3 +154,102 @@ export function sshHostAddress(ssh: PairedDevice["ssh"]): string {
   if (!ssh) return "";
   return `${ssh.user ? `${ssh.user}@` : ""}${ssh.host}${ssh.port && ssh.port !== 22 ? `:${ssh.port}` : ""}`;
 }
+
+/** "v0.2.1" for a version that may or may not carry the v. */
+export function displayVersion(v: string | undefined): string {
+  const s = (v ?? "").trim();
+  return /^\d+\.\d+\.\d+/.test(s) ? `v${s}` : s;
+}
+
+/**
+ * The quiet update line on a device row (TON-198): nothing while it is current; "Update
+ * available · v0.2.2" with Update now when it updates itself; "Updating…" while it downloads or
+ * waits for its agents; "Updated to v0.2.2" for a day after. `action` says whether Update now
+ * (owner/admin only, checked by the caller) applies.
+ */
+export interface DeviceUpdateView {
+  text: string;
+  /** Shimmer: work in progress. */
+  busy: boolean;
+  /** Muted warning tone (a failed update or a rollback). */
+  tone: "muted" | "warn";
+  title?: string;
+  action: boolean;
+}
+
+const UPDATED_FOR_MS = 24 * 60 * 60 * 1000;
+
+export function deviceUpdateView(
+  device: Pick<PairedDevice, "online" | "kind" | "version" | "update">,
+  now: number = Date.now(),
+): DeviceUpdateView | null {
+  const u = device.update;
+  // Offline: nothing to act on; it checks by itself once it is back.
+  if (!u || device.kind === "ssh" || !device.online) return null;
+  const latest = displayVersion(u.latest || u.version);
+  const target = displayVersion(u.version || u.latest);
+  const action = Boolean(u.canUpdate);
+  switch (u.state) {
+    case "checking":
+      return action ? { text: "Checking for updates…", busy: true, tone: "muted", action: false } : null;
+    case "downloading":
+      return { text: target ? `Updating to ${target}…` : "Updating…", busy: true, tone: "muted", action: false };
+    case "installed":
+      return {
+        text: target ? `Updating to ${target}…` : "Updating…",
+        busy: true,
+        tone: "muted",
+        title: "Installed. It restarts on the new version once no agent is running there.",
+        action: false,
+      };
+    case "updated": {
+      const at = u.at ? Date.parse(u.at) : NaN;
+      if (!Number.isNaN(at) && now - at > UPDATED_FOR_MS) return null;
+      const v = displayVersion(device.version || u.version);
+      return v ? { text: `Updated to ${v}`, busy: false, tone: "muted", title: u.message ? `Updated ${u.message}` : undefined, action: false } : null;
+    }
+    case "failed":
+      return {
+        text: latest ? `Update to ${latest} failed` : "Update failed",
+        busy: false,
+        tone: "warn",
+        title: u.message ? `${u.message}. It tries again later.` : "It tries again later.",
+        action,
+      };
+    case "rolled_back":
+      return {
+        text: `Went back from ${target || "the new version"}`,
+        busy: false,
+        tone: "warn",
+        title: u.message || undefined,
+        action,
+      };
+    case "available":
+      if (!latest) return null;
+      if (action || u.mode === "auto") {
+        return { text: `Update available · ${latest}`, busy: false, tone: "muted", title: u.message || undefined, action };
+      }
+      return {
+        text: `Update available · ${latest}`,
+        busy: false,
+        tone: "muted",
+        title: UPDATE_HINT[u.mode ?? "legacy"],
+        action: false,
+      };
+    default:
+      return null;
+  }
+}
+
+/** Why a device with a newer version available can't be updated from here. */
+const UPDATE_HINT: Record<NonNullable<PairedDeviceUpdateMode> | "legacy", string> = {
+  auto: "",
+  desktop: "The desktop app on that computer updates it.",
+  off: "Updates are off there (TON618_DAEMON_AUTO_UPDATE=0). Run ton618-daemon update on it.",
+  managed: "Installed by a package manager there; update it with that.",
+  dev: "It runs a development build.",
+  terminal: "It runs in a terminal. Run ton618-daemon update on it.",
+  legacy: "Its daemon is too old to update itself. Run the install command from Add a device on it once.",
+};
+
+type PairedDeviceUpdateMode = NonNullable<PairedDevice["update"]>["mode"];

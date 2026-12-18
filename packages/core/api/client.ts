@@ -2547,6 +2547,16 @@ export class Ton618ApiClient {
     });
   }
 
+  /**
+   * Ask a connected device to check for a new ton618-daemon now and install it (TON-198); it
+   * restarts on it once no agent is running. Owner or admin only.
+   */
+  updateDeviceDaemon(nodeId: string): Promise<PairedDevice> {
+    return this.request<PairedDevice>(`/api/devices/${enc(nodeId)}/update`, {
+      method: "POST",
+    });
+  }
+
   /** Revoke the device's token and disconnect it (an SSH host is removed). */
   revokeDevice(nodeId: string): Promise<void> {
     return this.request<void>(`/api/devices/${enc(nodeId)}`, {

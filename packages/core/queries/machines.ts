@@ -504,6 +504,22 @@ export function useUpdateDevice() {
   });
 }
 
+/** "Update now" on a device row (TON-198): the device checks and installs a new daemon. */
+export function useUpdateDeviceDaemon() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<PairedDevice, Error, string>({
+    mutationFn: (nodeId) => api.updateDeviceDaemon(nodeId),
+    onSuccess: (device) => {
+      queryClient.setQueryData<PairedDevice[]>(queryKeys.devices.list(), (prev) =>
+        Array.isArray(prev)
+          ? prev.map((d) => (d.nodeId === device.nodeId ? { ...d, ...device } : d))
+          : prev,
+      );
+    },
+  });
+}
+
 export function useRevokeDevice() {
   const api = useApi();
   const queryClient = useQueryClient();

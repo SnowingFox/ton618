@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -458,6 +459,11 @@ func runSaved(args []string) int {
 		}
 		return 2
 	}
+	// A version the self-update just installed gets one trial (TON-198): after too many failed
+	// starts the previous binary is put back before anything else can fail.
+	if *service != "" && trialOnStart(*configPath, newLogger().Printf) {
+		return 3 // the service manager starts the restored binary
+	}
 	saved, err := loadSavedConfig(*configPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -569,36 +575,73 @@ func waitForLock(ctx context.Context, configPath string, saved savedConfig, runs
 }
 
 func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL, kind, runsAs, label string, logger *log.Logger) int {
+	bin, binErr := daemonBinaryPath()
+	mode, reason, target := decideUpdateMode(modeInput{
+		Binary: bin, Version: version, RunsAs: runsAs, Service: label != "" && binErr == nil, ManagedBy: saved.ManagedBy,
+	})
+	if binErr != nil {
+		mode, reason = modeDev, binErr.Error()
+	}
 	state := newStateWriter(statePathFor(configPath), daemonState{
-		PID:       os.Getpid(),
-		RunsAs:    runsAs,
-		Label:     label,
-		NodeID:    saved.NodeID,
-		Server:    saved.Server,
-		Version:   version,
-		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		PID:        os.Getpid(),
+		RunsAs:     runsAs,
+		Label:      label,
+		NodeID:     saved.NodeID,
+		Server:     saved.Server,
+		Version:    version,
+		StartedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+		UpdateMode: string(mode),
 	})
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
-	upgraded := false
+	var upgraded atomic.Bool
+	restartOnNewVersion := func() {
+		upgraded.Store(true)
+		cancelRun()
+	}
 
 	var client *node.DaemonClient
+	upd := newUpdater(updaterConfig{
+		ConfigPath: configPath,
+		Server:     saved.Server,
+		Mode:       mode,
+		Reason:     reason,
+		Binary:     target,
+		Logf:       logger.Printf,
+		Report: func(st updateStatus) {
+			state.update(func(s *daemonState) { cp := st; s.Update = &cp })
+			if client != nil {
+				client.SendEvent("update.status", st.eventData())
+			}
+		},
+		Connected: func() bool { return client != nil && client.Connected() },
+	})
+	upd.initialStatus()
+
 	client = node.NewDaemonClient(node.DaemonConfig{
-		ServerWSURL:    wsURL,
-		NodeID:         saved.NodeID,
-		WorkspaceID:    saved.WorkspaceID,
-		Name:           saved.Name,
-		SSHControlDir:  config.DefaultSSHControlDir(),
-		WorktreeRoot:   config.ExpandHome("~/.ton618/worktrees"),
-		Logger:         logger,
-		Token:          saved.Token,
-		Kind:           kind,
-		Version:        version,
-		RunsAs:         runsAs,
-		Metrics:        node.NewHostMetrics("", ""),
-		OnConnected:    func(context.Context) { state.connected() },
+		ServerWSURL:   wsURL,
+		NodeID:        saved.NodeID,
+		WorkspaceID:   saved.WorkspaceID,
+		Name:          saved.Name,
+		SSHControlDir: config.DefaultSSHControlDir(),
+		WorktreeRoot:  config.ExpandHome("~/.ton618/worktrees"),
+		Logger:        logger,
+		Token:         saved.Token,
+		Kind:          kind,
+		Version:       version,
+		RunsAs:        runsAs,
+		UpdateMode:    string(mode),
+		Metrics:       node.NewHostMetrics("", ""),
+		OnConnected: func(context.Context) {
+			state.connected()
+			upd.markConnected()
+			if st, ok := upd.lastStatus(); ok {
+				client.SendEvent("update.status", st.eventData())
+			}
+		},
 		OnDisconnected: state.disconnected,
+		OnUpdateCheck:  upd.requestNow,
 		RetryAfter: func(err error) time.Duration {
 			if err != nil && tokenRejected(err.Error()) {
 				return revokedRetry
@@ -608,27 +651,30 @@ func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL,
 	})
 
 	// A service restarts itself on a new binary once it is idle (install.sh, an update).
-	if label != "" {
-		if bin, err := daemonBinaryPath(); err == nil {
-			go binaryWatcher{
-				path:      bin,
-				idle:      func() bool { return client.ActiveWork() == 0 },
-				verify:    verifyBinary,
-				onPending: func() { state.update(func(st *daemonState) { st.UpgradePending = true }) },
-				restart: func() {
-					logger.Printf("restarting on the new version")
-					upgraded = true
-					cancelRun()
-				},
-				logf: logger.Printf,
-			}.run(runCtx)
-		}
+	if label != "" && binErr == nil {
+		go binaryWatcher{
+			path:      bin,
+			idle:      func() bool { return client.ActiveWork() == 0 },
+			verify:    verifyBinary,
+			onPending: func() { state.update(func(st *daemonState) { st.UpgradePending = true }) },
+			restart: func() {
+				upd.startRestartWatchdog(label, configPath)
+				logger.Printf("restarting on the new version")
+				restartOnNewVersion()
+			},
+			logf: logger.Printf,
+		}.run(runCtx)
+		go upd.watchTrial(runCtx, func() bool { return client.ActiveWork() == 0 }, func() {
+			logger.Printf("restarting on the previous version")
+			restartOnNewVersion()
+		})
 	}
+	go upd.run(runCtx)
 
-	logger.Printf("starting %s node %s %s (server=%s, %s)", kind, saved.NodeID, version, wsURL, runsAs)
+	logger.Printf("starting %s node %s %s (server=%s, %s, updates: %s)", kind, saved.NodeID, version, wsURL, runsAs, mode)
 	err := client.RunWithReconnect(runCtx)
 	state.stopped()
-	if upgraded {
+	if upgraded.Load() {
 		// Exit non-zero: launchd KeepAlive and systemd Restart=always start the new binary.
 		return 3
 	}

@@ -238,6 +238,41 @@ export interface PairedDevice {
   runsAs?: "service" | "desktop" | "terminal" | "ssh";
   /** Set for an SSH host. */
   ssh?: PairedDeviceSSH;
+  /** Its ton618-daemon version (live while connected, else the last one it connected with). */
+  version?: string;
+  /** Self-update state and the latest version (TON-198). Absent for SSH hosts. */
+  update?: PairedDeviceUpdate;
+}
+
+/**
+ * A device daemon's self-update (TON-198). The daemon checks every 6 hours, installs a new
+ * release once verified and restarts on it when no agent is running.
+ */
+export interface PairedDeviceUpdate {
+  /**
+   * How it gets new versions: `auto` (updates itself), `desktop` (the desktop app does),
+   * `off` (TON618_DAEMON_AUTO_UPDATE=0), `managed` (a package manager), `dev` (a development
+   * build), `terminal` (a foreground run). Absent for daemons from before self-update.
+   */
+  mode?: "auto" | "desktop" | "off" | "managed" | "dev" | "terminal";
+  /** The daemon's last report, or `available` when the server knows a newer version. */
+  state?:
+    | "checking"
+    | "downloading"
+    | "up_to_date"
+    | "available"
+    | "installed"
+    | "updated"
+    | "failed"
+    | "rolled_back"
+    | "disabled";
+  latest?: string;
+  /** The version being installed, installed, updated to, or rolled back from. */
+  version?: string;
+  message?: string;
+  at?: string;
+  /** Online and updating itself, so "Update now" works. */
+  canUpdate?: boolean;
 }
 
 /**

@@ -325,6 +325,11 @@ func (n *RemoteDaemonNode) writeFrame(f Frame) error {
 	return n.conn.WriteJSON(f)
 }
 
+// Call sends a request frame to the daemon and waits for its reply (an error reply is an error).
+func (n *RemoteDaemonNode) Call(ctx context.Context, frameType string, payload any) (Frame, error) {
+	return n.callRPC(ctx, frameType, payload)
+}
+
 func (n *RemoteDaemonNode) callRPC(ctx context.Context, frameType string, payload any) (Frame, error) {
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc

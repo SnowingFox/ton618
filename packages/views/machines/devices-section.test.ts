@@ -7,6 +7,8 @@ import {
   DEVICE_TERMINAL_DOCS_URL,
   deviceRowView,
   deviceSetupState,
+  deviceUpdateView,
+  displayVersion,
   resolveThisComputerView,
   sshHostAddress,
 } from "./add-device-model";
@@ -183,5 +185,59 @@ describe("SSH host rows (TON-160)", () => {
     ).toMatchObject({ state: "offline", label: "Offline", detail: "can't reach host" });
     expect(sshHostAddress(ssh)).toBe("dev@gpu.example.com:2222");
     expect(sshHostAddress({ host: "h", port: 22, user: "u" })).toBe("u@h");
+  });
+});
+
+describe("Device daemon updates (TON-198)", () => {
+  const online = { online: true, kind: "device" as const, version: "v0.2.1" };
+
+  test("quiet while current; no line for SSH hosts or daemons that report nothing", () => {
+    expect(deviceUpdateView({ ...online, update: { mode: "auto", state: "up_to_date", latest: "v0.2.1", canUpdate: true } })).toBeNull();
+    expect(deviceUpdateView({ ...online, update: undefined })).toBeNull();
+    expect(deviceUpdateView({ online: true, kind: "ssh", update: { state: "available", latest: "v0.2.2" } })).toBeNull();
+    expect(displayVersion("0.2.1")).toBe("v0.2.1");
+    expect(displayVersion("v0.2.1")).toBe("v0.2.1");
+  });
+
+  test("Update available offers Update now only when the device updates itself", () => {
+    expect(deviceUpdateView({ ...online, update: { mode: "auto", state: "available", latest: "v0.2.2", canUpdate: true } })).toMatchObject({
+      text: "Update available · v0.2.2",
+      action: true,
+      busy: false,
+    });
+    const desktop = deviceUpdateView({ ...online, update: { mode: "desktop", state: "available", latest: "v0.2.2" } });
+    expect(desktop).toMatchObject({ text: "Update available · v0.2.2", action: false });
+    expect(desktop?.title).toContain("desktop app");
+    const legacy = deviceUpdateView({ ...online, update: { state: "available", latest: "v0.2.2" } });
+    expect(legacy?.action).toBe(false);
+    expect(legacy?.title).toContain("too old");
+    expect(deviceUpdateView({ ...online, online: false, update: { mode: "auto", state: "available", latest: "v0.2.2" } })).toBeNull();
+  });
+
+  test("Updating… shimmers while it downloads or waits for its agents; Updated to vX for a day", () => {
+    expect(deviceUpdateView({ ...online, update: { mode: "auto", state: "downloading", version: "v0.2.2", canUpdate: true } })).toMatchObject({
+      text: "Updating to v0.2.2…",
+      busy: true,
+      action: false,
+    });
+    const installed = deviceUpdateView({ ...online, update: { mode: "auto", state: "installed", version: "v0.2.2", canUpdate: true } });
+    expect(installed).toMatchObject({ text: "Updating to v0.2.2…", busy: true });
+    expect(installed?.title).toContain("no agent is running");
+    const now = Date.parse("2026-12-18T12:00:00Z");
+    const updated = { ...online, version: "v0.2.2", update: { mode: "auto" as const, state: "updated" as const, version: "v0.2.2", at: "2026-12-18T10:00:00Z" } };
+    expect(deviceUpdateView(updated, now)).toMatchObject({ text: "Updated to v0.2.2", busy: false });
+    expect(deviceUpdateView(updated, now + 2 * 24 * 3600 * 1000)).toBeNull();
+  });
+
+  test("a failed update or a rollback reads in a restrained warning tone", () => {
+    expect(deviceUpdateView({ ...online, update: { mode: "auto", state: "failed", latest: "v0.2.2", message: "checksum mismatch", canUpdate: true } })).toMatchObject({
+      text: "Update to v0.2.2 failed",
+      tone: "warn",
+      action: true,
+    });
+    expect(deviceUpdateView({ ...online, update: { mode: "auto", state: "rolled_back", version: "v0.2.2", message: "it did not connect within 1m0s" } })).toMatchObject({
+      text: "Went back from v0.2.2",
+      tone: "warn",
+    });
   });
 });

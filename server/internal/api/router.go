@@ -119,6 +119,9 @@ type Server struct {
 	nodeRenewMu sync.Mutex
 	nodeRenewed map[string]time.Time
 	connectors  *connectors.Manager
+	// Daemon self-update (TON-198): the cached latest release and each device's last report.
+	daemonReleases *daemonReleases
+	deviceUpdates  deviceUpdates
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
 	larkRegOnce   sync.Once
@@ -207,6 +210,7 @@ func NewServer(deps Dependencies) *Server {
 		jobs:                  deps.Jobs,
 		gateway:               deps.Gateway,
 		updates:               newUpdateChecker(),
+		daemonReleases:        newDaemonReleases(),
 		browserHost:           deps.BrowserHost,
 		reloadFn:              deps.ReloadFn,
 		healthMetaFn:          deps.HealthMetaFn,
@@ -667,6 +671,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
 		api.Get("/desktop/download", s.handleDesktopDownload)
+		api.Get("/daemon/release", s.handleDaemonRelease)
 		api.Get("/updates", s.handleGetUpdates)
 		api.Post("/updates/check", s.handleCheckUpdates)
 
@@ -738,6 +743,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/devices", s.handleListDevices)
 		api.Get("/devices/{nodeId}/facts", s.handleDeviceFacts)
 		api.Patch("/devices/{nodeId}", s.handleUpdateDevice)
+		api.Post("/devices/{nodeId}/update", s.handleDeviceUpdate)
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 		s.mountSSHHostRoutes(api)
 

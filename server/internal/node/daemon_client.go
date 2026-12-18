@@ -65,6 +65,11 @@ type DaemonConfig struct {
 	// RetryAfter, when set and returning > 0, replaces the reconnect backoff for that error
 	// (TON-143: a revoked token waits minutes, not seconds, between attempts).
 	RetryAfter func(err error) time.Duration
+	// UpdateMode is sent in node.register (TON-198, see RegisterPayload.UpdateMode).
+	UpdateMode string
+	// OnUpdateCheck answers node.update_check (the server's "Update now"). Nil: the daemon
+	// refuses, saying it does not update itself.
+	OnUpdateCheck func(UpdateCheckPayload) UpdateCheckResultPayload
 }
 
 // MaxDetachedStreamBuffer caps the output kept per stream while it is detached from the server.
@@ -243,6 +248,7 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		Generation:   c.cfg.Generation,
 		Version:      c.cfg.Version,
 		RunsAs:       c.cfg.RunsAs,
+		UpdateMode:   c.cfg.UpdateMode,
 	}, "")
 	if err != nil {
 		return err
@@ -379,6 +385,29 @@ func (c *DaemonClient) clearSession(s *daemonSession) {
 		c.sessChange = make(chan struct{})
 	}
 	c.sessMu.Unlock()
+}
+
+// Connected reports whether the daemon has a live session with the server.
+func (c *DaemonClient) Connected() bool {
+	c.sessMu.Lock()
+	defer c.sessMu.Unlock()
+	return c.sess != nil
+}
+
+// SendEvent sends a node.event on the live session. It reports false when the daemon is not
+// connected (the event is dropped).
+func (c *DaemonClient) SendEvent(typ string, data map[string]any) bool {
+	c.sessMu.Lock()
+	sess := c.sess
+	c.sessMu.Unlock()
+	if sess == nil {
+		return false
+	}
+	f, err := marshalFrame("", FrameNodeEvent, NodeEventPayload{Type: typ, Data: data}, "")
+	if err != nil {
+		return false
+	}
+	return sess.writeFrame(f) == nil
 }
 
 // RequestCredential asks the server for a git credential (node.credential), waiting up to
@@ -766,9 +795,24 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameDiscoverDocker:
 		go s.handleDiscoverDocker(f)
 
+	case FrameUpdateCheck:
+		go s.handleUpdateCheck(f)
+
 	case FrameCredentialResult, FrameGitIdentityResult, FrameError, FramePong:
 		s.deliver(f)
 	}
+}
+
+// handleUpdateCheck answers node.update_check (TON-198) with the daemon's OnUpdateCheck.
+func (s *daemonSession) handleUpdateCheck(f Frame) {
+	var req UpdateCheckPayload
+	_ = json.Unmarshal(f.Payload, &req)
+	out := UpdateCheckResultPayload{Mode: s.client.cfg.UpdateMode, Message: "this daemon does not update itself"}
+	if fn := s.client.cfg.OnUpdateCheck; fn != nil {
+		out = fn(req)
+	}
+	resp, _ := marshalFrame(f.ID, FrameUpdateCheckResult, out, "")
+	_ = s.writeFrame(resp)
 }
 
 func (s *daemonSession) handleExecOnce(f Frame) {

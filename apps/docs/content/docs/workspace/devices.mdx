@@ -37,13 +37,14 @@ The `--key` is a single-use setup key (valid for 15 minutes) that carries your a
 
 | Command | What it does |
 | --- | --- |
-| `ton618-daemon status` | Pairing, service and connection |
+| `ton618-daemon status` | Pairing, service, connection, version and the last update check |
+| `ton618-daemon update [--check]` | Check for a new version and install it (`--check` only checks, `--rollback` goes back one version) |
 | `ton618-daemon stop` / `start` | Take the computer offline (it stays off after a reboot) / bring it back |
 | `ton618-daemon restart` | Restart the service |
 | `ton618-daemon logs [-f]` | The daemon's log |
 | `ton618-daemon uninstall` | Remove the service and the saved pairing (revoke the device in **Devices** to remove it from your account too) |
 
-When install.sh puts a new `ton618-daemon` in place, the running service notices and restarts on it once no agent is running on the computer. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
+The service keeps itself up to date: it checks for a new release every 6 hours and restarts on it once no agent is running on the computer (see [Updates](/docs/get-started/install#updates)). When install.sh or anything else puts a new `ton618-daemon` in place, it restarts on that the same way. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
 
 The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), or from the server itself when it hosts its own builds (`TON618_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
 

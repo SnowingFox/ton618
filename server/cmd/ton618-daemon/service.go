@@ -185,8 +185,8 @@ func defaultLogPath(label string) string {
 
 // captureEnv is the environment the service gets: the PATH of the shell that installed it
 // (agents need claude, codex, git, gh, ssh, docker...) plus the usual tool directories, and
-// locale and proxy settings. Nothing else from the shell is copied, so no secrets end up in
-// the service file.
+// locale and proxy settings, and TON618_DAEMON_AUTO_UPDATE (TON-198). Nothing else from the
+// shell is copied, so no secrets end up in the service file.
 func captureEnv(getenv func(string) string, home string) map[string]string {
 	env := map[string]string{}
 	dirs := strings.Split(getenv("PATH"), string(os.PathListSeparator))
@@ -206,7 +206,8 @@ func captureEnv(getenv func(string) string, home string) map[string]string {
 	env["PATH"] = strings.Join(path, string(os.PathListSeparator))
 	for _, k := range []string{"LANG", "LC_ALL", "LC_CTYPE",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-		"http_proxy", "https_proxy", "no_proxy", "all_proxy"} {
+		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		autoUpdateEnv, updateDelayEnv} {
 		if v := getenv(k); v != "" {
 			env[k] = v
 		}
