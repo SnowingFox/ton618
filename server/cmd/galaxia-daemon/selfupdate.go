@@ -59,6 +59,12 @@ const (
 	autoUpdateEnv = "GALAXIA_DAEMON_AUTO_UPDATE"
 	// updateDelayEnv (a duration) sets when the first automatic check runs; smoke tests use it.
 	updateDelayEnv = "GALAXIA_DAEMON_UPDATE_DELAY"
+
+	// Pre-rename (TON-187) names of the two variables above. A v0.2.x service file sets these,
+	// so they are still read (the new name wins) and still copied into a reinstalled service:
+	// an opt-out made before the rename must keep working.
+	legacyAutoUpdateEnv  = "TON618_DAEMON_AUTO_UPDATE"
+	legacyUpdateDelayEnv = "TON618_DAEMON_UPDATE_DELAY"
 )
 
 // updateMode is how this daemon gets new versions (sent to the server as RegisterPayload.UpdateMode).
@@ -99,8 +105,15 @@ func decideUpdateMode(in modeInput) (mode updateMode, reason, target string) {
 	if real, err := filepath.EvalSymlinks(in.Binary); err == nil {
 		target = real
 	}
-	if v := strings.ToLower(strings.TrimSpace(getenv(autoUpdateEnv))); v == "0" || v == "false" || v == "off" || v == "no" {
-		mode, reason = modeOff, autoUpdateEnv+"="+getenv(autoUpdateEnv)
+	for _, name := range []string{autoUpdateEnv, legacyAutoUpdateEnv} {
+		raw := getenv(name)
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if v := strings.ToLower(strings.TrimSpace(raw)); v == "0" || v == "false" || v == "off" || v == "no" {
+			mode, reason = modeOff, name+"="+raw
+		}
+		break // the first name that is set decides (GALAXIA_ wins over the pre-rename name)
 	}
 	switch {
 	case in.RunsAs == "desktop" || in.ManagedBy == "desktop" || desktopOwnedPath(target):
@@ -461,7 +474,11 @@ func newUpdater(c updaterConfig) *updater {
 		kick:        make(chan bool, 1),
 		connectedCh: make(chan struct{}),
 	}
-	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(updateDelayEnv))); err == nil && d > 0 {
+	delay := strings.TrimSpace(os.Getenv(updateDelayEnv))
+	if delay == "" {
+		delay = strings.TrimSpace(os.Getenv(legacyUpdateDelayEnv))
+	}
+	if d, err := time.ParseDuration(delay); err == nil && d > 0 {
 		u.firstDelay = d
 	}
 	if u.logf == nil {

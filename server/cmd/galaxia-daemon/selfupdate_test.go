@@ -293,11 +293,11 @@ func TestSelfUpdateUpToDateAndForeignURLs(t *testing.T) {
 	}
 	src := newReleaseSource("https://galaxia.example")
 	for url, ok := range map[string]bool{
-		"https://galaxia.example/downloads/daemon/galaxia-daemon-linux-amd64":                true,
+		"https://galaxia.example/downloads/daemon/galaxia-daemon-linux-amd64":            true,
 		"https://github.com/SnowingFox/ton618/releases/download/v0.2.2/galaxia-daemon-x": true,
-		"http://galaxia.example/downloads/daemon/x":                                         false,
+		"http://galaxia.example/downloads/daemon/x":                                      false,
 		"https://evil.example/galaxia-daemon":                                            false,
-		"https://github.com/SnowingFox/ton618/archive/main.zip":                         false,
+		"https://github.com/SnowingFox/ton618/archive/main.zip":                          false,
 	} {
 		if src.allowed(url) != ok {
 			t.Errorf("allowed(%s) = %v", url, !ok)
@@ -593,5 +593,43 @@ func TestUpdateStoreConcurrentChanges(t *testing.T) {
 	wg.Wait()
 	if got := (&updateStore{path: path}).load().Failures; got != 20 {
 		t.Fatalf("failures = %d, want 20 (lost updates)", got)
+	}
+}
+
+// TON-187: a v0.2.x service was installed with TON618_DAEMON_AUTO_UPDATE=0. After the rename the
+// opt-out must still hold, a reinstalled service keeps it, and the new name wins when both are set.
+func TestAutoUpdateOptOutReadsThePreRenameName(t *testing.T) {
+	base := modeInput{Binary: "/usr/local/bin/galaxia-daemon", Version: "v0.3.0", RunsAs: "service", Service: true,
+		Writable: func(string) error { return nil }}
+	in := base
+	in.Getenv = func(k string) string {
+		if k == legacyAutoUpdateEnv {
+			return "0"
+		}
+		return ""
+	}
+	if m, reason, _ := decideUpdateMode(in); m != modeOff || !strings.Contains(reason, legacyAutoUpdateEnv) {
+		t.Fatalf("legacy opt-out = %s (%s), want off", m, reason)
+	}
+	in.Getenv = func(k string) string {
+		switch k {
+		case autoUpdateEnv:
+			return "1"
+		case legacyAutoUpdateEnv:
+			return "0"
+		}
+		return ""
+	}
+	if m, _, _ := decideUpdateMode(in); m == modeOff {
+		t.Fatalf("%s=1 must win over %s=0", autoUpdateEnv, legacyAutoUpdateEnv)
+	}
+	got := captureEnv(func(k string) string {
+		if k == legacyAutoUpdateEnv {
+			return "0"
+		}
+		return ""
+	}, "/home/me")
+	if got[legacyAutoUpdateEnv] != "0" {
+		t.Fatalf("a reinstalled service must keep %s: %v", legacyAutoUpdateEnv, got)
 	}
 }

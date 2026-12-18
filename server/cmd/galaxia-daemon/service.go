@@ -223,7 +223,7 @@ func captureEnv(getenv func(string) string, home string) map[string]string {
 	for _, k := range []string{"LANG", "LC_ALL", "LC_CTYPE",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
-		autoUpdateEnv, updateDelayEnv} {
+		autoUpdateEnv, updateDelayEnv, legacyAutoUpdateEnv, legacyUpdateDelayEnv} {
 		if v := getenv(k); v != "" {
 			env[k] = v
 		}
