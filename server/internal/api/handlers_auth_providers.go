@@ -75,6 +75,12 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	api.Get("/invitations/pending", s.handleListPendingInvitations)
 	api.Post("/invitations/{id}/accept", s.handleAcceptInvitation)
 	api.Post("/invitations/{id}/decline", s.handleDeclineInvitation)
+	// Invite links (TON-197): the token only ever travels in POST bodies, never in a path.
+	api.Get("/workspaces/{id}/invite-links", s.handleListWorkspaceInviteLinks)
+	api.Post("/workspaces/{id}/invite-links", s.handleCreateWorkspaceInviteLink)
+	api.Delete("/workspaces/{id}/invite-links/{linkId}", s.handleRevokeWorkspaceInviteLink)
+	api.Post("/invite-links/lookup", s.handleLookupInviteLink)
+	api.Post("/invite-links/accept", s.handleAcceptInviteLink)
 
 	// Shared & personal Skills (importable from ~/.claude, ~/.codex, ~/.agents & synced to machines)
 	api.Get("/skills", s.handleListWorkspaceSkills)

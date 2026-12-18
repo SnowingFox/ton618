@@ -39,14 +39,27 @@ A GitHub account without a verified primary email gets an account of its own. To
 | Role | Can |
 | --- | --- |
 | **Owner** | Everything, including granting or removing the owner role. The last owner cannot be demoted or removed. |
-| **Admin** | Workspace settings, invitations, member roles and removal, shared devices and pool nodes, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
+| **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices and pool nodes, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
 | **Member** | Work: threads, captains, issues, projects, personal devices and keys. |
 
 Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Cloud machine hosts (pool nodes) stay with the workspace. Their open app windows, desktop app and `ton` sessions stop receiving the workspace's live updates at once.
 
+## Invite links
+
+**Settings → Workspace & Members → Invite link**: admins create a link to share in chat or anywhere else.
+
+- Pick the role (*Member* or *Admin*), when it expires (1, 7 or 30 days; 7 by default) and, optionally, how many people may use it.
+- **Create link** copies it. The list shows each live link with its role, uses and expiry; **Copy** copies it again and **Revoke** stops it at once.
+- Whoever opens the link signs in first if needed and comes back to it. They see the workspace, who invited them and the role, then **Accept** (they join) or **Decline** (nothing changes).
+- Expiry, the use limit and revocation are checked on the server. Someone an admin removed can't come back with a link made before the removal; a new link or an email invitation lets them back.
+- The link's secret part is after `#`, so browsers never send it to a server and it doesn't show up in server logs. ton618 keeps only a hash of it, plus a copy sealed with the server's secret key so admins can copy the link again. Treat a link like a password: anyone who has it can ask to join until it expires, is used up or is revoked.
+- Accepting is rate-limited, and API keys can't create, list or use links.
+
+Creating a link turns a personal workspace into a team.
+
 ## Invitations
 
-**Settings → Workspace & Members → Invitations**: invite teammates by email. They get a link (`/invitations?invite=…`) to join with the role you chose. Sending an invitation turns a personal workspace into a team.
+**Settings → Workspace & Members → Invitations**: invite teammates by email address with the role you chose. When the server sends email, they get a link (`/invitations?invite=…`); either way they see the invitation when they sign in with that address. Sending an invitation turns a personal workspace into a team.
 
 ## Private threads
 
@@ -54,4 +67,4 @@ A team workspace has a **default thread visibility** (*Workspace* or *Private*) 
 
 ## Workspace settings
 
-**Settings → Workspace & Members** holds the workspace name, kind (personal or team), privacy defaults, members and invitations.
+**Settings → Workspace & Members** holds the workspace name, kind (personal or team), privacy defaults, members, invite links and invitations.

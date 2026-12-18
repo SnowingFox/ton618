@@ -315,6 +315,9 @@ type AuthProviders struct {
 	Google        bool   `json:"google"`
 	Email         bool   `json:"email"`
 	EmailProvider string `json:"emailProvider,omitempty"`
+	// InviteEmails: this server sends email (a real mail provider), so an email invitation
+	// reaches the person; otherwise they find it when they sign in with that address (TON-197).
+	InviteEmails bool `json:"inviteEmails"`
 	// Password: username + password sign-in is on (TON618_PASSWORD_SIGNIN, testing only).
 	Password      bool `json:"password"`
 	StripeEnabled bool `json:"stripeEnabled"`
@@ -338,6 +341,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		BillingCheckout: s.checkoutMode(),
 		DevAuth:         s.devAuth,
 	}
+	out.InviteEmails = s.mailer != nil && s.mailer.ProviderName() != "dev_log"
 	// The mail provider is only worth naming when email sign-in is offered.
 	if out.Email && s.mailer != nil {
 		out.EmailProvider = s.mailer.ProviderName()

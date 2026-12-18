@@ -159,6 +159,8 @@ export interface AuthProviders {
   google?: boolean;
   email?: boolean;
   emailProvider?: string;
+  /** This server sends email, so an email invitation reaches the person (TON-197). */
+  inviteEmails?: boolean;
   /** Username + password sign-in (TON618_PASSWORD_SIGNIN, a testing convenience; off by default). */
   password?: boolean;
   stripeEnabled?: boolean;
@@ -283,6 +285,37 @@ export interface WorkspaceInvitation {
   invitedByName?: string;
   expiresAt: string;
   createdAt: string;
+}
+
+/** An admin's invite link for a workspace (TON-197). Admins only. */
+export interface WorkspaceInviteLink {
+  id: string;
+  workspaceId: string;
+  role: "admin" | "member";
+  /** The link to share (/invite#<token>). Missing when this server can't show it again. */
+  url?: string;
+  expiresAt: string;
+  /** Unset = no limit. */
+  maxUses?: number;
+  useCount: number;
+  createdByName?: string;
+  createdAt: string;
+}
+
+/** What someone who opened an invite link sees (POST /api/invite-links/lookup|accept). */
+export interface InviteLinkInfo {
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug: string;
+  role: "admin" | "member";
+  invitedByName?: string;
+  invitedByAvatarUrl?: string;
+  expiresAt: string;
+  memberCount: number;
+  /** The caller is already in this workspace. */
+  alreadyMember: boolean;
+  /** accept only: this call added the caller. */
+  joined?: boolean;
 }
 
 export interface OnboardingCompleteInput {

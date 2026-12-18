@@ -60,10 +60,11 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "personal",
     groupLabel: "Personal",
     title: "Workspace & Members",
-    description: "Workspace name, personal vs team privacy defaults, members, and email invitations.",
+    description: "Workspace name, personal vs team privacy defaults, members, invite links and email invitations.",
     rows: [
       { title: "Workspace profile", keywords: ["workspace", "team", "personal", "privacy", "private", "visibility"] },
       { title: "Members & roles", keywords: ["members", "owner", "admin", "member", "team", "permissions"] },
+      { title: "Invite link", keywords: ["invite", "link", "share", "join", "teammate", "revoke"] },
       { title: "Invitations", keywords: ["invite", "email", "join", "teammate"] },
     ],
   },
