@@ -21,11 +21,13 @@ import {
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useTargets,
+  useThreadCloudUsage,
   useThreadSandbox,
   useUpdateThread,
   useWhoAmI,
   type CloudConfig,
   type CloudSandbox,
+  type CloudThreadUsage,
   type ExecutionTarget,
   type PullRequestInfo,
   type Thread,
@@ -49,19 +51,17 @@ import {
   toast,
 } from "@ton618/ui";
 import {
+  cloudFooterRows,
   cloudFooterState,
-  cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
-  formatCloudCost,
   formatCloudSize,
-  formatIdleAfter,
-  formatRetention,
-  formatUntil,
   isCloudSandboxLive,
   runtimeSwitchError,
   isCloudSandboxTicking,
+  shortRequestId,
 } from "../cloud/cloud-model";
+import { CopyableId } from "../cloud/cloud-state";
 import { CloudStateMark } from "../cloud/cloud-state";
 import { PullRequestBadge } from "../git/pr-badge";
 import { useNavigation } from "../navigation";
@@ -92,11 +92,20 @@ export function CloudTargetFooter({
   const [view, setView] = React.useState<"summary" | "runtime">("summary");
   const sandboxQuery = useThreadSandbox(thread.id);
   const configQuery = useCloudConfig();
+  // The thread's sandboxes (count, cost) and its newest one, live or ended: refetched while the
+  // popover is open so it follows a sandbox that ended or a new one that started (TON-209).
+  const usageQuery = useThreadCloudUsage(thread.id, { enabled: open, refetchInterval: open ? 15_000 : false });
   const sandbox = sandboxQuery.data ?? null;
   const state = cloudFooterState(sandbox, sandboxStatus?.stage);
   const failedStage = sandboxStatus?.stage === "failed";
   const ticking = Boolean(sandbox && isCloudSandboxTicking(sandbox));
-  const now = useNow(1000, open && ticking);
+  // Ticks while open: "Running for" counts up and "Ends in" counts down between server updates.
+  const now = useNow(1000, open && (ticking || Boolean(sandbox?.expiresAt)));
+  const { refetch: refetchSandbox } = sandboxQuery;
+  // A sandbox that started or ended while the popover was closed: refresh on open.
+  React.useEffect(() => {
+    if (open) void refetchSandbox();
+  }, [open, refetchSandbox]);
 
   if (sandboxQuery.isLoading && !sandboxStatus) return <CloudFooterSkeleton />;
 
@@ -192,6 +201,7 @@ export function CloudTargetFooter({
           <CloudFooterSummary
             thread={thread}
             sandbox={sandbox}
+            usage={usageQuery.data}
             config={configQuery.data}
             sandboxStatus={sandboxStatus}
             branch={effectiveBranch}
@@ -222,9 +232,10 @@ export function CloudFooterSkeleton(): React.JSX.Element {
   );
 }
 
-function CloudFooterSummary({
+export function CloudFooterSummary({
   thread,
   sandbox,
+  usage,
   config,
   sandboxStatus,
   branch,
@@ -235,6 +246,7 @@ function CloudFooterSummary({
 }: {
   thread: Thread;
   sandbox: CloudSandbox | null;
+  usage?: CloudThreadUsage;
   config: CloudConfig | undefined;
   sandboxStatus?: TurnRecord["sandboxStatus"];
   branch?: string;
@@ -252,11 +264,9 @@ function CloudFooterSummary({
     ? formatCloudSize(live, sizes)
     : formatCloudSize({ size: config?.defaultSize }, sizes);
   const provider = live ? cloudServiceLabel(live) : config?.provider?.label;
-  const idle = formatIdleAfter(config?.limits.idleAfterSeconds);
-  // E2B default: the sandbox ends at the idle timeout; `pause` keeps it resumable instead.
-  const pauses = config?.limits.idleAction === "pause";
-  const retention = formatRetention(config?.limits.pausedRetentionSeconds);
   const starting = sandboxStatus && sandboxStatus.stage !== "ready" && sandboxStatus.stage !== "failed";
+  const latest = usage?.latest ?? null;
+  const ended = !live && latest && !isCloudSandboxLive(latest) && !starting ? latest : null;
 
   let badge: React.ReactNode;
   if (starting) {
@@ -273,36 +283,24 @@ function CloudFooterSummary({
         <span>{meta.label}</span>
       </span>
     );
+  } else if (ended) {
+    badge = <span className="text-muted-foreground-2">Ended</span>;
   } else {
     badge = <span className="text-muted-foreground-2">Not started</span>;
   }
 
-  const rows: { label: string; value: React.ReactNode }[] = [];
-  if (live && isCloudSandboxTicking(live)) {
-    rows.push({ label: "Running for", value: <DurationRoll ms={cloudRunMs(live, now)} /> });
-    if (live.expiresAt && !live.busy) rows.push({ label: pauses ? "Pauses" : "Ends", value: formatUntil(live.expiresAt, now) });
-    else if (idle) rows.push({ label: pauses ? "Pauses after" : "Ends after", value: idle });
-  } else if (live && live.display === "paused") {
-    rows.push({ label: "Resumes", value: "on your next message" });
-    if (live.expiresAt) rows.push({ label: "Deleted", value: formatUntil(live.expiresAt, now) });
-  } else if (live?.unavailable) {
-    rows.push({ label: "Service", value: live.serviceProblem || "unreachable" });
-  } else if (!live) {
-    rows.push({ label: "Next message", value: "starts a sandbox" });
-    if (idle) rows.push({ label: pauses ? "Pauses after" : "Ends after", value: idle });
-  }
-  if (live && (live.runs > 0 || live.costMicros > 0)) {
-    rows.push({
-      label: "This sandbox",
-      value: [
-        live.runs > 0 ? `${live.runs} ${live.runs === 1 ? "run" : "runs"}` : "",
-        live.costMicros > 0 ? formatCloudCost(live.costMicros) : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    });
-  }
-  if (!live && pauses && retention) rows.push({ label: "Kept paused", value: retention });
+  const rows = cloudFooterRows({
+    live,
+    latest,
+    usage,
+    idleAction: config?.limits.idleAction,
+    idleAfterSeconds: config?.limits.idleAfterSeconds,
+    pausedRetentionSeconds: config?.limits.pausedRetentionSeconds,
+    starting: Boolean(starting),
+    now,
+  });
+  // The sandbox the rows describe (its id and request id, for debugging).
+  const shown = live ?? ended;
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -341,13 +339,27 @@ function CloudFooterSummary({
       </div>
 
       {rows.length > 0 && (
-        <dl className="flex flex-col gap-1 border-b-[0.5px] border-border-1 px-3.5 py-2.5 text-caption">
+        <dl
+          data-slot="footer-cloud-rows"
+          data-sandbox-id={shown?.id ?? ""}
+          className="flex flex-col gap-1 border-b-[0.5px] border-border-1 px-3.5 py-2.5 text-caption"
+        >
           {rows.map((r) => (
-            <div key={r.label} className="flex items-baseline justify-between gap-3">
+            <div key={r.key} data-row={r.key} className="flex items-baseline justify-between gap-3">
               <dt className="shrink-0 text-muted-foreground-2">{r.label}</dt>
-              <dd className="min-w-0 truncate text-right text-foreground/85 tabular-nums">{r.value}</dd>
+              <dd className="min-w-0 truncate text-right text-foreground/85 tabular-nums">
+                {r.kind === "duration" ? <DurationRoll ms={r.ms ?? 0} /> : r.text}
+              </dd>
             </div>
           ))}
+          {shown?.requestId && (
+            <div data-row="request" className="flex items-baseline justify-between gap-3">
+              <dt className="shrink-0 text-muted-foreground-2">Request</dt>
+              <dd className="min-w-0 text-right text-muted-foreground-1">
+                <CopyableId value={shown.requestId} display={shortRequestId(shown.requestId)} label="Request ID" className="text-[12px]" />
+              </dd>
+            </div>
+          )}
         </dl>
       )}
 
@@ -357,7 +369,7 @@ function CloudFooterSummary({
           data-slot="footer-cloud-history"
           onClick={() => {
             onClose();
-            nav.push(live ? `/devices/cloud/${encodeURIComponent(live.id)}` : `/devices/cloud`);
+            nav.push(shown ? `/devices/cloud/${encodeURIComponent(shown.id)}` : `/devices/cloud`);
           }}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
         >

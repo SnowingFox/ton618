@@ -2,6 +2,7 @@ import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import type {
   CloudAdminOverview,
   CloudConfig,
+  CloudThreadUsage,
   CloudMetricsRange,
   CloudService,
   CloudServiceInput,
@@ -3422,6 +3423,16 @@ export class Ton618ApiClient {
   // Cloud sandboxes (TON-203). docs/cloud/CONTRACT.md
   getCloudConfig(signal?: AbortSignal): Promise<CloudConfig> {
     return this.request<CloudConfig>("/api/cloud", { signal });
+  }
+
+  /** The workspace's default sandbox size (owners/admins; "" = the deployment default). */
+  setCloudDefaultSize(size: string): Promise<CloudConfig> {
+    return this.request<CloudConfig>("/api/cloud/default-size", { method: "PATCH", body: { size } });
+  }
+
+  /** Every sandbox the thread used and its newest one, live or ended (TON-209). */
+  getThreadCloudUsage(threadId: string, signal?: AbortSignal): Promise<CloudThreadUsage> {
+    return this.request<CloudThreadUsage>(`/api/threads/${enc(threadId)}/cloud-usage`, { signal });
   }
 
   async listCloudSandboxes(params?: ListCloudSandboxesParams, signal?: AbortSignal): Promise<CloudSandboxPage> {

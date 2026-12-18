@@ -5,6 +5,7 @@ import type {
   CloudSandboxEvent,
   CloudSandboxStateFilter,
   CloudSize,
+  CloudThreadUsage,
   CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
@@ -839,4 +840,88 @@ export function runtimeSwitchError(err: unknown): { quiet: boolean; message: str
   }
   if (e?.status === 403) return { quiet: true, message: "Only people who can edit this thread can move it." };
   return { quiet: false, message: e?.message || "Couldn't switch where this thread runs." };
+}
+
+// ---------------------------------------------------------------------------
+// Composer footer popover (TON-209: it follows the thread's current sandbox)
+// ---------------------------------------------------------------------------
+
+export interface CloudFooterRow {
+  key: string;
+  label: string;
+  /** "duration" rows render a ticking DurationRoll of `ms`; the rest are text. */
+  kind: "text" | "duration";
+  text?: string;
+  ms?: number;
+}
+
+/**
+ * The popover's rows for the thread's current sandbox (live) or, after it ended, its newest one:
+ * "Running for" (ticking), "Ends in" (moves with the keep-alive), "Ended · idle timeout · the next
+ * message starts a new one", "This sandbox · 1 run · $0.03" and "This thread · 3 sandboxes ·
+ * $0.09" (TON-209: the popover used to keep showing a cached first sandbox).
+ */
+export function cloudFooterRows(input: {
+  live: CloudSandbox | null;
+  latest?: CloudSandbox | null;
+  usage?: Pick<CloudThreadUsage, "sandboxes" | "costMicros" | "showsCost"> | null;
+  idleAction?: "pause" | "kill";
+  idleAfterSeconds?: number;
+  pausedRetentionSeconds?: number;
+  starting?: boolean;
+  now: number;
+}): CloudFooterRow[] {
+  const { live, latest, usage, now } = input;
+  const pauses = input.idleAction === "pause";
+  const idle = formatIdleAfter(input.idleAfterSeconds);
+  const retention = formatRetention(input.pausedRetentionSeconds);
+  const rows: CloudFooterRow[] = [];
+  const text = (key: string, label: string, value: string) => {
+    if (value) rows.push({ key, label, kind: "text", text: value });
+  };
+  if (live && isCloudSandboxTicking(live)) {
+    rows.push({ key: "running", label: "Running for", kind: "duration", ms: cloudRunMs(live, now) });
+    if (live.busy) text("ends", pauses ? "Pauses" : "Ends", idle ? `${idle} after this turn` : "after this turn");
+    else if (live.expiresAt) text("ends", pauses ? "Pauses" : "Ends", formatUntil(live.expiresAt, now));
+    else if (idle) text("ends", pauses ? "Pauses after" : "Ends after", idle);
+  } else if (live && live.display === "paused") {
+    text("resumes", "Resumes", "on your next message");
+    if (live.expiresAt) text("deleted", "Deleted", formatUntil(live.expiresAt, now));
+  } else if (live?.unavailable) {
+    text("service", "Service", live.serviceProblem || "unreachable");
+  } else if (live && live.display === "starting") {
+    text("starting", "Starting", live.state === "resuming" ? "resuming the sandbox" : "a new sandbox");
+  } else if (!live && !input.starting) {
+    const ended = latest && !isCloudSandboxLive(latest) ? latest : null;
+    if (ended) {
+      const why = cloudEndReasonLabel(ended.endReason).toLowerCase();
+      const at = ended.endedAt ? formatUntil(ended.endedAt, now) : "";
+      text("ended", "Ended", [why, at].filter(Boolean).join(" · "));
+      text("next", "Next message", "starts a new one");
+    } else {
+      text("next", "Next message", "starts a sandbox");
+      if (idle) text("ends", pauses ? "Pauses after" : "Ends after", idle);
+    }
+  }
+  const sb = live ?? (latest && !isCloudSandboxLive(latest) ? latest : null);
+  if (sb && (sb.runs > 0 || sb.costMicros > 0)) {
+    text(
+      "sandbox",
+      "This sandbox",
+      [sb.runs > 0 ? `${sb.runs} ${sb.runs === 1 ? "run" : "runs"}` : "", sb.costMicros > 0 ? formatCloudCost(sb.costMicros) : ""]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  }
+  if (usage && usage.sandboxes > 1) {
+    text(
+      "thread",
+      "This thread",
+      [`${usage.sandboxes} sandboxes`, usage.showsCost && usage.costMicros > 0 ? formatCloudCost(usage.costMicros) : ""]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  }
+  if (!live && pauses && retention && !rows.some((r) => r.key === "ended")) text("kept", "Kept paused", retention);
+  return rows;
 }
