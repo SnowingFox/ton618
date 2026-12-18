@@ -54,6 +54,13 @@ const (
 	// generation closes their socket.
 	FrameNodeDrain = "node.drain"
 
+	// FrameUpdateCheck (server → daemon request, TON-198): check for a new release now and
+	// install it (the "Update now" action on a device). The daemon answers at once with
+	// node.update_check.result (UpdateCheckResultPayload) and reports progress as node.event
+	// "update.status". Only daemons that register an UpdateMode understand it.
+	FrameUpdateCheck       = "node.update_check"
+	FrameUpdateCheckResult = "node.update_check.result"
+
 	FramePing  = "ping"
 	FramePong  = "pong"
 	FrameError = "error"
@@ -84,6 +91,29 @@ type RegisterPayload struct {
 	Version    string `json:"version,omitempty"`
 	// RunsAs is how the daemon is kept running (TON-143): service | desktop | terminal.
 	RunsAs string `json:"runsAs,omitempty"`
+	// UpdateMode is how this daemon gets new versions (TON-198): auto (it updates itself),
+	// desktop (the desktop app updates it), off (TON618_DAEMON_AUTO_UPDATE=0), managed (a
+	// package manager, or a directory it can't write), dev (a development build) or terminal (a
+	// foreground run). Empty for daemons from before self-update; only "auto" accepts
+	// node.update_check.
+	UpdateMode string `json:"updateMode,omitempty"`
+}
+
+// UpdateCheckPayload is node.update_check (server → daemon).
+type UpdateCheckPayload struct {
+	// RequestedBy is the user who asked (logged on the device).
+	RequestedBy string `json:"requestedBy,omitempty"`
+}
+
+// UpdateCheckResultPayload is the daemon's immediate answer to node.update_check.
+type UpdateCheckResultPayload struct {
+	Accepted bool   `json:"accepted"`
+	Mode     string `json:"mode,omitempty"`
+	// State is what the daemon is doing now: checking, or installed (a new version is in place
+	// and the daemon restarts on it once no agent is running).
+	State   string `json:"state,omitempty"`
+	Version string `json:"version,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // MetricsPayload is a periodic resource sample from a daemon (machine mode: cgroup v2 of the

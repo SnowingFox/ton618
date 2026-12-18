@@ -27,8 +27,12 @@ type daemonState struct {
 	DisconnectedAt string `json:"disconnectedAt,omitempty"`
 	LastError      string `json:"lastError,omitempty"`
 	// UpgradePending: a new binary is installed; the daemon restarts on it once idle.
-	UpgradePending bool   `json:"upgradePending,omitempty"`
-	UpdatedAt      string `json:"updatedAt,omitempty"`
+	UpgradePending bool `json:"upgradePending,omitempty"`
+	// UpdateMode and Update are the self-update (TON-198): how this daemon gets new versions and
+	// what it last did about it.
+	UpdateMode string        `json:"updateMode,omitempty"`
+	Update     *updateStatus `json:"update,omitempty"`
+	UpdatedAt  string        `json:"updatedAt,omitempty"`
 }
 
 func statePathFor(configPath string) string {
@@ -188,6 +192,9 @@ func (b binaryWatcher) run(ctx context.Context) {
 					b.logf("the new binary does not run (%v); staying on this version", err)
 				}
 				base, pending = cur, false
+				continue
+			}
+			if !b.idle() { // work arrived while the new binary was checked
 				continue
 			}
 		}

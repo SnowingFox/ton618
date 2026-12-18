@@ -95,6 +95,38 @@ curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 
 Then copy the connect command from **Devices → Add a device**. Read [Devices & pairing](/docs/workspace/devices) for setup keys, approval codes, hosting cloud machines and personal vs shared devices.
 
+### Updates
+
+A daemon kept running by its background service (`ton618-daemon pair`, or the install line with `--server`) updates itself. Soon after it starts and then every 6 hours it asks the server it is paired with for the latest version, which is the server's own build when it hosts one (`TON618_DOWNLOADS_DIR/daemon`) or else the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), the same source install.sh uses. When there is a newer one, the daemon:
+
+1. downloads the build for its OS and CPU next to its binary;
+2. checks its sha256 against the release's `ton618-daemon-checksums.txt` (and GitHub's own digest of the file), then runs `version` on it;
+3. renames it over the current binary and keeps the old one as `ton618-daemon.bak`;
+4. restarts on it once no agent is running on the computer. A running turn is never interrupted.
+
+The new version gets one trial: it is kept once it has stayed connected for 30 seconds. If it stops right after starting three times, or the old version was connected but the new one doesn't reach the server within 60 seconds (while the server itself answers), the `.bak` goes back and the daemon restarts on it, again only once no agent is running. A watchdog left by the old version covers a new binary that can't start at all. A version that was rolled back isn't tried again automatically for a day; **Update now** tries it anyway. A failed download or check is retried after 30 minutes, then 1, 2 and 4 hours, and so on, up to once a day. Every step is in `ton618-daemon logs`.
+
+**Devices** shows each computer's daemon version, and a quiet line when there is news: **Update available · v0.2.2**, **Updating to v0.2.2…** or **Updated to v0.2.2**. The device's owner (an admin, for a shared device) can choose **Update now** there to make it check at once.
+
+By hand, on the computer:
+
+```bash
+ton618-daemon status            # version, the latest version and the last check
+ton618-daemon update --check    # is there a new version?
+ton618-daemon update            # install it now (the service restarts on it once idle)
+ton618-daemon update --rollback # go back to the previous version (ton618-daemon.bak)
+```
+
+It doesn't update itself when:
+
+- **the desktop app runs it.** The app ships its own daemon and updates it together with the app;
+- **a package manager installed it,** or its directory isn't writable (Homebrew, `/usr/bin`, Nix). Update it with that package manager;
+- **it is a development build** (`git describe` with commits after the tag, or `dev`);
+- **it runs in a terminal** (`ton618-daemon run`, `pair --foreground`). Nothing would restart it, so run `ton618-daemon update` yourself;
+- **you turned it off** with `TON618_DAEMON_AUTO_UPDATE=0`. The service keeps the value it was installed with: set it, then run `ton618-daemon pair --server <url>` (again, on a computer that is already paired; it only refreshes the service). `ton618-daemon update` still works by hand.
+
+Daemons from before automatic updates (v0.2.1 and older) update once more by hand: run the install line from **Add a device** on the computer again.
+
 ## Agent CLIs
 
 ton618 drives these binaries on whichever target a thread runs on. Install and sign in to at least one:

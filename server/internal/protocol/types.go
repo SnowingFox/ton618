@@ -786,6 +786,9 @@ type NodeInfo struct {
 	// RunsAs is how a connected daemon is kept running (TON-143): service | desktop |
 	// terminal; empty for older daemons. Live only (not stored).
 	RunsAs string `json:"runsAs,omitempty"`
+	// UpdateMode is how a connected daemon gets new versions (TON-198): auto | desktop | off |
+	// managed | dev | terminal; empty for older daemons. Live only (not stored).
+	UpdateMode string `json:"updateMode,omitempty"`
 }
 
 // TargetKind matches @ton618/core/protocol TargetKind.

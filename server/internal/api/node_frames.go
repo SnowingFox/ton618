@@ -171,6 +171,9 @@ func (s *Server) HandleNodeFrame(id node.NodeIdentity, f node.Frame) (any, error
 		if id.Generation != 0 {
 			data["generation"] = id.Generation
 		}
+		if typ == "update.status" {
+			s.recordUpdateStatus(id, ev.Data)
+		}
 		severity := "info"
 		if strings.Contains(typ, "oom") || strings.Contains(typ, "error") || strings.Contains(typ, "fail") {
 			severity = "warn"

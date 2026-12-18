@@ -35,6 +35,7 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/logout":           true,
 	"/api/auth/providers":        true,
 	"/api/desktop/download":      true, // where this server's desktop app comes from (TON-190)
+	"/api/daemon/release":        true, // the daemon build devices update to (TON-198)
 	"/api/webhooks/stripe":       true,
 	// GitHub returns here from authorize/install pages; a single-use KV state, the browser's
 	// binding cookie and its session bind the flow (TON-117).

@@ -91,6 +91,8 @@ build-server:
 # Release assets for `curl -fsSL https://ton618.ai-skills.sh/install.sh | sh` (TON-89): static
 # ton618-daemon binaries, their sha256 sums and the install script, in dist/daemon. Upload them
 # to the GitHub release: gh release upload <tag> dist/daemon/* --clobber
+# Self-updating daemons (TON-198) install these and check that `version` prints the release, so
+# build them from the tagged commit.
 DAEMON_DIST := dist/daemon
 DAEMON_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 release-daemon:
@@ -102,6 +104,8 @@ release-daemon:
 	done; done
 	cp apps/site/public/install.sh $(DAEMON_DIST)/install.sh
 	cd $(DAEMON_DIST) && shasum -a 256 ton618-daemon-* > ton618-daemon-checksums.txt
+	@# A server hosting these itself (TON618_DOWNLOADS_DIR/daemon) offers this version (TON-198).
+	echo "$(DAEMON_VERSION)" > $(DAEMON_DIST)/ton618-daemon-version.txt
 	@cat $(DAEMON_DIST)/ton618-daemon-checksums.txt
 
 build-cli:

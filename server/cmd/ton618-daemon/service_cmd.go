@@ -62,6 +62,7 @@ type statusReport struct {
 	UnitPath   string        `json:"unitPath,omitempty"`
 	Svc        serviceStatus `json:"serviceStatus"`
 	Daemon     *daemonState  `json:"daemon,omitempty"` // the running daemon, if any
+	Update     updateReport  `json:"update"`           // self-update (TON-198)
 	LogPath    string        `json:"logPath,omitempty"`
 	Problem    string        `json:"problem,omitempty"`
 }
@@ -82,6 +83,11 @@ func collectStatus(configPath, label string) statusReport {
 	if st, err := readState(statePathFor(configPath)); err == nil && st.live() {
 		rep.Daemon = &st
 	}
+	var saved *savedConfig
+	if cfg, err := loadSavedConfig(configPath); err == nil {
+		saved = &cfg
+	}
+	rep.Update = collectUpdate(configPath, saved, rep.Daemon, rep.Svc.Installed)
 	return rep
 }
 
@@ -143,6 +149,7 @@ func printStatus(w io.Writer, rep statusReport) {
 	} else if rep.Paired {
 		fmt.Fprintln(w, "Daemon:     not running. Start it with `ton618-daemon start`.")
 	}
+	printUpdate(w, rep.Update)
 	if rep.LogPath != "" {
 		fmt.Fprintf(w, "Log:        %s\n", rep.LogPath)
 	}

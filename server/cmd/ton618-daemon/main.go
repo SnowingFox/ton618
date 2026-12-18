@@ -92,6 +92,7 @@ func runDaemonMode(args []string) int {
 		Kind:          *kindFlag,
 		Version:       version,
 		RunsAs:        envOrDefault("TON618_RUNS_AS", "desktop"),
+		UpdateMode:    string(modeDesktop), // the desktop app ships and updates this binary
 		Metrics:       node.NewHostMetrics("", ""),
 	})
 

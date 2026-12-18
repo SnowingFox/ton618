@@ -13,6 +13,7 @@ import {
   useRejectPairing,
   useRevokeDevice,
   useUpdateDevice,
+  useUpdateDeviceDaemon,
   type DesktopArch,
   type DesktopDownload,
   type DesktopOS,
@@ -52,6 +53,8 @@ import { deviceOfflineHint } from "./device-offline-hint";
 import {
   DEVICE_TERMINAL_DOCS_URL,
   deviceRowView,
+  deviceUpdateView,
+  displayVersion,
   sshHostAddress,
   resolveThisComputerView,
   type DeviceRowView,
@@ -523,9 +526,69 @@ function DeviceFix({
   );
 }
 
+/**
+ * The device's daemon version and, when there is news, its quiet update line (TON-198):
+ * "v0.2.1 · Update available · v0.2.2  Update now", "Updating to v0.2.2…", "Updated to v0.2.2".
+ * Update now is a ghost action for whoever may manage the device (owner, or an admin for shared).
+ */
+function DeviceUpdateLine({ device, canManage }: { device: PairedDevice; canManage: boolean }): React.JSX.Element | null {
+  const updateDaemon = useUpdateDeviceDaemon();
+  const view = deviceUpdateView(device);
+  if (!view) return null;
+  const withAction = view.action && canManage;
+  const latest = displayVersion(device.update?.latest || device.update?.version);
+  const run = () =>
+    updateDaemon.mutate(device.nodeId, {
+      onSuccess: () => toast.success(`${device.name} is updating`),
+      onError: (err) => toast.error(err.message),
+    });
+  const actionTitle = "Check for the new version now. It restarts on it once no agent is running there.";
+  return (
+    <>
+      {/* Phones: the address is hidden while there is news, so the line starts here. */}
+      <span aria-hidden="true" className="max-sm:hidden"> · </span>
+      <span
+        data-slot="device-update"
+        title={view.title}
+        className={cn(
+          "font-sans",
+          view.busy && "ton-shimmer",
+          view.tone === "warn" ? "text-warning-fg" : "text-muted-foreground-1",
+          // Phones: only room for one thing, the action when there is one.
+          withAction && "max-sm:hidden",
+        )}
+      >
+        {view.text}
+      </span>
+      {withAction && (
+        <>
+          <span aria-hidden="true" className="max-sm:hidden">{"  "}</span>
+          <SetupStateAction
+            className="font-sans text-micro max-sm:hidden"
+            disabled={updateDaemon.isPending}
+            title={actionTitle}
+            onClick={run}
+          >
+            {updateDaemon.isPending ? "Asking…" : "Update now"}
+          </SetupStateAction>
+          <SetupStateAction
+            className="font-sans text-micro sm:hidden"
+            disabled={updateDaemon.isPending}
+            title={`${view.text}. ${actionTitle}`}
+            onClick={run}
+          >
+            {updateDaemon.isPending ? "Asking…" : latest ? `Update to ${latest}` : "Update now"}
+          </SetupStateAction>
+        </>
+      )}
+    </>
+  );
+}
+
 function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
   const update = useUpdateDevice();
   const canShare = useCanShareDevices();
+  const canManage = useCanManageDevice(device);
   const revoke = useRevokeDevice();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [keyOpen, setKeyOpen] = React.useState(false);
@@ -583,7 +646,11 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
             )
           ) : (
             <>
-              {device.hostname} · {device.os}/{device.arch}
+              <span className={cn(deviceUpdateView(device) && "max-sm:hidden")}>
+                {device.hostname} · {device.os}/{device.arch}
+                {device.version && <> · {displayVersion(device.version)}</>}
+              </span>
+              <DeviceUpdateLine device={device} canManage={canManage} />
             </>
           )}
         </div>
@@ -709,6 +776,19 @@ function DeviceRowSkeleton(): React.JSX.Element {
       <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
     </div>
   );
+}
+
+/** Whether the caller may manage this device (rename, revoke, update): its owner when it is
+ * personal, else admins and whoever added it. Mirrors canManageDevice on the server. */
+function useCanManageDevice(device: Pick<PairedDevice, "access" | "kind" | "ownerUserId">): boolean {
+  const me = useAuthMe();
+  const isAdmin = useCanShareDevices();
+  const data = me.data;
+  if (!data) return false;
+  if (data.kind === "local_owner") return true;
+  const personal = device.kind !== "pool" && device.access !== "shared" && Boolean(device.ownerUserId);
+  const mine = Boolean(data.userId) && device.ownerUserId === data.userId;
+  return personal ? mine : isAdmin || mine;
 }
 
 /** Whether the caller may share devices (admins, owners, the local owner). */
