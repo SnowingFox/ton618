@@ -1,0 +1,523 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// Project folders (TON-194): one project, up to protocol.MaxProjectFolders local folders. The
+// primary is the thread's working directory (the project's own TargetID + Cwd and Locations);
+// the others are extra roots the agent reads and edits in place. Like locations, the server only
+// records paths; the code stays on the machines.
+
+// projectFoldersFor builds Project.Folders for the caller (pure; unit-tested): the primary first,
+// its paths = the project's locations, then every extra folder in order with its paths on the
+// machines the caller may use. A project without folder rows (made by an older build) gets its
+// one implicit primary.
+func projectFoldersFor(p protocol.Project, rows []db.ProjectFolderRow, usable locationTargets) []protocol.ProjectFolder {
+	primaryPaths := make([]protocol.ProjectFolderPath, 0, len(p.Locations))
+	for _, l := range p.Locations {
+		primaryPaths = append(primaryPaths, protocol.ProjectFolderPath{TargetID: l.TargetID, Path: l.Path})
+	}
+	out := make([]protocol.ProjectFolder, 0, len(rows)+1)
+	havePrimary := false
+	for _, r := range rows {
+		if r.Primary {
+			havePrimary = true
+			out = append(out, protocol.ProjectFolder{ID: r.ID, Name: r.Name, Primary: true, Paths: primaryPaths})
+			break
+		}
+	}
+	if !havePrimary {
+		if strings.TrimSpace(p.Cwd) == "" && len(rows) == 0 {
+			// A cloud project with no extra folders has no local folder at all.
+			return nil
+		}
+		out = append(out, protocol.ProjectFolder{
+			ID:      "pf-" + p.ID,
+			Name:    db.FolderNameFromPath(p.Cwd, p.Name),
+			Primary: true,
+			Paths:   primaryPaths,
+		})
+	}
+	for _, r := range rows {
+		if r.Primary {
+			continue
+		}
+		paths := make([]protocol.ProjectFolderPath, 0, len(r.Paths))
+		for _, fp := range r.Paths {
+			if _, ok := usable[fp.TargetID]; ok {
+				paths = append(paths, fp)
+			}
+		}
+		out = append(out, protocol.ProjectFolder{ID: r.ID, Name: r.Name, RepoURL: r.RepoURL, Paths: paths})
+	}
+	return out
+}
+
+// withProjectFolders fills Folders (after Locations) on every project, one query for all.
+func (s *Server) withProjectFolders(ctx context.Context, projects []protocol.Project, usable locationTargets) {
+	ids := make([]string, 0, len(projects))
+	for _, p := range projects {
+		ids = append(ids, p.ID)
+	}
+	byProject, err := s.db.ListProjectFolders(ctx, ids)
+	if err != nil {
+		byProject = nil
+	}
+	for i := range projects {
+		projects[i].Folders = projectFoldersFor(projects[i], byProject[projects[i].ID], usable)
+	}
+}
+
+// folderCount is how many folders a project has (the implicit primary counts).
+func (s *Server) folderCount(ctx context.Context, proj protocol.Project) (int, []db.ProjectFolderRow, error) {
+	rows, err := s.db.ProjectFolders(ctx, proj.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	n := len(rows)
+	hasPrimary := false
+	for _, r := range rows {
+		if r.Primary {
+			hasPrimary = true
+		}
+	}
+	if !hasPrimary {
+		n++
+	}
+	return n, rows, nil
+}
+
+func writeTooManyFolders(w http.ResponseWriter) {
+	writeError(w, http.StatusUnprocessableEntity, "too_many_folders",
+		fmt.Sprintf("A project has at most %d folders.", protocol.MaxProjectFolders))
+}
+
+// samePathOnTarget reports whether a and b are the same folder on one machine (trailing slashes
+// and "~/" vs the absolute home form aside, as far as the server can tell without asking).
+func samePathOnTarget(a, b string) bool {
+	return sameDirPath(a, b)
+}
+
+type folderInput struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// resolveFolderOnTarget checks one picked folder on the machine: it must exist there (the server
+// never creates folders here). It returns the path to record (what the person picked, a relative
+// one pinned to its absolute form) and the repository it is a checkout of, if any.
+func resolveFolderOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (string, string, bool) {
+	exists, resolved := dirExistsOnTarget(ctx, execTarget, path)
+	if !exists {
+		return "", "", false
+	}
+	if resolved != "" && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
+		path = resolved
+	}
+	return path, folderRemote(ctx, execTarget, path), true
+}
+
+// folderRemote is the folder's origin URL with credentials stripped, "" for a plain folder.
+func folderRemote(ctx context.Context, execTarget target.ExecutionTarget, path string) string {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{
+		Command: `p=` + target.ShellPathExpr(path) + `; git -C "$p" remote get-url origin 2>/dev/null`,
+		Shell:   true,
+		Timeout: 5 * time.Second,
+	})
+	if err != nil || res == nil || res.ExitCode != 0 {
+		return ""
+	}
+	remote := target.SanitizeRemoteURL(strings.TrimSpace(res.Stdout))
+	if target.ValidateRepoURL(remote) != nil {
+		return "" // a local path or file:// remote is no repository to clone elsewhere
+	}
+	return remote
+}
+
+// projectFolderExec resolves the caller's machine for folder operations: a device or SSH host
+// they may use (never a cloud machine, whose checkouts are per thread), online.
+func (s *Server) projectFolderExec(w http.ResponseWriter, r *http.Request, targetID string) (protocol.ExecutionTarget, target.ExecutionTarget, bool) {
+	ctx := r.Context()
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "targetId is required")
+		return protocol.ExecutionTarget{}, nil, false
+	}
+	tgtCfg, err := s.db.GetTarget(ctx, targetID)
+	if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return protocol.ExecutionTarget{}, nil, false
+	}
+	if tgtCfg.MachineID != "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "cloud machines check projects out per thread; pick one of your devices")
+		return protocol.ExecutionTarget{}, nil, false
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
+		return protocol.ExecutionTarget{}, nil, false
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
+		return protocol.ExecutionTarget{}, nil, false
+	}
+	return tgtCfg, execTarget, true
+}
+
+// writeProject answers with the fresh project for the caller and tells every client.
+func (s *Server) writeProject(w http.ResponseWriter, r *http.Request, projectID string, status int) {
+	fresh, err := s.db.GetProject(r.Context(), projectID)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	s.broadcastProjectsUpdated(fresh.WorkspaceID)
+	writeJSON(w, status, s.withProjectLocationsOne(r, fresh))
+}
+
+// GET /api/projects/{id}/folders: the project's folders for the caller.
+func (s *Server) handleListProjectFolders(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, proj).Folders)
+}
+
+// POST /api/projects/{id}/folders {targetId, folders:[{path, name?}]}: adds extra folders that
+// exist on one of the caller's machines, in order. 422 past MaxProjectFolders (nothing added);
+// 409 for a folder the project already has there.
+func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		TargetID string        `json:"targetId"`
+		Folders  []folderInput `json:"folders"`
+		// Path/Name: one folder, the short form.
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Path) != "" {
+		in.Folders = append(in.Folders, folderInput{Path: in.Path, Name: in.Name})
+	}
+	if len(in.Folders) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "folders is required")
+		return
+	}
+	ctx := r.Context()
+	count, rows, err := s.folderCount(ctx, proj)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	if count+len(in.Folders) > protocol.MaxProjectFolders {
+		writeTooManyFolders(w)
+		return
+	}
+	for _, f := range in.Folders {
+		if err := target.ValidateTargetPath(strings.TrimSpace(f.Path)); err != nil || strings.TrimSpace(f.Path) == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "path: must be absolute or start with ~/")
+			return
+		}
+	}
+	tgtCfg, execTarget, ok := s.projectFolderExec(w, r, in.TargetID)
+	if !ok {
+		return
+	}
+	// What the project already has on this machine (primary + extras), for duplicates.
+	taken := []string{}
+	if p := s.projectCwdOnTarget(ctx, proj, tgtCfg.ID); p != "" {
+		taken = append(taken, p)
+	}
+	for _, row := range rows {
+		for _, fp := range row.Paths {
+			if fp.TargetID == tgtCfg.ID {
+				taken = append(taken, fp.Path)
+			}
+		}
+	}
+	add := make([]db.ProjectFolderInput, 0, len(in.Folders))
+	for _, f := range in.Folders {
+		path := strings.TrimSpace(f.Path)
+		for _, t := range taken {
+			if samePathOnTarget(t, path) {
+				writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
+				return
+			}
+		}
+		resolved, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
+		if !exists {
+			writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
+			return
+		}
+		for _, t := range taken {
+			if samePathOnTarget(t, resolved) {
+				writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
+				return
+			}
+		}
+		taken = append(taken, resolved)
+		name := strings.TrimSpace(f.Name)
+		if name == "" {
+			name = db.FolderNameFromPath(resolved, path)
+		}
+		add = append(add, db.ProjectFolderInput{Name: name, TargetID: tgtCfg.ID, Path: resolved, RepoURL: remote})
+	}
+	if _, err := s.db.AddProjectFolders(ctx, proj.ID, add); err != nil {
+		if errors.Is(err, db.ErrTooManyFolders) {
+			writeTooManyFolders(w)
+			return
+		}
+		handleDBError(w, err, "project not found")
+		return
+	}
+	s.writeProject(w, r, proj.ID, http.StatusOK)
+}
+
+// DELETE /api/projects/{id}/folders/{folderId}: removes an extra folder from the project (files
+// stay). The primary can't be removed: make another folder primary first.
+func (s *Server) handleRemoveProjectFolder(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
+	_, rows, err := s.folderCount(r.Context(), proj)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	for _, row := range rows {
+		if row.ID == folderID && row.Primary {
+			writeError(w, http.StatusConflict, "primary_folder", "This is the primary folder. Make another folder primary first.")
+			return
+		}
+	}
+	if folderID == "pf-"+proj.ID {
+		writeError(w, http.StatusConflict, "primary_folder", "This is the primary folder. Make another folder primary first.")
+		return
+	}
+	if err := s.db.RemoveProjectFolder(r.Context(), proj.ID, folderID); err != nil {
+		handleDBError(w, err, "folder not found")
+		return
+	}
+	s.writeProject(w, r, proj.ID, http.StatusOK)
+}
+
+// POST /api/projects/{id}/folders/{folderId}/primary {targetId?}: makes the folder the primary
+// (the thread working directory). The project's home moves to a machine where the folder is: the
+// current home machine when it is there, else targetId, else the first one the caller may use.
+func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		TargetID string `json:"targetId"`
+	}
+	_ = decodeJSON(r, &in)
+	ctx := r.Context()
+	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
+	withFolders := s.withProjectLocationsOne(r, proj)
+	var folder *protocol.ProjectFolder
+	for i := range withFolders.Folders {
+		if withFolders.Folders[i].ID == folderID {
+			folder = &withFolders.Folders[i]
+		}
+	}
+	if folder == nil {
+		writeError(w, http.StatusNotFound, "not_found", "folder not found")
+		return
+	}
+	if folder.Primary {
+		s.writeProject(w, r, proj.ID, http.StatusOK)
+		return
+	}
+	home := ""
+	for _, want := range []string{strings.TrimSpace(proj.TargetID), strings.TrimSpace(in.TargetID)} {
+		if want == "" {
+			continue
+		}
+		for _, p := range folder.Paths {
+			if p.TargetID == want {
+				home = want
+				break
+			}
+		}
+		if home != "" {
+			break
+		}
+	}
+	if home == "" && len(folder.Paths) > 0 {
+		home = folder.Paths[0].TargetID
+	}
+	if home == "" {
+		writeError(w, http.StatusConflict, "folder_not_here", "That folder isn't on any of your machines yet. Locate it first.")
+		return
+	}
+	if err := s.db.SwapPrimaryFolder(ctx, proj.ID, folderID, home); err != nil {
+		handleDBError(w, err, "folder not found")
+		return
+	}
+	s.writeProject(w, r, proj.ID, http.StatusOK)
+}
+
+// PUT /api/projects/{id}/folders/{folderId}/paths/{targetId} {path}: records where the folder is
+// on one of the caller's machines (Locate on a "Not on <machine>" row). The primary's paths are
+// the project's locations (POST /locations); this sets extra folders only.
+func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		Path string `json:"path"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	ctx := r.Context()
+	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
+	_, rows, err := s.folderCount(ctx, proj)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	var row *db.ProjectFolderRow
+	for i := range rows {
+		if rows[i].ID == folderID {
+			row = &rows[i]
+		}
+	}
+	if row == nil {
+		writeError(w, http.StatusNotFound, "not_found", "folder not found")
+		return
+	}
+	if row.Primary {
+		writeError(w, http.StatusConflict, "primary_folder", "The primary folder's machines are the project's locations.")
+		return
+	}
+	path := strings.TrimSpace(in.Path)
+	if path == "" || target.ValidateTargetPath(path) != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "path: must be absolute or start with ~/")
+		return
+	}
+	tgtCfg, execTarget, ok := s.projectFolderExec(w, r, chi.URLParam(r, "targetId"))
+	if !ok {
+		return
+	}
+	resolved, _, exists := resolveFolderOnTarget(ctx, execTarget, path)
+	if !exists {
+		writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
+		return
+	}
+	if err := s.db.PutProjectFolderPath(ctx, folderID, tgtCfg.ID, resolved); err != nil {
+		handleDBError(w, err, "folder not found")
+		return
+	}
+	s.writeProject(w, r, proj.ID, http.StatusOK)
+}
+
+// DELETE /api/projects/{id}/folders/{folderId}/paths/{targetId}: forgets where an extra folder
+// is on one machine (files stay); the folder shows "Not on <machine>" there.
+func (s *Server) handleDeleteProjectFolderPath(w http.ResponseWriter, r *http.Request) {
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
+	targetID := strings.TrimSpace(chi.URLParam(r, "targetId"))
+	tgtCfg, err := s.db.GetTarget(ctx, targetID)
+	if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
+	_, rows, err := s.folderCount(ctx, proj)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == folderID && !row.Primary {
+			found = true
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "not_found", "folder not found")
+		return
+	}
+	if err := s.db.DeleteProjectFolderPath(ctx, folderID, targetID); err != nil {
+		handleDBError(w, err, "folder not found")
+		return
+	}
+	s.writeProject(w, r, proj.ID, http.StatusOK)
+}
+
+// resolveExtraFolders checks the extra folders given at create time (POST /api/projects
+// folders[1:]) on the project's machine before the project exists, so a missing one creates
+// nothing. Duplicates of the primary or of each other are dropped.
+func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget, targetID, primary string, extra []string) ([]db.ProjectFolderInput, error) {
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	if execTarget == nil {
+		return nil, errors.New("Your device is offline")
+	}
+	taken := []string{primary}
+	add := make([]db.ProjectFolderInput, 0, len(extra))
+	for _, raw := range extra {
+		path := strings.TrimSpace(raw)
+		if path == "" {
+			continue
+		}
+		dup := false
+		for _, t := range taken {
+			if samePathOnTarget(t, path) {
+				dup = true
+			}
+		}
+		if dup {
+			continue
+		}
+		resolved, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
+		if !exists {
+			return nil, fmt.Errorf("No folder at %s", path)
+		}
+		for _, t := range taken {
+			if samePathOnTarget(t, resolved) {
+				dup = true
+			}
+		}
+		if dup {
+			continue
+		}
+		taken = append(taken, resolved)
+		add = append(add, db.ProjectFolderInput{Name: db.FolderNameFromPath(resolved, path), TargetID: targetID, Path: resolved, RepoURL: remote})
+	}
+	return add, nil
+}

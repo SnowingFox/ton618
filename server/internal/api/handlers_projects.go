@@ -47,6 +47,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Empty (TON-161): a new, empty folder on one of the caller's devices (git-initialized),
 		// at ~/.ton618/workbench/<name> unless cwd says otherwise.
 		Empty bool `json:"empty"`
+		// Folders (TON-194): several existing folders on the target, in order. The first is the
+		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
+		Folders []string `json:"folders"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -68,6 +71,45 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 			return
+		}
+	}
+
+	folders := make([]string, 0, len(in.Folders))
+	for _, f := range in.Folders {
+		if f = strings.TrimSpace(f); f != "" {
+			folders = append(folders, f)
+		}
+	}
+	if len(folders) > protocol.MaxProjectFolders {
+		writeTooManyFolders(w)
+		return
+	}
+	if strings.TrimSpace(in.Cwd) == "" && len(folders) > 0 {
+		in.Cwd = folders[0]
+	}
+	var extraFolders []string
+	if len(folders) > 0 {
+		if !sameDirPath(folders[0], in.Cwd) {
+			// cwd given separately: it is the primary and every listed folder is an extra one.
+			extraFolders = folders
+		} else {
+			extraFolders = folders[1:]
+		}
+		if len(extraFolders)+1 > protocol.MaxProjectFolders {
+			writeTooManyFolders(w)
+			return
+		}
+		for _, f := range extraFolders {
+			if err := target.ValidateTargetPath(f); err != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", "folders: "+err.Error())
+				return
+			}
+		}
+		if in.Empty || strings.TrimSpace(in.RepoURL) != "" {
+			if len(extraFolders) > 0 {
+				writeError(w, http.StatusBadRequest, "validation_error", "several folders need existing folders on one machine")
+				return
+			}
 		}
 	}
 
@@ -232,6 +274,25 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 
+	// Extra folders must exist on the machine before anything is created.
+	var extraAdd []db.ProjectFolderInput
+	if len(extraFolders) > 0 {
+		if cloud {
+			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project has no local folders")
+			return
+		}
+		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders)
+		if ferr != nil {
+			if execTarget == nil {
+				writeError(w, http.StatusServiceUnavailable, "node_unavailable", ferr.Error())
+			} else {
+				writeError(w, http.StatusBadRequest, "path_missing", ferr.Error())
+			}
+			return
+		}
+		extraAdd = add
+	}
+
 	created, err := s.db.CreateProject(ctx, protocol.Project{
 		WorkspaceID:     wsID,
 		TargetID:        targetID,
@@ -252,6 +313,17 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "create project failed")
 		return
+	}
+	if len(extraAdd) > 0 {
+		if _, err := s.db.AddProjectFolders(ctx, created.ID, extraAdd); err != nil {
+			_ = s.db.DeleteProject(ctx, created.ID)
+			if errors.Is(err, db.ErrTooManyFolders) {
+				writeTooManyFolders(w)
+				return
+			}
+			handleDBError(w, err, "create project failed")
+			return
+		}
 	}
 	s.broadcastProjectsUpdated(wsID)
 	writeJSON(w, http.StatusCreated, s.withProjectLocationsOne(r, created))

@@ -86,6 +86,7 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 	for i := range projects {
 		projects[i].Locations = projectLocationsFor(projects[i], byProject[projects[i].ID], usable)
 	}
+	s.withProjectFolders(ctx, projects, usable)
 	return projects
 }
 
