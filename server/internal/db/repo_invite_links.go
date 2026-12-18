@@ -94,8 +94,17 @@ func (d *DB) CreateWorkspaceInviteLink(ctx context.Context, l WorkspaceInviteLin
 		}
 		enc = sealed
 	}
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return WorkspaceInviteLinkRow{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// One creator at a time per workspace, so concurrent creates can't pass the cap together.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('workspace_invite_links:' || $1))`, l.WorkspaceID); err != nil {
+		return WorkspaceInviteLinkRow{}, fmt.Errorf("lock invite links: %w", err)
+	}
 	var active int
-	if err := d.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM workspace_invite_links
 		WHERE workspace_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
 			AND (max_uses IS NULL OR use_count < max_uses)`, l.WorkspaceID).Scan(&active); err != nil {
@@ -104,11 +113,14 @@ func (d *DB) CreateWorkspaceInviteLink(ctx context.Context, l WorkspaceInviteLin
 	if active >= MaxActiveInviteLinks {
 		return WorkspaceInviteLinkRow{}, ErrConflict
 	}
-	if _, err := d.pool.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO workspace_invite_links (id, workspace_id, role, token_hash, token_enc, created_by_user_id, expires_at, max_uses, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
 		l.ID, l.WorkspaceID, l.Role, l.TokenHash, enc, l.CreatedByUserID, l.ExpiresAt.UTC(), l.MaxUses); err != nil {
 		return WorkspaceInviteLinkRow{}, fmt.Errorf("create invite link: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WorkspaceInviteLinkRow{}, err
 	}
 	out, err := d.scanInviteLink(d.pool.QueryRow(ctx, inviteLinkSelect+` WHERE l.id = $1`, l.ID))
 	if err != nil {

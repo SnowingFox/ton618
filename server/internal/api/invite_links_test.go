@@ -534,6 +534,9 @@ func TestInviteLinkKeysAndTurnTokensRefused(t *testing.T) {
 	if rec := f.doBearer(key.Secret, http.MethodPost, "/api/invite-links/accept", map[string]string{"token": tokenOf(t, link)}); rec.Code != http.StatusForbidden {
 		t.Fatalf("key accept: %d %s", rec.Code, rec.Body)
 	}
+	if rec := f.doBearer(key.Secret, http.MethodDelete, "/api/workspaces/"+f.team.ID+"/invite-links/"+link.ID, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("key revoke: %d %s", rec.Code, rec.Body)
+	}
 	// Signed out: 401.
 	if rec := f.doBearer("", http.MethodPost, "/api/invite-links/lookup", map[string]string{"token": tokenOf(t, link)}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("signed out lookup: %d", rec.Code)
@@ -575,5 +578,61 @@ func TestInviteLinkTokenNeverLogged(t *testing.T) {
 	f.lookup("ola", tok) // revoked
 	if strings.Contains(buf.String(), tok) || strings.Contains(buf.String(), auth.HashSecret(tok)) {
 		t.Fatalf("a log line carries the invite token:\n%s", buf.String())
+	}
+}
+
+// TestInviteLinkCapHoldsUnderConcurrentCreates: the cap on live links holds when admins create
+// links at the same moment.
+func TestInviteLinkCapHoldsUnderConcurrentCreates(t *testing.T) {
+	f := newInviteLinkFixture(t)
+	for i := 0; i < db.MaxActiveInviteLinks-2; i++ {
+		if code, _, body := f.create("olive", map[string]any{}); code != http.StatusCreated {
+			t.Fatalf("create %d: %d %s", i, code, body)
+		}
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			who := "olive"
+			if i%2 == 1 {
+				who = "ada"
+			}
+			codes[i], _, _ = f.create(who, map[string]any{})
+		}(i)
+	}
+	wg.Wait()
+	var live int
+	_ = f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM workspace_invite_links WHERE workspace_id = $1 AND revoked_at IS NULL`, f.team.ID).Scan(&live)
+	if live != db.MaxActiveInviteLinks {
+		t.Fatalf("%d live links after concurrent creates (codes %v), want the cap %d", live, codes, db.MaxActiveInviteLinks)
+	}
+}
+
+// TestInviteLinkAdminOnboardingLeavesTeamAlone: someone who joins a team as an admin through a
+// link and then finishes onboarding there doesn't rename the team or turn it personal.
+func TestInviteLinkAdminOnboardingLeavesTeamAlone(t *testing.T) {
+	f := newInviteLinkFixture(t)
+	_, link, _ := f.create("olive", map[string]any{"role": "admin"})
+	if rec := f.accept("nia", tokenOf(t, link)); rec.Code != http.StatusOK || f.role("nia") != "admin" {
+		t.Fatalf("join as admin: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.do("nia", http.MethodPost, "/api/auth/onboarding/complete", map[string]any{
+		"workspaceKind": "personal", "workspaceName": "Nia's place", "displayName": "Nia N",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("onboarding: %d %s", rec.Code, rec.Body)
+	}
+	ws, err := f.store.GetWorkspace(f.ctx, f.team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.Kind != "team" || ws.Name != f.team.Name {
+		t.Fatalf("an admin's onboarding changed the team: kind=%q name=%q", ws.Kind, ws.Name)
+	}
+	if u, _ := f.store.GetUser(f.ctx, f.users["nia"].ID); u.Name != "Nia N" {
+		t.Fatalf("their own profile still updates: %q", u.Name)
 	}
 }

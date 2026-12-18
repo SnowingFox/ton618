@@ -36,11 +36,14 @@ const (
 	inviteLinkDefaultDays   = 7
 	inviteLinkMaxDays       = 30
 	inviteLinkMaxUsesLimit  = 1000
+	// Rate limits per 10 minutes. The per-person ones are the real guard (a 192-bit token can't
+	// be guessed anyway). The per-address ones are loose: behind a reverse proxy that isn't
+	// Cloudflare every visitor shares one address, and a whole team may open a link at once.
 	inviteLinkLimitWindow   = 10 * time.Minute
 	inviteLinkAcceptPerUser = 10
-	inviteLinkAcceptPerIP   = 30
+	inviteLinkAcceptPerIP   = 300
 	inviteLinkLookupPerUser = 60
-	inviteLinkLookupPerIP   = 120
+	inviteLinkLookupPerIP   = 1000
 )
 
 // newInviteLinkToken returns a fresh unguessable link token.
@@ -226,7 +229,7 @@ func (s *Server) handleCreateWorkspaceInviteLink(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleRevokeWorkspaceInviteLink(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
+	p, ok := s.requireInteractiveHuman(w, r)
 	if !ok || s.db == nil {
 		return
 	}
