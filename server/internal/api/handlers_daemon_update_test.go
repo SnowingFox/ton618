@@ -52,6 +52,20 @@ func TestDaemonReleaseEndpoint(t *testing.T) {
 	if ghCalls.Load() != 1 {
 		t.Fatalf("GitHub asked %d times; the answer is cached", ghCalls.Load())
 	}
+	// Device lists read the cache only (never wait on GitHub).
+	if v := srv.knownDaemonVersion("linux", "arm64"); v != "v0.2.2" {
+		t.Fatalf("known version = %q", v)
+	}
+	slow := NewServer(Dependencies{Config: config.Config{PublicURL: "https://ton.example"}})
+	block := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-block }))
+	defer hang.Close()
+	defer close(block) // runs first: unblock the handler so Close can return
+	slow.daemonReleases.github.APIBase = hang.URL
+	start := time.Now()
+	if v := slow.knownDaemonVersion("linux", "arm64"); v != "" || time.Since(start) > 200*time.Millisecond {
+		t.Fatalf("known version with a hanging GitHub = %q after %s", v, time.Since(start))
+	}
 	if rec := doJSON(t, h, http.MethodGet, "/api/daemon/release?os=windows&arch=amd64", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported platform: %d", rec.Code)
 	}

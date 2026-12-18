@@ -157,6 +157,7 @@ func newTestUpdater(t *testing.T, server string, current string) testUpdater {
 		Connected: func() bool { return true },
 	})
 	u.current, u.goos, u.goarch = current, "linux", "amd64"
+	u.settle = 10 * time.Millisecond
 	// The "binary" is a script-less blob; `version` is faked from the downloaded bytes.
 	u.runVersion = func(path string) (string, error) {
 		raw, err := os.ReadFile(path)
@@ -304,13 +305,26 @@ func TestSelfUpdateUpToDateAndForeignURLs(t *testing.T) {
 	}
 }
 
+// A server-hosted build behind a proxy that rewrote Host still downloads from the paired server.
+func TestServerBuildURLsFollowThePairedServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"source":"server","version":"v0.2.2","assetName":"ton618-daemon-linux-amd64","url":"http://internal:8618/downloads/daemon/ton618-daemon-linux-amd64","checksumsUrl":"http://internal:8618/downloads/daemon/ton618-daemon-checksums.txt"}`)
+	}))
+	defer srv.Close()
+	src := newReleaseSource(srv.URL)
+	rel, err := src.latest(context.Background(), "linux", "amd64")
+	if err != nil || rel.URL != srv.URL+"/downloads/daemon/ton618-daemon-linux-amd64" || !src.allowed(rel.URL) || !src.allowed(rel.ChecksumsURL) {
+		t.Fatalf("rel = %+v, %v", rel, err)
+	}
+}
+
 // A server from before TON-198 has no /api/daemon/release: the daemon asks GitHub itself.
 func TestReleaseSourceFallsBackToGitHub(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"tag_name":"v0.2.2","assets":[{"name":"ton618-daemon-linux-amd64","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-linux-amd64"},{"name":"ton618-daemon-checksums.txt","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-checksums.txt"}]}`)
 	}))
 	defer gh.Close()
-	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized} {
+	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized, http.StatusServiceUnavailable} {
 		old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
 		src := newReleaseSource(old.URL)
 		src.github.APIBase = gh.URL
@@ -441,11 +455,16 @@ func TestManualRollback(t *testing.T) {
 		t.Fatal("rolled back without a .bak")
 	}
 	_ = os.WriteFile(bin, []byte("new"), 0o755)
-	_ = os.WriteFile(bin+".bak", []byte("old"), 0o755)
-	if _, err := manualRollback(bin, store, time.Now); err != nil {
-		t.Fatal(err)
+	_ = os.WriteFile(bin+".bak", []byte("garbage"), 0o755)
+	if _, err := manualRollback(bin, store, time.Now); err == nil {
+		t.Fatal("rolled back to a .bak that does not run")
 	}
-	if got, _ := os.ReadFile(bin); string(got) != "old" {
+	_ = os.WriteFile(bin+".bak", []byte("#!/bin/sh\necho v0.2.0\n"), 0o755)
+	prev, err := manualRollback(bin, store, time.Now)
+	if err != nil || prev != "v0.2.0" {
+		t.Fatalf("prev = %q, %v", prev, err)
+	}
+	if got, _ := os.ReadFile(bin); !strings.Contains(string(got), "v0.2.0") {
 		t.Fatalf("binary = %q", got)
 	}
 }
@@ -516,7 +535,7 @@ func TestRestartWatchdog(t *testing.T) {
 
 	// Confirmed in time: nothing to do.
 	tu.store.change(func(r *updateRecord) { r.Installed.Confirmed = true })
-	if code := watchRestart(tu.store, "ai.ton618.daemon.test-never-installed", "v0.2.2", 50*time.Millisecond, logf); code != 0 {
+	if code := watchRestart(tu.store, "v0.2.2", 50*time.Millisecond, logf); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	if got, _ := os.ReadFile(tu.bin); string(got) != "daemon v0.2.2" {
@@ -526,18 +545,53 @@ func TestRestartWatchdog(t *testing.T) {
 	// Replaced by something else: left alone.
 	tu.store.change(func(r *updateRecord) { r.Installed.Confirmed = false })
 	_ = os.WriteFile(tu.bin, []byte("someone else's"), 0o755)
-	watchRestart(tu.store, "ai.ton618.daemon.test-never-installed", "v0.2.2", 50*time.Millisecond, logf)
+	watchRestart(tu.store, "v0.2.2", 50*time.Millisecond, logf)
 	if got, _ := os.ReadFile(tu.bin); string(got) != "someone else's" {
 		t.Fatalf("watchdog touched a replaced binary: %q", got)
 	}
 
-	// Never started: rolled back (the service restart itself fails here: no such service).
+	// Never started: rolled back.
 	_ = os.WriteFile(tu.bin, []byte("daemon v0.2.2"), 0o755)
-	watchRestart(tu.store, "ai.ton618.daemon.test-never-installed", "v0.2.2", 50*time.Millisecond, logf)
+	watchRestart(tu.store, "v0.2.2", 50*time.Millisecond, logf)
 	if got, _ := os.ReadFile(tu.bin); string(got) != "old binary v0.2.1" {
 		t.Fatalf("binary after watchdog = %q", got)
 	}
 	if rec := tu.store.load(); rec.RolledBack == nil || rec.RolledBack.Version != "v0.2.2" {
 		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// A new version that can't connect while the server itself is down is not rolled back.
+func TestSelfUpdateNoRollbackWhenServerDown(t *testing.T) {
+	rel := newFakeRelease(t, "v0.2.2", []byte("daemon v0.2.2"))
+	tu := newTestUpdater(t, rel.srv.URL, "v0.2.1")
+	tu.cycle(context.Background(), false)
+
+	next := newTestUpdater(t, rel.srv.URL, "v0.2.2")
+	next.bin, next.binary, next.store = tu.bin, tu.bin, tu.store
+	next.connected = func() bool { return false }
+	next.serverUp = func() bool { return false }
+	next.beginTrial()
+	next.watchTrialWithin(context.Background(), 20*time.Millisecond, func() bool { return true }, func() { t.Error("restarted during a server outage") })
+	if got, _ := os.ReadFile(tu.bin); string(got) != "daemon v0.2.2" {
+		t.Fatalf("rolled back during a server outage: %q", got)
+	}
+}
+
+// Writers in separate processes share the record; each change is a locked read-modify-write.
+func TestUpdateStoreConcurrentChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.update.json")
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := &updateStore{path: path} // separate stores: no shared mutex, like separate processes
+			s.change(func(r *updateRecord) { r.Failures++ })
+		}()
+	}
+	wg.Wait()
+	if got := (&updateStore{path: path}).load().Failures; got != 20 {
+		t.Fatalf("failures = %d, want 20 (lost updates)", got)
 	}
 }

@@ -45,9 +45,12 @@ const (
 	// was connected) and must not crash on start more than trialMaxStarts times.
 	trialWindow    = 60 * time.Second
 	trialMaxStarts = 3
+	// A new version is kept once it has stayed connected this long (a crash right after
+	// connecting, e.g. on the server's first probe, still counts as a failed start).
+	trialSettle = 30 * time.Second
 	// The watchdog (the previous binary, run outside the service) waits this much longer than
 	// the trial before it puts the previous binary back itself.
-	watchdogGrace = 30 * time.Second
+	watchdogGrace = 45 * time.Second
 
 	maxDaemonDownload    = 256 << 20
 	maxChecksumsDownload = 256 << 10
@@ -232,17 +235,32 @@ func (s *updateStore) load() updateRecord {
 	return rec
 }
 
-// change applies fn to the record and saves it.
+// change applies fn to the record and saves it. The service, its watchdog and `ton618-daemon
+// update` are separate processes, so the read-modify-write holds a file lock.
 func (s *updateStore) change(fn func(*updateRecord)) updateRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = os.MkdirAll(filepath.Dir(s.path), 0o700)
+	var lock *instanceLock
+	for i := 0; i < 100; i++ { // up to ~2 s; then go ahead rather than lose the write
+		l, ok, err := tryLock(s.path + ".lock")
+		if err != nil || ok {
+			lock = l
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	defer lock.release()
 	rec := s.load()
 	fn(&rec)
 	if raw, err := json.MarshalIndent(rec, "", "  "); err == nil {
-		_ = os.MkdirAll(filepath.Dir(s.path), 0o700)
-		tmp := s.path + ".tmp"
-		if os.WriteFile(tmp, append(raw, '\n'), 0o600) == nil {
-			_ = os.Rename(tmp, s.path)
+		if f, err := os.CreateTemp(filepath.Dir(s.path), "."+filepath.Base(s.path)+".*"); err == nil {
+			_, werr := f.Write(append(raw, '\n'))
+			if cerr := f.Close(); werr == nil && cerr == nil {
+				_ = os.Rename(f.Name(), s.path)
+			} else {
+				_ = os.Remove(f.Name())
+			}
 		}
 	}
 	return rec
@@ -299,7 +317,8 @@ func (s serverReleases) latest(ctx context.Context, goos, goarch string) (selfup
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch resp.StatusCode {
-	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed:
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed,
+		http.StatusBadGateway, http.StatusServiceUnavailable:
 		return s.fromGitHub(ctx, goos, goarch)
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -309,7 +328,22 @@ func (s serverReleases) latest(ctx context.Context, goos, goarch string) (selfup
 	if err := json.Unmarshal(body, &rel); err != nil {
 		return selfupdate.Release{}, fmt.Errorf("ask %s for the latest version: %w", s.server, err)
 	}
+	if rel.Source == "server" {
+		// The server built these URLs from the request; behind a proxy that rewrites Host they
+		// can name another origin. Its own builds are always on the paired server's address.
+		rel.URL, rel.ChecksumsURL = s.onServer(rel.URL), s.onServer(rel.ChecksumsURL)
+	}
 	return rel, nil
+}
+
+// onServer moves a /downloads/… URL onto the paired server's scheme and host.
+func (s serverReleases) onServer(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || s.server == "" || !strings.Contains(u.Path, "/downloads/") {
+		return raw
+	}
+	path := u.Path[strings.Index(u.Path, "/downloads/"):]
+	return strings.TrimRight(s.server, "/") + path
 }
 
 func (s serverReleases) fromGitHub(ctx context.Context, goos, goarch string) (selfupdate.Release, error) {
@@ -379,8 +413,13 @@ type updater struct {
 	report func(updateStatus)
 	// connected reports whether the daemon has a live session (the trial and ConnectedBefore).
 	connected func() bool
+	// serverUp reports whether the server answers at all (a version that can't connect while
+	// the server is down is not to blame). Nil: assume it does.
+	serverUp func() bool
 	// firstDelay overrides the wait before the first automatic check (tests, smoke runs).
 	firstDelay time.Duration
+	// settle overrides trialSettle (tests).
+	settle time.Duration
 
 	mu          sync.Mutex
 	busy        bool
@@ -418,6 +457,7 @@ func newUpdater(c updaterConfig) *updater {
 		runVersion:  runVersionOutput,
 		report:      c.Report,
 		connected:   c.Connected,
+		serverUp:    serverAnswers(c.Server),
 		kick:        make(chan bool, 1),
 		connectedCh: make(chan struct{}),
 	}
@@ -431,6 +471,23 @@ func newUpdater(c updaterConfig) *updater {
 		u.connected = func() bool { return false }
 	}
 	return u
+}
+
+// serverAnswers returns a check that the server's /api/health answers (any HTTP status).
+func serverAnswers(server string) func() bool {
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
+	if server == "" {
+		return nil
+	}
+	return func() bool {
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get(server + "/api/health")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode < 500
+	}
 }
 
 func runVersionOutput(path string) (string, error) {
@@ -963,18 +1020,22 @@ func (u *updater) watchTrialWithin(ctx context.Context, window time.Duration, id
 	if in == nil || in.Confirmed || !selfupdate.Same(in.Version, u.current) {
 		return
 	}
+	settle := u.settle
+	if settle <= 0 {
+		settle = trialSettle
+	}
 	timer := time.NewTimer(window)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return
 	case <-u.connectedCh:
-		u.confirm("connected")
+		u.confirmAfterSettle(ctx, settle)
 		return
 	case <-timer.C:
 	}
 	if u.connected() {
-		u.confirm("connected")
+		u.confirmAfterSettle(ctx, settle)
 		return
 	}
 	if !in.ConnectedBefore {
@@ -982,12 +1043,16 @@ func (u *updater) watchTrialWithin(ctx context.Context, window time.Duration, id
 		u.confirm("running; the server was unreachable before the update too")
 		return
 	}
+	if u.serverUp != nil && !u.serverUp() {
+		u.confirm("running; the server does not answer right now, so it is not the new version's fault")
+		return
+	}
 	for !idle() { // never interrupt work (not connected, so there is none to speak of)
 		select {
 		case <-ctx.Done():
 			return
 		case <-u.connectedCh:
-			u.confirm("connected")
+			u.confirmAfterSettle(ctx, settle)
 			return
 		case <-time.After(5 * time.Second):
 		}
@@ -995,6 +1060,18 @@ func (u *updater) watchTrialWithin(ctx context.Context, window time.Duration, id
 	if u.rollback(fmt.Sprintf("it did not connect within %s", window)) {
 		restart()
 	}
+}
+
+// confirmAfterSettle keeps the new version once it has stayed up for settle after connecting.
+// If the process dies before then (a crash on the server's first request), the record stays
+// unconfirmed: the next start counts against the trial and the watchdog still rolls it back.
+func (u *updater) confirmAfterSettle(ctx context.Context, settle time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(settle):
+	}
+	u.confirm(fmt.Sprintf("connected and running for %s", settle))
 }
 
 func (u *updater) confirm(how string) {
@@ -1023,14 +1100,28 @@ func (u *updater) rollback(reason string) bool {
 		u.logf("self-update: %s fails (%s) but there is no %s to roll back to", selfupdate.Display(u.current), reason, backup)
 		return false
 	}
-	if err := os.Rename(backup, target); err != nil {
-		u.logf("self-update: roll back to %s: %v", backup, err)
-		return false
-	}
+	// Decide and swap under the record lock, so a confirmation from the new process (or a
+	// rollback by the other side) can't slip in between.
+	var did bool
+	var renameErr error
 	u.store.change(func(r *updateRecord) {
+		cur := r.Installed
+		if cur == nil || cur.Confirmed || !selfupdate.Same(cur.Version, in.Version) {
+			return
+		}
+		if renameErr = os.Rename(backup, target); renameErr != nil {
+			return
+		}
 		r.RolledBack = &rollbackRecord{Version: in.Version, To: in.Previous, Reason: reason, At: u.stamp()}
 		r.Installed = nil
+		did = true
 	})
+	if renameErr != nil {
+		u.logf("self-update: roll back to %s: %v", backup, renameErr)
+	}
+	if !did {
+		return false
+	}
 	u.logf("self-update: rolled back from %s to %s: %s", selfupdate.Display(in.Version), selfupdate.Display(in.Previous), reason)
 	return true
 }
@@ -1063,7 +1154,7 @@ func (u *updater) startRestartWatchdog(label, configPath string) {
 
 // watchRestart is `update-watch`: wait for the new version to prove itself, else roll back and
 // restart the service.
-func watchRestart(store *updateStore, label, want string, wait time.Duration, logf func(string, ...any)) int {
+func watchRestart(store *updateStore, want string, wait time.Duration, logf func(string, ...any)) int {
 	deadline := time.Now().Add(wait)
 	for {
 		rec := store.load()
@@ -1082,6 +1173,9 @@ func watchRestart(store *updateStore, label, want string, wait time.Duration, lo
 		time.Sleep(2 * time.Second)
 	}
 	in := store.load().Installed
+	if in == nil || in.Confirmed || !selfupdate.Same(in.Version, want) {
+		return 0 // settled while we looked
+	}
 	if in.SHA256 != "" {
 		if sum, err := fileSHA256(in.Binary); err != nil || sum != in.SHA256 {
 			logf("self-update watchdog: %s was replaced by something else since; leaving it", in.Binary)
@@ -1092,17 +1186,10 @@ func watchRestart(store *updateStore, label, want string, wait time.Duration, lo
 	if !u.rollback(fmt.Sprintf("it had not started within %s", wait)) {
 		return 1
 	}
-	// The service manager keeps restarting a binary that exits, so it reaches the restored one by
-	// itself; restarting it now only saves the wait.
-	mgr, err := newServiceManager(label)
-	if err == nil {
-		err = mgr.Restart()
-	}
-	if err != nil {
-		logf("self-update watchdog: couldn't restart the service now (%v); it starts %s on its next restart", err, selfupdate.Display(in.Previous))
-		return 0
-	}
-	logf("self-update watchdog: restarted %s on %s", mgr.Describe(), selfupdate.Display(in.Previous))
+	// No forced restart (it could cut a running turn): a crashing new version is restarted by
+	// the service manager within seconds and now gets the restored binary; one that runs without
+	// connecting sees the rollback in its binaryWatcher and restarts once idle.
+	logf("self-update watchdog: put %s back; the service restarts on it", selfupdate.Display(in.Previous))
 	return 0
 }
 
@@ -1130,7 +1217,15 @@ func manualRollback(binary string, store *updateStore, now func() time.Time) (st
 	if _, err := os.Stat(backup); err != nil {
 		return "", fmt.Errorf("there is no previous version to go back to (%s)", backup)
 	}
-	prev, _ := runVersionOutput(backup)
+	lock, ok, err := tryLock(strings.TrimSuffix(store.path, ".update.json") + ".update.lock")
+	if err == nil && !ok {
+		return "", errUpdateBusy
+	}
+	defer lock.release()
+	prev, err := runVersionOutput(backup)
+	if err != nil {
+		return "", fmt.Errorf("the previous version (%s) does not run: %w", backup, err)
+	}
 	if err := os.Rename(backup, binary); err != nil {
 		return "", err
 	}

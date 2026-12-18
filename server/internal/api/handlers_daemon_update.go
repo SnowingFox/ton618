@@ -36,12 +36,13 @@ const (
 // daemonReleases caches the latest GitHub release for the daemon (one request per TTL for all
 // devices of this server, whatever their OS).
 type daemonReleases struct {
-	mu      sync.Mutex
-	rel     selfupdate.GitHubRelease
-	err     error
-	fetched time.Time
-	github  selfupdate.GitHub
-	now     func() time.Time
+	mu         sync.Mutex
+	rel        selfupdate.GitHubRelease
+	err        error
+	fetched    time.Time
+	refreshing bool
+	github     selfupdate.GitHub
+	now        func() time.Time
 }
 
 func newDaemonReleases() *daemonReleases {
@@ -55,6 +56,30 @@ func newDaemonReleases() *daemonReleases {
 		},
 		now: time.Now,
 	}
+}
+
+// cached is the last good answer without waiting; a stale or missing one starts a refresh in
+// the background (device lists never wait on GitHub).
+func (d *daemonReleases) cached() (selfupdate.GitHubRelease, bool) {
+	d.mu.Lock()
+	rel, err, fetched := d.rel, d.err, d.fetched
+	stale := fetched.IsZero() || d.now().Sub(fetched) >= daemonReleaseTTL || (err != nil && d.now().Sub(fetched) >= daemonReleaseErrorTTL)
+	refreshing := d.refreshing
+	if stale && !refreshing {
+		d.refreshing = true
+	}
+	d.mu.Unlock()
+	if stale && !refreshing {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, _ = d.latest(ctx)
+			d.mu.Lock()
+			d.refreshing = false
+			d.mu.Unlock()
+		}()
+	}
+	return rel, !fetched.IsZero() && err == nil && rel.TagName != ""
 }
 
 func (d *daemonReleases) latest(ctx context.Context) (selfupdate.GitHubRelease, error) {
@@ -92,11 +117,29 @@ func (s *Server) daemonRelease(ctx context.Context, base, goos, goarch string) (
 	if s.daemonReleases == nil {
 		return selfupdate.Release{}, errors.New("release checks are off")
 	}
-	gh, err := s.daemonReleases.latest(ctx)
+	// The server's own context: a caller that hangs up doesn't cancel (and uncache) the fetch.
+	gh, err := s.daemonReleases.latest(context.WithoutCancel(ctx))
 	if err != nil {
 		return selfupdate.Release{}, err
 	}
 	return gh.For(goos, goarch), nil
+}
+
+// knownDaemonVersion is the latest daemon version this server knows for an OS and CPU, without
+// waiting: its own build, else the cached GitHub release ("" until the first fetch lands).
+func (s *Server) knownDaemonVersion(goos, goarch string) string {
+	if s.cfg.DownloadsDir != "" {
+		if rel, ok := selfupdate.FromDir(filepath.Join(s.cfg.DownloadsDir, "daemon"), "", goos, goarch); ok {
+			return rel.Version
+		}
+	}
+	if s.daemonReleases == nil {
+		return ""
+	}
+	if gh, ok := s.daemonReleases.cached(); ok {
+		return gh.For(goos, goarch).Version
+	}
+	return ""
 }
 
 // GET /api/daemon/release?os=darwin&arch=arm64 (public; daemons ask before they have a session).
@@ -112,7 +155,8 @@ func (s *Server) handleDaemonRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "release_check_failed", err.Error())
+		// 503: daemons then ask GitHub themselves.
+		writeError(w, http.StatusServiceUnavailable, "release_check_failed", err.Error())
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
@@ -228,13 +272,7 @@ func (s *Server) deviceVersionFields(out *pairedDevice, n db.PairedDeviceRow, in
 		}
 	}
 	if upd.Latest == "" && out.Version != "" && selfupdate.IsRelease(out.Version) && n.OS != "" {
-		// What the server knows (cached; never blocks the list on GitHub for long).
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		rel, err := s.daemonRelease(ctx, strings.TrimRight(s.cfg.PublicURL, "/"), n.OS, n.Arch)
-		cancel()
-		if err == nil && rel.Version != "" {
-			upd.Latest = rel.Version
-		}
+		upd.Latest = s.knownDaemonVersion(n.OS, n.Arch)
 	}
 	if upd.State == "" && upd.Latest != "" && selfupdate.IsNewer(upd.Latest, out.Version) {
 		upd.State = "available"

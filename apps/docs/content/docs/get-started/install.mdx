@@ -104,7 +104,7 @@ A daemon kept running by its background service (`ton618-daemon pair`, or the in
 3. renames it over the current binary and keeps the old one as `ton618-daemon.bak`;
 4. restarts on it once no agent is running on the computer. A running turn is never interrupted.
 
-The new version gets one trial. If it stops right after starting three times, or the old version was connected but the new one doesn't reach the server within 60 seconds, it puts the `.bak` back and restarts on that. It then doesn't retry that version automatically for a day. A failed download or check is retried after 30 minutes, then 1, 2 and 4 hours, and so on, up to once a day. Every step is in `ton618-daemon logs`.
+The new version gets one trial: it is kept once it has stayed connected for 30 seconds. If it stops right after starting three times, or the old version was connected but the new one doesn't reach the server within 60 seconds (while the server itself answers), the `.bak` goes back and the daemon restarts on it, again only once no agent is running. A watchdog left by the old version covers a new binary that can't start at all. A version that was rolled back isn't tried again automatically for a day; **Update now** tries it anyway. A failed download or check is retried after 30 minutes, then 1, 2 and 4 hours, and so on, up to once a day. Every step is in `ton618-daemon logs`.
 
 **Devices** shows each computer's daemon version, and a quiet line when there is news: **Update available · v0.2.2**, **Updating to v0.2.2…** or **Updated to v0.2.2**. The device's owner (an admin, for a shared device) can choose **Update now** there to make it check at once.
 

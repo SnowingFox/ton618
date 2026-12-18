@@ -33,7 +33,7 @@ func runUpdateWatch(args []string) int {
 		return fatalf("update-watch: --label and --version are required")
 	}
 	logger := newLogger() // stderr: the service log (spawnDetached)
-	return watchRestart(&updateStore{path: updatePathFor(*configPath)}, *label, *want, *wait, logger.Printf)
+	return watchRestart(&updateStore{path: updatePathFor(*configPath)}, *want, *wait, logger.Printf)
 }
 
 // updateReport is the self-update part of `status` (and `status --json`).

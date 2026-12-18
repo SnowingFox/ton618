@@ -194,6 +194,9 @@ func (b binaryWatcher) run(ctx context.Context) {
 				base, pending = cur, false
 				continue
 			}
+			if !b.idle() { // work arrived while the new binary was checked
+				continue
+			}
 		}
 		b.restart()
 		return
