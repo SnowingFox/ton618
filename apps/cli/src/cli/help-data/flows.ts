@@ -1,7 +1,7 @@
 import type { HelpCommand } from './types';
 
 const FLOWS_NOTE =
-  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step.";
+  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step. Keep each step true (done/cancelled when finished or dropped, needs_you only while waiting on the owner, todo + note + `ton wake` when waiting on later data); a step idle for 12h gets the captain one `[flow stale]` wake.";
 
 const FLOWS_WORKFLOW =
   "Workflow: owner asks for something with several parts -> `ton flows create '<title>' --step ...` (quotes their message) -> `ton issues create` + `ton threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -> crew note progress on their own step and propose plan changes (`ton flows propose`) -> the captain accepts or declines (`ton flows accept|decline`) -> `ton flows note` keeps the one-line summary current -> `ton flows close`.";

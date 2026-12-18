@@ -261,3 +261,19 @@ describe("MessageFromLine sender", () => {
     expect(html).toContain('href="/threads/th-90"');
   });
 });
+
+describe("flow stale wake (TON-205)", () => {
+  const text = "[flow stale] FL-15\n- FL-15 runner-size: needs you for 14h, no activity.\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need.";
+  test("structured source", () => {
+    const m = resolveInboundMessage(text, { kind: "flow", title: "FL-15" });
+    expect(m?.kind).toBe("flow");
+    expect(m?.title).toBe("FL-15");
+    expect(m?.body.startsWith("- FL-15 runner-size")).toBe(true);
+    expect(wakeLead(m!)).toBe("Idle steps ·");
+  });
+  test("legacy header", () => {
+    const m = resolveInboundMessage(text);
+    expect(m?.kind).toBe("flow");
+    expect(m?.title).toBe("FL-15");
+  });
+});

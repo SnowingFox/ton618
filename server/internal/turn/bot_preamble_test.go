@@ -3,8 +3,10 @@ package turn
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -653,5 +655,52 @@ func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
 		if strings.Contains(lower, banned) {
 			t.Errorf("outcome section should not contain %q (a one-time goal, no pace or cost rules):\n%s", banned, section)
 		}
+	}
+}
+
+// TON-205: the captain keeps every flow step's status true; the wording is pinned so a later
+// trim keeps each instruction.
+func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
+	got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1", APIURL: "http://127.0.0.1:8618"})
+	rules := got[strings.Index(got, "## Rules"):]
+	if !strings.Contains(rules, botFlowsRule) {
+		t.Fatalf("Rules missing the flows rule:\n%s", rules)
+	}
+	want := "- Flows: draw a request with several steps or parallel crew once (`ton flows create`), link each step to its issue and crew (`ton threads create --crew --issue <code> --flow <FL-n> --step <key>`), keep its summary current (`ton flows note`); one-step asks need no flow. " +
+		"Keep step statuses true: done or cancelled once finished or dropped; needs_you only while you wait on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; stopped or set-aside work goes to cancelled or todo with a note, not left in progress; `ton flows close` when all are finished. On `[flow stale]` wakes, settle each listed step."
+	if botFlowsRule != want {
+		t.Fatalf("flows rule =\n%s\nwant\n%s", botFlowsRule, want)
+	}
+	if strings.Count(got, "ton flows create") != 2 { // Tools + Rules
+		t.Errorf("`ton flows create` should appear once in Tools and once in Rules")
+	}
+}
+
+func TestCrewFlowBriefAsksForTheOutcome(t *testing.T) {
+	got := CrewFlowBrief([]db.FlowStepRef{{FlowCode: "FL-15", FlowTitle: "CI p90", StepKey: "runner-size", StepTitle: "Bigger runner"}})
+	want := "Before you finish, note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
+	if CrewFlowStepOutcomeLine != want || !strings.HasSuffix(got, " "+want) {
+		t.Fatalf("crew flow brief should end with the outcome line:\n%s", got)
+	}
+}
+
+// TON-205: a server nudge counts toward the consecutive auto-wake cap; a person resets it.
+func TestCrewWakeCoalescerCapCountsNudges(t *testing.T) {
+	w := newCrewWakeCoalescer(time.Hour, 2, nil)
+	if !w.allows("cap") {
+		t.Fatal("fresh captain should allow")
+	}
+	w.count("cap")
+	w.count("cap")
+	if w.allows("cap") || w.ConsecutiveCount("cap") != 2 {
+		t.Fatalf("two nudges fill a cap of 2 (count %d)", w.ConsecutiveCount("cap"))
+	}
+	w.ResetBot("cap")
+	if !w.allows("cap") {
+		t.Fatal("a human turn resets the cap")
+	}
+	w.Stop()
+	if w.allows("cap") {
+		t.Fatal("stopped coalescer allows nothing")
 	}
 }

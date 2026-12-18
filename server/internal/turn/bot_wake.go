@@ -889,3 +889,49 @@ func issueCommentSource(issue protocol.Issue, comment protocol.IssueComment) *pr
 		AuthorKind:  strings.TrimSpace(comment.AuthorKind),
 	}
 }
+
+// allows reports whether botID still has room under the consecutive auto-wake cap.
+func (w *crewWakeCoalescer) allows(botID string) bool {
+	if w == nil {
+		return true
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	limit := w.maxConsecutive
+	if limit <= 0 {
+		limit = maxConsecutiveAutoWakes
+	}
+	return !w.stopped && w.consecutive[strings.TrimSpace(botID)] < limit
+}
+
+// count takes one slot of botID's consecutive auto-wake budget.
+func (w *crewWakeCoalescer) count(botID string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.consecutive == nil {
+		w.consecutive = make(map[string]int)
+	}
+	w.consecutive[strings.TrimSpace(botID)]++
+	w.mu.Unlock()
+}
+
+// CanAutoWakeCaptain reports whether a server-initiated nudge may wake this captain now: it is a
+// live captain that auto-wakes, and it is under the consecutive auto-wake cap that a human
+// message resets (TON-205: idle flow steps).
+func (c *Coordinator) CanAutoWakeCaptain(ctx context.Context, captainID string) bool {
+	bot, err := c.store.GetThread(ctx, captainID)
+	if err != nil || !shouldAutoWakeBot(bot) {
+		return false
+	}
+	return c.crewWaker.allows(captainID)
+}
+
+// AutoWakeCaptain delivers a server-initiated nudge to a captain the way a crew update does
+// (steers a live turn, else starts one) and counts it toward the auto-wake cap.
+func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error {
+	c.crewWaker.count(captainID)
+	_, err := c.SendOrSteer(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, Source: source})
+	return err
+}

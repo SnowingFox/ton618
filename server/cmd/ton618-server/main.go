@@ -831,6 +831,9 @@ func main() {
 	automationSvc := automations.NewService(store, apiServer.AutomationHooks(), automations.Options{Logf: logger.Printf})
 	apiServer.SetAutomations(automationSvc)
 	automationSvc.Start(watchCtx)
+	// TON-205: nudge captains about flow steps that sat idle (the scheduler leader only).
+	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")))
+	apiServer.StartFlowIdleSweep(watchCtx)
 
 	// W6: trace every turn (spans + runs row) and record the boot.
 	coordinator.SetTurnTracer(telemetryRT.Tracer)

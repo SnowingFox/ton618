@@ -222,6 +222,7 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	type stepRow struct {
 		flowID, issueID, threadID string
 		step                      protocol.FlowStep
+		updated                   time.Time
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT s.id, s.flow_id, s.key, s.title, s.position, COALESCE(s.status_override, ''), s.note,
@@ -252,6 +253,7 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			r.step.FinishedAt = formatTS(*finishedAt)
 		}
 		r.step.UpdatedAt = formatTS(updatedAt)
+		r.updated = updatedAt
 		r.step.After = []string{}
 		stepKeyByID[r.step.ID] = r.step.Key
 		steps = append(steps, r)
@@ -320,6 +322,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			}
 		}
 	}
+	issueActivity, err := d.issueLastEventAt(ctx, issueIDs)
+	if err != nil {
+		return err
+	}
 	threads := make(map[string]protocol.FlowStepThreadRef)
 	threadActivity := make(map[string]time.Time)
 	if len(threadIDs) > 0 {
@@ -349,8 +355,14 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	}
 
 	lastActivity := make(map[string]time.Time)
+	stepActivity := make(map[string]flowStepActivity, len(steps))
 	for _, r := range steps {
 		st := r.step
+		captainID := ""
+		if i, ok := idx[r.flowID]; ok {
+			captainID = flows[i].CaptainID
+		}
+		stepActivity[st.ID] = stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
 		if a := afterByStep[st.ID]; len(a) > 0 {
 			sort.Strings(a)
 			st.After = a
@@ -384,8 +396,13 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	if err := d.hydrateFlowProposals(ctx, flows, ids, idx); err != nil {
 		return err
 	}
+	now, idleAfter := time.Now(), d.FlowIdleAfter()
 	for i := range flows {
 		deriveFlowStatuses(&flows[i])
+		for j := range flows[i].Steps {
+			st := &flows[i].Steps[j]
+			st.Idle = deriveStepIdle(flows[i].State, *st, stepActivity[st.ID], now, idleAfter)
+		}
 		if t, ok := lastActivity[flows[i].ID]; ok {
 			if t.UTC().Format(time.RFC3339Nano) > flows[i].UpdatedAt {
 				flows[i].LastActivityAt = formatTS(t)
@@ -393,6 +410,68 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		}
 	}
 	return nil
+}
+
+// stepActivityOf gathers what decides whether a step sits idle (TON-205): its own last change,
+// its issue's (fields, plus comments, links and status changes through issue events), and its
+// crew threads' activity and liveness. The captain is never crew: its turns say nothing about
+// this step.
+func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.Time, threadID, captainID string,
+	threads map[string]protocol.FlowStepThreadRef, threadActivity map[string]time.Time) flowStepActivity {
+	act := flowStepActivity{Last: stepUpdated}
+	bump := func(t time.Time) {
+		if t.After(act.Last) {
+			act.Last = t
+		}
+	}
+	if iss.ID != "" {
+		if t, err := time.Parse(time.RFC3339Nano, iss.UpdatedAt); err == nil {
+			bump(t)
+		}
+		bump(issueEvent)
+	}
+	crew, released := 0, 0
+	for i, tid := range []string{threadID, iss.AssignedThreadID} {
+		if tid == "" || tid == captainID || (i == 1 && tid == threadID) {
+			continue
+		}
+		th, ok := threads[tid]
+		if !ok {
+			continue
+		}
+		crew++
+		bump(threadActivity[tid])
+		switch {
+		case th.Archived:
+			released++
+		case isLiveCrewStatus(th.Status):
+			act.Live = true
+		}
+	}
+	act.Released = crew > 0 && released == crew
+	return act
+}
+
+// issueLastEventAt returns each issue's latest issue event (comments, links, status changes).
+func (d *DB) issueLastEventAt(ctx context.Context, issueIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT issue_id, MAX(created_at) FROM issue_events WHERE issue_id = ANY($1) GROUP BY issue_id`, issueIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load flow issue activity: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan flow issue activity: %w", err)
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
 }
 
 // flowEventWriter appends flow_events rows inside the write's transaction.
@@ -1235,4 +1314,109 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// ListActiveFlowsForIdleSweep returns active flows in every workspace, hydrated (so steps carry
+// Idle), for the idle-step nudge (TON-205). Bounded: a flow is a readable plan, and a server
+// carries few active ones.
+func (d *DB) ListActiveFlowsForIdleSweep(ctx context.Context, limit int) ([]protocol.Flow, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := d.pool.Query(ctx, `SELECT `+flowSelectCols+` `+flowFromJoin+`
+		WHERE f.state = 'active'
+		ORDER BY f.updated_at DESC, f.number DESC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list active flows: %w", err)
+	}
+	var out []protocol.Flow
+	for rows.Next() {
+		f, err := scanFlow(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan flow: %w", err)
+		}
+		out = append(out, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate flows: %w", err)
+	}
+	if err := d.hydrateFlows(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// FlowIdleClaim is one idle step the sweep wants to nudge about: its key and the start of its
+// idle window (the step's last activity).
+type FlowIdleClaim struct {
+	Key   string
+	Since time.Time
+}
+
+// ClaimFlowIdleNudges records a nudge for each idle step that is due and returns the keys it
+// claimed (TON-205). A step is due once per idle window: the window starts at the step's last
+// activity, so any change on the step, its issue or its crew opens a new one. A person talking
+// to the captain (humanAt) after the last nudge re-arms it, due again once the step has stayed
+// idle for `after` past that turn. The flow row lock makes the claim atomic across server
+// generations; the nudge leaves a `step_idle` event in the flow's timeline and touches neither
+// the flow's nor the step's updated_at, so it never resets the clock.
+func (d *DB) ClaimFlowIdleNudges(ctx context.Context, flowID string, claims []FlowIdleClaim, humanAt, now time.Time, after time.Duration) ([]string, error) {
+	if len(claims) == 0 {
+		return nil, nil
+	}
+	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	tx, w, err := d.beginFlowWrite(ctx, flowID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var claimed []string
+	for _, c := range claims {
+		key := NormalizeFlowStepKey(c.Key)
+		if key == "" {
+			continue
+		}
+		var last *time.Time
+		if err := tx.QueryRow(ctx, `SELECT MAX(created_at) FROM flow_events
+			WHERE flow_id = $1 AND kind = $2 AND step_key = $3 AND created_at >= $4`,
+			flowID, string(protocol.FlowEventStepIdle), key, c.Since).Scan(&last); err != nil {
+			return nil, fmt.Errorf("check idle nudge: %w", err)
+		}
+		if !FlowIdleNudgeDue(last, humanAt, now, after) {
+			continue
+		}
+		if err := w.emit(ctx, protocol.FlowEventStepIdle, key, "", formatTS(c.Since)); err != nil {
+			return nil, err
+		}
+		claimed = append(claimed, key)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit idle nudges: %w", err)
+	}
+	return claimed, nil
+}
+
+// FlowIdleNudgeDue: an idle step not yet nudged in its window is due; one already nudged is due
+// again only after a person talked to the captain since, and the step stayed idle `after` past it.
+func FlowIdleNudgeDue(lastNudge *time.Time, humanAt, now time.Time, after time.Duration) bool {
+	if lastNudge == nil {
+		return true
+	}
+	return humanAt.After(*lastNudge) && now.Sub(humanAt) >= after
+}
+
+// LastHumanTurnAt is when a person last started a turn on the thread (turns without a source:
+// no wake, crew update, automation or connector). Zero when none.
+func (d *DB) LastHumanTurnAt(ctx context.Context, threadID string) (time.Time, error) {
+	var at *time.Time
+	if err := d.pool.QueryRow(ctx, `SELECT MAX(created_at) FROM turns WHERE thread_id = $1 AND source IS NULL`, threadID).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("last human turn: %w", err)
+	}
+	if at == nil {
+		return time.Time{}, nil
+	}
+	return *at, nil
 }

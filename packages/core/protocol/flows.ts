@@ -36,6 +36,13 @@ export interface FlowStepThreadRef {
   lastActivityAt?: string;
 }
 
+export interface FlowStepIdle {
+  /** The step's last activity (RFC3339). */
+  since: string;
+  /** Its crew thread was released while its issue is still open. */
+  released?: boolean;
+}
+
 export interface FlowStepPR {
   repo?: string;
   number?: number;
@@ -60,6 +67,11 @@ export interface FlowStep {
   startedAt?: string;
   finishedAt?: string;
   updatedAt: string;
+  /**
+   * In progress or needs you in an active flow, with nothing moving on the step, its issue or its
+   * crew thread for the idle window (TON-205). Shown as a quiet "idle 14h".
+   */
+  idle?: FlowStepIdle;
 }
 
 /** Steps per issue status. */
@@ -152,6 +164,8 @@ export type FlowEventKind =
   | "step_note"
   | "step_linked"
   | "step_deps"
+  /** ton618 nudged the captain about an idle step (TON-205). */
+  | "step_idle"
   | "proposal_created"
   | "proposal_accepted"
   | "proposal_declined";

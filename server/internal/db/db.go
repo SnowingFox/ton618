@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ var ErrNotFound = errors.New("record not found")
 type DB struct {
 	pool   *pgxpool.Pool
 	sealer SecretSealer // set once at startup (SetSecretSealer); nil = plaintext
+	// flowIdleAfter overrides TON618_FLOW_STALE_AFTER once flowIdleSet (SetFlowIdleAfter).
+	flowIdleAfter atomic.Int64
+	flowIdleSet   atomic.Bool
 }
 
 // Open creates a pooled PostgreSQL connection and verifies connectivity. Inside a test binary it
