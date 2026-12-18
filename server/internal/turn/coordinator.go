@@ -1352,7 +1352,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			c.failLaunch(l, code, errors.New(line))
 			return
 		}
-		cl.repoPath, cl.worktree = inj.repoPath, inj.worktree
+		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
 		cl.codeNote = inj.codeNote
 		cwd := cl.cwd()
 		cl.rep.ready(cwd)

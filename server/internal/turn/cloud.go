@@ -78,15 +78,31 @@ type cloudLaunch struct {
 	repoPath string
 	worktree string
 	codeNote string
+	// root is the sandbox's empty workspace when there is no checkout (/workspace; $HOME on a
+	// provider without one, like the local fake).
+	root string
 }
 
 // cwd is where a cloud turn runs: the thread's worktree in the sandbox, else the project
-// checkout, else /workspace. Never a device path (TON-209).
+// checkout, else the sandbox's workspace. Never a device path (TON-209).
 func (cl *cloudLaunch) cwd() string {
 	if cl == nil {
 		return protocol.MachineWorkspaceRoot
 	}
-	return firstNonEmptyStr(strings.TrimSpace(cl.worktree), strings.TrimSpace(cl.repoPath), protocol.MachineWorkspaceRoot)
+	return firstNonEmptyStr(strings.TrimSpace(cl.worktree), strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
+}
+
+// sandboxWorkspaceRoot is the sandbox's workspace for a turn without a checkout: /workspace
+// when it exists and is writable (every real template: the bootstrap creates it), else $HOME,
+// like project checkouts (probeCheckouts).
+func sandboxWorkspaceRoot(ctx context.Context, tgt target.ExecutionTarget) string {
+	q := target.ShellQuote(checkoutRoot)
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: `if [ -d ` + q + ` ] && [ -w ` + q + ` ]; then cd ` + q + ` && pwd -P; else cd "$HOME" && pwd -P; fi`,
+		Shell: true, Timeout: 20 * time.Second})
+	if err != nil || res.ExitCode != 0 {
+		return ""
+	}
+	return strings.TrimSpace(res.Stdout)
 }
 
 // cloudHarnessError is a harness CLI that isn't in the sandbox and couldn't be installed: the
@@ -429,6 +445,7 @@ type cloudInjector struct {
 	// codeNote is why the sandbox has no project code ("" = it has); said once in the Setup
 	// block (the skipped Fetch code step) and once in the agent brief.
 	codeNote string
+	root     string // the sandbox's empty workspace when there is no checkout
 }
 
 func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
@@ -443,6 +460,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepGitFetch:
 		if note := c.cloudNoCodeReason(ctx, proj, in.thread); note.skip != "" {
 			in.codeNote = note.brief
+			in.root = sandboxWorkspaceRoot(ctx, cl.exec)
 			rep.setNoCode(note.skip)
 			return skip(protocol.CheckoutStepGitFetch, "Fetch code", note.skip)
 		}

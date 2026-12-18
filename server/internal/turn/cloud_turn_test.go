@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -281,15 +282,21 @@ func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 		t.Fatalf("harness runs = %d (turn %s %s: %s)", len(reqs), tr.Status, tr.ErrorCode, tr.ErrorMessage)
 	}
 	req := reqs[0]
-	if req.Cwd != protocol.MachineWorkspaceRoot {
-		t.Fatalf("cwd = %q, want %s (never the device path)", req.Cwd, protocol.MachineWorkspaceRoot)
+	// The sandbox's workspace: /workspace on real templates; this test sandbox has none, so its
+	// $HOME (like project checkouts). Never the device folder.
+	sandboxHome, _ := filepath.EvalSymlinks(e.f.mach.home)
+	if req.Cwd != protocol.MachineWorkspaceRoot && req.Cwd != sandboxHome {
+		t.Fatalf("cwd = %q, want the sandbox workspace (never the device path)", req.Cwd)
+	}
+	if strings.HasPrefix(req.Cwd, "/Users/someone") {
+		t.Fatalf("cwd = %q is the device path", req.Cwd)
 	}
 	if !strings.Contains(req.SystemInstructions, "ton618 has no git remote; its code is only on Studio Mac") ||
 		!strings.Contains(req.SystemInstructions, "Continue on Studio Mac") {
 		t.Fatalf("agent brief does not say why the code is missing:\n%s", req.SystemInstructions)
 	}
-	if got := e.f.store.threads["th-cloud"].Cwd; got != protocol.MachineWorkspaceRoot {
-		t.Fatalf("thread cwd = %q, want the sandbox path", got)
+	if got := e.f.store.threads["th-cloud"].Cwd; got != req.Cwd {
+		t.Fatalf("thread cwd = %q, want the sandbox path %q", got, req.Cwd)
 	}
 
 	st := e.lastCheckout()

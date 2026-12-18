@@ -61,6 +61,11 @@ func (l *LocalTarget) CheckHealth(ctx context.Context) HealthStatus {
 // AugmentedPath prepends standard CLI install locations ($HOME/.local/bin, $HOME/.bun/bin,
 // $HOME/.claude/local, /opt/homebrew/bin, /usr/local/bin) without duplicating entries.
 func AugmentedPath(basePath string) string {
+	// A fake cloud sandbox pins PATH to stub CLIs (TON618_FAKE_SANDBOX_PATH, docs/cloud/LOCAL.md):
+	// never add the host's install locations back (TON-209).
+	if os.Getenv("TON618_SANDBOX_ROOT") != "" && os.Getenv("TON618_FAKE_SANDBOX_PATH_PINNED") == "1" {
+		return basePath
+	}
 	home, _ := os.UserHomeDir()
 	var extras []string
 	if home != "" {

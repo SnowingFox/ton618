@@ -30,6 +30,10 @@ type Options struct {
 	TickEvery time.Duration
 	// MemoryPause: pretend pause keeps memory (default false: filesystem-only like a stop).
 	MemoryPause bool
+	// Path is the only PATH sandbox processes see (TON618_FAKE_SANDBOX_PATH; "" = the server's).
+	// The fake runs harnesses on this host: point it at stub CLIs so no real claude/codex/opencode
+	// (and no login of yours) is reachable. See docs/cloud/LOCAL.md.
+	Path string
 }
 
 type box struct {
@@ -426,7 +430,7 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 		cmd.Dir = mapPath(dir, spec.Cwd)
 	}
 	_ = os.MkdirAll(cmd.Dir, 0o755)
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "TON618_SANDBOX_ROOT="+dir)
+	cmd.Env = sandboxEnv(dir, d.opts.Path)
 	for k, v := range spec.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -473,6 +477,31 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 		}
 	}
 	return sandbox.ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String(), PID: cmd.Process.Pid}, nil
+}
+
+// sandboxEnv is a fake sandbox process's environment: the server's, with HOME and every harness
+// config dir inside the sandbox (no CLI reads the host user's ~/.claude, ~/.codex or login), and
+// only Path on PATH when set.
+func sandboxEnv(dir, path string) []string {
+	home := filepath.Join(dir, "home")
+	drop := map[string]bool{"HOME": true, "CLAUDE_CONFIG_DIR": true, "CODEX_HOME": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true}
+	if path != "" {
+		drop["PATH"] = true
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if !drop[k] {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "HOME="+home, "TON618_SANDBOX_ROOT="+dir,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CODEX_HOME="+filepath.Join(home, ".codex"),
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_DATA_HOME="+filepath.Join(home, ".local", "share"))
+	if path != "" {
+		env = append(env, "PATH="+path, "TON618_FAKE_SANDBOX_PATH_PINNED=1")
+	}
+	return env
 }
 
 func mapPath(dir, p string) string {
