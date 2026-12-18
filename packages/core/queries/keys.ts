@@ -19,7 +19,7 @@ import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
   CloudAdminOverview,
-  CloudProjectSnapshot,
+  CloudProjectSnapshots,
   CloudSandbox,
   CloudSandboxDetail,
   CloudSandboxPage,
@@ -189,8 +189,8 @@ export const queryKeys = {
     metrics: (id: string, range = "1h") => ["cloud", "metrics", id, range] as const,
     logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
     thread: (threadId: string) => ["cloud", "thread", threadId] as const,
-    snapshot: (projectId: string) => ["cloud", "snapshot", projectId] as const,
-    snapshotLog: (projectId: string) => ["cloud", "snapshot-log", projectId] as const,
+    snapshots: (projectId: string) => ["cloud", "snapshots", projectId] as const,
+    snapshotLog: (projectId: string, snapshotId: string) => ["cloud", "snapshot-log", projectId, snapshotId] as const,
     admin: () => ["cloud", "admin"] as const,
     adminSandboxes: (params?: ListAdminCloudSandboxesParams) => ["cloud", "admin-sandboxes", params ?? {}] as const,
     adminSandbox: (id: string) => ["cloud", "admin-sandbox", id] as const,
@@ -968,10 +968,20 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "cloud_snapshot.updated": {
+      // Snapshots are shared by every project on the repo: patch each project's list.
       const snap = event.cloudSnapshot;
-      if (snap) {
-        queryClient.setQueryData<CloudProjectSnapshot>(queryKeys.cloud.snapshot(snap.projectId), snap);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.snapshotLog(snap.projectId) });
+      for (const projectId of event.projectIds ?? []) {
+        queryClient.setQueryData<CloudProjectSnapshots>(queryKeys.cloud.snapshots(projectId), (prev) => {
+          if (!prev || !snap) return prev;
+          const rest = prev.snapshots.filter((item) => item.id !== snap.id);
+          if (event.deleted) return { ...prev, snapshots: rest };
+          const idx = prev.snapshots.findIndex((item) => item.id === snap.id);
+          const snapshots =
+            idx >= 0 ? prev.snapshots.map((item) => (item.id === snap.id ? snap : item)) : [...rest, snap];
+          snapshots.sort((a, b) => Number(b.isDefaultBranch) - Number(a.isDefaultBranch) || a.branch.localeCompare(b.branch));
+          return { ...prev, snapshots };
+        });
+        if (snap) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.snapshotLog(projectId, snap.id) });
       }
       break;
     }

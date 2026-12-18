@@ -981,32 +981,38 @@ type CloudUsagePoint struct {
 }
 
 // ---------------------------------------------------------------------------
-// Project snapshots (one row per project)
+// Snapshots: one row per (workspace, repo, branch), shared across projects on that repo
 // ---------------------------------------------------------------------------
 
-// CloudSnapshotRow is a project's one snapshot row.
+// CloudSnapshotRow is a git-keyed snapshot row.
 type CloudSnapshotRow struct {
-	ProjectID       string
-	WorkspaceID     string
-	Provider        string
-	ServiceID       string
-	Size            string
-	SnapshotRef     string
-	SnapshotAt      *time.Time
-	SnapshotBytes   int64
-	SourceCommit    string
-	SourceBranch    string
-	InputsHash      string
-	Status          string
-	Trigger         string
-	PendingTrigger  string
-	BuildSandboxID  string
-	BuildStartedAt  *time.Time
-	BuildFinishedAt *time.Time
-	BuildLog        string
-	Error           string
-	PendingDeletes  []CloudSnapshotDelete
-	UpdatedAt       time.Time
+	ID               string
+	WorkspaceID      string
+	Repo             string
+	Branch           string
+	IsDefaultBranch  bool
+	Provider         string
+	ServiceID        string
+	Size             string
+	SnapshotRef      string
+	SnapshotAt       *time.Time
+	SnapshotBytes    int64
+	LastUsedAt       *time.Time
+	SourceCommit     string
+	OtherRepoCommits map[string]string
+	InputsHash       string
+	Status           string
+	Trigger          string
+	PendingTrigger   string
+	BuildProjectID   string
+	BuildSandboxID   string
+	BuildStartedAt   *time.Time
+	BuildFinishedAt  *time.Time
+	BuildLog         string
+	Error            string
+	PendingDeletes   []CloudSnapshotDelete
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 
 	ServiceName string // joined
 }
@@ -1019,18 +1025,20 @@ type CloudSnapshotDelete struct {
 	LastError string `json:"lastError,omitempty"`
 }
 
-const cloudSnapshotCols = `c.project_id, c.workspace_id, c.provider, c.service_id, c.size, c.snapshot_ref, c.snapshot_at,
-	c.snapshot_bytes, c.source_commit, c.source_branch, c.inputs_hash, c.status, c.trigger, c.pending_trigger,
-	c.build_sandbox_id, c.build_started_at, c.build_finished_at, c.build_log, c.error, c.pending_deletes, c.updated_at,
-	COALESCE(cs.name, '')`
+const cloudSnapshotCols = `c.id, c.workspace_id, c.repo, c.branch, c.is_default_branch, c.provider, c.service_id, c.size,
+	c.snapshot_ref, c.snapshot_at, c.snapshot_bytes, c.last_used_at, c.source_commit, c.other_repo_commits, c.inputs_hash,
+	c.status, c.trigger, c.pending_trigger, c.build_project_id, c.build_sandbox_id, c.build_started_at, c.build_finished_at,
+	c.build_log, c.error, c.pending_deletes, c.created_at, c.updated_at, COALESCE(cs.name, '')`
+
+const cloudSnapshotFrom = ` FROM cloud_snapshots c LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> ''`
 
 func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	var c CloudSnapshotRow
-	var pend []byte
-	if err := row.Scan(&c.ProjectID, &c.WorkspaceID, &c.Provider, &c.ServiceID, &c.Size, &c.SnapshotRef, &c.SnapshotAt,
-		&c.SnapshotBytes, &c.SourceCommit, &c.SourceBranch, &c.InputsHash, &c.Status, &c.Trigger, &c.PendingTrigger,
-		&c.BuildSandboxID, &c.BuildStartedAt, &c.BuildFinishedAt, &c.BuildLog, &c.Error, &pend, &c.UpdatedAt,
-		&c.ServiceName); err != nil {
+	var pend, other []byte
+	if err := row.Scan(&c.ID, &c.WorkspaceID, &c.Repo, &c.Branch, &c.IsDefaultBranch, &c.Provider, &c.ServiceID, &c.Size,
+		&c.SnapshotRef, &c.SnapshotAt, &c.SnapshotBytes, &c.LastUsedAt, &c.SourceCommit, &other, &c.InputsHash,
+		&c.Status, &c.Trigger, &c.PendingTrigger, &c.BuildProjectID, &c.BuildSandboxID, &c.BuildStartedAt, &c.BuildFinishedAt,
+		&c.BuildLog, &c.Error, &pend, &c.CreatedAt, &c.UpdatedAt, &c.ServiceName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, ErrNotFound
 		}
@@ -1039,81 +1047,97 @@ func scanCloudSnapshot(row pgx.Row) (CloudSnapshotRow, error) {
 	if len(pend) > 0 {
 		_ = json.Unmarshal(pend, &c.PendingDeletes)
 	}
+	if len(other) > 2 {
+		_ = json.Unmarshal(other, &c.OtherRepoCommits)
+	}
 	return c, nil
 }
 
-// GetCloudSnapshot returns a project's snapshot row, or ErrNotFound when it has none yet.
-func (d *DB) GetCloudSnapshot(ctx context.Context, projectID string) (CloudSnapshotRow, error) {
-	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+` FROM cloud_project_snapshots c
-		LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> '' WHERE c.project_id = $1`, projectID))
+func (d *DB) querySnapshots(ctx context.Context, where string, args ...any) ([]CloudSnapshotRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CloudSnapshotRow
+	for rows.Next() {
+		c, err := scanCloudSnapshot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GetCloudSnapshot returns one snapshot by id.
+func (d *DB) GetCloudSnapshot(ctx context.Context, id string) (CloudSnapshotRow, error) {
+	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.id = $1`, id))
+}
+
+// GetCloudSnapshotByKey returns the snapshot for (workspace, repo, branch), or ErrNotFound.
+func (d *DB) GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (CloudSnapshotRow, error) {
+	return scanCloudSnapshot(d.pool.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+`
+		WHERE c.workspace_id = $1 AND c.repo = $2 AND c.branch = $3`, workspaceID, repo, branch))
+}
+
+// ListCloudSnapshotsForRepo returns a repo's snapshots, default branch first, then by branch.
+func (d *DB) ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]CloudSnapshotRow, error) {
+	return d.querySnapshots(ctx, `c.workspace_id = $1 AND c.repo = $2 ORDER BY c.is_default_branch DESC, c.branch`, workspaceID, repo)
 }
 
 // ListCloudSnapshotsWithPendingDeletes returns rows that still owe provider deletes.
 func (d *DB) ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]CloudSnapshotRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+cloudSnapshotCols+` FROM cloud_project_snapshots c
-		LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> ''
-		WHERE jsonb_array_length(c.pending_deletes) > 0`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []CloudSnapshotRow
-	for rows.Next() {
-		c, err := scanCloudSnapshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return d.querySnapshots(ctx, `jsonb_array_length(c.pending_deletes) > 0`)
 }
 
-// ListBuildingCloudSnapshots returns rows in queued or building (restart recovery).
+// ListBuildingCloudSnapshots returns rows in queued or building.
 func (d *DB) ListBuildingCloudSnapshots(ctx context.Context) ([]CloudSnapshotRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+cloudSnapshotCols+` FROM cloud_project_snapshots c
-		LEFT JOIN cloud_services cs ON cs.id = c.service_id AND c.service_id <> ''
-		WHERE c.status IN ('queued','building')`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []CloudSnapshotRow
-	for rows.Next() {
-		c, err := scanCloudSnapshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return d.querySnapshots(ctx, `c.status IN ('queued','building')`)
 }
 
-// QueueCloudSnapshotBuild marks a project's snapshot as queued for trigger. When a build is
-// already queued it only updates the trigger; when one is building it records
-// pending_trigger (newest wins) and returns queued=false. Creates the row when missing.
-func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, projectID, workspaceID, trigger string) (row CloudSnapshotRow, queued bool, err error) {
+// ListExpiredCloudSnapshots returns snapshots unused since before cutoff (last_used_at, else
+// snapshot_at, else created_at) that are not building.
+func (d *DB) ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]CloudSnapshotRow, error) {
+	return d.querySnapshots(ctx, `c.status NOT IN ('queued','building')
+		AND COALESCE(c.last_used_at, c.snapshot_at, c.created_at) < $1`, cutoff.UTC())
+}
+
+// EnsureCloudSnapshot returns the row for a key, creating it (status none) when missing.
+func (d *DB) EnsureCloudSnapshot(ctx context.Context, id, workspaceID, repo, branch string, isDefault bool) (CloudSnapshotRow, error) {
+	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, repo, branch, is_default_branch)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, repo, branch) DO UPDATE SET is_default_branch = EXCLUDED.is_default_branch
+		WHERE cloud_snapshots.is_default_branch <> EXCLUDED.is_default_branch`, id, workspaceID, repo, branch, isDefault)
+	if err != nil {
+		return CloudSnapshotRow{}, fmt.Errorf("ensure cloud snapshot: %w", err)
+	}
+	return d.GetCloudSnapshotByKey(ctx, workspaceID, repo, branch)
+}
+
+// QueueCloudSnapshotBuild marks a snapshot queued for trigger. While queued it only updates the
+// trigger; while building it records pending_trigger (newest wins) and returns queued=false.
+func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger string) (row CloudSnapshotRow, queued bool, err error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudSnapshotRow{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `INSERT INTO cloud_project_snapshots (project_id, workspace_id) VALUES ($1, $2)
-		ON CONFLICT (project_id) DO NOTHING`, projectID, workspaceID); err != nil {
-		return CloudSnapshotRow{}, false, fmt.Errorf("ensure snapshot row: %w", err)
-	}
 	var status string
-	if err := tx.QueryRow(ctx, `SELECT status FROM cloud_project_snapshots WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&status); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT status FROM cloud_snapshots WHERE id = $1 FOR UPDATE`, snapshotID).Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return CloudSnapshotRow{}, false, ErrNotFound
+		}
 		return CloudSnapshotRow{}, false, err
 	}
 	switch status {
 	case string(protocol.CloudSnapshotBuilding):
-		_, err = tx.Exec(ctx, `UPDATE cloud_project_snapshots SET pending_trigger = $2, updated_at = NOW() WHERE project_id = $1`, projectID, trigger)
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET pending_trigger = $2, updated_at = NOW() WHERE id = $1`, snapshotID, trigger)
 	case string(protocol.CloudSnapshotQueued):
-		_, err = tx.Exec(ctx, `UPDATE cloud_project_snapshots SET trigger = $2, updated_at = NOW() WHERE project_id = $1`, projectID, trigger)
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET trigger = $2, build_project_id = $3, updated_at = NOW() WHERE id = $1`, snapshotID, trigger, projectID)
 	default:
 		queued = true
-		_, err = tx.Exec(ctx, `UPDATE cloud_project_snapshots SET status = 'queued', trigger = $2, pending_trigger = '',
-			error = '', updated_at = NOW() WHERE project_id = $1`, projectID, trigger)
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = 'queued', trigger = $2, pending_trigger = '', build_project_id = $3,
+			error = '', updated_at = NOW() WHERE id = $1`, snapshotID, trigger, projectID)
 	}
 	if err != nil {
 		return CloudSnapshotRow{}, false, err
@@ -1121,57 +1145,55 @@ func (d *DB) QueueCloudSnapshotBuild(ctx context.Context, projectID, workspaceID
 	if err := tx.Commit(ctx); err != nil {
 		return CloudSnapshotRow{}, false, err
 	}
-	row, err = d.GetCloudSnapshot(ctx, projectID)
+	row, err = d.GetCloudSnapshot(ctx, snapshotID)
 	return row, queued, err
 }
 
 // StartCloudSnapshotBuild moves queued → building (CAS on status). false = someone else did.
-func (d *DB) StartCloudSnapshotBuild(ctx context.Context, projectID, buildSandboxID, serviceID, provider, size string, at time.Time) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_project_snapshots SET status = 'building', build_sandbox_id = $2,
+func (d *DB) StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'building', build_sandbox_id = $2,
 		build_started_at = $3, build_finished_at = NULL, build_log = '', error = '', updated_at = NOW()
-		WHERE project_id = $1 AND status = 'queued'`, projectID, buildSandboxID, at.UTC())
+		WHERE id = $1 AND status = 'queued'`, snapshotID, buildSandboxID, at.UTC())
 	if err != nil {
 		return false, err
 	}
-	_ = serviceID
-	_ = provider
-	_ = size
 	return tag.RowsAffected() == 1, nil
 }
 
 // SetCloudSnapshotBuildSandbox records the build sandbox once it exists.
-func (d *DB) SetCloudSnapshotBuildSandbox(ctx context.Context, projectID, sandboxID string) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_project_snapshots SET build_sandbox_id = $2, updated_at = NOW() WHERE project_id = $1`, projectID, sandboxID)
+func (d *DB) SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET build_sandbox_id = $2, updated_at = NOW() WHERE id = $1`, snapshotID, sandboxID)
 	return err
 }
 
 // UpdateCloudSnapshotLog stores the running build log (tail-capped by the caller).
-func (d *DB) UpdateCloudSnapshotLog(ctx context.Context, projectID, log string) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_project_snapshots SET build_log = $2 WHERE project_id = $1`, projectID, log)
+func (d *DB) UpdateCloudSnapshotLog(ctx context.Context, snapshotID, log string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET build_log = $2 WHERE id = $1`, snapshotID, log)
 	return err
 }
 
 // CloudSnapshotResult finishes a build.
 type CloudSnapshotResult struct {
-	OK           bool
-	Provider     string
-	ServiceID    string
-	Size         string
-	SnapshotRef  string
-	SnapshotAt   time.Time
-	Bytes        int64
-	SourceCommit string
-	SourceBranch string
-	InputsHash   string
-	Log          string
-	Error        string
-	FinishedAt   time.Time
+	OK               bool
+	Provider         string
+	ServiceID        string
+	Size             string
+	SnapshotRef      string
+	SnapshotAt       time.Time
+	Bytes            int64
+	SourceCommit     string
+	OtherRepoCommits map[string]string
+	InputsHash       string
+	Log              string
+	Error            string
+	FinishedAt       time.Time
 }
 
 // FinishCloudSnapshotBuild records a build's end. On success the new ref replaces the old one,
-// which (when different) is queued in pending_deletes. On failure the previous snapshot stays.
-// It returns the pending trigger that arrived during the build ("" = none), already re-queued.
-func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, projectID string, r CloudSnapshotResult) (pending string, err error) {
+// which (when different) is queued in pending_deletes; last_used_at restarts from now so a fresh
+// snapshot doesn't expire at once. On failure the previous snapshot stays. Returns the pending
+// trigger that arrived during the build (already re-queued) or "".
+func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r CloudSnapshotResult) (pending string, err error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return "", err
@@ -1179,8 +1201,8 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, projectID string, r C
 	defer tx.Rollback(ctx)
 	var oldRef, oldService, pendingTrigger string
 	var pendRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT snapshot_ref, service_id, pending_trigger, pending_deletes FROM cloud_project_snapshots
-		WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&oldRef, &oldService, &pendingTrigger, &pendRaw); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT snapshot_ref, service_id, pending_trigger, pending_deletes FROM cloud_snapshots
+		WHERE id = $1 FOR UPDATE`, snapshotID).Scan(&oldRef, &oldService, &pendingTrigger, &pendRaw); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
 		}
@@ -1195,27 +1217,29 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, projectID string, r C
 			pend = append(pend, CloudSnapshotDelete{ServiceID: oldService, Ref: oldRef})
 		}
 	}
-	pendJSON, _ := json.Marshal(pend)
-	if pend == nil {
-		pendJSON = []byte("[]")
-	}
+	pendJSON := marshalDeletes(pend)
 	next := status
 	if pendingTrigger != "" {
 		next = string(protocol.CloudSnapshotQueued)
 	}
 	if r.OK {
-		_, err = tx.Exec(ctx, `UPDATE cloud_project_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
-			snapshot_ref = $6, snapshot_at = $7, snapshot_bytes = $8, source_commit = $9, source_branch = $10, inputs_hash = $11,
-			build_log = $12, error = '', build_finished_at = $13, pending_deletes = $14, build_sandbox_id = '',
+		other, _ := json.Marshal(r.OtherRepoCommits)
+		if r.OtherRepoCommits == nil {
+			other = []byte("{}")
+		}
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
+			snapshot_ref = $6, snapshot_at = $7, snapshot_bytes = $8, source_commit = $9, other_repo_commits = $10, inputs_hash = $11,
+			build_log = $12, error = '', build_finished_at = $13, pending_deletes = $14, build_sandbox_id = '', last_used_at = $13,
 			trigger = CASE WHEN $15 <> '' THEN $15 ELSE trigger END, pending_trigger = '', updated_at = NOW()
-			WHERE project_id = $1`,
-			projectID, next, r.Provider, r.ServiceID, r.Size, r.SnapshotRef, r.SnapshotAt.UTC(), r.Bytes, r.SourceCommit,
-			r.SourceBranch, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, pendingTrigger)
+			WHERE id = $1`,
+			snapshotID, next, r.Provider, r.ServiceID, r.Size, r.SnapshotRef, r.SnapshotAt.UTC(), r.Bytes, r.SourceCommit,
+			other, r.InputsHash, r.Log, r.FinishedAt.UTC(), pendJSON, pendingTrigger)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE cloud_project_snapshots SET status = $2, build_log = $3, error = $4,
+		// A failed build keeps a usable previous snapshot: status reflects the last build, the ref stays.
+		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, build_log = $3, error = $4,
 			build_finished_at = $5, build_sandbox_id = '',
 			trigger = CASE WHEN $6 <> '' THEN $6 ELSE trigger END, pending_trigger = '', updated_at = NOW()
-			WHERE project_id = $1`, projectID, next, r.Log, r.Error, r.FinishedAt.UTC(), pendingTrigger)
+			WHERE id = $1`, snapshotID, next, r.Log, r.Error, r.FinishedAt.UTC(), pendingTrigger)
 	}
 	if err != nil {
 		return "", err
@@ -1223,56 +1247,128 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, projectID string, r C
 	return pendingTrigger, tx.Commit(ctx)
 }
 
-// ClearCloudSnapshot forgets a project's snapshot ref (broken or deleted at the provider) and
-// queues the old ref for deletion.
-func (d *DB) ClearCloudSnapshot(ctx context.Context, projectID, reason string) error {
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return err
+func marshalDeletes(pend []CloudSnapshotDelete) []byte {
+	if len(pend) == 0 {
+		return []byte("[]")
 	}
-	defer tx.Rollback(ctx)
-	var ref, svc string
-	var pendRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT snapshot_ref, service_id, pending_deletes FROM cloud_project_snapshots WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&ref, &svc, &pendRaw); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	var pend []CloudSnapshotDelete
-	_ = json.Unmarshal(pendRaw, &pend)
-	if ref != "" {
-		pend = append(pend, CloudSnapshotDelete{ServiceID: svc, Ref: ref})
-	}
-	pendJSON, _ := json.Marshal(pend)
-	if pend == nil {
-		pendJSON = []byte("[]")
-	}
-	if _, err := tx.Exec(ctx, `UPDATE cloud_project_snapshots SET snapshot_ref = '', snapshot_at = NULL, snapshot_bytes = 0,
-		error = $2, pending_deletes = $3, status = CASE WHEN status IN ('queued','building') THEN status ELSE 'none' END,
-		updated_at = NOW() WHERE project_id = $1`, projectID, reason, pendJSON); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	b, _ := json.Marshal(pend)
+	return b
+}
+
+// TouchCloudSnapshot records that a sandbox started from the snapshot (expiry clock).
+func (d *DB) TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET last_used_at = $2 WHERE id = $1`, snapshotID, at.UTC())
+	return err
+}
+
+// MarkCloudSnapshotMissing records that the service no longer has the snapshot: the ref is
+// cleared (nothing to delete) and status becomes missing unless a build is under way.
+func (d *DB) MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET snapshot_ref = '', snapshot_bytes = 0, error = $2,
+		status = CASE WHEN status IN ('queued','building') THEN status ELSE 'missing' END, updated_at = NOW()
+		WHERE id = $1`, snapshotID, reason)
+	return err
 }
 
 // SetCloudSnapshotPendingDeletes replaces the pending delete list (after a retry pass).
-func (d *DB) SetCloudSnapshotPendingDeletes(ctx context.Context, projectID string, pend []CloudSnapshotDelete) error {
-	b, _ := json.Marshal(pend)
-	if pend == nil {
-		b = []byte("[]")
+func (d *DB) SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, pend []CloudSnapshotDelete) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET pending_deletes = $2 WHERE id = $1`, snapshotID, marshalDeletes(pend))
+	return err
+}
+
+// ExpireCloudSnapshot removes a snapshot row, moving its current ref and pending deletes into
+// cloud_snapshot_deletes (the reconciler deletes them at their services, with retries).
+func (d *DB) ExpireCloudSnapshot(ctx context.Context, snapshotID string) (CloudSnapshotRow, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return CloudSnapshotRow{}, err
 	}
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_project_snapshots SET pending_deletes = $2 WHERE project_id = $1`, projectID, b)
+	defer tx.Rollback(ctx)
+	row, err := scanCloudSnapshot(tx.QueryRow(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.id = $1 FOR UPDATE OF c`, snapshotID))
+	if err != nil {
+		return CloudSnapshotRow{}, err
+	}
+	refs := append([]CloudSnapshotDelete(nil), row.PendingDeletes...)
+	if row.SnapshotRef != "" {
+		refs = append(refs, CloudSnapshotDelete{ServiceID: row.ServiceID, Ref: row.SnapshotRef})
+	}
+	for _, r := range refs {
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO NOTHING`, row.WorkspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
+			return CloudSnapshotRow{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshots WHERE id = $1`, snapshotID); err != nil {
+		return CloudSnapshotRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+// OrphanSnapshotDelete is a provider snapshot owed a delete after its row was removed.
+type OrphanSnapshotDelete struct {
+	ID          int64
+	WorkspaceID string
+	ServiceID   string
+	Ref         string
+	Attempts    int
+	LastError   string
+}
+
+// ListOrphanSnapshotDeletes returns refs from expired rows still to delete.
+func (d *DB) ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]OrphanSnapshotDelete, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, workspace_id, service_id, ref, attempts, last_error FROM cloud_snapshot_deletes ORDER BY id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OrphanSnapshotDelete
+	for rows.Next() {
+		var o OrphanSnapshotDelete
+		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.ServiceID, &o.Ref, &o.Attempts, &o.LastError); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// ResolveOrphanSnapshotDelete removes a done delete, or records a failed attempt.
+func (d *DB) ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error {
+	if done {
+		_, err := d.pool.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE id = $1`, id)
+		return err
+	}
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshot_deletes SET attempts = attempts + 1, last_error = $2 WHERE id = $1`, id, lastErr)
 	return err
 }
 
 // FailStaleCloudSnapshotBuilds marks builds left in building by a dead process as failed
 // (keeping the previous snapshot). Returns how many.
 func (d *DB) FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_project_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
-		build_finished_at = NOW(), updated_at = NOW() WHERE status = 'building' AND build_started_at < $1`, olderThan.UTC())
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'failed', error = 'build interrupted (server restarted)',
+		build_finished_at = NOW(), build_sandbox_id = '', updated_at = NOW() WHERE status = 'building' AND build_started_at < $1`, olderThan.UTC())
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// ProjectIDsForRepo returns the projects of a workspace whose primary repo normalizes to repo.
+func (d *DB) ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id, url string
+		if err := rows.Scan(&id, &url); err != nil {
+			return nil, err
+		}
+		if protocol.NormalizeRepoRemote(url) == repo {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
 }

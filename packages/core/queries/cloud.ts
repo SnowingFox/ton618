@@ -13,7 +13,8 @@ import type {
   CloudAdminOverview,
   CloudConfig,
   CloudMetricsRange,
-  CloudProjectSnapshot,
+  CloudProjectSnapshots,
+  CloudSnapshot,
   CloudSandbox,
   CloudSandboxDetail,
   CloudSandboxLogPage,
@@ -180,43 +181,47 @@ export function useExtendCloudSandbox() {
   });
 }
 
-// ==================== Project snapshot (one per project) ====================
+// ==================== Snapshots (git-keyed, shared across projects on a repo) ====================
 
-export function useProjectCloudSnapshot(
+/** The project's primary-repo snapshots, default branch first. */
+export function useProjectCloudSnapshots(
   projectId: string | null | undefined,
-  options?: QueryOptionOverrides<CloudProjectSnapshot, ReturnType<typeof queryKeys.cloud.snapshot>>,
+  options?: QueryOptionOverrides<CloudProjectSnapshots, ReturnType<typeof queryKeys.cloud.snapshots>>,
 ) {
   const api = useApi();
   const key = projectId?.trim() ?? "";
   return useQuery({
     ...options,
-    queryKey: queryKeys.cloud.snapshot(key),
-    queryFn: ({ signal }) => api.getProjectCloudSnapshot(key, signal),
+    queryKey: queryKeys.cloud.snapshots(key),
+    queryFn: ({ signal }) => api.getProjectCloudSnapshots(key, signal),
     enabled: Boolean(key) && (options?.enabled ?? true),
   });
 }
 
-export function useProjectCloudSnapshotLog(
+export function useCloudSnapshotLog(
   projectId: string | null | undefined,
+  snapshotId: string | null | undefined,
   options?: QueryOptionOverrides<string, ReturnType<typeof queryKeys.cloud.snapshotLog>>,
 ) {
   const api = useApi();
-  const key = projectId?.trim() ?? "";
+  const p = projectId?.trim() ?? "";
+  const sid = snapshotId?.trim() ?? "";
   return useQuery({
     ...options,
-    queryKey: queryKeys.cloud.snapshotLog(key),
-    queryFn: ({ signal }) => api.getProjectCloudSnapshotLog(key, signal),
-    enabled: Boolean(key) && (options?.enabled ?? true),
+    queryKey: queryKeys.cloud.snapshotLog(p, sid),
+    queryFn: ({ signal }) => api.getCloudSnapshotLog(p, sid, signal),
+    enabled: Boolean(p && sid) && (options?.enabled ?? true),
   });
 }
 
+/** Rebuild a branch's snapshot (no branch = default). */
 export function useRebuildCloudSnapshot() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudProjectSnapshot, Error, { projectId: string }>({
-    mutationFn: ({ projectId }) => api.rebuildProjectCloudSnapshot(projectId),
-    onSuccess: (snap) => {
-      queryClient.setQueryData(queryKeys.cloud.snapshot(snap.projectId), snap);
+  return useMutation<CloudSnapshot, Error, { projectId: string; branch?: string }>({
+    mutationFn: ({ projectId, branch }) => api.rebuildCloudSnapshot(projectId, branch),
+    onSuccess: (_snap, vars) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.snapshots(vars.projectId) });
     },
   });
 }

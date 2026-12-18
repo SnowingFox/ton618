@@ -654,9 +654,13 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
-      /** A project's cloud snapshot changed (queued, building, ready, failed). */
+      /** A git-keyed cloud snapshot changed (queued, building, ready, failed, missing, expired). */
       type: "cloud_snapshot.updated";
-      cloudSnapshot?: import("./cloud").CloudProjectSnapshot;
+      cloudSnapshot?: import("./cloud").CloudSnapshot;
+      /** Every project on that repo (snapshots are shared). */
+      projectIds?: string[];
+      /** True when the snapshot expired or was removed. */
+      deleted?: boolean;
       ts?: string;
     }
   | {

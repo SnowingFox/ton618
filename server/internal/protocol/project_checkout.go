@@ -221,13 +221,16 @@ type CheckoutSandboxInfo struct {
 	RequestID   string `json:"requestId"`
 	StartedFrom string `json:"startedFrom,omitempty"` // snapshot | template
 	Resumed     bool   `json:"resumed,omitempty"`
-	// SnapshotBuilding: no project snapshot yet; one is building in the background.
+	// SnapshotBuilding: no snapshot for this repo yet; one is building in the background.
 	SnapshotBuilding bool `json:"snapshotBuilding,omitempty"`
-	// SnapshotUnavailable: the project snapshot was missing or broken; set up from scratch.
-	SnapshotUnavailable bool   `json:"snapshotUnavailable,omitempty"`
-	ProviderLabel       string `json:"providerLabel,omitempty"`
-	ServiceName         string `json:"serviceName,omitempty"`
-	Size                string `json:"size,omitempty"`
+	// SnapshotUnavailable: the snapshot was missing (evicted) or broken; set up from scratch.
+	SnapshotUnavailable bool `json:"snapshotUnavailable,omitempty"`
+	// SnapshotBranch / SnapshotCommit: the snapshot a sandbox started from ("main @ a1b2c3d").
+	SnapshotBranch string `json:"snapshotBranch,omitempty"`
+	SnapshotCommit string `json:"snapshotCommit,omitempty"`
+	ProviderLabel  string `json:"providerLabel,omitempty"`
+	ServiceName    string `json:"serviceName,omitempty"`
+	Size           string `json:"size,omitempty"`
 }
 
 // Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.

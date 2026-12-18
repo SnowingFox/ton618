@@ -22,7 +22,8 @@ type Config struct {
 	PausedRetention time.Duration
 	MaxRun          time.Duration
 	MaxRunning      int // per workspace
-	SnapshotMaxAge  time.Duration
+	// SnapshotExpireAfter: a snapshot that started no sandbox for this long is deleted.
+	SnapshotExpireAfter time.Duration
 
 	// TurnLeaseTTL is the provider TTL kept while a turn holds the sandbox; it is refreshed
 	// every TurnLeaseHeartbeat. If ton618 dies, the provider acts on its own within the TTL.
@@ -129,7 +130,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PausedRetention:     dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
 		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
 		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
-		SnapshotMaxAge:      dur("TON618_CLOUD_SNAPSHOT_MAX_AGE", 7*24*time.Hour, time.Second),
+		SnapshotExpireAfter: dur("TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER", 14*24*time.Hour, time.Second),
 		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 15*time.Minute, time.Second),
 		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", 2*time.Minute, 100*time.Millisecond),
 		AgentWait:           dur("TON618_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),

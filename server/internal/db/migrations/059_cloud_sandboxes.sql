@@ -6,8 +6,8 @@
 -- cloud_sandboxes: one row per provider sandbox, kept forever as history.
 -- cloud_sandbox_events: append-only lifecycle log (E2B-shaped), each row with the request id
 --   of the call that caused it.
--- cloud_project_snapshots: exactly one row per project (the latest prebuilt snapshot; no
---   history, no checkpoints).
+-- cloud_snapshots: one latest snapshot per (workspace, repo remote, branch), shared across
+--   projects on that repo; unused for 14 days → expired (no history, no checkpoints).
 
 CREATE TABLE IF NOT EXISTS cloud_services (
     id                   TEXT PRIMARY KEY,
@@ -115,30 +115,52 @@ CREATE TABLE IF NOT EXISTS cloud_sandbox_events (
 CREATE INDEX IF NOT EXISTS idx_cloud_sandbox_events_sbx ON cloud_sandbox_events(sandbox_id, at, id);
 CREATE INDEX IF NOT EXISTS idx_cloud_sandbox_events_request ON cloud_sandbox_events(request_id) WHERE request_id <> '';
 
-CREATE TABLE IF NOT EXISTS cloud_project_snapshots (
-    project_id         TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+-- Snapshots keyed by git: one latest snapshot per (workspace, normalized repo remote, branch).
+-- Projects on the same repo share them. No history: a rebuild replaces the row's ref and the old
+-- ref is queued in pending_deletes. Unused for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (14d) → deleted
+-- at its service and the row removed.
+CREATE TABLE IF NOT EXISTS cloud_snapshots (
+    id                 TEXT PRIMARY KEY,                -- snp_<...>
     workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    repo               TEXT NOT NULL,                   -- normalized remote: host/owner/repo
+    branch             TEXT NOT NULL,
+    is_default_branch  BOOLEAN NOT NULL DEFAULT FALSE,
     provider           TEXT NOT NULL DEFAULT '',
     service_id         TEXT NOT NULL DEFAULT '',
     size               TEXT NOT NULL DEFAULT '',
     snapshot_ref       TEXT NOT NULL DEFAULT '',        -- current usable snapshot ('' = none)
     snapshot_at        TIMESTAMPTZ,
     snapshot_bytes     BIGINT NOT NULL DEFAULT 0,
+    last_used_at       TIMESTAMPTZ,                     -- a sandbox started from it
     source_commit      TEXT NOT NULL DEFAULT '',
-    source_branch      TEXT NOT NULL DEFAULT '',
-    inputs_hash        TEXT NOT NULL DEFAULT '',
-    status             TEXT NOT NULL DEFAULT 'none',    -- none|queued|building|ready|failed
+    other_repo_commits JSONB NOT NULL DEFAULT '{}'::jsonb,
+    inputs_hash        TEXT NOT NULL DEFAULT '',        -- env version, template, size, lockfiles
+    status             TEXT NOT NULL DEFAULT 'none',    -- none|queued|building|ready|failed|missing
     trigger            TEXT NOT NULL DEFAULT '',
     pending_trigger    TEXT NOT NULL DEFAULT '',
+    build_project_id   TEXT NOT NULL DEFAULT '',        -- project whose setup the build ran
     build_sandbox_id   TEXT NOT NULL DEFAULT '',
     build_started_at   TIMESTAMPTZ,
     build_finished_at  TIMESTAMPTZ,
     build_log          TEXT NOT NULL DEFAULT '',
     error              TEXT NOT NULL DEFAULT '',
-    -- Provider snapshots that still have to be deleted (replaced, or on a service that was
-    -- down): [{"serviceId","ref","attempts","lastError"}]. The reconciler retries them.
-    pending_deletes    JSONB NOT NULL DEFAULT '[]'::jsonb,
-    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    pending_deletes    JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{"serviceId","ref","attempts","lastError"}]
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (workspace_id, repo, branch)
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_snapshots_pending ON cloud_snapshots(id) WHERE jsonb_array_length(pending_deletes) > 0;
+
+-- Refs from expired (deleted) rows still owed a provider delete: [{"serviceId","ref",...}].
+CREATE TABLE IF NOT EXISTS cloud_snapshot_deletes (
+    id          BIGSERIAL PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    service_id  TEXT NOT NULL,
+    ref         TEXT NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    last_error  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (service_id, ref)
 );
 
 -- The plans' included machine minutes are now "included cloud hours" (same column, minutes of

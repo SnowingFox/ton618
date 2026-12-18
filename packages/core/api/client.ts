@@ -7,7 +7,8 @@ import type {
   CloudServiceInput,
   CloudServiceTestResult,
   ListAdminCloudSandboxesParams,
-  CloudProjectSnapshot,
+  CloudProjectSnapshots,
+  CloudSnapshot,
   CloudSandbox,
   CloudSandboxDetail,
   CloudSandboxEvent,
@@ -3499,19 +3500,23 @@ export class Ton618ApiClient {
     return data && typeof data === "object" && "id" in data ? data : null;
   }
 
-  getProjectCloudSnapshot(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshot> {
-    return this.request<CloudProjectSnapshot>(`/api/projects/${enc(projectId)}/cloud-snapshot`, { signal });
+  getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
+    return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
   }
 
-  rebuildProjectCloudSnapshot(projectId: string): Promise<CloudProjectSnapshot> {
-    return this.request<CloudProjectSnapshot>(`/api/projects/${enc(projectId)}/cloud-snapshot/rebuild`, {
+  /** Rebuild a branch's snapshot (no branch = the default branch). */
+  rebuildCloudSnapshot(projectId: string, branch?: string): Promise<CloudSnapshot> {
+    return this.request<CloudSnapshot>(`/api/projects/${enc(projectId)}/cloud-snapshots/rebuild`, {
       method: "POST",
-      body: {},
+      body: branch ? { branch } : {},
     });
   }
 
-  async getProjectCloudSnapshotLog(projectId: string, signal?: AbortSignal): Promise<string> {
-    const data = await this.request<{ log?: string } | null>(`/api/projects/${enc(projectId)}/cloud-snapshot/log`, { signal });
+  async getCloudSnapshotLog(projectId: string, snapshotId: string, signal?: AbortSignal): Promise<string> {
+    const data = await this.request<{ log?: string } | null>(
+      `/api/projects/${enc(projectId)}/cloud-snapshots/${enc(snapshotId)}/log`,
+      { signal },
+    );
     return data?.log ?? "";
   }
 

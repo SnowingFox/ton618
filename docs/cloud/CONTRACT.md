@@ -20,7 +20,16 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
   - The provider's own request or trace id, when its response carries one, is stored as `providerRequestId`.
   - Server log lines about a sandbox include `request_id=`.
   - Users quote the request id when something goes wrong.
-- **One snapshot per project**: a prebuild sandbox runs the project's setup and saves one snapshot. That row is updated in place, with no history and no checkpoints. New thread sandboxes start from the snapshot when it is ready. A snapshot lives on one service.
+- **Snapshots are keyed by git**: `(workspace, normalized repo remote, branch)`, with one latest snapshot per key. There is no history and there are no checkpoints. Projects on the same repo share snapshots.
+  - A multi-repo project keys on its primary repo and branch, and records the other repos' commits in `otherRepoCommits`.
+  - A prebuild sandbox runs the setup and saves the snapshot. A rebuild replaces the key's snapshot and deletes the old one at its service; the reconciler retries failed deletes.
+  - A snapshot lives on one service. Sandboxes prefer that service when it is healthy.
+  - **Lookup when a sandbox starts**: the thread's branch snapshot, then the repo's default-branch snapshot, then the base template with full setup. After starting from a snapshot, the sandbox runs `git fetch`, switches to the thread's branch, and runs `refresh` only if the lockfile or setup inputs changed.
+  - **Prebuilds**:
+    - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
+    - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
+  - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 336h, i.e. 14 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
+  - **Evicted by the service**: lookups fall back, the row is marked `missing`, and a rebuild is queued only for the default branch.
 
 ## States
 
@@ -43,7 +52,7 @@ Event types:
 - Lifecycle: `requested`, `admission_refused`, `creating`, `created`, `create_failed`, `create_attempt_failed`, `pausing`, `paused`, `pause_refused`, `resuming`, `resumed`, `killing`, `killed`, `updated`.
 - Agent and service: `agent_connected`, `agent_disconnected`, `service_unavailable`, `service_available`.
 - Turns and user actions: `turn_started`, `turn_ended`, `extended`.
-- Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`.
+- Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
 Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`.
 
@@ -64,9 +73,9 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /cloud/sandboxes/{id}/kill` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
-| `GET /projects/{id}/cloud-snapshot` | project readers | read | `CloudProjectSnapshot` |
-| `GET /projects/{id}/cloud-snapshot/log` | project readers | read | `{log}` |
-| `POST /projects/{id}/cloud-snapshot/rebuild` | project editors | **no** | `CloudProjectSnapshot` |
+| `GET /projects/{id}/cloud-snapshots` | project readers | read | `CloudProjectSnapshots` (the primary repo's snapshots, default branch first) |
+| `GET /projects/{id}/cloud-snapshots/{snapshotId}/log` | project readers | read | `{log}` |
+| `POST /projects/{id}/cloud-snapshots/rebuild {branch?}` (no branch = default) | project editors | **no** | `CloudSnapshot` |
 | `GET /admin/cloud` | operator | **never** | `CloudAdminOverview` |
 | `POST /admin/cloud/services` | operator | **never** | `CloudService` |
 | `PATCH /admin/cloud/services/{id}` | operator | **never** | `CloudService` |
@@ -90,7 +99,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | Event | Payload | Scope |
 |---|---|---|
 | WS `cloud_sandbox.updated` | `{sandbox, threadId}` | the sandbox owner, workspace admins, and readers of its thread (state only) |
-| WS `cloud_snapshot.updated` | `{cloudSnapshot}` | project readers |
+| WS `cloud_snapshot.updated` | `{cloudSnapshot, projectIds[], deleted?}` (`deleted` when it expired) | readers of those projects |
 | WS `cloud_service.updated` | `{cloudService}` | the operator only |
 | Stream `sandbox_status` on the thread | `{turnId, status, message?, sandboxId?, startedFrom?, requestId?}` | the thread |
 
@@ -100,7 +109,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 
 ## Transcript (persisted, survives reloads)
 
-- `thread.checkoutStatus.sandbox` is `{sandboxId, requestId, startedFrom, resumed?, snapshotBuilding?, snapshotUnavailable?, providerLabel?, serviceName?, size?}`.
+- `thread.checkoutStatus.sandbox` is `{sandboxId, requestId, startedFrom, snapshotBranch?, snapshotCommit?, resumed?, snapshotBuilding?, snapshotUnavailable?, providerLabel?, serviceName?, size?}`. The settled line reads "Started from snapshot · main @ a1b2c3d" or "Setting up from scratch".
 - `thread.checkoutStatus.steps` begins with stable ids:
   - `sandbox_request` ("Request sandbox");
   - `sandbox_start` ("Start sandbox"; detail is "E2B · default · Large" or "from snapshot · 6h old") **or** `sandbox_resume` ("Resume sandbox");
@@ -135,7 +144,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_PAUSED_RETENTION` | `168h` |
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
-| `TON618_CLOUD_SNAPSHOT_MAX_AGE` | `168h` |
+| `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `336h` (14 days unused, then deleted) |
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 

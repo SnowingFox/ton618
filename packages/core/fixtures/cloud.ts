@@ -6,7 +6,8 @@
 import type {
   CloudAdminOverview,
   CloudConfig,
-  CloudProjectSnapshot,
+  CloudProjectSnapshots,
+  CloudSnapshot,
   CloudProviderInfo,
   CloudSandbox,
   CloudSandboxDetail,
@@ -59,7 +60,7 @@ const limits = {
   idleAfterSeconds: 300,
   pausedRetentionSeconds: 7 * 86400,
   maxRunSeconds: 24 * 3600,
-  snapshotMaxAgeSeconds: 7 * 86400,
+  snapshotExpireAfterSeconds: 14 * 86400,
 };
 
 // ---------------------------------------------------------------------------
@@ -556,70 +557,124 @@ export const fixtureLogs: CloudSandboxLogPage = {
 };
 
 // ---------------------------------------------------------------------------
-// Project snapshot: every status
+// Snapshots (git-keyed): every status, default branch first
 // ---------------------------------------------------------------------------
 
+const EXPIRE_AFTER_MIN = 14 * 24 * 60;
 const snapBase = {
-  projectId: "prj_web",
-  enabled: true,
-  supported: true,
+  repo: "github.com/acme/web",
   provider: "e2b",
   serviceId: "svc_primary",
   serviceName: "default",
   size: "large",
 };
 
-export const fixtureSnapshotNone: CloudProjectSnapshot = { ...snapBase, status: "none", hasSnapshot: false };
-
-export const fixtureSnapshotBuilding: CloudProjectSnapshot = {
+export const fixtureSnapshotMainReady: CloudSnapshot = {
   ...snapBase,
-  status: "building",
-  hasSnapshot: true,
-  snapshotAt: at(26 * 60),
-  sourceCommit: "4f2c1a9e0b7d",
-  sourceBranch: "main",
-  sizeBytes: 1.2 * 1024 ** 3,
-  trigger: "lockfile",
-  buildSandboxId: fixtureSandboxPrebuild.id,
-  buildStartedAt: at(1.2),
-  logTail: "cloning acme/web @ 9c1d2e3\nrunning initialize: pnpm install --frozen-lockfile\n",
-};
-
-export const fixtureSnapshotReady: CloudProjectSnapshot = {
-  ...snapBase,
+  id: "snp_main0000000000",
+  branch: "main",
+  isDefaultBranch: true,
   status: "ready",
   hasSnapshot: true,
-  snapshotAt: at(120),
-  sourceCommit: "4f2c1a9e0b7d",
-  sourceBranch: "main",
+  sourceCommit: "a1b2c3d4e5f6",
   sizeBytes: 1.2 * 1024 ** 3,
+  snapshotAt: at(120),
+  lastUsedAt: at(12),
+  expiresAt: inMin(EXPIRE_AFTER_MIN - 12),
   trigger: "config",
   buildStartedAt: at(126),
   buildFinishedAt: at(120),
 };
 
-export const fixtureSnapshotFailed: CloudProjectSnapshot = {
+export const fixtureSnapshotMainBuilding: CloudSnapshot = {
+  ...fixtureSnapshotMainReady,
+  status: "building",
+  trigger: "lockfile",
+  buildSandboxId: fixtureSandboxPrebuild.id,
+  buildStartedAt: at(1.2),
+  buildFinishedAt: undefined,
+};
+
+export const fixtureSnapshotBranchReady: CloudSnapshot = {
   ...snapBase,
-  status: "failed",
+  id: "snp_feat0000000000",
+  branch: "ton/react-19",
+  isDefaultBranch: false,
+  status: "ready",
   hasSnapshot: true,
+  sourceCommit: "9f8e7d6c5b4a",
+  sizeBytes: 1.3 * 1024 ** 3,
   snapshotAt: at(3 * 24 * 60),
-  sourceCommit: "1b2c3d4e5f60",
-  sourceBranch: "main",
-  trigger: "manual",
+  lastUsedAt: at(5 * 24 * 60),
+  expiresAt: inMin(EXPIRE_AFTER_MIN - 5 * 24 * 60),
+  trigger: "branch",
+};
+
+export const fixtureSnapshotBranchFailed: CloudSnapshot = {
+  ...snapBase,
+  id: "snp_fail0000000000",
+  branch: "ton/pnpm-10",
+  isDefaultBranch: false,
+  status: "failed",
+  hasSnapshot: false,
+  trigger: "branch",
   buildStartedAt: at(40),
   buildFinishedAt: at(31),
   error: "initialize failed: pnpm install exited 1",
-  logTail: "running initialize: pnpm install --frozen-lockfile\nERR_PNPM_OUTDATED_LOCKFILE\n",
 };
 
-export const fixtureSnapshotStale: CloudProjectSnapshot = { ...fixtureSnapshotReady, snapshotAt: at(9 * 24 * 60), stale: true };
+export const fixtureSnapshotBranchMissing: CloudSnapshot = {
+  ...snapBase,
+  id: "snp_miss0000000000",
+  branch: "ton/old-experiment",
+  isDefaultBranch: false,
+  status: "missing",
+  hasSnapshot: false,
+  sourceCommit: "1b2c3d4e5f60",
+  snapshotAt: at(10 * 24 * 60),
+  lastUsedAt: at(10 * 24 * 60),
+  expiresAt: inMin(EXPIRE_AFTER_MIN - 10 * 24 * 60),
+  error: "The service no longer has this snapshot",
+};
 
-export const fixtureSnapshotUnsupported: CloudProjectSnapshot = {
-  projectId: "prj_web",
-  enabled: true,
-  supported: false,
+export const fixtureSnapshotMainNone: CloudSnapshot = {
+  ...snapBase,
+  id: "snp_none0000000000",
+  branch: "main",
+  isDefaultBranch: true,
   status: "none",
   hasSnapshot: false,
+};
+
+/** GET /api/projects/{id}/cloud-snapshots: a busy repo. */
+export const fixtureProjectSnapshots: CloudProjectSnapshots = {
+  projectId: "prj_web",
+  supported: true,
+  enabled: true,
+  repo: "github.com/acme/web",
+  defaultBranch: "main",
+  expireAfterSeconds: 14 * 86400,
+  snapshots: [fixtureSnapshotMainReady, fixtureSnapshotBranchReady, fixtureSnapshotBranchFailed, fixtureSnapshotBranchMissing],
+};
+
+export const fixtureProjectSnapshotsBuilding: CloudProjectSnapshots = {
+  ...fixtureProjectSnapshots,
+  snapshots: [fixtureSnapshotMainBuilding, fixtureSnapshotBranchReady],
+};
+
+export const fixtureProjectSnapshotsEmpty: CloudProjectSnapshots = {
+  ...fixtureProjectSnapshots,
+  snapshots: [fixtureSnapshotMainNone],
+};
+
+export const fixtureProjectSnapshotsUnsupported: CloudProjectSnapshots = {
+  projectId: "prj_web",
+  supported: false,
+  enabled: true,
+  repo: "github.com/acme/web",
+  defaultBranch: "main",
+  expireAfterSeconds: 14 * 86400,
+  snapshots: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -717,13 +772,15 @@ export const fixtureCheckoutFromSnapshot: ThreadCheckoutStatus = {
     sandboxId: fixtureSandboxRunningBusy.id,
     requestId: fixtureSandboxRunningBusy.requestId,
     startedFrom: "snapshot",
+    snapshotBranch: "main",
+    snapshotCommit: "a1b2c3d4e5f6",
     providerLabel: "E2B",
     serviceName: "default",
     size: "large",
   },
   steps: [
     { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 200 },
-    { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "from snapshot · 6h old", durationMs: 910 },
+    { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "from snapshot · main @ a1b2c3d", durationMs: 910 },
     { id: "fetch", label: "Update acme/web", status: "completed", detail: "ton/fix-login · 3 new commits", durationMs: 640 },
     { id: "refresh", label: "Run refresh", status: "completed", command: "pnpm install", detail: "lockfile unchanged: skipped", durationMs: 350 },
   ],

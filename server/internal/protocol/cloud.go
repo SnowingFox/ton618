@@ -177,6 +177,10 @@ const (
 	CloudEventSetupFinished     = "setup_finished"
 	CloudEventSnapshotSaved     = "snapshot_saved"
 	CloudEventSnapshotFailed    = "snapshot_failed"
+	// CloudEventSnapshotExpired / CloudEventSnapshotMissing are written on the prebuild sandbox
+	// that built the snapshot (when it still exists) and logged; snapshots also carry their own
+	// status.
+	CloudEventSnapshotExpired = "snapshot_expired"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
 	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
 	CloudEventCreateAttemptFailed = "create_attempt_failed"
@@ -327,12 +331,12 @@ type CloudServiceTestStep struct {
 
 // CloudLimits are the workspace's effective lifecycle limits.
 type CloudLimits struct {
-	MaxRunning             int    `json:"maxRunning"`
-	IdleAction             string `json:"idleAction"` // pause | kill
-	IdleAfterSeconds       int64  `json:"idleAfterSeconds"`
-	PausedRetentionSeconds int64  `json:"pausedRetentionSeconds"`
-	MaxRunSeconds          int64  `json:"maxRunSeconds"`
-	SnapshotMaxAgeSeconds  int64  `json:"snapshotMaxAgeSeconds"`
+	MaxRunning                 int    `json:"maxRunning"`
+	IdleAction                 string `json:"idleAction"` // pause | kill
+	IdleAfterSeconds           int64  `json:"idleAfterSeconds"`
+	PausedRetentionSeconds     int64  `json:"pausedRetentionSeconds"`
+	MaxRunSeconds              int64  `json:"maxRunSeconds"`
+	SnapshotExpireAfterSeconds int64  `json:"snapshotExpireAfterSeconds"`
 }
 
 // CloudConfig is GET /api/cloud: is Cloud on here, with which provider, sizes and limits,
@@ -508,7 +512,10 @@ type CloudSandboxLogPage struct {
 	Next  string                `json:"next,omitempty"`
 }
 
-// Project snapshot (one per project, design §5.1).
+// Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
+// One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them.
+// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
+// expires: deleted at its service and its row removed.
 type CloudSnapshotStatus string
 
 const (
@@ -517,6 +524,8 @@ const (
 	CloudSnapshotBuilding CloudSnapshotStatus = "building"
 	CloudSnapshotReady    CloudSnapshotStatus = "ready"
 	CloudSnapshotFailed   CloudSnapshotStatus = "failed"
+	// CloudSnapshotMissing: the service evicted it on its own; lookups fall back.
+	CloudSnapshotMissing CloudSnapshotStatus = "missing"
 )
 
 // Prebuild triggers.
@@ -525,36 +534,82 @@ const (
 	CloudTriggerConfig   = "config"
 	CloudTriggerLockfile = "lockfile"
 	CloudTriggerManual   = "manual"
-	CloudTriggerStale    = "stale"
 	CloudTriggerBroken   = "broken"
+	CloudTriggerBranch   = "branch" // first cloud use of a branch whose setup inputs differ from the default branch
 )
 
-// CloudProjectSnapshot is GET /api/projects/{id}/cloud-snapshot (the one row).
-type CloudProjectSnapshot struct {
-	ProjectID string              `json:"projectId"`
-	Enabled   bool                `json:"enabled"` // "Use a project snapshot" (env prebuild toggle)
-	Supported bool                `json:"supported"`
-	Status    CloudSnapshotStatus `json:"status"`
-	Provider  string              `json:"provider,omitempty"`
-	// ServiceID / ServiceName: the service the snapshot lives on (sandboxes prefer it).
-	ServiceID   string `json:"serviceId,omitempty"`
-	ServiceName string `json:"serviceName,omitempty"`
-	Size        string `json:"size,omitempty"`
-	// HasSnapshot: a usable snapshot exists (it may be older than a failed or running build).
-	HasSnapshot     bool   `json:"hasSnapshot"`
-	SnapshotAt      string `json:"snapshotAt,omitempty"`
-	SourceCommit    string `json:"sourceCommit,omitempty"`
-	SourceBranch    string `json:"sourceBranch,omitempty"`
-	SizeBytes       int64  `json:"sizeBytes,omitempty"`
+// NormalizeRepoRemote turns a git remote into a stable key: "host/owner/repo", lowercase host,
+// no scheme, user, ".git" or trailing slash ("" when it is not a remote).
+func NormalizeRepoRemote(remote string) string {
+	s := strings.TrimSpace(remote)
+	if s == "" {
+		return ""
+	}
+	owner, repo := RepoOwnerAndName(s)
+	if owner == "" || repo == "" {
+		return ""
+	}
+	host := ""
+	switch {
+	case strings.Contains(s, "://"):
+		rest := s[strings.Index(s, "://")+3:]
+		if at := strings.LastIndex(rest[:strings.IndexByte(rest+"/", '/')], "@"); at >= 0 {
+			rest = rest[at+1:]
+		}
+		host = rest[:strings.IndexByte(rest+"/", '/')]
+	default:
+		i := strings.Index(s, ":")
+		host = s[:i]
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			host = host[at+1:]
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, ":443"))
+	if host == "" {
+		host = "github.com"
+	}
+	return host + "/" + owner + "/" + repo
+}
+
+// CloudSnapshot is one git-keyed snapshot.
+type CloudSnapshot struct {
+	ID              string              `json:"id"`   // snp_<…>
+	Repo            string              `json:"repo"` // normalized remote "github.com/acme/web"
+	Branch          string              `json:"branch"`
+	IsDefaultBranch bool                `json:"isDefaultBranch"`
+	Status          CloudSnapshotStatus `json:"status"`
+	// SourceCommit of the primary repo; OtherRepoCommits for multi-repo projects (url → sha).
+	SourceCommit     string            `json:"sourceCommit,omitempty"`
+	OtherRepoCommits map[string]string `json:"otherRepoCommits,omitempty"`
+	SizeBytes        int64             `json:"sizeBytes,omitempty"`
+	SnapshotAt       string            `json:"snapshotAt,omitempty"`
+	LastUsedAt       string            `json:"lastUsedAt,omitempty"`
+	// ExpiresAt = (lastUsedAt, else snapshotAt) + expire-after.
+	ExpiresAt       string `json:"expiresAt,omitempty"`
+	Provider        string `json:"provider,omitempty"`
+	ServiceID       string `json:"serviceId,omitempty"`
+	ServiceName     string `json:"serviceName,omitempty"`
+	Size            string `json:"size,omitempty"`
 	Trigger         string `json:"trigger,omitempty"`
 	BuildSandboxID  string `json:"buildSandboxId,omitempty"`
 	BuildStartedAt  string `json:"buildStartedAt,omitempty"`
 	BuildFinishedAt string `json:"buildFinishedAt,omitempty"`
 	Error           string `json:"error,omitempty"`
-	// Stale: older than the max age; the next thread start queues a rebuild.
-	Stale bool `json:"stale,omitempty"`
-	// LogTail is the last build's log (tail-capped); full log at …/cloud-snapshot/log.
-	LogTail string `json:"logTail,omitempty"`
+	// HasSnapshot: a usable snapshot exists (it may predate a failed or running build).
+	HasSnapshot bool `json:"hasSnapshot"`
+}
+
+// CloudProjectSnapshots is GET /api/projects/{id}/cloud-snapshots: the snapshots of the
+// project's primary repo, default branch first.
+type CloudProjectSnapshots struct {
+	ProjectID     string          `json:"projectId"`
+	Supported     bool            `json:"supported"` // a service supports snapshots
+	Enabled       bool            `json:"enabled"`   // "Use cloud snapshots" (environment toggle)
+	Repo          string          `json:"repo,omitempty"`
+	DefaultBranch string          `json:"defaultBranch,omitempty"`
+	Snapshots     []CloudSnapshot `json:"snapshots"`
+	// ExpireAfterSeconds is the unused-expiry window (14 days by default).
+	ExpireAfterSeconds int64 `json:"expireAfterSeconds"`
 }
 
 // Cloud turn error codes (TurnRecord.ErrorCode; the request id is TurnRecord.SandboxRequestID).
@@ -604,7 +659,8 @@ const CloudRequestIDPrefix = "req_"
 const CloudServiceUpdatedEvent = "cloud_service.updated"
 
 // CloudSandboxUpdatedEvent is the WorkspaceEvent type for a sandbox change; the sandbox is in
-// WorkspaceEvent.Sandbox. CloudSnapshotUpdatedEvent carries WorkspaceEvent.CloudSnapshot.
+// WorkspaceEvent.Sandbox. CloudSnapshotUpdatedEvent carries WorkspaceEvent.CloudSnapshot and
+// WorkspaceEvent.ProjectIDs (every project on that repo).
 const (
 	CloudSandboxUpdatedEvent  = "cloud_sandbox.updated"
 	CloudSnapshotUpdatedEvent = "cloud_snapshot.updated"

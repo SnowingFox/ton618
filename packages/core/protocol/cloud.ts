@@ -74,6 +74,7 @@ export type CloudSandboxEventType =
   | "setup_finished"
   | "snapshot_saved"
   | "snapshot_failed"
+  | "snapshot_expired"
   /** One service refused or failed a create; the next one was tried (data: error, retryable). */
   | "create_attempt_failed"
   /** The service the sandbox lives on went down / came back. */
@@ -232,7 +233,8 @@ export interface CloudLimits {
   idleAfterSeconds: number;
   pausedRetentionSeconds: number;
   maxRunSeconds: number;
-  snapshotMaxAgeSeconds: number;
+  /** A snapshot unused this long expires (14 days by default). */
+  snapshotExpireAfterSeconds: number;
 }
 
 /** GET /api/cloud */
@@ -402,41 +404,58 @@ export interface CloudSandboxLogPage {
 }
 
 // ---------------------------------------------------------------------------
-// Project snapshot: one per project, built by a prebuild (design §5.1).
+// Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
+// One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
+// that started no sandbox for 14 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires.
+// Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
 // ---------------------------------------------------------------------------
 
-export type CloudSnapshotStatus = "none" | "queued" | "building" | "ready" | "failed";
+/** "missing": the service evicted it on its own; lookups fall back. */
+export type CloudSnapshotStatus = "none" | "queued" | "building" | "ready" | "failed" | "missing";
 
-export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "stale" | "broken";
+export type CloudSnapshotTrigger = "first_use" | "config" | "lockfile" | "manual" | "broken" | "branch";
 
-/** GET /api/projects/{id}/cloud-snapshot */
-export interface CloudProjectSnapshot {
-  projectId: string;
-  /** "Use a project snapshot" (on by default). */
-  enabled: boolean;
-  /** The provider supports snapshots. */
-  supported: boolean;
+export interface CloudSnapshot {
+  /** snp_… */
+  id: string;
+  /** Normalized remote, "github.com/acme/web". */
+  repo: string;
+  branch: string;
+  isDefaultBranch: boolean;
   status: CloudSnapshotStatus;
+  sourceCommit?: string;
+  /** Multi-repo projects: the other repos' commits (url → sha). */
+  otherRepoCommits?: Record<string, string>;
+  sizeBytes?: number;
+  snapshotAt?: string;
+  lastUsedAt?: string;
+  /** (lastUsedAt ?? snapshotAt) + expire-after: show "expires in 9d". */
+  expiresAt?: string;
   provider?: string;
-  /** The service the snapshot lives on (new sandboxes prefer it). */
   serviceId?: string;
   serviceName?: string;
   size?: string;
-  /** A usable snapshot exists (it may predate a failed or running build). */
-  hasSnapshot: boolean;
-  snapshotAt?: string;
-  sourceCommit?: string;
-  sourceBranch?: string;
-  sizeBytes?: number;
   trigger?: CloudSnapshotTrigger | string;
   buildSandboxId?: string;
   buildStartedAt?: string;
   buildFinishedAt?: string;
   error?: string;
-  /** Older than the max age; the next thread start queues a rebuild. */
-  stale?: boolean;
-  /** Tail of the last build's log. */
-  logTail?: string;
+  /** A usable snapshot exists (it may predate a failed or running build). */
+  hasSnapshot: boolean;
+}
+
+/** GET /api/projects/{id}/cloud-snapshots: the primary repo's snapshots, default branch first. */
+export interface CloudProjectSnapshots {
+  projectId: string;
+  /** A service supports snapshots. */
+  supported: boolean;
+  /** "Use cloud snapshots" (on by default). */
+  enabled: boolean;
+  repo?: string;
+  defaultBranch?: string;
+  snapshots: CloudSnapshot[];
+  /** Unused-expiry window in seconds (14 days by default). */
+  expireAfterSeconds: number;
 }
 
 // ---------------------------------------------------------------------------

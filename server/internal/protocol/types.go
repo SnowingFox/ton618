@@ -610,10 +610,11 @@ type WorkspaceEvent struct {
 	// connector.account_linked | connector.account_unlinked (TON-131), for OnlyUserID only.
 	Linked *ConnectorLinkedAccount `json:"linked,omitempty"`
 	// cloud_sandbox.updated (Sandbox) | cloud_snapshot.updated (CloudSnapshot) (TON-203).
-	Sandbox       *CloudSandbox         `json:"sandbox,omitempty"`
-	CloudSnapshot *CloudProjectSnapshot `json:"cloudSnapshot,omitempty"`
-	CloudService  *CloudService         `json:"cloudService,omitempty"` // cloud_service.updated (operator)
-	TS            string                `json:"ts,omitempty"`
+	Sandbox       *CloudSandbox  `json:"sandbox,omitempty"`
+	CloudSnapshot *CloudSnapshot `json:"cloudSnapshot,omitempty"`
+	ProjectIDs    []string       `json:"projectIds,omitempty"`   // cloud_snapshot.updated: projects on that repo
+	CloudService  *CloudService  `json:"cloudService,omitempty"` // cloud_service.updated (operator)
+	TS            string         `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.

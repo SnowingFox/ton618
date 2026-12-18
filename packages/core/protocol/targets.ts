@@ -698,9 +698,12 @@ export interface CheckoutSandboxInfo {
   requestId: string;
   startedFrom?: "snapshot" | "template";
   resumed?: boolean;
-  /** No project snapshot yet; one is building in the background. */
+  /** The snapshot it started from: "main @ a1b2c3d". */
+  snapshotBranch?: string;
+  snapshotCommit?: string;
+  /** No snapshot for this repo yet; one is building in the background. */
   snapshotBuilding?: boolean;
-  /** The project snapshot was missing or broken; set up from scratch. */
+  /** The snapshot was missing (evicted) or broken; set up from scratch. */
   snapshotUnavailable?: boolean;
   providerLabel?: string;
   serviceName?: string;
