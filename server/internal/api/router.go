@@ -535,6 +535,9 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	}
 	isSubscription := strings.HasPrefix(routeID, "subscription:")
 	if in.Route.RouteKind == protocol.RouteKindOfficial || routeID == provider.OfficialRouteID {
+		if s.officialOff() {
+			return officialOffRouteError()
+		}
 		if s.modelGateway != nil {
 			m, known := provider.LookupOfficialModel(strings.TrimPrefix(in.ModelKey, provider.OfficialRouteID+"/"))
 			if s.modelGateway.RemoteOfficialConfigured() {

@@ -60,7 +60,10 @@ type ModelGatewayConfig struct {
 	UpstreamKey string
 	// Official routes built-in catalog models (provider.OfficialCatalog) to upstreams; its
 	// Default falls back to UpstreamURL/UpstreamKey.
-	Official             OfficialRouting
+	Official OfficialRouting
+	// OfficialOff (TON618_OFFICIAL_ROUTES=off): this server has no Official provider at all.
+	// /gateway/official is not mounted and OfficialStatus reports OfficialReasonOff.
+	OfficialOff          bool
 	Auth                 TokenResolver
 	Limiter              *auth.RateLimiter
 	Billing              billing.Service
@@ -91,6 +94,7 @@ type ModelGateway struct {
 	upstreamURL           string
 	upstreamKey           string
 	official              OfficialRouting
+	officialOff           bool
 	auth                  TokenResolver
 	limiter               *auth.RateLimiter
 	billing               billing.Service
@@ -138,6 +142,7 @@ func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 		now:                   cfg.Now,
 		routeCache:            map[string]cachedRoute{},
 		official:              cfg.Official,
+		officialOff:           cfg.OfficialOff,
 	}
 	if strings.TrimSpace(g.official.Default.URL) == "" {
 		g.official.Default = OfficialUpstream{URL: g.upstreamURL, Key: g.upstreamKey}
@@ -174,8 +179,15 @@ func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 
 // Mount registers the gateway routes on r (alongside the /gateway/v1 relay).
 func (g *ModelGateway) Mount(r chi.Router) {
-	r.Handle("/gateway/official", http.HandlerFunc(g.ServeOfficial))
-	r.Handle("/gateway/official/*", http.HandlerFunc(g.ServeOfficial))
+	if g.officialOff {
+		// No Official provider on this server: the official gateway does not exist (404), and
+		// the relay's catch-all must not answer for it either.
+		r.Handle("/gateway/official", http.NotFoundHandler())
+		r.Handle("/gateway/official/*", http.NotFoundHandler())
+	} else {
+		r.Handle("/gateway/official", http.HandlerFunc(g.ServeOfficial))
+		r.Handle("/gateway/official/*", http.HandlerFunc(g.ServeOfficial))
+	}
 	r.Handle("/gateway/r/{routeId}", http.HandlerFunc(g.ServeRoute))
 	r.Handle("/gateway/r/{routeId}/*", http.HandlerFunc(g.ServeRoute))
 	g.MountInternal(r)
@@ -196,16 +208,27 @@ func (g *ModelGateway) OfficialAvailable() bool {
 const (
 	OfficialReasonNotConfigured = "Official gateway not configured"
 	OfficialReasonUnreachable   = "Official gateway unreachable"
+	OfficialReasonOff           = "Official models are not offered on this server"
 )
+
+// OfficialOff reports whether this server has the Official provider turned off
+// (TON618_OFFICIAL_ROUTES=off).
+func (g *ModelGateway) OfficialOff() bool { return g.officialOff }
 
 // OfficialConfigured reports whether any official upstream is set.
 func (g *ModelGateway) OfficialConfigured() bool {
+	if g.officialOff {
+		return false
+	}
 	return g.remote.Configured() || g.official.Configured()
 }
 
 // OfficialStatus reports whether a maker's catalog models can run on the official gateway
 // ("" = any maker), with the reason when they can't. Never blocks.
 func (g *ModelGateway) OfficialStatus(maker string) (bool, string) {
+	if g.officialOff {
+		return false, OfficialReasonOff
+	}
 	if g.remote.Configured() {
 		return g.remoteOfficialStatus(maker)
 	}

@@ -272,6 +272,11 @@ export interface GatewayRelayStatus {
   officialConfigured?: boolean;
   /** Why Official can't serve requests ("Official gateway not configured"). */
   officialReason?: string;
+  /**
+   * The server has no Official provider at all (TON618_OFFICIAL_ROUTES=off): hide every Official
+   * surface instead of showing it unavailable.
+   */
+  officialOff?: boolean;
 }
 
 // ---------------------------------------------------------------------------

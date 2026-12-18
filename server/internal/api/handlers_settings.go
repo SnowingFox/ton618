@@ -19,7 +19,7 @@ func (s *Server) handleGetPreferences(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "preferences not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, prefs)
+	writeJSON(w, http.StatusOK, s.preferencesWithoutOfficial(prefs))
 }
 
 func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
@@ -28,12 +28,24 @@ func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if patch.DefaultRouteID != nil || patch.DefaultModelKey != nil {
+		var rid, mk string
+		if patch.DefaultRouteID != nil {
+			rid = *patch.DefaultRouteID
+		}
+		if patch.DefaultModelKey != nil {
+			mk = *patch.DefaultModelKey
+		}
+		if !s.refuseOfficialOff(w, rid, mk) {
+			return
+		}
+	}
 	updated, err := s.db.PatchUserPreferences(r.Context(), s.callerUserID(r), patch)
 	if err != nil {
 		handleDBError(w, err, "preferences not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.preferencesWithoutOfficial(updated))
 }
 
 func (s *Server) handleListMCPServers(w http.ResponseWriter, r *http.Request) {

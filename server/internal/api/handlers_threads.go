@@ -415,6 +415,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
 	}
+	// TON-200: an Official pick is refused on a server without Official; an inherited Official
+	// default (project, captain crew config) is dropped so the harness default runs instead.
+	if !s.refuseOfficialOff(w, in.RouteID, in.ModelKey) {
+		return
+	}
+	modelKey, routeID = s.dropOfficialDefault(modelKey, routeID)
 	// The model must run on its route with this harness (TON-144); crew are created here too.
 	if !s.refuseIncompatibleModel(w, r, harnessOrDefault(harnessID, s.cfg.DefaultHarness), routeID, modelKey) {
 		return

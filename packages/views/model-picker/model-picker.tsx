@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronDown, ChevronRight, Layers, Sparkles, Star, X } from "lucide-react";
 import {
   useComposerStore,
+  useGatewayStatus,
   useModels,
   useQuotas,
   useUpdatePreferences,
@@ -213,6 +214,11 @@ export function ModelPicker({
   const harnessModels = React.useMemo(
     () => filterCompatibleModels(allModels, harness),
     [allModels, harness],
+  );
+  // Only read for the empty state: a server with no Official provider doesn't suggest it.
+  const officialOff = Boolean(
+    useGatewayStatus({ enabled: modelsQuery.isSuccess && harnessModels.length === 0 }).data
+      ?.officialOff,
   );
 
   const activeModel = React.useMemo(
@@ -748,7 +754,9 @@ export function ModelPicker({
             No models for {HARNESS_META[harness].label}
           </span>
           <span className="text-caption text-muted-foreground-2">
-            Connect a subscription, an API key or the Official gateway that supports this harness.
+            {officialOff
+              ? "Connect a subscription or an API key that supports this harness."
+              : "Connect a subscription, an API key or the Official gateway that supports this harness."}
           </span>
           <button
             type="button"

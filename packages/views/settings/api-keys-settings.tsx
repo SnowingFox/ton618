@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react
 import {
   useApiKeys,
   useCreateApiKey,
+  useGatewayStatus,
   usePlatform,
   useRevokeApiKey,
   type ApiKey,
@@ -43,6 +44,8 @@ import { SettingsPageHeader } from "./settings-page-header";
 export function ApiKeysSettings(): React.JSX.Element {
   const platform = usePlatform();
   const keysQuery = useApiKeys();
+  // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official API section.
+  const officialOff = Boolean(useGatewayStatus().data?.officialOff);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedApiKey | null>(null);
 
@@ -54,7 +57,11 @@ export function ApiKeysSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="API keys"
-        description="Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
+        description={
+          officialOff
+            ? "Keys for scripts, CI and other tools: the Ton618 API. A key is shown once, when you create it."
+            : "Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
+        }
         actions={
           <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
             <Plus />
@@ -85,25 +92,27 @@ export function ApiKeysSettings(): React.JSX.Element {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Official API"
-        description="Call models through Ton618 with a key that has the gateway scope. Usage is metered to this workspace."
-      >
-        <SettingsCard>
-          <div className="flex flex-col gap-3 px-4 py-3">
-            <CodeSnippet code={gatewayCurlSnippet(serverUrl)} />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {gatewayBaseUrls(serverUrl).map((entry) => (
-                <CopyField key={entry.label} label={entry.label} value={entry.url} />
-              ))}
+      {!officialOff && (
+        <SettingsSection
+          title="Official API"
+          description="Call models through Ton618 with a key that has the gateway scope. Usage is metered to this workspace."
+        >
+          <SettingsCard>
+            <div className="flex flex-col gap-3 px-4 py-3">
+              <CodeSnippet code={gatewayCurlSnippet(serverUrl)} />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {gatewayBaseUrls(serverUrl).map((entry) => (
+                  <CopyField key={entry.label} label={entry.label} value={entry.url} />
+                ))}
+              </div>
+              <p className="text-micro text-muted-foreground-2">
+                Point an Anthropic or OpenAI SDK at these base URLs and pass the key
+                as the API key.
+              </p>
             </div>
-            <p className="text-micro text-muted-foreground-2">
-              Point an Anthropic or OpenAI SDK at these base URLs and pass the key
-              as the API key.
-            </p>
-          </div>
-        </SettingsCard>
-      </SettingsSection>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <CreateApiKeyDialog
         open={createOpen}

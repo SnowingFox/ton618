@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Search, X } from "lucide-react";
-import { useModels, type ModelCatalogEntry } from "@ton618/core";
+import { useGatewayStatus, useModels, type ModelCatalogEntry } from "@ton618/core";
 import {
   HarnessLogo,
   ProviderLogo,
@@ -36,6 +36,8 @@ export function ModelCatalogSection(): React.JSX.Element {
     () => (modelsQuery.data ?? []).filter((m) => !m.signedOut),
     [modelsQuery.data],
   );
+  // A server with no Official provider doesn't suggest configuring it (TON-200).
+  const officialOff = Boolean(useGatewayStatus().data?.officialOff);
   const [provider, setProvider] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState("");
   const deferredQuery = React.useDeferredValue(query);
@@ -105,7 +107,9 @@ export function ModelCatalogSection(): React.JSX.Element {
         ) : total === 0 ? (
           <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
             {models.length === 0
-              ? "No models yet. Connect a subscription or an API key, or ask the server admin to configure the Official gateway."
+              ? officialOff
+                ? "No models yet. Connect a subscription or an API key."
+                : "No models yet. Connect a subscription or an API key, or ask the server admin to configure the Official gateway."
               : "No models match these filters."}
           </div>
         ) : (

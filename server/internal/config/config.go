@@ -59,6 +59,11 @@ type Config struct {
 	// Default: on only for a hosted server (jwt auth with Stripe or ton618's own Official
 	// gateway); off in local mode and on other self-hosted servers (TON-92).
 	BillingEnforced bool
+	// OfficialRoutesOff (TON618_OFFICIAL_ROUTES=off, default on) hides ton618's Official
+	// provider entirely, for a server with no Official gateway whose users run only on their own
+	// subscriptions, keys or Magpie: the Official catalog is never listed, /gateway/official is
+	// 404, and Official is refused as a route (picks, defaults and turns). See OfficialRoutesOff.
+	OfficialRoutesOff bool
 	// AuthTrustedNetworks (TON618_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
 	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
 	// bridge network the host's browser arrives from). Empty = loopback only.
@@ -423,6 +428,7 @@ func Load() Config {
 		Image:     envOr("TON618_CF_IMAGE", "machine"),
 	}
 	cfg.OfficialGateway = LoadOfficialGatewayConfig(os.Getenv)
+	cfg.OfficialRoutesOff = OfficialRoutesOff(os.Getenv("TON618_OFFICIAL_ROUTES"))
 	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
 	cfg.SecretKeyFile = ExpandHome(envOr("TON618_SECRET_KEY_FILE", "~/.ton618/secret.key"))
 	cfg.GitHubAllowed = strings.TrimSpace(os.Getenv("TON618_GITHUB_ALLOWED"))
@@ -618,6 +624,16 @@ func ResolveBillingEnforced(raw, authMode string, hostedBilling bool) bool {
 		return false
 	}
 	return authMode == "jwt" && hostedBilling
+}
+
+// OfficialRoutesOff reads TON618_OFFICIAL_ROUTES: "off" (or false/0/no/disabled) turns the
+// Official routes off; anything else, including unset, keeps them (the default).
+func OfficialRoutesOff(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off", "false", "0", "no", "disabled":
+		return true
+	}
+	return false
 }
 
 // DefaultOfficialUpstreamURL is the official gateway upstream when neither

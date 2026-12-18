@@ -84,6 +84,10 @@ func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
 // fillOfficialStatus sets whether the official model gateway (W4) is configured and can serve
 // requests, and why not.
 func (s *Server) fillOfficialStatus(st *protocol.GatewayRelayStatus) {
+	if s.officialOff() {
+		st.OfficialAvailable, st.OfficialConfigured, st.OfficialReason, st.OfficialOff = false, false, "", true
+		return
+	}
 	if s.modelGateway == nil {
 		st.OfficialAvailable, st.OfficialConfigured, st.OfficialReason = false, false, gateway.OfficialReasonNotConfigured
 		return

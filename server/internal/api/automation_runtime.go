@@ -287,7 +287,7 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		th.ProjectID = p.ID
 		th.TargetID = p.TargetID
 		th.Harness = p.DefaultHarness
-		th.ModelKey, th.RouteID = p.DefaultModelKey, p.DefaultRouteID
+		th.ModelKey, th.RouteID = s.dropOfficialDefault(p.DefaultModelKey, p.DefaultRouteID)
 		if strings.TrimSpace(p.TargetID) == "" {
 			// A cloud project (TON-74): a sleeping cloud machine for this run, like runOn=cloud.
 			if s.machines == nil {

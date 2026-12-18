@@ -1791,6 +1791,9 @@ type GatewayRelayStatus struct {
 	// says why the official models can't run when they can't.
 	OfficialConfigured bool   `json:"officialConfigured"`
 	OfficialReason     string `json:"officialReason,omitempty"`
+	// OfficialOff: this server has no Official provider at all (TON618_OFFICIAL_ROUTES=off);
+	// clients hide every Official surface instead of showing it unavailable (TON-200).
+	OfficialOff bool `json:"officialOff,omitempty"`
 }
 
 // UsageTotals aggregates token, cost, turn, and thread counters for usage analytics.

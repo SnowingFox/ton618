@@ -64,6 +64,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.refuseOfficialOff(w, in.DefaultRouteID, in.DefaultModelKey) {
+		return
+	}
+
 	var issuePrefix string
 	if strings.TrimSpace(in.IssuePrefix) != "" {
 		var err error
@@ -449,6 +453,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DefaultRouteID != nil {
 		existing.DefaultRouteID = strings.TrimSpace(*in.DefaultRouteID)
+	}
+	if (in.DefaultRouteID != nil || in.DefaultModelKey != nil) &&
+		!s.refuseOfficialOff(w, existing.DefaultRouteID, existing.DefaultModelKey) {
+		return
 	}
 	if in.SetupScript != nil {
 		existing.SetupScript = *in.SetupScript
