@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -267,3 +268,29 @@ func shellJoin(args []string) string {
 
 // pollAfter is how long Exec callers wait between envd readiness probes (create → envd up).
 const pollAfter = 500 * time.Millisecond
+
+// WriteFile implements sandbox.FileWriter: envd POST /files?path=&username= with the raw body
+// (parent directories are created; an existing file is replaced).
+func (d *Driver) WriteFile(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, path string, data []byte, user string) error {
+	if user == "" {
+		user = "user"
+	}
+	q := url.Values{"path": {path}, "username": {user}}
+	req, err := d.envdRequest(ctx, meta, c, http.MethodPost, "/files?"+q.Encode(), data, user)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return &sandbox.ProviderError{Op: "write file", Message: transportMessage(err), Kind: sandbox.ErrRetryable}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &sandbox.ProviderError{Op: "write file", Status: resp.StatusCode, Message: strings.TrimSpace(string(raw)),
+			ProviderRequestID: providerRequestID(resp.Header, meta.RequestID), Kind: kindFor(resp.StatusCode)}
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}

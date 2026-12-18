@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -19,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
 // Cloud = sandboxes (TON-203, docs/cloud/CONTRACT.md). Off unless TON618_CLOUD_PROVIDER (or the
@@ -120,6 +123,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		Logger:        logger,
 		DaemonCommand: daemonCmd,
 		NoPrepare:     noPrepare,
+		AgentBinary:   hostedAgentBinary(cfg),
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 15e9)
 	defer cancel()
@@ -141,4 +145,31 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
+}
+
+// hostedAgentBinary reads the linux agent this server hosts (TON618_DOWNLOADS_DIR/daemon, the
+// same files /api/daemon/release offers), checked against its checksums file.
+func hostedAgentBinary(cfg config.Config) func(arch string) ([]byte, error) {
+	dir := strings.TrimSpace(cfg.DownloadsDir)
+	if dir == "" {
+		return nil
+	}
+	ddir := filepath.Join(dir, "daemon")
+	return func(arch string) ([]byte, error) {
+		rel, ok := selfupdate.FromDir(ddir, "", "linux", arch)
+		if !ok || rel.AssetName == "" {
+			return nil, fmt.Errorf("no hosted linux/%s agent", arch)
+		}
+		b, err := os.ReadFile(filepath.Join(ddir, rel.AssetName))
+		if err != nil {
+			return nil, err
+		}
+		if rel.SHA256 != "" {
+			sum := sha256.Sum256(b)
+			if hex.EncodeToString(sum[:]) != strings.ToLower(rel.SHA256) {
+				return nil, fmt.Errorf("hosted agent %s fails its checksum", rel.AssetName)
+			}
+		}
+		return b, nil
+	}
 }

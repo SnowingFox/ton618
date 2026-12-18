@@ -125,6 +125,9 @@ type Options struct {
 	// NoPrepare skips the root prepare step before the agent starts (the local fake provider,
 	// where commands run as the server's own user).
 	NoPrepare bool
+	// AgentBinary returns the linux ton618-daemon for an arch (amd64|arm64) to upload into a
+	// sandbox whose template has none (nil, or an error = the sandbox downloads it instead).
+	AgentBinary func(arch string) ([]byte, error)
 }
 
 // Service owns cloud sandboxes: records, the state machine, service choice and failover,
@@ -147,6 +150,7 @@ type Service struct {
 	daemonCmd        []string
 	serverBase       string
 	noPrepare        bool
+	agentBinary      func(arch string) ([]byte, error)
 
 	mu       sync.Mutex
 	services map[string]*svcEntry
@@ -175,7 +179,7 @@ func New(o Options) *Service {
 	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
-		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare,
+		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*lease{}, building: map[string]bool{},
 		stop: make(chan struct{})}
 }

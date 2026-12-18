@@ -21,22 +21,24 @@ const AgentDownloadPath = "/api/cloud/agent/ton618-daemon"
 //   - git asks the agent for credentials (the server's grant broker), never a token on disk.
 //
 // It is idempotent: a resumed sandbox runs it again cheaply.
-func prepareScript(serverBase string) string {
+func prepareScript(agentURL string) string {
 	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }
 	return `set -eu
 u=$(getent passwd 1000 | cut -d: -f1 || true); [ -n "$u" ] || u=user
 mkdir -p /workspace /var/lib/ton618 /opt/ton618/bin
 chown "$u:$u" /workspace /var/lib/ton618 2>/dev/null || true
+[ -s /opt/ton618/bin/ton618-daemon ] && chmod 0755 /opt/ton618/bin/ton618-daemon
 if ! command -v ton618-daemon >/dev/null 2>&1 && [ ! -x /opt/ton618/bin/ton618-daemon ]; then
-  base=` + q(serverBase) + `
-  [ -n "$base" ] || { echo "the agent is not in this template and the server has no URL sandboxes can reach" >&2; exit 4; }
+  url=` + q(agentURL) + `
+  [ -n "$url" ] || { echo "the agent is not in this template and the server has no URL sandboxes can reach" >&2; exit 4; }
   case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+  url=$(printf '%s' "$url" | sed "s/{arch}/$arch/g")
   tmp=$(mktemp)
   hdr=$(mktemp)
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 2 -D "$hdr" -o "$tmp" "$base` + AgentDownloadPath + `?arch=$arch"
+    curl -fsSL --retry 2 -D "$hdr" -o "$tmp" "$url"
   else
-    wget -q -S -O "$tmp" "$base` + AgentDownloadPath + `?arch=$arch" 2>"$hdr"
+    wget -q -S -O "$tmp" "$url" 2>"$hdr"
   fi
   want=$(grep -i '^ *x-checksum-sha256:' "$hdr" | tail -n1 | awk '{print $2}' | tr -d '\r' || true)
   if [ -n "$want" ]; then
@@ -96,8 +98,26 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn,
-		ExecSpec{Cmd: []string{"/bin/bash", "-c", prepareScript(s.serverBase)}, User: "root", Cwd: "/", Timeout: 3 * time.Minute})
+	meta := CallMeta{RequestID: st.Row.RequestID}
+	// Upload the agent when the template has none and this server has the build (faster and
+	// independent of the sandbox's outbound network); else the script downloads it.
+	if fw, ok := e.driver.(FileWriter); ok && s.agentBinary != nil {
+		probe, perr := e.driver.Exec(cctx, meta, st.Conn, ExecSpec{Cmd: []string{"/bin/bash", "-c",
+			`if command -v ton618-daemon >/dev/null 2>&1 || [ -x /opt/ton618/bin/ton618-daemon ]; then echo present; else uname -m; fi`}, User: "root", Cwd: "/", Timeout: 30 * time.Second})
+		if perr == nil && probe.ExitCode == 0 && !strings.Contains(probe.Stdout, "present") {
+			arch := "amd64"
+			if m := strings.TrimSpace(probe.Stdout); m == "aarch64" || m == "arm64" {
+				arch = "arm64"
+			}
+			if bin, berr := s.agentBinary(arch); berr == nil && len(bin) > 0 {
+				if werr := fw.WriteFile(cctx, meta, st.Conn, "/opt/ton618/bin/ton618-daemon", bin, "root"); werr != nil {
+					s.logSandbox(st.Row, "upload agent: %v (the sandbox downloads it)", werr)
+				}
+			}
+		}
+	}
+	res, err := e.driver.Exec(cctx, meta, st.Conn,
+		ExecSpec{Cmd: []string{"/bin/bash", "-c", prepareScript(s.agentURL())}, User: "root", Cwd: "/", Timeout: 3 * time.Minute})
 	if err != nil {
 		return err
 	}
@@ -109,6 +129,17 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 		return fmt.Errorf("exit %d: %s", res.ExitCode, lastLine(msg))
 	}
 	return nil
+}
+
+// agentURL is where sandboxes download the agent from ("{arch}" placeholder).
+func (s *Service) agentURL() string {
+	if u := strings.TrimSpace(s.cfg.AgentURL); u != "" {
+		return u
+	}
+	if s.serverBase == "" {
+		return ""
+	}
+	return s.serverBase + AgentDownloadPath + "?arch={arch}"
 }
 
 func lastLine(s string) string {

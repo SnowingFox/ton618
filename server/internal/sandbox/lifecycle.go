@@ -27,6 +27,8 @@ type StartRequest struct {
 	DefaultBranch string
 	// NoSnapshot forces a start from the template (prebuilds, broken-snapshot fallback).
 	NoSnapshot bool
+	// snapshot pins the snapshot to start from (the smoke; normal starts look it up by git key).
+	snapshot *db.CloudSnapshotRow
 	// Progress receives stage updates for the transcript.
 	Progress func(stage, message string, sb *db.CloudSandboxRow)
 }
@@ -137,6 +139,9 @@ func (s *Service) admit(ctx context.Context, workspaceID, self string) (code str
 // lookupSnapshot finds the snapshot a new sandbox should start from: the thread's branch, then
 // the repo's default branch. A non-ready row is skipped.
 func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.CloudSnapshotRow {
+	if req.snapshot != nil {
+		return req.snapshot
+	}
 	if req.NoSnapshot || req.Repo == "" {
 		return nil
 	}

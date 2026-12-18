@@ -333,3 +333,9 @@ func NewSandboxID() string { return randomID("sbx_", 24) }
 
 // NewServiceID returns a service id: "svc_" + 16 chars.
 func NewServiceID() string { return randomID("svc_", 16) }
+
+// FileWriter is implemented by drivers that can write a file into a sandbox (E2B envd /files).
+// Bootstrap uses it to put the agent in a template that has none.
+type FileWriter interface {
+	WriteFile(ctx context.Context, meta CallMeta, c Conn, path string, data []byte, user string) error
+}

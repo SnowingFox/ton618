@@ -47,6 +47,11 @@ type Config struct {
 	// Template is the base template name when a size names none.
 	Template string
 
+	// AgentURL (TON618_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
+	// the linux ton618-daemon ("{arch}" = amd64|arm64). Default: this server's
+	// /api/cloud/agent/ton618-daemon?arch={arch} (its own build, else the release).
+	AgentURL string
+
 	// Env-seeded e2b service (E2B_* variables). Empty APIKey = no env service.
 	EnvE2B EnvE2B
 }
@@ -143,6 +148,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		RateVCPUSecondNanos: nanos("TON618_CLOUD_RATE_VCPU_SECOND_MICROS", defaultRateVCPUSecondNanos),
 		RateGiBSecondNanos:  nanos("TON618_CLOUD_RATE_GIB_SECOND_MICROS", defaultRateGiBSecondNanos),
 		Template:            firstNonEmpty(get("TON618_E2B_TEMPLATE"), "ton618-agent"),
+		AgentURL:            get("TON618_CLOUD_AGENT_URL"),
 		EnvE2B: EnvE2B{
 			APIKey:          get("E2B_API_KEY"),
 			APIURL:          get("E2B_API_URL"),
