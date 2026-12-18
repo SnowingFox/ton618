@@ -16,6 +16,7 @@ import { ShellMobileContext } from "./mobile-context";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { MainSidebar } from "./sidebar";
 import { NewThreadPalette } from "../threads/new-thread-palette";
+import { MagpieGuideHost } from "../setup/magpie-guide";
 
 /** Bot id from `/bots/:id` (or legacy `/captains/:id`), else null. */
 export function botIdFromPathname(pathname: string): string | null {
@@ -227,6 +228,7 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <NewThreadPalette />
+          <MagpieGuideHost />
         </SectionErrorBoundary>
         </div>
       </ShellMobileContext.Provider>

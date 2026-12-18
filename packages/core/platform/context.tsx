@@ -135,9 +135,17 @@ export function CoreProvider({
       setSessionReady(Boolean(state?.data) && !isUnauthorizedError(state?.error));
     };
     read();
-    return queryClient.getQueryCache().subscribe((event) => {
-      if (event.query.queryHash === JSON.stringify(key)) read();
+    // Cache events also fire while a component renders (its useQuery adds an observer), so the
+    // read waits for a microtask: setting state here during another component's render is the
+    // "Cannot update a component while rendering a different component" warning.
+    let live = true;
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === JSON.stringify(key)) queueMicrotask(() => live && read());
     });
+    return () => {
+      live = false;
+      unsubscribe();
+    };
   }, [autoConnectWorkspaceEvents, queryClient]);
 
   useEffect(() => {

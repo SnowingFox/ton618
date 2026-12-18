@@ -10,6 +10,9 @@
  *   the host when it should connect by itself instead.
  *
  * Scope (Personal/Shared) sits quietly in the footer and applies to every way in.
+ *
+ * TON-196: each step opens with a light line drawing of its way in (laptop, terminal, server)
+ * and ends in the shared waiting → connected state (device-pairing.tsx).
  */
 import * as React from "react";
 import { ArrowLeft, Check, Copy, Monitor, Search, Server, SquareTerminal } from "lucide-react";
@@ -27,7 +30,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  SetupState,
   Skeleton,
   cn,
   copyText,
@@ -43,6 +45,8 @@ import {
 import { PHONE_SHEET } from "../settings/responsive";
 import { filterByLabel } from "../projects/new-project-model";
 import { SshHostForm } from "./ssh-host-form";
+import { DeviceIllustration } from "./device-illustrations";
+import { PairingConnected } from "./device-pairing";
 
 type Access = PairedDevice["access"];
 export type AddDeviceWay = "desktop" | "cli" | "ssh";
@@ -85,6 +89,7 @@ export function AddDevicePicker({
   canShare,
   renderDesktop,
   watcher,
+  onStartThread,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -92,8 +97,10 @@ export function AddDevicePicker({
   canShare: boolean;
   /** The Desktop step (download card on the web, "Add this Mac" in the app). */
   renderDesktop: (access: Access, close: () => void) => React.ReactNode;
-  /** "Waiting for a computer…" / "Connected <name>" under the CLI and download steps. */
-  watcher: (access: Access) => React.ReactNode;
+  /** Waiting → connected (TON-196) under the Desktop and Command line steps. */
+  watcher: (access: Access, close: () => void, way: "desktop" | "cli") => React.ReactNode;
+  /** "Start a thread on <device>" after a device connects. */
+  onStartThread?: (device: PairedDevice) => void;
 }): React.JSX.Element {
   const [way, setWay] = React.useState<AddDeviceWay | null>(initialWay ?? null);
   const [direction, setDirection] = React.useState<"forward" | "back">("forward");
@@ -159,12 +166,12 @@ export function AddDevicePicker({
                     {way === "desktop" ? (
                       <div className="flex min-w-0 flex-col gap-4">
                         {renderDesktop(access, close)}
-                        {watcher(access)}
+                        {watcher(access, close, "desktop")}
                       </div>
                     ) : way === "cli" ? (
-                      <CliStep access={access} watcher={watcher(access)} />
+                      <CliStep access={access} watcher={watcher(access, close, "cli")} />
                     ) : (
-                      <SshStep access={access} onAdded={close} onBack={back} />
+                      <SshStep access={access} onClose={close} onBack={back} onStartThread={onStartThread} />
                     )}
                   </StepFrame>
                 )}
@@ -329,10 +336,23 @@ function StepFrame({
           {access === "shared" ? "Shared" : "Personal"}
         </span>
       </div>
-      <div className="flex min-w-0 flex-col gap-4 p-4">{children}</div>
+      <div className="flex min-w-0 flex-col gap-4 p-4">
+        <div className="flex min-w-0 items-center gap-4" data-slot="add-device-lede">
+          <DeviceIllustration kind={way} />
+          <p className="min-w-0 text-caption text-muted-foreground-1">{STEP_LEDE[way]}</p>
+        </div>
+        {children}
+      </div>
     </>
   );
 }
+
+/** One line under each method's drawing: what this way does, in plain words. */
+const STEP_LEDE: Record<AddDeviceWay, string> = {
+  desktop: "The app keeps this computer connected while it runs. Sign in once and it shows up here.",
+  cli: "One command installs a small background service that keeps the computer connected.",
+  ssh: "This server connects to the host with a key you add. Nothing is installed on it.",
+};
 
 /** A single-use key for this server, minted when the step opens and again after expiry. */
 function useSetupKey(access: Access): { key: DeviceSetupKey | null; error: string | null; renew: () => void } {
@@ -415,7 +435,7 @@ export function CommandBox({
   );
 }
 
-function usePairCommand(access: Access) {
+export function usePairCommand(access: Access) {
   const info = useDesktopDownloadInfo();
   const { key, error, renew } = useSetupKey(access);
   const serverUrl = key?.serverUrl?.replace(/\/+$/, "") || info.data?.serverUrl;
@@ -432,9 +452,8 @@ function CliStep({ access, watcher }: { access: Access; watcher: React.ReactNode
     <>
       <p className="text-caption text-muted-foreground-1">
         Run this on the computer you are adding (macOS or Linux). It installs{" "}
-        <code className="font-mono">ton618-daemon</code>, pairs with{" "}
-        <span className="text-foreground">{serverUrl ? hostOf(serverUrl) : "this server"}</span> and keeps the
-        computer connected in the background.
+        <code className="font-mono">ton618-daemon</code> and pairs with{" "}
+        <span className="text-foreground">{serverUrl ? hostOf(serverUrl) : "this server"}</span>.
       </p>
       <CommandBox command={command} error={error} onRetry={renew} />
       <p className="min-h-[1lh] text-micro text-muted-foreground-2 tabular-nums">
@@ -445,11 +464,40 @@ function CliStep({ access, watcher }: { access: Access; watcher: React.ReactNode
   );
 }
 
-function SshStep({ access, onAdded, onBack }: { access: Access; onAdded: () => void; onBack: () => void }): React.JSX.Element {
+function SshStep({
+  access,
+  onClose,
+  onBack,
+  onStartThread,
+}: {
+  access: Access;
+  onClose: () => void;
+  onBack: () => void;
+  onStartThread?: (device: PairedDevice) => void;
+}): React.JSX.Element {
   const [self, setSelf] = React.useState(false);
+  const [added, setAdded] = React.useState<PairedDevice | null>(null);
+  if (added) {
+    return (
+      <div className="ton-step-forward">
+        <PairingConnected
+          device={added}
+          onDone={onClose}
+          onStartThread={
+            onStartThread
+              ? () => {
+                  onClose();
+                  onStartThread(added);
+                }
+              : undefined
+          }
+        />
+      </div>
+    );
+  }
   return (
     <>
-      <SshHostForm access={access} onAdded={onAdded} onCancel={onBack} />
+      <SshHostForm access={access} onAdded={setAdded} onCancel={onBack} />
       <div className="border-t-[0.5px] border-border-1 pt-3">
         <button
           type="button"
@@ -490,8 +538,4 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
-}
-
-export function WatchLine({ label, state, detail }: { label: string; state: "detecting" | "connected" | "offline"; detail?: string }): React.JSX.Element {
-  return <SetupState data-slot="device-watch" size="micro" live state={state} label={label} detail={detail} />;
 }

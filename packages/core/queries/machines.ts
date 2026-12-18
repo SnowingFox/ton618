@@ -38,6 +38,7 @@ import type {
   MachineDetail,
   MachinesConfig,
   PairedDevice,
+  DeviceFacts,
   Prebuild,
   SSHHostCreated,
   SSHHostInput,
@@ -382,6 +383,29 @@ export function useDevices(
     ...options,
     queryKey: queryKeys.devices.list(),
     queryFn: ({ signal }) => api.listDevices(signal),
+  });
+}
+
+/**
+ * A device's facts for the "connected" state (TON-196). Its CLIs arrive with the probe that runs
+ * when the device connects (a `target.status` event refreshes `devices`), so while that probe is
+ * pending this checks again every few seconds, and stops once it has an answer.
+ */
+export function useDeviceFacts(
+  nodeId: string | null | undefined,
+  options?: Overrides<DeviceFacts, ReturnType<typeof queryKeys.devices.facts>>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: (query) => {
+      const facts = query.state.data;
+      if (!facts) return 3_000;
+      return facts.probed && (facts.magpieChecked || !facts.online) ? false : 3_000;
+    },
+    ...options,
+    enabled: enabledWhen(Boolean(nodeId), options?.enabled),
+    queryKey: queryKeys.devices.facts(nodeId ?? ""),
+    queryFn: ({ signal }) => api.getDeviceFacts(nodeId!, signal),
   });
 }
 

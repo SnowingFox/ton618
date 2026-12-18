@@ -1,0 +1,297 @@
+/**
+ * The pairing feedback every way of adding a device shares (TON-196): a calm waiting state
+ * while the device is on its way, then a connected state with what we know about it.
+ *
+ * - Waiting: the pixel loader, "Waiting for your device…" and one muted help line. It follows
+ *   the workspace's device events (`node.status` refreshes the device list); nothing polls.
+ * - Connected: a small check that draws itself (≤300 ms, instant with reduced motion),
+ *   "<name> is connected", the device's facts (OS, agent CLIs found, Magpie found or not), then
+ *   one outline "Start a thread on <name>" (the main action; the solid primary is for decision
+ *   cards only) and a ghost "Done".
+ *
+ * Used by Add a device (Desktop, Command line, SSH host), the onboarding device step and the
+ * Magpie guide, so the three always read the same.
+ */
+import * as React from "react";
+import {
+  useComposerStore,
+  useDeviceFacts,
+  useDevices,
+  useUpdateDevice,
+  type DeviceFacts,
+  type PairedDevice,
+} from "@ton618/core";
+import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
+
+type Access = PairedDevice["access"];
+
+/** The device target id of a paired computer (or the SSH host's own target). */
+export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): string {
+  return device.ssh?.targetId || `tgt-${device.nodeId}`;
+}
+
+/**
+ * Watches the device list while `active`: the first device that wasn't there when watching
+ * started is the one being added. A shared scope chosen in the dialog is applied to it.
+ */
+export function useNewDevice(
+  active: boolean,
+  access: Access,
+  kinds: ReadonlyArray<PairedDevice["kind"]> = ["device", "pool"],
+): PairedDevice | null {
+  const devicesQuery = useDevices({ enabled: active });
+  const update = useUpdateDevice();
+  const updateRef = React.useRef(update.mutate);
+  updateRef.current = update.mutate;
+  const known = React.useRef<Set<string> | null>(null);
+  const [freshId, setFreshId] = React.useState<string | null>(null);
+  const devices = devicesQuery.data;
+  const kindsKey = kinds.join(",");
+
+  React.useEffect(() => {
+    if (!active) {
+      known.current = null;
+      setFreshId(null);
+    }
+  }, [active]);
+
+  React.useEffect(() => {
+    if (!active || !devices || freshId) return;
+    const live = devices.filter((d) => !d.revokedAt && kindsKey.split(",").includes(d.kind));
+    const ids = new Set(live.map((d) => d.nodeId));
+    if (known.current === null) {
+      known.current = ids;
+      return;
+    }
+    const added = live.find((d) => !known.current?.has(d.nodeId));
+    known.current = ids;
+    if (!added) return;
+    setFreshId(added.nodeId);
+    if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
+      updateRef.current(
+        { nodeId: added.nodeId, patch: { access: "shared" } },
+        { onError: (err) => toast.error(err.message) },
+      );
+    }
+  }, [active, devices, access, freshId, kindsKey]);
+
+  if (!freshId) return null;
+  return devices?.find((d) => d.nodeId === freshId) ?? null;
+}
+
+const AGENT_NAMES: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+};
+
+/** "macOS", "Linux", "Windows" from the daemon's GOOS-style os. */
+export function osLabel(os: string | undefined, arch?: string): string {
+  const name =
+    os === "darwin" || os === "macos"
+      ? "macOS"
+      : os === "linux"
+        ? "Linux"
+        : os === "windows"
+          ? "Windows"
+          : os || "";
+  const cpu = arch === "arm64" ? "Apple silicon" : arch === "amd64" || arch === "x64" ? "x86-64" : arch || "";
+  if (!name) return cpu;
+  return os === "darwin" || os === "macos" ? (arch === "arm64" ? `${name} · Apple silicon` : name) : cpu ? `${name} · ${cpu}` : name;
+}
+
+export interface DeviceFactRow {
+  label: string;
+  value: string;
+  /** Still being checked (the probe that runs on connect hasn't answered). */
+  pending?: boolean;
+  /** A muted value ("None found", "Not found"). */
+  muted?: boolean;
+}
+
+/** The facts shown under "<name> is connected", in a fixed order so nothing jumps. */
+export function deviceFactRows(device: PairedDevice, facts: DeviceFacts | undefined): DeviceFactRow[] {
+  const rows: DeviceFactRow[] = [];
+  if (device.kind === "ssh") {
+    const ssh = device.ssh;
+    rows.push({ label: "Host", value: ssh ? `${ssh.user ? `${ssh.user}@` : ""}${ssh.host}${ssh.port && ssh.port !== 22 ? `:${ssh.port}` : ""}` : device.hostname });
+  } else {
+    rows.push({ label: "System", value: osLabel(device.os, device.arch) || "Unknown", muted: !device.os });
+  }
+  const installed = (facts?.agents ?? []).filter((a) => a.installed);
+  if (!facts || !facts.probed) {
+    rows.push({ label: "Agents", value: "Checking", pending: true });
+  } else {
+    rows.push({
+      label: "Agents",
+      value: installed.length ? installed.map((a) => AGENT_NAMES[a.harness] ?? a.harness).join(", ") : "None found",
+      muted: installed.length === 0,
+    });
+  }
+  if (device.kind !== "ssh") {
+    if (!facts || (!facts.magpieChecked && facts.online !== false)) {
+      rows.push({ label: "Magpie", value: "Checking", pending: true });
+    } else {
+      rows.push({ label: "Magpie", value: facts.magpie ? "Found" : "Not found", muted: !facts.magpie });
+    }
+  }
+  return rows;
+}
+
+/** The check that draws itself once: disc ≤150 ms, tick ≤300 ms in total; still under reduced motion. */
+export function ConnectedCheck({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="connected-check"
+      className={cn(
+        "ton-check-pop grid size-7 shrink-0 place-items-center rounded-full border-[0.5px] border-border-2 text-success [animation-duration:180ms]",
+        className,
+      )}
+    >
+      <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+        <path className="ton-check-draw [animation-delay:90ms] [animation-duration:200ms]" d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+    </span>
+  );
+}
+
+/** "Waiting for your device…" with the pixel loader and one help line. Same height as Connected's head. */
+export function PairingWaiting({
+  title = "Waiting for your device…",
+  help,
+  className,
+}: {
+  title?: string;
+  help: React.ReactNode;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="pairing-waiting"
+      role="status"
+      aria-live="polite"
+      className={cn("flex min-h-[52px] min-w-0 items-center gap-3 rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-2.5", className)}
+    >
+      <span className="grid size-7 shrink-0 place-items-center">
+        <DotGridLoader size={12} className="text-muted-foreground-2" label="Waiting" />
+      </span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="ton-shimmer w-fit text-caption font-medium">{title}</span>
+        <span className="text-micro text-muted-foreground-2">{help}</span>
+      </span>
+    </div>
+  );
+}
+
+/** "<name> is connected" with the device's facts and the two actions. */
+export function PairingConnected({
+  device,
+  onStartThread,
+  onDone,
+  doneLabel = "Done",
+  startLabel,
+  className,
+}: {
+  device: PairedDevice;
+  /** Omit to hide "Start a thread on …" (onboarding continues instead). */
+  onStartThread?: () => void;
+  onDone?: () => void;
+  doneLabel?: string;
+  startLabel?: string;
+  className?: string;
+}): React.JSX.Element {
+  const facts = useDeviceFacts(device.nodeId);
+  const rows = deviceFactRows(device, facts.data);
+  return (
+    <div
+      data-slot="pairing-connected"
+      role="status"
+      aria-live="polite"
+      className={cn("flex min-w-0 flex-col gap-3 rounded-lg border-[0.5px] border-border-2 px-3 py-3", className)}
+    >
+      <div className="flex min-h-7 min-w-0 items-center gap-3">
+        <ConnectedCheck />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate text-caption font-medium text-foreground">{device.name} is connected</span>
+          <span className="text-micro text-muted-foreground-2">
+            {device.access === "shared" ? "Shared with the workspace" : "Personal, only you can use it"}
+          </span>
+        </span>
+      </div>
+      <dl data-slot="device-facts" className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1 pl-10 text-caption">
+        {rows.map((row) => (
+          <React.Fragment key={row.label}>
+            <dt className="text-muted-foreground-2">{row.label}</dt>
+            <dd className={cn("min-w-0 truncate", row.muted ? "text-muted-foreground-2" : "text-foreground")}>
+              {row.pending ? (
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground-2">
+                  <Skeleton className="h-3 w-24 rounded-[3px]" />
+                  <span className="sr-only">Checking</span>
+                </span>
+              ) : (
+                row.value
+              )}
+            </dd>
+          </React.Fragment>
+        ))}
+      </dl>
+      {(onStartThread || onDone) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+          {onDone && (
+            <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+              {doneLabel}
+            </Button>
+          )}
+          {onStartThread && (
+            <Button type="button" variant="outline" size="sm" onClick={onStartThread} className="max-w-full">
+              <span className="truncate">{startLabel ?? `Start a thread on ${device.name}`}</span>
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Points the home composer at the device and opens /new. */
+export function useStartThreadOnDevice(navigate: (to: string) => void): (device: PairedDevice) => void {
+  const setSelectedTargetId = useComposerStore((s) => s.setSelectedTargetId);
+  return React.useCallback(
+    (device: PairedDevice) => {
+      setSelectedTargetId(deviceTargetId(device));
+      navigate("/new");
+    },
+    [navigate, setSelectedTargetId],
+  );
+}
+
+/** Waiting until `device` arrives, then Connected. One slot, so the panel only grows once. */
+export function PairingStatus({
+  device,
+  waitingHelp,
+  waitingTitle,
+  onStartThread,
+  onDone,
+  doneLabel,
+}: {
+  device: PairedDevice | null;
+  waitingHelp: React.ReactNode;
+  waitingTitle?: string;
+  onStartThread?: (device: PairedDevice) => void;
+  onDone?: () => void;
+  doneLabel?: string;
+}): React.JSX.Element {
+  return device ? (
+    <div key="connected" className="ton-step-forward">
+      <PairingConnected
+        device={device}
+        onStartThread={onStartThread ? () => onStartThread(device) : undefined}
+        onDone={onDone}
+        doneLabel={doneLabel}
+      />
+    </div>
+  ) : (
+    <PairingWaiting key="waiting" title={waitingTitle} help={waitingHelp} />
+  );
+}

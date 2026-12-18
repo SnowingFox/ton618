@@ -96,6 +96,8 @@ import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { CreateWorkspaceDialog, SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
+import { SidebarSetupCard } from "../setup/setup-checklist";
+import { SidebarMagpieCard } from "../setup/magpie-guide";
 import { filterMyThreads } from "../threads/thread-ownership";
 import { ThreadRowContextMenu } from "../thread/thread-row-context-menu";
 import {
@@ -107,15 +109,8 @@ import {
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
 
-/** Captains and crew live status: every thread I can see. */
-export const SIDEBAR_ALL_THREADS_PARAMS = { archived: false, limit: 60 } as const;
-/** The project groups: only threads I created (TON-161); shared-to-me threads are on /threads. */
-export const SIDEBAR_MY_THREADS_PARAMS = {
-  archived: false,
-  participant: "me",
-  participantRole: "creator",
-  limit: 60,
-} as const;
+import { SIDEBAR_ALL_THREADS_PARAMS, SIDEBAR_MY_THREADS_PARAMS } from "./sidebar-params";
+export { SIDEBAR_ALL_THREADS_PARAMS, SIDEBAR_MY_THREADS_PARAMS };
 
 interface SidebarNavItem {
   to: string;
@@ -1381,6 +1376,13 @@ export function MainSidebar({
         )}
         </FlipGroup>
       </div>
+
+      {/* Setup cards (TON-196): Finish setting up while steps remain, else the Magpie card
+          when no subscription of yours is connected. Each shows only once its data is in. */}
+      <SectionErrorBoundary>
+        <SidebarSetupCard />
+        <SidebarMagpieCard />
+      </SectionErrorBoundary>
 
       {/* Background jobs, directly above the account footer. Credits never alert here: they
           only matter where billed work is chosen (composer) and on Usage (TON-92). */}

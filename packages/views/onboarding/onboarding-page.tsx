@@ -83,6 +83,10 @@ import { BillingIntervalToggle } from "../billing/billing-shared";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
 import { ClaudeWebSignIn, CodexWebSignIn } from "../settings/models/web-sign-in";
 import { resolveOnboardingSources } from "./onboarding-sources-model";
+import { OnboardingDeviceStep } from "./onboarding-device-step";
+import { MagpieOnboardingRow } from "./magpie-onboarding-row";
+import { MagpieGuideHost } from "../setup/magpie-guide";
+import { openMagpieGuide, useSetupState } from "../setup/use-setup-state";
 import {
   BARE_PANEL_CLASS,
   BareRouteBackdrop,
@@ -90,7 +94,21 @@ import {
   StepHeader,
 } from "./bare-route-chrome";
 
-const TOTAL_STEPS = 6;
+/**
+ * Steps (TON-196 added Device after Profile). Named so a renumbering never misses one; the
+ * devtool's step buttons and `?step=` deep links use these numbers.
+ */
+export const ONBOARDING_STEPS = {
+  workspace: 1,
+  profile: 2,
+  device: 3,
+  models: 4,
+  skills: 5,
+  github: 6,
+  plan: 7,
+} as const;
+const S = ONBOARDING_STEPS;
+const TOTAL_STEPS = 7;
 const DRAFT_STORAGE_KEY = "ton618.onboardingDraft";
 
 interface OnboardingDraft {
@@ -314,7 +332,7 @@ export function OnboardingPage(): React.JSX.Element {
   );
   const [inviteInput, setInviteInput] = React.useState("");
 
-  // Step 3: Local subscriptions probe & inline BYOK state
+  // Step 4 (Models): local subscriptions probe & inline BYOK state
   const [probeState, setProbeState] = React.useState<{
     loading: boolean;
     result: LocalAuthProbeResult | null;
@@ -335,7 +353,7 @@ export function OnboardingPage(): React.JSX.Element {
   const [byokScope, setByokScope] = React.useState<"personal" | "workspace">("personal");
   const [savedByokLabels, setSavedByokLabels] = React.useState<string[]>([]);
 
-  // Step 4: Local Skills & MCP import state
+  // Step 5 (Skills): local Skills & MCP import state
   const [discovery, setDiscovery] = React.useState<LocalDiscoveryResult | null>(null);
   const [discoveryAttempted, setDiscoveryAttempted] = React.useState(false);
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
@@ -351,7 +369,10 @@ export function OnboardingPage(): React.JSX.Element {
     mcps: number;
   } | null>(null);
 
-  // Step 6: Billing plan state
+  // Step 3: a device connected or was added here (Skip becomes Continue).
+  const [deviceAdded, setDeviceAdded] = React.useState(false);
+
+  // Step 7: Billing plan state
   const [interval, setInterval] = React.useState<"monthly" | "annual">("monthly");
   const [submittingPlan, setSubmittingPlan] = React.useState<string | null>(null);
 
@@ -383,7 +404,7 @@ export function OnboardingPage(): React.JSX.Element {
     }
   }, [workspaceKind, discoveryAttempted, canShareImport]);
 
-  // Step 3: Probe local desktop subscriptions
+  // Models step: probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {
     if (!platform.isDesktop || !platform.probeLocalAuth) return;
     setProbeState((prev) => ({ ...prev, loading: true }));
@@ -405,13 +426,13 @@ export function OnboardingPage(): React.JSX.Element {
 
   const probedRef = React.useRef(false);
   React.useEffect(() => {
-    if (step === 3 && !probedRef.current && platform.isDesktop && platform.probeLocalAuth) {
+    if (step === S.models && !probedRef.current && platform.isDesktop && platform.probeLocalAuth) {
       probedRef.current = true;
       void runLocalAuthProbe();
     }
   }, [step, platform.isDesktop, platform.probeLocalAuth, runLocalAuthProbe]);
 
-  // Step 4: Discover local skills & MCP servers
+  // Skills step: discover local skills & MCP servers
   const discoverMutateRef = React.useRef(discoverLocal.mutate);
   discoverMutateRef.current = discoverLocal.mutate;
 
@@ -439,7 +460,7 @@ export function OnboardingPage(): React.JSX.Element {
   }, [platform.isDesktop]);
 
   React.useEffect(() => {
-    if (step === 4 && !discoveryAttempted) {
+    if (step === S.skills && !discoveryAttempted) {
       runLocalDiscovery();
     }
   }, [step, discoveryAttempted, runLocalDiscovery]);
@@ -586,7 +607,7 @@ export function OnboardingPage(): React.JSX.Element {
       toast.success(
         `Imported ${skillsRes.imported} skill${skillsRes.imported === 1 ? "" : "s"} and ${mcpsRes.imported} MCP server${mcpsRes.imported === 1 ? "" : "s"}`,
       );
-      setStep(5);
+      setStep(S.github);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Import failed");
     }
@@ -690,7 +711,7 @@ export function OnboardingPage(): React.JSX.Element {
     return map;
   }, [billingPlans.data]);
 
-  // Step 3 on the web: Codex and Claude sign in on the web (Magpie and CLI logins need the
+  // Models step on the web: Codex and Claude sign in on the web (Magpie and CLI logins need the
   // desktop app, under "Other ways").
   const subscriptionRows = React.useMemo(
     () => [
@@ -710,6 +731,12 @@ export function OnboardingPage(): React.JSX.Element {
     [],
   );
 
+  // Magpie (TON-196): found when the relay already sees it on one of this person's devices, or
+  // the desktop probe finds it running on this computer once this computer is added.
+  const magpieSetup = useSetupState({ enabled: step === S.models });
+  const magpieFound =
+    magpieSetup.magpieFound || (Boolean(probeState.result?.magpie.reachable) && probeState.relayOnline);
+
   const desktopSources = React.useMemo(
     () =>
       resolveOnboardingSources(probeState.result, {
@@ -720,7 +747,7 @@ export function OnboardingPage(): React.JSX.Element {
     [probeState.result, probeState.relayOnline, connectedSources, connectingSources],
   );
 
-  // Step 4 grouped candidates by source
+  // Skills step: candidates grouped by source
   const groupedImportSources = React.useMemo(() => {
     if (!discovery) return [];
     const groups = new Map<
@@ -751,7 +778,7 @@ export function OnboardingPage(): React.JSX.Element {
 
   // GitHub connects through Settings → Integrations' flow: authorize the account, then
   // install the platform app (the server picks the next GitHub page and returns here).
-  const githubIntegration = useGitHubIntegration({ enabled: step === 5, retry: false });
+  const githubIntegration = useGitHubIntegration({ enabled: step === S.github, retry: false });
   const connectGitHub = useConnectGitHubIntegration();
   const githubConnectHref = "/settings/integrations/github";
   const isGithubExternalInstall = false;
@@ -765,7 +792,7 @@ export function OnboardingPage(): React.JSX.Element {
   const startGitHubConnect = (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     connectGitHub.mutate(
-      { returnTo: "/onboarding?step=5", intent: "install" },
+      { returnTo: `/onboarding?step=${S.github}`, intent: "install" },
       {
         onSuccess: ({ url }) => {
           if (platform.isDesktop) {
@@ -789,6 +816,8 @@ export function OnboardingPage(): React.JSX.Element {
 
       {/* Top bar */}
       <BareRouteTopBar onSignOut={handleSignOut} signingOut={logout.isPending} />
+      {/* The Magpie guide sheet (the shell isn't mounted on this bare route). */}
+      <MagpieGuideHost />
 
       {/* Main centered wizard panel */}
       <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 pt-2 pb-8 sm:px-4 sm:py-10">
@@ -796,7 +825,7 @@ export function OnboardingPage(): React.JSX.Element {
           className={cn(
             BARE_PANEL_CLASS,
             "transition-[max-width] duration-200",
-            step === 6 ? "max-w-[880px]" : "max-w-[560px]",
+            step === S.plan ? "max-w-[880px]" : "max-w-[560px]",
           )}
         >
           {/* Step progress: integrated into the panel header */}
@@ -1032,12 +1061,23 @@ export function OnboardingPage(): React.JSX.Element {
               </div>
             )}
 
-            {/* STEP 3: Model subscriptions */}
-            {step === 3 && (
+            {/* STEP 3: Set up a device (TON-196), optional */}
+            {step === S.device && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Set up a device"
+                  description="Run threads on your own computer or server, with the tools and logins already there. Optional: cloud machines work without one."
+                />
+                <OnboardingDeviceStep onAdded={() => setDeviceAdded(true)} />
+              </div>
+            )}
+
+            {/* STEP 4: Model subscriptions */}
+            {step === S.models && (
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Bring a model subscription"
-                  description="TON 618 runs on plans you already pay for. Personal subscriptions stay yours, with no platform fee."
+                  description="Use plans you already pay for. Magpie relays them from your device; nothing is billed by us."
                   action={
                     platform.isDesktop && platform.probeLocalAuth ? (
                       <Button
@@ -1055,10 +1095,15 @@ export function OnboardingPage(): React.JSX.Element {
                   }
                 />
 
-                {/* Subscription & local relay list */}
+                {/* Subscription & local relay list. Magpie leads (owner, TON-196): one local relay for
+                    every plan; Claude Code and Codex follow, unchanged. */}
                 <div className={GROUP_CLASS}>
+                  <MagpieOnboardingRow
+                    found={magpieFound}
+                    onSetUp={() => openMagpieGuide()}
+                  />
                   {probeState.loading
-                    ? [0, 1, 2].map((idx) => (
+                    ? [0, 1].map((idx) => (
                         <div
                           key={idx}
                           aria-hidden="true"
@@ -1079,7 +1124,7 @@ export function OnboardingPage(): React.JSX.Element {
                         </div>
                       ))
                     : platform.isDesktop
-                      ? desktopSources.map((row) => (
+                      ? desktopSources.filter((row) => row.id !== "magpie").map((row) => (
                           <SetupRow
                             key={row.id}
                             icon={
@@ -1169,10 +1214,7 @@ export function OnboardingPage(): React.JSX.Element {
                           </a>
                         }
                       />
-                      <OtherWayRow
-                        title="Local Magpie relay"
-                        detail="Relay a Magpie gateway on 127.0.0.1:3425 through TON 618 Desktop."
-                      />
+
                     </div>
                   </Disclosure>
                 )}
@@ -1293,8 +1335,8 @@ export function OnboardingPage(): React.JSX.Element {
               </div>
             )}
 
-            {/* STEP 4: Local Skills & MCP Import */}
-            {step === 4 && (
+            {/* STEP 5: Local Skills & MCP Import */}
+            {step === S.skills && (
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Import your local Skills & MCP"
@@ -1505,8 +1547,8 @@ export function OnboardingPage(): React.JSX.Element {
               </div>
             )}
 
-            {/* STEP 5: Connect GitHub & essentials */}
-            {step === 5 && (
+            {/* STEP 6: Connect GitHub & essentials */}
+            {step === S.github && (
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Connect GitHub & essentials"
@@ -1715,8 +1757,8 @@ export function OnboardingPage(): React.JSX.Element {
               </div>
             )}
 
-            {/* STEP 6: Pick a plan */}
-            {step === 6 && (
+            {/* STEP 7: Pick a plan */}
+            {step === S.plan && (
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Pick a plan"
@@ -1825,7 +1867,24 @@ export function OnboardingPage(): React.JSX.Element {
             </div>
 
             <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
-              {step === 3 && (
+              {step === S.device && !deviceAdded && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={goNext}
+                  className="text-muted-foreground-1 hover:text-foreground"
+                >
+                  Skip for now
+                </Button>
+              )}
+              {step === S.device && deviceAdded && (
+                <Button type="button" variant="outline" onClick={goNext}>
+                  <span>Continue</span>
+                  <ArrowRight className="size-3.5" />
+                </Button>
+              )}
+
+              {step === S.models && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1838,7 +1897,7 @@ export function OnboardingPage(): React.JSX.Element {
                 </Button>
               )}
 
-              {step === 4 && (
+              {step === S.skills && (
                 <>
                   <Button
                     type="button"
@@ -1876,7 +1935,7 @@ export function OnboardingPage(): React.JSX.Element {
                 </>
               )}
 
-              {step === 6 && (
+              {step === S.plan && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1897,7 +1956,7 @@ export function OnboardingPage(): React.JSX.Element {
                 </Button>
               )}
 
-              {step !== 4 && step !== 6 && (
+              {step !== S.skills && step !== S.plan && step !== S.device && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1919,6 +1978,7 @@ export function OnboardingPage(): React.JSX.Element {
 const STEP_NAMES = [
   "Workspace",
   "Profile",
+  "Device",
   "Models",
   "Skills & MCP",
   "GitHub & essentials",

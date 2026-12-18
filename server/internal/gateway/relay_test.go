@@ -206,3 +206,45 @@ func TestGatewayRelayOverRemoteDaemonAndDisconnect(t *testing.T) {
 		t.Fatalf("expected 503 daemon_offline after disconnect, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+// TON-196: MagpieOnNode answers for one node only (the pairing "Magpie found" fact), false for
+// unknown nodes and nodes without a Magpie gateway.
+func TestMagpieOnNode(t *testing.T) {
+	magpie := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer magpie.Close()
+
+	withMagpie := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(withMagpie, ".config", "magpie"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(withMagpie, ".config", "magpie", "gateway.json"),
+		[]byte(`{"addr":"`+strings.TrimPrefix(magpie.URL, "http://")+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	embedded := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-magpieonnode", filepath.Join(withMagpie, "wt"))
+	embedded.SetHomeDirOverride(withMagpie)
+	hub := node.NewNodeHub("default", nil)
+	hub.RegisterEmbedded(embedded)
+	relay := gateway.NewRelay(gateway.Config{NodeHub: hub, LocalMode: true})
+
+	ctx := context.Background()
+	if !relay.MagpieOnNode(ctx, "local-node") {
+		t.Fatal("MagpieOnNode(local-node) = false, want true with a reachable gateway.json")
+	}
+	if relay.MagpieOnNode(ctx, "device-unknown") {
+		t.Fatal("MagpieOnNode(unknown) = true, want false")
+	}
+	if relay.MagpieOnNode(ctx, "") {
+		t.Fatal("MagpieOnNode(\"\") = true, want false")
+	}
+	var nilRelay *gateway.Relay
+	if nilRelay.MagpieOnNode(ctx, "local-node") {
+		t.Fatal("nil relay must report false")
+	}
+}

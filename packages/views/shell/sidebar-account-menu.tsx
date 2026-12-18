@@ -62,6 +62,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
+import { openSetupChecklist, useSetupState } from "../setup/use-setup-state";
 
 export const DOCS_URL = "https://docs-ton618.ai-skills.sh/docs";
 export const REPORT_PROBLEM_URL = `https://github.com/${DEFAULT_RELEASE_REPO}/issues/new`;
@@ -130,6 +131,8 @@ export function SidebarAccountMenu({
   const installUpdate = useUpdaterStore((s) => s.installUpdate);
   const health = useHealth({ staleTime: 5 * 60_000 });
   const [createOpen, setCreateOpen] = React.useState(false);
+  const setup = useSetupState();
+  const setupLeft = setup.progress.ready ? setup.progress.total - setup.progress.done : 0;
 
   const bootUser = bootstrapQuery.data?.user;
   const user = me?.githubLogin
@@ -206,12 +209,26 @@ export function SidebarAccountMenu({
               <DropdownMenuShortcut>v{updateStatus.version}</DropdownMenuShortcut>
             </DropdownMenuItem>
           )}
-          {needsSetup(me) && (
+          {needsSetup(me) ? (
             <DropdownMenuItem onClick={() => go("/onboarding")}>
               <ListChecks />
               <span>Finish setting up</span>
             </DropdownMenuItem>
-          )}
+          ) : setupLeft > 0 ? (
+            // TON-196: the same steps as the sidebar card; reopens it if it was closed.
+            <DropdownMenuItem
+              onClick={() => {
+                onCloseMobile?.();
+                openSetupChecklist();
+              }}
+            >
+              <ListChecks />
+              <span className="min-w-0 flex-1 truncate">Finish setting up</span>
+              <DropdownMenuShortcut className="tabular-nums">
+                {setup.progress.done} of {setup.progress.total}
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onClick={() => go("/settings/general")}>
             <Settings />
             <span>Settings</span>
