@@ -1815,10 +1815,25 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
+	webSignIn := c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res)
+	if webSignIn {
 		c.mu.Lock()
 		l.m.webSignIn = true
 		c.mu.Unlock()
+	}
+	if cloud != nil {
+		// In a cloud sandbox the harness runs only on the thread's ton618 route (TON-209): a
+		// gateway route, or the owner's web-signed-in subscription. Never the template CLI's
+		// own login or built-in free provider (opencode answered on its free model; codex
+		// hung waiting for a login).
+		if rerr := cloudRouteError(thread.Harness, routeInfo, usedPlatformRelay, webSignIn); rerr != nil {
+			res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(routeInfo.RouteKind)})
+			c.failLaunch(l, rerr.Code, rerr)
+			return
+		}
+		for k, v := range cloudHarnessLock(thread.Harness, routeInfo) {
+			extraEnv[k] = v
+		}
 	}
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
 	if res.token == "" && tokens != nil && (remoteTarget(tgtCfg) || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {

@@ -186,3 +186,37 @@ func TestWorkspaceDefaultSizeIsOnTheLadder(t *testing.T) {
 		t.Fatalf("reset: %+v", got)
 	}
 }
+
+// A runner that already reported the failed step (clone, with its reason) keeps it: the failure
+// isn't moved to the next step, and the log tail lands on it.
+type cloneFailRunner struct{}
+
+func (cloneFailRunner) RunSetup(_ context.Context, _ *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
+	logf("fatal: repository 'https://github.com/acme/missing.git/' not found")
+	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, "Couldn't clone acme/missing: repository not found")
+	return sandbox.SetupResult{}, errors.New("clone: Couldn't clone acme/missing: repository not found")
+}
+func (cloneFailRunner) Scrub(context.Context, *sandbox.Started, func(string)) error { return nil }
+
+func TestPrebuildCloneFailureStaysOnTheCloneStep(t *testing.T) {
+	e := newEnv(t, nil, "a")
+	ctx := context.Background()
+	e.svc.SetSetupRunner(cloneFailRunner{})
+	repo := "github.com/acme/clonefail-" + e.thread.ID[:6]
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM cloud_snapshots WHERE repo = $1`, repo)
+	})
+	row, err := e.svc.RebuildSnapshot(ctx, "", e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitSnapshot(t, e, row.ID, "failed")
+	steps := stepMap(got.BuildSteps)
+	clone := steps[protocol.SnapshotStepClone]
+	if clone.Status != protocol.CheckoutStepError || clone.Detail != "Couldn't clone acme/missing: repository not found" || !strings.Contains(clone.Output, "not found") {
+		t.Fatalf("clone step = %+v", clone)
+	}
+	if _, ok := steps[protocol.SnapshotStepInit]; ok {
+		t.Fatalf("initialize never ran and must not be listed: %+v", got.BuildSteps)
+	}
+}

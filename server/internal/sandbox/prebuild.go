@@ -284,6 +284,9 @@ func (b *buildSteps) set(id, label, status, detail string) {
 			st.StartedAt = now.UTC().Format(time.RFC3339Nano)
 			b.started[id] = now
 		case protocol.CheckoutStepCompleted, protocol.CheckoutStepError, protocol.CheckoutStepSkipped:
+			if st.Status == protocol.CheckoutStepError && status == protocol.CheckoutStepError && st.Output != "" {
+				break // already failed with its log tail
+			}
 			st.CompletedAt = now.UTC().Format(time.RFC3339Nano)
 			if t, ok := b.started[id]; ok && status != protocol.CheckoutStepSkipped {
 				st.DurationMS = now.Sub(t).Milliseconds()
@@ -304,14 +307,16 @@ func (b *buildSteps) set(id, label, status, detail string) {
 // failRunning marks the running step failed (or the first pending one when none runs).
 func (b *buildSteps) failRunning(detail string) {
 	b.mu.Lock()
-	id := ""
+	id, already := "", ""
 	for _, st := range b.steps {
-		if st.Status == protocol.CheckoutStepRunning {
+		if st.Status == protocol.CheckoutStepError && already == "" {
+			already = st.ID
+		}
+		if st.Status == protocol.CheckoutStepRunning && id == "" {
 			id = st.ID
-			break
 		}
 	}
-	if id == "" {
+	if id == "" && already == "" {
 		for _, st := range b.steps {
 			if st.Status == protocol.CheckoutStepPending {
 				id = st.ID
@@ -320,6 +325,11 @@ func (b *buildSteps) failRunning(detail string) {
 		}
 	}
 	b.mu.Unlock()
+	if already != "" {
+		// The runner already reported the failed step (with its reason): keep it, and attach
+		// the log tail to it.
+		id, detail = already, ""
+	}
 	if id != "" {
 		b.set(id, "", protocol.CheckoutStepError, detail)
 	}

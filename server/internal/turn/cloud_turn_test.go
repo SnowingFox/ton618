@@ -92,7 +92,16 @@ type cloudTurnEnv struct {
 	reqs  *[]harness.TurnRequest
 }
 
+// cloudBYOK is the model route cloud tests run on: a BYOK route the gateway proxies.
+var cloudBYOK = turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "byok-test", RouteLabel: "Test",
+	BaseURL: "https://llm.example/v1", APIKey: "sk-test", Provider: "openai", ProviderModelID: "deepseek-flash"}}
+
 func newCloudTurnEnv(t *testing.T, repoURL string, mutate func(*protocol.Project)) *cloudTurnEnv {
+	return newCloudTurnEnvRoute(t, repoURL, mutate, &cloudBYOK)
+}
+
+// newCloudTurnEnvRoute: route nil = the thread has no route of its own (subscription fallback).
+func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Project), route *turn.RouteInfo) *cloudTurnEnv {
 	t.Helper()
 	pg, wsID := cloudFixture(t)
 	ctx := context.Background()
@@ -144,16 +153,23 @@ func newCloudTurnEnv(t *testing.T, repoURL string, mutate func(*protocol.Project
 	}
 	reg := harness.NewRegistry(nil)
 	reqs := &[]harness.TurnRequest{}
-	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
-		*reqs = append(*reqs, req)
-		return &harness.TurnOutcome{FinalText: "ok"}, nil
-	}})
+	for _, h := range []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessCodex, protocol.HarnessOpenCode} {
+		reg.Register(&fakeRunner{id: h, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			*reqs = append(*reqs, req)
+			return &harness.TurnOutcome{FinalText: "ok"}, nil
+		}})
+	}
 	bc := &captureBroadcaster{}
 	coord := turn.NewCoordinator(cs, stubNodeResolver{rt: &stubNodeRuntime{tgt: f.mach}}, reg, bc, nil)
 	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
 		return "Test title", nil
 	})
 	coord.SetCloud(svc, nil)
+	if route != nil {
+		r := *route
+		coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo { return r })
+		coord.SetTurnTokenIssuer(&senderIssuer{})
+	}
 	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs}
 }
 
@@ -363,5 +379,73 @@ func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
 	}
 	if s := byID[protocol.CheckoutStepSnapshot]; s.Status != protocol.CheckoutStepSkipped || s.Detail == "" {
 		t.Fatalf("snapshot step = %+v, want a skipped line with its reason", s)
+	}
+}
+
+// TON-209: in a sandbox the harness runs only on the thread's ton618 route. Without one the turn
+// fails before the harness starts (opencode answered on its built-in free model; codex hung on a
+// login it doesn't have). With a gateway route, opencode is locked to that route's provider.
+func TestCloudTurnWithoutARouteFailsEarly(t *testing.T) {
+	ctx := context.Background()
+	for _, h := range []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessCodex, protocol.HarnessOpenCode} {
+		t.Run(string(h), func(t *testing.T) {
+			e := newCloudTurnEnvRoute(t, "", func(p *protocol.Project) { p.Name, p.Cwd = "scratch", "" }, nil)
+			th := e.f.store.threads["th-cloud"]
+			th.Harness = h
+			e.f.store.threads["th-cloud"] = th
+			rec, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "hello"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = e.coord.WaitThreadIdle(ctx, "th-cloud")
+			got := e.f.store.turns[rec.ID]
+			if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodeCloudNoRoute || !strings.HasPrefix(got.ErrorMessage, "Pick a model for this thread") {
+				t.Fatalf("turn = %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+			}
+			if len(*e.reqs) != 0 {
+				t.Fatal("the harness ran without a route")
+			}
+		})
+	}
+}
+
+func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudTurnEnv(t, "", func(p *protocol.Project) { p.Name, p.Cwd = "scratch", "" })
+	th := e.f.store.threads["th-cloud"]
+	th.Harness = protocol.HarnessOpenCode
+	e.f.store.threads["th-cloud"] = th
+	if _, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.coord.WaitThreadIdle(ctx, "th-cloud")
+	got := *e.reqs
+	if len(got) != 1 {
+		t.Fatalf("opencode runs = %d", len(got))
+	}
+	raw := got[0].ExtraEnv["OPENCODE_CONFIG_CONTENT"]
+	var cfg struct {
+		Enabled  []string `json:"enabled_providers"`
+		Disabled []string `json:"disabled_providers"`
+		Model    string   `json:"model"`
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("OPENCODE_CONFIG_CONTENT = %q: %v", raw, err)
+	}
+	if len(cfg.Enabled) != 1 || cfg.Enabled[0] != "openai" || cfg.Model != "openai/deepseek-flash" {
+		t.Fatalf("opencode config = %+v", cfg)
+	}
+	free := false
+	for _, p := range cfg.Disabled {
+		if p == "opencode" {
+			free = true
+		}
+	}
+	if !free {
+		t.Fatalf("the built-in free provider must be disabled: %+v", cfg.Disabled)
+	}
+	// The route goes through the ton618 gateway, never the key itself.
+	if env := harness.BuildRouteEnv(protocol.HarnessOpenCode, got[0]); !strings.Contains(env["OPENAI_BASE_URL"], "/gateway/") || env["OPENAI_API_KEY"] == "sk-test" {
+		t.Fatalf("route env = %v", env)
 	}
 }

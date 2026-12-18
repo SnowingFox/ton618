@@ -19,6 +19,8 @@ export const ROUTE_ERROR_CODES = [
   "route_mismatch",
   "magpie_unavailable",
   "device_offline",
+  /** A cloud turn with no model route the sandbox can use (TON-209). */
+  "cloud_no_route",
 ] as const;
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
@@ -108,6 +110,15 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "This model isn't available here",
         body: "Pick a model this harness can run.",
         action: { label: "Pick model", pickModel: true },
+        calm: true,
+      };
+    case "cloud_no_route":
+      // TON-209: a sandbox runs only on a model route of yours; the harness never falls back to
+      // its own login or built-in free models there.
+      return {
+        title: "Pick a model for this thread",
+        body: "Cloud sandboxes run on a model route of yours, not on the harness's own sign-in.",
+        action: { label: "Pick a model", pickModel: true },
         calm: true,
       };
     case "magpie_unavailable":

@@ -271,12 +271,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		if sz, ok := svc.Config().SizeByID(st.Row.Size); ok {
 			detail += " · " + sz.Label
 		}
-		if st.Snapshot != nil {
-			detail = "from snapshot · " + st.Snapshot.Branch
-			if cm := shortSHA(st.Snapshot.SourceCommit); cm != "" {
-				detail += " @ " + cm
-			}
-		}
+		// From a snapshot, the snapshot step right after names it; this row says where it runs.
 		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
 	}
 	if st.Reused {
@@ -343,7 +338,7 @@ func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Star
 	case st.Snapshot != nil:
 		name := sandbox.SnapshotName(st.Snapshot.WorkspaceID, st.Snapshot.Repo, st.Snapshot.Branch)
 		parts := []string{}
-		if cm := shortSHA(st.Snapshot.SourceCommit); cm != "" {
+		if cm := shortCommit(st.Snapshot.SourceCommit); cm != "" {
 			parts = append(parts, cm)
 		}
 		if st.Snapshot.SnapshotBytes > 0 {
@@ -364,6 +359,15 @@ func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Star
 	default:
 		rep.cloudStep(id, "No snapshot yet", protocol.CheckoutStepSkipped, "skipped: building one in the background", "", "")
 	}
+}
+
+// shortCommit is the 7-character commit users see ("a1b2c3d").
+func shortCommit(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 func shortSandboxID(id string) string {
@@ -942,8 +946,12 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	logf("cloning " + protocol.RepoDisplayName(proj))
 	path, err := c.ensureProjectCheckoutWithProgress(ctx, tgt, tgtCfg, proj, job.WorkspaceID, nil)
 	if err != nil {
-		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, "couldn't clone")
-		return sandbox.SetupResult{}, fmt.Errorf("clone: %w", err)
+		// The same one-line reason a thread's clone gives ("repository not found", "no access").
+		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
+		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
+		logf(err.Error())
+		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, line)
+		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)
 	}
 	branch := job.Branch
 	if job.Branch != "" {
@@ -959,7 +967,7 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		out.SourceCommit = strings.TrimSpace(head.Stdout)
 	}
 	cloneDetail := branch
-	if cm := shortSHA(out.SourceCommit); cm != "" {
+	if cm := shortCommit(out.SourceCommit); cm != "" {
 		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
 	}
 	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, cloneDetail)
