@@ -25,6 +25,8 @@ Commands:
   remove <id> <email|id> [...]             Remove people (owner or admin)
   leave <id>                               Leave a workstream you were invited to
   goal <id> '<new goal>'                   Change the goal
+  bind-lark <id> <oc_...> [--connector <connectorId>] [--name '<group>']
+  bind-lark <id> --unbind                  Bind or unbind the workstream's single Lark group
 
 Messages: ton threads send <id> '<text>' (while another member's turn runs it waits in the queue).
 ```
@@ -45,3 +47,5 @@ Aliases: `workstream`, `ws`.
 | `--effort <level>` | Captain effort (create) |
 | `--agent-model <key>` | Crew model key; default the same as the captain (create) |
 | `--agent-route <id>` | Crew model route (create) |
+| `--connector <id>` | Lark connector id (bind-lark; optional when the workstream has one) |
+| `--unbind` | Unbind the workstream Lark group (bind-lark) |
