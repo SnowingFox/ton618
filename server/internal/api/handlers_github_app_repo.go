@@ -76,7 +76,8 @@ func appPRsToInfo(ownerRepo string, prs []githubapp.PullRequest) []protocol.Pull
 			checks = "none"
 		}
 		out = append(out, protocol.PullRequestInfo{
-			Number: p.Number, Repo: short, FullRepo: ownerRepo, Title: strings.TrimSpace(p.Title), URL: p.HTMLURL,
+			Number: p.Number, Repo: short, FullRepo: ownerRepo, HostKind: "github", Host: "github.com", Kind: "pr",
+			Title: strings.TrimSpace(p.Title), URL: p.HTMLURL,
 			State: normalizePullRequestState(state, p.Draft), IsDraft: p.Draft,
 			HeadBranch: p.HeadRef, BaseBranch: p.BaseRef, UpdatedAt: p.UpdatedAt, ChecksState: checks,
 			MergedAt: p.MergedAt, ClosedAt: p.ClosedAt,

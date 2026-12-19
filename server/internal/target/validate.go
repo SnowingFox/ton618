@@ -56,7 +56,9 @@ var (
 	// sshUserRe: login names, including dotted ones (first.last) and Kerberos-style user@REALM.
 	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.@-]{0,127}$`)
 	// urlUserRe is the user part of an ssh/scp-like repository URL (git@, first.last@).
-	urlUserRe       = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,63}$`)
+	urlUserRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,63}$`)
+	// gitUsernameRe allowlists HTTPS credential helper usernames (e.g. x-access-token, oauth2, alice@example.com).
+	gitUsernameRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._@+-]{0,127}$`)
 	dockerNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`)
 	dockerUserRe    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})?$`)
 	dockerImageRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$`)
@@ -260,6 +262,15 @@ func ValidateTargetPath(p string) error {
 		return nil
 	}
 	return invalidf("path %q must be absolute or start with ~/", p)
+}
+
+// ValidateGitUsername allowlists an HTTPS git credential username (never leading "-", no shell
+// metacharacters, no whitespace or control characters). Empty is invalid; callers supply a default first.
+func ValidateGitUsername(u string) error {
+	if u == "" || hasUnsafeRune(u) || !gitUsernameRe.MatchString(u) {
+		return invalidf("invalid git username %q", u)
+	}
+	return nil
 }
 
 // ValidateEnvKey accepts POSIX environment variable names ([A-Za-z_][A-Za-z0-9_]*).

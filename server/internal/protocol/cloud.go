@@ -615,8 +615,8 @@ func NormalizeRepoRemote(remote string) string {
 	if s == "" {
 		return ""
 	}
-	owner, repo := RepoOwnerAndName(s)
-	if owner == "" || repo == "" {
+	fullPath := RepoFullPath(s)
+	if fullPath == "" {
 		return ""
 	}
 	host := ""
@@ -638,7 +638,7 @@ func NormalizeRepoRemote(remote string) string {
 	if host == "" {
 		host = "github.com"
 	}
-	return host + "/" + owner + "/" + repo
+	return host + "/" + fullPath
 }
 
 // CloudSnapshot is one git-keyed snapshot.

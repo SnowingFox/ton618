@@ -9,10 +9,15 @@ import { useApi } from "../platform/context";
 import type {
   ConnectGitHubIntegrationInput,
   ConnectGitHubIntegrationResult,
+  GitHostDetectResult,
+  GitHostToken,
   GitHubIntegration,
   GitHubIntegrationRepo,
   IntegrationSummary,
+  SaveGitHostTokenInput,
+  SaveGitHostTokenResult,
   SyncGitHubIntegrationResult,
+  TestGitHostTokenResult,
 } from "../protocol/integrations";
 
 type Overrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
@@ -27,6 +32,7 @@ export const integrationKeys = {
   github: () => ["integrations", "github"] as const,
   githubRepos: (q: string, installationId?: number) =>
     ["integrations", "github", "repos", q, installationId ?? 0] as const,
+  gitHostTokens: () => ["integrations", "git-hosts", "tokens"] as const,
 };
 
 /** Every integration with its status (the Integrations list page). */
@@ -131,3 +137,59 @@ export function useRefreshGitHubIntegration(): () => void {
   const queryClient = useQueryClient();
   return () => invalidateGitHub(queryClient);
 }
+
+/** Sealed per-user tokens for GitLab.com and self-hosted GitLab-compatible hosts (TON-230). */
+export function useGitHostTokens(
+  options?: Overrides<GitHostToken[], ReturnType<typeof integrationKeys.gitHostTokens>>,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: integrationKeys.gitHostTokens(),
+    queryFn: ({ signal }) => api.listGitHostTokens(signal),
+  });
+}
+
+export function useSaveGitHostToken() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<SaveGitHostTokenResult, Error, SaveGitHostTokenInput>({
+    mutationFn: (input) => api.saveGitHostToken(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.list() });
+    },
+  });
+}
+
+export function useDeleteGitHostToken() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteGitHostToken(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.list() });
+    },
+  });
+}
+
+export function useTestGitHostToken() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<TestGitHostTokenResult, Error, string>({
+    mutationFn: (id) => api.testGitHostToken(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
+    },
+  });
+}
+
+export function useDetectGitHost() {
+  const api = useApi();
+  return useMutation<GitHostDetectResult, Error, { repoUrl: string; probe?: boolean }>({
+    mutationFn: (input) => api.detectGitHost(input),
+  });
+}
+

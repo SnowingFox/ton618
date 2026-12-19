@@ -180,12 +180,39 @@ export function shortRemote(raw: string | undefined): string {
   return parsed.host === "github.com" ? parsed.path : `${parsed.host}/${parsed.path}`;
 }
 
+/** Detect the hosting family from a parsed Git URL host (matches server githost.DetectHostKind). */
+export function detectGitHostFromUrl(raw: string | undefined): {
+  kind: "github" | "gitlab" | "git";
+  host: string;
+  path: string;
+} | null {
+  if (!raw) return null;
+  const parsed = parseGitUrl(raw);
+  if (!parsed) return null;
+  const hostNoPort = parsed.host.replace(/:\d+$/, "");
+  if (hostNoPort === "github.com" || hostNoPort === "www.github.com") {
+    return { kind: "github", host: "github.com", path: parsed.path };
+  }
+  if (
+    hostNoPort === "gitlab.com" ||
+    hostNoPort === "www.gitlab.com" ||
+    hostNoPort.startsWith("gitlab.") ||
+    hostNoPort.startsWith("gitlab-") ||
+    hostNoPort.includes(".gitlab.") ||
+    hostNoPort.includes(".gitlab-")
+  ) {
+    return { kind: "gitlab", host: parsed.host, path: parsed.path };
+  }
+  return { kind: "git", host: parsed.host, path: parsed.path };
+}
+
 /** "GitHub", "GitLab" or the host, for a project's source label. */
-export function projectSourceLabel(project: Pick<Project, "repoUrl">): { kind: "github" | "git" | "folder"; text: string } {
+export function projectSourceLabel(project: Pick<Project, "repoUrl">): { kind: "github" | "gitlab" | "git" | "folder"; text: string } {
   const url = project.repoUrl?.trim();
   if (!url) return { kind: "folder", text: "Folder" };
-  const parsed = parseGitUrl(url);
-  if (parsed?.host === "github.com") return { kind: "github", text: parsed.path };
+  const detected = detectGitHostFromUrl(url);
+  if (detected?.kind === "github") return { kind: "github", text: detected.path };
+  if (detected?.kind === "gitlab") return { kind: "gitlab", text: shortRemote(url) };
   return { kind: "git", text: shortRemote(url) };
 }
 

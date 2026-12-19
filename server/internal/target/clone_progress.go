@@ -33,8 +33,13 @@ type CloneRequest struct {
 	// Dest is a path on the target; a leading "~/" is expanded there, never on the server.
 	Dest   string
 	Branch string
-	// Token, when set, authenticates this one clone (GitHub App installation token). It reaches
-	// git on stdin through a one-shot credential helper, like CloneRepoWithToken.
+	// Username is the HTTPS credential username sent by the one-shot helper when Token is set.
+	// Defaults to "x-access-token" (GitHub); GitLab and GitLab-compatible hosts use "oauth2"
+	// (or a configured git username).
+	Username string
+	// Token, when set, authenticates this one clone (GitHub App installation token or sealed
+	// per-user git host token). It reaches git on stdin through a one-shot credential helper,
+	// like CloneRepoWithToken.
 	Token   string
 	Timeout time.Duration
 }
@@ -103,7 +108,14 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 	auth := ""
 	read := ""
 	if strings.TrimSpace(req.Token) != "" {
-		helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TON618_CLONE_TOKEN"; }; f`
+		user := strings.TrimSpace(req.Username)
+		if user == "" {
+			user = "x-access-token"
+		}
+		if err := ValidateGitUsername(user); err != nil {
+			return "", err
+		}
+		helper := fmt.Sprintf(`!f() { test "$1" = get || exit 0; printf 'username=%%s\n' %s; printf 'password=%%s\n' "$TON618_CLONE_TOKEN"; }; f`, ShellQuote(user))
 		read = "IFS= read -r TON618_CLONE_TOKEN || exit 3\nexport TON618_CLONE_TOKEN\n"
 		auth = " -c credential.helper= -c credential.helper=" + ShellQuote(helper)
 	}

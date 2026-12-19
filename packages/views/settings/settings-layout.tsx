@@ -35,6 +35,7 @@ import { GeneralSettings } from "./general-settings";
 import { GitHubAppCallback } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
 import { GitHubIntegrationPage } from "./integrations/github-integration-page";
+import { GitHostsIntegrationPage } from "./integrations/git-hosts-page";
 import { IntegrationsPage } from "./integrations/integrations-page";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
@@ -96,6 +97,7 @@ export function activeSettingsPage(pathname: string): SettingsPageEntry | undefi
 /** Pages that live under another page (their parent is the active registry entry). */
 const SETTINGS_SUB_PAGES: Readonly<Record<string, string>> = {
   "/settings/integrations/github": "GitHub",
+  "/settings/integrations/git-hosts": "GitLab & Self-Hosted Git",
   "/settings/integrations/lark": "Lark / Feishu",
 };
 
@@ -202,6 +204,7 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="mcp" element={<McpSettings />} />
       <Route path="integrations" element={<IntegrationsPage />} />
       <Route path="integrations/github" element={<GitHubIntegrationPage />} />
+      <Route path="integrations/git-hosts" element={<GitHostsIntegrationPage />} />
       <Route path="integrations/lark" element={<LarkIntegrationPage />} />
       <Route path="connectors" element={<Navigate to="/settings/integrations/lark" replace />} />
       <Route path="machines" element={<MachinesSettings />} />

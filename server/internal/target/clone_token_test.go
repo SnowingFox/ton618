@@ -17,7 +17,7 @@ func TestCloneRepoWithTokenKeepsTokenOutOfArgvAndConfig(t *testing.T) {
 		got = req
 		return &ExecResult{Stdout: "/home/u/dev/api\n"}, nil
 	}
-	path, err := cloneRepoScript(context.Background(), fake, "https://github.com/acme/api.git", "~/dev/api", "main", []byte("ghs_SECRET\n"))
+	path, err := cloneRepoScript(context.Background(), fake, "https://github.com/acme/api.git", "~/dev/api", "main", "x-access-token", []byte("ghs_SECRET\n"))
 	if err != nil || path != "/home/u/dev/api" {
 		t.Fatalf("clone: %q %v", path, err)
 	}
@@ -29,6 +29,20 @@ func TestCloneRepoWithTokenKeepsTokenOutOfArgvAndConfig(t *testing.T) {
 	}
 	if _, err := CloneRepoWithToken(context.Background(), nil, "u", "d", "", "x"); err == nil {
 		t.Fatal("nil target must fail")
+	}
+
+	// GitLab / self-hosted hosts use username=oauth2 with token still stdin-only.
+	if _, err := cloneRepoScript(context.Background(), fake, "https://gitlab.com/group/sub/repo.git", "~/dev/repo", "main", "oauth2", []byte("glpat_SECRET\n")); err != nil {
+		t.Fatalf("gitlab clone: %v", err)
+	}
+	if !strings.Contains(got.Command, "'oauth2'") || strings.Contains(got.Command, "glpat_SECRET") {
+		t.Fatalf("gitlab helper missing quoted oauth2 or leaked secret: %q", got.Command)
+	}
+	// Shell metacharacters in username must be rejected (command-injection defense).
+	for _, badUser := range []string{"oauth2;id>/tmp/pwn", "u|cat", "u&true", "-flag", "$(id)"} {
+		if _, err := cloneRepoScript(context.Background(), fake, "https://gitlab.com/g/r.git", "~/dev/r", "main", badUser, []byte("tok\n")); err == nil {
+			t.Fatalf("expected shell-unsafe username %q to be rejected", badUser)
+		}
 	}
 }
 

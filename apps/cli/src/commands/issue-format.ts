@@ -4,19 +4,33 @@ import { SilentError } from '../errors';
 import { shortId } from '../ui/format';
 
 const GH_PR_URL_RE =
-  /^https?:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)/i;
+  /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)/i;
+const GL_MR_URL_RE =
+  /^https?:\/\/([^/\s]+)\/([A-Za-z0-9._/-]+?)\/(?:-\/)?merge_requests\/(\d+)/i;
 
 export const parseGitHubPRUrl = (
   url: string
 ): { repo?: string; prNumber?: number } => {
-  const match = GH_PR_URL_RE.exec(url.trim());
-  if (!match) return {};
-  const repo = match[1];
-  const prNumber = Number(match[2]);
-  return {
-    repo: repo || undefined,
-    prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : undefined,
-  };
+  const trimmed = url.trim();
+  const match = GH_PR_URL_RE.exec(trimmed);
+  if (match) {
+    const repo = match[1];
+    const prNumber = Number(match[2]);
+    return {
+      repo: repo || undefined,
+      prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : undefined,
+    };
+  }
+  const glMatch = GL_MR_URL_RE.exec(trimmed);
+  if (glMatch && glMatch[1] && !/^(?:www\.)?github\.com$/i.test(glMatch[1])) {
+    const repo = glMatch[2]?.replace(/^\/+|\/+$/g, '');
+    const prNumber = Number(glMatch[3]);
+    return {
+      repo: repo || undefined,
+      prNumber: Number.isInteger(prNumber) && prNumber > 0 ? prNumber : undefined,
+    };
+  }
+  return {};
 };
 
 export const formatIssuePriority = (

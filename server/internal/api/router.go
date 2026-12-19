@@ -30,6 +30,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -126,6 +127,8 @@ type Server struct {
 	modelGateway *gateway.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
 	github      *githubapp.Platform
+	gitHostsMu  sync.RWMutex
+	gitHosts    *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
 	googleOAuth *auth.GoogleOAuth
 	mailer      auth.Mailer
 	otpSvc      *auth.OTPService
@@ -280,7 +283,10 @@ func NewServer(deps Dependencies) *Server {
 	if s.coordinator != nil {
 		// TON-77: device and machine clones of GitHub repos use the App's one-shot tokens, and a
 		// failed clone's fix action knows whether GitHub is connected / covers the repository.
+		// TON-230: project-aware clone tokens also cover GitLab / self-hosted hosts via the
+		// project creator's sealed token.
 		s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
+		s.coordinator.SetProjectCloneTokenSource(s.cloneAuthForProject)
 	}
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
@@ -789,6 +795,10 @@ func (s *Server) Router() http.Handler {
 		api.Get("/github/status", s.handleGitHubStatus)
 		api.Get("/github/repos", s.handleListGitHubRepos)
 		api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
+
+		// Git host compatibility (TON-230): sealed per-user tokens & unified PR/MR endpoints for
+		// GitLab.com and self-hosted GitLab-compatible hosts alongside first-class GitHub.
+		s.mountGitHostRoutes(api)
 
 		// Projects
 		api.Get("/projects", s.handleListProjects)

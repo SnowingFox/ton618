@@ -211,9 +211,34 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		}
 	case repoURL != "":
 		wsID := s.callerWorkspaceID(r)
-		cloned, viaApp, cerr := s.cloneWithAppToken(ctx, execTarget, wsID, repoURL, path, proj.DefaultBranch)
-		if !viaApp {
-			cloned, cerr = target.CloneRepo(ctx, execTarget, repoURL, path, proj.DefaultBranch)
+		uid := s.callerUserID(r)
+		creatorID := s.verifiedWorkspaceUser(ctx, wsID, proj.CreatedByUserID)
+		// Match cloneAuthForProject: try project creator's verified token first, then caller's own
+		// token (falling back on error too), and finally plain target credentials.
+		var cloned string
+		var cerr error
+		clonedOK := false
+		for _, candUID := range []string{creatorID, uid} {
+			if candUID == "" {
+				continue
+			}
+			if candUID == uid && uid == creatorID {
+				continue
+			}
+			p, viaToken, err := s.cloneWithHostToken(ctx, execTarget, wsID, candUID, repoURL, path, proj.DefaultBranch)
+			if !viaToken {
+				continue
+			}
+			if err == nil {
+				cloned, cerr, clonedOK = p, nil, true
+				break
+			}
+			cerr = err
+		}
+		if !clonedOK {
+			if cerr == nil {
+				cloned, cerr = target.CloneRepo(ctx, execTarget, repoURL, path, proj.DefaultBranch)
+			}
 		}
 		if cerr != nil {
 			writeError(w, http.StatusBadGateway, "clone_failed", cerr.Error())

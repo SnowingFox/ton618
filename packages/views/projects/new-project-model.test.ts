@@ -113,7 +113,8 @@ describe("git URLs", () => {
 
   test("project source label", () => {
     expect(projectSourceLabel({ repoUrl: "https://github.com/acme/web.git" })).toEqual({ kind: "github", text: "acme/web" });
-    expect(projectSourceLabel({ repoUrl: "git@gitlab.com:g/x.git" })).toEqual({ kind: "git", text: "gitlab.com/g/x" });
+    expect(projectSourceLabel({ repoUrl: "git@gitlab.com:g/x.git" })).toEqual({ kind: "gitlab", text: "gitlab.com/g/x" });
+    expect(projectSourceLabel({ repoUrl: "https://code.example.org/team/sub/app.git" })).toEqual({ kind: "git", text: "code.example.org/team/sub/app" });
     expect(projectSourceLabel({ repoUrl: "" })).toEqual({ kind: "folder", text: "Folder" });
   });
 });
