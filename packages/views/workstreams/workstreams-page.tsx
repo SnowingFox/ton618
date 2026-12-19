@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { useWorkstreams, type WorkstreamCard } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, TextShimmer, cn } from "@ton618/ui";
+import { DotGridLoader, IconButton, Skeleton, TextShimmer, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
@@ -32,28 +32,14 @@ export function WorkstreamsPage(): React.JSX.Element {
       <TopBar
         title="Workstreams"
         actions={
-          <Button variant="secondary" size="sm" onClick={openNewWorkstreamDialog}>
+          <IconButton label="New workstream" tooltip="New workstream" onClick={openNewWorkstreamDialog}>
             <Plus aria-hidden="true" />
-            New workstream
-          </Button>
+          </IconButton>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-          <header className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-micro font-medium uppercase tracking-[0.14em] text-muted-foreground-3">
-                Team space
-              </p>
-              <h1 className="mt-1 text-title-lg font-medium tracking-[-0.02em] text-foreground">
-                Shared work, one calm room
-              </h1>
-              <p className="mt-1 max-w-xl text-caption text-muted-foreground-1">
-                Workstreams keep a captain, its people and its activity
-                together. Open one to continue the conversation.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-micro text-muted-foreground-2">
+          <div className="flex items-center justify-end gap-2 text-micro text-muted-foreground-2">
               <span>
                 {rows.length} {rows.length === 1 ? "workstream" : "workstreams"}
               </span>
@@ -63,8 +49,7 @@ export function WorkstreamsPage(): React.JSX.Element {
                   · {needsYou} need you
                 </span>
               )}
-            </div>
-          </header>
+          </div>
 
           {query.isPending ? (
             <div
@@ -122,12 +107,6 @@ function WorkstreamListRow({
           seed={workstream.id}
           size={42}
         />
-        {workstream.needsYou && (
-          <span
-            title="Needs you"
-            className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-card"
-          />
-        )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-center gap-2">
@@ -175,13 +154,19 @@ function WorkstreamListRow({
               {meta.label}
             </span>
           </span>
-          <span className="hidden text-muted-foreground-3 sm:inline">·</span>
-          <span className="truncate">
-            Created by {owner?.name || "a teammate"}
+          <span className="text-muted-foreground-3">·</span>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <PersonAvatar url={owner?.avatarUrl} seed={owner?.userId || workstream.id} size={16} />
+            <span className="truncate">{owner?.name || "a teammate"}</span>
           </span>
+          <span className="text-muted-foreground-3">·</span>
+          <span>{workstream.members.length} {workstream.members.length === 1 ? "person" : "people"}</span>
+          <span className="text-muted-foreground-3">·</span>
+          <span className="tabular-nums">{formatRelativeTime(workstream.lastActivityAt)}</span>
+          {workstream.needsYou && <span className="font-medium text-foreground">· Needs you</span>}
         </span>
       </span>
-      <span className="hidden shrink-0 items-center gap-2 sm:flex">
+      <span className="flex shrink-0 items-center gap-2">
         <span
           className="flex items-center pl-2"
           aria-label={`${workstream.members.length} people`}
@@ -203,9 +188,6 @@ function WorkstreamListRow({
               +{extraPeople}
             </span>
           )}
-        </span>
-        <span className="w-20 text-right text-micro text-muted-foreground-3 tabular-nums">
-          {formatRelativeTime(workstream.lastActivityAt)}
         </span>
       </span>
     </AppLink>
@@ -238,15 +220,14 @@ function EmptyWorkstreams(): React.JSX.Element {
         Give a shared captain a name, a runtime and the people who should be in
         the room.
       </p>
-      <Button
-        variant="secondary"
-        size="sm"
+      <IconButton
+        label="New workstream"
+        tooltip="New workstream"
         className="mt-4"
         onClick={openNewWorkstreamDialog}
       >
         <Plus aria-hidden="true" />
-        New workstream
-      </Button>
+      </IconButton>
     </div>
   );
 }

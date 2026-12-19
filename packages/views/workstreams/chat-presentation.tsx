@@ -106,9 +106,9 @@ export function ChatHumanMessage({
     <div
       data-slot="chat-human-message"
       data-sender={person.userId || undefined}
-      className={cn("group/chatmsg group/prompt flex min-w-0 items-start gap-2", mine ? "flex-row-reverse" : "flex-row")}
+      className={cn("group/chatmsg group/prompt flex min-w-0 items-start gap-2", mine ? "justify-end" : "justify-start")}
     >
-      <ChatPersonAvatar person={person} size={26} className="mt-[22px]" />
+      {!mine && <ChatPersonAvatar person={person} size={26} className="mt-[22px]" />}
       <div className={cn("flex min-w-0 max-w-[82%] flex-col", mine ? "items-end" : "items-start")}>
         <SenderLine person={person} origin={origin} timestamp={timestamp} align={mine ? "end" : "start"} />
         {children}
@@ -122,7 +122,7 @@ export function ChatHumanMessage({
 export function chatBubbleClass(mine: boolean): string {
   return cn(
     "max-w-full rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
-    mine ? "rounded-tr-md bg-secondary/80" : "rounded-tl-md border-[0.5px] border-border-1 bg-card",
+    mine ? "rounded-tr-md bg-secondary/80" : "rounded-tl-md bg-secondary/80",
   );
 }
 
@@ -160,7 +160,7 @@ export function ChatAnswerBubble({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-slot="chat-answer"
-      className="w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md border-[0.5px] border-border-1 bg-card px-3.5 py-2.5"
+      className="w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md bg-secondary/80 px-3.5 py-2.5"
     >
       {children}
     </div>

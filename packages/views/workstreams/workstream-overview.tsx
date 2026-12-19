@@ -11,6 +11,10 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -116,6 +120,7 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
   const setMembers = useSetWorkstreamMembers();
   const leave = useLeaveWorkstream();
   const [inviteOpen, setInviteOpen] = React.useState(false);
+  const [peopleOpen, setPeopleOpen] = React.useState(false);
   const workspaceMembers = useWorkspaceMembers(ws.canManageMembers ? ws.workspaceId : undefined, { staleTime: 60_000 });
   const memberIds = React.useMemo(() => new Set(members.map((m) => m.userId)), [members]);
   const invitable = (workspaceMembers.data ?? []).filter((m) => m.userId !== ws.createdByUserId);
@@ -171,17 +176,44 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
           ) : null
         }
       />
-      <ul className="flex flex-col">
-        {members.map((m) => (
-          <MemberRow
-            key={m.userId}
-            member={m}
-            isYou={m.userId === viewerId}
-            canRemove={Boolean(ws.canManageMembers && !m.owner)}
-            onRemove={() => save(editorIds.filter((x) => x !== m.userId))}
-          />
-        ))}
-      </ul>
+      <div className="flex items-center gap-2">
+        <div
+          className="min-w-0 flex-1 overflow-hidden"
+          style={{ maskImage: "linear-gradient(to right, black calc(100% - 3.5rem), transparent)" }}
+        >
+          <div className="flex min-w-max items-center pl-1 pr-8">
+            {members.map((member, index) => (
+              <PersonAvatar
+                key={member.userId}
+                url={member.avatarUrl}
+                seed={member.userId}
+                size={28}
+                className={cn("border-2 border-card", index > 0 && "-ml-2")}
+              />
+            ))}
+          </div>
+        </div>
+        <Button variant="ghost" size="xs" className="shrink-0 px-1.5 text-muted-foreground-1" onClick={() => setPeopleOpen(true)}>
+          See all
+        </Button>
+      </div>
+      <Dialog open={peopleOpen} onOpenChange={setPeopleOpen}>
+        <DialogContent className="max-w-sm gap-3">
+          <DialogTitle>People</DialogTitle>
+          <DialogDescription>{members.length} {members.length === 1 ? "person" : "people"} in this workstream</DialogDescription>
+          <ul className="flex flex-col divide-y divide-border-1">
+            {members.map((member) => (
+              <MemberRow
+                key={member.userId}
+                member={member}
+                isYou={member.userId === viewerId}
+                canRemove={Boolean(ws.canManageMembers && !member.owner)}
+                onRemove={() => save(editorIds.filter((x) => x !== member.userId))}
+              />
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

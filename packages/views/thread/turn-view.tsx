@@ -84,16 +84,14 @@ import { CollapsibleMessageText } from "./collapsible-message-text";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
-  ChatAnswerBubble,
   ChatCaptainColumn,
   ChatHumanMessage,
   chatBubbleClass,
   useChatRoom,
 } from "../workstreams/chat-presentation";
 import { ChatMessageActions } from "./chat-message-actions";
-import { ChatTraceDialog } from "./chat-trace-dialog";
+import { MaybeAnswerBubble } from "./chat-answer-bubble";
 import {
-  countSteps,
   messageOrigin,
   resolveChatPerson,
   stripConnectorMetadata,
@@ -581,10 +579,6 @@ function CheckoutFailedLine({
 }
 
 /** The final answer, as a chat bubble when the turn is drawn as a chat (TON-228). */
-function MaybeAnswerBubble({ bubble, children }: { bubble: boolean; children: React.ReactNode }) {
-  return bubble ? <ChatAnswerBubble>{children}</ChatAnswerBubble> : <>{children}</>;
-}
-
 /**
  * The captain's side of a turn. In transcript presentation it is the plain stream column; in
  * chat presentation it gets the captain's avatar and name, and once the turn has answered its
@@ -593,22 +587,10 @@ function MaybeAnswerBubble({ bubble, children }: { bubble: boolean; children: Re
 function ChatCaptainFrame({
   room,
   working,
-  folded,
-  stepCount,
-  durationMs,
-  turnId,
-  threadId,
-  blocks,
   children,
 }: {
   room: ReturnType<typeof useChatRoom>;
   working: boolean;
-  folded: boolean;
-  stepCount: number;
-  durationMs?: number;
-  turnId: string;
-  threadId: string;
-  blocks: readonly ChatBlock[];
   children: React.ReactNode;
 }): React.JSX.Element {
   if (!room) {
@@ -616,15 +598,6 @@ function ChatCaptainFrame({
   }
   return (
     <ChatCaptainColumn room={room} working={working}>
-      {folded && stepCount > 0 && (
-        <ChatTraceDialog
-          turnId={turnId}
-          threadId={threadId}
-          blocks={blocks}
-          stepCount={stepCount}
-          durationMs={durationMs}
-        />
-      )}
       {children}
     </ChatCaptainColumn>
   );
@@ -1092,7 +1065,6 @@ export const TurnView = React.memo(function TurnView({
     (seg) => (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
   );
   const chatFolded = Boolean(room && isSettled && turn.status === "completed" && chatHasAnswer);
-  const chatStepCount = React.useMemo(() => (chatFolded ? countSteps(blocks) : 0), [chatFolded, blocks]);
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
@@ -1381,12 +1353,6 @@ export const TurnView = React.memo(function TurnView({
       <ChatCaptainFrame
         room={room}
         working={Boolean(isActiveTurn || turn.status === "running" || turn.status === "queued")}
-        folded={chatFolded}
-        stepCount={chatStepCount}
-        durationMs={durationMs}
-        turnId={turn.id}
-        threadId={threadId}
-        blocks={blocks}
       >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
@@ -1606,7 +1572,13 @@ export const TurnView = React.memo(function TurnView({
                   key={block.id}
                   animate={segIsActive && !blockKeysAtMount.has(block.id)}
                 >
-                  <MaybeAnswerBubble bubble={chatFolded}>
+                  <MaybeAnswerBubble
+                    bubble={chatFolded}
+                    text={block.content}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                  >
                     <StreamingMarkdown
                       content={block.content}
                       isStreaming={Boolean(block.streaming)}
@@ -1641,7 +1613,13 @@ export const TurnView = React.memo(function TurnView({
                     segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)
                   }
                 >
-                  <MaybeAnswerBubble bubble={chatFolded}>
+                  <MaybeAnswerBubble
+                    bubble={chatFolded}
+                    text={seg.finalTextBlock.content}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                  >
                     <StreamingMarkdown
                       content={seg.finalTextBlock.content}
                       isStreaming={Boolean(seg.finalTextBlock.streaming)}
