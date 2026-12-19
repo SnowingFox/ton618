@@ -22,7 +22,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  IconButton,
   Input,
   Select,
   SelectContent,
@@ -172,11 +171,11 @@ export function NewWorkstreamForm(): React.JSX.Element {
             </DialogTitle>
             <DialogClose
               render={
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  label="Close"
+                  aria-label="Close"
                   className="-mr-1.5 text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                 />
               }
@@ -289,7 +288,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                     </ModelRow>
                     <label className="flex cursor-pointer items-center justify-between gap-3">
                       <span className="text-caption text-foreground/90">Use the same model for crew</span>
-                      <Switch tone="neutral" checked={sameForAgents} onCheckedChange={setSameForAgents} aria-label="Use the same model for crew" />
+                      <Switch checked={sameForAgents} onCheckedChange={setSameForAgents} aria-label="Use the same model for crew" />
                     </label>
                     <ModelRow label="Crew model" muted={sameForAgents}>
                       <ModelPicker
@@ -424,16 +423,16 @@ function PersonChip({ name, avatarUrl, seed, onRemove }: { name: string; avatarU
       <PersonAvatar url={avatarUrl} seed={seed} size={20} />
       <span className={cn("truncate", !onRemove && "pr-1.5")}>{name}</span>
       {onRemove && (
-        <IconButton
+        <Button
           type="button"
           size="icon-xs"
           variant="ghost"
           onClick={onRemove}
-          label={`Remove ${name}`}
+          aria-label={`Remove ${name}`}
           className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3" />
-        </IconButton>
+        </Button>
       )}
     </span>
   );

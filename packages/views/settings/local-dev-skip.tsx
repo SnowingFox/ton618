@@ -1,7 +1,6 @@
 import * as React from "react";
 import { usePlatform } from "@ton618/core";
-import {
-  Button, toast } from "@ton618/ui";
+import { toast } from "@ton618/ui";
 
 /** Whether url points at this computer (loopback), where the local owner secret applies. */
 export function isLoopbackUrl(url: string | undefined): boolean {
@@ -55,7 +54,7 @@ export function LocalDevSkip(): React.JSX.Element | null {
   };
 
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-testid="local-dev-skip"
       disabled={busy}
@@ -63,6 +62,6 @@ export function LocalDevSkip(): React.JSX.Element | null {
       className="self-start cursor-pointer text-micro text-muted-foreground-2 underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:cursor-default disabled:opacity-50"
     >
       {busy ? "Switching to local mode…" : "Skip sign-in · use local mode"}
-    </Button>
+    </button>
   );
 }

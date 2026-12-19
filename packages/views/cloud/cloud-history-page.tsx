@@ -9,7 +9,6 @@ import {
   type CloudSize,
 } from "@ton618/core";
 import {
-  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -164,7 +163,7 @@ export function CloudHistoryPage(): React.JSX.Element {
                 removeLabel="Remove date filter"
                 renderValue={({ className, children }) => (
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="sm" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
+                    <DropdownMenuTrigger render={<button type="button" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
                       {children}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-48 flat-overlay">
@@ -422,14 +421,23 @@ function EmptyHistory({
       </span>
       <div className="flex items-center gap-3">
         {hasMore && onLoadMore && enabled && (
-          <Button type="button" variant="link" size="sm" disabled={loadingMore} onClick={onLoadMore} className="h-auto min-h-0 rounded-sm px-0 text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            className="cursor-pointer rounded-sm text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+          >
             {loadingMore ? "Loading…" : "Load older sandboxes"}
-          </Button>
+          </button>
         )}
         {filtered && enabled && (
-          <Button type="button" variant="link" size="sm" onClick={onClear} className="h-auto min-h-0 rounded-sm px-0 text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline">
+          <button
+            type="button"
+            onClick={onClear}
+            className="cursor-pointer rounded-sm text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
+          >
             Clear filters
-          </Button>
+          </button>
         )}
       </div>
     </div>
@@ -461,7 +469,7 @@ function StateChip({
       removeLabel="Remove state filter"
       renderValue={({ className, children }) => (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="sm" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
+          <DropdownMenuTrigger render={<button type="button" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
             {children}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44 flat-overlay">
@@ -509,10 +517,10 @@ function AddFilterMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
-            type="button" variant="ghost" size="xs"
+          <button
+            type="button"
             data-slot="cloud-add-filter"
-            className="h-(--h-control-xs) shrink-0 rounded-[var(--radius-button)] px-1.5 text-caption text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+            className="inline-flex h-(--h-control-xs) shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-button)] px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
           />
         }
       >

@@ -14,7 +14,6 @@ import {
   type Project,
 } from "@ton618/core";
 import {
-  Button,
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
@@ -117,7 +116,7 @@ export function ProjectHoverCard({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -145,7 +144,7 @@ export function ProjectHoverCard({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -165,7 +164,7 @@ export function ProjectHoverCard({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();

@@ -216,7 +216,7 @@ function FolderRow({
                 )}
                 {multiMachine && r.path && <span className="shrink-0 text-muted-foreground-2">{name}</span>}
                 {r.path ? (
-                  <Button variant="ghost"
+                  <button
                     type="button"
                     title={`Copy ${r.path}`}
                     onClick={async () => {
@@ -225,18 +225,18 @@ function FolderRow({
                     className="min-w-0 cursor-pointer truncate text-left font-mono text-micro text-muted-foreground-2 transition-colors hover:text-foreground"
                   >
                     {compactPath(r.path)}
-                  </Button>
+                  </button>
                 ) : (
                   <>
                     <span className="min-w-0 truncate text-muted-foreground-3">Not on {name}</span>
                     {!folder.primary && (
-                      <Button variant="ghost"
+                      <button
                         type="button"
                         onClick={() => onLocate(r.targetId)}
                         className="shrink-0 cursor-pointer text-muted-foreground-2 underline-offset-2 transition-colors hover:text-foreground hover:underline"
                       >
                         Locate
-                      </Button>
+                      </button>
                     )}
                   </>
                 )}
@@ -249,7 +249,7 @@ function FolderRow({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button variant="ghost"
+              <button
                 type="button"
                 aria-label={`More for ${folder.name}`}
                 disabled={busy}

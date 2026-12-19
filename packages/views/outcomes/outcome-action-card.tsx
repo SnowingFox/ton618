@@ -13,7 +13,7 @@ import {
   type OutcomeBudgetTier,
   type OutcomeRequestView,
 } from "@ton618/core";
-import { Input,
+import {
   Button,
   DotGridLoader,
   DropdownMenu,
@@ -484,7 +484,7 @@ export function ApproveGoalCard({
         <div className="flex items-center gap-1.5">
           <OutcomeKindChip kind={kind} />
           {pending && canManage && (
-            <Button variant="ghost"
+            <button
               type="button"
               aria-label="Dismiss goal"
               disabled={busy !== null}
@@ -492,7 +492,7 @@ export function ApproveGoalCard({
               className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:pointer-events-none disabled:opacity-50"
             >
               <X className="size-3.5" />
-            </Button>
+            </button>
           )}
           {decided === "accepted" && (
             <Check className="size-(--icon-sm) shrink-0 text-[var(--chart-6)]" aria-label="Approved" />
@@ -544,7 +544,7 @@ export function ApproveGoalCard({
                   ? formatUsd(tier.oneTimeUsd)
                   : formatBudgetShape(0, tier.recurringUsd, tier.recurringPeriod);
               return (
-                <Button variant="ghost"
+                <button
                   key={`${idx}-${tier.oneTimeUsd}-${tier.label}`}
                   type="button"
                   role="radio"
@@ -586,7 +586,7 @@ export function ApproveGoalCard({
                   <span className="line-clamp-2 pl-[24px] text-[11px] leading-4 text-muted-foreground-2">
                     {tier.label}
                   </span>
-                </Button>
+                </button>
               );
             })}
 
@@ -637,7 +637,7 @@ export function ApproveGoalCard({
                 {selected === "custom" && canManage ? (
                   <label className="flex items-baseline gap-0.5 text-[12px] leading-4 text-foreground tabular-nums">
                     <span className="text-muted-foreground-2">$</span>
-                    <Input
+                    <input
                       ref={customInputRef}
                       data-slot="custom-budget-input"
                       aria-label="Custom budget limit in USD"
@@ -682,7 +682,7 @@ export function ApproveGoalCard({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <Button variant="ghost"
+                  <button
                     type="button"
                     data-slot="approval-machine-trigger"
                     disabled={busy !== null}

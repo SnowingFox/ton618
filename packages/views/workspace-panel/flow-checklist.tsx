@@ -1,7 +1,6 @@
 import * as React from "react";
 import type { Flow } from "@ton618/core";
-import {
-  Button, DotGridLoader, cn } from "@ton618/ui";
+import { DotGridLoader, cn } from "@ton618/ui";
 import { IssueStatusGlyph } from "../entities";
 import { isStepFinished, quietGlyphClass, stepIdleLabel, stepIdleTitle, stepRef } from "./flow-model";
 
@@ -35,7 +34,7 @@ export function FlowChecklist({
         const idle = stepIdleLabel(step, now, working.has(step.key));
         return (
           <li key={step.key}>
-            <Button variant="ghost"
+            <button
               type="button"
               data-step={step.key}
               data-selected={selectedKey === step.key || undefined}
@@ -66,7 +65,7 @@ export function FlowChecklist({
                 {working.has(step.key) && <DotGridLoader size={8} label="Working" className="text-foreground/60" />}
                 {ref && <span className="font-mono text-micro">{ref}</span>}
               </span>
-            </Button>
+            </button>
           </li>
         );
       })}

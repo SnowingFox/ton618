@@ -178,13 +178,13 @@ export function LarkConnectDialog({
 
         <DialogFooter className="items-center sm:justify-between">
           {step === "pick" ? (
-            <Button variant="ghost"
+            <button
               type="button"
               className="-ml-1 rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
               onClick={() => setStep("manual")}
             >
               Use an existing app
-            </Button>
+            </button>
           ) : step === "scan" ? (
             <Button
               type="button"
@@ -394,7 +394,7 @@ export function CaptainPicker({
         </div>
       )}
       {onCreate && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={onCreate}
           className="flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2 text-left text-muted-foreground-1 transition-colors outline-none hover:bg-secondary/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
@@ -403,7 +403,7 @@ export function CaptainPicker({
             <Plus className="size-3.5" />
           </span>
           <span className="text-label font-medium">New captain</span>
-        </Button>
+        </button>
       )}
     </div>
   );

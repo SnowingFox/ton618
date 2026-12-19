@@ -29,10 +29,9 @@ describe("SideChatTab", () => {
     const html = render("th-r", chat.id);
     expect(html).toContain('data-slot="side-chat-attach-button"');
     expect(html).toContain('aria-label="Attach images or files"');
-    expect(html).toContain('data-slot="side-chat-file-input"');
-    expect(html).toContain('accept="image/png,image/jpeg,image/gif,image/webp,*/*"');
-    expect(html).toContain('tabindex="-1"');
-    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain(
+      'accept="image/png,image/jpeg,image/gif,image/webp,*/*" tabindex="-1" aria-hidden="true" data-slot="side-chat-file-input"',
+    );
     // No thumbnails strip until something is attached.
     expect(html).not.toContain('data-slot="side-chat-attachments"');
     // Composer parity with the main composer (TON-171): hairline + the soft composer lift,

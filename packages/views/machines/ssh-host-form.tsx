@@ -316,7 +316,7 @@ function KeyField({ keyInput, autoFocus }: { keyInput: KeyInput; autoFocus?: boo
         >
           {keyInput.fileName ? keyInput.fileName : "Choose file"}
         </SetupStateAction>
-        <Input
+        <input
           ref={fileRef}
           type="file"
           className="hidden"

@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  Button,
   AutoWidth,
   NumberRoll,
   Tooltip,
@@ -129,7 +128,7 @@ export function ComposerChangesPill({
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button variant="ghost"
+          <button
             type="button"
             onClick={onClick}
             aria-pressed={active}

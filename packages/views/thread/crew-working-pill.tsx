@@ -1,7 +1,6 @@
 import * as React from "react";
 import { ArrowRight } from "lucide-react";
-import {
-  Button, DotGridLoader, NumberRoll, cn } from "@ton618/ui";
+import { DotGridLoader, NumberRoll, cn } from "@ton618/ui";
 import { DOCK_PILL_CLASS } from "./activity-tray";
 
 /**
@@ -19,7 +18,7 @@ export function CrewWorkingPill({
   onOpen: () => void;
 }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="crew-working"
       onClick={onOpen}
@@ -38,6 +37,6 @@ export function CrewWorkingPill({
         Overview
         <ArrowRight className="size-3" aria-hidden="true" />
       </span>
-    </Button>
+    </button>
   );
 }

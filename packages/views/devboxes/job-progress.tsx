@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, ChevronRight, X } from "lucide-react";
 import type { BackgroundJob } from "@ton618/core";
-import { Button, SpinningLoader, TextShimmer, cn } from "@ton618/ui";
+import { SpinningLoader, TextShimmer, cn } from "@ton618/ui";
 
 const SWEEP_KEYFRAMES = `@keyframes ton618-job-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}`;
 
@@ -123,13 +123,11 @@ export function JobProgressRow({
           {job.status === "completed" ? "100%" : `${Math.round(job.progress)}%`}
         </span>
         {logs.length > 0 && (
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="xs"
             onClick={() => setLogsOpen((v) => !v)}
             aria-expanded={logsOpen}
-            className="h-auto min-h-0 shrink-0 rounded px-1 py-0 text-micro text-muted-foreground-2 hover:text-foreground"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 text-micro text-muted-foreground-2 transition-colors hover:text-foreground"
           >
             <ChevronRight
               className={cn(
@@ -138,7 +136,7 @@ export function JobProgressRow({
               )}
             />
             <span>Logs</span>
-          </Button>
+          </button>
         )}
       </div>
       <JobProgressBar progress={job.progress} status={job.status} />

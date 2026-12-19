@@ -17,7 +17,8 @@ import {
   type CloudServiceTestResult,
   type CloudSize,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -312,7 +313,7 @@ function ServiceRow({
       <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
           <span className="flex flex-col items-center gap-0.5 pt-0.5">
-            <Button variant="ghost"
+            <button
               type="button"
               aria-label={`Move ${svc.name} up`}
               disabled={first || reordering}
@@ -320,8 +321,8 @@ function ServiceRow({
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
             >
               <ArrowUp className="size-3" />
-            </Button>
-            <Button variant="ghost"
+            </button>
+            <button
               type="button"
               aria-label={`Move ${svc.name} down`}
               disabled={last || reordering}
@@ -329,7 +330,7 @@ function ServiceRow({
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
             >
               <ArrowDown className="size-3" />
-            </Button>
+            </button>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex min-w-0 items-center justify-between gap-2">
@@ -416,7 +417,7 @@ function ServiceRow({
           />
           {configurable && (
             <DropdownMenu>
-              <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label={`More for ${svc.name}`} />}>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${svc.name}`} />}>
                 <MoreHorizontal />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44 flat-overlay">
@@ -477,14 +478,14 @@ function ServiceRow({
               Request <CopyableId value={result.requestId} label="Request ID" iconAlways />
             </span>
           )}
-          <Button variant="ghost"
+          <button
             type="button"
             aria-label="Hide test result"
             onClick={() => setTestState(null)}
             className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
           >
             <X className="size-3" />
-          </Button>
+          </button>
         </div>
       )}
     </div>
@@ -911,15 +912,15 @@ function ServiceDialog({
                       />
                     </label>
                     <div className="flex items-end pb-0.5">
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        label={`Remove size ${idx + 1}`}
+                        aria-label={`Remove size ${idx + 1}`}
                         onClick={() => removeSize(idx)}
                       >
                         <X className="size-3.5" />
-                      </IconButton>
+                      </Button>
                     </div>
                     <label className="col-span-full flex flex-col gap-1">
                       <span className="text-[10px] text-muted-foreground-3">Template override (optional)</span>
@@ -998,7 +999,7 @@ function AdminSandboxSearch(): React.JSX.Element {
       <div ref={layout.containerRef} className="flex flex-col gap-2">
         <label className="flex h-8 items-center gap-2 rounded-[var(--radius-button)] border-[0.5px] border-border-2 bg-field-bg px-2.5 text-caption focus-within:border-border-3">
           <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-          <Input
+          <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="req_…, sbx_…, TH-123, workspace"
@@ -1034,7 +1035,7 @@ function AdminSandboxRow({
   onOpen: () => void;
 }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       onClick={onOpen}
       data-slot="admin-cloud-sandbox-row"
@@ -1054,7 +1055,7 @@ function AdminSandboxRow({
       <span className="min-w-0 truncate text-right font-mono text-micro text-muted-foreground-2 md:text-left" title={sb.requestId}>
         {sb.requestId || formatCloudStarted(sb.requestedAt, now)}
       </span>
-    </Button>
+    </button>
   );
 }
 

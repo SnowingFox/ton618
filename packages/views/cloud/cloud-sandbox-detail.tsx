@@ -17,7 +17,8 @@ import {
   type CloudSandboxMetric,
   type CloudSize,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -245,7 +246,7 @@ export function CloudSandboxDetailView({
           {/* Logs */}
           {provider?.logs !== false && (
             <section data-slot="cloud-logs" className="flex flex-col gap-2">
-              <Button variant="ghost"
+              <button
                 type="button"
                 onClick={() => (onOpenLogs ? onOpenLogs() : setLogsOpen(true))}
                 className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-3.5 text-left text-caption shadow-card outline-none transition-colors duration-100 hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25"
@@ -253,7 +254,7 @@ export function CloudSandboxDetailView({
                 <FileText className="size-3.5 shrink-0 text-muted-foreground-2" />
                 <span className="flex-1 text-foreground">Logs</span>
                 <span className="text-muted-foreground-2">{providerLabel(sb.provider)} logs</span>
-              </Button>
+              </button>
             </section>
           )}
         </div>
@@ -409,7 +410,7 @@ function CloudSandboxActions({
       <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<IconButton variant="ghost" size="icon-sm" label="More sandbox actions" />}
+            render={<Button variant="ghost" size="icon-sm" aria-label="More sandbox actions" />}
           >
             <MoreHorizontal />
           </DropdownMenuTrigger>

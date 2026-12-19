@@ -20,7 +20,8 @@ import {
   type MachineMetricSample,
   type MachineView,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -198,17 +199,17 @@ function MachineDetailContent({
             <Save className="size-3.5" />
             <span>Checkpoint now</span>
           </Button>
-          <IconButton
+          <Button
             size="icon-xs"
             variant="destructiveGhost"
             className="ml-auto"
-            label="Delete machine"
+            aria-label="Delete machine"
             title="Delete machine"
             disabled={!state.canDelete}
             onClick={actions.requestDelete}
           >
             <Trash2 className="size-3.5" />
-          </IconButton>
+          </Button>
         </div>
 
         {(machine.error || machine.stateReason) && (

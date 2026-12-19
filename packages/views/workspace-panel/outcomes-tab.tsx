@@ -129,14 +129,14 @@ function PanelOutcomeDetail({
   const { onAction, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
   const [range, setRange] = useOutcomeRange();
   const back = (
-    <Button variant="ghost"
+    <button
       type="button"
       onClick={onBack}
       className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
     >
       <ChevronLeft className="size-3.5" />
       Outcomes
-    </Button>
+    </button>
   );
   if (!detail.data) {
     return (
@@ -169,7 +169,7 @@ function PanelOutcomeDetail({
 function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }): React.JSX.Element {
   const status = outcomeStatusMeta(outcome.status);
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       onClick={onOpen}
       className="flex min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-card-hover"
@@ -180,7 +180,7 @@ function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void 
         {formatMetricValue(outcome.current, outcome.unit)}
       </span>
       <span className="shrink-0 text-micro text-muted-foreground-3">{status.label}</span>
-    </Button>
+    </button>
   );
 }
 
@@ -216,7 +216,7 @@ export function OutcomesSummaryRow({
   const plan = o ? planProgress(o.tasks) : null;
   return (
     <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
-      <Button variant="ghost"
+      <button
         type="button"
         onClick={() => onOpen()}
         className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
@@ -224,14 +224,14 @@ export function OutcomesSummaryRow({
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
         Outcome
         <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
-      </Button>
+      </button>
       {query.isLoading || !o ? (
         <div className="flex h-[52px] items-center gap-3 px-2.5" aria-hidden="true">
           <Skeleton className="h-4 w-40 rounded-[3px]" />
           <Skeleton className="ml-auto h-4 w-16 rounded-[3px]" />
         </div>
       ) : (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => onOpen(o.code || o.id)}
           data-outcome={o.code}
@@ -268,7 +268,7 @@ export function OutcomesSummaryRow({
               <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
             )}
           </span>
-        </Button>
+        </button>
       )}
     </section>
   );
@@ -322,7 +322,7 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
 
 export function OutcomeNeedsYouRow({ decision, onOpen }: { decision: OutcomeDecision; onOpen: () => void }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       onClick={onOpen}
       data-slot="outcome-needs-you"
@@ -331,6 +331,6 @@ export function OutcomeNeedsYouRow({ decision, onOpen }: { decision: OutcomeDeci
       <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate text-label text-foreground">{decision.title}</span>
       <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{decision.code}</span>
-    </Button>
+    </button>
   );
 }

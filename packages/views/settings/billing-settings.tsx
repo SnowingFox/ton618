@@ -152,14 +152,14 @@ export function BillingSettings(): React.JSX.Element {
                 : "Checkout was cancelled. No charges were made."}
             </span>
           </div>
-          <Button variant="ghost"
+          <button
             type="button"
             aria-label="Dismiss notice"
             onClick={handleDismissBanner}
             className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
           >
             <X className="size-3.5" />
-          </Button>
+          </button>
         </div>
       )}
 

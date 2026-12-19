@@ -22,8 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { usePlatform, useUpdaterStore } from "@ton618/core";
-import {
-  Input, PageTopBar, cn, fieldFocusWithin, type PageCrumb } from "@ton618/ui";
+import { PageTopBar, cn, fieldFocusWithin, type PageCrumb } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";
@@ -166,7 +165,7 @@ export function SettingsLayout(): React.JSX.Element {
       )}
     >
       <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-      <Input
+      <input
         type="search"
         value={search}
         onChange={(e) => setSearch(e.target.value)}

@@ -46,13 +46,13 @@ export function CalmErrorFallback({
       >
         <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground-3" />
         <span className="min-w-0 flex-1 truncate">Couldn’t render this section</span>
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={reset}
           className="shrink-0 cursor-pointer rounded-sm px-1 text-foreground/80 hover:bg-secondary hover:text-foreground"
         >
           Retry
-        </Button>
+        </button>
       </div>
     );
   }
@@ -92,7 +92,7 @@ export function CalmErrorFallback({
         </div>
         {error.message ? (
           <div className="w-full">
-            <Button variant="ghost"
+            <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
               className="mx-auto flex cursor-pointer items-center gap-1 text-micro text-muted-foreground-2 hover:text-foreground"
@@ -104,7 +104,7 @@ export function CalmErrorFallback({
                 )}
               />
               Details
-            </Button>
+            </button>
             {showDetails && (
               <pre className="mt-2 max-h-32 w-full overflow-auto rounded-md border border-border-1 bg-section px-3 py-2 text-left font-mono text-micro break-words whitespace-pre-wrap text-muted-foreground-1">
                 {error.message}

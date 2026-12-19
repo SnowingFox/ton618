@@ -28,9 +28,9 @@ import {
   type Issue,
   type Thread,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
-  RowButton,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -83,9 +83,9 @@ function Retry({ what, retry }: { what: string; retry: () => void }) {
   return (
     <p role="alert" className="px-1.5 py-2 text-caption text-muted-foreground-2">
       Couldn’t load {what}.{" "}
-      <Button type="button" variant="link" size="sm" className="h-auto min-h-0 px-0 text-foreground" onClick={retry}>
+      <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={retry}>
         Retry
-      </Button>
+      </button>
     </p>
   );
 }
@@ -138,25 +138,25 @@ export function IntegrationsTab(props: IntegrationsTabProps): React.JSX.Element 
                     ? "Connection problem"
                     : "Connecting…"}
             </span>
-            <IconButton
+            <Button
               size="icon-sm"
               variant="ghost"
               className="ml-auto"
-              label="Integration settings"
+              aria-label="Integration settings"
               title="Integration settings"
               onClick={() => openCaptainSettings(botId, "integrations")}
             >
               <Settings2 className="size-3.5" />
-            </IconButton>
-            <IconButton
+            </Button>
+            <Button
               size="icon-sm"
               variant="ghost"
-              label="Add integration"
+              aria-label="Add integration"
               title="Add integration"
               onClick={() => setConnecting(true)}
             >
               <Plus className="size-4" />
-            </IconButton>
+            </Button>
           </div>
           <ScopeHint provider={provider} />
           <Connection key={provider.connectorId} {...props} data={query.data} provider={provider} />
@@ -212,15 +212,15 @@ function Connection(props: ConnectionProps) {
     <>
       <div className="flex items-center gap-1">
         {INTEGRATION_VIEWS.map((v) => (
-          <Button
+          <button
             key={v}
-            type="button" variant="ghost" size="sm"
+            type="button"
             aria-pressed={view === v}
             onClick={() => setView(v)}
             className={cn(ACTION, "justify-center", VIEW_WIDTH[v], view === v && "bg-secondary text-foreground")}
           >
             {v}
-          </Button>
+          </button>
         ))}
         {view === "Conversations" && (
           <DropdownMenu>
@@ -247,13 +247,13 @@ function Connection(props: ConnectionProps) {
       ) : visible.length === 0 ? (
         <p className="px-1.5 py-2 text-caption text-muted-foreground-2">
           No matches.{" "}
-          <Button
-            type="button" variant="link" size="sm"
-            className="h-auto min-h-0 px-0 text-foreground"
+          <button
+            type="button"
+            className="cursor-pointer text-foreground hover:underline"
             onClick={() => setFilter("all")}
           >
             Show all
-          </Button>
+          </button>
         </p>
       ) : (
         <Paged key={filter} list={visible} slot="integration-conversations">
@@ -284,13 +284,13 @@ const VIEW_WIDTH: Record<IntegrationView, string> = {
 function ShowMore({ remaining, onMore }: { remaining: number; onMore: () => void }) {
   if (remaining <= 0) return null;
   return (
-    <Button
-      type="button" variant="ghost" size="sm"
+    <button
+      type="button"
       onClick={onMore}
-      className="mt-0.5 h-auto min-h-0 w-fit rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 hover:bg-secondary hover:text-foreground tabular-nums"
+      className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
     >
       Show {Math.min(remaining, INTEGRATION_PAGE_SIZE)} more
-    </Button>
+    </button>
   );
 }
 
@@ -383,13 +383,14 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
                 return issue ? (
                   <IssueLine key={code} issue={issue} onOpenIssue={onOpenIssue} />
                 ) : (
-                  <RowButton
+                  <button
                     key={code}
                     type="button"
+                    className="block w-full cursor-pointer rounded-md px-1.5 py-1.5 text-left font-mono text-caption hover:bg-secondary/50"
                     onClick={() => onOpenIssue(code)}
-                    title={<span className="font-mono text-caption">{code}</span>}
-                    className="min-h-0 rounded-md px-1.5 py-1.5 hover:bg-secondary/50"
-                  />
+                  >
+                    {code}
+                  </button>
                 );
               }}
             </Paged>
@@ -509,10 +510,10 @@ function FinishedRow({
   }
   const { issue } = item;
   return (
-    <RowButton
+    <button
       type="button"
       onClick={() => onOpenIssue(issue)}
-      className="min-h-0 items-start rounded-md px-1.5 py-1.5 hover:bg-secondary/50 [&>span]:contents"
+      className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary/50"
     >
       <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
         <IssueStatusIcon status={issue.status} size={13} />
@@ -525,7 +526,7 @@ function FinishedRow({
         </span>
       </span>
       {age}
-    </RowButton>
+    </button>
   );
 }
 
@@ -586,10 +587,10 @@ function Finished({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
 
 function IssueLine({ issue, onOpenIssue }: { issue: Issue; onOpenIssue: (issue: Issue) => void }) {
   return (
-    <RowButton
+    <button
       type="button"
       onClick={() => onOpenIssue(issue)}
-      className="min-h-0 items-center rounded-md px-1.5 py-1.5 hover:bg-secondary/50 [&>span]:contents"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary/50"
     >
       <IssueStatusIcon
         status={issue.needsYou && issue.status !== "done" && issue.status !== "cancelled" ? "needs_you" : issue.status}
@@ -597,7 +598,7 @@ function IssueLine({ issue, onOpenIssue }: { issue: Issue; onOpenIssue: (issue: 
       />
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">{issue.code}</span>
       <span className="min-w-0 flex-1 truncate text-label text-foreground">{issue.title}</span>
-    </RowButton>
+    </button>
   );
 }
 

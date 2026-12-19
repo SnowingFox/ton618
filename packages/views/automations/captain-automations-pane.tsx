@@ -1,8 +1,7 @@
 import * as React from "react";
 import { CalendarClock, Plus } from "lucide-react";
 import { useAutomations, type Automation } from "@ton618/core";
-import {
-  Button, CARD_CLASS, CardEmpty, SectionLabel, Skeleton, cn } from "@ton618/ui";
+import { CARD_CLASS, CardEmpty, SectionLabel, Skeleton, cn } from "@ton618/ui";
 import { AppLink } from "../navigation";
 import { automationStateLabel, formatUntil } from "./automation-model";
 import { NewAutomationDialog } from "./new-automation-dialog";
@@ -39,10 +38,10 @@ export function CaptainAutomationsPane({ captainId, canEdit = true }: { captainI
       <SectionLabel
         action={
           canEdit ? (
-            <Button variant="ghost" type="button" className="inline-flex items-center gap-1" onClick={() => setCreating(true)} data-slot="captain-automation-new">
+            <button type="button" className="inline-flex items-center gap-1" onClick={() => setCreating(true)} data-slot="captain-automation-new">
               <Plus className="size-(--icon-sm)" aria-hidden />
               New automation
-            </Button>
+            </button>
           ) : undefined
         }
       >

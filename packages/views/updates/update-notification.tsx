@@ -14,7 +14,7 @@ import {
   useUpdaterStore,
   type UpdateStatus,
 } from "@ton618/core";
-import { Button, cn, IconButton } from "@ton618/ui";
+import { Button, cn } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 
 function versionOf(status: UpdateStatus): string | null {
@@ -89,13 +89,14 @@ export function UpdateNotification(): React.JSX.Element | null {
       >
         <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground-1" />
         <span className="min-w-0 flex-1 truncate">Checking for updates…</span>
-        <IconButton
-          size="icon-xs"
-          label="Dismiss"
+        <button
+          type="button"
           onClick={dismissNotification}
+          aria-label="Dismiss"
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3" />
-        </IconButton>
+        </button>
       </div>
     );
   }
@@ -118,13 +119,14 @@ export function UpdateNotification(): React.JSX.Element | null {
         <span className="min-w-0 flex-1 truncate">
           You&apos;re on the latest version.
         </span>
-        <IconButton
-          size="icon-xs"
-          label="Dismiss"
+        <button
+          type="button"
           onClick={dismissNotification}
+          aria-label="Dismiss"
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3" />
-        </IconButton>
+        </button>
       </div>
     );
   }
@@ -137,14 +139,14 @@ export function UpdateNotification(): React.JSX.Element | null {
         data-slot="update-notification"
         className={cn(NOTIFICATION_POS, "w-80 p-3.5")}
       >
-        <IconButton
-          size="icon-xs"
-          label="Dismiss"
+        <button
+          type="button"
           onClick={dismissNotification}
-          className="absolute top-2.5 right-2.5"
+          aria-label="Dismiss"
+          className="absolute top-2.5 right-2.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3.5" />
-        </IconButton>
+        </button>
         <div className="flex items-start gap-3 pr-5">
           <div className="mt-0.5 rounded-md bg-destructive-soft p-1.5 text-destructive">
             <AlertCircle className="size-4" />
@@ -184,14 +186,14 @@ export function UpdateNotification(): React.JSX.Element | null {
         data-slot="update-notification"
         className={cn(NOTIFICATION_POS, "w-80 p-3.5")}
       >
-        <IconButton
-          size="icon-xs"
-          label="Hide notification"
+        <button
+          type="button"
           onClick={dismissNotification}
-          className="absolute top-2.5 right-2.5"
+          aria-label="Hide notification"
+          className="absolute top-2.5 right-2.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3.5" />
-        </IconButton>
+        </button>
         <div className="flex items-start gap-3 pr-5">
           <div className="mt-0.5 rounded-md bg-secondary p-1.5 text-foreground">
             <Download className="size-4" />
@@ -236,14 +238,14 @@ export function UpdateNotification(): React.JSX.Element | null {
         data-slot="update-notification"
         className={cn(NOTIFICATION_POS, "w-80 p-3.5")}
       >
-        <IconButton
-          size="icon-xs"
-          label="Dismiss update notification"
+        <button
+          type="button"
           onClick={dismissNotification}
-          className="absolute top-2.5 right-2.5"
+          aria-label="Dismiss update notification"
+          className="absolute top-2.5 right-2.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3.5" />
-        </IconButton>
+        </button>
         <div className="flex items-start gap-3 pr-5">
           <div className="mt-0.5 rounded-md bg-secondary p-1.5 text-foreground">
             <Download className="size-4" />
@@ -289,14 +291,14 @@ export function UpdateNotification(): React.JSX.Element | null {
       className="animate-rise-in fixed right-4 bottom-4 z-50 w-80 rounded-xl border border-border-2 bg-popover/95 p-3.5 shadow-overlay backdrop-blur-md"
     >
       {!status.installing && (
-        <IconButton
-          size="icon-xs"
-          label="Dismiss update notification"
+        <button
+          type="button"
           onClick={dismissNotification}
-          className="absolute top-2.5 right-2.5"
+          aria-label="Dismiss update notification"
+          className="absolute top-2.5 right-2.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3.5" />
-        </IconButton>
+        </button>
       )}
 
       <div className="flex items-start gap-3 pr-5">

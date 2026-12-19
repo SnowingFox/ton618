@@ -279,7 +279,7 @@ function NewMachineForm({
               {providers.length > 1 && provider && (
                 <div className="inline-flex rounded-md bg-secondary p-0.5" role="radiogroup" aria-label="Provider">
                   {providers.map((p) => (
-                    <Button variant="ghost"
+                    <button
                       key={p.id}
                       type="button"
                       role="radio"
@@ -293,7 +293,7 @@ function NewMachineForm({
                       )}
                     >
                       {providerLabel(p.id)}
-                    </Button>
+                    </button>
                   ))}
                 </div>
               )}
@@ -445,7 +445,7 @@ function SizeRow({
 }): React.JSX.Element {
   const { size, disabled, reason } = option;
   const row = (
-    <Button variant="ghost"
+    <button
       type="button"
       role="radio"
       aria-checked={selected}
@@ -467,7 +467,7 @@ function SizeRow({
       <span className="text-right">{size.diskGb} GB</span>
       <span className="text-right">{formatMicrosUsd(size.hourlyMicros)}</span>
       <span className="text-right">{size.machineMinutesPerMinute}</span>
-    </Button>
+    </button>
   );
   if (!disabled || !reason) return row;
   return (

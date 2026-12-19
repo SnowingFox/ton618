@@ -10,11 +10,11 @@ import {
 } from "lucide-react";
 import { useComposerStore, useSetTurnReaction, useTurnReactions, type ChatBlock } from "@ton618/core";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
-  IconButton,
-  MenuItem,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -100,78 +100,124 @@ export function ChatMessageActions({
       <div className="pointer-coarse:hidden">
         <Popover>
           <PopoverTrigger
-            render={<IconButton label="React to message" tooltip="React" size="icon-xs" />}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="React to message"
+                title="React"
+              />
+            }
           >
             {reaction ? <span className="text-[12px] leading-none">{reaction}</span> : <SmilePlus className="size-3" />}
           </PopoverTrigger>
           <PopoverContent className="w-auto flex-row gap-1 p-1.5" align={isMine ? "end" : "start"}>
             {EMOJIS.map((emoji) => (
-              <IconButton
+              <Button
                 key={emoji}
-                label={`React ${emoji}`}
+                type="button"
+                aria-label={`React ${emoji}`}
                 size="icon-xs"
                 variant={reaction === emoji ? "secondary" : "ghost"}
                 className="text-[13px]"
                 onClick={() => toggleReaction(emoji)}
               >
                 <span aria-hidden="true">{emoji}</span>
-              </IconButton>
+              </Button>
             ))}
           </PopoverContent>
         </Popover>
       </div>
       <div className="pointer-coarse:hidden">
-        <IconButton label="Reply to message" tooltip="Reply" size="icon-xs" onClick={reply}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Reply to message"
+          title="Reply"
+          onClick={reply}
+        >
           <MessageCircleReply className="size-3" />
-        </IconButton>
+        </Button>
       </div>
       <div className="pointer-coarse:hidden">
-        <IconButton label="Copy message" tooltip="Copy" size="icon-xs" onClick={() => void copyMessage()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Copy message"
+          title="Copy"
+          onClick={() => void copyMessage()}
+        >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-        </IconButton>
+        </Button>
       </div>
       {!readOnly && isMine && onEdit ? (
         <div className="pointer-coarse:hidden">
-          <IconButton label="Edit message" tooltip="Edit" size="icon-xs" onClick={onEdit}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Edit message"
+            title="Edit"
+            onClick={onEdit}
+          >
             <Pencil className="size-3" />
-          </IconButton>
+          </Button>
         </div>
       ) : null}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<IconButton label="More message actions" tooltip="More" size="icon-xs" />}>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="More message actions"
+              title="More"
+            />
+          }
+        >
           <Ellipsis className="size-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44">
-          <MenuItem leading={<MessageCircleReply className="size-3.5" />} onSelect={reply}>
+          <DropdownMenuItem onClick={reply}>
+            <MessageCircleReply className="size-3.5" />
             Reply
-          </MenuItem>
-          <MenuItem leading={<Copy className="size-3.5" />} onSelect={() => void copyMessage()}>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void copyMessage()}>
+            <Copy className="size-3.5" />
             Copy message
-          </MenuItem>
+          </DropdownMenuItem>
           {EMOJIS.map((emoji) => (
-            <MenuItem
+            <DropdownMenuItem
               key={emoji}
-              leading={<SmilePlus className="size-3.5" />}
-              onSelect={() => toggleReaction(emoji)}
+              onClick={() => toggleReaction(emoji)}
             >
+              <SmilePlus className="size-3.5" />
               React {emoji}
-            </MenuItem>
+            </DropdownMenuItem>
           ))}
           {!readOnly && isMine && onEdit ? (
-            <MenuItem leading={<Pencil className="size-3.5" />} onSelect={onEdit}>
+            <DropdownMenuItem onClick={onEdit}>
+              <Pencil className="size-3.5" />
               Edit message
-            </MenuItem>
+            </DropdownMenuItem>
           ) : null}
-          <MenuItem leading={<Copy className="size-3.5" />} onSelect={() => void copyLink()}>
+          <DropdownMenuItem onClick={() => void copyLink()}>
+            <Copy className="size-3.5" />
             Copy link
-          </MenuItem>
-          <MenuItem leading={<Hash className="size-3.5" />} onSelect={() => void copyId()}>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void copyId()}>
+            <Hash className="size-3.5" />
             Copy message ID
-          </MenuItem>
+          </DropdownMenuItem>
           {canViewTrace ? (
-            <MenuItem leading={<SmilePlus className="size-3.5" />} onSelect={() => setTraceOpen(true)}>
+            <DropdownMenuItem onClick={() => setTraceOpen(true)}>
+              <SmilePlus className="size-3.5" />
               View trace
-            </MenuItem>
+            </DropdownMenuItem>
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>

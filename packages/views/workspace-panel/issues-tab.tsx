@@ -18,9 +18,6 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Button,
-  IconButton,
-  Input,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -238,11 +235,9 @@ export function IssuesTab({
           ).map((pill) => {
             const active = scope === pill.id;
             return (
-              <Button
+              <button
                 key={pill.id}
                 type="button"
-                variant="ghost"
-                size="sm"
                 aria-pressed={active}
                 onClick={() => setScope(pill.id)}
                 className={cn(
@@ -259,7 +254,7 @@ export function IssuesTab({
                     {assignedCount}
                   </span>
                 )}
-              </Button>
+              </button>
             );
           })}
         </div>
@@ -318,7 +313,7 @@ export function IssuesTab({
       {searchOpen && (
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-          <Input
+          <input
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -330,18 +325,17 @@ export function IssuesTab({
             }}
             placeholder="Search issues…"
             aria-label="Search issues"
-            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
           />
           {search && (
-            <IconButton
+            <button
               type="button"
-              label="Clear search"
-              size="icon-xs"
+              aria-label="Clear search"
               onClick={() => setSearch("")}
-              className="absolute right-1.5 size-4 rounded-sm px-0 text-muted-foreground-3 hover:text-foreground"
+              className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
             >
               <X className="size-3" />
-            </IconButton>
+            </button>
           )}
         </div>
       )}
@@ -447,67 +441,59 @@ function FilterPopover({
         <div className="flex items-center justify-between px-1">
           <span className="text-caption font-medium text-foreground">Filter</span>
           {count > 0 && (
-            <Button
+            <button
               type="button"
-              variant="link"
-              size="sm"
               onClick={() => onChange(EMPTY_FILTERS)}
-              className="h-auto min-h-0 px-0 text-micro text-muted-foreground-2 hover:text-foreground"
+              className="cursor-pointer text-micro text-muted-foreground-2 hover:text-foreground"
             >
               Clear
-            </Button>
+            </button>
           )}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Status</span>
           {ISSUE_STATUS_ORDER.map((st) => (
-            <Button
+            <button
               key={st}
               type="button"
-              variant="ghost"
-              size="sm"
               onClick={() => onChange({ ...filters, statuses: toggleIn(filters.statuses, st) })}
               className={row}
             >
               <IssueStatusIcon status={st} size={13} />
               <span className="flex-1">{ISSUE_STATUS_LABEL[st]}</span>
               {filters.statuses.has(st) && <Check className="size-3 text-muted-foreground-1" />}
-            </Button>
+            </button>
           ))}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Priority</span>
           {ISSUE_PRIORITY_ORDER.map((p) => (
-            <Button
+            <button
               key={p}
               type="button"
-              variant="ghost"
-              size="sm"
               onClick={() => onChange({ ...filters, priorities: toggleIn(filters.priorities, p) })}
               className={row}
             >
               <PriorityBars priority={p} />
               <span className="flex-1">{ISSUE_PRIORITY_LABEL[p]}</span>
               {filters.priorities.has(p) && <Check className="size-3 text-muted-foreground-1" />}
-            </Button>
+            </button>
           ))}
         </div>
         {labelOptions.length > 0 && (
           <div className="flex flex-col">
             <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Labels</span>
             {labelOptions.map((l) => (
-              <Button
+              <button
                 key={l}
                 type="button"
-                variant="ghost"
-                size="sm"
                 onClick={() => onChange({ ...filters, labels: toggleIn(filters.labels, l) })}
                 className={row}
               >
                 <span className="size-2 shrink-0 rounded-full bg-muted-foreground-3" />
                 <span className="min-w-0 flex-1 truncate">{l}</span>
                 {filters.labels.has(l) && <Check className="size-3 text-muted-foreground-1" />}
-              </Button>
+              </button>
             ))}
           </div>
         )}

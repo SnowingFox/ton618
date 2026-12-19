@@ -1,8 +1,7 @@
 import * as React from "react";
 import { ArrowRight } from "lucide-react";
 import { useBotIntegrations } from "@ton618/core";
-import {
-  Button, LarkLogo } from "@ton618/ui";
+import { LarkLogo } from "@ton618/ui";
 import { integrationNeedsYouNotice } from "../workspace-panel/integrations-model";
 import { DOCK_PILL_CLASS } from "./activity-tray";
 
@@ -28,7 +27,7 @@ export function IntegrationNeedsYouPill({
   onOpen: () => void;
 }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="integration-needs-you"
       onClick={onOpen}
@@ -42,6 +41,6 @@ export function IntegrationNeedsYouPill({
         Open
         <ArrowRight className="size-3" aria-hidden="true" />
       </span>
-    </Button>
+    </button>
   );
 }

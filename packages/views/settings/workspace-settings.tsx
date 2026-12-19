@@ -23,7 +23,8 @@ import {
   useWorkspaces,
   useWorkspaceStore,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
   IconTile,
   Input,
@@ -489,11 +490,11 @@ export function WorkspaceSettings(): React.JSX.Element {
                           </Button>
                         </div>
                       ) : (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="icon-xs"
-                          label={
+                          aria-label={
                             isSelf
                               ? "Leave workspace"
                               : `Remove ${member.name || member.email}`
@@ -501,7 +502,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                           onClick={() => setConfirmRemoveUserId(member.userId)}
                         >
                           <Trash2 className="size-3.5 text-muted-foreground-2 hover:text-destructive" />
-                        </IconButton>
+                        </Button>
                       ))}
                   </div>
                 </div>

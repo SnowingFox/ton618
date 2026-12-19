@@ -9,7 +9,6 @@ import {
   useAuthProviders,
   useDevToolStore,
 } from "@ton618/core";
-import { Button, IconButton } from "@ton618/ui";
 import { DEVTOOL_STYLE, MOCK_SESSION_STYLE } from "./devtool-style";
 import {
   AppFolder,
@@ -125,9 +124,8 @@ function DevToolPanel({ platform }: { platform: DevToolPlatform }): React.JSX.El
   return (
     <div className="tdt" data-testid="devtool">
       <style>{DEVTOOL_STYLE}</style>
-      <Button
+      <button
         type="button"
-        variant="ghost"
         className="tdt-pill"
         data-testid="devtool-pill"
         style={{ top: `${top * 100}%` }}
@@ -174,19 +172,19 @@ function DevToolPanel({ platform }: { platform: DevToolPlatform }): React.JSX.El
       >
         {me.data?.isMock ? <span className="tdt-pill-dot" aria-hidden="true" /> : null}
         DEV
-      </Button>
+      </button>
       {open ? (
         <div className="tdt-panel" role="dialog" aria-label="Developer tools" data-testid="devtool-panel">
           <div className="tdt-header">
             <span className="tdt-header-title">TON 618 · DevTool</span>
-            <IconButton
-              size="icon-sm"
-              label="Close developer tools"
+            <button
+              type="button"
               className="tdt-icon-button"
+              aria-label="Close developer tools"
               onClick={() => useDevToolStore.getState().setOpen(false)}
             >
               <X aria-hidden="true" size={14} />
-            </IconButton>
+            </button>
           </div>
           <div className="tdt-scroll">
             <AppFolder platform={platform} />

@@ -1,8 +1,6 @@
 import * as React from "react";
 import { newId, useCaptains, useCreateAutomation, useProjects } from "@ton618/core";
 import {
-  Input,
-  Textarea,
   Button,
   Dialog,
   DialogContent,
@@ -10,13 +8,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
   toast,
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
@@ -101,41 +92,34 @@ export function NewAutomationDialog({
           </DialogHeader>
           <label className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Name</span>
-            <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Daily PR sweep" className={field} />
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Daily PR sweep" className={field} />
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Runs in</span>
-            <Select value={target} onValueChange={(value) => setTarget(value ?? "")}>
-              <SelectTrigger className={field}>
-                <SelectValue placeholder="Select a target" />
-              </SelectTrigger>
-              <SelectContent>
-                {captains.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>Captains</SelectLabel>
-                    {captains.map((c) => (
-                      <SelectItem key={c.id} value={`captain:${c.id}`}>
-                        {c.title}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
-                {projects.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>Projects (a new thread each run)</SelectLabel>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={`project:${p.id}`}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
-              </SelectContent>
-            </Select>
+            <select value={target} onChange={(e) => setTarget(e.target.value)} className={field}>
+              {captains.length > 0 && (
+                <optgroup label="Captains">
+                  {captains.map((c) => (
+                    <option key={c.id} value={`captain:${c.id}`}>
+                      {c.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {projects.length > 0 && (
+                <optgroup label="Projects (a new thread each run)">
+                  {projects.map((p) => (
+                    <option key={p.id} value={`project:${p.id}`}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Instructions</span>
-            <Textarea
+            <textarea
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               rows={4}

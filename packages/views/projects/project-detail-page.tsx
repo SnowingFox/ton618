@@ -35,7 +35,8 @@ import {
   type ProjectCommit,
   type Thread,
 } from "@ton618/core";
-import { IconButton,  Badge,
+import {
+  Badge,
   Button,
   CodeBlock,
   Dialog,
@@ -48,7 +49,6 @@ import { IconButton,  Badge,
   HarnessLogo,
   Input,
   Markdown,
-  RowButton,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -141,14 +141,19 @@ function CommitRow({ commit }: { commit: ProjectCommit }): React.JSX.Element {
           {commit.authorName}
         </p>
       </div>
-      <Button type="button" variant="ghost" size="sm" onClick={handleCopyHash} title={`Copy full commit SHA (${commit.hash})`} className="h-6 shrink-0 rounded-md border-[0.5px] border-border-1 px-2 font-mono text-[11px] text-muted-foreground-1 hover:bg-secondary hover:text-foreground">
+      <button
+        type="button"
+        onClick={handleCopyHash}
+        title={`Copy full commit SHA (${commit.hash})`}
+        className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-1 px-2 font-mono text-[11px] text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+      >
         <span>{commit.shortHash}</span>
         {copied ? (
           <Check className="size-3 text-success" />
         ) : (
           <Copy className="size-2.5 opacity-60" />
         )}
-      </Button>
+      </button>
       <span
         title={commit.authoredAt}
         className="w-10 shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums"
@@ -360,12 +365,12 @@ function ProjectFilesTab({
         <div className="border-b-[0.5px] border-border-1 p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-muted-foreground-3" />
-            <Input
+            <input
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter files..."
-              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg pr-2 pl-7 text-micro text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-ring"
+              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg pr-2 pl-7 text-micro text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-ring"
             />
           </div>
         </div>
@@ -385,16 +390,16 @@ function ProjectFilesTab({
               {files.map((entry) => {
                 const active = entry.path === selectedPath;
                 return (
-                  <RowButton
+                  <button
                     key={entry.path}
                     type="button"
-                    aria-selected={active}
                     onClick={() => {
                       setSelectedPath(entry.path);
                       setShowRawMarkdown(false);
                     }}
+                    title={entry.path}
                     className={cn(
-                      "min-h-0 h-auto rounded-md px-2 py-1 font-mono text-[11.5px] [&>span]:contents",
+                      "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left font-mono text-[11.5px] transition-colors",
                       active
                         ? "bg-row-active font-medium text-foreground"
                         : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
@@ -402,7 +407,7 @@ function ProjectFilesTab({
                   >
                     <FileCode2 className="size-3 shrink-0 text-muted-foreground-3" />
                     <span className="truncate">{entry.path}</span>
-                  </RowButton>
+                  </button>
                 );
               })}
             </div>
@@ -559,9 +564,9 @@ function ProjectSettingsTab({
                   {HARNESS_ORDER.map((h) => {
                     const active = defaultHarness === h;
                     return (
-                      <Button
+                      <button
                         key={h}
-                        type="button" variant="ghost" size="sm"
+                        type="button"
                         aria-pressed={active}
                         disabled={!isAdmin}
                         onClick={() => setDefaultHarness(h)}
@@ -575,7 +580,7 @@ function ProjectSettingsTab({
                       >
                         <HarnessLogo harness={h} size={13} />
                         <span>{HARNESS_META[h].label}</span>
-                      </Button>
+                      </button>
                     );
                   })}
                 </div>
@@ -589,10 +594,10 @@ function ProjectSettingsTab({
                   {ACCENT_SWATCHES.map((swatch) => {
                     const selected = color === swatch;
                     return (
-                      <IconButton
+                      <button
                         key={swatch || "neutral"}
-                        type="button" variant="ghost" size="icon-xs"
-                        label={swatch ? `Color ${swatch}` : "Neutral"}
+                        type="button"
+                        aria-label={swatch ? `Color ${swatch}` : "Neutral"}
                         aria-pressed={selected}
                         onClick={() => setColor(swatch)}
                         style={swatch ? { backgroundColor: swatch } : undefined}
@@ -819,11 +824,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    label={pinned ? "Unpin project" : "Pin project"}
+                    aria-label={pinned ? "Unpin project" : "Pin project"}
                     onClick={() => togglePin(project.id)}
                   />
                 }
@@ -842,11 +847,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    label="Refresh project metadata"
+                    aria-label="Refresh project metadata"
                     onClick={() => void overviewQuery.refetch()}
                   />
                 }
@@ -864,11 +869,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    label="Project settings"
+                    aria-label="Project settings"
                     onClick={() => setTab("settings")}
                   />
                 }
@@ -970,13 +975,13 @@ export function ProjectDetailPage(): React.JSX.Element {
                   <span className="font-mono text-caption text-muted-foreground-2">
                     {overview?.readmePath ?? "README.md"}
                   </span>
-                  <Button
-                    type="button" variant="link" size="sm"
+                  <button
+                    type="button"
                     onClick={() => setTab("files")}
-                    className="h-auto min-h-0 px-0 text-caption text-muted-foreground-2 hover:text-foreground"
+                    className="cursor-pointer text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
                   >
                     Browse files
-                  </Button>
+                  </button>
                 </div>
 
                 {overviewQuery.isLoading ? (

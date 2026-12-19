@@ -6,7 +6,6 @@ import type {
   QuotaStatus,
 } from "@ton618/core";
 import {
-  Button,
   BayerDitherCanvas,
   EffortSlider,
   ProviderLogo,
@@ -303,7 +302,7 @@ export function ModelDetailCard({
                       <Tooltip key={modelEntryKey(route)}>
                         <TooltipTrigger
                           render={
-                            <Button variant="ghost"
+                            <button
                               type="button"
                               aria-pressed={active}
                               aria-disabled={blocked ? true : undefined}
@@ -335,7 +334,7 @@ export function ModelDetailCard({
           )}
 
           <Separator />
-          <Button variant="ghost"
+          <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={onToggleFavorite}
@@ -355,7 +354,7 @@ export function ModelDetailCard({
                 <span>Add to favorites</span>
               </>
             )}
-          </Button>
+          </button>
         </div>
       </div>
     </div>

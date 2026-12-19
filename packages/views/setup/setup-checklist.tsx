@@ -12,7 +12,7 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
 import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
-import { Button, CARD_CLASS, cn, IconButton, toast } from "@ton618/ui";
+import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { openNewThreadPalette } from "../threads/new-thread-palette";
 import { AddDeviceDialog } from "../machines/devices-section";
@@ -50,15 +50,14 @@ export function SetupChecklist({
       <div className="flex h-6 items-center justify-between gap-2">
         <h2 className="truncate text-label font-medium text-foreground">Finish setting up</h2>
         {onClose && (
-          <IconButton
+          <button
             type="button"
             onClick={onClose}
-            label="Close Finish setting up"
-            size="icon-xs"
+            aria-label="Close Finish setting up"
             className="-mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
           >
             <X className="size-3.5" />
-          </IconButton>
+          </button>
         )}
       </div>
       <div className="flex items-center gap-2.5">

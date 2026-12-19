@@ -4,7 +4,6 @@ import * as React from "react"
 import { Check, Copy } from "lucide-react"
 import { Tabs } from "@base-ui/react/tabs"
 import { cn } from "cn"
-import { IconButton } from "@ton618/ui"
 import { copyText } from "@ton618/ui/lib/clipboard"
 
 import { Inset, Section, SectionHeader } from "@/components/site/primitives"
@@ -132,14 +131,14 @@ function CodeBlock({ lines }: { lines: readonly string[] }) {
 
   return (
     <Inset className="relative mt-4 bg-background dark:bg-card min-h-[128px] overflow-x-auto p-4 pr-12 font-mono text-[12.5px] leading-[1.9]">
-      <IconButton
-        size="icon-sm"
-        label={copied ? "Copied" : "Copy commands"}
+      <button
+        type="button"
         onClick={copy}
+        aria-label={copied ? "Copied" : "Copy commands"}
         className="absolute top-3 right-3 grid size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-accent hover:text-foreground"
       >
         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-      </IconButton>
+      </button>
       {lines.map((line) => (
         <p key={line} className="whitespace-pre">
           {line.startsWith(" ") ? null : <span className="text-faint">$ </span>}

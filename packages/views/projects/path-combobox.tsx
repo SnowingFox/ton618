@@ -6,8 +6,7 @@ import {
   type DirEntry,
   type ExecutionTarget,
 } from "@ton618/core";
-import {
-  Input, Button, SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
+import { Button, SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { useIsPhone } from "../settings/responsive";
 import {
@@ -127,7 +126,7 @@ export function PathCombobox({
         )}
       >
         <FolderOpen className="size-3.5 shrink-0 text-muted-foreground-2" />
-        <Input
+        <input
           ref={inputRef}
           id={id}
           role="combobox"
@@ -250,7 +249,7 @@ export function PathCombobox({
               </span>
             )}
             {isPhone && (
-              <Button variant="ghost"
+              <button
                 type="button"
                 aria-label={`Open ${entry.name}`}
                 onClick={(e) => {
@@ -260,7 +259,7 @@ export function PathCombobox({
                 className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground-2 active:bg-secondary"
               >
                 <ChevronRight className="size-4" />
-              </Button>
+              </button>
             )}
           </>
         )}

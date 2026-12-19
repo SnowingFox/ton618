@@ -7,8 +7,7 @@ import {
   type QueuedMessage,
   type WorkstreamMember,
 } from "@ton618/core";
-import {
-  Button, LarkLogo, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { LarkLogo, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
@@ -224,7 +223,7 @@ export function QueuedMessages({
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <Button variant="ghost"
+                          <button
                             type="button"
                             aria-label="Withdraw this message"
                             disabled={withdraw.isPending}

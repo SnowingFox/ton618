@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
-import {
-  Button, SelectItem, SelectSeparator, cn } from "@ton618/ui";
+import { SelectItem, SelectSeparator, cn } from "@ton618/ui";
 
 /**
  * Shared pieces of every project picker (TON-139): the "Add project" row at the bottom of
@@ -64,13 +63,13 @@ export function NoProjectsHint({
     >
       {lead}
       <span aria-hidden="true"> · </span>
-      <Button variant="ghost"
+      <button
         type="button"
         onClick={onAdd}
         className="cursor-pointer rounded-sm font-medium text-muted-foreground-1 underline-offset-2 transition-colors duration-150 outline-none hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline"
       >
         Add project
-      </Button>
+      </button>
     </span>
   );
 }

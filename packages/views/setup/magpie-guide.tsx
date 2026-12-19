@@ -23,13 +23,11 @@ import {
   Button,
   CARD_CLASS,
   DotGridLoader,
-  IconButton,
   MagpieAppIcon,
   Sheet,
   SheetContent,
   SheetDescription,
   SheetTitle,
-  ViewTabs,
   buttonVariants,
   cn,
 } from "@ton618/ui";
@@ -77,14 +75,12 @@ export function MagpieCard({
 }): React.JSX.Element {
   return (
     <div data-slot="magpie-card" className={cn("group/magpie relative", className)}>
-      <Button
+      <button
         type="button"
-        variant="ghost"
-        shape="square"
         onClick={onOpen}
         className={cn(
           CARD_CLASS,
-          "h-auto w-full flex-col gap-2 p-1.5 pb-2.5 text-left transition-colors hover:bg-row-hover/40 focus-visible:ring-2 focus-visible:ring-ring/25",
+          "flex w-full cursor-pointer flex-col gap-2 p-1.5 pb-2.5 text-left outline-none transition-colors hover:bg-row-hover/40 focus-visible:ring-2 focus-visible:ring-ring/25",
         )}
       >
         <MagpieVisual />
@@ -92,17 +88,16 @@ export function MagpieCard({
           <span className="line-clamp-2 text-label font-medium text-foreground">{MAGPIE_CARD_TITLE}</span>
           <span className="line-clamp-2 text-caption text-muted-foreground-2">{MAGPIE_CARD_LINE}</span>
         </span>
-      </Button>
+      </button>
       {onClose && (
-        <IconButton
+        <button
           type="button"
           onClick={onClose}
-          label="Close the Magpie card"
-          size="icon-xs"
+          aria-label="Close the Magpie card"
           className="absolute top-2.5 right-2.5 grid size-5 cursor-pointer place-items-center rounded-md text-muted-foreground-2 opacity-0 outline-none transition-opacity group-hover/magpie:opacity-100 hover:bg-row-hover hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100"
         >
           <X className="size-3" />
-        </IconButton>
+        </button>
       )}
     </div>
   );
@@ -218,16 +213,28 @@ function DeviceFirst({ onConnected }: { onConnected: (d: PairedDevice) => void }
       <p className="text-caption text-muted-foreground-1">
         Magpie runs on a computer of yours, and TON 618 reaches it through that computer. Add one first.
       </p>
-      <ViewTabs
-        label="How to add it"
-        value={way}
-        onValueChange={setWay}
-        className="inline-flex w-fit gap-0.5 py-0"
-        items={[
-          { id: "desktop", label: "Desktop app · recommended" },
-          { id: "cli", label: "Command line" },
-        ]}
-      />
+      <div role="tablist" aria-label="How to add it" className="inline-flex w-fit items-center gap-0.5">
+        {(
+          [
+            { id: "desktop", label: "Desktop app · recommended" },
+            { id: "cli", label: "Command line" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={way === tab.id}
+            onClick={() => setWay(tab.id)}
+            className={cn(
+              "h-6 cursor-pointer rounded-md px-2 text-caption outline-none transition-colors focus-visible:bg-row-hover",
+              way === tab.id ? "bg-row-hover text-foreground" : "text-muted-foreground-2 hover:text-foreground",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
       {way === "desktop" ? (
         platform.isDesktop ? (
           <p className="text-caption text-muted-foreground-2">Add this computer from Devices → Add a device.</p>
@@ -267,16 +274,14 @@ function InstallMagpie({ deviceName }: { deviceName?: string }): React.JSX.Eleme
       </div>
       <CommandBox command={MAGPIE_INSTALL_COMMAND} />
       <div className="flex flex-col gap-2">
-        <Button
+        <button
           type="button"
-          variant="link"
-          size="xs"
           onClick={() => setMore((v) => !v)}
           aria-expanded={more}
-          className="h-auto w-fit px-0 text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline"
+          className="w-fit cursor-pointer text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline"
         >
           {more ? "Hide other ways" : "Other ways: Go, Docker"}
-        </Button>
+        </button>
         {more && (
           <div className="flex min-w-0 flex-col gap-2">
             <CommandBox command={MAGPIE_GO_INSTALL_COMMAND} />
@@ -376,9 +381,9 @@ export function MagpieGuideSheet({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border-1 px-5 py-3.5 max-sm:pt-[max(0.875rem,env(safe-area-inset-top))]">
           <SheetTitle className="text-label font-medium text-foreground">{MAGPIE_CARD_TITLE}</SheetTitle>
-          <IconButton type="button" variant="ghost" size="icon-xs" label="Close" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="Close" onClick={() => onOpenChange(false)}>
             <X className="size-4" />
-          </IconButton>
+          </Button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <div className="flex items-center gap-4">

@@ -2,7 +2,7 @@ import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import type { AdminOverview, AdminRange, TelemetryEvent } from "@ton618/core";
 import { useAdminOverview, useAdminStorage, useHealth } from "@ton618/core";
-import { IconButton, Button, Skeleton, cn } from "@ton618/ui";
+import { Button, Skeleton, cn } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
 import {
   ADMIN_RANGES,
@@ -276,12 +276,12 @@ export function AdminOverviewPage(): React.JSX.Element {
               >
                 {!storage.known ? "Unconfigured" : storage.ok ? "Healthy" : "Degraded"}
               </span>
-              <IconButton
+              <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 className="h-7 w-7 text-muted-foreground-2 hover:text-foreground"
-                label="Recheck object storage"
+                aria-label="Recheck object storage"
                 onClick={() => {
                   void storageQuery.refetch();
                   void healthQuery.refetch();
@@ -290,7 +290,7 @@ export function AdminOverviewPage(): React.JSX.Element {
                 <RefreshCw
                   className={cn("h-3.5 w-3.5", storageQuery.isFetching && "motion-safe:animate-spin")}
                 />
-              </IconButton>
+              </Button>
             </div>
           </>
         )}

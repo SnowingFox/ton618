@@ -14,8 +14,6 @@ import {
   type Project,
 } from "@ton618/core";
 import {
-  Textarea,
-  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -217,7 +215,7 @@ function NewThreadPaletteBody({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button variant="ghost"
+              <button
                 type="button"
                 data-slot="palette-project"
                 className="-ml-1.5 inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-muted-foreground-1 transition-colors outline-none hover:bg-row-hover hover:text-foreground"
@@ -242,7 +240,7 @@ function NewThreadPaletteBody({
         <span className="text-foreground">New thread</span>
       </div>
 
-      <Textarea
+      <textarea
         autoFocus
         value={draft}
         onChange={(e) => setDraft(draftKey, e.target.value)}
@@ -263,7 +261,7 @@ function NewThreadPaletteBody({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button variant="ghost"
+              <button
                 type="button"
                 data-slot="palette-machine"
                 className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none hover:bg-row-hover hover:text-foreground"

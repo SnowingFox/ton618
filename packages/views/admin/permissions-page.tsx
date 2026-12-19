@@ -363,7 +363,7 @@ function CreateGrantDialog({
                 {ACTIONS.map((a) => {
                   const on = actions.includes(a);
                   return (
-                    <Button variant="ghost"
+                    <button
                       key={a}
                       type="button"
                       aria-pressed={on}
@@ -374,7 +374,7 @@ function CreateGrantDialog({
                       )}
                     >
                       {a}
-                    </Button>
+                    </button>
                   );
                 })}
               </div>

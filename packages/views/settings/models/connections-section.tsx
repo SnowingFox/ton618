@@ -26,7 +26,8 @@ import {
   type ProviderConfig,
   type QuotaWindow,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -47,6 +48,7 @@ import { IconButton, Button,
   formatResetTime,
   toast,
   ModelName,
+  buttonVariants,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
@@ -466,10 +468,14 @@ export function ConnectionsSection({
               ? "No active connections"
               : `${totalConnections} ${totalConnections === 1 ? "connection" : "connections"}`}
           </span>
-          <Button type="button" variant="secondary" size="sm" onClick={() => openAddSheet()} className="h-7 rounded-lg px-2.5 text-caption font-medium">
+          <button
+            type="button"
+            onClick={() => openAddSheet()}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-2.5 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
+          >
             <Plus className="size-3.5 text-muted-foreground-1" />
             <span>Add connection</span>
-          </Button>
+          </button>
         </div>
 
         {/* Column header bar (subscriptions quota metrics align under these columns) */}
@@ -546,10 +552,14 @@ export function ConnectionsSection({
                 <span className="text-caption text-muted-foreground-2">
                   Sign in to Codex or Claude on the web, or connect an API key or custom endpoint.
                 </span>
-                <Button type="button" variant="outline" size="sm" onClick={() => openAddSheet()}>
+                <button
+                  type="button"
+                  onClick={() => openAddSheet()}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
                   <Plus />
                   <span>Add connection</span>
-                </Button>
+                </button>
               </div>
             )}
           </>
@@ -715,20 +725,25 @@ function SubscriptionConnectionRow({
           {/* Mobile right actions */}
           <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
             {disconnected ? (
-              <Button type="button" variant="outline" size="sm" disabled={reconnecting} onClick={onReconnect}>
+              <button
+                type="button"
+                disabled={reconnecting}
+                onClick={onReconnect}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 {reconnecting && <DotGridLoader size={9} />}
                 <span>{reconnecting ? "…" : "Connect"}</span>
-              </Button>
+              </button>
             ) : connected ? (
               <>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        label={`Actions for ${sub.label}`}
+                        aria-label={`Actions for ${sub.label}`}
                       />
                     }
                   >
@@ -757,11 +772,11 @@ function SubscriptionConnectionRow({
                   </DropdownMenuContent>
                 </DropdownMenu>
                 {hasDetails && (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    label={expanded ? "Collapse details" : "Expand details"}
+                    aria-label={expanded ? "Collapse details" : "Expand details"}
                     aria-expanded={expanded}
                     onClick={onToggleExpand}
                   >
@@ -771,14 +786,19 @@ function SubscriptionConnectionRow({
                         expanded && "rotate-180",
                       )}
                     />
-                  </IconButton>
+                  </Button>
                 )}
               </>
             ) : (
-              <Button type="button" variant={found ? "outline" : "secondary"} size="sm" disabled={found && reconnecting} onClick={found ? onReconnect : onManage} className="h-7 rounded-lg px-2.5 text-micro font-medium">
+              <button
+                type="button"
+                disabled={found && reconnecting}
+                onClick={found ? onReconnect : onManage}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-secondary/75 px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
+              >
                 {found && reconnecting && <DotGridLoader size={9} />}
                 {signedOut ? "Sign in" : "Connect"}
-              </Button>
+              </button>
             )}
           </div>
         </div>
@@ -799,20 +819,25 @@ function SubscriptionConnectionRow({
         {/* Desktop trailing actions */}
         <div className="hidden sm:flex sm:items-center sm:justify-end sm:gap-1.5">
           {disconnected ? (
-            <Button type="button" variant="outline" size="sm" disabled={reconnecting} onClick={onReconnect}>
+            <button
+              type="button"
+              disabled={reconnecting}
+              onClick={onReconnect}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
               {reconnecting && <DotGridLoader size={10} />}
               <span>{reconnecting ? "…" : "Connect"}</span>
-            </Button>
+            </button>
           ) : connected ? (
             <>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      label={`Actions for ${sub.label}`}
+                      aria-label={`Actions for ${sub.label}`}
                     />
                   }
                 >
@@ -841,11 +866,11 @@ function SubscriptionConnectionRow({
                 </DropdownMenuContent>
               </DropdownMenu>
               {hasDetails ? (
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  label={expanded ? "Collapse details" : "Expand details"}
+                  aria-label={expanded ? "Collapse details" : "Expand details"}
                   aria-expanded={expanded}
                   onClick={onToggleExpand}
                 >
@@ -855,16 +880,21 @@ function SubscriptionConnectionRow({
                       expanded && "rotate-180",
                     )}
                   />
-                </IconButton>
+                </Button>
               ) : (
                 <span className="size-6 shrink-0" aria-hidden="true" />
               )}
             </>
           ) : (
-            <Button type="button" variant={found ? "outline" : "ghost"} size="sm" disabled={found && reconnecting} onClick={found ? onReconnect : onManage}>
+            <button
+              type="button"
+              disabled={found && reconnecting}
+              onClick={found ? onReconnect : onManage}
+              className={buttonVariants({ variant: found ? "outline" : "ghost", size: "sm" })}
+            >
               {found && reconnecting && <DotGridLoader size={10} />}
               {signedOut ? "Sign in" : "Connect"}
-            </Button>
+            </button>
           )}
         </div>
 
@@ -1024,11 +1054,11 @@ function ProviderConnectionRow({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <IconButton
+                <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  label={`Actions for ${provider.name}`}
+                  aria-label={`Actions for ${provider.name}`}
                 />
               }
             >
@@ -1073,11 +1103,11 @@ function ProviderConnectionRow({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            label={
+            aria-label={
               expanded
                 ? `Hide details for ${provider.name}`
                 : `Show details for ${provider.name}`
@@ -1091,7 +1121,7 @@ function ProviderConnectionRow({
                 expanded && "rotate-180",
               )}
             />
-          </IconButton>
+          </Button>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { UsageTurnRow } from "@ton618/core";
-import { IconButton, Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
+import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";
@@ -61,7 +61,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       )}
     >
       {key ? (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => {
             setSort(key);
@@ -74,7 +74,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
         >
           {label}
           {sort === key && <ArrowDown className="size-3" />}
-        </Button>
+        </button>
       ) : (
         label
       )}
@@ -102,7 +102,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
           <div className="flex items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5 text-micro text-muted-foreground-2">
             <span className="mr-1">Sort</span>
             {(["time", "tokens", "cost"] as const).map((key) => (
-              <Button variant="ghost"
+              <button
                 key={key}
                 type="button"
                 aria-pressed={sort === key}
@@ -116,7 +116,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 )}
               >
                 {key}
-              </Button>
+              </button>
             ))}
           </div>
           {rows.map(({ turn, index }) => (
@@ -216,26 +216,26 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 Load older
               </Button>
             )}
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="icon-xs"
-              label="Previous page"
+              aria-label="Previous page"
               disabled={page === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
               <ChevronLeft className="size-3.5" />
-            </IconButton>
-            <IconButton
+            </Button>
+            <Button
               type="button"
               variant="ghost"
               size="icon-xs"
-              label="Next page"
+              aria-label="Next page"
               disabled={page >= pageCount - 1}
               onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
             >
               <ChevronRight className="size-3.5" />
-            </IconButton>
+            </Button>
           </div>
         </div>
       )}

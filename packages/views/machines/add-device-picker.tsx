@@ -26,12 +26,10 @@ import {
 } from "@ton618/core";
 import {
   AutoHeight,
-  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  IconButton,
   Skeleton,
   cn,
   copyText,
@@ -201,9 +199,9 @@ function ScopeSwitch({
         {(["personal", "shared"] as const).map((id) => {
           const disabled = id === "shared" && !canShare;
           return (
-            <Button
+            <button
               key={id}
-              type="button" variant="ghost" size="sm"
+              type="button"
               role="radio"
               aria-checked={access === id}
               disabled={disabled}
@@ -215,7 +213,7 @@ function ScopeSwitch({
               )}
             >
               {id === "personal" ? "Personal" : "Shared"}
-            </Button>
+            </button>
           );
         })}
       </span>
@@ -289,13 +287,13 @@ function WayList({
             { keys: "Esc", label: "Close" },
           ]}
           action={
-            <Button
-              type="button" variant="outline" size="sm"
+            <button
+              type="button"
               onClick={onClose}
-              className="hidden h-10 flex-1 rounded-md border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center"
+              className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center"
             >
               Close
-            </Button>
+            </button>
           }
           bare
         />
@@ -324,9 +322,14 @@ function StepFrame({
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b-[0.5px] border-border-1 px-2 max-sm:pt-[env(safe-area-inset-top)]">
-        <IconButton type="button" label="Back" size="icon-sm" onClick={onBack} className="rounded-md text-muted-foreground-2 hover:bg-row-hover hover:text-foreground">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back"
+          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
+        >
           <ArrowLeft className="size-4" />
-        </IconButton>
+        </button>
         <span className="grid size-4 place-items-center text-muted-foreground-1">{ICONS[way]}</span>
         <span className="min-w-0 flex-1 truncate text-label text-foreground">{STEP_TITLE[way]}</span>
         <span className="shrink-0 pr-2 text-caption text-muted-foreground-2">
@@ -407,9 +410,9 @@ export function CommandBox({
         <span className="min-w-0 flex-1 text-caption text-muted-foreground-1">
           {error}{" "}
           {onRetry && (
-            <Button type="button" variant="link" size="sm" onClick={onRetry} className="h-auto min-h-0 px-0 text-foreground underline underline-offset-2">
+            <button type="button" onClick={onRetry} className="cursor-pointer text-foreground underline underline-offset-2">
               Try again
-            </Button>
+            </button>
           )}
         </span>
       ) : (
@@ -418,16 +421,16 @@ export function CommandBox({
           <Skeleton className="h-3 w-[58%]" />
         </span>
       )}
-      <Button
-        type="button" variant="ghost" size="sm"
+      <button
+        type="button"
         disabled={!command}
         aria-label="Copy command"
         onClick={() => command && void copyText(command).then((ok) => ok && setCopied(true))}
-        className="h-7 shrink-0 rounded-md border-[0.5px] border-transparent px-2 text-caption text-muted-foreground-1 hover:border-border-2 hover:text-foreground disabled:cursor-default disabled:opacity-40"
+        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-transparent px-2 text-caption text-muted-foreground-1 outline-none hover:border-border-2 hover:text-foreground focus-visible:border-border-2 disabled:cursor-default disabled:opacity-40"
       >
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         <span>{copied ? "Copied" : "Copy"}</span>
-      </Button>
+      </button>
     </div>
   );
 }
@@ -496,14 +499,14 @@ function SshStep({
     <>
       <SshHostForm access={access} onAdded={setAdded} onCancel={onBack} />
       <div className="border-t-[0.5px] border-border-1 pt-3">
-        <Button
-          type="button" variant="link" size="sm"
+        <button
+          type="button"
           onClick={() => setSelf((v) => !v)}
           aria-expanded={self}
-          className="h-auto min-h-0 px-0 text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline"
+          className="cursor-pointer text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline"
         >
           {self ? "Hide the pair command" : "No key to share? Run the pair command on the host instead"}
-        </Button>
+        </button>
         {self && (
           <div className="mt-3 flex min-w-0 flex-col gap-2">
             <SshSelfPair access={access} />

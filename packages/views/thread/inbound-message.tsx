@@ -12,7 +12,7 @@ import {
   type MessageSourceKind,
   type Thread,
 } from "@ton618/core";
-import { Button,
+import {
   GitHubLogo,
   LarkLogo,
   PreviewCard,
@@ -719,24 +719,24 @@ export function WakeMessageSection({
           )}
         </div>
         {trimmed && (
-          <Button variant="ghost"
+          <button
             type="button"
             onClick={() => void copy()}
             aria-label={copied ? "Copied" : "Copy message"}
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
           >
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          </Button>
+          </button>
         )}
       </div>
       {overflows && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => setOpen((o) => !o)}
           className="mt-1 cursor-pointer text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:underline"
         >
           {open ? "Show less" : "Show more"}
-        </Button>
+        </button>
       )}
     </div>
   );

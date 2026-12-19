@@ -28,7 +28,7 @@ import {
   type ThreadDetail,
   type ToolCallBlock,
 } from "@ton618/core";
-import { Button,
+import {
   DotGridLoader,
   PreviewCard,
   PreviewCardContent,
@@ -479,13 +479,13 @@ export function IssueHoverCardBody({
         {/* Title & optional 2-line description excerpt */}
         <div className="flex flex-col gap-1">
           {onSelectIssue ? (
-            <Button
-              type="button" variant="link"
+            <button
+              type="button"
               onClick={onSelectIssue}
               className="cursor-pointer text-left text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline"
             >
               {issue.title}
-            </Button>
+            </button>
           ) : (
             <p className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">
               {issue.title}
@@ -524,11 +524,11 @@ export function IssueHoverCardBody({
       {hasFooterMeta && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption text-muted-foreground-1">
           {assignee && (assignee.isCaptain ? (
-            <Button type="button" variant="link" onClick={() => onNavigateThread(assignee.id, true)}
+            <button type="button" onClick={() => onNavigateThread(assignee.id, true)}
               className="inline-flex min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 text-foreground hover:underline">
               <CaptainAvatar avatar={assignee.avatar} name={assignee.name} seed={assignee.id} size={16} />
               <span className="truncate font-medium">{assignee.name}</span>
-            </Button>
+            </button>
           ) : (
             <ThreadEntityChip variant="reference" className="max-w-[180px]" onNavigateThread={onNavigateThread}
               thread={{ id: assignee.id, code: assignee.code, title: assignee.name }} />
@@ -678,8 +678,8 @@ export function IssueEntityChip({
         delay={220}
         closeDelay={160}
         render={
-          <Button
-            type="button" variant="ghost"
+          <button
+            type="button"
             data-slot="issue-entity-chip"
             data-issue-code={issue.code}
             data-issue-status={effectiveStatus}
@@ -1040,8 +1040,8 @@ export function ThreadHoverCardBody({
                     {iss.code}
                   </span>
                   {onSelectIssue ? (
-                    <Button
-                      type="button" variant="link"
+                    <button
+                      type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1050,7 +1050,7 @@ export function ThreadHoverCardBody({
                       className="min-w-0 flex-1 cursor-pointer truncate text-left text-foreground outline-none hover:underline"
                     >
                       {iss.title}
-                    </Button>
+                    </button>
                   ) : (
                     <span className="min-w-0 flex-1 truncate text-foreground">
                       {iss.title}

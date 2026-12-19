@@ -1,7 +1,6 @@
 import * as React from "react";
 import { useAuthProviders, useDevAuthLogin, useDevPersonas, type DevPersona } from "@ton618/core";
-import {
-  Button, Skeleton, cn } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { mockLandingRoute } from "./folders";
 
 /**
@@ -64,7 +63,7 @@ export function MockSignInPanel({ className }: { className?: string }): React.JS
       ) : (
         <div className="grid grid-cols-2 gap-1.5">
           {(personas.data?.personas ?? []).map((p) => (
-            <Button variant="ghost"
+            <button
               key={p.id}
               type="button"
               data-testid={`mock-persona-${p.id}`}
@@ -78,7 +77,7 @@ export function MockSignInPanel({ className }: { className?: string }): React.JS
             >
               <span className="truncate">{p.label}</span>
               <span className="shrink-0 font-mono text-[10px] text-muted-foreground-2">{p.provider}</span>
-            </Button>
+            </button>
           ))}
         </div>
       )}

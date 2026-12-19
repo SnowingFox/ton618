@@ -1,4 +1,3 @@
-import { Input } from "@ton618/ui";
 import * as React from "react";
 import {
   clearDevToolRequests,
@@ -279,7 +278,7 @@ export function MockSignInFolder({ page }: { page: DevToolPage }): React.JSX.Ele
       </div>
       <div className="tdt-row">
         <span className="tdt-label">Name</span>
-        <Input
+        <input
           className="tdt-input"
           value={name}
           placeholder="Ada Lovelace"
@@ -290,7 +289,7 @@ export function MockSignInFolder({ page }: { page: DevToolPage }): React.JSX.Ele
       </div>
       <div className="tdt-row">
         <span className="tdt-label">Email</span>
-        <Input
+        <input
           className="tdt-input"
           value={email}
           placeholder="ada"
@@ -304,11 +303,11 @@ export function MockSignInFolder({ page }: { page: DevToolPage }): React.JSX.Ele
         {preview}
       </Row>
       <label className="tdt-check">
-        <Input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+        <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
         Fresh user (new account every time)
       </label>
       <label className="tdt-check">
-        <Input type="checkbox" checked={onboarded} onChange={(e) => setOnboarded(e.target.checked)} />
+        <input type="checkbox" checked={onboarded} onChange={(e) => setOnboarded(e.target.checked)} />
         Already onboarded
       </label>
       <div className="tdt-buttons">

@@ -30,7 +30,8 @@ import type {
   OutcomeThreadLink,
   ThreadStatus,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   CardEmpty,
   DotGridLoader,
   DropdownMenu,
@@ -395,7 +396,7 @@ export function OutcomeDetailView({
               </div>
             ))}
             {issues.map((iss) => (
-              <Button variant="ghost"
+              <button
                 key={iss.id}
                 type="button"
                 data-slot="outcome-issue-row"
@@ -405,7 +406,7 @@ export function OutcomeDetailView({
                 <IssueStatusIcon status={iss.status} size={13} />
                 <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{iss.code}</span>
                 <span className="min-w-0 flex-1 truncate text-label text-foreground">{iss.title}</span>
-              </Button>
+              </button>
             ))}
           </div>
         )}
@@ -435,9 +436,9 @@ export function OutcomeDetailView({
         <SectionLabel
           action={
             onViewThreads && threads.length > 0 ? (
-              <Button variant="ghost" type="button" onClick={onViewThreads}>
+              <button type="button" onClick={onViewThreads}>
                 View threads
-              </Button>
+              </button>
             ) : undefined
           }
         >
@@ -486,7 +487,7 @@ export function OutcomeHeaderActions({
   return (
     <div data-slot="outcome-actions" className="flex items-center gap-1.5">
       <DropdownMenu>
-        <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More actions" />}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions" />}>
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
@@ -945,14 +946,14 @@ function OutcomeActivity({
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
             {row.turn && nav ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
-                <Button variant="ghost"
+                <button
                   type="button"
                   data-slot="outcome-activity-turn"
                   onClick={() => row.turn && openTurn(row.turn)}
                   className="cursor-pointer rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   {row.text}
-                </Button>
+                </button>
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>
@@ -970,13 +971,13 @@ function OutcomeActivity({
         );
       })}
       {rows.length > shown.length && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => setAll(true)}
           className="px-3.5 py-2 text-left text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground"
         >
           {rows.length - shown.length} more
-        </Button>
+        </button>
       )}
     </div>
   );

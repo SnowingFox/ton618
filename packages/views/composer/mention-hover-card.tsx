@@ -1,8 +1,7 @@
 import * as React from "react";
 import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageSquare, UserRound } from "lucide-react";
 import { usePlatform, type TurnAttachment } from "@ton618/core";
-import {
-  Button, cn } from "@ton618/ui";
+import { cn } from "@ton618/ui";
 import { ThreadPreview } from "../entities/entity-chips";
 import { useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
@@ -143,7 +142,7 @@ export function MentionHoverCard({
       <div className="truncate text-label font-medium text-foreground">{resolved?.title || attachment.name}</div>
       {detail && <div className="truncate font-mono text-[11.5px] text-muted-foreground-2">{detail}</div>}
       {(to || url) && (
-        <Button variant="ghost"
+        <button
           type="button"
           onMouseDown={open}
           className={cn(
@@ -152,7 +151,7 @@ export function MentionHoverCard({
         >
           Open
           <ArrowUpRight className="size-3" />
-        </Button>
+        </button>
       )}
     </div>
   );

@@ -1,8 +1,7 @@
 import * as React from "react";
 import { ChevronRight } from "lucide-react";
 import { useConnectors } from "@ton618/core";
-import {
-  Button, DotGridLoader, LarkLogo, Skeleton, cn } from "@ton618/ui";
+import { DotGridLoader, LarkLogo, Skeleton, cn } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import {
   botLarkConnectors,
@@ -33,7 +32,7 @@ export function BotMessagingSummary({ botId }: { botId: string }): React.JSX.Ele
       {connectorsQuery.isLoading ? (
         <MessagingRowSkeleton />
       ) : (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => openCaptainSettings(botId, "integrations")}
           aria-label={first ? `Lark: ${first.lark?.botName || first.name}, ${view?.label}. Manage` : "Lark: not connected. Connect"}
@@ -57,7 +56,7 @@ export function BotMessagingSummary({ botId }: { botId: string }): React.JSX.Ele
             )}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </Button>
+        </button>
       )}
     </section>
   );

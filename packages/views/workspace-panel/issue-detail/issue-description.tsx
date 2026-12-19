@@ -83,13 +83,13 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
 
   if (!description) {
     return (
-      <Button variant="ghost"
+      <button
         type="button"
         onClick={startEdit}
         className="w-fit cursor-pointer text-caption text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
       >
         Add a description…
-      </Button>
+      </button>
     );
   }
 
@@ -116,7 +116,7 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
         />
       </div>
       {overflows && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           className="inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
@@ -125,16 +125,16 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
           <ChevronDown
             className={cn("size-3 transition-transform duration-150", expanded && "rotate-180")}
           />
-        </Button>
+        </button>
       )}
-      <Button variant="ghost"
+      <button
         type="button"
         onClick={startEdit}
         className="absolute -top-1 right-0 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-panel px-1.5 text-micro text-muted-foreground-2 opacity-0 shadow-plate transition-opacity group-hover/desc:opacity-100 hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100"
       >
         <Pencil className="size-3" />
         Edit
-      </Button>
+      </button>
     </div>
   );
 }

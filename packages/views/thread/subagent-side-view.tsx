@@ -28,13 +28,11 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
-  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   ErrorBoundary,
-  IconButton,
   MarkerDivider,
   SideSheet,
   DurationRoll,
@@ -407,8 +405,9 @@ function SubagentOverview({
                 </span>
               </div>
               {running && !isSynthesized && !readOnly && (
-                <IconButton
-                  type="button" label={`Stop ${name}`} size="icon-xs"
+                <button
+                  type="button"
+                  aria-label={`Stop ${name}`}
                   title="Stop subagent"
                   disabled={pending}
                   onClick={(e) => {
@@ -418,7 +417,7 @@ function SubagentOverview({
                   className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
                 >
                   <Square className="size-2.5 fill-current" />
-                </IconButton>
+                </button>
               )}
             </div>
             {children.length > 0 && (
@@ -824,8 +823,8 @@ function SubagentConversation({
           ) : null}
           <span className="flex-1" />
           {actions.canStop && !readOnly && (
-            <Button
-              type="button" variant="secondary" size="xs"
+            <button
+              type="button"
               onClick={() => stop(task.taskId)}
               disabled={stopPending}
               data-slot="subagent-stop"
@@ -833,11 +832,11 @@ function SubagentConversation({
             >
               <Square className="size-2.5 fill-current" />
               <span>{stopPending ? "Stopping…" : "Stop"}</span>
-            </Button>
+            </button>
           )}
           {actions.canResume && !readOnly && (
-            <Button
-              type="button" variant="secondary" size="xs"
+            <button
+              type="button"
               onClick={handleResume}
               disabled={resumeTask.isPending}
               data-slot="subagent-resume"
@@ -845,7 +844,7 @@ function SubagentConversation({
             >
               <Play className="size-2.5 fill-current" />
               <span>{resumeTask.isPending ? "Resuming…" : "Resume"}</span>
-            </Button>
+            </button>
           )}
         </div>
         <div className="flex h-[18px] min-w-0 items-center gap-1.5 pl-[18px] text-[11.5px] text-muted-foreground-3 tabular-nums">
@@ -937,22 +936,23 @@ function SubagentConversation({
                 <span className="font-medium text-muted-foreground-2">Prompt</span>
                 {shortTime && <span className="tabular-nums">{shortTime}</span>}
                 <span className="flex-1" />
-                <IconButton
+                <button
                   type="button"
-                  onClick={handleCopyPrompt} label="Copy prompt" size="icon-xs"
+                  onClick={handleCopyPrompt}
+                  aria-label="Copy prompt"
                   title="Copy prompt"
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 transition-[opacity,color] group-hover/subprompt:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                 >
                   {copiedPrompt ? <Check className="size-3" /> : <Copy className="size-3" />}
-                </IconButton>
+                </button>
               </div>
               <div className="rounded-2xl bg-secondary/75 px-4 py-3 text-[13.5px] leading-[1.6] text-foreground">
                 <div className="whitespace-pre-wrap break-words">
                   {promptExpanded ? prompt : promptPreview.preview}
                 </div>
                 {promptPreview.truncated && (
-                  <Button
-                    type="button" variant="ghost" size="xs"
+                  <button
+                    type="button"
                     onClick={() => setPromptExpanded((v) => !v)}
                     aria-expanded={promptExpanded}
                     className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground-2 transition-colors hover:text-foreground"
@@ -964,7 +964,7 @@ function SubagentConversation({
                         promptExpanded && "rotate-180",
                       )}
                     />
-                  </Button>
+                  </button>
                 )}
               </div>
             </div>
@@ -975,8 +975,8 @@ function SubagentConversation({
           )}
 
           {hiddenCount > 0 && (
-            <Button
-              type="button" variant="ghost" size="xs"
+            <button
+              type="button"
               onClick={() => setEarlierExpanded(true)}
               className="inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
             >
@@ -984,7 +984,7 @@ function SubagentConversation({
               <span className="tabular-nums">
                 Show {hiddenCount} earlier {hiddenCount === 1 ? "item" : "items"}
               </span>
-            </Button>
+            </button>
           )}
 
           {/* Step log, messages and child subagents in time order */}
@@ -1070,9 +1070,10 @@ function SubagentConversation({
                 />
               </div>
               <div className="flex h-6 items-center gap-1 px-1 text-[11.5px] text-muted-foreground-3">
-                <IconButton
+                <button
                   type="button"
-                  onClick={handleCopyResult} label="Copy subagent response" size="icon-xs"
+                  onClick={handleCopyResult}
+                  aria-label="Copy subagent response"
                   title="Copy response"
                   className="-ml-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
                 >
@@ -1081,7 +1082,7 @@ function SubagentConversation({
                   ) : (
                     <Copy className="size-[13px]" />
                   )}
-                </IconButton>
+                </button>
                 {formatShortTime(task.completedAt) && (
                   <span className="tabular-nums">{formatShortTime(task.completedAt)}</span>
                 )}
@@ -1116,7 +1117,8 @@ function SubagentConversation({
             <QuestionTray
               threadId={threadId}
               block={activeQuestion}
-              harness={harness} variant="inline"
+              harness={harness}
+              variant="inline"
               className="mt-2"
             />
           )}
@@ -1131,8 +1133,8 @@ function SubagentConversation({
           showScrollEnd ? "opacity-100" : "opacity-0",
         )}
       >
-          <Button
-          type="button" variant="secondary" size="sm"
+        <button
+          type="button"
           tabIndex={showScrollEnd ? 0 : -1}
           onClick={() => scrollToEnd("smooth")}
           className={cn(
@@ -1142,7 +1144,7 @@ function SubagentConversation({
         >
           <ArrowDown className="size-3.5 text-muted-foreground-2" />
           <span>Scroll to end</span>
-        </Button>
+        </button>
       </div>
     </div>
   );
@@ -1303,13 +1305,14 @@ export function SubagentSideView({
           className="relative z-10 flex h-11 shrink-0 items-center gap-1 bg-panel px-2"
         >
           {isFullscreen && (
-            <IconButton
+            <button
               type="button"
-              onClick={onClose} label="Back to thread" size="icon-sm"
+              onClick={onClose}
+              aria-label="Back to thread"
               className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
             >
               <ChevronLeft className="size-4" />
-            </IconButton>
+            </button>
           )}
 
           <div
@@ -1317,8 +1320,8 @@ export function SubagentSideView({
             aria-label="Subagent tabs"
             className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
-            <Button
-              type="button" variant="ghost" shape="square"
+            <button
+              type="button"
               role="tab"
               aria-selected={activeTab.kind === "overview"}
               onClick={() => setActiveTab({ kind: "overview" })}
@@ -1331,7 +1334,7 @@ export function SubagentSideView({
             >
               <List className="size-3.5 shrink-0" />
               <span>Overview</span>
-            </Button>
+            </button>
 
             {openTabIds.map((id) => {
               const info = resolveTab(id);
@@ -1358,17 +1361,18 @@ export function SubagentSideView({
                       : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                   )}
                 >
-                  <Button
-                    type="button" variant="ghost" shape="square"
+                  <button
+                    type="button"
                     onClick={() => openTaskTab(id)}
                     title={tooltip}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 outline-none"
                   >
                     <SubagentStatusIndicator status={status} size={11} />
                     <span className="truncate">{label}</span>
-                  </Button>
-                  <IconButton
-                    type="button" label={`Close ${label} tab`} size="icon-xs"
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close ${label} tab`}
                     onClick={(e) => {
                       e.stopPropagation();
                       closeTaskTab(id);
@@ -1381,7 +1385,7 @@ export function SubagentSideView({
                     )}
                   >
                     <X className="size-2.5" />
-                  </IconButton>
+                  </button>
                 </div>
               );
             })}
@@ -1390,8 +1394,9 @@ export function SubagentSideView({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <IconButton
-                      type="button" label="Open subagent tab" size="icon-xs"
+                    <button
+                      type="button"
+                      aria-label="Open subagent tab"
                       title="Open subagent tab"
                       className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
                     />
@@ -1437,9 +1442,10 @@ export function SubagentSideView({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <IconButton
+                    <button
                       type="button"
-                      onClick={() => setExpanded((v) => !v)} label={expanded ? "Restore pane width" : "Expand pane"} size="icon-sm"
+                      onClick={() => setExpanded((v) => !v)}
+                      aria-label={expanded ? "Restore pane width" : "Expand pane"}
                       className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
                     />
                   }
@@ -1504,13 +1510,13 @@ export function SubagentSideView({
               This subagent isn't in the loaded thread.
             </p>
             <div className="flex justify-center">
-              <Button
-                type="button" variant="ghost" size="xs"
+              <button
+                type="button"
                 onClick={() => setActiveTab({ kind: "overview" })}
                 className="h-7 cursor-pointer rounded-md px-2.5 text-[12px] text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
               >
                 Back to Overview
-              </Button>
+              </button>
             </div>
           </SideSheetBody>
         )}
@@ -1532,7 +1538,8 @@ export function SubagentSideView({
     <SideSheet
       onClose={onClose}
       presentation={presentation}
-      defaultWidth={520} label="Subagents"
+      defaultWidth={520}
+      label="Subagents"
       data-slot="subagent-side-view"
       className={cn(
         presentation === "docked" && expanded && "!w-[min(760px,58%)] !max-w-[58%]",
