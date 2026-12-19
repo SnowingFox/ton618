@@ -19,7 +19,8 @@
     "build:site": "bun --filter @ton618/site build",
     "build:docs": "bun --filter @ton618/docs build",
     "typecheck": "bun --filter '@ton618/*' typecheck",
-    "test": "bun test packages/ui packages/core packages/views apps/cli"
+    "test": "bun run check:ui-primitives && bun test packages/ui packages/core packages/views apps/cli",
+    "check:ui-primitives": "bun scripts/check-ui-primitives.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

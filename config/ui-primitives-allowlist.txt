@@ -1,0 +1,4 @@
+# Raw controls that are intentionally retained. Format is path|tag|reason.
+# Keep this list narrow and document the product-specific behavior that prevents a shared primitive.
+packages/views/workspace-panel/issue-composer.tsx|textarea|Composer markdown editor requires its own IME and mention caret handling.
+packages/views/workspace-panel/issue-detail/issue-comment-composer.tsx|textarea|Composer markdown editor requires its own IME and mention caret handling.
