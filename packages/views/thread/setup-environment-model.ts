@@ -340,6 +340,10 @@ function sandboxActiveLabel(stepId: string): string | undefined {
       return "Resuming sandbox";
     case "agent_restart":
       return "Restarting agent";
+    case "folder_sync":
+      return "Uploading folder";
+    case "local_changes":
+      return "Applying local changes";
   }
   return undefined;
 }
@@ -388,18 +392,24 @@ export function setupEnvironmentView(
       status.steps && status.steps.length > 0
         ? normalizeServerSteps(status.steps, "ready")
         : synthesizeSteps(status, repo, opts);
+    const resolvedSteps = steps.length > 0 ? steps : synthesizeSteps(status, repo, opts);
+    // Return-to-device change apply (TON-213): render as one restrained Setup line
+    // ("Cloud changes applied · 5 files · 1 conflict (README.md.cloud)").
+    const soleApply =
+      resolvedSteps.length === 1 && resolvedSteps[0]?.id === "cloud_changes_applied" ? resolvedSteps[0] : undefined;
     return {
       phase: "ready",
       rawPhase: "ready",
       repo,
       targetName,
-      title: "Set up environment",
+      title: soleApply ? soleApply.label : "Set up environment",
       ...cloudExtras,
+      ...(soleApply?.detail ? { sandboxNote: soleApply.detail } : {}),
       path: compactCheckoutPath(status.path),
       startedAt: status.startedAt,
       updatedAt: status.updatedAt,
       elapsedMs,
-      steps: steps.length > 0 ? steps : synthesizeSteps(status, repo, opts),
+      steps: resolvedSteps,
     };
   }
 
@@ -503,6 +513,7 @@ const STEP_VERBS: Record<string, readonly [running: string, done: string]> = {
   run: ["Running", "Ran"],
   start: ["Starting", "Started"],
   sync: ["Syncing", "Synced"],
+  upload: ["Uploading", "Uploaded"],
   use: ["Using", "Used"],
   wake: ["Waking", "Woke"],
 };
@@ -566,6 +577,7 @@ function parseMs(value: string | undefined): number | undefined {
 export function resolveSetupAnchor(
   view:
     | Pick<SetupEnvironmentView, "phase" | "startedAt" | "updatedAt" | "elapsedMs" | "continued">
+    & { steps?: readonly Pick<SetupEnvironmentStep, "id">[] }
     | null
     | undefined,
   turns: readonly Pick<TurnRecord, "id" | "status" | "errorCode" | "startedAt" | "completedAt">[],
@@ -601,7 +613,12 @@ export function resolveSetupAnchor(
     if (turnStart === undefined || turnStart > finishedMs + SETUP_ANCHOR_SLACK_MS) continue;
     const live = turn.id === activeTurnId || turn.status === "running" || turn.status === "queued";
     const turnEnd = live ? Number.POSITIVE_INFINITY : (parseMs(turn.completedAt) ?? turnStart);
-    return turnEnd + SETUP_ANCHOR_SLACK_MS >= startedMs ? { kind: "turn", turnId: turn.id } : null;
+    if (turnEnd + SETUP_ANCHOR_SLACK_MS >= startedMs) return { kind: "turn", turnId: turn.id };
+    break;
+  }
+  // Return-to-device change apply happens between turns: keep it visible standalone.
+  if (view.steps?.some((s) => s.id === "cloud_changes_applied")) {
+    return { kind: "standalone" };
   }
   return null;
 }

@@ -78,6 +78,11 @@ type cloudLaunch struct {
 	repoPath string
 	worktree string
 	codeNote string
+	// TON-213: non-git folder copy or carried local git overlay.
+	folderMode  bool
+	gitImported bool
+	gitBaseSHA  string
+	folderBrief string
 	// root is the sandbox's empty workspace when there is no checkout (/workspace; $HOME on a
 	// provider without one, like the local fake).
 	root string
@@ -450,8 +455,12 @@ type cloudInjector struct {
 	worktree string // the thread's worktree in the sandbox ("" = none)
 	// codeNote is why the sandbox has no project code ("" = it has); said once in the Setup
 	// block (the skipped Fetch code step) and once in the agent brief.
-	codeNote string
-	root     string // the sandbox's empty workspace when there is no checkout
+	codeNote    string
+	folderMode  bool
+	gitImported bool
+	gitBaseSHA  string
+	folderBrief string
+	root        string // the sandbox's empty workspace when there is no checkout
 }
 
 func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
@@ -464,6 +473,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	}
 	switch step {
 	case sandbox.StepGitFetch:
+		if handled, err := c.cloudSyncFolderStep(ctx, in); handled {
+			return err
+		}
 		if note := c.cloudNoCodeReason(ctx, proj, in.thread); note.skip != "" {
 			in.codeNote = note.brief
 			in.root = sandboxWorkspaceRoot(ctx, cl.exec)
@@ -519,6 +531,8 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepGitCheckout:
 		branch := strings.TrimSpace(in.thread.Branch)
 		switch {
+		case in.folderMode:
+			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "folder copy uses a sandbox-only git baseline")
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "no code to check out")
 		case branch == "":
@@ -550,6 +564,8 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepCompleted, "", "", "")
 		return nil
+	case sandbox.StepLocalChanges:
+		return c.cloudApplyLocalChangesStep(ctx, in)
 	case sandbox.StepEnvInject:
 		vars := c.cloudEnvVars(ctx, proj)
 		if len(vars) == 0 {
@@ -844,6 +860,14 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
 		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
 	}
+	if cl.folderMode || cl.gitImported {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
+			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+		}
+		return
+	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
 	if branch == "" || branch == def {
@@ -880,6 +904,15 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if err != nil {
 		return "", "", err
 	}
+	cwd := strings.TrimSpace(thread.WorktreePath)
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.Cwd)
+	}
+	if cwd != "" {
+		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
+			return "", "", cerr
+		}
+	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := "main"
 	if thread.ProjectID != "" {
@@ -889,10 +922,6 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	if branch == "" || branch == def {
 		return branch, "", sandbox.ErrProtectedBranch
-	}
-	cwd := strings.TrimSpace(thread.WorktreePath)
-	if cwd == "" {
-		cwd = strings.TrimSpace(thread.Cwd)
 	}
 	if cwd == "" {
 		return branch, "", errors.New("the thread has no checkout in its sandbox")

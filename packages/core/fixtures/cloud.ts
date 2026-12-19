@@ -18,6 +18,7 @@ import type {
   CloudServiceTestResult,
   CloudSize,
   CloudUsage,
+  ThreadCloudChanges,
 } from "../protocol/cloud";
 import type { ThreadCheckoutStatus, TurnRecord } from "../protocol/targets";
 
@@ -962,4 +963,163 @@ export const fixtureCloudUsage: CloudUsage = {
   microsSeries: [0, 56_000, 168_000, 0, 112_000, 148_000, 56_000],
   includedSeconds: 0,
   includedRemaining: 0,
+};
+
+/** TON-213: non-git folder uploaded into a cloud sandbox with skipped secrets. */
+export const fixtureCheckoutFolderUploaded: ThreadCheckoutStatus = {
+  phase: "ready",
+  repo: "ton618-notes",
+  targetId: "tgt-cloud-ws",
+  targetName: "Cloud",
+  path: "/workspace/ton618-notes",
+  startedAt: at(1),
+  updatedAt: at(0),
+  elapsedMs: 12_000,
+  sandbox: {
+    sandboxId: "sbx_folder01",
+    requestId: "req_folder01aaaaaaaaaaaaaaaa",
+    startedFrom: "template",
+    providerLabel: "E2B",
+    serviceName: "default",
+    size: "large",
+  },
+  steps: [
+    { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 140 },
+    { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "E2B · default · Large", durationMs: 920 },
+    { id: "snapshot", label: "Snapshot", status: "skipped", detail: "skipped: no git remote to key a snapshot on" },
+    { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 410 },
+    {
+      id: "folder_sync",
+      label: "Upload folder",
+      status: "completed",
+      detail: "1,234 files · 48 MB · from Studio Mac · 2 secret files skipped",
+      durationMs: 9_800,
+    },
+    { id: "git_checkout", label: "Checkout branch", status: "skipped", detail: "skipped: folder copy uses a sandbox-only git baseline" },
+    { id: "env_inject", label: "Write secrets", status: "skipped", detail: "skipped: no project variables or secrets" },
+    { id: "harness_config", label: "Configure harness", status: "completed", detail: "claude · skills · instructions", durationMs: 320 },
+    { id: "refresh", label: "Run setup", status: "skipped", detail: "skipped: no setup script" },
+    { id: "startup", label: "Startup", status: "skipped", detail: "skipped: no startup entries" },
+  ],
+};
+
+/** TON-213: git project with local commits & uncommitted edits applied via bundle overlay. */
+export const fixtureCheckoutGitOverlay: ThreadCheckoutStatus = {
+  phase: "ready",
+  repo: "acme/web",
+  targetId: "tgt-cloud-ws",
+  targetName: "Cloud",
+  path: "/workspace/web",
+  startedAt: at(1),
+  updatedAt: at(0),
+  elapsedMs: 8_000,
+  sandbox: {
+    sandboxId: "sbx_gitov01",
+    requestId: "req_gitov01aaaaaaaaaaaaaaaaa",
+    startedFrom: "snapshot",
+    snapshotBranch: "main",
+    snapshotCommit: "a1b2c3d4",
+    providerLabel: "E2B",
+    serviceName: "default",
+    size: "large",
+  },
+  steps: [
+    { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 120 },
+    { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "E2B · default · Large", durationMs: 860 },
+    { id: "snapshot", label: "Restore snapshot ton618-acme-web:main", status: "completed", detail: "a1b2c3d · 1.2 GB · 6h old", durationMs: 400 },
+    { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 310 },
+    { id: "git_fetch", label: "Fetch acme/web", status: "completed", detail: "@ a1b2c3d", durationMs: 1_900 },
+    { id: "git_checkout", label: "Switch to ton618/fix-auth", status: "completed", detail: "new from main", durationMs: 280 },
+    {
+      id: "local_changes",
+      label: "Apply local changes",
+      status: "completed",
+      detail: "3 commits · 12 files from Studio Mac · 1 secret file skipped",
+      durationMs: 1_650,
+    },
+    { id: "env_inject", label: "Write secrets", status: "skipped", detail: "skipped: no project variables or secrets" },
+    { id: "harness_config", label: "Configure harness", status: "completed", detail: "claude · skills · instructions", durationMs: 290 },
+    { id: "refresh", label: "Refresh", status: "skipped", detail: "skipped: inputs unchanged" },
+    { id: "startup", label: "Startup", status: "skipped", detail: "skipped: no startup entries" },
+  ],
+};
+
+/** TON-213: over-cap folder refused cleanly before upload. */
+export const fixtureCheckoutFolderOverCap: ThreadCheckoutStatus = {
+  phase: "ready",
+  repo: "ml-dataset",
+  targetId: "tgt-cloud-ws",
+  targetName: "Cloud",
+  path: "/workspace",
+  startedAt: at(1),
+  updatedAt: at(0),
+  elapsedMs: 3_000,
+  sandbox: {
+    sandboxId: "sbx_overcap1",
+    requestId: "req_overcap1aaaaaaaaaaaaaa",
+    startedFrom: "template",
+    noCode: true,
+    noCodeReason: "Folder is 1.2 GB after ignores (cap 250 MB) · add a .gitignore or move big files",
+    providerLabel: "E2B",
+    serviceName: "default",
+    size: "large",
+  },
+  steps: [
+    { id: "sandbox_request", label: "Request sandbox", status: "completed", durationMs: 110 },
+    { id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "E2B · default · Large", durationMs: 880 },
+    { id: "snapshot", label: "Snapshot", status: "skipped", detail: "skipped: no git remote to key a snapshot on" },
+    { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 380 },
+    {
+      id: "folder_sync",
+      label: "Upload folder",
+      status: "skipped",
+      detail: "Folder is 1.2 GB after ignores (cap 250 MB) · add a .gitignore or move big files",
+    },
+    { id: "git_checkout", label: "Checkout branch", status: "skipped", detail: "skipped: no code to check out" },
+    { id: "env_inject", label: "Write secrets", status: "skipped", detail: "skipped: no project variables or secrets" },
+    { id: "harness_config", label: "Configure harness", status: "completed", detail: "claude · skills · instructions", durationMs: 280 },
+    { id: "refresh", label: "Refresh", status: "skipped", detail: "skipped: no code" },
+    { id: "startup", label: "Startup", status: "skipped", detail: "skipped: no startup entries" },
+  ],
+};
+
+/** TON-213: device offline, sandbox restored from cached 7-day folder copy. */
+export const fixtureCheckoutFolderOfflineCopy: ThreadCheckoutStatus = {
+  ...fixtureCheckoutFolderUploaded,
+  steps: fixtureCheckoutFolderUploaded.steps!.map((s) =>
+    s.id === "folder_sync" ? { ...s, detail: "Folder copy from 2h ago (device offline)", durationMs: 2_100 } : s,
+  ),
+};
+
+/** TON-213: Continue on device applied cloud changes with one .cloud conflict. */
+export const fixtureCheckoutCloudChangesApplied: ThreadCheckoutStatus = {
+  phase: "ready",
+  targetId: "tgt-mac",
+  targetName: "Studio Mac",
+  startedAt: at(1),
+  updatedAt: at(0),
+  steps: [
+    {
+      id: "cloud_changes_applied",
+      label: "Cloud changes applied",
+      status: "completed",
+      detail: "5 files · 1 conflict (README.md.cloud)",
+    },
+  ],
+};
+
+/** TON-213: downloadable cloud change set (works even while device is offline and sandbox ended). */
+export const fixtureThreadCloudChanges: ThreadCloudChanges = {
+  threadId: "th-cloud-folder",
+  mode: "folder",
+  hasChanges: true,
+  downloadable: true,
+  pendingApply: true,
+  folderName: "ton618-notes",
+  sourceDeviceName: "Studio Mac",
+  baseUploadedAt: at(120),
+  changesetAt: at(5),
+  changesetBytes: 18_432,
+  summary: { files: 5, bytes: 24_100, secrets: 0 },
+  expiresAt: inMin(7 * 24 * 60),
 };

@@ -814,6 +814,7 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	apiServer.StartAttachmentCleanup(watchCtx)
+	apiServer.StartCloudSyncCleanup(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {

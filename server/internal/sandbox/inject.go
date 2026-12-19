@@ -23,6 +23,7 @@ const (
 	StepAgentBootstrap InjectStep = InjectStep(protocol.CheckoutStepAgentBootstrap)
 	StepGitFetch       InjectStep = InjectStep(protocol.CheckoutStepGitFetch)
 	StepGitCheckout    InjectStep = InjectStep(protocol.CheckoutStepGitCheckout)
+	StepLocalChanges   InjectStep = InjectStep(protocol.CheckoutStepLocalChanges)
 	StepEnvInject      InjectStep = InjectStep(protocol.CheckoutStepEnvInject)
 	StepHarnessConfig  InjectStep = InjectStep(protocol.CheckoutStepHarnessConfig)
 	StepRefresh        InjectStep = InjectStep(protocol.CheckoutStepRefresh)
@@ -30,7 +31,7 @@ const (
 )
 
 // InjectionOrder is the fixed order of injection steps after the daemon is up.
-var InjectionOrder = []InjectStep{StepGitFetch, StepGitCheckout, StepEnvInject, StepHarnessConfig, StepRefresh, StepStartup}
+var InjectionOrder = []InjectStep{StepGitFetch, StepGitCheckout, StepLocalChanges, StepEnvInject, StepHarnessConfig, StepRefresh, StepStartup}
 
 // StepReport is what a step reports for the Setup environment block.
 type StepReport struct {
@@ -78,8 +79,8 @@ func (s *Service) Inject(ctx context.Context, inj Injector, ic *InjectContext) e
 			return ctx.Err()
 		}
 		switch step {
-		case StepGitFetch, StepGitCheckout, StepHarnessConfig:
-			// No checkout means nothing to work on, no harness means nothing runs: fail the start.
+		case StepGitFetch, StepGitCheckout, StepLocalChanges, StepHarnessConfig:
+			// No checkout or failed local handoff means nothing safe to work on; fail the start.
 			return fmt.Errorf("%s: %w", step, err)
 		default:
 			s.logSandbox(ic.Started.Row, "inject %s: %v (continuing)", step, err)

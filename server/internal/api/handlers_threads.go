@@ -169,6 +169,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		TargetID        string `json:"targetId"`
 		MachineID       string `json:"machineId"`
 		RunOn           string `json:"runOn"`           // "cloud" | "target" (cloud sandbox when Cloud is on; legacy lazy cloud machine otherwise)
+		CarryLocal      bool   `json:"carryLocal"`      // explicit opt-in (TON-213): upload local folder / git overlay on first cloud turn
 		MachineSize     string `json:"machineSize"`     // optional size for lazy cloud machine
 		MachineProvider string `json:"machineProvider"` // optional provider for lazy cloud machine
 		Visibility      string `json:"visibility"`      // "workspace" | "private"
@@ -607,6 +608,13 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.CarryLocal && isCloudTargetID(created.TargetID) {
+		s.prepareCloudHandoff(ctx, r, protocol.Thread{
+			ProjectID: created.ProjectID,
+			Cwd:       strings.TrimSpace(in.Cwd),
+			Branch:    strings.TrimSpace(in.Branch),
+		}, created, true)
+	}
 
 	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.
 	// The patch is applied onto the locked issue row (a concurrent edit of other fields
@@ -977,6 +985,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// RunOn "cloud" is "Continue in cloud" (TON-203): the thread moves to the workspace
 		// cloud target. "target" is accepted for symmetry and needs targetId.
 		RunOn *string `json:"runOn"`
+		// CarryLocal (TON-213): defaults true when a person moves a device thread to Cloud
+		// (explicit Continue in cloud); set false to start clean from remote/empty.
+		CarryLocal *bool `json:"carryLocal"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -1262,8 +1273,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
-			// Moved off the cloud: its sandbox ends (the work was pushed at the end of each turn).
-			s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndMoved)
+			// Moved off the cloud: capture folder/overlay changes first, end sandbox, apply to device (TON-213).
+			s.returnCloudThreadToDevice(r.Context(), r, before, updated)
+		} else if !isCloudTargetID(before.TargetID) && isCloudTargetID(updated.TargetID) {
+			// Explicit user-initiated Continue in cloud from a device (TON-213).
+			wantCarry := in.CarryLocal == nil || *in.CarryLocal
+			s.prepareCloudHandoff(r.Context(), r, before, updated, wantCarry)
 		}
 	}
 	if demotedCaptain {

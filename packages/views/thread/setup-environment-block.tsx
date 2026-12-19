@@ -196,7 +196,9 @@ function SetupReadyRow({
         }
         tone="tertiary"
         defaultOpen={defaultOpen}
-        collapsible={view.steps.length > 0}
+        collapsible={
+          view.steps.length > 0 && !(view.steps.length === 1 && view.steps[0]?.id === "cloud_changes_applied")
+        }
       >
         <SetupStepRows steps={view.steps} />
       </CollapsibleStep>

@@ -61,6 +61,11 @@ const (
 	FrameUpdateCheck       = "node.update_check"
 	FrameUpdateCheckResult = "node.update_check.result"
 
+	// FrameCloudSync (server → daemon request, TON-213): pack/receive/read/write/finish/close
+	// for user-initiated folder copies, git bundle overlays, and cloud change sets.
+	FrameCloudSync       = "node.cloud_sync"
+	FrameCloudSyncResult = "node.cloud_sync.result"
+
 	FramePing  = "ping"
 	FramePong  = "pong"
 	FrameError = "error"
