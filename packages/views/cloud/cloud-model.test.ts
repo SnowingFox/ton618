@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { CloudConfig, CloudSandbox, CloudSandboxEvent } from "@ton618/core";
+import type { CloudSandbox, CloudSandboxEvent } from "@ton618/core";
 import {
   runtimeSwitchError,
-  cloudDevicesRow,
+  historyQueryStates,
+  stateFilterLabel,
   cloudEndReasonLabel,
-  cloudFooterState,
   cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
@@ -41,18 +41,24 @@ function ev(id: number, type: string, at: string, extra: Partial<CloudSandboxEve
 }
 
 describe("cloudStateMeta", () => {
-  test("running + busy reads Working with a loader", () => {
-    const meta = cloudStateMeta(sandbox({ busy: true }));
-    expect(meta.label).toBe("Working");
-    expect(meta.live).toBe(true);
+  test("distinguishes a busy turn from idle compute", () => {
+    expect(cloudStateMeta(sandbox({ busy: true })).label).toBe("Running");
+    expect(cloudStateMeta(sandbox()).label).toBe("Idle");
   });
-  test("an unreachable service never reads Failed", () => {
-    expect(cloudStateMeta(sandbox({ display: "paused", unavailable: true })).label).toBe("Unavailable");
-    expect(cloudStateMeta(sandbox({ display: "ended", unavailable: true })).label).toBe("Ended");
+  test("paused, gone, failed and unreachable all sleep until another message", () => {
+    for (const display of ["paused", "ended", "failed", "unavailable"] as const) {
+      expect(cloudStateMeta(sandbox({ display })).label).toBe("Sleeping");
+    }
+    expect(cloudStateMeta(sandbox({ unavailable: true })).label).toBe("Sleeping");
+    expect(cloudStateMeta(null).label).toBe("Sleeping");
   });
-  test("starting is live, paused is not", () => {
-    expect(cloudStateMeta(sandbox({ display: "starting" })).live).toBe(true);
-    expect(cloudStateMeta(sandbox({ display: "paused" })).live).toBe(false);
+  test("the active turn bridges startup, failover, and the ready event before a sandbox refresh", () => {
+    expect(cloudStateMeta(sandbox({ display: "starting" })).label).toBe("Waking");
+    for (const stage of ["requesting", "starting", "resuming", "connecting", "unavailable"] as const) {
+      expect(cloudStateMeta(sandbox({ display: "paused" }), stage).label).toBe("Waking");
+    }
+    expect(cloudStateMeta(null, "ready").label).toBe("Running");
+    expect(cloudStateMeta(null, "failed").label).toBe("Sleeping");
   });
 });
 
@@ -155,52 +161,15 @@ describe("cloudTimeline", () => {
 describe("filters", () => {
   test("round-trip through the URL", () => {
     const f = parseCloudFilters(new URLSearchParams("state=running,paused,bogus&range=24h"));
-    expect(f).toEqual({ states: ["running", "paused"], range: "24h", projectId: undefined });
-    expect(serializeCloudFilters(f)).toEqual({ state: "running,paused", range: "24h" });
+    expect(f).toEqual({ states: ["running", "sleeping"], range: "24h", projectId: undefined });
+    expect(serializeCloudFilters(f)).toEqual({ state: "running,sleeping", range: "24h" });
     expect(serializeCloudFilters({ states: [], range: "7d" })).toEqual({});
   });
-});
-
-describe("devices row and footer", () => {
-  const config = (extra: Partial<CloudConfig> = {}): CloudConfig => ({
-    enabled: true,
-    provider: {
-      id: "e2b",
-      label: "E2B",
-      available: true,
-      isolation: "microvm",
-      pause: true,
-      memoryPause: true,
-      snapshots: true,
-      memorySnapshot: false,
-      metrics: true,
-      logs: true,
-    },
-    sizes: [],
-    defaultSize: "large",
-    limits: {
-      maxRunning: 5,
-      idleAction: "pause",
-      idleAfterSeconds: 300,
-      pausedRetentionSeconds: 604_800,
-      maxRunSeconds: 86_400,
-      snapshotExpireAfterSeconds: 1_209_600,
-    },
-    running: 0,
-    ratePerHourMicros: 330_000,
-    ...extra,
-  });
-  test("no zero counts", () => {
-    expect(cloudDevicesRow(config()).summary).toBe("E2B");
-    expect(cloudDevicesRow(config({ running: 2 })).summary).toBe("E2B · 2 running");
-    expect(cloudDevicesRow(config({ enabled: false })).summary).toBe("Not set up");
-  });
-  test("footer state follows the turn stage first", () => {
-    expect(cloudFooterState(null, "requesting")?.label).toBe("Starting…");
-    expect(cloudFooterState(sandbox({ state: "paused", display: "paused" }), "resuming")?.label).toBe("Resuming…");
-    expect(cloudFooterState(sandbox({ state: "paused", display: "paused" }))?.label).toBe("Paused");
-    expect(cloudFooterState(sandbox({ state: "killed", display: "ended" }))).toBeNull();
-    expect(cloudFooterState(null)).toBeNull();
+  test("state filters match chip wording but send only valid lifecycle states", () => {
+    const { states } = parseCloudFilters(new URLSearchParams("state=working,idle,starting"));
+    expect(stateFilterLabel(states)).toBe("Running, Idle, Waking");
+    expect(historyQueryStates(states)).toEqual(["running", "requested", "creating", "resuming"]);
+    expect(historyQueryStates(["sleeping"])).toBeUndefined();
   });
 });
 
@@ -229,12 +198,6 @@ describe("review nits (captain)", () => {
     ]);
     expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/fix-login @ 5d1e9a0" });
     expect(rows[1]).toMatchObject({ label: "Ended", detail: "Idle timeout · ran 47m 50s" });
-  });
-  test("state dots use muted tones", () => {
-    for (const display of ["failed", "unavailable", "running"] as const) {
-      const meta = cloudStateMeta(sandbox({ display, unavailable: display === "unavailable" }));
-      expect(meta.dotClass).toMatch(/\/\d{2}$/);
-    }
   });
 });
 

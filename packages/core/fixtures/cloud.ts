@@ -602,13 +602,23 @@ export const fixtureDetailEndedIdlePrev: CloudSandboxDetail = {
 /** Kept for older imports. */
 export const fixtureDetailKilledRetention = fixtureDetailEndedIdle;
 
-export const fixtureMetrics: CloudSandboxMetric[] = Array.from({ length: 12 }, (_, i) => ({
-  at: at(12 - i),
+export const fixtureMetrics: CloudSandboxMetric[] = Array.from({ length: 20 }, (_, i) => ({
+  at: at((19 - i) * 0.5),
   cpuCount: 4,
-  cpuUsedPct: [6, 18, 42, 61, 38, 22, 15, 33, 71, 54, 20, 12][i] ?? 10,
-  memUsed: (1.1 + i * 0.05) * 1024 ** 3,
+  cpuUsedPct: [8, 14, 29, 44, 58, 49, 34, 22, 18, 31, 64, 72, 55, 41, 28, 36, 48, 39, 24, 19][i] ?? 18,
+  memUsed: (1.2 + i * 0.045) * 1024 ** 3,
   memTotal: 8 * 1024 ** 3,
-  diskUsed: 6.2 * 1024 ** 3,
+  diskUsed: 7.8 * 1024 ** 3,
+  diskTotal: 40 * 1024 ** 3,
+}));
+
+export const fixtureMetricsIdle: CloudSandboxMetric[] = Array.from({ length: 20 }, (_, i) => ({
+  at: at((19 - i) * 0.5),
+  cpuCount: 4,
+  cpuUsedPct: [14, 12, 11, 9, 8, 6, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1][i] ?? 1,
+  memUsed: 0.52 * 1024 ** 3,
+  memTotal: 8 * 1024 ** 3,
+  diskUsed: 7.8 * 1024 ** 3,
   diskTotal: 40 * 1024 ** 3,
 }));
 

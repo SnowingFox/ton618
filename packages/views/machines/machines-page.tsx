@@ -1,14 +1,13 @@
 import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, Cloud, Laptop, Plus } from "lucide-react";
-import { isAdminPrincipal, useCloudConfig, useDevices, useNodes, useTargets, useWhoAmI } from "@ton618/core";
-import { Button, SettingsCard, SettingsSection, Skeleton, cn } from "@ton618/ui";
+import { useCloudConfig, useDevices, useNodes, useTargets } from "@ton618/core";
+import { Button, SettingsCard, SettingsSection, Skeleton } from "@ton618/ui";
 import { AppLink } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
-import { cloudDevicesRow } from "../cloud/cloud-model";
-import { CloudSizeSection } from "../cloud/cloud-size-section";
+import { CloudSizePicker } from "../cloud/cloud-size-picker";
 import {
   AddDeviceDialog,
   ConnectedDeviceRows,
@@ -31,7 +30,7 @@ function SectionActionButton({
 }
 
 /**
- * Devices: one quiet Cloud row (provider, running count, link to Cloud history) and your devices
+ * Devices: one quiet Cloud row (size and link to Cloud history) and your devices
  * (this computer, connected computers and SSH hosts, TON-160: one list, one Add a device). Cloud
  * machines are operator-only since TON-204 and are not listed here.
  */
@@ -64,10 +63,7 @@ export function MachinesPage(): React.JSX.Element {
       <div className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
           <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-6">
-            <div className="flex flex-col gap-3">
-              <CloudDevicesRow />
-              <CloudSizeSection />
-            </div>
+            <CloudDevicesRow />
 
             {/* Your devices (this computer + any connected machines) */}
             <SettingsSection
@@ -112,68 +108,46 @@ export function MachinesPage(): React.JSX.Element {
   );
 }
 
-/**
- * The one quiet Cloud row (TON-204, design §8.2): "☁ Cloud   E2B · 2 running   History ›". No zero
- * counts; "Not set up" when the server has no provider (admins get a pointer to the operator
- * docs). The whole row opens Cloud history. Same height while loading.
- */
+/** Size and History are separate targets, never a button nested inside a link. */
 export function CloudDevicesRow(): React.JSX.Element {
-  const configQuery = useCloudConfig();
-  const whoami = useWhoAmI();
-  const view = cloudDevicesRow(configQuery.data);
-  const isAdmin = isAdminPrincipal(whoami.data);
-  const loading = configQuery.isLoading;
-
-  const body = (
-    <>
-      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] border-[0.5px] border-border-1 bg-secondary/50 text-muted-foreground-1">
+  const { data: config, isLoading, isError } = useCloudConfig();
+  return (
+    <div
+      data-slot="devices-cloud-row"
+      data-enabled={config?.enabled}
+      className="flex h-12 min-w-0 items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-3.5 shadow-card"
+    >
+      <span className="mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] border-[0.5px] border-border-1 bg-secondary/50 text-muted-foreground-1">
         <Cloud className="size-3.5" strokeWidth={1.75} />
       </span>
-      <span className="w-20 shrink-0 text-label font-medium text-foreground">Cloud</span>
-      {loading ? (
-        <Skeleton className="h-3.5 w-28 rounded-[3px]" />
+      <span className="text-label font-medium text-foreground">Cloud</span>
+      <span aria-hidden className="text-muted-foreground-3">·</span>
+      {isLoading ? (
+        <>
+          <Skeleton className="h-3.5 w-10 rounded-[3px]" />
+          <Skeleton className="ml-auto h-3.5 w-14 rounded-[3px]" />
+        </>
+      ) : config?.enabled ? (
+        <>
+          <CloudSizePicker config={config} />
+          {config.provider && !config.provider.available && (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+              <span aria-hidden className="text-muted-foreground-3">·</span>
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-fg/60" />
+              <span className="truncate">{config.provider.problem || "Unavailable"}</span>
+            </span>
+          )}
+          <AppLink
+            to="/devices/cloud"
+            className="ml-auto inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md px-1 text-caption text-muted-foreground-2 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+          >
+            History
+            <ChevronRight className="size-3.5" />
+          </AppLink>
+        </>
       ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-2 text-caption text-muted-foreground-2">
-          <span className="truncate tabular-nums">{view.summary}</span>
-          {view.problem && (
-            <>
-              <span aria-hidden className="text-muted-foreground-3">·</span>
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-fg/60" />
-                <span className="truncate">{view.problem}</span>
-              </span>
-            </>
-          )}
-          {!view.enabled && isAdmin && (
-            <>
-              <span aria-hidden className="text-muted-foreground-3">·</span>
-              <span className="truncate text-muted-foreground-3">Set TON618_CLOUD_PROVIDER to turn it on</span>
-            </>
-          )}
-        </span>
+        <span className="truncate text-caption text-muted-foreground-2">{isError ? "Unavailable" : "Not set up"}</span>
       )}
-      {(view.enabled || loading) && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground-2 transition-colors group-hover/cloud:text-foreground">
-          History
-          <ChevronRight className="size-3.5" />
-        </span>
-      )}
-    </>
-  );
-
-  const rowClass =
-    "group/cloud flex h-12 w-full min-w-0 items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-3.5 shadow-card outline-none";
-  return view.enabled || loading ? (
-    <AppLink
-      to="/devices/cloud"
-      data-slot="devices-cloud-row"
-      className={cn(rowClass, "cursor-pointer transition-colors duration-100 hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25")}
-    >
-      {body}
-    </AppLink>
-  ) : (
-    <div data-slot="devices-cloud-row" data-enabled="false" className={rowClass}>
-      {body}
     </div>
   );
 }
