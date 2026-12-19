@@ -12,6 +12,8 @@ import {
   GitPullRequest,
   Globe,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
   PanelRightClose,
   Play,
   Plug,
@@ -33,9 +35,7 @@ import {
   useShellStore,
   useTargetGit,
   useTargets,
-  useThread,
   useThreadAccess,
-  useThreadLiveStatus,
   useThreadPRs,
   useWakeMachine,
   type Flow,
@@ -57,7 +57,6 @@ import {
   MENU_ROW_CLASS,
   ErrorBoundary,
   SideSheet,
-  Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -99,15 +98,19 @@ import { SetupTab } from "./setup-tab";
 import { isLegacySideChatId, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import { SideThreadView } from "./side-thread-view";
+import { OpenFullThreadButton, PaneThreadTab } from "./pane-thread-tab";
+import { PaneThreadView } from "./pane-thread-view";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
   isFlowTabId,
   isIssueTabId,
   isSideTabId,
+  isThreadTabId,
   parseFlowTabId,
   parseIssueTabId,
   parseSideTabId,
+  parseThreadTabId,
   useThreadWorkspacePanelState,
   type IssueTabRef,
   useWorkspacePanelStore,
@@ -208,45 +211,6 @@ function FlowTabLabelLoaded({ flow }: { flow: Flow }): React.JSX.Element {
   );
 }
 
-/**
- * A side thread tab (TON-163): its title ("Untitled thread" until auto-titled), with the pixel
- * loader while it works. Old local /btw side chats (ids `side_…`) keep their own label.
- */
-function SideTabLabel({
-  threadId,
-  sideId,
-}: {
-  threadId: string;
-  sideId: string;
-}): React.JSX.Element {
-  if (isLegacySideChatId(sideId)) {
-    return <LegacySideChatTabLabel threadId={threadId} sideId={sideId} />;
-  }
-  return <SideThreadTabLabel sideThreadId={sideId} />;
-}
-
-function SideThreadTabLabel({ sideThreadId }: { sideThreadId: string }): React.JSX.Element {
-  const query = useThread(sideThreadId);
-  const side = query.data?.thread;
-  const live = useThreadLiveStatus(sideThreadId, side?.status);
-  const working = Boolean(query.data?.liveActive) || live === "running";
-  const title = side && side.title && side.title !== "New Thread" ? side.title : "Untitled thread";
-  return (
-    <span className="flex max-w-[150px] items-center gap-1" title={title}>
-      {working ? (
-        <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
-      ) : (
-        <GitFork className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      )}
-      {side || !query.isLoading ? (
-        <span key={title} className="animate-crossfade-in truncate whitespace-nowrap">{title}</span>
-      ) : (
-        <Skeleton className="h-3 w-20 rounded-sm" />
-      )}
-    </span>
-  );
-}
-
 function LegacySideChatTabLabel({
   threadId,
   sideId,
@@ -325,6 +289,9 @@ export function WorkspacePanel({
   const presence = usePresence(open ? true : null, PANEL_EXIT_MS);
   const workspacePanelWidth = useShellStore((s) => s.workspacePanelWidth);
   const setWorkspacePanelWidth = useShellStore((s) => s.setWorkspacePanelWidth);
+  const workspacePanelExpanded = useShellStore((s) => s.workspacePanelExpanded);
+  const setWorkspacePanelExpanded = useShellStore((s) => s.setWorkspacePanelExpanded);
+  const toggleWorkspacePanelExpanded = useShellStore((s) => s.toggleWorkspacePanelExpanded);
 
   const defaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
@@ -339,10 +306,9 @@ export function WorkspacePanel({
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
-  const openSideTab = useWorkspacePanelStore((s) => s.openSideTab);
   const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
+  const closeThreadTab = useWorkspacePanelStore((s) => s.closeThreadTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
-  const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -455,25 +421,50 @@ export function WorkspacePanel({
     : undefined;
   const boundMachineMeta = boundMachine ? machineStatusMeta(boundMachine) : undefined;
 
-  // Keep the selected tab in view when the strip overflows (narrow panels, many issue tabs).
+  // Keep the selected tab in view when the strip overflows (narrow panels, many thread/issue tabs),
+  // including when any tab grows (e.g. issue count badge or thread title finishing its load).
   const selectedTab = panelState.activeTab;
+  const stripShape = `${panelState.openTabs.join("|")}:${openIssueCount}:${integrationAttention}`;
+  const prevMountedForScrollRef = React.useRef(false);
   React.useLayoutEffect(() => {
+    const wasMounted = prevMountedForScrollRef.current;
+    prevMountedForScrollRef.current = mounted;
     const strip = stripRef.current;
-    if (!mounted || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    const el = strip.querySelector<HTMLElement>(`[data-indicator-key="${CSS.escape(selectedTab)}"]`);
-    if (!el) return;
-    const left = el.offsetLeft - TAB_SCROLL_MARGIN;
-    const right = el.offsetLeft + el.offsetWidth + TAB_SCROLL_MARGIN - strip.clientWidth;
-    const target = left < strip.scrollLeft ? left : right > strip.scrollLeft ? right : null;
-    if (target === null) return;
-    strip.scrollTo({ left: Math.max(0, target), behavior: prefersReducedMotion() ? "auto" : "smooth" });
-  }, [mounted, selectedTab]);
+    if (!mounted || !strip) return;
+    const alignSelected = (instant: boolean) => {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      const el = strip.querySelector<HTMLElement>(`[data-indicator-key="${CSS.escape(selectedTab)}"]`);
+      if (!el) return;
+      const elRight = el.offsetLeft + el.offsetWidth;
+      const isLast = elRight >= strip.scrollWidth - 4;
+      const left = el.offsetLeft - TAB_SCROLL_MARGIN;
+      const right = elRight + TAB_SCROLL_MARGIN - strip.clientWidth;
+      const target = isLast
+        ? strip.scrollWidth
+        : right > strip.scrollLeft
+          ? right
+          : left < strip.scrollLeft
+            ? left
+            : null;
+      if (target === null) return;
+      if (instant || prefersReducedMotion()) {
+        strip.scrollLeft = Math.max(0, target);
+      } else {
+        strip.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+      }
+    };
+    alignSelected(!wasMounted);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => alignSelected(true));
+    ro.observe(strip);
+    strip.querySelectorAll("[data-tab]").forEach((n) => ro.observe(n));
+    return () => ro.disconnect();
+  }, [mounted, selectedTab, stripShape]);
 
   // At the default panel width the resident tabs and "+" must fit without clipping (TON-176):
   // if the strip would still overflow after the tighter padding, Integrations (the last resident
   // tab) shows its icon. The decision uses the tab's full-label width in both forms, so it never
   // flips back and forth; when even the icon doesn't fit, the strip scrolls with its edge fade.
-  const stripShape = `${panelState.openTabs.join("|")}:${openIssueCount}:${integrationAttention}`;
   React.useLayoutEffect(() => {
     const wrap = stripWrapRef.current;
     const strip = stripRef.current;
@@ -502,16 +493,27 @@ export function WorkspacePanel({
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
-  const activeTab: WorkspacePanelTabId =
+  // Never show the current main thread inside its own right pane (no self-nesting loop).
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot).filter(
+    (tab) => !(isThreadTabId(tab) && parseThreadTabId(tab) === threadId),
+  );
+  const rawActiveTab: WorkspacePanelTabId =
     isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
       : panelState.activeTab;
+  const activeTab: WorkspacePanelTabId =
+    isThreadTabId(rawActiveTab) && parseThreadTabId(rawActiveTab) === threadId
+      ? "overview"
+      : rawActiveTab;
   // Roving tabindex: the selected tab is the tablist's one Tab stop (the first tab if none is).
   const rovingTab = visibleTabs.includes(activeTab) ? activeTab : visibleTabs[0];
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+  const activeThreadId = isThreadTabId(activeTab) ? parseThreadTabId(activeTab) : null;
+  const openFullThreadId =
+    activeThreadId ??
+    (activeSideId && !isLegacySideChatId(activeSideId) ? activeSideId : null);
   const menuEntries = panelAddMenuEntries({
     isBot,
     visibleTabs,
@@ -548,22 +550,24 @@ export function WorkspacePanel({
       width={workspacePanelWidth}
       defaultWidth={WORKSPACE_PANEL_WIDTH_DEFAULT}
       onWidthChange={setWorkspacePanelWidth}
+      expanded={workspacePanelExpanded}
+      onExpandedChange={setWorkspacePanelExpanded}
       exiting={leaving}
       label={isBot ? "Captain workspace panel" : "Workspace panel"}
       data-slot="workspace-panel"
       className={cn(!leaving && "glass-workspace-panel-enter", className)}
     >
-      {/* Hairline h-11 tab bar aligned cleanly with TopBar */}
+      {/* Sticky hairline 44px tab bar aligned cleanly with TopBar */}
       <div
         data-slot="workspace-panel-tabbar"
-        className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
+        className="@container/wtabs sticky top-0 z-10 flex h-11 min-h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 bg-panel px-2"
       >
         {isFullscreen && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to thread"
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
           >
             <ChevronLeft className="size-4" />
           </button>
@@ -580,17 +584,49 @@ export function WorkspacePanel({
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
             activeKey={activeTab}
-            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+            className="inset-y-0 my-auto h-7 rounded-[4px] bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
           />
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
             const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
+            const threadRef = isThreadTabId(tab) ? parseThreadTabId(tab) : null;
+            const selected = activeTab === tab;
+            const roving = tab === rovingTab;
+
+            if (threadRef) {
+              return (
+                <PaneThreadTab
+                  key={tab}
+                  tab={tab}
+                  targetThreadId={threadRef}
+                  selected={selected}
+                  roving={roving}
+                  onSelect={() => setActiveTab(threadId, tab, defaults)}
+                  onClose={() => closeThreadTab(threadId, threadRef, defaults)}
+                />
+              );
+            }
+
+            if (sideRef && !isLegacySideChatId(sideRef)) {
+              return (
+                <PaneThreadTab
+                  key={tab}
+                  tab={tab}
+                  targetThreadId={sideRef}
+                  isSideThread
+                  selected={selected}
+                  roving={roving}
+                  onSelect={() => setActiveTab(threadId, tab, defaults)}
+                  onClose={() => closeSideTab(threadId, sideRef, defaults)}
+                />
+              );
+            }
+
             const meta =
               issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
             if (!issueRef && !sideRef && !flowRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
-            const selected = activeTab === tab;
+            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side chat" : "Tab");
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
@@ -604,8 +640,21 @@ export function WorkspacePanel({
                 data-indicator-key={tab}
                 data-compact={compact ? "true" : undefined}
                 title={compact ? label : undefined}
+                onAuxClick={
+                  closeable
+                    ? (e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          if (issueRef) closeIssueTab(threadId, issueRef, defaults);
+                          else if (sideRef) closeSideTab(threadId, sideRef, defaults);
+                          else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
+                          else closeTab(threadId, tab, defaults);
+                        }
+                      }
+                    : undefined
+                }
                 className={cn(
-                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
+                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-[4px] text-[12px] font-medium transition-colors",
                   // Under 440px of tab bar (the 400px default panel) the padding tightens so the
                   // five resident tabs and "+" fit; narrower still, the strip scrolls (TON-176).
                   closeable ? "pl-2 pr-1 @max-[440px]/wtabs:pl-1.5" : "px-2 @max-[440px]/wtabs:px-1.5",
@@ -618,7 +667,7 @@ export function WorkspacePanel({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  tabIndex={tab === rovingTab ? 0 : -1}
+                  tabIndex={roving ? 0 : -1}
                   onClick={() => setActiveTab(threadId, tab, defaults)}
                   onKeyDown={handleTabArrowKey}
                   className="flex cursor-pointer items-center gap-1.5 outline-none"
@@ -626,7 +675,7 @@ export function WorkspacePanel({
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
                   ) : sideRef ? (
-                    <SideTabLabel threadId={threadId} sideId={sideRef} />
+                    <LegacySideChatTabLabel threadId={threadId} sideId={sideRef} />
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
                   ) : (
@@ -684,7 +733,7 @@ export function WorkspacePanel({
                   aria-label="Open panel view"
                   title="Open view"
                   data-slot="workspace-panel-add"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
                 />
               }
             >
@@ -759,23 +808,59 @@ export function WorkspacePanel({
           </DropdownMenu>
         </div>
 
-        {/* Collapse button */}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Hide workspace panel"
-                data-slot="workspace-panel-collapse"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-              />
-            }
-          >
-            <PanelRightClose className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Hide panel</TooltipContent>
-        </Tooltip>
+        {/* Trailing header actions: Open full (for thread/side-thread tabs), Expand pane, Close pane */}
+        <div
+          data-slot="workspace-panel-actions"
+          className="flex shrink-0 items-center gap-0.5"
+        >
+          {openFullThreadId && (
+            <OpenFullThreadButton targetThreadId={openFullThreadId} />
+          )}
+
+          {presentation === "docked" && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={toggleWorkspacePanelExpanded}
+                    aria-label={workspacePanelExpanded ? "Restore panel width" : "Expand panel"}
+                    aria-pressed={workspacePanelExpanded}
+                    data-slot="workspace-panel-expand"
+                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                  />
+                }
+              >
+                {workspacePanelExpanded ? (
+                  <Minimize2 className="size-3.5" />
+                ) : (
+                  <Maximize2 className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {workspacePanelExpanded ? "Restore width" : "Expand pane"}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {/* Collapse button */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Hide workspace panel"
+                  data-slot="workspace-panel-collapse"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                />
+              }
+            >
+              <PanelRightClose className="size-4" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Hide panel</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
 
       {/* Tab Body */}
@@ -899,6 +984,17 @@ export function WorkspacePanel({
                 parent={thread}
                 onOpenParent={onFocusMainThread}
                 onNewSideThread={onNewSideThread ? (q) => onNewSideThread(q) : undefined}
+              />
+            </ErrorBoundary>
+          )}
+
+          {activeThreadId && (
+            <ErrorBoundary resetKeys={[activeThreadId]} title="Couldn't show this thread">
+              <PaneThreadView
+                key={activeThreadId}
+                paneThreadId={activeThreadId}
+                onOpenIssue={handleOpenIssue}
+                onOpenThread={onNavigateThread}
               />
             </ErrorBoundary>
           )}

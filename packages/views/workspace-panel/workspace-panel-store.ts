@@ -25,7 +25,15 @@ export type SideTabId = `side:${string}`;
 /** A captain flow opened as its own closable tab: `flow:<id or code>`. */
 export type FlowTabId = `flow:${string}`;
 
-export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | FlowTabId;
+/** Another full thread opened as its own interactive closable tab: `thread:<threadId>`. */
+export type ThreadTabId = `thread:${string}`;
+
+export type WorkspacePanelTabId =
+  | WorkspacePanelTab
+  | IssueTabId
+  | SideTabId
+  | FlowTabId
+  | ThreadTabId;
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
@@ -49,6 +57,21 @@ export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 const ISSUE_TAB_PREFIX = "issue:";
 const SIDE_TAB_PREFIX = "side:";
 const FLOW_TAB_PREFIX = "flow:";
+const THREAD_TAB_PREFIX = "thread:";
+
+export function threadTabId(targetThreadId: string): ThreadTabId {
+  return `${THREAD_TAB_PREFIX}${targetThreadId.trim()}`;
+}
+
+export function isThreadTabId(tab: string): tab is ThreadTabId {
+  return tab.startsWith(THREAD_TAB_PREFIX) && tab.length > THREAD_TAB_PREFIX.length;
+}
+
+/** The target thread id of an opened thread tab, or null for any other tab. */
+export function parseThreadTabId(tab: string): string | null {
+  if (!isThreadTabId(tab)) return null;
+  return tab.slice(THREAD_TAB_PREFIX.length) || null;
+}
 
 export function flowTabId(flowIdOrCode: string): FlowTabId {
   return `${FLOW_TAB_PREFIX}${flowIdOrCode.trim()}`;
@@ -105,7 +128,8 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
     (isWorkspacePanelTab(tab) ||
       (isIssueTabId(tab) && tab.trim() === tab) ||
       (isSideTabId(tab) && tab.trim() === tab) ||
-      (isFlowTabId(tab) && tab.trim() === tab))
+      (isFlowTabId(tab) && tab.trim() === tab) ||
+      (isThreadTabId(tab) && tab.trim() === tab))
   );
 }
 
@@ -317,6 +341,30 @@ export function closeSideTabState(
   return closeWorkspacePanelTabState(prev, sideTabId(clean));
 }
 
+/**
+ * Open another full thread as an interactive pane tab (`thread:<id>`).
+ * Guards against opening the current main thread inside its own right pane (no self-nesting).
+ */
+export function openThreadTabState(
+  prev: WorkspacePanelThreadState,
+  targetThreadId: string,
+  currentThreadId?: string,
+): WorkspacePanelThreadState {
+  const clean = targetThreadId.trim();
+  if (!clean) return prev;
+  if (currentThreadId && clean === currentThreadId.trim()) return prev;
+  return openWorkspacePanelTabState(prev, threadTabId(clean));
+}
+
+export function closeThreadTabState(
+  prev: WorkspacePanelThreadState,
+  targetThreadId: string,
+): WorkspacePanelThreadState {
+  const clean = targetThreadId.trim();
+  if (!clean) return prev;
+  return closeWorkspacePanelTabState(prev, threadTabId(clean));
+}
+
 /** Tabs that only exist on captain (bot) panels. */
 export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "setup",
@@ -466,13 +514,20 @@ export function partializeWorkspacePanelState(
   return { byThread: out };
 }
 
-function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | null {
+function sanitizePersistedEntry(
+  value: unknown,
+  ownerThreadId?: string,
+): WorkspacePanelThreadState | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (!Array.isArray(raw.openTabs)) return null;
   const tabs: WorkspacePanelTabId[] = ["overview"];
   for (const tab of raw.openTabs) {
     if (!isWorkspacePanelTabId(tab) || tabs.includes(tab)) continue;
+    // Never restore a thread inside its own right pane (no self-nesting loop).
+    if (ownerThreadId && isThreadTabId(tab) && parseThreadTabId(tab) === ownerThreadId) {
+      continue;
+    }
     tabs.push(tab);
   }
   const activeTab =
@@ -507,7 +562,7 @@ export function sanitizePersistedWorkspacePanel(
     Math.max(0, entries.length - WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
   )) {
     if (!threadId) continue;
-    const entry = sanitizePersistedEntry(raw);
+    const entry = sanitizePersistedEntry(raw, threadId);
     if (entry) out[threadId] = entry;
   }
   return out;
@@ -565,6 +620,16 @@ export interface WorkspacePanelStore {
   closeSideTab: (
     threadId: string,
     sideId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  openThreadTab: (
+    threadId: string,
+    targetThreadId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  closeThreadTab: (
+    threadId: string,
+    targetThreadId: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
   openFlowTab: (
@@ -649,6 +714,14 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
         closeSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => closeSideTabState(cur, sideId), defaults),
+        openThreadTab: (threadId, targetThreadId, defaults) =>
+          updateThread(
+            threadId,
+            (cur) => openThreadTabState(cur, targetThreadId, threadId),
+            defaults,
+          ),
+        closeThreadTab: (threadId, targetThreadId, defaults) =>
+          updateThread(threadId, (cur) => closeThreadTabState(cur, targetThreadId), defaults),
         openFlowTab: (threadId, flowIdOrCode, defaults) =>
           updateThread(threadId, (cur) => openFlowTabState(cur, flowIdOrCode), defaults),
         closeFlowTab: (threadId, flowIdOrCode, defaults) =>

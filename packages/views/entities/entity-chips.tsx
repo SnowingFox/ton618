@@ -49,6 +49,11 @@ import {
 } from "../git/pr-badge";
 import { formatPRLabel } from "../git/pr-refs";
 import { useOptionalNavigation } from "../navigation";
+import {
+  handleMiddleAuxClick,
+  handleModifiedLinkClick,
+  useThreadNavigation,
+} from "./thread-navigation-context";
 import { stripMarkdownInline } from "../projects/project-ui";
 import { formatModelDisplayName } from "../thread/thread-metrics";
 import {
@@ -436,6 +441,7 @@ export function IssueHoverCardBody({
   onNavigateThread,
   onOpenExternal,
 }: IssueHoverCardBodyProps): React.JSX.Element {
+  const nav = useOptionalNavigation();
   const effectiveStatus = resolveEffectiveIssueStatus(issue);
   const statusMeta = issueStatusMeta(effectiveStatus);
   const priorityMeta = issuePriorityMeta(issue.priority);
@@ -524,11 +530,20 @@ export function IssueHoverCardBody({
       {hasFooterMeta && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption text-muted-foreground-1">
           {assignee && (assignee.isCaptain ? (
-            <button type="button" onClick={() => onNavigateThread(assignee.id, true)}
-              className="inline-flex min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 text-foreground hover:underline">
+            <a
+              href={`/bots/${assignee.id}`}
+              onClick={(e) => {
+                if (handleModifiedLinkClick(e, `/bots/${assignee.id}`, nav)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onNavigateThread(assignee.id, true);
+              }}
+              onAuxClick={(e) => handleMiddleAuxClick(e, `/bots/${assignee.id}`, nav)}
+              className="inline-flex min-w-0 max-w-[180px] cursor-pointer items-center gap-1.5 text-foreground no-underline hover:underline"
+            >
               <CaptainAvatar avatar={assignee.avatar} name={assignee.name} seed={assignee.id} size={16} />
               <span className="truncate font-medium">{assignee.name}</span>
-            </button>
+            </a>
           ) : (
             <ThreadEntityChip variant="reference" className="max-w-[180px]" onNavigateThread={onNavigateThread}
               thread={{ id: assignee.id, code: assignee.code, title: assignee.name }} />
@@ -598,6 +613,7 @@ export function IssueEntityChip({
 }: IssueEntityChipProps): React.JSX.Element {
   const platform = usePlatform();
   const nav = useOptionalNavigation();
+  const contextOpenThread = useThreadNavigation();
   const [open, setOpen] = React.useState(false);
 
   const effectiveStatus = resolveEffectiveIssueStatus(issue);
@@ -660,8 +676,9 @@ export function IssueEntityChip({
 
   const navigateThread = (threadId: string, isCaptain?: boolean) => {
     setOpen(false);
-    if (onNavigateThread) {
-      onNavigateThread(threadId, isCaptain);
+    const handler = onNavigateThread ?? contextOpenThread;
+    if (handler) {
+      handler(threadId, isCaptain);
     } else if (nav) {
       nav.push(isCaptain ? `/bots/${threadId}` : `/threads/${threadId}`);
     }
@@ -923,6 +940,7 @@ export function ThreadHoverCardBody({
   onNavigate,
   onSelectIssue,
 }: ThreadHoverCardBodyProps): React.JSX.Element {
+  const nav = useOptionalNavigation();
   const statusMeta = getThreadStatusMeta(status);
   const modelName = rawModelKey?.trim()
     ? formatModelDisplayName(rawModelKey)
@@ -1000,6 +1018,7 @@ export function ThreadHoverCardBody({
         <a
           href={href}
           onClick={onNavigate}
+          onAuxClick={(e) => handleMiddleAuxClick(e, href, nav)}
           className="line-clamp-2 text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline"
         >
           {title}
@@ -1222,6 +1241,7 @@ export function ThreadEntityChip({
   className,
 }: ThreadEntityChipProps): React.JSX.Element {
   const nav = useOptionalNavigation();
+  const contextOpenThread = useThreadNavigation();
   const [open, setOpen] = React.useState(false);
 
   const threadId = getThreadId(thread);
@@ -1232,18 +1252,23 @@ export function ThreadEntityChip({
   // A title without a TH code is still a named reference, even inside prose.
   const treatment = variant === "inline" && !displayCode ? "reference" : variant;
   const displayName = thread.title && thread.title !== displayCode ? thread.title : undefined;
+  const effectiveNavigate = onNavigateThread ?? contextOpenThread;
 
   const handleNavigate = (e: React.MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (!nav && !onNavigateThread)) return;
+    if (handleModifiedLinkClick(e, href, nav) || (!nav && !effectiveNavigate)) return;
     linkProps?.onClick?.(e as React.MouseEvent<HTMLAnchorElement>);
     e.preventDefault();
     e.stopPropagation();
     setOpen(false);
-    if (onNavigateThread) {
-      onNavigateThread(threadId, isCaptain);
+    if (effectiveNavigate) {
+      effectiveNavigate(threadId, isCaptain);
     } else if (nav) {
       nav.push(href);
     }
+  };
+
+  const handleAuxNavigate = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    handleMiddleAuxClick(e, href, nav);
   };
 
   return (
@@ -1261,6 +1286,7 @@ export function ThreadEntityChip({
             data-thread-status={liveStatus}
             aria-label={treatment === "icon" ? [displayCode, displayName].filter(Boolean).join(" ") || "Open thread" : undefined}
             onClick={handleNavigate}
+            onAuxClick={handleAuxNavigate}
             className={cn(
               children ? "outline-none hover:bg-secondary/50 focus-visible:bg-secondary/60" :
               treatment === "inline" ? INLINE_ENTITY_CHIP_CLASS :

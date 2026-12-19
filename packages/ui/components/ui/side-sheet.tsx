@@ -11,11 +11,27 @@ export const SIDE_SHEET_MAX_WIDTH = 760
 export const SIDE_SHEET_DEFAULT_WIDTH = 420
 /** A docked sheet never takes more than this share of its container. */
 export const SIDE_SHEET_MAX_SHARE = 0.45
+/** Share of its container an expanded docked sheet aims for (leaving room for the main pane). */
+export const SIDE_SHEET_EXPANDED_SHARE = 0.6
+export const SIDE_SHEET_EXPANDED_FALLBACK_WIDTH = 680
+export const SIDE_SHEET_MAIN_MIN_WIDTH = 420
 
 export function clampSideSheetWidth(width: number, maxWidth = SIDE_SHEET_MAX_WIDTH): number {
   if (!Number.isFinite(width)) return SIDE_SHEET_DEFAULT_WIDTH
   const max = Math.max(SIDE_SHEET_MIN_WIDTH, Math.min(SIDE_SHEET_MAX_WIDTH, maxWidth))
   return Math.min(max, Math.max(SIDE_SHEET_MIN_WIDTH, Math.round(width)))
+}
+
+export function computeExpandedSideSheetWidth(
+  containerWidth: number | null,
+  normalWidth: number,
+): number {
+  if (!containerWidth || !Number.isFinite(containerWidth) || containerWidth <= 0) {
+    return Math.max(normalWidth, SIDE_SHEET_EXPANDED_FALLBACK_WIDTH)
+  }
+  const maxByMain = Math.max(SIDE_SHEET_MIN_WIDTH, containerWidth - SIDE_SHEET_MAIN_MIN_WIDTH)
+  const target = Math.round(containerWidth * SIDE_SHEET_EXPANDED_SHARE)
+  return Math.max(SIDE_SHEET_MIN_WIDTH, Math.min(target, maxByMain))
 }
 
 /**
@@ -34,6 +50,10 @@ export interface SideSheetProps extends Omit<React.HTMLAttributes<HTMLElement>, 
   width?: number
   /** Called while dragging the left resize handle or on double-click reset. */
   onWidthChange?: (width: number) => void
+  /** Expand a docked sheet to a wider split with a smooth CSS width transition. */
+  expanded?: boolean
+  /** Called when starting a manual drag exits expanded mode. */
+  onExpandedChange?: (expanded: boolean) => void
   /** Play subtle right-panel exit transition when unmounting via `usePresence`. */
   exiting?: boolean
   /** Accessible name for the panel. */
@@ -71,6 +91,8 @@ export function SideSheet({
   defaultWidth = SIDE_SHEET_DEFAULT_WIDTH,
   width: controlledWidth,
   onWidthChange,
+  expanded = false,
+  onExpandedChange,
   exiting = false,
   label = "Side panel",
   closeOnEscape = true,
@@ -84,16 +106,37 @@ export function SideSheet({
   const [uncontrolledWidth, setUncontrolledWidth] = React.useState(() =>
     clampSideSheetWidth(defaultWidth)
   )
+  const [dragging, setDragging] = React.useState(false)
+  const [containerWidth, setContainerWidth] = React.useState<number | null>(null)
   const isControlled = typeof controlledWidth === "number"
   const width = isControlled ? clampSideSheetWidth(controlledWidth) : uncontrolledWidth
   const asideRef = React.useRef<HTMLElement>(null)
-  const dragRef = React.useRef<{ startX: number; startWidth: number; maxWidth: number } | null>(
-    null
-  )
+  const dragRef = React.useRef<{
+    startX: number
+    startWidth: number
+    maxWidth: number
+    wasExpanded: boolean
+  } | null>(null)
   const onCloseRef = React.useRef(onClose)
   onCloseRef.current = onClose
   const onWidthChangeRef = React.useRef(onWidthChange)
   onWidthChangeRef.current = onWidthChange
+  const onExpandedChangeRef = React.useRef(onExpandedChange)
+  onExpandedChangeRef.current = onExpandedChange
+
+  const docked = presentation === "docked"
+
+  React.useLayoutEffect(() => {
+    if (!docked || !expanded || isNested) return
+    const parent = asideRef.current?.parentElement
+    if (!parent) return
+    const update = () => setContainerWidth(parent.clientWidth || null)
+    update()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(update)
+    ro.observe(parent)
+    return () => ro.disconnect()
+  }, [docked, expanded, isNested])
 
   const commitWidth = React.useCallback(
     (next: number) => {
@@ -138,17 +181,30 @@ export function SideSheet({
     if (event.button !== 0) return
     event.preventDefault()
     const aside = asideRef.current
-    const containerWidth = aside?.parentElement?.clientWidth
-    const maxWidth = containerWidth ? containerWidth * SIDE_SHEET_MAX_SHARE : SIDE_SHEET_MAX_WIDTH
+    const parentWidth = aside?.parentElement?.clientWidth
+    const maxWidth = parentWidth ? parentWidth * SIDE_SHEET_MAX_SHARE : SIDE_SHEET_MAX_WIDTH
     // Start from what is rendered (CSS may have capped the stored width)
     const startWidth = aside?.getBoundingClientRect().width ?? width
-    dragRef.current = { startX: event.clientX, startWidth, maxWidth }
+    setDragging(true)
+    dragRef.current = { startX: event.clientX, startWidth, maxWidth, wasExpanded: expanded }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag) return
+    if (drag.wasExpanded) {
+      if (Math.abs(event.clientX - drag.startX) < 2) return
+      // Exit expanded mode on first drag movement and re-anchor at the clamped edge so
+      // dragging never snaps back to the old width on mousedown or hits a dead zone.
+      const clampedStart = clampSideSheetWidth(drag.startWidth, drag.maxWidth)
+      drag.wasExpanded = false
+      drag.startWidth = clampedStart
+      drag.startX = event.clientX
+      onExpandedChangeRef.current?.(false)
+      commitWidth(clampedStart)
+      return
+    }
     commitWidth(
       clampSideSheetWidth(drag.startWidth + (drag.startX - event.clientX), drag.maxWidth)
     )
@@ -157,29 +213,35 @@ export function SideSheet({
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return
     dragRef.current = null
+    setDragging(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
   }
 
-  const docked = presentation === "docked"
   const fullscreen = presentation === "fullscreen"
+  const effectiveDockedWidth = expanded
+    ? computeExpandedSideSheetWidth(containerWidth, width)
+    : width
 
   const aside = (
     <aside
       ref={asideRef}
       data-slot="side-sheet"
       data-presentation={presentation}
+      data-expanded={docked && expanded ? "true" : undefined}
       data-exiting={exiting ? "true" : undefined}
       aria-label={label}
       role={docked ? undefined : "dialog"}
       aria-modal={fullscreen ? true : undefined}
-      style={docked ? { width, ...style } : style}
+      style={docked ? { width: effectiveDockedWidth, ...style } : style}
       className={cn(
         !exiting && "glass-side-sheet-enter",
         "flex flex-col bg-panel",
         docked &&
-          "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1",
+          "relative h-full min-w-[320px] shrink-0 border-l-[0.5px] border-border-1",
+        docked && (expanded ? "max-w-[65%]" : "max-w-[45%]"),
+        docked && !dragging && "transition-[width,max-width] duration-200 ease-out motion-reduce:transition-none",
         presentation === "overlay" &&
           "absolute inset-y-0 right-0 z-40 w-[min(420px,calc(100%-48px))] border-l-[0.5px] border-border-1 shadow-overlay",
         fullscreen &&
@@ -199,7 +261,10 @@ export function SideSheet({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onDoubleClick={() => commitWidth(clampSideSheetWidth(defaultWidth))}
+          onDoubleClick={() => {
+            if (expanded) onExpandedChangeRef.current?.(false)
+            commitWidth(clampSideSheetWidth(defaultWidth))
+          }}
           className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1 after:w-px after:bg-transparent after:transition-colors hover:after:bg-border-2"
         />
       )}

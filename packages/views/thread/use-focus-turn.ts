@@ -11,16 +11,23 @@ export interface FocusTurnDetail {
   turnIndex?: number;
 }
 
-/** Ask the open thread page to scroll a turn into view (e.g. a flow's original request). */
-export function requestFocusTurn(detail: FocusTurnDetail): void {
-  window.dispatchEvent(new CustomEvent<FocusTurnDetail>(FOCUS_TURN_EVENT, { detail }));
-}
-
 const HIGHLIGHT_MS = 1600;
 
 /** A focus request for a thread that is not open yet; the next page for it picks it up. */
 let pendingFocus: FocusTurnDetail | null = null;
+/** Ref-counted thread ids currently listening to `FOCUS_TURN_EVENT` (main page + right-pane tabs). */
+const mountedFocusThreads = new Map<string, number>();
 const MAX_PAGES = 30;
+
+/** Ask the open thread page (or right-pane thread) to scroll a turn into view. */
+export function requestFocusTurn(detail: FocusTurnDetail): void {
+  if (!detail?.threadId || !detail.turnId) return;
+  if (!mountedFocusThreads.has(detail.threadId)) {
+    pendingFocus = detail;
+    return;
+  }
+  window.dispatchEvent(new CustomEvent<FocusTurnDetail>(FOCUS_TURN_EVENT, { detail }));
+}
 
 function findTurnEl(turnId: string): HTMLElement | null {
   const sel = `[data-turn-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(turnId) : turnId}"]`;
@@ -88,18 +95,20 @@ export function useFocusTurn(
   }, []);
 
   React.useEffect(() => {
+    if (!threadId) return;
+    mountedFocusThreads.set(threadId, (mountedFocusThreads.get(threadId) ?? 0) + 1);
     const onFocus = (e: Event) => {
       const detail = (e as CustomEvent<FocusTurnDetail>).detail;
-      if (!detail?.turnId) return;
-      if (detail.threadId !== threadId) {
-        // Navigating there first: run once that thread's page is mounted.
-        pendingFocus = detail;
-        return;
-      }
+      if (!detail?.turnId || detail.threadId !== threadId) return;
       void run(detail);
     };
     window.addEventListener(FOCUS_TURN_EVENT, onFocus);
-    return () => window.removeEventListener(FOCUS_TURN_EVENT, onFocus);
+    return () => {
+      window.removeEventListener(FOCUS_TURN_EVENT, onFocus);
+      const count = (mountedFocusThreads.get(threadId) ?? 1) - 1;
+      if (count <= 0) mountedFocusThreads.delete(threadId);
+      else mountedFocusThreads.set(threadId, count);
+    };
   }, [threadId, run]);
 
   React.useEffect(() => {

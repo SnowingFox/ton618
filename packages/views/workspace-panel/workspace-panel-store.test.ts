@@ -5,6 +5,7 @@ import {
   WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
   closeIssueTabState,
   closeSideTabState,
+  closeThreadTabState,
   closeWorkspacePanelTabState,
   defaultWorkspacePanelState,
   getThreadWorkspacePanelState,
@@ -17,21 +18,25 @@ import {
   isFlowTabId,
   isIssueTabId,
   isSideTabId,
+  isThreadTabId,
   issueTabId,
   openBotFilePanelState,
   openIssuePanelState,
   openIssueTabState,
   openSideTabState,
   openSubagentPanelState,
+  openThreadTabState,
   openWorkspacePanelTabState,
   parseIssueTabId,
   parseSideTabId,
+  parseThreadTabId,
   partializeWorkspacePanelState,
   replaceIssueTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
   sideTabId,
   subscribeWorkspacePanelStore,
+  threadTabId,
   type WorkspacePanelThreadState,
 } from "./workspace-panel-store";
 
@@ -524,5 +529,71 @@ describe("workspace-panel-store persistence", () => {
     const closed = closeFlowTabState(opened, "FL-3");
     expect(closed.openTabs).not.toContain("flow:FL-3");
     expect(closed.activeTab).not.toBe("flow:FL-3");
+  });
+
+  test("thread tabs open, dedupe, switch, close, guard against self-nesting, and survive persistence", () => {
+    expect(threadTabId(" th-2 ")).toBe("thread:th-2");
+    expect(isThreadTabId("thread:th-2")).toBe(true);
+    expect(isThreadTabId("thread:")).toBe(false);
+    expect(isThreadTabId("side:th-2")).toBe(false);
+    expect(parseThreadTabId("thread:th-2")).toBe("th-2");
+    expect(parseThreadTabId("overview")).toBeNull();
+
+    // Pure state: open multiple thread tabs, dedupe, close, and guard self-nesting.
+    let state = defaultWorkspacePanelState({ isBot: true });
+    expect(openThreadTabState(state, "bot-1", "bot-1")).toBe(state);
+    expect(openThreadTabState(state, "   ", "bot-1")).toBe(state);
+
+    state = openThreadTabState(state, "crew-1", "bot-1");
+    expect(state.openTabs).toEqual(["overview", "issues", "thread:crew-1"]);
+    expect(state.activeTab).toBe("thread:crew-1");
+    expect(openThreadTabState(state, "crew-1", "bot-1")).toBe(state);
+
+    state = openThreadTabState(state, "crew-2", "bot-1");
+    expect(state.openTabs).toEqual(["overview", "issues", "thread:crew-1", "thread:crew-2"]);
+    expect(state.activeTab).toBe("thread:crew-2");
+
+    // Re-opening crew-1 activates it without duplicating.
+    state = openThreadTabState(state, "crew-1", "bot-1");
+    expect(state.openTabs).toEqual(["overview", "issues", "thread:crew-1", "thread:crew-2"]);
+    expect(state.activeTab).toBe("thread:crew-1");
+
+    // Closing inactive crew-2 preserves active crew-1; closing active falls back to left neighbor.
+    state = closeThreadTabState(state, "crew-2");
+    expect(state.openTabs).toEqual(["overview", "issues", "thread:crew-1"]);
+    expect(state.activeTab).toBe("thread:crew-1");
+    state = closeThreadTabState(state, "crew-1");
+    expect(state.openTabs).toEqual(["overview", "issues"]);
+    expect(state.activeTab).toBe("issues");
+
+    // Persistence keeps valid thread tabs and strips self-referencing thread tabs.
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        "bot-1": {
+          activeTab: "thread:crew-1",
+          openTabs: ["overview", "thread:bot-1", "thread:crew-1", "thread:"],
+        },
+        "bot-2": {
+          activeTab: "thread:bot-2",
+          openTabs: ["overview", "thread:bot-2"],
+        },
+      },
+    });
+    expect(sanitized["bot-1"]?.openTabs).toEqual(["overview", "thread:crew-1"]);
+    expect(sanitized["bot-1"]?.activeTab).toBe("thread:crew-1");
+    expect(sanitized["bot-2"]?.openTabs).toEqual(["overview"]);
+    expect(sanitized["bot-2"]?.activeTab).toBe("overview");
+
+    // Store action enforces self-open guard directly.
+    const store = getWorkspacePanelStore();
+    store.resetAll();
+    store.openThreadTab("th-main", "th-main");
+    expect(getWorkspacePanelStore().byThread["th-main"]).toBeUndefined();
+
+    store.openThreadTab("th-main", "th-linked");
+    expect(getWorkspacePanelStore().byThread["th-main"]?.activeTab).toBe("thread:th-linked");
+    store.closeThreadTab("th-main", "th-linked");
+    expect(getWorkspacePanelStore().byThread["th-main"]?.activeTab).toBe("overview");
+    store.resetAll();
   });
 });

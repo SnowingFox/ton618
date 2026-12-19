@@ -11,9 +11,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  useFleetSummary,
   usePlatform,
+  useThreads,
+  type FleetThreadStatus,
   type PullRequestInfo,
   type PullRequestState,
+  type Thread,
 } from "@ton618/core";
 import {
   Button,
@@ -27,6 +31,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
+import { ThreadEntityChip } from "../entities";
 import { PanelIconButton } from "./issue-primitives";
 import {
   PULL_REQUEST_STATUS_GROUPS,
@@ -123,6 +128,26 @@ function stackChip(pr: PullRequestInfo): string | undefined {
   return formatStackLayerChip(pr, (pr.stackPosition ?? 1) - 1, pr.stackSize);
 }
 
+function PRLinkedThreadChip({ threadId }: { threadId: string }): React.JSX.Element {
+  const fleet = useFleetSummary({ staleTime: 10_000 });
+  const threads = useThreads({ archived: false, limit: 200 }, { staleTime: 30_000 });
+  const resolved: Thread | FleetThreadStatus | undefined = React.useMemo(() => {
+    const fromThreads = (threads.data ?? []).find((t) => t.id === threadId);
+    if (fromThreads) return fromThreads;
+    return (fleet.data?.threads ?? []).find((t) => t.threadId === threadId);
+  }, [threads.data, fleet.data?.threads, threadId]);
+  if (!resolved && (threads.isLoading || fleet.isLoading)) {
+    return <Skeleton className="h-3.5 w-20 shrink-0 rounded-sm" aria-hidden="true" />;
+  }
+  return (
+    <ThreadEntityChip
+      variant="reference"
+      thread={resolved ?? { id: threadId }}
+      className="max-w-[140px] px-1 py-px text-caption text-muted-foreground-2 hover:text-foreground"
+    />
+  );
+}
+
 function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
   const platform = usePlatform();
   const state = effectivePullRequestState(pr);
@@ -130,6 +155,7 @@ function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
   const checks = checksDotMeta(pr.checksState);
   const hasDiffStats = (pr.additions ?? 0) > 0 || (pr.deletions ?? 0) > 0;
   const issueCodes = pr.matchedIssueCodes ?? [];
+  const linkedThreadIds = (pr.matchedThreadIds ?? []).filter(Boolean);
   const layer = stackChip(pr);
   const age = formatRelativeTime(pr.updatedAt);
 
@@ -138,13 +164,96 @@ function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
     void platform.openExternal(pr.url);
   };
 
+  const prTitle = pr.headBranch
+    ? `${pr.baseBranch ? `${pr.baseBranch} ← ` : ""}${pr.headBranch}`
+    : undefined;
+
+  if (linkedThreadIds.length > 0) {
+    return (
+      <div
+        title={prTitle}
+        data-slot="pr-stack-row"
+        data-pr-state={state}
+        className="group/pr flex min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
+      >
+        <Tooltip>
+          <TooltipTrigger render={<span className="mt-px flex h-[18px] shrink-0 items-center" />}>
+            <Icon className={cn("size-3.5 shrink-0", iconClass)} aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="left">{stateLabel}</TooltipContent>
+        </Tooltip>
+
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={handleOpen}
+            className="flex min-w-0 items-center gap-2 no-underline outline-none focus-visible:underline"
+          >
+            <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground/90 group-hover/pr:text-foreground">
+              {pr.title || `Pull request #${pr.number}`}
+            </span>
+            {age && (
+              <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">{age}</span>
+            )}
+          </a>
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
+            <a
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={handleOpen}
+              className="shrink-0 text-muted-foreground-3 no-underline hover:underline"
+            >
+              #{pr.number}
+            </a>
+            {hasDiffStats && (
+              <span className="shrink-0">
+                <span className="text-diff-add">+{pr.additions ?? 0}</span>{" "}
+                <span className="text-diff-del">−{pr.deletions ?? 0}</span>
+              </span>
+            )}
+            {layer && (
+              <span className="shrink-0 rounded-[4px] bg-secondary px-1 text-[10.5px] leading-4 font-medium text-muted-foreground-1">
+                {layer}
+              </span>
+            )}
+            {issueCodes.length > 0 && (
+              <span className="min-w-0 truncate text-muted-foreground-1">{issueCodes.join(", ")}</span>
+            )}
+            <PRLinkedThreadChip threadId={linkedThreadIds[0]!} />
+            {linkedThreadIds.length > 1 && (
+              <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+                +{linkedThreadIds.length - 1}
+              </span>
+            )}
+            {checks && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      aria-label={checks.label}
+                      className={cn("size-1.5 shrink-0 rounded-full", checks.dotClass)}
+                    />
+                  }
+                />
+                <TooltipContent side="left">{checks.label}</TooltipContent>
+              </Tooltip>
+            )}
+          </span>
+        </span>
+      </div>
+    );
+  }
+
   return (
     <a
       href={pr.url}
       target="_blank"
       rel="noreferrer"
       onClick={handleOpen}
-      title={pr.headBranch ? `${pr.baseBranch ? `${pr.baseBranch} ← ` : ""}${pr.headBranch}` : undefined}
+      title={prTitle}
       data-slot="pr-stack-row"
       data-pr-state={state}
       className="group/pr flex min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/60 focus-visible:bg-secondary/60"

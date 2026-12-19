@@ -82,7 +82,7 @@ import {
   stripLeadingPlanToken,
   type ComposerSubmitMeta,
 } from "../composer/composer-logic";
-import { ThreadEntityResolverProvider } from "../entities";
+import { ThreadEntityResolverProvider, ThreadNavigationProvider } from "../entities";
 import {
   extractPullRequestRefsFromBlocks,
   resolvePullRequestRefs,
@@ -97,6 +97,7 @@ import {
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
+import { usePaneUrlSync } from "../workspace-panel/use-pane-url-sync";
 import { useDraftParam } from "./use-draft-param";
 import {
   ActivityPanel,
@@ -1682,6 +1683,25 @@ function ThreadPageContent({
     [threadId, panelDefaults, openWorkspacePanel],
   );
 
+  // Clicking another thread reference from inside this thread opens it as an interactive tab
+  // in the right workspace pane (TON-219). Guards against self-nesting the current thread.
+  const handleOpenThreadInPane = React.useCallback(
+    (targetThreadId: string) => {
+      const clean = targetThreadId.trim();
+      if (!threadId || !clean) return;
+      if (clean === threadId) {
+        if (threadLayout.mode !== "docked") closeWorkspacePanel();
+        scrollToBottomRef.current?.("smooth");
+        return;
+      }
+      getWorkspacePanelStore().openThreadTab(threadId, clean, panelDefaults);
+      openWorkspacePanel();
+    },
+    [threadId, panelDefaults, openWorkspacePanel, closeWorkspacePanel, threadLayout.mode],
+  );
+
+  const activeWorkspacePanelTab = useThreadWorkspacePanelState(threadId, panelDefaults).activeTab;
+
   // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
   // The code is resolved to the issue id first so the tab dedupes with list clicks (which
   // open `issue:<id>`); if the lookup fails the tab opens by the raw code. The param is
@@ -1689,6 +1709,20 @@ function ThreadPageContent({
   // aborts an in-flight lookup (also on thread switch, so no tab opens on the wrong bot).
   const [searchParams, setSearchParams] = useSearchParams();
   const issueParam = searchParams.get("issue");
+
+  // Sync `?pane=thread:<id>` / `?pane=side:<id>` with the right workspace pane (reload/back/forward/resize).
+  usePaneUrlSync({
+    threadId,
+    closeOnBack: !isBot || threadLayout.mode !== "docked",
+    layoutMode: threadLayout.mode,
+    panelDefaults,
+    panelOpen: effectiveWorkspacePanelOpen,
+    activeTab: activeWorkspacePanelTab,
+    openPanel: openWorkspacePanel,
+    closePanel: closeWorkspacePanel,
+    searchParams,
+    setSearchParams,
+  });
 
   // `?draft=<text>` (e.g. an outcome's "Edit in chat") seeds this thread's composer once.
   useDraftParam(threadId, searchParams, setSearchParams);
@@ -2020,7 +2054,7 @@ function ThreadPageContent({
   const openIntegrationNotice = () => {
     if (!threadId || !integrationNotice) return;
     if (integrationNotice.threadId) {
-      nav.push(`/threads/${integrationNotice.threadId}`);
+      handleOpenThreadInPane(integrationNotice.threadId);
       return;
     }
     getWorkspacePanelStore().openTab(threadId, "integrations", panelDefaults);
@@ -2028,8 +2062,7 @@ function ThreadPageContent({
   };
   // Captain chat with the Overview out of view (panel closed or on another tab): one pill says
   // how many crew are working and opens the Overview.
-  const panelTab = useThreadWorkspacePanelState(isBot ? threadId : undefined, panelDefaults).activeTab;
-  const overviewInView = effectiveWorkspacePanelOpen && panelTab === "overview";
+  const overviewInView = effectiveWorkspacePanelOpen && activeWorkspacePanelTab === "overview";
   const workingCrew = useWorkingThreadCount(isBot ? crewQuery.data : undefined);
   const crewPillPresence = usePresence(
     isBot && !overviewInView && workingCrew > 0 && !switchingThread ? workingCrew : null,
@@ -2088,12 +2121,14 @@ function ThreadPageContent({
 
   return (
     <ThreadReadOnlyContext.Provider value={readOnly}>
+    <ThreadNavigationProvider onOpenThread={handleOpenThreadInPane}>
     <ThreadEntityResolverProvider
       projectId={thread?.projectId}
       captainId={isBot ? threadId : thread?.captainId}
       threadId={threadId}
       repoPRs={entityPRs}
       onSelectIssue={handleSelectIssue}
+      onNavigateThread={handleOpenThreadInPane}
     >
     <div
       ref={threadLayout.containerRef}
@@ -3034,7 +3069,7 @@ function ThreadPageContent({
           onOpenWorkspaceFile={(p) => openFileTab(threadId, p)}
           onOpenWorkspaceChanges={() => handleOpenDiff()}
           isCloud={onCloud}
-          onNavigateThread={(id) => nav.push(`/threads/${id}`)}
+          onNavigateThread={handleOpenThreadInPane}
           onOpenEditBotDialog={
             isBot ? () => openEditCaptainDialog(threadId) : undefined
           }
@@ -3056,6 +3091,7 @@ function ThreadPageContent({
       />
     </div>
     </ThreadEntityResolverProvider>
+    </ThreadNavigationProvider>
     </ThreadReadOnlyContext.Provider>
   );
 }

@@ -21,6 +21,7 @@ import {
   type ParsedEntityRef,
 } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
+import { useThreadNavigation } from "./thread-navigation-context";
 import {
   IssueEntityChip,
   PREntityChip,
@@ -34,6 +35,7 @@ export interface ThreadEntityResolverProviderProps {
   threadId?: string;
   repoPRs?: readonly PullRequestInfo[];
   onSelectIssue?: (issue: Issue) => void;
+  onNavigateThread?: (threadId: string, isCaptain?: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -341,9 +343,11 @@ export function ThreadEntityResolverProvider({
   threadId,
   repoPRs,
   onSelectIssue,
+  onNavigateThread,
   children,
 }: ThreadEntityResolverProviderProps): React.JSX.Element {
   const nav = useOptionalNavigation();
+  const contextOpenThread = useThreadNavigation();
 
   const projectIssuesQuery = useIssues(
     projectId ? { projectId } : undefined,
@@ -429,9 +433,11 @@ export function ThreadEntityResolverProvider({
     [maps],
   );
 
+  const onNavigateThreadRef = React.useRef(onNavigateThread);
+  onNavigateThreadRef.current = onNavigateThread;
+
   const handleNavigateThread = React.useCallback(
     (tid: string, isCaptainHint?: boolean) => {
-      if (!nav) return;
       const entry = maps.threadsById.get(tid);
       const isCaptain =
         isCaptainHint !== undefined
@@ -439,9 +445,15 @@ export function ThreadEntityResolverProvider({
           : entry
             ? entryIsCaptain(entry)
             : false;
+      const handler = onNavigateThreadRef.current ?? contextOpenThread;
+      if (handler) {
+        handler(tid, isCaptain);
+        return;
+      }
+      if (!nav) return;
       nav.push(isCaptain ? `/bots/${tid}` : `/threads/${tid}`);
     },
-    [maps, nav],
+    [maps, nav, contextOpenThread],
   );
 
   const resolveEntity = React.useCallback<MarkdownEntityResolver>(

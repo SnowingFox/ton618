@@ -9,6 +9,11 @@ import {
   ModelName,
 } from "@ton618/ui";
 import { formatTokens } from "../common/format";
+import {
+  handleMiddleAuxClick,
+  handleModifiedLinkClick,
+  useThreadNavigation,
+} from "../entities";
 import { useNavigation } from "../navigation";
 import {
   formatCompactCost,
@@ -71,6 +76,7 @@ export function ThreadUsagePopover({
   className,
 }: ThreadUsagePopoverProps): React.JSX.Element | null {
   const nav = useNavigation();
+  const openThreadInPane = useThreadNavigation();
   const [open, setOpen] = React.useState(false);
   const [tab, setTab] = React.useState<UsageTab>("breakdown");
   const [hoveredSeg, setHoveredSeg] = React.useState<DistributionKey | null>(
@@ -580,19 +586,24 @@ export function ThreadUsagePopover({
               );
 
               if (row.navigable) {
+                const rowHref = `/threads/${row.id}`;
                 return (
-                  <button
+                  <a
                     key={row.id}
-                    type="button"
+                    href={rowHref}
                     title={row.archived ? `${row.title} (archived)` : row.title}
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (handleModifiedLinkClick(e, rowHref, nav)) return;
+                      e.preventDefault();
                       setOpen(false);
-                      nav.push(`/threads/${row.id}`);
+                      if (openThreadInPane) openThreadInPane(row.id);
+                      else nav.push(rowHref);
                     }}
-                    className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-popover-hover focus-visible:ring-1 focus-visible:ring-ring/40"
+                    onAuxClick={(e) => handleMiddleAuxClick(e, rowHref, nav)}
+                    className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left no-underline transition-colors outline-none hover:bg-popover-hover focus-visible:ring-1 focus-visible:ring-ring/40"
                   >
                     {content}
-                  </button>
+                  </a>
                 );
               }
 
