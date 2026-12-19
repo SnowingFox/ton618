@@ -272,9 +272,9 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var oldTarget, oldCwd, oldRepo string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url FROM projects WHERE id = $1 FOR UPDATE`, projectID).
-		Scan(&oldTarget, &oldCwd, &oldRepo); err != nil {
+	var oldTarget, oldCwd, oldRepo, workspaceID string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url, workspace_id FROM projects WHERE id = $1 FOR UPDATE`, projectID).
+		Scan(&oldTarget, &oldCwd, &oldRepo, &workspaceID); err != nil {
 		return mapNotFound(err)
 	}
 	oldID, err := ensurePrimaryFolderTx(ctx, tx, projectID)
@@ -377,6 +377,9 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	if _, err := tx.Exec(ctx, `UPDATE projects SET target_id = $2, cwd = $3, repo_url = $4, default_branch = '', updated_at = $5 WHERE id = $1`,
 		projectID, homeTarget, homePath, newRepo, now); err != nil {
 		return fmt.Errorf("move project home: %w", err)
+	}
+	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, oldRepo, newRepo); err != nil {
+		return fmt.Errorf("release cloud snapshots: %w", err)
 	}
 	return tx.Commit(ctx)
 }

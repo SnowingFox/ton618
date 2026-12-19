@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -293,7 +294,7 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 				}
 			}
 			if len(keep) != len(c.PendingDeletes) || len(keep) > 0 {
-				_ = s.db.SetCloudSnapshotPendingDeletes(ctx, c.ID, keep)
+				_ = s.db.SetCloudSnapshotPendingDeletes(ctx, c.ID, c.PendingDeletes, keep)
 			}
 		}
 	}
@@ -314,14 +315,114 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 			}
 		}
 	}
-	// Refs owed a delete after their row expired.
-	if dels, err := s.db.ListOrphanSnapshotDeletes(ctx, 100); err == nil {
-		for _, d := range dels {
-			err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
-			if err != nil {
-				s.logf("cloud: delete expired snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts+1, err)
+	s.deleteOrphanSnapshots(ctx)
+}
+
+// deleteOrphanSnapshots deletes refs owed a delete after their row went (expired, or released
+// with the last project on its repository: TON-212) at their services. Every reconcile pass
+// retries what is left until the service confirms; a ref a rebuilt row holds again is no longer
+// owed.
+func (s *Service) deleteOrphanSnapshots(ctx context.Context) {
+	dels, err := s.db.ListOrphanSnapshotDeletes(ctx, 100)
+	if err != nil {
+		return
+	}
+	for _, d := range dels {
+		if ctx.Err() != nil {
+			return
+		}
+		err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
+		if err != nil {
+			s.logf("cloud: delete snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts+1, err)
+		}
+		_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, err == nil, errString(err))
+	}
+}
+
+// DeleteReleasedSnapshots makes a first attempt at the queued snapshot deletes now, in the
+// background, instead of waiting for the next reconcile pass (a project was just deleted or moved
+// to another repository, TON-212). Concurrent triggers coalesce into one worker that re-checks
+// the queue if another release arrives mid-pass. Best effort: whatever fails stays queued for
+// the reconciler.
+func (s *Service) DeleteReleasedSnapshots() {
+	if s == nil || s.db == nil {
+		return
+	}
+	// Stop takes mu before waiting; never register work after that point.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.stop:
+		return
+	default:
+	}
+	s.deleteDirty = true
+	if s.deletingSnaps {
+		return
+	}
+	s.deletingSnaps = true
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			s.mu.Lock()
+			if !s.deleteDirty {
+				s.deletingSnaps = false
+				s.mu.Unlock()
+				return
 			}
-			_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, err == nil, errString(err))
+			s.deleteDirty = false
+			s.mu.Unlock()
+			select {
+			case <-s.stop:
+				s.mu.Lock()
+				s.deletingSnaps = false
+				s.mu.Unlock()
+				return
+			default:
+			}
+			s.runReleasedSnapshotDeletes()
+		}
+	}()
+}
+
+func (s *Service) runReleasedSnapshotDeletes() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-s.stop:
+			cancel()
+		case <-done:
+		}
+	}()
+	// One pass at a time across servers: the reconcile lock (always runs without one, in tests).
+	// If another pass currently holds the lock, wait briefly for it rather than dropping the kick.
+	l, ok := s.db.(ReconcileLocker)
+	if !ok {
+		s.deleteOrphanSnapshots(ctx)
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		ran, err := l.WithCloudReconcileLock(ctx, s.deleteOrphanSnapshots)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logf("cloud: snapshot deletes: %v", err)
+			}
+			return
+		}
+		if ran || time.Now().After(deadline) {
+			return
+		}
+		t := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
 		}
 	}
 }
@@ -342,24 +443,40 @@ func errString(err error) string {
 	return err.Error()
 }
 
-// deleteSnapshotAt deletes a provider snapshot on its service (nil when the service is gone:
-// nothing left to delete there).
+// A missing service or driver is not a confirmed provider delete. Keep the obligation until
+// the service recovers. A ref still owned by any branch is not ours to delete.
 func (s *Service) deleteSnapshotAt(ctx context.Context, serviceID, ref string) error {
+	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil
 	}
+	owned, shared, err := s.db.CloudSnapshotRefUsage(ctx, serviceID, ref)
+	if err != nil || owned {
+		return err
+	}
 	e := s.entry(serviceID)
 	if e == nil {
-		return nil
+		// If the service row itself was deleted from the DB, nothing remains to contact.
+		// Otherwise LoadServices has not loaded it yet (or DB failed): retain the obligation.
+		if _, err := s.db.GetCloudService(ctx, serviceID); errors.Is(err, db.ErrNotFound) {
+			return nil
+		}
+		return errors.New("snapshot service unavailable")
 	}
 	if e.driver == nil || !s.reachable(e, s.now()) {
 		return errors.New(s.serviceProblem(e))
 	}
 	sn, ok := e.driver.(Snapshotter)
 	if !ok {
-		return nil
+		return ErrUnsupported
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return sn.DeleteSnapshot(cctx, CallMeta{RequestID: NewRequestID()}, ref)
+	meta := CallMeta{RequestID: NewRequestID()}
+	if templates, ok := sn.(interface {
+		DeleteReleasedSnapshot(context.Context, CallMeta, string, bool) error
+	}); ok {
+		return templates.DeleteReleasedSnapshot(cctx, meta, ref, shared)
+	}
+	return sn.DeleteSnapshot(cctx, meta, ref)
 }

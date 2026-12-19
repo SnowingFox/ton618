@@ -44,15 +44,28 @@ func (d *DB) GetProjectRepoInfo(ctx context.Context, projectID string) (ProjectR
 }
 
 // SetProjectRepoURL records the repository URL a project was created from or discovered at.
+// When the repository changes, the old one's cloud snapshots are released if no other project
+// of the workspace still uses it (TON-212).
 func (d *DB) SetProjectRepoURL(ctx context.Context, projectID, repoURL string) error {
-	ct, err := d.pool.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, projectID, strings.TrimSpace(repoURL))
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("set project repo url: %w", err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+	var workspaceID, old string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, repo_url FROM projects WHERE id = $1 FOR UPDATE`, projectID).Scan(&workspaceID, &old); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("set project repo url: %w", err)
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, projectID, strings.TrimSpace(repoURL)); err != nil {
+		return fmt.Errorf("set project repo url: %w", err)
+	}
+	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, old, repoURL); err != nil {
+		return fmt.Errorf("set project repo url: release cloud snapshots: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
 const environmentCols = `e.id, e.workspace_id, COALESCE(e.project_id, ''), e.name, e.current_version,

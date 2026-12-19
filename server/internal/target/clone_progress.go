@@ -23,6 +23,10 @@ type CloneProgress struct {
 	Percent *int
 }
 
+// ErrCloneTimeout is a clone that ran past its own CloneRequest.Timeout (not a network
+// timeout reported by git). Retrying it would just wait that long again.
+var ErrCloneTimeout = errors.New("git clone timed out")
+
 // CloneRequest describes one clone onto a target.
 type CloneRequest struct {
 	RepoURL string
@@ -104,6 +108,7 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 		auth = " -c credential.helper= -c credential.helper=" + ShellQuote(helper)
 	}
 	return fmt.Sprintf(`%sdest=%s
+while [ "$dest" != "/" ] && [ "${dest%%/}" != "$dest" ]; do dest="${dest%%/}"; done
 if [ -e "$dest/.git" ]; then
   cd -- "$dest" && pwd -P
   exit 0
@@ -112,8 +117,59 @@ if [ -e "$dest" ]; then
   echo "destination exists and is not a git repository: $dest" >&2
   exit 2
 fi
-mkdir -p -- "$(dirname -- "$dest")" || exit 1
-GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$dest" >/dev/null || exit $?
+parent=$(dirname -- "$dest")
+mkdir -p -- "$parent" || exit 1
+tmp=$(mktemp -d "${parent%%/}/.ton618-clone-XXXXXX") || exit 1
+lock=""
+cleanup() {
+  [ -n "$lock" ] && rmdir -- "$lock" 2>/dev/null || true
+  chmod -R u+w -- "$tmp" 2>/dev/null || true
+  rm -rf -- "$tmp" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 129' HUP
+GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$tmp/repo" >/dev/null || exit $?
+lk="${dest}.ton618-lock"
+i=0
+while :; do
+  if mkdir -- "$lk" 2>/dev/null; then
+    lock="$lk"
+    break
+  fi
+  if [ -e "$dest/.git" ]; then
+    cd -- "$dest" && pwd -P
+    exit 0
+  fi
+  if [ ! -e "$lk" ]; then
+    # mkdir failed for a reason other than EEXIST (e.g. ENOSPC/EACCES): surface real stderr.
+    mkdir -- "$lk" || exit $?
+    lock="$lk"
+    break
+  fi
+  if find "$lk" -maxdepth 0 -mmin +1 2>/dev/null | grep -q .; then
+    rmdir -- "$lk" 2>/dev/null || true
+    continue
+  fi
+  i=$((i + 1))
+  if [ "$i" -ge 50 ]; then
+    echo "could not acquire publish lock for $dest" >&2
+    exit 2
+  fi
+  sleep 0.1 2>/dev/null || sleep 1
+done
+if [ -e "$dest/.git" ]; then
+  cd -- "$dest" && pwd -P
+  exit 0
+fi
+if [ -e "$dest" ]; then
+  echo "destination exists and is not a git repository: $dest" >&2
+  exit 2
+fi
+mv -- "$tmp/repo" "$dest" || exit $?
+rmdir -- "$lock" 2>/dev/null || true
+lock=""
 cd -- "$dest" && pwd -P
 `, read, shellExprForPath(dest), GitAllowProtocol, auth, flags, ShellQuote(repoURL)), nil
 }
@@ -144,10 +200,37 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	if token != "" {
 		stdin = []byte(token + "\n")
 	}
+	started := time.Now()
+	hitCloneBudget := func(err error) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if cctx.Err() != nil {
+			return true
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			grace := min(time.Second, req.Timeout/10)
+			return time.Since(started) >= req.Timeout-grace
+		}
+		return false
+	}
+
 	proc, err := t.ExecStream(cctx, ExecRequest{Command: script, Shell: true, Timeout: req.Timeout})
 	if err != nil || proc == nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if cctx.Err() != nil {
+			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
+		}
 		// No streaming on this target: one buffered exec, no progress.
 		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
+		if err == nil && res != nil && res.ExitCode == 0 {
+			return cloneResult(res, nil, "", req.Dest)
+		}
+		if hitCloneBudget(err) {
+			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
+		}
 		return cloneResult(res, err, "", req.Dest)
 	}
 	if proc.Stdin != nil {
@@ -194,17 +277,17 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	}()
 	wg.Wait()
 	waitErr := proc.Wait()
-	if cctx.Err() != nil && ctx.Err() == nil {
-		return "", fmt.Errorf("git clone timed out after %s", req.Timeout)
+	if waitErr == nil {
+		return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
 	}
-	if waitErr != nil {
-		msg := strings.TrimSpace(strings.Join(tail, "\n"))
-		if msg == "" {
-			msg = waitErr.Error()
-		}
-		return "", errors.New(msg)
+	if hitCloneBudget(waitErr) {
+		return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 	}
-	return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
+	msg := strings.TrimSpace(strings.Join(tail, "\n"))
+	if msg == "" {
+		msg = waitErr.Error()
+	}
+	return "", errors.New(msg)
 }
 
 func cloneResult(res *ExecResult, err error, _ string, dest string) (string, error) {

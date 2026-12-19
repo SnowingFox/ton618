@@ -33,7 +33,7 @@ type Store interface {
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
 	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
 
-	EnsureCloudSnapshot(ctx context.Context, id, workspaceID, repo, branch string, isDefault bool) (db.CloudSnapshotRow, error)
+	EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string, isDefault bool) (db.CloudSnapshotRow, error)
 	GetCloudSnapshot(ctx context.Context, id string) (db.CloudSnapshotRow, error)
 	GetCloudSnapshotByKey(ctx context.Context, workspaceID, repo, branch string) (db.CloudSnapshotRow, error)
 	ListCloudSnapshotsForRepo(ctx context.Context, workspaceID, repo string) ([]db.CloudSnapshotRow, error)
@@ -49,10 +49,12 @@ type Store interface {
 	FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r db.CloudSnapshotResult) (string, error)
 	TouchCloudSnapshot(ctx context.Context, snapshotID string, at time.Time) error
 	MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason string) error
-	SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, pend []db.CloudSnapshotDelete) error
+	SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, before, pend []db.CloudSnapshotDelete) error
 	ExpireCloudSnapshot(ctx context.Context, snapshotID string) (db.CloudSnapshotRow, error)
 	ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]db.OrphanSnapshotDelete, error)
 	ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error
+	QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error
+	CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error)
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 
@@ -158,14 +160,16 @@ type Service struct {
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
 
-	mu       sync.Mutex
-	services map[string]*svcEntry
-	order    []string
-	conns    map[string]Conn // sandbox id → live connection (access token in memory)
-	leases   map[string]*lease
-	building map[string]bool // snapshot ids being built in this process
-	setup    SetupRunner
-	saver    WorkSaver
+	mu            sync.Mutex
+	services      map[string]*svcEntry
+	order         []string
+	conns         map[string]Conn // sandbox id → live connection (access token in memory)
+	leases        map[string]*lease
+	building      map[string]bool // snapshot ids being built in this process
+	deletingSnaps bool            // background released-snapshot delete worker is active
+	deleteDirty   bool            // another release arrived while the delete worker ran
+	setup         SetupRunner
+	saver         WorkSaver
 
 	stop chan struct{}
 	wg   sync.WaitGroup

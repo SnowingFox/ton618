@@ -493,12 +493,13 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			}
 		}
 		t0 := time.Now()
-		path, err := c.ensureProjectCheckoutWithProgress(ctx, cl.exec, cl.tgtCfg, *proj, in.thread.WorkspaceID, progress)
-		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path})
+		co, err := c.ensureProjectCheckoutResult(ctx, cl.exec, cl.tgtCfg, *proj, in.thread.WorkspaceID, progress, false)
+		path := co.path
+		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
 			auth := c.cloneAuth(ctx, in.thread.WorkspaceID, proj.RepoURL)
 			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, auth, true)
-			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, line, "", "")
+			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			return errors.New(line)
 		}
 		in.repoPath = path
@@ -513,7 +514,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				}
 			}
 		})
-		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, detail, "", "")
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, withRetryNote(detail, co.retried), "", "")
 		return nil
 	case sandbox.StepGitCheckout:
 		branch := strings.TrimSpace(in.thread.Branch)
@@ -934,6 +935,10 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if err != nil {
 		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
 	}
+	// Another project can still own this row after the requesting project changed repos.
+	if job.Repo != "" && protocol.NormalizeRepoRemote(proj.RepoURL) != job.Repo {
+		return sandbox.SetupResult{}, errors.New("the project's repository changed")
+	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
 		return sandbox.SetupResult{}, errors.New("the prebuild sandbox's agent is not connected")
@@ -946,13 +951,19 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		return sandbox.SetupResult{}, err
 	}
 	logf("cloning " + protocol.RepoDisplayName(proj))
-	path, err := c.ensureProjectCheckoutWithProgress(ctx, tgt, tgtCfg, proj, job.WorkspaceID, nil)
+	// The build log says when the clone or fetch needed its retry.
+	co, err := c.ensureProjectCheckoutResult(ctx, tgt, tgtCfg, proj, job.WorkspaceID, func(_, step string, _ *int) {
+		if strings.Contains(step, "retrying") {
+			logf(step)
+		}
+	}, true)
+	path := co.path
 	if err != nil {
 		// The same one-line reason a thread's clone gives ("repository not found", "no access").
 		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
 		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
 		logf(err.Error())
-		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, line)
+		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, withRetryNote(line, co.retried))
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)
 	}
 	branch := job.Branch
@@ -972,7 +983,7 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if cm := shortCommit(out.SourceCommit); cm != "" {
 		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
 	}
-	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, cloneDetail)
+	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, withRetryNote(cloneDetail, co.retried))
 	if repoEnv := c.projectEnvRepo(ctx, &proj); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
 		logf("running setup")
 		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
