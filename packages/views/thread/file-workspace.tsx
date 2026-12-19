@@ -37,6 +37,8 @@ import {
   EmptyState,
   FileTypeIcon,
   FolderTypeIcon,
+  IconButton,
+  Input,
   Markdown,
   Skeleton,
   TextShimmer,
@@ -336,8 +338,7 @@ function WorkspaceFilesStateView({
           action={
             machine.machine ? (
               <Button
-                type="button"
-                variant="outline"
+                type="button" variant="outline"
                 size="xs"
                 disabled={machine.wakePending}
                 onClick={machine.wake}
@@ -627,7 +628,7 @@ export function WorkspaceTreeList({
         <div className="flex items-center gap-1">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-muted-foreground-3" />
-            <input
+            <Input
               ref={filterInputRef}
               type="text"
               value={filter}
@@ -637,14 +638,13 @@ export function WorkspaceTreeList({
               className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-ring"
             />
             {filter && (
-              <button
+              <IconButton
                 type="button"
-                onClick={() => setFilter("")}
-                aria-label="Clear filter"
+                onClick={() => setFilter("")} label="Clear filter" size="icon-xs"
                 className="absolute top-1/2 right-1.5 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:text-foreground"
               >
                 <X className="size-3" />
-              </button>
+              </IconButton>
             )}
           </div>
 
@@ -652,9 +652,7 @@ export function WorkspaceTreeList({
             <TooltipTrigger
               render={
                 <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
+                  type="button" variant="ghost" size="icon-xs"
                   onClick={() => setExpandedDirs(new Set())}
                   aria-label="Collapse all folders"
                 />
@@ -669,9 +667,7 @@ export function WorkspaceTreeList({
             <TooltipTrigger
               render={
                 <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
+                  type="button" variant="ghost" size="icon-xs"
                   onClick={() => void filesQuery.refetch()}
                   aria-label="Refresh files"
                 />
@@ -691,8 +687,8 @@ export function WorkspaceTreeList({
         {changedCount > 0 && (
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex rounded-md bg-secondary p-0.5">
-              <button
-                type="button"
+              <Button
+                type="button" variant="ghost" shape="square"
                 aria-pressed={!changedOnly}
                 onClick={() => setChangedOnly(false)}
                 className={cn(
@@ -703,9 +699,9 @@ export function WorkspaceTreeList({
                 )}
               >
                 All
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                type="button" variant="ghost" shape="square"
                 aria-pressed={changedOnly}
                 onClick={() => setChangedOnly(true)}
                 className={cn(
@@ -720,7 +716,7 @@ export function WorkspaceTreeList({
                 <span className="tabular-nums text-muted-foreground-3">
                   {changedCount}
                 </span>
-              </button>
+              </Button>
             </div>
             <span className="text-micro text-muted-foreground-3 tabular-nums">
               {entriesForTree.length}
@@ -790,7 +786,7 @@ export function WorkspaceTreeList({
               const indentPx = 8 + depth * 16;
 
               return (
-                <button
+                <Button
                   key={node.path}
                   ref={(el) => {
                     if (el) rowRefs.current.set(node.path, el);
@@ -872,7 +868,7 @@ export function WorkspaceTreeList({
                       )}
                     </>
                   )}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -1000,9 +996,7 @@ export function WorkspaceFilesBrowser({
               <TooltipTrigger
                 render={
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    type="button" variant="ghost" size="icon-xs"
                     onClick={() => setTreeRailOpen((v) => !v)}
                     aria-pressed={treeRailOpen}
                     aria-label="Toggle file tree sidebar"
@@ -1350,8 +1344,9 @@ function FileViewerColumn({
                   {rangeLabel}
                 </span>
                 {onReferenceInChat && (
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost"
+                    size="xs"
                     onClick={() =>
                       onReferenceInChat(
                         `@${filePath}:${rangeLabel?.replace("–", "-")}`,
@@ -1361,16 +1356,15 @@ function FileViewerColumn({
                   >
                     <MessageSquarePlus className="size-3" />
                     <span>Ask</span>
-                  </button>
+                  </Button>
                 )}
-                <button
+                <IconButton
                   type="button"
-                  onClick={() => setHighlightRange(null)}
-                  aria-label="Clear line highlight"
+                  onClick={() => setHighlightRange(null)} label="Clear line highlight" size="icon-xs"
                   className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
                 >
                   <X className="size-2.5" />
-                </button>
+                </IconButton>
               </div>
             )}
 
@@ -1380,9 +1374,7 @@ function FileViewerColumn({
                 <TooltipTrigger
                   render={
                     <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
+                      type="button" variant="ghost" size="icon-xs"
                       onClick={() => {
                         setFindOpen((v) => {
                           const next = !v;
@@ -1410,8 +1402,7 @@ function FileViewerColumn({
 
             {isPreviewable && fileData && !fileData.binary && (
               <Button
-                type="button"
-                variant="ghost"
+                type="button" variant="ghost"
                 size="xs"
                 data-slot="file-preview-toggle"
                 onClick={() => setShowSource((v) => !v)}
@@ -1425,9 +1416,7 @@ function FileViewerColumn({
                 <TooltipTrigger
                   render={
                     <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
+                      type="button" variant="ghost" size="icon-xs"
                       onClick={() => setWrap((w) => !w)}
                       aria-pressed={wrap}
                       aria-label="Toggle word wrap"
@@ -1447,9 +1436,7 @@ function FileViewerColumn({
               <TooltipTrigger
                 render={
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    type="button" variant="ghost" size="icon-xs"
                     onClick={handleCopyPath}
                     aria-label="Copy path"
                   />
@@ -1468,8 +1455,7 @@ function FileViewerColumn({
 
             {fileData && !fileData.binary && fileData.content && (
               <Button
-                type="button"
-                variant="ghost"
+                type="button" variant="ghost"
                 size="xs"
                 onClick={handleCopySelectionOrFile}
               >
@@ -1485,9 +1471,7 @@ function FileViewerColumn({
               <TooltipTrigger
                 render={
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    type="button" variant="ghost" size="icon-xs"
                     onClick={() => void fileQuery.refetch()}
                     aria-label="Reload file"
                   />
@@ -1508,9 +1492,7 @@ function FileViewerColumn({
                 <TooltipTrigger
                   render={
                     <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
+                      type="button" variant="ghost" size="icon-xs"
                       onClick={onOpenInTab}
                       aria-label="Open in tab"
                     />
@@ -1526,9 +1508,7 @@ function FileViewerColumn({
               <TooltipTrigger
                 render={
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
+                    type="button" variant="ghost" size="icon-xs"
                     onClick={onToggleTreeRail}
                     aria-pressed={treeRailOpen}
                     aria-label="Toggle file tree sidebar"
@@ -1549,7 +1529,7 @@ function FileViewerColumn({
         {findOpen && isShowingSource && (
           <div className="flex items-center gap-2 border-b-[0.5px] border-border-1 px-3 py-1.5">
             <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-            <input
+            <Input
               ref={findInputRef}
               type="text"
               value={findQuery}
@@ -1574,17 +1554,16 @@ function FileViewerColumn({
                   : `${(activeMatchIndex % matchingLines.length) + 1} / ${matchingLines.length} lines`}
               </span>
             )}
-            <button
+            <IconButton
               type="button"
               onClick={() => {
                 setFindOpen(false);
                 setFindQuery("");
-              }}
-              aria-label="Close find"
+              }} label="Close find" size="icon-xs"
               className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
             >
               <X className="size-3" />
-            </button>
+            </IconButton>
           </div>
         )}
 
@@ -1614,8 +1593,7 @@ function FileViewerColumn({
                 detail={filePath}
                 action={
                   <Button
-                    type="button"
-                    variant="outline"
+                    type="button" variant="outline"
                     size="xs"
                     onClick={() => void fileQuery.refetch()}
                   >
@@ -1693,8 +1671,7 @@ function FileViewerColumn({
                       .
                     </p>
                     <Button
-                      type="button"
-                      variant="outline"
+                      type="button" variant="outline"
                       size="xs"
                       onClick={() => setShowSource(true)}
                     >
