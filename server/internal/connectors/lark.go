@@ -735,6 +735,9 @@ type ReplyFile struct {
 type ReplyInput struct {
 	Text  string
 	Files []ReplyFile
+	// ReplyToMessageID optionally pins the reply to a specific inbound message id (used when
+	// concurrent queued workstream turns finish in order after a newer message arrived).
+	ReplyToMessageID string
 	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
 	// captain's turn; SenderID / SenderName say who, for the conversation log.
 	FromOwner  bool

@@ -176,9 +176,13 @@ type Manager struct {
 	profiles larkProfileCache
 	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
 	scopes scopeFlags
-	// repliedMsg remembers the latest inbound message id that ReplyWith already answered per
-	// conversation, so NotifyTurnCompleted never double-posts when the agent called ReplyWith.
-	repliedMsg map[string]string
+	// repliedMsg remembers (conversationID|messageID) pairs that ReplyWith already answered, so
+	// NotifyTurnCompleted never double-posts when the agent already called ReplyWith, even when
+	// multiple queued messages exist in the same workstream group.
+	repliedMsg map[string]struct{}
+	// typingByMsg tracks live typing handles keyed by (conversationID|messageID) so concurrent
+	// queued workstream messages each clear their own message's typing reaction on reply.
+	typingByMsg map[string]ChatTypingHandle
 }
 
 type runnerHandle struct {
@@ -226,16 +230,17 @@ func NewManager(deps Deps) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
-		deps:       deps,
-		log:        deps.Logger,
-		baseCtx:    ctx,
-		cancel:     cancel,
-		runners:    make(map[string]*runnerHandle),
-		statuses:   make(map[string]statusEntry),
-		workspaces: make(map[string]string),
-		providers:  make(map[protocol.ConnectorKind]ChatProvider),
-		larkAPIs:   make(map[string]cachedLarkAPI),
-		repliedMsg: make(map[string]string),
+		deps:        deps,
+		log:         deps.Logger,
+		baseCtx:     ctx,
+		cancel:      cancel,
+		runners:     make(map[string]*runnerHandle),
+		statuses:    make(map[string]statusEntry),
+		workspaces:  make(map[string]string),
+		providers:   make(map[protocol.ConnectorKind]ChatProvider),
+		larkAPIs:    make(map[string]cachedLarkAPI),
+		repliedMsg:  make(map[string]struct{}),
+		typingByMsg: make(map[string]ChatTypingHandle),
 	}
 	m.providers[protocol.ConnectorKindLark] = &larkProvider{m: m}
 	for _, p := range deps.Providers {
@@ -626,6 +631,9 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	if err != nil {
 		return "", err
 	}
+	if meta.TypingMessageID != "" && meta.TypingReactionID != "" {
+		m.rememberTyping(conv.ID, ChatTypingHandle{MessageID: meta.TypingMessageID, ReactionID: meta.TypingReactionID})
+	}
 	m.logMessage(ctx, protocol.ConversationMessage{
 		ConversationID: conv.ID,
 		Direction:      "in",
@@ -685,11 +693,12 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			Attachments: in.attachments,
 			UserID:      userID,
 			Source: &protocol.MessageSource{
-				Kind:           protocol.MessageSourceConnector,
-				Via:            string(c.Kind),
-				ConversationID: conv.ID,
-				Author:         oneLine(firstNonEmpty(in.senderName, in.sender), ""),
-				Title:          sourceTitle,
+				Kind:              protocol.MessageSourceConnector,
+				Via:               string(c.Kind),
+				ConversationID:    conv.ID,
+				ExternalMessageID: in.meta.ReplyToMessageID,
+				Author:            oneLine(firstNonEmpty(in.senderName, in.sender), ""),
+				Title:             sourceTitle,
 			},
 		})
 		if err == nil {
@@ -787,7 +796,7 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
 	}
-	m.markConversationReplied(conv.ID, conv.Meta.ReplyToMessageID)
+	m.markConversationReplied(conv.ID, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
 	res.OK = true
 	res.ConversationID = conv.ID
 	logged := text

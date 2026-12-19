@@ -811,6 +811,8 @@ export interface MessageSource {
   via?: string;
   /** connector: external conversation id that originated this message (TON-229). */
   conversationId?: string;
+  /** connector: specific external message id to reply to (TON-229 queued workstream turns). */
+  externalMessageId?: string;
   /** crew_update: one per crew thread. */
   items?: MessageSourceItem[];
   /** automation / outcome: the automation that fired (outcome checks run through one too). */

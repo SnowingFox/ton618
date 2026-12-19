@@ -211,7 +211,7 @@ function parseLegacy(text: string): InboundMessage | null {
   if (connector) {
     return {
       kind: "connector",
-      body: body.trim(),
+      body: stripConnectorPromptMetadata(body),
       items: [],
       via: connector[1]!.trim(),
       author: connector[2]!.trim() || undefined,
@@ -263,11 +263,45 @@ export function resolveInboundMessage(
   return base;
 }
 
+const CONNECTOR_CONTEXT_RE = /^\[recent group messages, for context only, oldest first\][\s\S]*?\[end of context\]\s*/;
+const CONNECTOR_IDS_RE = /^\[[a-z0-9_-]+ ids:[^\]]*\]\s*/;
+const CONNECTOR_LEGACY_NOTE_RE = /^\[ton618: this conversation used to run[^\]]*\]\s*/;
+const CONNECTOR_FILE_LINE_RE = /^\[file "[^"]*" key=[^\]]*\]$/;
+
+/**
+ * Strips agent-only connector metadata blocks (`[recent group messages ...]`, `[lark ids: ...]`,
+ * `[ton618: ...]`, and duplicate `[file "..." key=...]` hints when attachments carry them) so
+ * human-facing chat bubbles display only what the person wrote in Lark/Slack.
+ */
+export function stripConnectorPromptMetadata(body: string, hasFileAttachments = false): string {
+  let out = body.trim();
+  // Strip leading metadata blocks in any order.
+  for (let i = 0; i < 4; i++) {
+    const next = out
+      .replace(CONNECTOR_LEGACY_NOTE_RE, "")
+      .replace(CONNECTOR_CONTEXT_RE, "")
+      .replace(CONNECTOR_IDS_RE, "")
+      .trimStart();
+    if (next === out) break;
+    out = next;
+  }
+  if (hasFileAttachments) {
+    out = out
+      .split("\n")
+      .filter((line) => !CONNECTOR_FILE_LINE_RE.test(line.trim()))
+      .join("\n")
+      .trim();
+  }
+  return out;
+}
+
 function stripAnyHeader(text: string, kind: MessageSourceKind): string {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return text.trim();
   const { body } = splitHeader(trimmed);
-  return kind === "issue_comment" ? body.replace(ISSUE_REPLY_HINT_RE, "").trim() : body.trim();
+  if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").trim();
+  if (kind === "connector") return stripConnectorPromptMetadata(body);
+  return body.trim();
 }
 
 /** Short label for a crew/turn status word. */

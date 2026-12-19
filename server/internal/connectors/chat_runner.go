@@ -497,8 +497,12 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 
 	var typing ChatTypingHandle
 	if tp, ok := p.(ChatTypingProvider); ok {
-		if prev, found := m.findConversation(ctx, c.ID, in.externalKey); found {
-			m.clearChatTyping(ctx, p, c, prev)
+		// For personal-captain chats (not bound single-group workstreams with queued turns), keep
+		// one typing reaction per conversation by clearing an earlier unanswered message's reaction.
+		if boundID, _ := m.boundGroup(ctx, c); boundID == "" {
+			if prev, found := m.findConversation(ctx, c.ID, in.externalKey); found {
+				m.clearChatTyping(ctx, p, c, prev)
+			}
 		}
 		if h, err := tp.StartTyping(ctx, c, msg); err == nil && h.ReactionID != "" {
 			if h.MessageID == "" {
@@ -614,10 +618,63 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 	return attachments, files
 }
 
+func (m *Manager) rememberTyping(convID string, h ChatTypingHandle) {
+	if convID == "" || h.MessageID == "" || h.ReactionID == "" {
+		return
+	}
+	m.mu.Lock()
+	if len(m.typingByMsg) >= 4096 {
+		for k := range m.typingByMsg {
+			delete(m.typingByMsg, k)
+			break
+		}
+	}
+	m.typingByMsg[convID+"|"+h.MessageID] = h
+	m.mu.Unlock()
+}
+
+func (m *Manager) takeTyping(convID, msgID string) (ChatTypingHandle, bool) {
+	if convID == "" || msgID == "" {
+		return ChatTypingHandle{}, false
+	}
+	m.mu.Lock()
+	k := convID + "|" + msgID
+	h, ok := m.typingByMsg[k]
+	if ok {
+		delete(m.typingByMsg, k)
+	}
+	m.mu.Unlock()
+	return h, ok
+}
+
+func (m *Manager) clearChatTypingForMessage(ctx context.Context, p ChatProvider, c protocol.Connector, conv protocol.ExternalConversation, targetMsgID string) {
+	if targetMsgID != "" {
+		if h, ok := m.takeTyping(conv.ID, targetMsgID); ok {
+			if tp, ok := p.(ChatTypingProvider); ok {
+				if err := tp.ClearTyping(ctx, c, h); err != nil {
+					m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
+				}
+			}
+			if conv.Meta.TypingMessageID == h.MessageID && conv.Meta.TypingReactionID == h.ReactionID {
+				if err := m.deps.Store.ClearConversationTyping(ctx, conv.ID, h.MessageID, h.ReactionID); err != nil {
+					m.log.Printf("connector %s: forget typing reaction: %v", conv.ConnectorID, err)
+				}
+			}
+			return
+		}
+		if conv.Meta.TypingMessageID != "" && conv.Meta.TypingMessageID != targetMsgID {
+			// Another newer queued message owns the conversation's latest typing reaction; keep it.
+			return
+		}
+	}
+	m.clearChatTyping(ctx, p, c, conv)
+}
+
 func (m *Manager) clearChatTyping(ctx context.Context, p ChatProvider, c protocol.Connector, conv protocol.ExternalConversation) {
 	if conv.Meta.TypingMessageID == "" || conv.Meta.TypingReactionID == "" {
 		return
 	}
+	_, _ = m.takeTyping(conv.ID, conv.Meta.TypingMessageID)
 	if tp, ok := p.(ChatTypingProvider); ok {
 		if err := tp.ClearTyping(ctx, c, ChatTypingHandle{MessageID: conv.Meta.TypingMessageID, ReactionID: conv.Meta.TypingReactionID}); err != nil {
 			m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
@@ -634,15 +691,16 @@ func (m *Manager) replyChat(ctx context.Context, p ChatProvider, c protocol.Conn
 	if kind == "" {
 		kind = ChatKindGroup
 	}
+	replyMsgID := firstNonEmpty(strings.TrimSpace(in.ReplyToMessageID), conv.Meta.ReplyToMessageID)
 	target := ChatReplyTarget{
 		ChatID:           conv.Meta.ChatID,
 		ChatKind:         kind,
 		ChatType:         conv.Meta.ChatType,
-		ReplyToMessageID: conv.Meta.ReplyToMessageID,
+		ReplyToMessageID: replyMsgID,
 		RootMessageID:    conv.Meta.RootMessageID,
 		ThreadID:         conv.Meta.ThreadID,
 	}
-	m.clearChatTyping(ctx, p, c, conv)
+	m.clearChatTypingForMessage(ctx, p, c, conv, replyMsgID)
 	res, err := p.Reply(ctx, c, ChatReplyRequest{
 		Target: target,
 		Text:   in.Text,
@@ -853,7 +911,7 @@ func (m *Manager) markConversationReplied(convID, replyToMsgID string) {
 			break
 		}
 	}
-	m.repliedMsg[convID] = replyToMsgID
+	m.repliedMsg[convID+"|"+replyToMsgID] = struct{}{}
 	m.mu.Unlock()
 }
 
@@ -862,9 +920,9 @@ func (m *Manager) isConversationReplied(convID, replyToMsgID string) bool {
 		return false
 	}
 	m.mu.Lock()
-	got := m.repliedMsg[convID]
+	_, ok := m.repliedMsg[convID+"|"+replyToMsgID]
 	m.mu.Unlock()
-	return got == replyToMsgID
+	return ok
 }
 
 // ConversationMessageLister reads a conversation's logged messages (satisfied by *db.DB).
@@ -929,27 +987,28 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 	if boundID, _ := m.boundGroup(ctx, c); boundID == "" || conv.ThreadID != c.BotID || th.ID != c.BotID {
 		return
 	}
-	if m.isConversationReplied(conv.ID, conv.Meta.ReplyToMessageID) || m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
+	targetMsgID := firstNonEmpty(strings.TrimSpace(tr.Source.ExternalMessageID), conv.Meta.ReplyToMessageID)
+	if m.isConversationReplied(conv.ID, targetMsgID) || (tr.Source.ExternalMessageID == "" && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt)) {
 		return
 	}
 	switch status {
 	case protocol.TurnStatusCompleted:
 		reply := strings.TrimSpace(finalText)
 		if reply == "" {
-			m.clearChatTyping(ctx, p, c, conv)
+			m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
 			return
 		}
-		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: reply}); err != nil {
+		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: reply, ReplyToMessageID: targetMsgID}); err != nil {
 			m.log.Printf("connector %s: mirror workstream reply to %s: %v", c.ID, conv.ID, err)
 		}
 	case protocol.TurnStatusFailed:
 		reason := firstNonEmpty(tr.ErrorMessage, tr.ErrorCode, "turn failed")
 		author := cleanProviderName(p, tr.Source.Author)
 		m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" failed: "+reason)
-		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: chatTurnFailedText}); err != nil {
+		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); err != nil {
 			m.log.Printf("connector %s: send failure notice to %s: %v", c.ID, conv.ID, err)
 		}
 	case protocol.TurnStatusCancelled:
-		m.clearChatTyping(ctx, p, c, conv)
+		m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
 	}
 }

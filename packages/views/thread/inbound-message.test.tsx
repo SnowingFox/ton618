@@ -10,6 +10,7 @@ import {
   inboundPreviewText,
   parseCrewUpdateLine,
   resolveInboundMessage,
+  stripConnectorPromptMetadata,
 } from "./inbound-message";
 
 const STUB_PLATFORM: PlatformAdapter = {
@@ -275,5 +276,32 @@ describe("flow stale wake (TON-205)", () => {
     const m = resolveInboundMessage(text);
     expect(m?.kind).toBe("flow");
     expect(m?.title).toBe("FL-15");
+  });
+});
+
+describe("connector metadata stripping (TON-229)", () => {
+  test("strips recent group context, provider ids, and duplicate file hints from connector messages", () => {
+    const raw = [
+      "[via lark · conversation c1 · from Ada (ou_ada) · group chat oc_bound]",
+      "[recent group messages, for context only, oldest first]",
+      "10:01 ou_bob: main is red",
+      "[end of context]",
+      "",
+      "[lark ids: chat_id=oc_bound chat_type=group message_id=om_1 sender_open_id=ou_ada]",
+      "",
+      "Please check the attached spec.",
+      '[file "spec.pdf" key=file_1: download with `ton connectors file c1 file_1 --message om_1`]',
+    ].join("\n");
+
+    const resolved = resolveInboundMessage(raw, {
+      kind: "connector",
+      via: "lark",
+      author: "Ada",
+      title: "Payments",
+    });
+    expect(resolved?.body).toContain("Please check the attached spec.");
+    expect(resolved?.body).not.toContain("[recent group messages");
+    expect(resolved?.body).not.toContain("[lark ids:");
+    expect(stripConnectorPromptMetadata(resolved!.body, true)).toBe("Please check the attached spec.");
   });
 });

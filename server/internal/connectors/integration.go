@@ -589,12 +589,13 @@ func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRec
 		reason = launchErr.Error()
 	}
 	author := cleanProviderName(p, tr.Source.Author)
+	targetMsgID := firstNonEmpty(strings.TrimSpace(tr.Source.ExternalMessageID), conv.Meta.ReplyToMessageID)
 	m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "a chat")+" could not start a turn: "+reason)
-	if _, err := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText}); err != nil {
+	if _, err := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); err != nil {
 		m.log.Printf("connector %s: tell chat its turn failed: %v", c.ID, err)
 		return
 	}
-	m.markConversationReplied(conv.ID, conv.Meta.ReplyToMessageID)
+	m.markConversationReplied(conv.ID, targetMsgID)
 	m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: chatTurnFailedText})
 	m.broadcast(c.ID, "")
 }

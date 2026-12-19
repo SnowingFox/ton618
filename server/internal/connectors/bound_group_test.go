@@ -286,3 +286,77 @@ func TestBoundLarkGroupAutoMirrorsRepliesWithoutDoublePosting(t *testing.T) {
 		t.Fatalf("typing reaction not cleared on launch failure (%d)", h.api.liveReactions())
 	}
 }
+
+func TestBoundLarkGroupQueuedConcurrentSendersReplyToExactMessages(t *testing.T) {
+	sender := newSourceCaptureSender()
+	var is *integrationStore
+	ids := newMemIdentities()
+	ids.links["conn-lark|ou_ada"] = "user-ada"
+	ids.links["conn-lark|ou_bob"] = "user-bob"
+	ids.members["ws-1|user-ada"] = true
+	ids.members["ws-1|user-bob"] = true
+
+	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{
+		AppID:          "cli_ws",
+		AppSecret:      "sec_ws",
+		Domain:         "lark",
+		BoundGroupID:   "oc_bound",
+		BoundGroupName: "Payments Workstream",
+	}, func(d *Deps) {
+		ts := &threadStore{memStore: d.Store.(*memStore), threads: map[string]protocol.Thread{}}
+		is = &integrationStore{threadStore: ts}
+		d.Store = is
+		d.Sender = sender
+		d.Identities = ids
+		d.PublicURL = "https://ton.example"
+	})
+	wsThread := protocol.Thread{ID: c.BotID, IsCaptain: true, Title: "Payments", WorkspaceID: "ws-1"}
+	is.setThread(wsThread)
+
+	stream := h.start(t)
+
+	// Alice and Bob both @mention the bot before Alice's turn finishes (Bob is queued).
+	stream.push(t, larkEvent("ev-a", "om_alice", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 check staging"}`, botMentionJSON))
+	gotA := sender.wait(t)
+	stream.push(t, larkEvent("ev-b", "om_bob", "oc_bound", "group", "ou_bob", "text", `{"text":"@_user_1 check prod"}`, botMentionJSON))
+	gotB := sender.wait(t)
+
+	if gotA.input.Source.ExternalMessageID != "om_alice" || gotB.input.Source.ExternalMessageID != "om_bob" {
+		t.Fatalf("expected ExternalMessageIDs om_alice/om_bob, got %+v / %+v", gotA.input.Source, gotB.input.Source)
+	}
+	if h.api.liveReactions() != 2 {
+		t.Fatalf("expected 2 live typing reactions (Alice + Bob), got %d", h.api.liveReactions())
+	}
+
+	// Alice's turn completes first -> must reply to om_alice and leave Bob's typing reaction alive.
+	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+		ID: "turn-a", ThreadID: wsThread.ID, Source: gotA.input.Source,
+	}, protocol.TurnStatusCompleted, "Staging is healthy.")
+
+	if h.api.replyCount() != 1 {
+		t.Fatalf("expected 1 reply after Alice's turn, got %d", h.api.replyCount())
+	}
+	rA := h.api.lastReply(t)
+	if rA.messageID != "om_alice" || !strings.Contains(rA.content, "Staging is healthy.") {
+		t.Fatalf("Alice reply targeted wrong message: %+v", rA)
+	}
+	if h.api.liveReactions() != 1 {
+		t.Fatalf("expected Bob's typing reaction to remain live (1), got %d", h.api.liveReactions())
+	}
+
+	// Bob's queued turn completes next -> must reply to om_bob and clear Bob's typing reaction.
+	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+		ID: "turn-b", ThreadID: wsThread.ID, Source: gotB.input.Source,
+	}, protocol.TurnStatusCompleted, "Prod is healthy too.")
+
+	if h.api.replyCount() != 2 {
+		t.Fatalf("expected 2 replies after Bob's turn, got %d", h.api.replyCount())
+	}
+	rB := h.api.lastReply(t)
+	if rB.messageID != "om_bob" || !strings.Contains(rB.content, "Prod is healthy too.") {
+		t.Fatalf("Bob reply targeted wrong message: %+v", rB)
+	}
+	if h.api.liveReactions() != 0 {
+		t.Fatalf("expected 0 live typing reactions after both finished, got %d", h.api.liveReactions())
+	}
+}

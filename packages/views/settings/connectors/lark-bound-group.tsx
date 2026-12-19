@@ -1,0 +1,452 @@
+import * as React from "react";
+import { Check, ChevronRight, RefreshCw, Unlink, Users } from "lucide-react";
+import {
+  useConnectorGroups,
+  useConnectors,
+  useUpdateConnector,
+  type ChatGroup,
+  type Connector,
+} from "@ton618/core";
+import {
+  Button,
+  DotGridLoader,
+  Input,
+  LarkLogo,
+  Skeleton,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { openCaptainSettings } from "../../captains/captain-settings-store";
+import { StatusDot } from "../settings-page-header";
+import {
+  botLarkConnectors,
+  larkConnectionPhase,
+  larkConnectionView,
+  larkRegionLabel,
+  larkScopeGrantUrl,
+} from "./lark-integration-model";
+
+/** Validates a manually pasted Feishu/Lark group chat ID (must start with `oc_`). */
+export function validateLarkGroupId(
+  raw: string,
+): { ok: true; chatId: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Enter a group chat ID starting with oc_." };
+  }
+  if (!trimmed.startsWith("oc_") || /\s/.test(trimmed) || trimmed.length < 6) {
+    return { ok: false, error: "Lark group chat IDs start with oc_ and contain no spaces." };
+  }
+  return { ok: true, chatId: trimmed };
+}
+
+export interface WorkstreamLarkState {
+  connector?: Connector;
+  boundGroupId?: string;
+  boundGroupName?: string;
+  phase?: ReturnType<typeof larkConnectionPhase>;
+  /** Human-readable subtitle for the Workstream right-pane card. */
+  statusText: string;
+}
+
+/** Summarizes a Workstream's single bound Lark group state from the workspace connectors list. */
+export function workstreamLarkSummary(
+  connectors: readonly Connector[],
+  workstreamId: string,
+): WorkstreamLarkState {
+  const mine = botLarkConnectors(connectors, workstreamId);
+  const first = mine[0];
+  if (!first) {
+    return { statusText: "Bind a Lark group" };
+  }
+  const phase = larkConnectionPhase(first);
+  const boundGroupId = first.lark?.boundGroupId?.trim() || undefined;
+  const boundGroupName = first.lark?.boundGroupName?.trim() || undefined;
+  if (phase === "error") {
+    return { connector: first, boundGroupId, boundGroupName, phase, statusText: "Needs attention" };
+  }
+  if (phase === "disabled") {
+    return { connector: first, boundGroupId, boundGroupName, phase, statusText: "Paused" };
+  }
+  if (!boundGroupId) {
+    return { connector: first, phase, statusText: "Pick a group" };
+  }
+  return {
+    connector: first,
+    boundGroupId,
+    boundGroupName,
+    phase,
+    statusText: boundGroupName || boundGroupId,
+  };
+}
+
+/**
+ * Single Lark group binding section for a Workstream's Lark bot (TON-229).
+ * A Workstream binds at most ONE Lark group: in that group the bot only acts when @mentioned,
+ * messages land in the Workstream chat marked "from Lark", and replies go back to the group.
+ */
+export function LarkBoundGroupSection({ connector: c }: { connector: Connector }): React.JSX.Element {
+  const update = useUpdateConnector();
+  const canManage = c.canManage !== false;
+  const region = c.lark?.domain ?? "feishu";
+  const cloud = larkRegionLabel(region);
+  const appId = c.lark?.appId ?? "";
+  const boundId = c.lark?.boundGroupId?.trim() ?? "";
+  const boundName = c.lark?.boundGroupName?.trim() ?? "";
+  const [picking, setPicking] = React.useState(!boundId);
+  const [manualId, setManualId] = React.useState("");
+  const [manualErr, setManualErr] = React.useState("");
+
+  React.useEffect(() => {
+    if (!boundId) setPicking(true);
+  }, [boundId]);
+
+  const groupsQuery = useConnectorGroups(c.id, canManage && picking && c.enabled);
+  const groups = groupsQuery.data ?? [];
+  const missingScope =
+    groupsQuery.error instanceof Error &&
+    (groupsQuery.error.message.includes("im:chat:readonly") ||
+      groupsQuery.error.message.includes("missing_scope"));
+
+  const bindGroup = (chatId: string, name?: string) => {
+    update.mutate(
+      {
+        id: c.id,
+        patch: {
+          lark: {
+            boundGroupId: chatId,
+            boundGroupName: name?.trim() ?? "",
+          },
+        },
+      },
+      {
+        onSuccess: () => {
+          setPicking(false);
+          setManualId("");
+          setManualErr("");
+          toast.success(`Bound to ${name?.trim() || chatId}`);
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const unbindGroup = () => {
+    update.mutate(
+      {
+        id: c.id,
+        patch: {
+          lark: {
+            boundGroupId: "",
+            boundGroupName: "",
+          },
+        },
+      },
+      {
+        onSuccess: () => {
+          setPicking(true);
+          toast.success("Unbound Lark group");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const submitManual = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = validateLarkGroupId(manualId);
+    if (!res.ok) {
+      setManualErr(res.error);
+      return;
+    }
+    setManualErr("");
+    const matched = groups.find((g) => g.chatId === res.chatId);
+    bindGroup(res.chatId, matched?.name);
+  };
+
+  return (
+    <div data-slot="lark-bound-group" className="flex flex-col gap-2.5 px-4 py-3">
+      {boundId && !picking ? (
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-1">
+              <Users className="size-3.5" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate text-label font-medium text-foreground">
+                {boundName || boundId}
+              </span>
+              <span className="truncate text-caption text-muted-foreground-2">
+                {boundName ? <span className="font-mono text-[11px]">{boundId}</span> : null}
+                {boundName ? " · " : null}
+                Answers only when @mentioned
+              </span>
+            </div>
+          </div>
+          {canManage && (
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={update.isPending}
+                onClick={() => setPicking(true)}
+              >
+                Change
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-label="Unbind group"
+                disabled={update.isPending}
+                onClick={unbindGroup}
+                className="text-muted-foreground-2 hover:text-foreground"
+              >
+                <Unlink className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-caption text-muted-foreground-2">
+              Add the bot to a {cloud} group, then bind that group here. Only one group can be bound per workstream.
+            </span>
+            {canManage && (
+              <div className="flex shrink-0 items-center gap-1">
+                {boundId && (
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setPicking(false)}>
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Refresh groups"
+                  disabled={groupsQuery.isFetching}
+                  onClick={() => void groupsQuery.refetch()}
+                >
+                  <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {!canManage ? (
+            <p className="text-caption text-muted-foreground-3">
+              No Lark group bound yet. Workspace owners, admins, or this workstream’s owner can bind one.
+            </p>
+          ) : !c.enabled ? (
+            <p className="text-caption text-muted-foreground-3">
+              Resume this bot first to list its {cloud} groups.
+            </p>
+          ) : groupsQuery.isLoading ? (
+            <GroupListSkeleton />
+          ) : missingScope ? (
+            <p className="text-caption text-muted-foreground-2">
+              Listing groups needs <code className="font-mono text-[11px] text-foreground">im:chat:readonly</code>.{" "}
+              {appId && (
+                <a
+                  href={larkScopeGrantUrl(region, appId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-foreground underline-offset-4 hover:underline"
+                >
+                  Grant scope in {cloud}
+                </a>
+              )}
+              {" "}or paste the group chat ID below.
+            </p>
+          ) : groupsQuery.error ? (
+            <p className="text-caption text-muted-foreground-2">
+              Couldn’t load {cloud} groups. Refresh or paste the group chat ID below.
+            </p>
+          ) : groups.length === 0 ? (
+            <p className="rounded-md border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2 text-caption text-muted-foreground-2">
+              No groups found yet. Add this bot to your {cloud} group, then click refresh.
+            </p>
+          ) : (
+            <ul data-slot="lark-group-list" className="flex max-h-44 flex-col gap-1 overflow-y-auto">
+              {groups.map((g: ChatGroup) => {
+                const selected = g.chatId === boundId;
+                return (
+                  <li key={g.chatId}>
+                    <button
+                      type="button"
+                      disabled={update.isPending}
+                      onClick={() => bindGroup(g.chatId, g.name)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-md border-[0.5px] px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                        selected
+                          ? "border-border-2 bg-secondary/70 text-foreground"
+                          : "border-transparent hover:border-border-1 hover:bg-secondary/45",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {g.avatarUrl ? (
+                          <img
+                            src={g.avatarUrl}
+                            alt=""
+                            className="size-6 shrink-0 rounded-md object-cover"
+                          />
+                        ) : (
+                          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-2">
+                            <Users className="size-3.5" />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate text-label font-medium text-foreground">
+                            {g.name || g.chatId}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-muted-foreground-3">
+                            {g.chatId}
+                          </span>
+                        </span>
+                      </span>
+                      {selected ? (
+                        <Check className="size-3.5 shrink-0 text-foreground" />
+                      ) : (
+                        <span className="shrink-0 text-caption text-muted-foreground-2">Bind</span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {canManage && (
+            <form onSubmit={submitManual} className="flex items-center gap-1.5 pt-1">
+              <Input
+                value={manualId}
+                onChange={(e) => {
+                  setManualId(e.target.value);
+                  if (manualErr) setManualErr("");
+                }}
+                placeholder="Or paste group ID (oc_…)"
+                aria-label="Lark group chat ID"
+                className="h-7 flex-1 font-mono text-caption"
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                size="xs"
+                disabled={update.isPending || !manualId.trim()}
+              >
+                {update.isPending ? "Binding…" : "Bind"}
+              </Button>
+            </form>
+          )}
+          {manualErr && (
+            <p role="alert" className="text-caption text-destructive">
+              {manualErr}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupListSkeleton(): React.JSX.Element {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-1.5">
+      {[0, 1].map((i) => (
+        <div key={i} className="flex items-center gap-2.5 px-2.5 py-2">
+          <Skeleton className="size-6 rounded-md" />
+          <div className="flex flex-1 flex-col gap-1">
+            <Skeleton className="h-3.5 w-32 rounded-[3px]" />
+            <Skeleton className="h-2.5 w-24 rounded-[3px]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Compact right-pane Overview card for a Workstream's bound Lark group (TON-229).
+ * Matches the flat hairline footprint of BotMessagingSummary with zero layout shift on load.
+ */
+export function WorkstreamLarkCard({
+  workstreamId,
+  onManage,
+}: {
+  workstreamId: string;
+  onManage?: () => void;
+}): React.JSX.Element {
+  const connectorsQuery = useConnectors();
+  const summary = workstreamLarkSummary(connectorsQuery.data ?? [], workstreamId);
+  const view = summary.phase ? larkConnectionView(summary.phase) : undefined;
+  const busy = summary.phase === "waiting" || summary.phase === "connecting";
+
+  const openManage = () => {
+    if (onManage) {
+      onManage();
+      return;
+    }
+    openCaptainSettings(workstreamId, "integrations");
+  };
+
+  return (
+    <section
+      data-slot="workstream-lark-card"
+      className="flex flex-col gap-1 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3"
+    >
+      <div className="flex items-center justify-between pb-1">
+        <span className="text-micro font-medium text-muted-foreground-1">Lark group</span>
+        {summary.boundGroupId && (
+          <span className="text-[11px] text-muted-foreground-3">@mention only</span>
+        )}
+      </div>
+      {connectorsQuery.isLoading ? (
+        <div className="flex min-h-9 items-center justify-between gap-3 py-1.5" aria-hidden="true">
+          <Skeleton className="h-3.5 w-20 rounded-[3px]" />
+          <Skeleton className="h-3.5 w-28 rounded-[3px]" />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={openManage}
+          aria-label={
+            summary.boundGroupId
+              ? `Lark group: ${summary.statusText}. Manage`
+              : `Lark group: ${summary.statusText}`
+          }
+          className="group -mx-1.5 flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <LarkLogo size={14} className="shrink-0" />
+            <span className="truncate text-caption font-medium text-foreground">
+              {summary.boundGroupId ? summary.statusText : "Lark"}
+            </span>
+          </span>
+          <span className="flex min-w-0 shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+            {summary.connector && view && summary.phase ? (
+              <>
+                {busy ? (
+                  <DotGridLoader size={8} className="shrink-0" />
+                ) : (
+                  <StatusDot tone={summary.boundGroupId ? view.tone : "busy"} />
+                )}
+                <span className={cn("max-w-[140px] truncate", summary.phase === "error" && "text-destructive")}>
+                  {summary.boundGroupId
+                    ? summary.phase === "connected"
+                      ? "Bound"
+                      : view.label
+                    : summary.statusText}
+                </span>
+              </>
+            ) : (
+              <span className="text-foreground">Bind group</span>
+            )}
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </button>
+      )}
+    </section>
+  );
+}
