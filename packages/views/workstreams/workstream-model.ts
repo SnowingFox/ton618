@@ -46,7 +46,7 @@ export function turnSenderId(turn: Pick<TurnRecord, "senderUserId" | "id">, view
 const CONNECTOR_HEADER_RE = /^\[via [^\]]*\]\s*$/;
 const CONTEXT_START_RE = /^\[recent group messages[^\]]*\]\s*$/;
 const CONTEXT_END_RE = /^\[end of context\]\s*$/;
-const CONNECTOR_LINE_RE = /^\[(?:lark ids|file|image)\b[^\]]*\]\s*$/i;
+const CONNECTOR_LINE_RE = /^\[(?:[a-z0-9_-]+ ids|file|image)\b[^\]]*\]\s*$/i;
 const FROM_LINE_RE = /^\[from [^\]]+\]\s*$/;
 
 /**
@@ -111,7 +111,11 @@ export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] 
   for (const q of queue) {
     const last = out[out.length - 1];
     const head = last?.[0];
-    const sameOrigin = head && (head.source?.kind ?? "") === (q.source?.kind ?? "") && (head.source?.via ?? "") === (q.source?.via ?? "");
+    const sameOrigin =
+      head &&
+      (head.source?.kind ?? "") === (q.source?.kind ?? "") &&
+      (head.source?.via ?? "") === (q.source?.via ?? "") &&
+      (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "");
     if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin) {
       last.push(q);
     } else {

@@ -84,4 +84,42 @@ describe('ton workstreams (TON-228)', () => {
     expect(await runCli(['node', 'ton', 'workstreams', 'remove', 'ws-1', 'u-ben', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.filter((r) => r.method === 'PUT').at(-1)?.body).toEqual({ userIds: [] });
   });
+
+  test('bind-lark binds and unbinds one Lark group (TON-229)', async () => {
+    const { runtime, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'PUT' && path === '/api/workstreams/ws-1/chat-binding') {
+        return {
+          body: {
+            available: true,
+            provider: 'lark',
+            connectorId: 'conn-1',
+            externalChatId: 'oc_billing',
+            name: 'Billing Room',
+          },
+        };
+      }
+      if (method === 'DELETE' && path === '/api/workstreams/ws-1/chat-binding') {
+        return { status: 204 };
+      }
+      return { status: 404, body: { code: 'not_found', message: 'nope' } };
+    });
+
+    expect(
+      await runCli(
+        ['node', 'ton', 'workstreams', 'bind-lark', 'ws-1', 'oc_billing', '--connector', 'conn-1', '--name', 'Billing Room', '--ai'],
+        '/repo',
+        runtime
+      )
+    ).toBe(0);
+    expect(requests.find((r) => r.method === 'PUT' && r.path === '/api/workstreams/ws-1/chat-binding')?.body).toEqual({
+      connectorId: 'conn-1',
+      externalChatId: 'oc_billing',
+      externalChatName: 'Billing Room',
+    });
+
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'bind-lark', 'ws-1', '--unbind', '--ai'], '/repo', runtime)
+    ).toBe(0);
+    expect(requests.some((r) => r.method === 'DELETE' && r.path === '/api/workstreams/ws-1/chat-binding')).toBe(true);
+  });
 });

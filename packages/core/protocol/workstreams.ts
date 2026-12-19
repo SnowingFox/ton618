@@ -51,6 +51,16 @@ export interface WorkstreamChatBinding {
   available: boolean;
   provider?: "lark" | "slack" | string;
   name?: string;
+  connectorId?: string;
+  externalChatId?: string;
+  botName?: string;
+  status?: string;
+}
+
+export interface PutWorkstreamChatBindingInput {
+  connectorId?: string;
+  externalChatId: string;
+  externalChatName?: string;
 }
 
 export interface WorkstreamDetail extends WorkstreamCard {

@@ -13,6 +13,7 @@ import {
   UserRound,
 } from "lucide-react";
 import {
+  isWorkstream,
   useBootstrap,
   useCaptains,
   useDeleteBot,
@@ -146,7 +147,11 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
           </PaneSection>
         ) : pane === "integrations" ? (
           <div data-slot="captain-integrations-pane">
-            <CaptainLarkPane captainId={captainId} captainName={name} />
+            <CaptainLarkPane
+              captainId={captainId}
+              captainName={name}
+              singleGroupOnly={isWorkstream(captain)}
+            />
           </div>
         ) : pane === "automations" ? (
           <CaptainAutomationsPane captainId={captainId} canEdit={access.canEdit} />

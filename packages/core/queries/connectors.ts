@@ -8,9 +8,11 @@ import type {
   ConnectorLinkedAccount,
   LarkRegistrationInput,
   LarkRegistrationSession,
+} from "../protocol/connectors";
+import type {
   PutWorkstreamChatBindingInput,
   WorkstreamChatBinding,
-} from "../protocol/connectors";
+} from "../protocol/workstreams";
 import { queryKeys } from "./keys";
 
 // Feishu/Lark bot QR setup (device flow). A session is opened by `useBeginLarkRegistration`,
@@ -131,6 +133,8 @@ export function useBindWorkstreamChat(workstreamId: string) {
     mutationFn: (input) => api.putWorkstreamChatBinding(workstreamId, input),
     onSuccess: (binding) => {
       queryClient.setQueryData(connectorIdentityKeys.workstreamBinding(workstreamId), binding);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
     },
   });
@@ -143,6 +147,8 @@ export function useUnbindWorkstreamChat(workstreamId: string) {
     mutationFn: () => api.deleteWorkstreamChatBinding(workstreamId),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.workstreamBinding(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
     },
   });

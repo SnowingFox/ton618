@@ -20,6 +20,8 @@ export type WorkstreamsCommandOptions = GlobalCliOptions & {
   effort?: string;
   agentModel?: string;
   agentRoute?: string;
+  connector?: string;
+  unbind?: boolean;
 };
 
 const USAGE = `workstreams <command> [options]
@@ -37,6 +39,8 @@ Commands:
   remove <id> <email|id> [...]             Remove people (owner or admin)
   leave <id>                               Leave a workstream you were invited to
   goal <id> '<new goal>'                   Change the goal
+  bind-lark <id> <oc_...> [--connector <connectorId>] [--name '<group>']
+  bind-lark <id> --unbind                  Bind or unbind the workstream's single Lark group
 
 Messages: ton threads send <id> '<text>' (while another member's turn runs it waits in the queue).`;
 
@@ -201,6 +205,37 @@ export const runWorkstreamsCommand = async (
       if (!goal) throw new SilentError("Usage: ton workstreams goal <id> '<new goal>'");
       return printDetail(await withApiHints(hints(id), () => client.updateWorkstream(id, { goal })), 'Updated');
     }
+    case 'bind-lark': {
+      const id = needId('bind-lark <id> <oc_...> [--connector <connectorId>] [--name "<group>"] | --unbind');
+      if (options.unbind) {
+        await withApiHints(hints(id), () => client.deleteWorkstreamChatBinding(id));
+        if (isJsonMode(options)) writeJson(runtime, { unbound: id });
+        else writeLine(runtime, `Unbound Lark group from workstream ${id}`);
+        return 0;
+      }
+      const chatId = optString(rest[1]);
+      if (!chatId || !chatId.startsWith('oc_') || /\s/.test(chatId)) {
+        throw new SilentError(
+          'Usage: ton workstreams bind-lark <id> <oc_...> [--connector <connectorId>] [--name "<group>"] (or --unbind)'
+        );
+      }
+      const binding = await withApiHints(hints(id), () =>
+        client.putWorkstreamChatBinding(id, {
+          connectorId: optString(options.connector),
+          externalChatId: chatId,
+          externalChatName: optString(options.name),
+        })
+      );
+      if (isJsonMode(options)) {
+        writeJson(runtime, binding);
+        return 0;
+      }
+      writeLine(
+        runtime,
+        `Bound workstream ${id} to Lark group ${binding.name || binding.externalChatId || chatId} (${binding.externalChatId || chatId}). Only @mentions in this group are answered.`
+      );
+      return 0;
+    }
     default:
       throw new SilentError(`Unknown workstreams command "${subcommand}".\n\n${USAGE}`);
   }
@@ -222,6 +257,8 @@ export const registerWorkstreamsCommand = (cli: CAC, runtime: TonCommandRuntime)
     .option('--effort <level>', 'Captain effort (create)')
     .option('--agent-model <key>', 'Crew model key; default the same as the captain (create)')
     .option('--agent-route <id>', 'Crew model route (create)')
+    .option('--connector <id>', 'Lark connector id (bind-lark; optional when the workstream has one)')
+    .option('--unbind', 'Unbind the workstream Lark group (bind-lark)')
     .action((args: string[] | undefined, options: WorkstreamsCommandOptions) =>
       runWorkstreamsCommand((args ?? []).map(String), options, runtime)
     );

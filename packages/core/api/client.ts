@@ -20,8 +20,10 @@ import type {
 } from "../protocol/cloud";
 import type {
   CreateWorkstreamInput,
+  PutWorkstreamChatBindingInput,
   QueuedSendResponse,
   WorkstreamCard,
+  WorkstreamChatBinding,
   WorkstreamDetail,
 } from "../protocol/workstreams";
 import type {
@@ -45,8 +47,6 @@ import type {
   ChatGroup,
   Connector,
   ConnectorIdentity,
-  PutWorkstreamChatBindingInput,
-  WorkstreamChatBinding,
   ConnectorReplyFile,
   ConnectorReplyResult,
   ConversationFile,
