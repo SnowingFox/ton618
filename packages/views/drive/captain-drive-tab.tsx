@@ -189,7 +189,7 @@ function VersionHistoryPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             data-slot="drive-version-trigger"
             title="Version history"
@@ -265,7 +265,7 @@ function VersionHistoryPopover({
                     <p className="truncate text-micro text-muted-foreground-1">{ver.note}</p>
                   )}
                   <div className="flex items-center gap-1 pt-0.5">
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => {
                         onSelectVersion(isLatest ? null : ver.version);
@@ -274,7 +274,7 @@ function VersionHistoryPopover({
                       className="inline-flex h-6 cursor-pointer items-center rounded-[4px] px-1.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
                     >
                       {isViewing ? "Viewing" : "Preview"}
-                    </button>
+                    </Button>
                     <a
                       href={downloadHref}
                       download={entry.name}
@@ -284,7 +284,7 @@ function VersionHistoryPopover({
                       Download
                     </a>
                     {canEdit && !isLatest && (
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         disabled={restoring}
                         onClick={() => {
@@ -295,7 +295,7 @@ function VersionHistoryPopover({
                       >
                         <RotateCcw className="size-2.5" aria-hidden="true" />
                         Restore
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -542,22 +542,22 @@ function DriveFilePreviewPane({
           <span className="min-w-0 flex-1 truncate tabular-nums">
             Viewing version <span className="font-mono font-medium text-foreground">v{previewVersion}</span>
           </span>
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => setPreviewVersion(null)}
             className="cursor-pointer rounded-[4px] px-1.5 py-0.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
           >
             Latest (v{entry.version})
-          </button>
+          </Button>
           {canEdit && (
-            <button
+            <Button variant="ghost"
               type="button"
               disabled={restoreMutation.isPending}
               onClick={() => handleRestore(previewVersion)}
               className="cursor-pointer rounded-[4px] bg-secondary px-1.5 py-0.5 text-micro font-medium text-foreground hover:bg-secondary-hover disabled:opacity-50"
             >
               Restore
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -581,7 +581,7 @@ function DriveFilePreviewPane({
           </div>
         ) : category === "image" ? (
           <div className="flex flex-col gap-3">
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => setLightboxOpen(true)}
               aria-label={`Zoom ${entry.name}`}
@@ -592,7 +592,7 @@ function DriveFilePreviewPane({
                 alt={entry.name}
                 className="block max-h-[460px] max-w-full rounded-[4px] object-contain transition-opacity duration-150"
               />
-            </button>
+            </Button>
             <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
               <DialogContent
                 showCloseButton
@@ -613,7 +613,7 @@ function DriveFilePreviewPane({
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-end gap-1">
               <div className="inline-flex h-7 items-center rounded-md border-[0.5px] border-border-1 bg-secondary/45 p-0.5">
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={() => setMdMode("rendered")}
                   className={cn(
@@ -624,8 +624,8 @@ function DriveFilePreviewPane({
                   )}
                 >
                   Preview
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost"
                   type="button"
                   onClick={() => setMdMode("raw")}
                   className={cn(
@@ -636,7 +636,7 @@ function DriveFilePreviewPane({
                   )}
                 >
                   Source
-                </button>
+                </Button>
               </div>
             </div>
             {effectiveSize > MAX_DRIVE_TEXT_PREVIEW_BYTES ? (
@@ -1079,7 +1079,7 @@ export function CaptainDriveTab({
       onDrop={handleDrop}
       className={cn("relative flex min-h-0 flex-1 flex-col overflow-hidden", className)}
     >
-      <input
+      <Input
         ref={fileInputRef}
         type="file"
         multiple
@@ -1129,7 +1129,7 @@ export function CaptainDriveTab({
                         aria-hidden="true"
                       />
                     )}
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => {
                         setCurrentDir(crumb.path);
@@ -1146,7 +1146,7 @@ export function CaptainDriveTab({
                         <HardDrive className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
                       )}
                       <span className="truncate">{crumb.label}</span>
-                    </button>
+                    </Button>
                   </React.Fragment>
                 );
               })}
@@ -1177,7 +1177,7 @@ export function CaptainDriveTab({
                 data-slot="drive-view-toggle"
                 className="inline-flex h-7 items-center rounded-[5px] border-[0.5px] border-border-1 bg-secondary/45 p-0.5"
               >
-                <button
+                <Button variant="ghost"
                   type="button"
                   aria-label="Grid view"
                   aria-pressed={viewMode === "grid"}
@@ -1190,8 +1190,8 @@ export function CaptainDriveTab({
                   )}
                 >
                   <LayoutGrid className="size-3.5" />
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost"
                   type="button"
                   aria-label="List view"
                   aria-pressed={viewMode === "list"}
@@ -1204,7 +1204,7 @@ export function CaptainDriveTab({
                   )}
                 >
                   <List className="size-3.5" />
-                </button>
+                </Button>
               </div>
 
               {canEdit && (
@@ -1276,7 +1276,7 @@ export function CaptainDriveTab({
           {searchOpen && (
             <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 bg-secondary/20 px-2.5 py-1.5">
               <Search className="size-3.5 shrink-0 text-muted-foreground-3" aria-hidden="true" />
-              <input
+              <Input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1285,14 +1285,14 @@ export function CaptainDriveTab({
                 className="h-6 min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
               />
               {searchQuery && (
-                <button
+                <Button variant="ghost"
                   type="button"
                   aria-label="Clear search"
                   onClick={() => setSearchQuery("")}
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:text-foreground"
                 >
                   <X className="size-3" />
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -1375,7 +1375,7 @@ export function CaptainDriveTab({
                       data-slot="drive-grid-card"
                       className="group relative flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60 transition-[border-color,background-color] duration-150 hover:border-border-2 hover:bg-card"
                     >
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => {
                           if (isFolder) {
@@ -1432,7 +1432,7 @@ export function CaptainDriveTab({
                               : `${formatDriveBytes(entry.sizeBytes)} · ${formatRelativeTime(entry.updatedAt)}`}
                           </span>
                         </div>
-                      </button>
+                      </Button>
 
                       {/* Quiet hover menu */}
                       <div className="absolute top-1 right-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
@@ -1471,7 +1471,7 @@ export function CaptainDriveTab({
                       data-slot="drive-list-row"
                       className="group flex h-10 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-row-hover"
                     >
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => {
                           if (isFolder) {
@@ -1524,11 +1524,11 @@ export function CaptainDriveTab({
                         <span className="hidden shrink-0 text-micro text-muted-foreground-3 tabular-nums sm:inline">
                           {formatRelativeTime(entry.updatedAt)}
                         </span>
-                      </button>
+                      </Button>
 
                       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                         {!isFolder && (
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             aria-label={`Copy link for ${entry.name}`}
                             title="Copy link"
@@ -1536,7 +1536,7 @@ export function CaptainDriveTab({
                             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                           >
                             <Link2 className="size-3" />
-                          </button>
+                          </Button>
                         )}
                         <EntryActionMenu
                           captainId={captainId}
@@ -1672,7 +1672,7 @@ function EntryActionMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             aria-label={`Actions for ${entry.name}`}
             onClick={(e) => e.stopPropagation()}

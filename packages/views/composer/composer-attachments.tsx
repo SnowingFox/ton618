@@ -31,7 +31,7 @@ import {
 } from "./attachments";
 import { isMentionAttachmentKind } from "./mention-model";
 
-/** Hidden `<input type=file>` behind a composer's "+" attach button. */
+/** Hidden `<Input type=file>` behind a composer's "+" attach button. */
 export function AttachmentFileInput({
   inputRef,
   onChange,

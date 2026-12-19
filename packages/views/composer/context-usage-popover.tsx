@@ -6,6 +6,7 @@ import {
   type ThreadContextUsage,
 } from "@ton618/core";
 import {
+  Button,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -360,7 +361,7 @@ function ContextUsageBody({
             <span />
           )}
           {onCompact && (
-            <button
+            <Button variant="ghost"
               type="button"
               data-slot="context-compact-button"
               onClick={() => {
@@ -371,7 +372,7 @@ function ContextUsageBody({
             >
               <Minimize2 className="size-3 shrink-0 text-muted-foreground-1" />
               <span>Compact conversation</span>
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -410,7 +411,7 @@ export function ContextUsageButton({
   if (isMobile) {
     return (
       <>
-        <button
+        <Button variant="ghost"
           type="button"
           data-slot="context-usage-trigger"
           aria-label={tooltipText}
@@ -418,7 +419,7 @@ export function ContextUsageButton({
           className={triggerClass}
         >
           <ContextProgressRing percent={usage.percent} />
-        </button>
+        </Button>
 
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetContent
@@ -446,7 +447,7 @@ export function ContextUsageButton({
           render={
             <PopoverTrigger
               render={
-                <button
+                <Button variant="ghost"
                   type="button"
                   data-slot="context-usage-trigger"
                   aria-label={tooltipText}
