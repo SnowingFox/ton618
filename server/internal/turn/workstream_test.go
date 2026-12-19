@@ -1,0 +1,397 @@
+package turn_test
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// Workstreams (TON-228): every member's message makes the team captain answer. While Alice's turn
+// runs, Bob's message waits on the server (never steering her turn) and starts its own turn as
+// Bob when hers ends; consecutive messages from one person merge; leavers never run; system
+// wakes continue for the last member who wrote; workstreams refuse devices.
+
+// queueMemStore adds the workstream queue and the home snapshot to memStore.
+type queueMemStore struct {
+	*memStore
+	qmu   sync.Mutex
+	queue []protocol.QueuedMessage
+	seq   int
+	snaps map[string]db.BotHomeSnapshot
+}
+
+func (s *queueMemStore) EnqueueThreadMessage(_ context.Context, q protocol.QueuedMessage, _ string) (protocol.QueuedMessage, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if q.ID == "" {
+		q.ID = uuid.NewString()
+	}
+	s.seq++
+	q.CreatedAt = time.Unix(int64(s.seq), 0).UTC().Format(time.RFC3339Nano)
+	s.queue = append(s.queue, q)
+	return q, nil
+}
+
+func (s *queueMemStore) ListThreadQueuedMessages(_ context.Context, threadID string) ([]protocol.QueuedMessage, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	var out []protocol.QueuedMessage
+	for _, q := range s.queue {
+		if q.ThreadID == threadID {
+			out = append(out, q)
+		}
+	}
+	return out, nil
+}
+
+func (s *queueMemStore) DeleteThreadQueuedMessage(_ context.Context, threadID, id, sender string) (bool, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	for i, q := range s.queue {
+		if q.ThreadID == threadID && q.ID == id && (sender == "" || q.SenderUserID == sender) {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *queueMemStore) ClaimThreadQueuedRun(_ context.Context, threadID string) ([]protocol.QueuedMessage, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	var mine []protocol.QueuedMessage
+	for _, q := range s.queue {
+		if q.ThreadID == threadID {
+			mine = append(mine, q)
+		}
+	}
+	run := db.QueuedRun(mine)
+	drop := map[string]bool{}
+	for _, q := range run {
+		drop[q.ID] = true
+	}
+	kept := s.queue[:0]
+	for _, q := range s.queue {
+		if !drop[q.ID] {
+			kept = append(kept, q)
+		}
+	}
+	s.queue = kept
+	return run, nil
+}
+
+func (s *queueMemStore) RequeueThreadMessages(_ context.Context, _ string, msgs []protocol.QueuedMessage) error {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	s.queue = append(append([]protocol.QueuedMessage{}, msgs...), s.queue...)
+	sort.SliceStable(s.queue, func(i, j int) bool { return s.queue[i].CreatedAt < s.queue[j].CreatedAt })
+	return nil
+}
+
+func (s *queueMemStore) ThreadsWithQueuedMessages(context.Context) ([]string, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, q := range s.queue {
+		if !seen[q.ThreadID] {
+			seen[q.ThreadID] = true
+			out = append(out, q.ThreadID)
+		}
+	}
+	return out, nil
+}
+
+func (s *queueMemStore) SaveBotHomeSnapshot(_ context.Context, threadID string, snap db.BotHomeSnapshot) error {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if s.snaps == nil {
+		s.snaps = map[string]db.BotHomeSnapshot{}
+	}
+	s.snaps[threadID] = db.FitBotHomeSnapshot(snap)
+	return nil
+}
+
+func (s *queueMemStore) GetBotHomeSnapshot(_ context.Context, threadID string) (db.BotHomeSnapshot, bool, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	snap, ok := s.snaps[threadID]
+	return snap, ok && !snap.Empty(), nil
+}
+
+// workstreamEnv is a workstream on the cloud target with Alice (owner) and Bob; the harness
+// blocks each turn until released, and records what each turn was asked.
+type workstreamEnv struct {
+	store   *queueMemStore
+	coord   *turn.Coordinator
+	bc      *captureBroadcaster
+	mu      sync.Mutex
+	prompts []string
+	users   []string
+	started chan string
+	release chan struct{}
+}
+
+const wsThreadID = "th-ws"
+
+func newWorkstreamEnv(t *testing.T) *workstreamEnv {
+	t.Helper()
+	base := newMemStore()
+	cloud := protocol.ExecutionTarget{ID: db.CloudTargetID("default"), WorkspaceID: "default", NodeID: "local-node", Name: "Cloud", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: "/tmp"}
+	base.targets[cloud.ID] = cloud
+	base.threads[wsThreadID] = protocol.Thread{
+		ID: wsThreadID, WorkspaceID: "default", TargetID: cloud.ID, Title: "Billing v2", Harness: protocol.HarnessClaudeCode,
+		Status: protocol.ThreadStatusIdle, CreatedByUserID: "u-alice", EditorUserIDs: []string{"u-bob", "u-cat"},
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	}
+	e := &workstreamEnv{store: &queueMemStore{memStore: base}, started: make(chan string, 16), release: make(chan struct{}, 16), bc: &captureBroadcaster{}}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
+		e.mu.Lock()
+		e.prompts = append(e.prompts, req.Prompt)
+		e.mu.Unlock()
+		ft := &steerableFakeTurn{steers: map[string]string{}, consumed: map[string]bool{}, cb: cb, turnID: req.TurnID, done: make(chan struct{})}
+		e.started <- req.TurnID
+		go func() {
+			select {
+			case <-e.release:
+			case <-ctx.Done():
+			case <-time.After(10 * time.Second):
+			}
+			ft.out = &harness.TurnOutcome{FinalText: "ok"}
+			close(ft.done)
+		}()
+		return ft
+	}})
+	e.coord = turn.NewCoordinator(e.store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, e.bc, nil)
+	e.coord.SetWorkstreamPeopleProvider(func(context.Context, protocol.Thread) []turn.WorkstreamPerson {
+		return []turn.WorkstreamPerson{{UserID: "u-alice", Name: "Alice", Owner: true}, {UserID: "u-bob", Name: "Bob"}, {UserID: "u-cat", Name: "Cat"}}
+	})
+	return e
+}
+
+func (e *workstreamEnv) waitStarted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-e.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn started")
+	}
+}
+
+func (e *workstreamEnv) turnUsers() []string {
+	e.store.mu.Lock()
+	defer e.store.mu.Unlock()
+	type tu struct {
+		idx  int
+		user string
+	}
+	var list []tu
+	for _, tr := range e.store.turns {
+		if tr.ThreadID == wsThreadID {
+			list = append(list, tu{tr.TurnIndex, tr.UserID})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].idx < list[j].idx })
+	out := make([]string, len(list))
+	for i, x := range list {
+		out[i] = x.user
+	}
+	return out
+}
+
+func TestWorkstreamQueuesOtherMembersAndDrainsInOrder(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+
+	res, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "plan the cutover", UserID: "u-alice"})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("alice: %+v %v", res, err)
+	}
+	e.waitStarted(t)
+
+	// Bob and Cat write while Alice's turn runs: both wait on the server.
+	for _, m := range []struct{ user, text string }{{"u-bob", "map coupons too"}, {"u-bob", "and invoices"}, {"u-cat", "what about webhooks?"}} {
+		r, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: m.text, UserID: m.user})
+		if err != nil || r.Queued == nil || r.Queued.SenderUserID != m.user {
+			t.Fatalf("%s queued: %+v %v", m.user, r, err)
+		}
+	}
+	// Alice's own follow-up still steers her turn.
+	if r, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "also the retry test", UserID: "u-alice"}); err != nil || r.Steer == nil {
+		t.Fatalf("alice steer: %+v %v", r, err)
+	}
+	if q := e.coord.QueuedMessages(ctx, wsThreadID); len(q) != 3 {
+		t.Fatalf("queue = %d", len(q))
+	}
+	// Everyone sees the queue change.
+	if !e.bc.sawWorkspaceEvent("thread.queue") {
+		t.Fatal("no thread.queue event")
+	}
+
+	e.release <- struct{}{} // Alice's turn ends → Bob's two messages run as one turn, as Bob.
+	e.waitStarted(t)
+	e.mu.Lock()
+	bobPrompt := e.prompts[len(e.prompts)-1]
+	e.mu.Unlock()
+	if !strings.Contains(bobPrompt, "[from Bob]") || !strings.Contains(bobPrompt, "map coupons too") || !strings.Contains(bobPrompt, "and invoices") {
+		t.Fatalf("bob's merged prompt = %q", bobPrompt)
+	}
+	e.release <- struct{}{} // → Cat's turn.
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := e.turnUsers(); strings.Join(got, ",") != "u-alice,u-bob,u-cat" {
+		t.Fatalf("turns acted as %v", got)
+	}
+	if q := e.coord.QueuedMessages(ctx, wsThreadID); len(q) != 0 {
+		t.Fatalf("queue left = %+v", q)
+	}
+}
+
+func TestWorkstreamQueueSkipsLeaversAndJoinsBehindWaiters(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "bob here", UserID: "u-bob"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "cat here", UserID: "u-cat"})
+	if err != nil || r.Queued == nil {
+		t.Fatalf("cat: %+v %v", r, err)
+	}
+	// Cat withdraws; Bob leaves before Alice's turn ends: nothing of theirs runs.
+	if ok, err := e.coord.WithdrawQueued(ctx, wsThreadID, r.Queued.ID, "u-bob"); ok || err != nil {
+		t.Fatalf("bob withdrew cat's message: %v %v", ok, err)
+	}
+	if ok, err := e.coord.WithdrawQueued(ctx, wsThreadID, r.Queued.ID, "u-cat"); !ok || err != nil {
+		t.Fatalf("cat withdraw: %v %v", ok, err)
+	}
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.EditorUserIDs = []string{"u-cat"}
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+
+	e.release <- struct{}{}
+	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case id := <-e.started:
+		t.Fatalf("a turn %s started for a leaver", id)
+	default:
+	}
+	if got := e.turnUsers(); strings.Join(got, ",") != "u-alice" {
+		t.Fatalf("turns = %v", got)
+	}
+}
+
+func TestWorkstreamSystemWakeActsAsLastMember(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "start", UserID: "u-bob"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
+		t.Fatal(err)
+	}
+	// A crew update (no sender) continues for Bob.
+	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "[crew update]", AutoWake: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.turnUsers(); strings.Join(got, ",") != "u-bob,u-bob" {
+		t.Fatalf("wake acted as %v", got)
+	}
+	// Bob left: the next wake runs as nobody (it is refused, never as Alice).
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.EditorUserIDs = nil
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "[crew update]", AutoWake: true}); !errors.Is(err, turn.ErrWorkstreamNoSender) {
+		t.Fatalf("wake after leaving = %v", err)
+	}
+}
+
+func TestWorkstreamRefusesDevices(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.TargetID = "local-target"
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+	if _, err := e.coord.StartTurn(context.Background(), wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); !errors.Is(err, turn.ErrWorkstreamCloudOnly) {
+		t.Fatalf("device turn = %v", err)
+	}
+}
+
+func TestPersonalCaptainKeepsOwnerOnlyRule(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.CaptainKind = ""
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+	ctx := context.Background()
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	defer func() { e.release <- struct{}{} }()
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-bob"}); !errors.Is(err, turn.ErrTurnOwnerOnly) {
+		t.Fatalf("personal captain, other member = %v (want ErrTurnOwnerOnly, no server queue)", err)
+	}
+}
+
+func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
+	th := protocol.Thread{ID: "b1", Title: "Billing v2", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "Move every account to Billing v2.\nRetire v1."}}}
+	got := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: th, Home: "/workspace/.ton618/bots/b", APIURL: "http://x",
+		Members: []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
+	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "only on Cloud machines"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("preamble lacks %q:\n%s", want, got)
+		}
+	}
+	personal := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: protocol.Thread{ID: "b2", Title: "Ops", IsCaptain: true}, APIURL: "http://x"})
+	if strings.Contains(personal, "## Your workstream") {
+		t.Fatal("personal captain got the workstream section")
+	}
+}
+
+func (b *captureBroadcaster) sawWorkspaceEvent(typ string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, ev := range b.wsEv {
+		if ev.Type == typ {
+			return true
+		}
+	}
+	return false
+}

@@ -172,6 +172,9 @@ type Spec struct {
 	CrewRules string
 	// Notes seeds NOTES.md when it is missing; empty means NotesSeed.
 	Notes string
+	// Memory seeds MEMORY.md when it is missing; empty means MemorySeed. A cloud captain's
+	// fresh sandbox gets its saved memory back this way (TON-228).
+	Memory string
 }
 
 // Files is what a bot's home holds after Ensure.
@@ -218,6 +221,10 @@ func Ensure(ctx context.Context, tgt target.ExecutionTarget, spec Spec) (Files, 
 	if strings.TrimSpace(notes) == "" {
 		notes = NotesSeed
 	}
+	memory := spec.Memory
+	if strings.TrimSpace(memory) == "" {
+		memory = MemorySeed
+	}
 
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
@@ -232,7 +239,7 @@ func Ensure(ctx context.Context, tgt target.ExecutionTarget, spec Spec) (Files, 
 	sb.WriteString(`mkdir -p "$d/` + MemoryDir + `" "$d/` + ReportsDir + `" "$d/` + RendersDir + `"` + "\n")
 	// Seeded once: noclobber makes the create exclusive, so a concurrent writer is never overwritten.
 	writeSeed(&sb, SoulFile, soul)
-	writeSeed(&sb, MemoryFile, MemorySeed)
+	writeSeed(&sb, MemoryFile, memory)
 	writeSeed(&sb, CrewRulesFile, crewRules)
 	writeSeed(&sb, NotesFile, notes)
 	// Generated: rewritten only when the content differs.

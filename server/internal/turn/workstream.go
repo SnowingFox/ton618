@@ -1,0 +1,474 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// Workstreams (TON-228): a team captain several members chat with. Every human message makes
+// it answer. A turn still acts as the one person who sent it (TON-107), so a message from
+// another member while a turn runs can't steer that turn: it waits on the server, visible to
+// every member, and becomes its own turn (acting as its sender) when the running one ends.
+
+// WorkstreamQueueStore is the optional Store extension (satisfied by *db.DB) behind the queue.
+type WorkstreamQueueStore interface {
+	EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage, workspaceID string) (protocol.QueuedMessage, error)
+	ListThreadQueuedMessages(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
+	DeleteThreadQueuedMessage(ctx context.Context, threadID, id, senderUserID string) (bool, error)
+	ClaimThreadQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
+	RequeueThreadMessages(ctx context.Context, workspaceID string, msgs []protocol.QueuedMessage) error
+	ThreadsWithQueuedMessages(ctx context.Context) ([]string, error)
+}
+
+// BotHomeSnapshotStore is the optional Store extension (satisfied by *db.DB) that keeps a cloud
+// captain's home files across sandboxes.
+type BotHomeSnapshotStore interface {
+	SaveBotHomeSnapshot(ctx context.Context, threadID string, snap db.BotHomeSnapshot) error
+	GetBotHomeSnapshot(ctx context.Context, threadID string) (db.BotHomeSnapshot, bool, error)
+}
+
+// ErrQueueUnavailable: the store can't queue messages (tests, older stores).
+var ErrQueueUnavailable = errors.New("this server can't queue messages for later")
+
+// QueueResult is SendOrQueue's outcome: a new turn, a steer into the sender's own live turn,
+// or a queued message waiting for another member's turn to end.
+type QueueResult struct {
+	SendResult
+	Queued *protocol.QueuedMessage
+}
+
+func (c *Coordinator) queueStore() (WorkstreamQueueStore, bool) {
+	qs, ok := c.store.(WorkstreamQueueStore)
+	return qs, ok
+}
+
+// SendOrQueue is SendOrSteer for a workstream: when the live turn acts as another member, the
+// message is queued (instead of ErrTurnOwnerOnly) and sent when that turn ends. Messages also
+// queue behind an existing queue, so a newcomer never jumps ahead of people already waiting.
+// For any other thread it is SendOrSteer.
+func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input StartTurnInput) (QueueResult, error) {
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return QueueResult{}, err
+	}
+	if !protocol.IsWorkstream(thread) {
+		res, err := c.SendOrSteer(ctx, threadID, input)
+		return QueueResult{SendResult: res}, err
+	}
+	qs, ok := c.queueStore()
+	if !ok {
+		res, err := c.SendOrSteer(ctx, threadID, input)
+		return QueueResult{SendResult: res}, err
+	}
+	sender := strings.TrimSpace(input.UserID)
+	// People already waiting go first: a send while the queue is non-empty joins it (the
+	// sender's own live turn still takes it as a steer: it acts as them already).
+	if pending, err := qs.ListThreadQueuedMessages(ctx, threadID); err == nil && len(pending) > 0 {
+		if sender == "" || !c.turnActsAs(threadID, sender) {
+			return c.enqueue(ctx, qs, thread, input)
+		}
+	}
+	res, err := c.SendOrSteer(ctx, threadID, input)
+	if err == nil {
+		return QueueResult{SendResult: res}, nil
+	}
+	if errors.Is(err, ErrTurnOwnerOnly) || (errors.Is(err, ErrTurnAlreadyActive) && sender != "" && c.IsTurnActive(threadID)) {
+		return c.enqueue(ctx, qs, thread, input)
+	}
+	return QueueResult{}, err
+}
+
+// turnActsAs reports whether threadID's live turn acts as userID.
+func (c *Coordinator) turnActsAs(threadID, userID string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	m := c.active[threadID]
+	return m != nil && strings.TrimSpace(m.actingUser) == strings.TrimSpace(userID)
+}
+
+func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput) (QueueResult, error) {
+	q, err := qs.EnqueueThreadMessage(ctx, protocol.QueuedMessage{
+		ThreadID:     thread.ID,
+		SenderUserID: strings.TrimSpace(input.UserID),
+		Message:      input.Message,
+		Attachments:  input.Attachments,
+		Source:       input.Source,
+		Intent:       input.Intent,
+	}, thread.WorkspaceID)
+	if err != nil {
+		return QueueResult{}, err
+	}
+	c.broadcastQueue(ctx, thread)
+	// The running turn may have ended between the check and the insert: drain now.
+	if !c.IsTurnActive(thread.ID) {
+		go c.DrainThreadQueue(context.WithoutCancel(ctx), thread.ID)
+	}
+	return QueueResult{Queued: &q}, nil
+}
+
+// WithdrawQueued removes a queued message its sender no longer wants sent.
+func (c *Coordinator) WithdrawQueued(ctx context.Context, threadID, queuedID, senderUserID string) (bool, error) {
+	qs, ok := c.queueStore()
+	if !ok {
+		return false, ErrQueueUnavailable
+	}
+	removed, err := qs.DeleteThreadQueuedMessage(ctx, threadID, queuedID, senderUserID)
+	if err != nil || !removed {
+		return removed, err
+	}
+	if thread, err := c.store.GetThread(ctx, threadID); err == nil {
+		c.broadcastQueue(ctx, thread)
+	}
+	return true, nil
+}
+
+// NotifyQueueChanged re-broadcasts a thread's queue (someone's messages were dropped).
+func (c *Coordinator) NotifyQueueChanged(ctx context.Context, threadID string) {
+	if thread, err := c.store.GetThread(ctx, threadID); err == nil {
+		c.broadcastQueue(ctx, thread)
+	}
+}
+
+// QueuedMessages lists a thread's queued messages (nil when the store can't queue).
+func (c *Coordinator) QueuedMessages(ctx context.Context, threadID string) []protocol.QueuedMessage {
+	qs, ok := c.queueStore()
+	if !ok {
+		return nil
+	}
+	list, err := qs.ListThreadQueuedMessages(ctx, threadID)
+	if err != nil {
+		return nil
+	}
+	return list
+}
+
+// broadcastQueue tells the thread's audience its queue changed (the whole list, small).
+func (c *Coordinator) broadcastQueue(ctx context.Context, thread protocol.Thread) {
+	if c.broadcaster == nil {
+		return
+	}
+	queue := c.QueuedMessages(ctx, thread.ID)
+	if queue == nil {
+		queue = []protocol.QueuedMessage{}
+	}
+	ev := protocol.WorkspaceEvent{
+		WorkspaceID: thread.WorkspaceID,
+		Type:        "thread.queue",
+		ThreadID:    thread.ID,
+		Queue:       queue,
+	}
+	if !ev.ScopeToThread(thread) {
+		return
+	}
+	c.broadcaster.BroadcastWorkspaceEvent(ev)
+}
+
+// drainLocks serializes queue drains per thread.
+var drainLocks sync.Map // threadID -> *sync.Mutex
+
+// DrainThreadQueue starts the next queued run of an idle workstream as a turn acting as its
+// sender. It does nothing while a turn runs (that turn's end drains again) or when the queue is
+// empty. A run that can't start goes back to the head of the queue unless it can never run (its
+// sender left, a validation error): those are dropped so the queue never wedges.
+func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
+	qs, ok := c.queueStore()
+	if !ok {
+		return
+	}
+	muAny, _ := drainLocks.LoadOrStore(threadID, &sync.Mutex{})
+	mu := muAny.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if c.IsTurnActive(threadID) || c.peerOwnsTurn(threadID) {
+		return
+	}
+	if c.crewWakeForwardSet() {
+		return // a draining (hot-reload) generation leaves the queue to the active one
+	}
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil || thread.Archived || !protocol.IsWorkstream(thread) {
+		return
+	}
+	for attempt := 0; attempt < db.MaxQueuedMessagesPerThread; attempt++ {
+		run, err := qs.ClaimThreadQueuedRun(ctx, threadID)
+		if err != nil || len(run) == 0 {
+			return
+		}
+		input := queuedRunInput(run)
+		// A message from someone who is no longer a member never runs (captain decision).
+		if fresh, err := c.store.GetThread(ctx, threadID); err == nil {
+			thread = fresh
+		}
+		if !protocol.IsWorkstreamMember(thread, input.UserID) {
+			c.broadcastQueue(ctx, thread)
+			continue
+		}
+		_, err = c.StartTurn(ctx, threadID, input)
+		switch {
+		case err == nil:
+			c.broadcastQueue(ctx, thread)
+			return
+		case errors.Is(err, ErrTurnAlreadyActive):
+			// Someone started a turn meanwhile: put the run back; that turn's end drains it.
+			if rqErr := qs.RequeueThreadMessages(ctx, thread.WorkspaceID, run); rqErr != nil {
+				log.Printf("workstream %s: requeue after a race failed: %v", threadID, rqErr)
+			}
+			c.broadcastQueue(ctx, thread)
+			return
+		default:
+			// It can never start as sent (validation, a device rule): drop it, say so in the log,
+			// and try the next run.
+			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
+			c.broadcastQueue(ctx, thread)
+		}
+	}
+}
+
+// queuedRunInput merges a queued run (one sender's consecutive messages) into one turn input.
+func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
+	head := run[0]
+	in := StartTurnInput{UserID: head.SenderUserID, Source: head.Source, Intent: head.Intent}
+	parts := make([]string, 0, len(run))
+	for _, q := range run {
+		if t := strings.TrimSpace(q.Message); t != "" {
+			parts = append(parts, q.Message)
+		}
+		in.Attachments = append(in.Attachments, q.Attachments...)
+	}
+	in.Message = strings.Join(parts, "\n\n")
+	return in
+}
+
+// SweepQueuedThreads drains every workstream queue left from before a restart.
+func (c *Coordinator) SweepQueuedThreads(ctx context.Context) {
+	qs, ok := c.queueStore()
+	if !ok {
+		return
+	}
+	ids, err := qs.ThreadsWithQueuedMessages(ctx)
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		c.DrainThreadQueue(ctx, id)
+	}
+}
+
+// peerOwnsTurn reports whether an older hot-reload generation still runs threadID's turn.
+func (c *Coordinator) peerOwnsTurn(threadID string) bool {
+	p := c.peerProxy()
+	return p != nil && p.ActiveTurnID(threadID) != ""
+}
+
+func (c *Coordinator) crewWakeForwardSet() bool {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.crewWakeForward != nil
+}
+
+// afterWorkstreamTurn runs when a workstream's turn ends: the queue moves on.
+func (c *Coordinator) afterWorkstreamTurn(thread protocol.Thread) {
+	if !protocol.IsWorkstream(thread) {
+		return
+	}
+	go c.DrainThreadQueue(context.Background(), thread.ID)
+}
+
+// lastMemberSender is who a system wake (a crew update, a timer) on a workstream acts as: the
+// person behind its latest human turn, while they are still a member. "" when nobody qualifies:
+// the wake then runs as nobody's personal route (captain decision: never as another member).
+func (c *Coordinator) lastMemberSender(ctx context.Context, thread protocol.Thread) string {
+	last := c.lastIntegrationSender(ctx, thread.ID)
+	if last != "" && protocol.IsWorkstreamMember(thread, last) {
+		return last
+	}
+	return ""
+}
+
+// ErrWorkstreamNoSender: a system wake on a workstream whose last human sender is no longer a
+// member, so there is nobody it may act as.
+var ErrWorkstreamNoSender = errors.New("workstream wake skipped: its last sender is no longer a member")
+
+// snapshotCloudBotHome saves a cloud captain's home files so a reclaimed sandbox comes back with
+// them. Best effort, after the turn's absorb already read them.
+func (c *Coordinator) snapshotCloudBotHome(thread protocol.Thread, files bothome.Files) {
+	if !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
+		return
+	}
+	ss, ok := c.store.(BotHomeSnapshotStore)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := ss.SaveBotHomeSnapshot(ctx, thread.ID, db.BotHomeSnapshot{
+		Soul: files.Soul, Memory: files.Memory, CrewRules: files.CrewRules, Notes: files.Notes,
+	}); err != nil {
+		log.Printf("bot home snapshot for %s: %v", thread.ID, err)
+	}
+}
+
+// cloudBotHomeSeed is the Spec a cloud captain's home is (re)created from: the saved snapshot
+// seeds files a fresh sandbox doesn't have yet (existing files are never overwritten).
+func (c *Coordinator) cloudBotHomeSeed(ctx context.Context, thread protocol.Thread, spec bothome.Spec) bothome.Spec {
+	if !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
+		return spec
+	}
+	ss, ok := c.store.(BotHomeSnapshotStore)
+	if !ok {
+		return spec
+	}
+	snap, found, err := ss.GetBotHomeSnapshot(ctx, thread.ID)
+	if err != nil || !found {
+		return spec
+	}
+	if strings.TrimSpace(spec.Soul) == "" {
+		spec.Soul = snap.Soul
+	}
+	if strings.TrimSpace(spec.Memory) == "" {
+		spec.Memory = snap.Memory
+	}
+	if strings.TrimSpace(spec.CrewRules) == "" {
+		spec.CrewRules = snap.CrewRules
+	}
+	if strings.TrimSpace(spec.Notes) == "" {
+		spec.Notes = snap.Notes
+	}
+	return spec
+}
+
+// ensureBotHome is bothome.Ensure with the cloud snapshot seed.
+func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, spec bothome.Spec) (bothome.Files, error) {
+	return bothome.Ensure(ctx, execTarget, c.cloudBotHomeSeed(ctx, thread, spec))
+}
+
+// workstreamSender is the sender shown on a workstream's live turn ("" elsewhere: other threads
+// keep the person out of the stream).
+func workstreamSender(thread protocol.Thread, userID string) string {
+	if !protocol.IsWorkstream(thread) {
+		return ""
+	}
+	return strings.TrimSpace(userID)
+}
+
+// RunQueueSweeper drains leftover workstream queues shortly after start and then every
+// interval, until ctx ends.
+func (c *Coordinator) RunQueueSweeper(ctx context.Context, interval time.Duration) {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			c.SweepQueuedThreads(ctx)
+			timer.Reset(interval)
+		}
+	}
+}
+
+// WorkstreamPerson is one member of a workstream as the captain's preamble names them.
+type WorkstreamPerson struct {
+	UserID string
+	Name   string
+	Owner  bool
+}
+
+// WorkstreamPeopleProvider resolves a workstream's members to names (owner first).
+type WorkstreamPeopleProvider func(ctx context.Context, thread protocol.Thread) []WorkstreamPerson
+
+// SetWorkstreamPeopleProvider wires member name lookup for the workstream preamble.
+func (c *Coordinator) SetWorkstreamPeopleProvider(fn WorkstreamPeopleProvider) {
+	c.cfgMu.Lock()
+	c.workstreamPeople = fn
+	c.cfgMu.Unlock()
+}
+
+// workstreamSection is "## Your workstream" (TON-228): you are a team's captain, who is in it,
+// who wrote this message, the goal, and the Cloud-only rule. Empty for personal captains.
+func workstreamSection(in BotPreambleInput) string {
+	if !protocol.IsWorkstream(in.Bot) {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("## Your workstream\n\n")
+	sb.WriteString("You are this workstream's captain: a team's shared captain. Several people chat with you here, and every message they send gets an answer from you. ")
+	sb.WriteString("Each human message starts with `[from <name>]`: address that person by name, keep track of who asked for what, and when people disagree, say so and ask them to decide rather than picking a side. ")
+	sb.WriteString("Messages that arrive while you work wait until your turn ends; several in a row from one person come as one message.\n")
+	if len(in.Members) > 0 {
+		names := make([]string, 0, len(in.Members))
+		for _, m := range in.Members {
+			n := m.Name
+			if m.Owner {
+				n += " (owner)"
+			}
+			names = append(names, n)
+		}
+		sb.WriteString("- Members: " + strings.Join(names, ", ") + ".\n")
+	}
+	if s := strings.TrimSpace(in.Sender); s != "" {
+		sb.WriteString("- This message is from " + s + ".\n")
+	}
+	if in.Bot.BotConfig != nil && in.Bot.BotConfig.Workstream != nil {
+		if g := strings.TrimSpace(in.Bot.BotConfig.Workstream.Goal); g != "" {
+			sb.WriteString("- Goal (set by the members; work toward it, report progress against it):\n" + quoteLines(collapseCaptainPreview(g, 1200)) + "\n")
+		}
+	}
+	sb.WriteString("- You and your crew run only on Cloud machines: never ask for or start crew on a device. Put renders and reports the team should see in Drive.")
+	return sb.String()
+}
+
+func quoteLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = "  > " + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+// workstreamPeopleFor fills the preamble's people for a workstream turn.
+func (c *Coordinator) workstreamPeopleFor(ctx context.Context, thread protocol.Thread, sender string) ([]WorkstreamPerson, string) {
+	if !protocol.IsWorkstream(thread) {
+		return nil, ""
+	}
+	c.cfgMu.RLock()
+	fn := c.workstreamPeople
+	c.cfgMu.RUnlock()
+	if fn == nil {
+		return nil, ""
+	}
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	people := fn(pctx, thread)
+	name := ""
+	for _, p := range people {
+		if p.UserID == strings.TrimSpace(sender) {
+			name = p.Name
+		}
+	}
+	return people, name
+}
+
+// workstreamMessagePrefix is the "[from <name>]" line a workstream message starts with, so
+// the captain knows who is talking ("" for a system wake or an unknown sender).
+func workstreamMessagePrefix(people []WorkstreamPerson, sender string) string {
+	sender = strings.TrimSpace(sender)
+	if sender == "" {
+		return ""
+	}
+	for _, p := range people {
+		if p.UserID == sender && strings.TrimSpace(p.Name) != "" {
+			return "[from " + strings.TrimSpace(p.Name) + "]\n"
+		}
+	}
+	return ""
+}

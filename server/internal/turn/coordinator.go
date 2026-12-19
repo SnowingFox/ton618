@@ -37,6 +37,9 @@ var (
 	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
 	// that retry or queue until the thread is idle keep working.
 	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
+	// ErrWorkstreamCloudOnly: a workstream (or its crew) points at a device; workstreams run
+	// only on Cloud machines (TON-228).
+	ErrWorkstreamCloudOnly = errors.New(protocol.WorkstreamCloudOnlyMessage)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
 	// ErrSideThreadHarnessLocked: a side thread (TON-163) runs its parent's harness only.
@@ -360,6 +363,7 @@ type Coordinator struct {
 	openIssuesProvider  OpenIssuesProvider
 	outcomesProvider    OutcomesProvider
 	activeFlowsProvider ActiveFlowsProvider
+	workstreamPeople    WorkstreamPeopleProvider
 	relatedProvider     RelatedThreadsProvider
 	relayResolver       GatewayRelayURLResolver
 	onTurnStarted       func(threadID, turnID string)
@@ -957,6 +961,22 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
+	if protocol.IsWorkstream(thread) {
+		// Workstreams run only on Cloud machines (TON-228): never a device, whatever the row says.
+		if !db.IsCloudTargetID(thread.TargetID) {
+			return protocol.TurnRecord{}, ErrWorkstreamCloudOnly
+		}
+		// A system wake (crew update, timer) continues for the last member who wrote, never for
+		// someone who has since left, and never for another member in their place.
+		if strings.TrimSpace(input.UserID) == "" {
+			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
+				if !protocol.IsWorkstreamMember(thread, last) {
+					return protocol.TurnRecord{}, ErrWorkstreamNoSender
+				}
+				input.UserID = last
+			}
+		}
+	}
 	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
@@ -1137,18 +1157,19 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	fastMode := thread.FastMode
 	planMode := thread.PlanMode
 	_, _ = norm.Emit(ctx, protocol.StreamEvent{
-		Type:        "turn_started",
-		TurnID:      turnRecord.ID,
-		Harness:     thread.Harness,
-		ModelKey:    thread.ModelKey,
-		RouteID:     thread.RouteID,
-		Effort:      thread.Effort,
-		FastMode:    &fastMode,
-		PlanMode:    &planMode,
-		UserMessage: input.Message,
-		StartedAt:   turnRecord.StartedAt,
-		Source:      input.Source,
-		Intent:      turnRecord.Intent,
+		Type:         "turn_started",
+		TurnID:       turnRecord.ID,
+		Harness:      thread.Harness,
+		ModelKey:     thread.ModelKey,
+		RouteID:      thread.RouteID,
+		Effort:       thread.Effort,
+		FastMode:     &fastMode,
+		PlanMode:     &planMode,
+		UserMessage:  input.Message,
+		StartedAt:    turnRecord.StartedAt,
+		Source:       input.Source,
+		Intent:       turnRecord.Intent,
+		SenderUserID: workstreamSender(thread, input.UserID),
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)
 
@@ -1286,6 +1307,9 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	if onFail != nil && code != "" && !l.m.shutdown.Load() {
 		onFail(l.thread, l.turnRecord, code, launchErr)
+	}
+	if !l.m.shutdown.Load() {
+		c.afterWorkstreamTurn(l.thread)
 	}
 }
 
@@ -1719,6 +1743,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		foldPending(context.Background(), l.norm, l.turnRecord.ID, &input, pending)
 	}
 	prompt := input.Message
+	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it.
+	wsPeople, wsSenderName := c.workstreamPeopleFor(ctx, thread, input.UserID)
+	if input.Source == nil {
+		prompt = workstreamMessagePrefix(wsPeople, input.UserID) + prompt
+	}
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
@@ -1909,7 +1938,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if isIntegration {
 			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, botCheckout)
 		} else {
-			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, botCheckout)
+			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, botCheckout, wsPeople, wsSenderName)
 		}
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
@@ -2316,6 +2345,10 @@ func (c *Coordinator) finishTurn(
 		c.cfgMu.RUnlock()
 		if onFin != nil {
 			onFin(thread.ID)
+		}
+		// Members who wrote while this turn ran are next (TON-228).
+		if !m.shutdown.Load() {
+			c.afterWorkstreamTurn(thread)
 		}
 	}()
 

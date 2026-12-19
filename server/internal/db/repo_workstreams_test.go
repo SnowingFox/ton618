@@ -1,0 +1,237 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// TON-228: a workstream row keeps its kind; queued member messages come back in order, a run is
+// one sender's consecutive messages, claims never double-deliver, and the home snapshot is capped.
+
+func newWorkstreamRow(t *testing.T, store *db.DB, ws string) protocol.Thread {
+	t.Helper()
+	ctx := context.Background()
+	th, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID,
+		Title: "Billing v2", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream, EditorUserIDs: []string{"u-bob"},
+	})
+	if err != nil {
+		t.Fatalf("create workstream: %v", err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, th.ID) })
+	return th
+}
+
+func TestWorkstreamKindPersists(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	got, err := store.GetThread(ctx, th.ID)
+	if err != nil || got.CaptainKind != protocol.CaptainKindWorkstream || !protocol.IsWorkstream(got) {
+		t.Fatalf("kind = %q (%v)", got.CaptainKind, err)
+	}
+	// A non-captain never keeps a captain kind.
+	plain, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "x", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainKind: protocol.CaptainKindWorkstream})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, plain.ID) })
+	if plain.CaptainKind != "" {
+		t.Fatalf("plain thread kind = %q", plain.CaptainKind)
+	}
+	ids, err := store.ListWorkstreamIDsForMember(ctx, db.DefaultWorkspaceID, "u-bob")
+	if err != nil || !contains(ids, th.ID) {
+		t.Fatalf("member workstreams = %v (%v)", ids, err)
+	}
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestQueuedMessagesRunsAndClaims(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	enq := func(user, text string, intent protocol.TurnIntent) protocol.QueuedMessage {
+		q, err := store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: user, Message: text, Intent: intent,
+			Attachments: []protocol.TurnAttachment{{ID: "a-" + text, Kind: "file", Name: text + ".txt"}}}, th.WorkspaceID)
+		if err != nil {
+			t.Fatalf("enqueue %s: %v", text, err)
+		}
+		return q
+	}
+	enq("u-bob", "one", "")
+	enq("u-bob", "two", "")
+	enq("u-cat", "three", "")
+	enq("u-bob", "four", "")
+	list, err := store.ListThreadQueuedMessages(ctx, th.ID)
+	if err != nil || len(list) != 4 || list[0].Message != "one" || list[3].Message != "four" || len(list[0].Attachments) != 1 {
+		t.Fatalf("list = %+v (%v)", list, err)
+	}
+
+	run, err := store.ClaimThreadQueuedRun(ctx, th.ID)
+	if err != nil || len(run) != 2 || run[0].Message != "one" || run[1].Message != "two" {
+		t.Fatalf("first run = %+v (%v)", run, err)
+	}
+	// Put back (a race lost): order is unchanged.
+	if err := store.RequeueThreadMessages(ctx, th.WorkspaceID, run); err != nil {
+		t.Fatal(err)
+	}
+	run, _ = store.ClaimThreadQueuedRun(ctx, th.ID)
+	if len(run) != 2 || run[0].Message != "one" {
+		t.Fatalf("after requeue = %+v", run)
+	}
+	run, _ = store.ClaimThreadQueuedRun(ctx, th.ID)
+	if len(run) != 1 || run[0].SenderUserID != "u-cat" {
+		t.Fatalf("second run = %+v", run)
+	}
+
+	// Withdraw: only the sender (or moderation with no sender).
+	four := enq("u-bob", "five", "")
+	if ok, _ := store.DeleteThreadQueuedMessage(ctx, th.ID, four.ID, "u-cat"); ok {
+		t.Fatal("cat withdrew bob's message")
+	}
+	if ok, _ := store.DeleteThreadQueuedMessage(ctx, th.ID, four.ID, "u-bob"); !ok {
+		t.Fatal("bob could not withdraw")
+	}
+	// Leaving drops what they queued.
+	changed, err := store.DeleteUserQueuedMessages(ctx, th.WorkspaceID, "", "u-bob")
+	if err != nil || len(changed) != 1 || changed[0] != th.ID {
+		t.Fatalf("drop bob = %v (%v)", changed, err)
+	}
+	if list, _ := store.ListThreadQueuedMessages(ctx, th.ID); len(list) != 0 {
+		t.Fatalf("queue after drop = %+v", list)
+	}
+}
+
+func TestQueuedRunNeverMergesCommandsOrOrigins(t *testing.T) {
+	lark := &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark"}
+	q := []protocol.QueuedMessage{
+		{ID: "1", SenderUserID: "u-bob", Message: "a"},
+		{ID: "2", SenderUserID: "u-bob", Message: "b", Source: lark},
+	}
+	if run := db.QueuedRun(q); len(run) != 1 {
+		t.Fatalf("app + lark merged: %+v", run)
+	}
+	q = []protocol.QueuedMessage{
+		{ID: "1", SenderUserID: "u-bob", Message: "/outcomes new x", Intent: protocol.TurnIntentOutcomeNew},
+		{ID: "2", SenderUserID: "u-bob", Message: "b"},
+	}
+	if run := db.QueuedRun(q); len(run) != 1 {
+		t.Fatalf("command merged: %+v", run)
+	}
+	if run := db.QueuedRun(nil); run != nil {
+		t.Fatalf("empty = %+v", run)
+	}
+}
+
+func TestQueueCapAndConcurrentClaims(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	for i := 0; i < db.MaxQueuedMessagesPerThread; i++ {
+		// Alternate senders so each claim takes one message.
+		user := []string{"u-bob", "u-cat"}[i%2]
+		if _, err := store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: user, Message: fmt.Sprint(i)}, th.WorkspaceID); err != nil {
+			t.Fatalf("enqueue %d: %v", i, err)
+		}
+	}
+	if _, err := store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: "u-bob", Message: "over"}, th.WorkspaceID); !errors.Is(err, db.ErrQueueFull) {
+		t.Fatalf("over the cap: %v", err)
+	}
+	seen := make(chan string, db.MaxQueuedMessagesPerThread)
+	done := make(chan struct{})
+	for w := 0; w < 6; w++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for {
+				run, err := store.ClaimThreadQueuedRun(ctx, th.ID)
+				if err != nil || len(run) == 0 {
+					return
+				}
+				for _, q := range run {
+					seen <- q.ID
+				}
+			}
+		}()
+	}
+	for w := 0; w < 6; w++ {
+		<-done
+	}
+	close(seen)
+	got := map[string]bool{}
+	for id := range seen {
+		if got[id] {
+			t.Fatalf("message %s claimed twice", id)
+		}
+		got[id] = true
+	}
+	// SKIP LOCKED may leave a run for a later claim; drain the rest.
+	for {
+		run, _ := store.ClaimThreadQueuedRun(ctx, th.ID)
+		if len(run) == 0 {
+			break
+		}
+		for _, q := range run {
+			if got[q.ID] {
+				t.Fatalf("message %s claimed twice", q.ID)
+			}
+			got[q.ID] = true
+		}
+	}
+	if len(got) != db.MaxQueuedMessagesPerThread {
+		t.Fatalf("claimed %d of %d", len(got), db.MaxQueuedMessagesPerThread)
+	}
+}
+
+func TestBotHomeSnapshotCapped(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	if _, found, err := store.GetBotHomeSnapshot(ctx, th.ID); err != nil || found {
+		t.Fatalf("fresh row: found=%v err=%v", found, err)
+	}
+	big := strings.Repeat("n", db.MaxBotHomeSnapshotBytes)
+	if err := store.SaveBotHomeSnapshot(ctx, th.ID, db.BotHomeSnapshot{Soul: "soul", Memory: "- fact", CrewRules: "crew", Notes: big}); err != nil {
+		t.Fatal(err)
+	}
+	snap, found, err := store.GetBotHomeSnapshot(ctx, th.ID)
+	if err != nil || !found || snap.Soul != "soul" || snap.Memory != "- fact" || snap.CrewRules != "crew" || snap.Notes != "" || snap.SavedAt == "" {
+		t.Fatalf("snapshot = soul %q memory %q crew %q notes %d (%v)", snap.Soul, snap.Memory, snap.CrewRules, len(snap.Notes), err)
+	}
+	fit := db.FitBotHomeSnapshot(db.BotHomeSnapshot{Soul: big + "x"})
+	if fit.Size() > db.MaxBotHomeSnapshotBytes {
+		t.Fatalf("soul alone not cut: %d", fit.Size())
+	}
+}
+
+func TestLastMessageTimes(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	for i, u := range []string{db.DefaultUserID, "u-bob", db.DefaultUserID} {
+		if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: u, TurnIndex: i + 1, UserMessage: "m",
+			Status: protocol.TurnStatusCompleted, StartedAt: time.Now().Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	times, err := store.LastMessageTimes(ctx, th.ID)
+	if err != nil || times["u-bob"] == "" || times[db.DefaultUserID] == "" {
+		t.Fatalf("times = %v (%v)", times, err)
+	}
+}

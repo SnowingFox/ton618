@@ -66,7 +66,7 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id, automation_id,
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id, automation_id, captain_kind,
 	(SELECT json_build_object('id', w.id, 'fireAt', w.fire_at, 'source', w.source, 'metric', w.metric,
 		'automationId', COALESCE(w.automation_id, ''), 'automationName', COALESCE(a.name, ''))
 		FROM thread_wakeups w LEFT JOIN automations a ON a.id = w.automation_id
@@ -86,7 +86,7 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID, &automationID, &rawWaiting,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID, &automationID, &t.CaptainKind, &rawWaiting,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
@@ -193,7 +193,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids,
-			parent_thread_id, automation_id, automation_run
+			parent_thread_id, automation_id, automation_run, captain_kind
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -202,7 +202,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
 			$30, $30, $30, $32, $33, $34,
-			$35, $36, $37
+			$35, $36, $37, $38
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -211,7 +211,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
 		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
-		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID), strings.TrimSpace(t.AutomationID) != ""))
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID), strings.TrimSpace(t.AutomationID) != "",
+		normalizeCaptainKind(t.IsCaptain, t.CaptainKind)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}

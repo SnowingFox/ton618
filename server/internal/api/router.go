@@ -53,6 +53,8 @@ var ServerRevision = ""
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
+	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
+	workstreamChat WorkstreamChatFunc
 	cfg         config.Config
 	db          *db.DB
 	blobs       blobstore.Store
@@ -315,6 +317,7 @@ func NewServer(deps Dependencies) *Server {
 			s.coordinator.SetOutcomesProvider(s.listOutcomesForBot)
 			s.coordinator.SetActiveFlowsProvider(s.listActiveFlowsForBot)
 			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
+			s.coordinator.SetWorkstreamPeopleProvider(s.workstreamPeople)
 		}
 	}
 	return s
@@ -834,6 +837,14 @@ func (s *Server) Router() http.Handler {
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
+		// Workstreams (TON-228): team captains.
+		api.Get("/workstreams", s.handleListWorkstreams)
+		api.Post("/workstreams", s.handleCreateWorkstream)
+		api.Get("/workstreams/{id}", s.handleGetWorkstream)
+		api.Patch("/workstreams/{id}", s.handleUpdateWorkstream)
+		api.Put("/workstreams/{id}/members", s.handleSetWorkstreamMembers)
+		api.Delete("/workstreams/{id}/members/me", s.handleLeaveWorkstream)
+		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)

@@ -818,6 +818,9 @@ func main() {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
 	}
 	go connectorManager.Start(watchCtx)
+	// Workstreams (TON-228): queued member messages survive restarts and hot reloads; this sweep
+	// sends any whose turn ended while no one drained them (a missed drain, a restart).
+	go coordinator.RunQueueSweeper(watchCtx, 30*time.Second)
 
 	// TON-168: scheduled automations and durable wake-ups. One leader per database (a Postgres
 	// advisory lock), so a draining peer never double-fires; cancelWatch() stops it on handover.

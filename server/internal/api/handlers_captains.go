@@ -553,6 +553,26 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if protocol.IsWorkstream(existing) {
+		// A workstream runs only on Cloud machines (TON-228): no device target, machine or crew
+		// placement. It stays a captain (members are its people).
+		devTarget := in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && !isCloudTargetID(strings.TrimSpace(*in.TargetID))
+		devMachine := in.MachineID != nil && strings.TrimSpace(*in.MachineID) != ""
+		crewDevice := in.BotConfig != nil && (strings.TrimSpace(in.BotConfig.CrewTargetID) != "" || strings.TrimSpace(in.BotConfig.CrewMachineID) != "")
+		if devTarget || devMachine || crewDevice {
+			writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
+			return
+		}
+		if in.IsCaptain != nil && !*in.IsCaptain {
+			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a captain; archive it instead")
+			return
+		}
+		if in.BotConfig != nil && in.BotConfig.Workstream == nil && existing.BotConfig != nil {
+			// A settings save that doesn't name the goal keeps it.
+			in.BotConfig.Workstream = existing.BotConfig.Workstream
+		}
+	}
+
 	var switchedRuntime bool
 	var nextMachineID string
 	if in.TargetID != nil || in.MachineID != nil {
