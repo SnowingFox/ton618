@@ -32,6 +32,7 @@ import { registerTasksCommand } from './tasks';
 import { registerThreadsCommand } from './threads';
 import { registerUpdateCommand } from './update';
 import { registerWorktreeCommand } from './worktree';
+import { registerWorkstreamsCommand } from './workstreams';
 
 /** Register all top-level `ton` CLI commands on the cac instance. */
 export const registerCoreCommands = (
@@ -51,6 +52,7 @@ export const registerCoreCommands = (
   registerOutcomesCommand(cli, runtime);
   registerPRsCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
+  registerWorkstreamsCommand(cli, runtime);
   registerBotCommand(cli, runtime);
   registerDriveCommand(cli, runtime);
   registerTasksCommand(cli, runtime);

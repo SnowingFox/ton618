@@ -92,6 +92,16 @@ func TestBYOKModelEntryUsesModelFamily(t *testing.T) {
 			t.Errorf("%s: harnesses=%v route=%s pmid=%s", tc.mid, e.Harnesses, e.RouteID, e.ProviderModelID)
 		}
 	}
+	// A known model reads by its family name; an unknown or sized one keeps its id.
+	if n := BYOKModelEntry(cfg, "claude-opus-5-5").Name; n != "Claude Opus 5.5" {
+		t.Errorf("claude-opus-5-5 name = %q, want Claude Opus 5.5", n)
+	}
+	if n := BYOKModelEntry(cfg, "some-house-model").Name; n != "some-house-model" {
+		t.Errorf("unknown model name = %q", n)
+	}
+	if n := BYOKModelEntry(cfg, "openai/gpt-6.2-sol@272k").Name; n != "openai/gpt-6.2-sol@272k" {
+		t.Errorf("sized model name = %q", n)
+	}
 	// Harnesses follow the kind: an OpenAI key never runs on Claude Code's Anthropic wire.
 	if h := BYOKModelEntry(protocol.ProviderConfig{ID: "o", Kind: "openai"}, "gpt-6.3-astra").Harnesses; containsHarness(h, protocol.HarnessClaudeCode) {
 		t.Fatalf("openai BYOK harnesses = %v, must not include claude-code", h)

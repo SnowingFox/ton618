@@ -111,6 +111,12 @@ const GROUPS: Group[] = [
     commands: ["outcomes"],
   },
   {
+    slug: "workstreams",
+    title: "ton workstreams",
+    description: "Workstreams: team captains several people chat with, on Cloud machines only.",
+    commands: ["workstreams"],
+  },
+  {
     slug: "prs",
     title: "ton prs",
     description: "Pull requests, stacked diffs, and restacking.",

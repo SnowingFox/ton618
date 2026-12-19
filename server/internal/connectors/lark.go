@@ -174,9 +174,63 @@ func (a *sdkLarkAPI) ResolveEmails(ctx context.Context, emails []string) (map[st
 }
 
 // LarkProfile is a resolved display name and avatar URL for a Lark person or chat.
-type LarkProfile struct {
-	Name      string
-	AvatarURL string
+type LarkProfile = ChatProfile
+
+// ListChats returns the group chats the bot belongs to (GET /open-apis/im/v1/chats).
+// Requires the im:chat:readonly scope (included in LarkQRScopes).
+func (a *sdkLarkAPI) ListChats(ctx context.Context) ([]ChatGroup, error) {
+	var out []ChatGroup
+	pageToken := ""
+	for page := 0; page < 10; page++ {
+		path := "/open-apis/im/v1/chats?page_size=100"
+		if pageToken != "" {
+			path += "&page_token=" + url.QueryEscape(pageToken)
+		}
+		resp, err := a.client.Get(ctx, path, nil, larkcore.AccessTokenTypeTenant)
+		if err != nil {
+			return nil, err
+		}
+		var body struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data struct {
+				Items []struct {
+					ChatID      string `json:"chat_id"`
+					Name        string `json:"name"`
+					Avatar      string `json:"avatar"`
+					Description string `json:"description"`
+				} `json:"items"`
+				PageToken string `json:"page_token"`
+				HasMore   bool   `json:"has_more"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(resp.RawBody, &body); err != nil {
+			return nil, err
+		}
+		if isLarkScopeCode(body.Code) {
+			return nil, ErrLarkChatScope
+		}
+		if body.Code != 0 {
+			return nil, fmt.Errorf("list chats: %s (code %d)", body.Msg, body.Code)
+		}
+		for _, item := range body.Data.Items {
+			id := strings.TrimSpace(item.ChatID)
+			if id == "" {
+				continue
+			}
+			out = append(out, ChatGroup{
+				ChatID:      id,
+				Name:        strings.TrimSpace(item.Name),
+				AvatarURL:   strings.TrimSpace(item.Avatar),
+				Description: strings.TrimSpace(item.Description),
+			})
+		}
+		if !body.Data.HasMore || strings.TrimSpace(body.Data.PageToken) == "" {
+			break
+		}
+		pageToken = body.Data.PageToken
+	}
+	return out, nil
 }
 
 // ChatProfile returns a chat's name and avatar URL (GET /open-apis/im/v1/chats/{chat_id}).
@@ -681,6 +735,9 @@ type ReplyFile struct {
 type ReplyInput struct {
 	Text  string
 	Files []ReplyFile
+	// ReplyToMessageID optionally pins the reply to a specific inbound message id (used when
+	// concurrent queued workstream turns finish in order after a newer message arrived).
+	ReplyToMessageID string
 	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
 	// captain's turn; SenderID / SenderName say who, for the conversation log.
 	FromOwner  bool
@@ -698,60 +755,6 @@ func isReplyImage(f ReplyFile) bool {
 		return true
 	}
 	return false
-}
-
-func (m *Manager) replyLark(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, in ReplyInput) (protocol.ConnectorReplyResult, error) {
-	target := firstNonEmpty(conv.Meta.ReplyToMessageID, conv.Meta.RootMessageID)
-	if target == "" {
-		return protocol.ConnectorReplyResult{}, errors.New("conversation has no Lark message to reply to")
-	}
-	api := m.larkAPI(c)
-	inThread := conv.Meta.ChatType != "p2p" && conv.Meta.RootMessageID != "" && conv.Meta.RootMessageID != conv.Meta.ReplyToMessageID
-	m.clearLarkTyping(ctx, api, conv)
-
-	// Upload media first: images go inline, everything else (or an image Lark refuses) as files.
-	var imageKeys []string
-	var fileKeys []string
-	for _, f := range in.Files {
-		if isReplyImage(f) {
-			if key, err := api.UploadImage(ctx, f.Data); err == nil {
-				imageKeys = append(imageKeys, key)
-				continue
-			} else {
-				m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
-			}
-		}
-		if len(f.Data) > LarkMaxFileBytes {
-			return protocol.ConnectorReplyResult{}, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
-		}
-		key, err := api.UploadFile(ctx, firstNonEmpty(f.Name, "file"), f.Data)
-		if err != nil {
-			return protocol.ConnectorReplyResult{}, fmt.Errorf("upload %s: %w", f.Name, err)
-		}
-		fileKeys = append(fileKeys, key)
-	}
-
-	payloads := LarkReplyPayloads(in.Text, imageKeys...)
-	for _, k := range fileKeys {
-		b, _ := json.Marshal(map[string]string{"file_key": k})
-		payloads = append(payloads, LarkPayload{"file", string(b)})
-	}
-	var ids []string
-	for _, p := range payloads {
-		id, err := api.Reply(ctx, target, p.MsgType, p.Content, inThread)
-		if err != nil {
-			return protocol.ConnectorReplyResult{ExternalIDs: ids}, err
-		}
-		if id != "" {
-			ids = append(ids, id)
-			_, _ = m.deps.Store.MarkConnectorMessage(ctx, c.ID, "lark:"+id)
-		}
-	}
-	res := protocol.ConnectorReplyResult{ExternalIDs: ids}
-	if len(ids) > 0 {
-		res.ExternalMessageID = ids[len(ids)-1]
-	}
-	return res, nil
 }
 
 // clearLarkTyping removes the "Typing" reaction left on the sender's message and forgets it.
@@ -784,55 +787,7 @@ func (m *Manager) LarkFile(ctx context.Context, conversationID, key, messageID s
 	if c.Kind != protocol.ConnectorKindLark {
 		return LarkResource{}, errors.New("not a Lark conversation")
 	}
-	msgID := firstNonEmpty(messageID, conv.Meta.ReplyToMessageID)
-	if msgID == "" {
-		return LarkResource{}, errors.New("conversation has no Lark message")
-	}
-	kind := "file"
-	if strings.HasPrefix(key, "img_") {
-		kind = "image"
-	}
-	res, err := m.larkAPI(c).Resource(ctx, msgID, key, kind)
-	if err != nil {
-		return LarkResource{}, err
-	}
-	if res.MimeType == "" {
-		res.MimeType = http.DetectContentType(res.Data)
-	}
-	return res, nil
-}
-
-func (m *Manager) testLark(ctx context.Context, c protocol.Connector) protocol.ConnectorTestResult {
-	if c.Lark == nil || strings.TrimSpace(c.Lark.AppID) == "" || strings.TrimSpace(c.Lark.AppSecret) == "" {
-		return protocol.ConnectorTestResult{Message: "App ID and App Secret are required."}
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	bot, err := m.larkAPI(c).BotInfo(callCtx)
-	if err != nil {
-		return protocol.ConnectorTestResult{Message: "Lark rejected the credentials: " + err.Error()}
-	}
-	name := firstNonEmpty(bot.Name, "unnamed")
-	msg := fmt.Sprintf("Connected as bot %q (%s).", name, bot.OpenID)
-	res := protocol.ConnectorTestResult{OK: true, BotName: bot.Name}
-	switch m.runnerStatus(c.ID) {
-	case protocol.ConnectorStatusRunning:
-		res.LongConnection = true
-		msg = fmt.Sprintf("Connected as bot %q · long connection ready.", name)
-	case protocol.ConnectorStatusStarting:
-		msg += " The long connection is still opening."
-	case protocol.ConnectorStatusError:
-		msg += " Credentials work, but the long connection is failing: subscribe im.message.receive_v1 in long-connection mode and publish a version."
-	default:
-		if !c.Enabled {
-			msg += " The connector is disabled, so no long connection is open."
-		}
-	}
-	if c.FirstMessageAt == "" && res.LongConnection {
-		msg += " Waiting for the first message: send the bot a message in " + larkCloud(c.Lark.Domain) + "."
-	}
-	res.Message = msg
-	return res
+	return m.ConversationFile(ctx, conversationID, key, messageID)
 }
 
 func larkCloud(domain string) string {

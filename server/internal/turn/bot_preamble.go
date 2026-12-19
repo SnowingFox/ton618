@@ -41,6 +41,10 @@ type BotPreambleInput struct {
 	// Setup is the "Your setup" block: the bot's project, where it runs and what its crew
 	// inherit. prepareBotTurn fills it with ResolveBotSetup plus names it looks up.
 	Setup BotSetup
+	// Members are a workstream's people by name (TON-228), the owner first; nil for a
+	// personal captain. Sender is who wrote this turn's message ("" for a system wake).
+	Members []WorkstreamPerson
+	Sender  string
 }
 
 // DefaultMaxConcurrentCrew is the live-crew cap the server applies when botConfig leaves
@@ -445,6 +449,9 @@ func BuildBotPreamble(in BotPreambleInput) string {
 		if notes := strings.TrimSpace(in.Notes); notes != "" {
 			sections = append(sections, "## NOTES.md\n\n"+notes)
 		}
+	}
+	if wsSec := workstreamSection(in); wsSec != "" {
+		sections = append(sections, wsSec)
 	}
 	if issuesSec := openIssuesSection(in.OpenIssues); issuesSec != "" {
 		sections = append(sections, issuesSec)

@@ -717,7 +717,8 @@ func main() {
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.
-		Identities: api.NewLarkIdentityStore(store),
+		Identities:  api.NewLarkIdentityStore(store),
+		Attachments: api.NewConnectorAttachmentSaver(store, blobStore),
 		Issues: api.NewChatIssueCreator(store, cfg.PublicURL, func(evType, issueID string, iss *protocol.Issue) {
 			ev := protocol.WorkspaceEvent{Type: evType, IssueID: issueID, Issue: iss}
 			if iss != nil {
@@ -775,6 +776,14 @@ func main() {
 	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
 		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
 	})
+	// Bound-group Workstream turns started from chat mirror their final reply back to the group
+	// unless the captain already answered explicitly via `ton connectors reply` (TON-229).
+	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource) {
+		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText, steerSources...)
+	})
+	coordinator.SetOnMessagesDropped(func(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+		go connectorManager.NotifyMessagesDropped(th, sources, notifyFailure, reason)
+	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
@@ -820,6 +829,9 @@ func main() {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
 	}
 	go connectorManager.Start(watchCtx)
+	// Workstreams (TON-228): queued member messages survive restarts and hot reloads; this sweep
+	// sends any whose turn ended while no one drained them (a missed drain, a restart).
+	go coordinator.RunQueueSweeper(watchCtx, 30*time.Second)
 
 	// TON-168: scheduled automations and durable wake-ups. One leader per database (a Postgres
 	// advisory lock), so a draining peer never double-fires; cancelWatch() stops it on handover.

@@ -73,6 +73,16 @@ export {
   useCaptainDialogState,
   type CaptainAvatarProps,
 } from "./captains";
+export {
+  NewWorkstreamDialogHost,
+  SidebarWorkstreamsSection,
+  WorkstreamOverviewHeader,
+  openNewWorkstreamDialog,
+  registerWorkstreamChatCard,
+  registerWorkstreamDriveCard,
+  type WorkstreamChatCard,
+  type WorkstreamDriveCard,
+} from "./workstreams";
 export * from "./outcomes";
 export {
   DriveOverviewCard,

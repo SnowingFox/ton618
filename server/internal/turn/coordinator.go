@@ -37,12 +37,19 @@ var (
 	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
 	// that retry or queue until the thread is idle keep working.
 	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
+	// ErrWorkstreamCloudOnly: a workstream (or its crew) points at a device; workstreams run
+	// only on Cloud machines (TON-228).
+	ErrWorkstreamCloudOnly = errors.New(protocol.WorkstreamCloudOnlyMessage)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
 	// ErrSideThreadHarnessLocked: a side thread (TON-163) runs its parent's harness only.
 	ErrSideThreadHarnessLocked = errors.New("a side thread uses its parent thread's agent")
 	// ErrParentThreadUnavailable: a side thread's parent thread is missing, deleted, or invalid (TON-217).
 	ErrParentThreadUnavailable = errors.New("parent thread is no longer available")
+	// ErrMessageRequired / ErrInvalidInput: a turn can never start as sent (no text and no
+	// attachments; an invalid attachment).
+	ErrMessageRequired = errors.New("message is required")
+	ErrInvalidInput    = errors.New("invalid turn input")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
 	ErrTaskNotFound = errors.New("task not found")
 )
@@ -244,8 +251,9 @@ type managedTurn struct {
 	actingUser string
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
-	steerMu      sync.Mutex
-	steerSources map[string]*protocol.MessageSource
+	steerMu          sync.Mutex
+	steerSources     map[string]*protocol.MessageSource
+	steerSourceOrder []*protocol.MessageSource
 	// steerIntents maps a steer id to the command it was sent as (TON-176), like steerSources.
 	steerIntents map[string]protocol.TurnIntent
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
@@ -264,7 +272,52 @@ func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageS
 		m.steerSources = make(map[string]*protocol.MessageSource)
 	}
 	m.steerSources[steerID] = src
+	seen := false
+	for _, existing := range m.steerSourceOrder {
+		if existing == src {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		m.steerSourceOrder = append(m.steerSourceOrder, src)
+	}
 	m.steerMu.Unlock()
+}
+
+// forgetSteerSource removes a recorded steer source when steering failed before the harness
+// accepted the steer (so a closing turn never claims a message that fell through to a new turn).
+func (m *managedTurn) forgetSteerSource(steerID string, src *protocol.MessageSource) {
+	if m == nil {
+		return
+	}
+	m.steerMu.Lock()
+	delete(m.steerSources, steerID)
+	delete(m.steerIntents, steerID)
+	if src != nil {
+		for i, existing := range m.steerSourceOrder {
+			if existing == src {
+				m.steerSourceOrder = append(m.steerSourceOrder[:i], m.steerSourceOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	m.steerMu.Unlock()
+}
+
+// allSteerSources returns every steer source recorded on this turn in arrival order.
+func (m *managedTurn) allSteerSources() []*protocol.MessageSource {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if len(m.steerSourceOrder) == 0 {
+		return nil
+	}
+	out := make([]*protocol.MessageSource, len(m.steerSourceOrder))
+	copy(out, m.steerSourceOrder)
+	return out
 }
 
 func (m *managedTurn) rememberSteerIntent(steerID string, intent protocol.TurnIntent) {
@@ -362,11 +415,14 @@ type Coordinator struct {
 	openIssuesProvider  OpenIssuesProvider
 	outcomesProvider    OutcomesProvider
 	activeFlowsProvider ActiveFlowsProvider
+	workstreamPeople    WorkstreamPeopleProvider
 	relatedProvider     RelatedThreadsProvider
 	relayResolver       GatewayRelayURLResolver
 	onTurnStarted       func(threadID, turnID string)
 	onTurnFinished      func(threadID string)
+	onTurnCompleted     func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
+	onMessagesDropped   func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
 	peers               PeerProxy
 	tonProbe            tonCLIProbe
 	cliBundle           cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
@@ -682,6 +738,37 @@ func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Unlock()
 }
 
+// SetOnTurnCompleted registers a callback invoked after a turn ends (completed, failed, or
+// cancelled, excluding graceful server shutdown), receiving the thread, turn record, final status,
+// assistant text, and any steer sources collected while the turn ran (used by chat connectors to
+// mirror replies to bound Workstream groups).
+func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)) {
+	c.cfgMu.Lock()
+	c.onTurnCompleted = fn
+	c.cfgMu.Unlock()
+}
+
+// SetOnMessagesDropped registers a callback invoked when queued or setup-buffered messages are
+// withdrawn, dropped (e.g. removed member or synchronous StartTurn failure), or cancelled before
+// launch, so chat connectors can clear typing reactions and notify chat when appropriate.
+func (c *Coordinator) SetOnMessagesDropped(fn func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)) {
+	c.cfgMu.Lock()
+	c.onMessagesDropped = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) notifyMessagesDropped(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+	if len(sources) == 0 {
+		return
+	}
+	c.cfgMu.RLock()
+	fn := c.onMessagesDropped
+	c.cfgMu.RUnlock()
+	if fn != nil {
+		fn(thread, sources, notifyFailure, reason)
+	}
+}
+
 // SetPeerProxy installs a draining-peer proxy used after hot reload to keep routing controls
 // for threads still finishing in previous server generations.
 func (c *Coordinator) SetPeerProxy(p PeerProxy) {
@@ -938,10 +1025,10 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 // with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
-		return protocol.TurnRecord{}, errors.New("message is required")
+		return protocol.TurnRecord{}, ErrMessageRequired
 	}
 	if err := harness.ValidateAttachments(input.Attachments); err != nil {
-		return protocol.TurnRecord{}, err
+		return protocol.TurnRecord{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 
 	thread, err := c.store.GetThread(ctx, threadID)
@@ -964,6 +1051,27 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	// person who did, never for the captain's owner.
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
+	}
+	if protocol.IsWorkstream(thread) {
+		// Workstreams run only on Cloud machines (TON-228): never a device, whatever the row says.
+		if !db.IsCloudTargetID(thread.TargetID) {
+			return protocol.TurnRecord{}, ErrWorkstreamCloudOnly
+		}
+		// Only members run turns here: an explicit sender from a system path (an issue comment,
+		// a flow or outcome nudge, a resumed task) who is not a member never runs as themselves.
+		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
+			return protocol.TurnRecord{}, ErrWorkstreamNotMember
+		}
+		// A system wake (crew update, timer) continues for the last member who wrote, never for
+		// someone who has since left, and never for another member in their place.
+		if strings.TrimSpace(input.UserID) == "" {
+			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
+				if !protocol.IsWorkstreamMember(thread, last) {
+					return protocol.TurnRecord{}, ErrWorkstreamNoSender
+				}
+				input.UserID = last
+			}
+		}
 	}
 	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
@@ -1150,18 +1258,19 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	fastMode := thread.FastMode
 	planMode := thread.PlanMode
 	_, _ = norm.Emit(ctx, protocol.StreamEvent{
-		Type:        "turn_started",
-		TurnID:      turnRecord.ID,
-		Harness:     thread.Harness,
-		ModelKey:    thread.ModelKey,
-		RouteID:     thread.RouteID,
-		Effort:      thread.Effort,
-		FastMode:    &fastMode,
-		PlanMode:    &planMode,
-		UserMessage: input.Message,
-		StartedAt:   turnRecord.StartedAt,
-		Source:      input.Source,
-		Intent:      turnRecord.Intent,
+		Type:         "turn_started",
+		TurnID:       turnRecord.ID,
+		Harness:      thread.Harness,
+		ModelKey:     thread.ModelKey,
+		RouteID:      thread.RouteID,
+		Effort:       thread.Effort,
+		FastMode:     &fastMode,
+		PlanMode:     &planMode,
+		UserMessage:  input.Message,
+		StartedAt:    turnRecord.StartedAt,
+		Source:       input.Source,
+		Intent:       turnRecord.Intent,
+		SenderUserID: workstreamSender(thread, input.UserID),
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)
 
@@ -1255,8 +1364,9 @@ func (c *Coordinator) releaseSlot(m *managedTurn) {
 func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	ctx := context.Background()
 	l.m.cancelCtx()
-	// Messages queued during setup were never run: the composer takes them back.
-	_ = l.m.drainPending()
+	// Messages queued during setup were never run: the composer takes them back, and chat
+	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
+	pendingDropped := l.m.drainPending()
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {
@@ -1299,6 +1409,21 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	if onFail != nil && code != "" && !l.m.shutdown.Load() {
 		onFail(l.thread, l.turnRecord, code, launchErr)
+	}
+	if !l.m.shutdown.Load() {
+		var droppedSources []*protocol.MessageSource
+		if code == "" && l.turnRecord.Source != nil {
+			droppedSources = append(droppedSources, l.turnRecord.Source)
+		}
+		for _, p := range pendingDropped {
+			if p.source != nil {
+				droppedSources = append(droppedSources, p.source)
+			}
+		}
+		c.notifyMessagesDropped(l.thread, droppedSources, false, "")
+	}
+	if !l.m.shutdown.Load() {
+		c.afterWorkstreamTurn(l.thread)
 	}
 }
 
@@ -1839,9 +1964,19 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Messages sent while the repository was being prepared run with this turn.
 	if pending := l.m.drainPending(); len(pending) > 0 {
+		for _, p := range pending {
+			l.m.rememberSteerSource(p.steerID, p.source)
+		}
 		foldPending(context.Background(), l.norm, l.turnRecord.ID, &input, pending)
 	}
 	prompt := input.Message
+	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it. Never in
+	// front of a slash command (`/compact`): the harness must still see it as a command. The
+	// preamble names the sender either way.
+	wsPeople, wsSenderName := c.workstreamPeopleFor(ctx, thread, input.UserID)
+	if input.Source == nil && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		prompt = workstreamMessagePrefix(wsPeople, input.UserID) + prompt
+	}
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
@@ -2031,7 +2166,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if isIntegration {
 			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, botCheckout)
 		} else {
-			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, botCheckout)
+			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, botCheckout, wsPeople, wsSenderName)
 		}
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
@@ -2442,6 +2577,8 @@ func (c *Coordinator) finishTurn(
 ) {
 	finalStatus, finalErr := "completed", ""
 	wakeStatus, wakeSummary := "", ""
+	completedStatus := protocol.TurnStatusCompleted
+	completedText := ""
 	defer func() {
 		if m.beforeRelease != nil {
 			m.beforeRelease()
@@ -2465,9 +2602,21 @@ func (c *Coordinator) finishTurn(
 		close(m.done)
 		c.cfgMu.RLock()
 		onFin := c.onTurnFinished
+		onComp := c.onTurnCompleted
 		c.cfgMu.RUnlock()
 		if onFin != nil {
 			onFin(thread.ID)
+		}
+		if onComp != nil && !m.shutdown.Load() {
+			tr := turnRecord
+			if tr.ErrorMessage == "" && finalErr != "" {
+				tr.ErrorMessage = finalErr
+			}
+			onComp(thread, tr, completedStatus, completedText, m.allSteerSources())
+		}
+		// Members who wrote while this turn ran are next (TON-228).
+		if !m.shutdown.Load() {
+			c.afterWorkstreamTurn(thread)
 		}
 	}()
 
@@ -2580,6 +2729,7 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.Cancelled:
 		finalStatus = "cancelled"
+		completedStatus = protocol.TurnStatusCancelled
 		code, msg, reason := "", "", "cancelled"
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
@@ -2602,6 +2752,7 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.ErrorMessage != "":
 		finalStatus, finalErr = "failed", outcome.ErrorMessage
+		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
 			wakeStatus = "failed"
 			wakeSummary = outcome.ErrorMessage
@@ -2672,6 +2823,7 @@ func (c *Coordinator) finishTurn(
 			if wakeSummary == "" {
 				wakeSummary = strings.TrimSpace(m.normalizer.AccumulatedText())
 			}
+			completedText = wakeSummary
 			if hasProposedPlan {
 				wakeStatus = "plan_proposed"
 			} else {
@@ -3128,9 +3280,15 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 
 	steerID := uuid.NewString()
 	// Record before handing it to the harness: it may consume the steer and emit turn_steered
-	// before SteerWithOptions returns.
+	// before SteerWithOptions returns. Roll back if steering fails before the harness accepts it.
 	m.rememberSteerSource(steerID, source)
 	m.rememberSteerIntent(steerID, intent)
+	steerAccepted := false
+	defer func() {
+		if !steerAccepted {
+			m.forgetSteerSource(steerID, source)
+		}
+	}()
 	if steerable, ok := active.(harness.SteerableTurn); ok {
 		harnessAtts := attachments
 		if len(attachments) > 0 {
@@ -3155,6 +3313,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			}
 			return protocol.SteerReceipt{}, err
 		}
+		steerAccepted = true
 		status := receipt.Status
 		if status == "" {
 			status = "queued"
@@ -3180,6 +3339,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		return protocol.SteerReceipt{}, err
 	}
+	steerAccepted = true
 	if m.normalizer != nil {
 		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
 			Type:        "turn_steered",
@@ -3280,6 +3440,9 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 
 	thread, err := c.store.GetThread(rewindCtx, threadID)
 	if err != nil {
+		return protocol.RewindTurnResult{}, err
+	}
+	if err := c.checkWorkstreamRewrite(rewindCtx, thread, turnID, SenderFrom(ctx)); err != nil {
 		return protocol.RewindTurnResult{}, err
 	}
 
@@ -3798,6 +3961,12 @@ func (c *Coordinator) EditTurn(
 	// Editing replaces the live turn: not another member's (TON-107).
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return protocol.TurnRecord{}, err
+	}
+	// A workstream's history is everyone's (TON-228): only your own latest messages.
+	if th, err := c.store.GetThread(ctx, threadID); err == nil {
+		if err := c.checkWorkstreamRewrite(ctx, th, turnID, input.UserID); err != nil {
+			return protocol.TurnRecord{}, err
+		}
 	}
 
 	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)

@@ -32,6 +32,18 @@ export interface LarkConnectorConfig {
   createdVia?: "qr" | "manual" | string;
   /** Who may use the bot. Unset means linked workspace members, in DMs and groups. */
   access?: LarkAccessPolicy;
+  /** Single Lark group chat id (oc_…) bound to a Workstream (TON-229). */
+  boundGroupId?: string;
+  /** Cached display name of the bound Lark group. */
+  boundGroupName?: string;
+}
+
+/** One external group chat or channel that a connector's bot belongs to. */
+export interface ChatGroup {
+  chatId: string;
+  name: string;
+  avatarUrl?: string;
+  description?: string;
 }
 
 /** Who may use a Lark bot: every linked workspace member, or only listed people and groups. */

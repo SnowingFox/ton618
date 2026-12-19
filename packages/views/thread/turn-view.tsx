@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   Check,
+  ChevronRight,
   Copy,
   FileCode2,
   History,
@@ -49,7 +50,7 @@ import {
   usePresence,
   fieldFocusWithin,
 } from "@ton618/ui";
-import { formatRelativeTimeAgo } from "../common/format";
+import { formatDurationMs, formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
 import {
   extractClipboardFiles,
@@ -83,6 +84,20 @@ import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
+import {
+  ChatAnswerBubble,
+  ChatCaptainColumn,
+  ChatHumanMessage,
+  chatBubbleClass,
+  useChatRoom,
+} from "../workstreams/chat-presentation";
+import {
+  countSteps,
+  messageOrigin,
+  resolveChatPerson,
+  stripConnectorMetadata,
+  turnSenderId,
+} from "../workstreams/workstream-model";
 import {
   OutcomeCommandStatus,
   OutcomeCommandToken,
@@ -564,6 +579,65 @@ function CheckoutFailedLine({
   );
 }
 
+/** The final answer, as a chat bubble when the turn is drawn as a chat (TON-228). */
+function MaybeAnswerBubble({ bubble, children }: { bubble: boolean; children: React.ReactNode }) {
+  return bubble ? <ChatAnswerBubble>{children}</ChatAnswerBubble> : <>{children}</>;
+}
+
+/**
+ * The captain's side of a turn. In transcript presentation it is the plain stream column; in
+ * chat presentation it gets the captain's avatar and name, and once the turn has answered its
+ * steps fold behind one quiet "Show steps" row.
+ */
+function ChatCaptainFrame({
+  room,
+  working,
+  folded,
+  stepsOpen,
+  onStepsOpenChange,
+  stepCount,
+  durationMs,
+  children,
+}: {
+  room: ReturnType<typeof useChatRoom>;
+  working: boolean;
+  folded: boolean;
+  stepsOpen: boolean;
+  onStepsOpenChange: (open: boolean) => void;
+  stepCount: number;
+  durationMs?: number;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  if (!room) {
+    return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
+  }
+  const duration = formatDurationMs(durationMs);
+  return (
+    <ChatCaptainColumn room={room} working={working}>
+      {folded && stepCount > 0 && (
+        <button
+          type="button"
+          data-slot="chat-show-steps"
+          aria-expanded={stepsOpen}
+          onClick={() => onStepsOpenChange(!stepsOpen)}
+          className="-ml-1 inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1 text-micro text-muted-foreground-2 outline-none transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", stepsOpen && "rotate-90")}
+          />
+          <span>{stepsOpen ? "Hide steps" : "Show steps"}</span>
+          <span className="text-muted-foreground-3 tabular-nums">
+            · {stepCount} {stepCount === 1 ? "step" : "steps"}
+            {duration ? ` · ${duration}` : ""}
+          </span>
+        </button>
+      )}
+      {children}
+    </ChatCaptainColumn>
+  );
+}
+
 export const TurnView = React.memo(function TurnView({
   threadId,
   targetId,
@@ -594,17 +668,37 @@ export const TurnView = React.memo(function TurnView({
         ? outcomeCommandGoal(turn.userMessage)
         : turn.planMode
           ? turn.userMessage.replace(PLAN_PREFIX_RE, "")
-          : turn.userMessage,
-    [outcomeCommand, turn.planMode, turn.userMessage],
+          : turn.source?.kind === "connector"
+            ? stripConnectorMetadata(turn.userMessage)
+            : turn.userMessage,
+    [outcomeCommand, turn.planMode, turn.userMessage, turn.source?.kind],
   );
   // The captain's name for the command's status line (the page already holds this thread).
   const captainTitle = useThread(threadId, { enabled: false }).data?.thread.title;
 
+  /**
+   * Chat presentation (TON-228): a workstream (or a captain set to chat) draws every human
+   * message with its sender and folds the captain's steps away once it has answered.
+   */
+  const room = useChatRoom();
+  const chatOrigin = room ? messageOrigin(turn.source) : undefined;
+  // A person writing from a chat app (Lark) is still a person in the room: drawn as their
+  // message with a small "from Lark" mark, not as an integration card.
+  const chatPersonFromConnector = Boolean(room && chatOrigin?.via && turn.senderUserId);
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
+  const hasFileAttachments = Boolean(turn.attachments?.some((a) => a.kind === "file"));
   const inboundMessage = React.useMemo(
-    () => resolveInboundMessage(turn.userMessage, turn.source),
-    [turn.userMessage, turn.source],
+    () =>
+      chatPersonFromConnector
+        ? null
+        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments),
+    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments],
   );
+  const chatSender = React.useMemo(
+    () => (room ? resolveChatPerson(turnSenderId(turn, room.viewerId), room.members, room.viewerId) : null),
+    [room, turn],
+  );
+  const [chatStepsOpen, setChatStepsOpen] = React.useState(false);
 
   const [copiedUser, setCopiedUser] = React.useState(false);
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
@@ -1002,6 +1096,13 @@ export const TurnView = React.memo(function TurnView({
     (turn.status === "completed" || turn.status === "cancelled");
   const settledAbnormally =
     !isActiveTurn && (turn.status === "cancelled" || turn.status === "failed");
+  // Chat presentation: once the captain has answered, its steps fold behind "Show steps" and
+  // the answer reads as a chat bubble (TON-228). A failed or cancelled turn stays unfolded.
+  const chatHasAnswer = segments.some(
+    (seg) => (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
+  );
+  const chatFolded = Boolean(room && isSettled && turn.status === "completed" && chatHasAnswer);
+  const chatStepCount = React.useMemo(() => (chatFolded ? countSteps(blocks) : 0), [chatFolded, blocks]);
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
@@ -1032,7 +1133,7 @@ export const TurnView = React.memo(function TurnView({
       {/* Human prompt bubble with inline editing */}
       {!inboundMessage &&
         (turn.userMessage || (turn.attachments && turn.attachments.length > 0)) && (
-        <div className="group/prompt flex justify-end">
+        <div className={cn("group/prompt flex", chatSender ? "min-w-0 flex-col" : "justify-end")}>
           {editingUser ? (
             <div
               data-slot="user-message-editor"
@@ -1156,6 +1257,73 @@ export const TurnView = React.memo(function TurnView({
                 </div>
               </div>
             </div>
+          ) : chatSender ? (
+            // Chat presentation (TON-228): avatar + name, others left and you right. Only your
+            // own message can be edited or rewound here: the history is the whole team's.
+            <ChatHumanMessage
+              person={chatSender}
+              origin={chatOrigin}
+              timestamp={timestampLabel || undefined}
+              actions={
+                <div
+                  data-slot="user-message-actions"
+                  className={cn(
+                    "mt-0.5 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100",
+                    chatSender.isYou ? "flex-row-reverse" : "flex-row",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={handleCopyPrompt}
+                    aria-label="Copy message"
+                    title="Copy message"
+                    className={MESSAGE_ACTION_CLASS}
+                  >
+                    {copiedUser ? <Check className="size-[13px]" /> : <Copy className="size-[13px]" />}
+                  </button>
+                  {!readOnly && chatSender.isYou && !chatOrigin?.via && (
+                    <button
+                      type="button"
+                      onClick={startEditingUser}
+                      aria-label="Edit message"
+                      title="Edit message"
+                      className={MESSAGE_ACTION_CLASS}
+                    >
+                      <Pencil className="size-[13px]" />
+                    </button>
+                  )}
+                </div>
+              }
+            >
+              <div
+                data-slot="user-message"
+                onDoubleClick={readOnly || !chatSender.isYou || chatOrigin?.via ? undefined : startEditingUser}
+                className={chatBubbleClass(chatSender.isYou)}
+              >
+                {turn.attachments && turn.attachments.length > 0 && (
+                  <AttachmentThumbnails attachments={turn.attachments} />
+                )}
+                {(turn.planMode || outcomeCommand || userMessageText) && (
+                  <CollapsibleMessageText>
+                    <p className="whitespace-pre-wrap break-words">
+                      {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
+                      {userMessageText && (
+                        <InlineHighlightedText text={userMessageText} attachments={turn.attachments} />
+                      )}
+                    </p>
+                  </CollapsibleMessageText>
+                )}
+              </div>
+              {outcomeCommand && (
+                <OutcomeCommandStatus
+                  className="mt-1"
+                  captainId={threadId}
+                  captainName={captainTitle}
+                  turnId={turn.id}
+                  ended={turn.status === "failed" || turn.status === "cancelled"}
+                />
+              )}
+            </ChatHumanMessage>
           ) : (
             <div className="flex max-w-[85%] min-w-0 flex-col items-end">
               <div
@@ -1239,7 +1407,15 @@ export const TurnView = React.memo(function TurnView({
       )}
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
-      <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
+      <ChatCaptainFrame
+        room={room}
+        working={Boolean(isActiveTurn || turn.status === "running" || turn.status === "queued")}
+        folded={chatFolded}
+        stepsOpen={chatStepsOpen}
+        onStepsOpenChange={setChatStepsOpen}
+        stepCount={chatStepCount}
+        durationMs={durationMs}
+      >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
         {(setupRunning || setupFailedLive) && setupView && (
@@ -1311,6 +1487,7 @@ export const TurnView = React.memo(function TurnView({
             <React.Fragment key={seg.id}>
               {/* Chronological work & subagent waves in true creation order */}
               {seg.chunks.map((chunk, chunkIdx) => {
+                if (chatFolded && !chatStepsOpen) return null;
                 if (chunk.kind === "subagents") {
                   return (
                     <SubagentGroup
@@ -1384,6 +1561,8 @@ export const TurnView = React.memo(function TurnView({
                 return (
                   <WorkGroup
                     key={chunk.id}
+                    // Chat presentation: "Show steps" opens straight onto the steps.
+                    defaultOpen={chatFolded ? true : undefined}
                     isActive={chunkIsActive}
                     startedAtMs={chunkStartedAtMs}
                     durationMs={chunkDurationMs}
@@ -1455,14 +1634,16 @@ export const TurnView = React.memo(function TurnView({
                   key={block.id}
                   animate={segIsActive && !blockKeysAtMount.has(block.id)}
                 >
-                  <StreamingMarkdown
-                    content={block.content}
-                    isStreaming={Boolean(block.streaming)}
-                    mode="full"
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                    className="text-[13.5px] leading-[1.65] text-foreground"
-                  />
+                  <MaybeAnswerBubble bubble={chatFolded}>
+                    <StreamingMarkdown
+                      content={block.content}
+                      isStreaming={Boolean(block.streaming)}
+                      mode="full"
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                      className="text-[13.5px] leading-[1.65] text-foreground"
+                    />
+                  </MaybeAnswerBubble>
                 </AgentTranscriptEnter>
               ))}
 
@@ -1488,14 +1669,16 @@ export const TurnView = React.memo(function TurnView({
                     segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)
                   }
                 >
-                  <StreamingMarkdown
-                    content={seg.finalTextBlock.content}
-                    isStreaming={Boolean(seg.finalTextBlock.streaming)}
-                    mode="full"
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                    className="text-[13.5px] leading-[1.65] text-foreground"
-                  />
+                  <MaybeAnswerBubble bubble={chatFolded}>
+                    <StreamingMarkdown
+                      content={seg.finalTextBlock.content}
+                      isStreaming={Boolean(seg.finalTextBlock.streaming)}
+                      mode="full"
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                      className="text-[13.5px] leading-[1.65] text-foreground"
+                    />
+                  </MaybeAnswerBubble>
                 </AgentTranscriptEnter>
               )}
 
@@ -1607,6 +1790,7 @@ export const TurnView = React.memo(function TurnView({
                   const inboundSteer = resolveInboundMessage(
                     steerText,
                     seg.steerAfter.source,
+                    steerAttachments.some((a) => a.kind === "file"),
                   );
                   if (inboundSteer) {
                     return (
@@ -1822,7 +2006,7 @@ export const TurnView = React.memo(function TurnView({
             </div>
           </div>
         )}
-      </div>
+      </ChatCaptainFrame>
     </article>
   );
 });

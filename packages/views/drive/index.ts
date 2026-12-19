@@ -1,3 +1,9 @@
+import { DriveOverviewCard } from "./drive-overview-card";
+import { registerWorkstreamDriveCard } from "../workstreams";
+
+// Wire Captain Drive into Workstream Overview's header slot (TON-222 + TON-228).
+registerWorkstreamDriveCard(DriveOverviewCard);
+
 export { DriveOverviewCard, type DriveOverviewCardProps } from "./drive-overview-card";
 export { CaptainDriveTab, type CaptainDriveTabProps } from "./captain-drive-tab";
 export {

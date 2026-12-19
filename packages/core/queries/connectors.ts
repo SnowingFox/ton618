@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type {
+  ChatGroup,
   ConnectorIdentity,
   LarkBindInfo,
   LarkBindVerify,
@@ -8,6 +9,10 @@ import type {
   LarkRegistrationInput,
   LarkRegistrationSession,
 } from "../protocol/connectors";
+import type {
+  PutWorkstreamChatBindingInput,
+  WorkstreamChatBinding,
+} from "../protocol/workstreams";
 import { queryKeys } from "./keys";
 
 // Feishu/Lark bot QR setup (device flow). A session is opened by `useBeginLarkRegistration`,
@@ -92,10 +97,62 @@ export function useCancelLarkRegistration() {
 
 export const connectorIdentityKeys = {
   list: (connectorId: string) => ["connectors", "identities", connectorId] as const,
+  groups: (connectorId: string) => ["connectors", "groups", connectorId] as const,
+  workstreamBinding: (workstreamId: string) => ["connectors", "workstream-binding", workstreamId] as const,
   bind: (token: string) => ["connectors", "lark-bind", token] as const,
   /** Under "connectors" so connectors.updated refreshes it too. */
   mine: ["connectors", "linked-accounts"] as const,
 };
+
+/** External group chats / channels that a connector's bot belongs to. */
+export function useConnectorGroups(connectorId: string | undefined, enabled = true) {
+  const api = useApi();
+  return useQuery<ChatGroup[]>({
+    queryKey: connectorIdentityKeys.groups(connectorId ?? ""),
+    queryFn: ({ signal }) => api.listConnectorGroups(connectorId ?? "", signal),
+    enabled: Boolean(connectorId) && enabled,
+    retry: false,
+  });
+}
+
+/** Single external chat group bound to a Workstream. */
+export function useWorkstreamChatBinding(workstreamId: string | undefined, enabled = true) {
+  const api = useApi();
+  return useQuery<WorkstreamChatBinding>({
+    queryKey: connectorIdentityKeys.workstreamBinding(workstreamId ?? ""),
+    queryFn: ({ signal }) => api.getWorkstreamChatBinding(workstreamId ?? "", signal),
+    enabled: Boolean(workstreamId) && enabled,
+    retry: false,
+  });
+}
+
+export function useBindWorkstreamChat(workstreamId: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<WorkstreamChatBinding, Error, PutWorkstreamChatBindingInput>({
+    mutationFn: (input) => api.putWorkstreamChatBinding(workstreamId, input),
+    onSuccess: (binding) => {
+      queryClient.setQueryData(connectorIdentityKeys.workstreamBinding(workstreamId), binding);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+    },
+  });
+}
+
+export function useUnbindWorkstreamChat(workstreamId: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, void>({
+    mutationFn: () => api.deleteWorkstreamChatBinding(workstreamId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.workstreamBinding(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+    },
+  });
+}
 
 /** Lark users linked to ton618 accounts on a connector. */
 export function useConnectorIdentities(connectorId: string | undefined) {

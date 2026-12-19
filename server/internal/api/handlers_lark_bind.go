@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,8 +18,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -92,6 +95,67 @@ func (s larkIdentityStore) MarkFirstMessage(ctx context.Context, connectorID str
 // NewLarkIdentityStore adapts the database to the connectors manager's identity store.
 func NewLarkIdentityStore(store *db.DB) connectors.LarkIdentityStore {
 	return larkIdentityStore{db: store}
+}
+
+// --- inbound chat media persistence (connectors.AttachmentSaver over *db.DB + blobstore.Store) ---
+
+type connectorAttachmentSaver struct {
+	db    *db.DB
+	blobs blobstore.Store
+}
+
+// NewConnectorAttachmentSaver persists inbound chat images and files to blobstore and
+// uploaded_attachments so they appear as downloadable attachments in chat and materialize onto targets.
+func NewConnectorAttachmentSaver(store *db.DB, blobs blobstore.Store) connectors.AttachmentSaver {
+	if store == nil || blobs == nil {
+		return nil
+	}
+	return connectorAttachmentSaver{db: store, blobs: blobs}
+}
+
+func (s connectorAttachmentSaver) SaveAttachment(ctx context.Context, workspaceID, userID, filename, mimeType string, data []byte) (protocol.UploadedAttachment, error) {
+	if len(data) == 0 {
+		return protocol.UploadedAttachment{}, errors.New("attachment is empty")
+	}
+	if int64(len(data)) > MaxUploadedAttachmentBytes {
+		return protocol.UploadedAttachment{}, errors.New("attachment exceeds 95 MB limit")
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	if wsID == "" {
+		wsID = db.DefaultWorkspaceID
+	}
+	attID := "att-" + uuid.NewString()
+	blobKey := fmt.Sprintf("attachments/%s/%s", wsID, attID)
+	sniffed := http.DetectContentType(data)
+	finalMIME := normalizeUploadMIME(mimeType, sniffed)
+	finalName := sanitizeAttachmentFilename(filename)
+	sum := sha256.Sum256(data)
+	digestHex := hex.EncodeToString(sum[:])
+
+	n, err := s.blobs.Put(ctx, blobKey, bytes.NewReader(data))
+	if err != nil {
+		_ = s.blobs.Delete(context.Background(), blobKey)
+		return protocol.UploadedAttachment{}, fmt.Errorf("store chat attachment: %w", err)
+	}
+	rec, err := s.db.CreateUploadedAttachment(ctx, protocol.UploadedAttachment{
+		ID:          attID,
+		WorkspaceID: wsID,
+		UserID:      strings.TrimSpace(userID),
+		BlobKey:     blobKey,
+		Filename:    finalName,
+		MimeType:    finalMIME,
+		SizeBytes:   n,
+		SHA256:      digestHex,
+	})
+	if err != nil {
+		_ = s.blobs.Delete(context.Background(), blobKey)
+		return protocol.UploadedAttachment{}, err
+	}
+	return rec, nil
+}
+
+func (s connectorAttachmentSaver) BindAttachmentToThread(ctx context.Context, blobID, threadID string) error {
+	return s.db.MarkUploadedAttachmentAttached(ctx, blobID, threadID)
 }
 
 // --- /issue from chat (connectors.IssueCreator) ---

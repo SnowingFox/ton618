@@ -489,6 +489,10 @@ export function CaptainForm({
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(existing?.botConfig?.prDefaultDraft),
   );
+  // Workstreams (TON-228) run only on Cloud: no runtime or crew placement rows, and their chat
+  // layout is fixed. Personal captains can opt into the chat layout (default off).
+  const teamCaptain = existing?.captainKind === "workstream";
+  const [chatLayout, setChatLayout] = React.useState<boolean>(existing?.botConfig?.chatLayout === "chat");
   const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
@@ -528,6 +532,7 @@ export function CaptainForm({
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
       if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
+      setChatLayout(cfg.chatLayout === "chat");
       setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
       setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
     }
@@ -703,8 +708,10 @@ export function CaptainForm({
 
     return {
       ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
-      crewTargetId,
-      crewMachineId,
+      ...(existing?.botConfig?.workstream ? { workstream: existing.botConfig.workstream } : {}),
+      chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
+      crewTargetId: teamCaptain ? undefined : crewTargetId,
+      crewMachineId: teamCaptain ? undefined : crewMachineId,
       crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
       crewModelKey:
         crewHarness === SAME_AS_CAPTAIN && !crewModelKey
@@ -748,8 +755,8 @@ export function CaptainForm({
             description: description.trim(),
             avatar: previewAvatar,
             projectId: selectedProject?.id,
-            targetId: selectedTargetId,
-            machineId: selectedMachineId,
+            // A workstream stays on its Cloud target (the server refuses devices).
+            ...(teamCaptain ? {} : { targetId: selectedTargetId, machineId: selectedMachineId }),
             harness,
             modelKey,
             routeId,
@@ -932,6 +939,14 @@ export function CaptainForm({
             </DialogRow>
 
             {/* Runtime: your devices (Local / SSH). Cloud machines are operator-only (TON-204). */}
+            {teamCaptain ? (
+              <DialogRow label="Runtime" hint="Workstreams run only on Cloud">
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-foreground">
+                  <Cloud className="size-3.5 text-muted-foreground-1" aria-hidden="true" />
+                  Cloud
+                </span>
+              </DialogRow>
+            ) : (
             <div className="flex flex-col">
               <DialogRow label="Runtime">
                 <div className="-mr-1.5 flex min-w-0 items-center justify-end gap-0.5">
@@ -993,6 +1008,7 @@ export function CaptainForm({
                 </p>
               )}
             </div>
+            )}
 
             <DialogRow label="Harness">
               <Select
@@ -1086,6 +1102,7 @@ export function CaptainForm({
                 >
                   <div>
                     <div className="mt-1.5 mb-0.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1/80 bg-section/60 px-3 py-0.5">
+                      {!teamCaptain && (
                       <div className="flex flex-col">
                         <DialogRow label="Crew runtime">
                           <Select
@@ -1136,6 +1153,7 @@ export function CaptainForm({
                           </p>
                         )}
                       </div>
+                      )}
 
                       <DialogRow label="Crew harness">
                         <Select
@@ -1250,6 +1268,12 @@ export function CaptainForm({
                           className="h-7 w-[140px] border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-micro transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
                         />
                       </DialogRow>
+
+                      {!teamCaptain && (
+                        <DialogRow label="Chat layout" hint="Avatars, steps folded after each answer">
+                          <Switch size="sm" tone="neutral" checked={chatLayout} onCheckedChange={setChatLayout} />
+                        </DialogRow>
+                      )}
 
                       <DialogRow label="Draft PRs" hint="Open crew PRs as drafts">
                         <Switch

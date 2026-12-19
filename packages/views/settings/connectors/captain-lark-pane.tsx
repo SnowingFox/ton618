@@ -36,6 +36,7 @@ import {
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog } from "./connector-dialog";
 import { LarkAccessSection } from "./lark-access";
+import { LarkBoundGroupSection } from "./lark-bound-group";
 import { ChatLink, LarkConnectDialog, RegionSegmented } from "./lark-connect-dialog";
 import {
   botLarkConnectors,
@@ -55,7 +56,16 @@ import { CopyButton, LarkQrScan, SuccessCheck, useLarkQrSetup } from "./lark-qr-
  * it from Feishu" with copy, and Access: who can use the bot (TON-90). Only workspace owners and
  * admins, or the captain's owner, see the actions that change it (the server enforces the same).
  */
-export function CaptainLarkPane({ captainId, captainName }: { captainId: string; captainName: string }): React.JSX.Element {
+export function CaptainLarkPane({
+  captainId,
+  captainName,
+  singleGroupOnly = false,
+}: {
+  captainId: string;
+  captainName: string;
+  /** Workstreams bind at most ONE Lark group (TON-229). */
+  singleGroupOnly?: boolean;
+}): React.JSX.Element {
   const connectorsQuery = useConnectors();
   const mine = botLarkConnectors(connectorsQuery.data ?? [], captainId);
   const setup = useLarkQrSetup();
@@ -82,12 +92,16 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
     const cloudRegion = success.region ?? region;
     body = (
       <PaneCard className="items-center gap-4 px-6 py-8">
-        <ConnectedMomentInline botName={success.botName || success.connector?.name || "Your bot"} captainName={captainName} />
+        <ConnectedMomentInline
+          botName={success.botName || success.connector?.name || "Your bot"}
+          captainName={captainName}
+          singleGroupOnly={singleGroupOnly}
+        />
         <div className="flex items-center gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={setup.stop}>
-            Done
+            {singleGroupOnly ? "Pick group" : "Done"}
           </Button>
-          <ChatLink region={cloudRegion} appId={success.appId ?? success.connector?.lark?.appId ?? ""} />
+          {!singleGroupOnly && <ChatLink region={cloudRegion} appId={success.appId ?? success.connector?.lark?.appId ?? ""} />}
         </div>
       </PaneCard>
     );
@@ -107,7 +121,11 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
           data-slot="lark-pane-empty"
           illustration="chat"
           title="Lark / Feishu"
-          description={`Message ${captainName} from Feishu or Lark.`}
+          description={
+            singleGroupOnly
+              ? `Bind one Lark group to ${captainName}. @mention the bot in that group and replies go back there.`
+              : `Message ${captainName} from Feishu or Lark.`
+          }
           className="py-12"
           action={
             <div className="flex flex-col items-center gap-3">
@@ -131,12 +149,14 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
   } else {
     body = (
       <div className="flex flex-col gap-3">
-        {list.map((c) => (
-          <LarkBotCard key={c.id} connector={c} />
+        {(singleGroupOnly ? list.slice(0, 1) : list).map((c) => (
+          <LarkBotCard key={c.id} connector={c} singleGroupOnly={singleGroupOnly} />
         ))}
-        <Button size="sm" variant="ghost" className="self-start text-muted-foreground-1" onClick={() => setAdding(true)}>
-          <Plus className="size-3.5" /> Add integration
-        </Button>
+        {!singleGroupOnly && (
+          <Button size="sm" variant="ghost" className="self-start text-muted-foreground-1" onClick={() => setAdding(true)}>
+            <Plus className="size-3.5" /> Add integration
+          </Button>
+        )}
         <section className="mt-2 space-y-2.5 border-t-[0.5px] border-border-1 pt-4 text-caption text-muted-foreground-2">
           <h3 className="font-medium text-foreground">Chat commands</h3>
           <p><code className="mr-2 inline-block w-28 text-foreground">/issue &lt;title&gt;</code>Open an issue. Add details on the next line.</p>
@@ -156,7 +176,15 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
 }
 
 /** The success moment inside the pane (the settings modal already owns the dialog title). */
-function ConnectedMomentInline({ botName, captainName }: { botName: string; captainName: string }): React.JSX.Element {
+function ConnectedMomentInline({
+  botName,
+  captainName,
+  singleGroupOnly = false,
+}: {
+  botName: string;
+  captainName: string;
+  singleGroupOnly?: boolean;
+}): React.JSX.Element {
   return (
     <div role="status" data-slot="lark-connected" className="flex flex-col items-center gap-3 text-center">
       <SuccessCheck size={52} />
@@ -164,7 +192,11 @@ function ConnectedMomentInline({ botName, captainName }: { botName: string; capt
         <p className="text-title-sm leading-snug font-medium text-foreground">
           {botName} is connected to {captainName}
         </p>
-        <p className="text-caption text-muted-foreground-2">DM it, or @mention it in a group.</p>
+        <p className="text-caption text-muted-foreground-2">
+          {singleGroupOnly
+            ? "Add it to one Lark group, then bind that group below."
+            : "DM it, or @mention it in a group."}
+        </p>
       </div>
     </div>
   );
@@ -206,7 +238,13 @@ function BotCardSkeleton(): React.JSX.Element {
 }
 
 /** One connected bot: identity row + overflow menu, then how to message it. */
-export function LarkBotCard({ connector: c }: { connector: Connector }): React.JSX.Element {
+export function LarkBotCard({
+  connector: c,
+  singleGroupOnly = false,
+}: {
+  connector: Connector;
+  singleGroupOnly?: boolean;
+}): React.JSX.Element {
   const region = c.lark?.domain ?? "feishu";
   const cloud = larkRegionLabel(region);
   const appId = c.lark?.appId ?? "";
@@ -316,7 +354,11 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-label font-medium text-foreground">Message {botName}</span>
-          <span className="text-caption text-muted-foreground-2">Send a direct message or @mention the bot in a group.</span>
+          <span className="text-caption text-muted-foreground-2">
+            {singleGroupOnly
+              ? "@mention the bot in the bound group to chat here."
+              : "Send a direct message or @mention the bot in a group."}
+          </span>
         </div>
         <CopyButton text={botName} label="Copy" className="shrink-0" />
       </div>
@@ -327,10 +369,14 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
         </p>
       )}
       {showLinked && <LinkedAccounts connectorId={c.id} canManage={canManage} />}
-      <section aria-label="Access" className="flex flex-col">
-        <h3 className="px-4 pt-3 text-micro font-medium text-muted-foreground-2">Access</h3>
-        <LarkAccessSection connector={c} />
-      </section>
+      {singleGroupOnly ? (
+        <LarkBoundGroupSection connector={c} />
+      ) : (
+        <section aria-label="Access" className="flex flex-col">
+          <h3 className="px-4 pt-3 text-micro font-medium text-muted-foreground-2">Access</h3>
+          <LarkAccessSection connector={c} />
+        </section>
+      )}
       {appId && canManage && scopesMissing && (
         <p data-slot="lark-names-hint" className="px-4 py-2.5 text-caption text-muted-foreground-2">
           Lark names and avatars need contact access.{" "}

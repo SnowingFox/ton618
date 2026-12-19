@@ -17,6 +17,8 @@ import {
   TimerReset,
 } from "lucide-react";
 import {
+  useThread,
+  isWorkstream,
   isAdminPrincipal,
   useApi,
   useCloudConfig,
@@ -213,6 +215,13 @@ export function CloudFooterSummary({
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
   const whoami = useWhoAmI();
+  // A workstream and its crew never move to a device (the server refuses it too).
+  const captainQuery = useThread(thread.crewOfCaptain ? thread.captainId : undefined, {
+    enabled: Boolean(thread.crewOfCaptain && thread.captainId),
+    limitTurns: 1,
+    staleTime: 60_000,
+  });
+  const cloudOnly = isWorkstream(thread) || isWorkstream(captainQuery.data?.thread);
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
   const hardware = cloudPopoverHardware(live ?? sandbox ?? latestSandbox ?? null, config);
   const canViewMetrics =
@@ -276,7 +285,8 @@ export function CloudFooterSummary({
         <CloudMetricsPanel key={live.id} sandboxId={live.id} hardware={hardware} enabled={open} />
       )}
       <div className="flex flex-col p-1.5">
-        {!readOnly && !thread.parentThreadId && (
+        {/* A workstream (and its crew) runs only on Cloud: no way onto a device (TON-228). */}
+        {!readOnly && !thread.parentThreadId && !cloudOnly && (
           <button
             type="button"
             data-slot="footer-switch-runtime"

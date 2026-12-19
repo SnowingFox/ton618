@@ -1,0 +1,148 @@
+package protocol
+
+import "strings"
+
+// Workstreams (TON-228): a workstream is a team captain. It is a captain thread (IsCaptain) with
+// CaptainKind "workstream": its creator and editors are its members, all of them chat with it,
+// every human message makes it answer, and it (and its crew) run only on Cloud machines.
+
+// CaptainKindWorkstream marks a team captain.
+const CaptainKindWorkstream = "workstream"
+
+// IsWorkstream reports whether th is a workstream (a team captain).
+func IsWorkstream(th Thread) bool {
+	return th.IsCaptain && strings.TrimSpace(th.CaptainKind) == CaptainKindWorkstream
+}
+
+// WorkstreamMemberIDs are th's members: its creator first, then its editors (deduplicated).
+func WorkstreamMemberIDs(th Thread) []string {
+	out := make([]string, 0, 1+len(th.EditorUserIDs))
+	seen := make(map[string]bool, 1+len(th.EditorUserIDs))
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	add(th.CreatedByUserID)
+	for _, id := range th.EditorUserIDs {
+		add(id)
+	}
+	return out
+}
+
+// IsWorkstreamMember reports whether userID is one of th's members.
+func IsWorkstreamMember(th Thread, userID string) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	for _, id := range WorkstreamMemberIDs(th) {
+		if id == userID {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkstreamConfig is a workstream's own settings, kept in BotConfig.Workstream.
+type WorkstreamConfig struct {
+	// Goal is what the workstream is for: a requirement, a migration, ongoing ownership. It is
+	// also the first message the creator sends it.
+	Goal string `json:"goal,omitempty"`
+	// Template is the template it was created from ("custom" for now).
+	Template string `json:"template,omitempty"`
+}
+
+// ChatLayout values for BotConfig.ChatLayout: how a captain's conversation is drawn.
+const (
+	// ChatLayoutTranscript is today's transcript (the default for personal captains).
+	ChatLayoutTranscript = ""
+	// ChatLayoutChat draws a chat: avatars and names on every message, tool steps shown live and
+	// folded once the answer is in (the default for workstreams).
+	ChatLayoutChat = "chat"
+)
+
+// QueuedMessage is a message a member sent to a workstream while another member's turn was
+// running. It waits on the server, visible to every member, and is sent when the turn ends.
+type QueuedMessage struct {
+	ID           string           `json:"id"`
+	ThreadID     string           `json:"threadId"`
+	SenderUserID string           `json:"senderUserId"`
+	Message      string           `json:"message"`
+	Attachments  []TurnAttachment `json:"attachments,omitempty"`
+	Source       *MessageSource   `json:"source,omitempty"`
+	Intent       TurnIntent       `json:"intent,omitempty"`
+	CreatedAt    string           `json:"createdAt"`
+}
+
+// WorkstreamMember is one person in a workstream, for its Members card.
+type WorkstreamMember struct {
+	UserID    string `json:"userId"`
+	Name      string `json:"name"`
+	Email     string `json:"email,omitempty"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	// Owner is the workstream's creator.
+	Owner bool `json:"owner,omitempty"`
+	// LastMessageAt is when they last sent the workstream a message (RFC 3339), if ever.
+	LastMessageAt string `json:"lastMessageAt,omitempty"`
+}
+
+// WorkstreamCard is a workstream in lists: its captain card plus who is in it.
+type WorkstreamCard struct {
+	CaptainCard
+	Members []WorkstreamMember `json:"members"`
+}
+
+// WorkstreamDetail is GET /api/workstreams/{id}.
+type WorkstreamDetail struct {
+	WorkstreamCard
+	Goal string `json:"goal,omitempty"`
+	// CanManageMembers: the caller may invite and remove members (the creator, workspace
+	// owners and admins).
+	CanManageMembers bool `json:"canManageMembers,omitempty"`
+	// CloudAvailable: Cloud is on, so the workstream can run.
+	CloudAvailable bool `json:"cloudAvailable"`
+	// Chat is the bound chat group (TON-229 fills it); nil when chat connectors are unavailable.
+	Chat *WorkstreamChatBinding `json:"chat,omitempty"`
+}
+
+// WorkstreamChatBinding is the one chat group (Lark now) bound to a workstream (TON-229 seam).
+type WorkstreamChatBinding struct {
+	// Available: this server can bind a chat group (a chat connector is configured).
+	Available bool `json:"available"`
+	// Provider is "lark" (later "slack"); empty when nothing is bound.
+	Provider string `json:"provider,omitempty"`
+	// Name is the bound group's name.
+	Name string `json:"name,omitempty"`
+	// ConnectorID is the workstream's chat connector id when connected.
+	ConnectorID string `json:"connectorId,omitempty"`
+	// ExternalChatID is the bound group's platform chat id (e.g. Lark "oc_...").
+	ExternalChatID string `json:"externalChatId,omitempty"`
+	// BotName is the connected bot's display name on the chat platform.
+	BotName string `json:"botName,omitempty"`
+	// Status is the connector's status (running | starting | error | disabled | stopped).
+	Status string `json:"status,omitempty"`
+}
+
+// Error codes of the workstream rules.
+const (
+	// ErrCodeWorkstreamCloudOnly: a workstream, or its crew, may not run on a device.
+	ErrCodeWorkstreamCloudOnly = "workstream_cloud_only"
+	// ErrCodeWorkstreamNotMember: the caller is not a member of the workstream.
+	ErrCodeWorkstreamNotMember = "workstream_not_member"
+)
+
+// WorkstreamCloudOnlyMessage is the plain refusal for a device target on a workstream.
+const WorkstreamCloudOnlyMessage = "Workstreams run only on Cloud machines, so their captain and crew can't use a device."
+
+// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): a workstream, or a
+// captain whose owner turned the chat layout on.
+func UsesChatLayout(th Thread) bool {
+	if IsWorkstream(th) {
+		return true
+	}
+	return th.IsCaptain && th.BotConfig != nil && strings.TrimSpace(th.BotConfig.ChatLayout) == ChatLayoutChat
+}

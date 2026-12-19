@@ -32,11 +32,7 @@ type LarkHistoryMessage struct {
 }
 
 // LarkResource is a downloaded image or file of a message.
-type LarkResource struct {
-	Data     []byte
-	FileName string
-	MimeType string
-}
+type LarkResource = ChatMedia
 
 // --- SDK implementation of the media, history and reaction calls ---
 

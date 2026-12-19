@@ -13,6 +13,7 @@ import {
   UserRound,
 } from "lucide-react";
 import {
+  isWorkstream,
   useBootstrap,
   useCaptains,
   useDeleteBot,
@@ -73,9 +74,16 @@ const NAV_ITEMS: readonly SettingsNavItem<CaptainSettingsPane>[] = CAPTAIN_SETTI
   ...CAPTAIN_SETTINGS_NAV[id],
 }));
 
-/** The scope line under the name: who can see this captain. */
-export function captainScopeLabel(visibility: string | undefined, workspaceName: string | undefined): string {
-  if (visibility === "private") return "Only you";
+/**
+ * The scope line under the name: who can see this captain. A private captain with editors is
+ * shared with them (a workstream's members, TON-228): "3 people", never "Only you".
+ */
+export function captainScopeLabel(
+  visibility: string | undefined,
+  workspaceName: string | undefined,
+  editorCount = 0,
+): string {
+  if (visibility === "private") return editorCount > 0 ? `${editorCount + 1} people` : "Only you";
   return workspaceName ? `Everyone at ${workspaceName}` : "Everyone in this workspace";
 }
 
@@ -119,7 +127,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
             scope={
               <>
                 {isPrivate ? <Lock /> : <Globe />}
-                <span className="truncate">{captainScopeLabel(captain.visibility, workspaceName)}</span>
+                <span className="truncate">{captainScopeLabel(captain.visibility, workspaceName, captain.editorUserIds?.length ?? 0)}</span>
               </>
             }
           />
@@ -146,7 +154,11 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
           </PaneSection>
         ) : pane === "integrations" ? (
           <div data-slot="captain-integrations-pane">
-            <CaptainLarkPane captainId={captainId} captainName={name} />
+            <CaptainLarkPane
+              captainId={captainId}
+              captainName={name}
+              singleGroupOnly={isWorkstream(captain)}
+            />
           </div>
         ) : pane === "automations" ? (
           <CaptainAutomationsPane captainId={captainId} canEdit={access.canEdit} />

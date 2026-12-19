@@ -38,6 +38,8 @@ describe("decision primary (TON-181)", () => {
       // Onboarding: workspace invite Accept (TON-197) + Finish setting up next-step CTA (TON-227)
       "onboarding/invite-link-page.tsx",
       "setup/setup-checklist.tsx",
+      // Start workstream is the New Workstream dialog's one decision (TON-228, TON-227 rule).
+      "workstreams/new-workstream-dialog.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

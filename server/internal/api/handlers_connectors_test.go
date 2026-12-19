@@ -15,6 +15,7 @@ import (
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -23,8 +24,19 @@ import (
 )
 
 type apiFakeLark struct {
-	mu      sync.Mutex
-	replies []string
+	mu       sync.Mutex
+	replies  []string
+	groups   []connectors.ChatGroup
+	groupErr error
+}
+
+func (f *apiFakeLark) ListChats(context.Context) ([]connectors.ChatGroup, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.groupErr != nil {
+		return nil, f.groupErr
+	}
+	return append([]connectors.ChatGroup(nil), f.groups...), nil
 }
 
 func (f *apiFakeLark) BotInfo(context.Context) (connectors.LarkBot, error) {
@@ -318,5 +330,154 @@ func TestConnectorsAreCaptainOnly(t *testing.T) {
 	}
 	if got, _ := store.GetConnector(ctx, created.ID); got.Enabled {
 		t.Fatal("a demoted captain's connector should be paused")
+	}
+}
+
+func TestConnectorBoundGroupValidationAndListGroups(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	lark := &apiFakeLark{
+		groups: []connectors.ChatGroup{
+			{ChatID: "oc_team_1", Name: "Payments Workstream"},
+			{ChatID: "oc_team_2", Name: "Infra Ops"},
+		},
+	}
+	mgr := connectors.NewManager(connectors.Deps{
+		Store:      store,
+		Sender:     nopSender{},
+		Logger:     log.New(io.Discard, "", 0),
+		NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return lark },
+		NewLarkStream: func(protocol.LarkConnectorConfig, func(context.Context, *larkim.P2MessageReceiveV1) error, connectors.LarkStreamHooks) connectors.LarkStream {
+			return blockingStream{}
+		},
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, Connectors: mgr})
+	router := srv.Router()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		var rdr io.Reader
+		if body != "" {
+			rdr = bytes.NewBufferString(body)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Payments", Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatalf("create captain: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+
+	// Create connector with invalid boundGroupId -> 400.
+	rec := do(http.MethodPost, "/api/connectors", `{"kind":"lark","botId":"`+bot.ID+`","lark":{"appId":"cli_bg","appSecret":"s","boundGroupId":"bad_id"}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "oc_") {
+		t.Fatalf("invalid boundGroupId = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+
+	// Create valid connector with boundGroupId.
+	rec = do(http.MethodPost, "/api/connectors", `{"kind":"lark","botId":"`+bot.ID+`","lark":{"appId":"cli_bg","appSecret":"s","boundGroupId":"oc_team_1","boundGroupName":"Payments Workstream"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+	}
+	var created protocol.Connector
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), created.ID) })
+	if created.Lark == nil || created.Lark.BoundGroupID != "oc_team_1" || created.Lark.BoundGroupName != "Payments Workstream" {
+		t.Fatalf("created lark config = %+v", created.Lark)
+	}
+
+	// GET /api/connectors/{id}/groups returns fake Lark groups.
+	rec = do(http.MethodGet, "/api/connectors/"+created.ID+"/groups", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("groups = %d %s", rec.Code, rec.Body.String())
+	}
+	var groups []protocol.ChatGroup
+	if err := json.Unmarshal(rec.Body.Bytes(), &groups); err != nil || len(groups) != 2 || groups[0].ChatID != "oc_team_1" {
+		t.Fatalf("groups body = %s (%v)", rec.Body.String(), err)
+	}
+
+	// Missing im:chat:readonly scope returns flat 409 missing_scope with top-level code/message/scopesUrl.
+	lark.mu.Lock()
+	lark.groupErr = connectors.ErrLarkChatScope
+	lark.mu.Unlock()
+	rec = do(http.MethodGet, "/api/connectors/"+created.ID+"/groups", "")
+	var errBody struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		ScopesURL string `json:"scopesUrl"`
+	}
+	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &errBody) != nil ||
+		errBody.Code != "missing_scope" || errBody.Message == "" || !strings.Contains(errBody.ScopesURL, "im:chat:readonly") {
+		t.Fatalf("missing scope = %d %s, want flat 409 missing_scope", rec.Code, rec.Body.String())
+	}
+
+	// Changing boundGroupId without boundGroupName clears the stale previous group name.
+	rec = do(http.MethodPatch, "/api/connectors/"+created.ID, `{"lark":{"boundGroupId":"oc_team_2"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rebind group = %d %s", rec.Code, rec.Body.String())
+	}
+	var rebound protocol.Connector
+	_ = json.Unmarshal(rec.Body.Bytes(), &rebound)
+	if rebound.Lark == nil || rebound.Lark.BoundGroupID != "oc_team_2" || rebound.Lark.BoundGroupName != "" {
+		t.Fatalf("expected stale boundGroupName cleared on rebind, got %+v", rebound.Lark)
+	}
+
+	// Clearing boundGroupId clears boundGroupName too.
+	rec = do(http.MethodPatch, "/api/connectors/"+created.ID, `{"lark":{"boundGroupId":""}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear bound group = %d %s", rec.Code, rec.Body.String())
+	}
+	var updated protocol.Connector
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if updated.Lark == nil || updated.Lark.BoundGroupID != "" || updated.Lark.BoundGroupName != "" {
+		t.Fatalf("expected cleared bound group, got %+v", updated.Lark)
+	}
+}
+
+func TestConnectorAttachmentSaverPersistsAndServesInboundFiles(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatalf("blobstore: %v", err)
+	}
+	saver := NewConnectorAttachmentSaver(store, blobs)
+	if saver == nil {
+		t.Fatal("expected non-nil attachment saver")
+	}
+
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Payments Workstream", Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatalf("create thread: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+
+	rec, err := saver.SaveAttachment(ctx, db.DefaultWorkspaceID, db.DefaultUserID, "spec.pdf", "application/pdf", []byte("%PDF-1.7 test"))
+	if err != nil {
+		t.Fatalf("SaveAttachment: %v", err)
+	}
+	if err := saver.BindAttachmentToThread(ctx, rec.ID, bot.ID); err != nil {
+		t.Fatalf("BindAttachmentToThread: %v", err)
+	}
+
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, BlobStore: blobs})
+	req := httptest.NewRequest(http.MethodGet, "/api/attachments/"+rec.ID, nil)
+	rr := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || rr.Body.String() != "%PDF-1.7 test" {
+		t.Fatalf("GET /api/attachments/%s = %d %q", rec.ID, rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("expected attachment Content-Disposition for PDF, got %q", rr.Header().Get("Content-Disposition"))
 	}
 }

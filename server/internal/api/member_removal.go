@@ -34,6 +34,10 @@ func (s *Server) afterMemberRemoved(ctx context.Context, workspaceID, userID str
 	if s.authSvc != nil {
 		turns = s.authSvc.RevokeUserTurnTokens(ctx, workspaceID, userID)
 	}
+	// Workstreams (TON-228): they stop being a member of every workstream they were invited to
+	// (crew follow), and their queued messages are dropped, so nothing runs as them later.
+	s.removeFromWorkstreams(ctx, workspaceID, userID)
+	s.dropMemberWorkstreamState(ctx, workspaceID, userID)
 	if s.telemetry != nil {
 		s.telemetry.Audit(telemetry.AuditEntry{
 			Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "system", ActorID: userID,

@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  isWorkstream,
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   isCloudSandboxTerminal,
   useBotIntegrations,
@@ -615,9 +616,11 @@ export function WorkspacePanel({
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
+  const teamCaptain = isWorkstream(thread);
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, teamCaptain);
   const activeTab: WorkspacePanelTabId =
-    isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
+    (isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot) ||
+    (teamCaptain && panelState.activeTab === "outcomes")
       ? "overview"
       : panelState.activeTab;
   // Roving tabindex: the selected tab is the tablist's one Tab stop (the first tab if none is).
@@ -1091,7 +1094,7 @@ export function WorkspacePanel({
             />
           )}
 
-          {activeTab === "outcomes" && isBot && (
+          {activeTab === "outcomes" && isBot && !teamCaptain && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <OutcomesTab
                 captainId={threadId}

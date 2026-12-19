@@ -40,6 +40,14 @@ import type {
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
 import type {
+  CreateWorkstreamInput,
+  PutWorkstreamChatBindingInput,
+  QueuedSendResponse,
+  WorkstreamCard,
+  WorkstreamChatBinding,
+  WorkstreamDetail,
+} from "../protocol/workstreams";
+import type {
   Automation,
   AutomationDetail,
   AutomationRun,
@@ -57,6 +65,7 @@ import type {
   QuestionAnswers,
 } from "../protocol/blocks";
 import type {
+  ChatGroup,
   Connector,
   ConnectorIdentity,
   ConnectorReplyFile,
@@ -706,7 +715,15 @@ export interface SteeredTurnResponse extends SteerReceipt {
 }
 
 /** Either the newly started turn, or a steer receipt when the message joined a live turn. */
-export type SendTurnResult = TurnRecord | SteeredTurnResponse;
+export type SendTurnResult = TurnRecord | SteeredTurnResponse | QueuedSendResponse;
+
+/**
+ * A send to a workstream while another member's turn runs (TON-228): the message waits on the
+ * server, visible to every member, and is sent when that turn ends.
+ */
+export function isQueuedSendResponse(res: SendTurnResult | undefined): res is QueuedSendResponse {
+  return Boolean(res && (res as QueuedSendResponse).queued && typeof (res as QueuedSendResponse).queued.id === "string");
+}
 
 /** Body of POST /api/threads/{id}/messages (agent-to-thread message). */
 export interface TellThreadInput {
@@ -2225,7 +2242,7 @@ export class Ton618ApiClient {
         ? { ...input, attachments: toWireAttachments(input.attachments) }
         : input,
     });
-    if (!isSteeredTurnResponse(res)) {
+    if (!isSteeredTurnResponse(res) && !isQueuedSendResponse(res)) {
       this.resolveAttachmentDataUrls([res], undefined);
     }
     return res;
@@ -3186,6 +3203,40 @@ export class Ton618ApiClient {
       },
       signal,
     });
+  }
+
+  // Workstreams (TON-228): team captains
+  async listWorkstreams(signal?: AbortSignal): Promise<WorkstreamCard[]> {
+    const data = await this.request<unknown>("/api/workstreams", { signal });
+    return asArray<WorkstreamCard>(data);
+  }
+
+  getWorkstream(id: string, signal?: AbortSignal): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}`, { signal });
+  }
+
+  createWorkstream(input: CreateWorkstreamInput): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>("/api/workstreams", { method: "POST", body: input });
+  }
+
+  updateWorkstream(id: string, patch: { goal?: string }): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}`, { method: "PATCH", body: patch });
+  }
+
+  setWorkstreamMembers(id: string, userIds: string[]): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}/members`, {
+      method: "PUT",
+      body: { userIds },
+    });
+  }
+
+  async leaveWorkstream(id: string): Promise<void> {
+    await this.request<unknown>(`/api/workstreams/${enc(id)}/members/me`, { method: "DELETE" });
+  }
+
+  /** Withdraw a queued workstream message (the sender's own; owners/admins any). */
+  async withdrawQueuedMessage(threadId: string, queuedId: string): Promise<void> {
+    await this.request<unknown>(`/api/threads/${enc(threadId)}/queue/${enc(queuedId)}`, { method: "DELETE" });
   }
 
   // Captains & fleet supervision
@@ -4491,6 +4542,35 @@ export class Ton618ApiClient {
   async listConnectorIdentities(connectorId: string, signal?: AbortSignal): Promise<ConnectorIdentity[]> {
     const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/identities`, { signal });
     return asArray<ConnectorIdentity>(data);
+  }
+
+  /** External group chats / channels a connector's bot belongs to (for Workstream group binding). */
+  async listConnectorGroups(connectorId: string, signal?: AbortSignal): Promise<ChatGroup[]> {
+    const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/groups`, { signal });
+    return asArray<ChatGroup>(data);
+  }
+
+  /** Gets the single external chat group bound to a Workstream. */
+  getWorkstreamChatBinding(workstreamId: string, signal?: AbortSignal): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, { signal });
+  }
+
+  /** Binds a Workstream to one external chat group (Lark oc_…). */
+  putWorkstreamChatBinding(
+    workstreamId: string,
+    input: PutWorkstreamChatBindingInput,
+  ): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "PUT",
+      body: input,
+    });
+  }
+
+  /** Unbinds a Workstream's external chat group. */
+  deleteWorkstreamChatBinding(workstreamId: string): Promise<void> {
+    return this.request<void>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "DELETE",
+    });
   }
 
   unlinkConnectorIdentity(connectorId: string, identityId: string): Promise<void> {

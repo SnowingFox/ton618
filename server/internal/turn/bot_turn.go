@@ -146,11 +146,13 @@ func (c *Coordinator) absorbBotFiles(thread protocol.Thread, execTarget target.E
 	// bot may hear about its own edit once.
 	ctx, cancel := context.WithTimeout(context.Background(), botAbsorbTimeout)
 	defer cancel()
-	files, err := bothome.Ensure(ctx, execTarget, bothome.Spec{ID: thread.ID, Name: thread.Title, Dir: home, Description: thread.CaptainDescription})
+	files, err := c.ensureBotHome(ctx, thread, execTarget, bothome.Spec{ID: thread.ID, Name: thread.Title, Dir: home, Description: thread.CaptainDescription})
 	if err != nil {
 		return
 	}
 	c.botFiles.absorbAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes)
+	// A cloud captain's sandbox is reclaimed when idle: keep its home text (TON-228).
+	c.snapshotCloudBotHome(thread, files)
 }
 
 // botTurn is what a bot (captain) turn gets on top of a regular turn.
@@ -180,6 +182,8 @@ func (c *Coordinator) prepareBotTurn(
 	apiURL string,
 	userMessage string,
 	checkout projectCheckoutInfo,
+	people []WorkstreamPerson,
+	senderName string,
 ) botTurn {
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
@@ -189,6 +193,8 @@ func (c *Coordinator) prepareBotTurn(
 		Fleet:         fleet,
 		APIURL:        apiURL,
 		HasConnectors: c.botHasConnectors(ctx, thread, userMessage),
+		Members:       people,
+		Sender:        senderName,
 	}
 	in.Setup = c.loadBotSetup(ctx, thread)
 	checkout.applyTo(&in.Setup)
@@ -262,7 +268,7 @@ func (c *Coordinator) prepareBotTurn(
 	}
 
 	homeCtx, cancel := context.WithTimeout(ctx, botHomeTimeout)
-	files, err := bothome.Ensure(homeCtx, execTarget, bothome.Spec{
+	files, err := c.ensureBotHome(homeCtx, thread, execTarget, bothome.Spec{
 		ID:          thread.ID,
 		Name:        thread.Title,
 		Dir:         thread.BotHome,

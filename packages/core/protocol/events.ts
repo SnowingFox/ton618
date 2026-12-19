@@ -50,6 +50,8 @@ export interface TurnStartedEvent {
   source?: MessageSource;
   /** The message was sent as a command (TON-176). */
   intent?: TurnIntent;
+  /** Workstreams (TON-228): the member who sent the message. */
+  senderUserId?: string;
   startedAt?: string;
 }
 
@@ -601,6 +603,13 @@ export type WorkspaceEvent =
       type: "browser.tabs";
       status?: "online" | "offline";
       tabs?: BrowserTab[];
+      ts?: string;
+    }
+  | {
+      /** A workstream's queued member messages changed (TON-228): the whole list, oldest first. */
+      type: "thread.queue";
+      threadId: string;
+      queue?: import("./workstreams").QueuedMessage[];
       ts?: string;
     }
   | {

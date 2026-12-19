@@ -183,6 +183,10 @@ export const queryKeys = {
         q.limit ?? 0,
       ] as const,
   },
+  workstreams: {
+    all: ["workstreams"] as const,
+    detail: (id: string) => ["workstreams", id] as const,
+  },
   captains: {
     all: ["captains"] as const,
     crew: (captainId: string) => ["captains", captainId, "crew"] as const,
@@ -545,7 +549,20 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      if (event.thread?.captainKind === "workstream" || event.thread?.isCaptain) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+      }
       invalidateFlowsShowing(queryClient, { threadId: event.threadId, threadStatus: event.thread?.status });
+      break;
+    }
+
+    case "thread.queue": {
+      // A workstream's queued member messages (TON-228): the whole list, patched in place.
+      const queuedMessages = event.queue ?? [];
+      queryClient.setQueryData<ThreadDetail>(
+        queryKeys.threads.detail(event.threadId),
+        (prev) => (prev ? { ...prev, queuedMessages } : prev),
+      );
       break;
     }
 

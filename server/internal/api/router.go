@@ -115,6 +115,8 @@ type Server struct {
 	// TON-224/225: active interactive cloud WS sessions (tracked for immediate revoke/removal disconnect).
 	cloudWS       cloudWSRegistry
 	shellSessions shellSessionTracker
+	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
+	workstreamChat WorkstreamChatFunc
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -300,6 +302,9 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
 	}
+	if s.connectors != nil && s.db != nil {
+		s.SetWorkstreamChat(s.workstreamChatBinding)
+	}
 	if s.browserHost != nil {
 		// TON-135: a browser host belongs to the person who connected it.
 		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
@@ -333,6 +338,7 @@ func NewServer(deps Dependencies) *Server {
 			s.coordinator.SetOutcomesProvider(s.listOutcomesForBot)
 			s.coordinator.SetActiveFlowsProvider(s.listActiveFlowsForBot)
 			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
+			s.coordinator.SetWorkstreamPeopleProvider(s.workstreamPeople)
 		}
 	}
 	return s
@@ -859,6 +865,17 @@ func (s *Server) Router() http.Handler {
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
+		// Workstreams (TON-228): team captains.
+		api.Get("/workstreams", s.handleListWorkstreams)
+		api.Post("/workstreams", s.handleCreateWorkstream)
+		api.Get("/workstreams/{id}", s.handleGetWorkstream)
+		api.Patch("/workstreams/{id}", s.handleUpdateWorkstream)
+		api.Put("/workstreams/{id}/members", s.handleSetWorkstreamMembers)
+		api.Delete("/workstreams/{id}/members/me", s.handleLeaveWorkstream)
+		api.Get("/workstreams/{id}/chat-binding", s.handleGetWorkstreamChatBinding)
+		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
+		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
+		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)
@@ -1014,6 +1031,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
 		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
 		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)
+		api.Get("/connectors/{id}/groups", s.handleListConnectorGroups)
 		api.Get("/connectors/{id}", s.handleGetConnector)
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)

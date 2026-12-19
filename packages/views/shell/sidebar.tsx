@@ -84,6 +84,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
+import { SidebarWorkstreamsSection } from "../workstreams/workstream-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
@@ -1274,6 +1275,9 @@ export function MainSidebar({
       <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto border-t-[0.5px] border-border-1 px-2 pt-2.5 pb-2">
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
+        </SectionErrorBoundary>
+        <SectionErrorBoundary>
+          <SidebarWorkstreamsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
 
         {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
