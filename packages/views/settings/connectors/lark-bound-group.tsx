@@ -98,22 +98,30 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
   const appId = c.lark?.appId ?? "";
   const boundId = c.lark?.boundGroupId?.trim() ?? "";
   const boundName = c.lark?.boundGroupName?.trim() ?? "";
-  const [picking, setPicking] = React.useState(!boundId);
   const [manualId, setManualId] = React.useState("");
   const [manualErr, setManualErr] = React.useState("");
 
-  React.useEffect(() => {
-    if (!boundId) setPicking(true);
-  }, [boundId]);
-
-  const groupsQuery = useConnectorGroups(c.id, canManage && picking && c.enabled);
-  const groups = groupsQuery.data ?? [];
+  const groupsQuery = useConnectorGroups(c.id, canManage && c.enabled);
+  const fetchedGroups = groupsQuery.data ?? [];
   const groupsErr = groupsQuery.error as (Error & { code?: string }) | null;
   const missingScope =
     Boolean(groupsErr) &&
     (groupsErr?.code === "missing_scope" ||
       groupsErr?.message?.includes("im:chat:readonly") ||
       groupsErr?.message?.includes("missing_scope"));
+
+  // Always show the currently bound group first (even if pasted manually or while scope is missing).
+  const displayGroups: ChatGroup[] = React.useMemo(() => {
+    const out: ChatGroup[] = [];
+    const matchedBound = boundId ? fetchedGroups.find((g) => g.chatId === boundId) : undefined;
+    if (boundId) {
+      out.push(matchedBound ?? { chatId: boundId, name: boundName || boundId });
+    }
+    for (const g of fetchedGroups) {
+      if (g.chatId !== boundId) out.push(g);
+    }
+    return out;
+  }, [boundId, boundName, fetchedGroups]);
 
   const bindGroup = (chatId: string, name?: string) => {
     bindMutation.mutate(
@@ -124,7 +132,6 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
       },
       {
         onSuccess: (res) => {
-          setPicking(false);
           setManualId("");
           setManualErr("");
           toast.success(`Bound to ${res.name || name?.trim() || chatId}`);
@@ -137,7 +144,6 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
   const unbindGroup = () => {
     unbindMutation.mutate(undefined, {
       onSuccess: () => {
-        setPicking(true);
         toast.success("Unbound Lark group");
       },
       onError: (err) => toast.error(err.message),
@@ -152,129 +158,77 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
       return;
     }
     setManualErr("");
-    const matched = groups.find((g) => g.chatId === res.chatId);
+    const matched = fetchedGroups.find((g) => g.chatId === res.chatId);
     bindGroup(res.chatId, matched?.name);
   };
 
   return (
-    <div data-slot="lark-bound-group" className="flex flex-col gap-2.5 px-4 py-3">
-      {boundId && !picking ? (
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-1">
-              <Users className="size-3.5" />
-            </span>
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="truncate text-label font-medium text-foreground">
-                {boundName || boundId}
-              </span>
-              <span className="truncate text-caption text-muted-foreground-2">
-                {boundName ? <span className="font-mono text-[11px]">{boundId}</span> : null}
-                {boundName ? " · " : null}
-                Answers only when @mentioned
-              </span>
-            </div>
-          </div>
-          {canManage && (
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={mutating}
-                onClick={() => setPicking(true)}
-              >
-                Change
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-label="Unbind group"
-                disabled={mutating}
-                onClick={unbindGroup}
-                className="text-muted-foreground-2 hover:text-foreground"
-              >
-                <Unlink className="size-3.5" />
-              </Button>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-caption text-muted-foreground-2">
-              Add the bot to a {cloud} group, then bind that group here. Only one group can be bound per workstream.
-            </span>
-            {canManage && (
-              <div className="flex shrink-0 items-center gap-1">
-                {boundId && (
-                  <Button type="button" variant="ghost" size="xs" onClick={() => setPicking(false)}>
-                    Cancel
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Refresh groups"
-                  disabled={groupsQuery.isFetching}
-                  onClick={() => void groupsQuery.refetch()}
-                >
-                  <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
-                </Button>
-              </div>
-            )}
-          </div>
+    <section aria-label="Bound group" data-slot="lark-bound-group" className="flex flex-col">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
+        <h3 className="text-micro font-medium text-muted-foreground-2">Bound group</h3>
+        {canManage && c.enabled && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Refresh groups"
+            disabled={groupsQuery.isFetching}
+            onClick={() => void groupsQuery.refetch()}
+            className="text-muted-foreground-2 hover:text-foreground"
+          >
+            <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
+          </Button>
+        )}
+      </div>
 
-          {!canManage ? (
-            <p className="text-caption text-muted-foreground-3">
-              No Lark group bound yet. Workspace owners, admins, or this workstream’s owner can bind one.
-            </p>
-          ) : !c.enabled ? (
-            <p className="text-caption text-muted-foreground-3">
-              Resume this bot first to list its {cloud} groups.
-            </p>
-          ) : groupsQuery.isLoading ? (
-            <GroupListSkeleton />
-          ) : missingScope ? (
-            <p className="text-caption text-muted-foreground-2">
-              Listing groups needs <code className="font-mono text-[11px] text-foreground">im:chat:readonly</code>.{" "}
-              {appId && (
-                <a
-                  href={larkScopeGrantUrl(region, appId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-foreground underline-offset-4 hover:underline"
-                >
-                  Grant scope in {cloud}
-                </a>
-              )}
-              {" "}or paste the group chat ID below.
-            </p>
-          ) : groupsQuery.error ? (
-            <p className="text-caption text-muted-foreground-2">
-              Couldn’t load {cloud} groups. Refresh or paste the group chat ID below.
-            </p>
-          ) : groups.length === 0 ? (
-            <p className="rounded-md border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2 text-caption text-muted-foreground-2">
-              No groups found yet. Add this bot to your {cloud} group, then click refresh.
-            </p>
+      <div className="flex flex-col gap-2.5 px-4 pt-1 pb-3">
+        <p className="text-caption text-muted-foreground-2">
+          Bind one {cloud} group; replies only to @mentions.
+        </p>
+
+        {!canManage ? (
+          boundId ? (
+            <div className="flex items-center justify-between gap-2.5 rounded-md border-[0.5px] border-border-1 bg-secondary/45 px-2.5 py-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-2">
+                  <Users className="size-3.5" />
+                </span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-label font-medium text-foreground">
+                    {boundName || boundId}
+                  </span>
+                  <span className="truncate font-mono text-[11px] text-muted-foreground-3">
+                    {boundId}
+                  </span>
+                </span>
+              </span>
+              <Check className="size-3.5 shrink-0 text-foreground" aria-label="Bound" />
+            </div>
           ) : (
-            <ul data-slot="lark-group-list" className="flex max-h-44 flex-col gap-1 overflow-y-auto">
-              {groups.map((g: ChatGroup) => {
-                const selected = g.chatId === boundId;
-                return (
-                  <li key={g.chatId}>
-                    <button
-                      type="button"
-                      disabled={mutating}
-                      onClick={() => bindGroup(g.chatId, g.name)}
+            <p className="text-caption text-muted-foreground-3">
+              No {cloud} group bound yet.
+            </p>
+          )
+        ) : !c.enabled ? (
+          <p className="text-caption text-muted-foreground-3">
+            Resume this bot to list its {cloud} groups.
+          </p>
+        ) : groupsQuery.isLoading && displayGroups.length === 0 ? (
+          <GroupListSkeleton />
+        ) : (
+          <>
+            {displayGroups.length > 0 ? (
+              <ul data-slot="lark-group-list" className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+                {displayGroups.map((g: ChatGroup) => {
+                  const selected = g.chatId === boundId;
+                  return (
+                    <li
+                      key={g.chatId}
                       className={cn(
-                        "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-md border-[0.5px] px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                        "flex items-center justify-between gap-2.5 rounded-md border-[0.5px] px-2.5 py-1.5 transition-colors",
                         selected
-                          ? "border-border-2 bg-secondary/70 text-foreground"
-                          : "border-transparent hover:border-border-1 hover:bg-secondary/45",
+                          ? "border-border-2 bg-secondary/60 text-foreground"
+                          : "border-transparent hover:border-border-1 hover:bg-secondary/35",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2">
@@ -299,19 +253,64 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
                         </span>
                       </span>
                       {selected ? (
-                        <Check className="size-3.5 shrink-0 text-foreground" />
+                        <span className="flex shrink-0 items-center gap-1">
+                          <Check className="size-3.5 text-foreground" aria-label="Bound" />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Unbind group"
+                            disabled={mutating}
+                            onClick={unbindGroup}
+                            className="text-muted-foreground-3 hover:text-foreground"
+                          >
+                            <Unlink className="size-3" />
+                          </Button>
+                        </span>
                       ) : (
-                        <span className="shrink-0 text-caption text-muted-foreground-2">Bind</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={mutating}
+                          onClick={() => bindGroup(g.chatId, g.name)}
+                          className="shrink-0 text-muted-foreground-1 hover:text-foreground"
+                        >
+                          Bind
+                        </Button>
                       )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : missingScope ? (
+              <p className="text-caption text-muted-foreground-2">
+                Grant{" "}
+                {appId ? (
+                  <a
+                    href={larkScopeGrantUrl(region, appId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-[11px] text-foreground underline-offset-4 hover:underline"
+                  >
+                    im:chat:readonly
+                  </a>
+                ) : (
+                  <code className="font-mono text-[11px] text-foreground">im:chat:readonly</code>
+                )}{" "}
+                to list groups, or paste an ID below.
+              </p>
+            ) : groupsQuery.error ? (
+              <p className="text-caption text-muted-foreground-2">
+                Couldn’t load groups — refresh or paste an ID below.
+              </p>
+            ) : (
+              <p className="text-caption text-muted-foreground-3">
+                Add the bot to a {cloud} group, then refresh.
+              </p>
+            )}
 
-          {canManage && (
-            <form onSubmit={submitManual} className="flex items-center gap-1.5 pt-1">
+            <form onSubmit={submitManual} className="flex items-center gap-1.5 pt-0.5">
               <Input
                 value={manualId}
                 onChange={(e) => {
@@ -331,15 +330,15 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
                 {bindMutation.isPending ? "Binding…" : "Bind"}
               </Button>
             </form>
-          )}
-          {manualErr && (
-            <p role="alert" className="text-caption text-destructive">
-              {manualErr}
-            </p>
-          )}
-        </div>
-      )}
-    </div>
+            {manualErr && (
+              <p role="alert" className="text-caption text-destructive">
+                {manualErr}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

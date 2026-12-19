@@ -356,7 +356,7 @@ export function LarkBotCard({
           <span className="truncate text-label font-medium text-foreground">Message {botName}</span>
           <span className="text-caption text-muted-foreground-2">
             {singleGroupOnly
-              ? "@mention the bot in the bound group; messages land in this workstream marked from Lark."
+              ? "@mention the bot in the bound group to chat here."
               : "Send a direct message or @mention the bot in a group."}
           </span>
         </div>
@@ -370,10 +370,7 @@ export function LarkBotCard({
       )}
       {showLinked && <LinkedAccounts connectorId={c.id} canManage={canManage} />}
       {singleGroupOnly ? (
-        <section aria-label="Bound group" className="flex flex-col">
-          <h3 className="px-4 pt-3 text-micro font-medium text-muted-foreground-2">Bound group</h3>
-          <LarkBoundGroupSection connector={c} />
-        </section>
+        <LarkBoundGroupSection connector={c} />
       ) : (
         <section aria-label="Access" className="flex flex-col">
           <h3 className="px-4 pt-3 text-micro font-medium text-muted-foreground-2">Access</h3>
