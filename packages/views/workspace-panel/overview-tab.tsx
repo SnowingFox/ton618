@@ -129,6 +129,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenFlow={props.onOpenFlow}
         onJumpToRequest={props.onJumpToRequest}
         hideOutcomes
+        hideIntegrations
         header={<WorkstreamOverviewHeader workstreamId={props.threadId} />}
         className={props.className}
       />

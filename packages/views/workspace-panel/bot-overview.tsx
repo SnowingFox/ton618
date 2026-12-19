@@ -101,6 +101,8 @@ export interface BotOverviewProps {
   header?: React.ReactNode;
   /** Workstreams have no outcomes (TON-228): drop the Outcome summary row. */
   hideOutcomes?: boolean;
+  /** Workstreams bind one Lark group in their Overview Chat group card (TON-229): drop the multi-conversation Integrations row. */
+  hideIntegrations?: boolean;
   className?: string;
 }
 
@@ -566,6 +568,7 @@ export function BotOverview({
   onJumpToRequest,
   header,
   hideOutcomes = false,
+  hideIntegrations = false,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -939,7 +942,9 @@ export function BotOverview({
       )}
 
       {/* A single way into conversations, regardless of the number of connections. */}
-      <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
+      {!hideIntegrations && (
+        <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
+      )}
 
       {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
       {stackLayerCount > 0 && (
