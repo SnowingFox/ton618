@@ -1,5 +1,4 @@
 import type {
-  CloudConfig,
   CloudSandbox,
   SandboxStatusStage,
   CloudSandboxEvent,
@@ -648,17 +647,21 @@ export const CLOUD_DATE_RANGES: readonly { id: CloudDateRange; label: string }[]
   { id: "all", label: "All time" },
 ];
 
-export const CLOUD_STATE_FILTERS: readonly { id: CloudSandboxStateFilter; label: string }[] = [
-  { id: "running", label: "Running" },
-  { id: "starting", label: "Starting" },
-  { id: "paused", label: "Paused" },
-  { id: "unavailable", label: "Unavailable" },
-  { id: "ended", label: "Ended" },
-  { id: "failed", label: "Failed" },
-];
+export type CloudStateTone = CloudStateMeta["tone"];
+export const CLOUD_STATE_FILTERS = Object.values(CLOUD_STATES);
+
+// The list API accepts raw lifecycle states, not busy/idle. Narrow the query first,
+// then match the visible chip on each page. Any state can be on an unavailable service.
+export function historyQueryStates(states: readonly CloudStateTone[]): CloudSandboxStateFilter[] | undefined {
+  if (!states.length || states.includes("sleeping")) return undefined;
+  const result: CloudSandboxStateFilter[] = [];
+  if (states.includes("running") || states.includes("idle")) result.push("running");
+  if (states.includes("waking")) result.push("requested", "creating", "resuming");
+  return result;
+}
 
 export interface CloudHistoryFilters {
-  states: CloudSandboxStateFilter[];
+  states: CloudStateTone[];
   range: CloudDateRange;
   projectId?: string;
 }
@@ -680,21 +683,22 @@ export function cloudRangeFrom(range: CloudDateRange, now: number): string | und
   }
 }
 
-/** "Running, Paused" for the State chip value. */
-export function stateFilterLabel(states: readonly CloudSandboxStateFilter[]): string {
-  if (states.length === 0) return "Any";
-  return states
-    .map((s) => CLOUD_STATE_FILTERS.find((f) => f.id === s)?.label ?? humanize(s))
-    .join(", ");
+export function stateFilterLabel(states: readonly CloudStateTone[]): string {
+  return states.map((state) => CLOUD_STATES[state].label).join(", ") || "Any";
 }
 
-/** Read filters from the URL (`?state=running,paused&range=24h&project=…`). */
+/** Preserve old bookmarked display groups in the four-state menu. */
 export function parseCloudFilters(search: URLSearchParams): CloudHistoryFilters {
-  const known = new Set(CLOUD_STATE_FILTERS.map((f) => f.id));
-  const states = (search.get("state") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s): s is CloudSandboxStateFilter => known.has(s as CloudSandboxStateFilter));
+  const selected = new Set<CloudStateTone>();
+  for (const raw of (search.get("state") ?? "").split(",")) {
+    const key = raw.trim();
+    const item = CLOUD_STATE_FILTERS.find((state) => state.tone === key);
+    if (item) selected.add(item.tone);
+    else if (key === "starting") selected.add("waking");
+    else if (key === "working") selected.add("running");
+    else if (["paused", "ended", "failed", "unavailable"].includes(key)) selected.add("sleeping");
+  }
+  const states = [...selected];
   const rawRange = search.get("range");
   const range = CLOUD_DATE_RANGES.some((r) => r.id === rawRange) ? (rawRange as CloudDateRange) : DEFAULT_CLOUD_FILTERS.range;
   const projectId = search.get("project") || undefined;
@@ -710,25 +714,8 @@ export function serializeCloudFilters(filters: CloudHistoryFilters): Record<stri
 }
 
 // ---------------------------------------------------------------------------
-// Devices row and footer copy
+// Short identifiers
 // ---------------------------------------------------------------------------
-
-export interface CloudDevicesRowView {
-  /** "E2B" or "E2B · 2 running" (no zero counts). */
-  summary: string;
-  enabled: boolean;
-  /** Admin-facing problem ("API key rejected"), shown muted. */
-  problem?: string;
-}
-
-/** The one quiet Cloud row on Devices. */
-export function cloudDevicesRow(config: CloudConfig | undefined): CloudDevicesRowView {
-  if (!config || !config.enabled) return { summary: "Not set up", enabled: false };
-  const provider = config.provider?.label || providerLabel(config.provider?.id);
-  const running = config.running > 0 ? `${config.running} running` : "";
-  const problem = config.provider && !config.provider.available ? config.provider.problem || "Unavailable" : undefined;
-  return { summary: [provider, running].filter(Boolean).join(" · "), enabled: true, problem };
-}
 
 /** A request id short enough for one line ("req_z4k8m2…h0t4"); copy always gives the full id. */
 export function shortRequestId(id: string): string {
@@ -755,13 +742,6 @@ export function cloudUsageView(cloud: CloudUsage | undefined): { value: string; 
     .filter(Boolean)
     .join(" · ");
   return { value: cloud.seconds > 0 ? formatDuration(cloud.seconds * 1000) : "—", sub };
-}
-
-/** Included cloud hours ("12 h") from seconds; one decimal under 10 h. */
-export function formatCloudHours(seconds: number): string {
-  const h = Math.max(0, seconds) / 3600;
-  if (h === 0) return "0 h";
-  return `${h < 10 && !Number.isInteger(h) ? h.toFixed(1) : Math.round(h).toLocaleString("en-US")} h`;
 }
 
 /** Per-day Cloud points (local day keys) from the summary's buckets and series. */

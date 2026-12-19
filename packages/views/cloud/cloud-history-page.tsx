@@ -6,7 +6,6 @@ import {
   useInfiniteCloudSandboxes,
   useProjects,
   type CloudSandbox,
-  type CloudSandboxStateFilter,
   type CloudSize,
 } from "@ton618/core";
 import {
@@ -36,6 +35,8 @@ import {
   cloudServiceLabel,
   cloudSizeLabel,
   cloudStateMeta,
+  historyQueryStates,
+  type CloudStateTone,
   formatCloudCost,
   formatCloudRunTime,
   formatCloudStarted,
@@ -66,14 +67,17 @@ export function CloudHistoryPage(): React.JSX.Element {
   const configQuery = useCloudConfig();
   const projectsQuery = useProjects();
   const listQuery = useInfiniteCloudSandboxes({
-    state: filters.states.length ? filters.states : undefined,
+    state: historyQueryStates(filters.states),
     projectId: filters.projectId,
     from,
     limit: 50,
   });
   const sandboxes = React.useMemo(
-    () => (listQuery.data?.pages ?? []).flatMap((p) => p.sandboxes),
-    [listQuery.data],
+    () => {
+      const rows = (listQuery.data?.pages ?? []).flatMap((p) => p.sandboxes);
+      return filters.states.length ? rows.filter((sb) => filters.states.includes(cloudStateMeta(sb).tone)) : rows;
+    },
+    [listQuery.data, filters.states],
   );
   const ticking = sandboxes.some(isCloudSandboxTicking);
   const now = useNow(1000, ticking || Boolean(sandboxId));
@@ -93,7 +97,7 @@ export function CloudHistoryPage(): React.JSX.Element {
   const sentinelRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !listQuery.hasNextPage || typeof IntersectionObserver === "undefined") return;
+    if (!el || listQuery.isError || !listQuery.hasNextPage || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting) && !listQuery.isFetchingNextPage) {
         void listQuery.fetchNextPage();
@@ -183,7 +187,7 @@ export function CloudHistoryPage(): React.JSX.Element {
               className="@container/clist overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
             >
               <ListHeader />
-              {listQuery.isLoading ? (
+              {listQuery.isLoading || (empty && listQuery.hasNextPage && !listQuery.isError) ? (
                 Array.from({ length: 6 }, (_, i) => <CloudRowSkeleton key={i} />)
               ) : listQuery.isError && sandboxes.length === 0 ? (
                 <div className="px-4 py-8 text-center text-caption text-muted-foreground-2">
@@ -414,10 +418,10 @@ function StateChip({
   states,
   onChange,
 }: {
-  states: CloudSandboxStateFilter[];
-  onChange: (states: CloudSandboxStateFilter[]) => void;
+  states: CloudStateTone[];
+  onChange: (states: CloudStateTone[]) => void;
 }): React.JSX.Element {
-  const toggle = (id: CloudSandboxStateFilter) =>
+  const toggle = (id: CloudStateTone) =>
     onChange(states.includes(id) ? states.filter((s) => s !== id) : [...states, id]);
   return (
     <FilterChip
@@ -447,19 +451,19 @@ function StateItems({
   states,
   onToggle,
 }: {
-  states: readonly CloudSandboxStateFilter[];
-  onToggle: (id: CloudSandboxStateFilter) => void;
+  states: readonly CloudStateTone[];
+  onToggle: (id: CloudStateTone) => void;
 }): React.JSX.Element {
   return (
     <>
       {CLOUD_STATE_FILTERS.map((f) => (
         <DropdownMenuItem
-          key={f.id}
+          key={f.tone}
           closeOnClick={false}
-          onClick={() => onToggle(f.id)}
+          onClick={() => onToggle(f.tone)}
         >
           <span className="flex-1">{f.label}</span>
-          <Check className={cn("size-3.5", states.includes(f.id) ? "text-foreground" : "invisible")} />
+          <Check className={cn("size-3.5", states.includes(f.tone) ? "text-foreground" : "invisible")} />
         </DropdownMenuItem>
       ))}
     </>

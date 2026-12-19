@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { CloudConfig, CloudSandbox, CloudSandboxEvent } from "@ton618/core";
+import type { CloudSandbox, CloudSandboxEvent } from "@ton618/core";
 import {
   runtimeSwitchError,
-  cloudDevicesRow,
+  historyQueryStates,
+  stateFilterLabel,
   cloudEndReasonLabel,
   cloudRunMs,
   cloudServiceLabel,
@@ -160,45 +161,15 @@ describe("cloudTimeline", () => {
 describe("filters", () => {
   test("round-trip through the URL", () => {
     const f = parseCloudFilters(new URLSearchParams("state=running,paused,bogus&range=24h"));
-    expect(f).toEqual({ states: ["running", "paused"], range: "24h", projectId: undefined });
-    expect(serializeCloudFilters(f)).toEqual({ state: "running,paused", range: "24h" });
+    expect(f).toEqual({ states: ["running", "sleeping"], range: "24h", projectId: undefined });
+    expect(serializeCloudFilters(f)).toEqual({ state: "running,sleeping", range: "24h" });
     expect(serializeCloudFilters({ states: [], range: "7d" })).toEqual({});
   });
-});
-
-describe("devices row and footer", () => {
-  const config = (extra: Partial<CloudConfig> = {}): CloudConfig => ({
-    enabled: true,
-    provider: {
-      id: "e2b",
-      label: "E2B",
-      available: true,
-      isolation: "microvm",
-      pause: true,
-      memoryPause: true,
-      snapshots: true,
-      memorySnapshot: false,
-      metrics: true,
-      logs: true,
-    },
-    sizes: [],
-    defaultSize: "large",
-    limits: {
-      maxRunning: 5,
-      idleAction: "pause",
-      idleAfterSeconds: 300,
-      pausedRetentionSeconds: 604_800,
-      maxRunSeconds: 86_400,
-      snapshotExpireAfterSeconds: 1_209_600,
-    },
-    running: 0,
-    ratePerHourMicros: 330_000,
-    ...extra,
-  });
-  test("no zero counts", () => {
-    expect(cloudDevicesRow(config()).summary).toBe("E2B");
-    expect(cloudDevicesRow(config({ running: 2 })).summary).toBe("E2B · 2 running");
-    expect(cloudDevicesRow(config({ enabled: false })).summary).toBe("Not set up");
+  test("state filters match chip wording but send only valid lifecycle states", () => {
+    const { states } = parseCloudFilters(new URLSearchParams("state=working,idle,starting"));
+    expect(stateFilterLabel(states)).toBe("Running, Idle, Waking");
+    expect(historyQueryStates(states)).toEqual(["running", "requested", "creating", "resuming"]);
+    expect(historyQueryStates(["sleeping"])).toBeUndefined();
   });
 });
 
