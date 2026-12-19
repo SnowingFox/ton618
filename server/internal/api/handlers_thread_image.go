@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -204,7 +205,17 @@ func (s *Server) tryServeDriveFallbackImage(w http.ResponseWriter, r *http.Reque
 	case strings.TrimSpace(thread.CaptainID) != "":
 		captainID = strings.TrimSpace(thread.CaptainID)
 	}
-	if captainID == "" {
+	if captainID == "" || s.db == nil {
+		return false
+	}
+	// Enforce the captain's own visibility (e.g. a workspace-shared crew thread must never expose
+	// artifacts from a private captain's Drive to members who cannot see the captain).
+	bot, err := s.db.GetThread(r.Context(), captainID)
+	if err != nil || !bot.IsCaptain || bot.WorkspaceID != thread.WorkspaceID {
+		return false
+	}
+	p := auth.FromContext(r.Context())
+	if !s.canAccessThread(p, bot) && !s.turnThreadOwnsCaptainDrive(r, bot.ID) {
 		return false
 	}
 	meta, err := s.drive.LookupFileMeta(r.Context(), captainID, relPath, 0)

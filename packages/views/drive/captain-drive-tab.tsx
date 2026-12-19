@@ -66,6 +66,8 @@ import {
   Skeleton,
   cn,
   copyText,
+  isServerAssetSrc,
+  parseDriveFileHref,
   threadImageUrl,
   toast,
 } from "@ton618/ui";
@@ -314,6 +316,7 @@ function DriveFilePreviewPane({
   path,
   canEdit,
   onBack,
+  onSelectPath,
   onRequestMove,
   onDelete,
 }: {
@@ -321,6 +324,7 @@ function DriveFilePreviewPane({
   path: string;
   canEdit: boolean;
   onBack: () => void;
+  onSelectPath: (nextPath: string) => void;
   onRequestMove: (entry: DriveEntry) => void;
   onDelete: (entry: DriveEntry) => void;
 }): React.JSX.Element {
@@ -380,6 +384,21 @@ function DriveFilePreviewPane({
   const resolveMarkdownImage = React.useCallback(
     (src: string) => threadImageUrl(api.baseUrl, captainId, src, captainId),
     [api.baseUrl, captainId],
+  );
+
+  const handlePreviewUrlClick = React.useCallback(
+    (url: string) => {
+      const driveRef = parseDriveFileHref(url);
+      if (driveRef && driveRef.captainId === captainId) {
+        onSelectPath(driveRef.path);
+        return;
+      }
+      const resolved = isServerAssetSrc(url)
+        ? `${api.baseUrl.replace(/\/+$/, "")}${url}`
+        : url;
+      void platform.openExternal(resolved);
+    },
+    [api.baseUrl, captainId, onSelectPath, platform],
   );
 
   const handleCopyLink = async () => {
@@ -629,7 +648,7 @@ function DriveFilePreviewPane({
               <MarkdownImageResolverProvider resolve={resolveMarkdownImage}>
                 <div className="rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3.5 text-caption leading-[1.65] text-foreground">
                   {textQuery.data?.trim() ? (
-                    <Markdown onUrlClick={(url) => void platform.openExternal(url)}>
+                    <Markdown onUrlClick={handlePreviewUrlClick}>
                       {textQuery.data}
                     </Markdown>
                   ) : (
@@ -904,6 +923,7 @@ export function CaptainDriveTab({
       if (files.length === 0) return;
 
       let uploadedCount = 0;
+      let lastUploadedName = "";
       for (const file of files) {
         if (file.size > MAX_CLIENT_UPLOAD_BYTES) {
           toast.error(`${file.name} exceeds the 100 MiB Drive limit`);
@@ -921,13 +941,14 @@ export function CaptainDriveTab({
               setUploadStatus({ name: file.name, progress: Math.round(fraction * 100) }),
           });
           uploadedCount += 1;
+          lastUploadedName = file.name;
         } catch (err) {
           toast.error(err instanceof Error ? err.message : `Couldn't upload ${file.name}`);
         }
       }
       setUploadStatus(null);
       if (uploadedCount === 1) {
-        toast.success(`Uploaded ${files[0]?.name ?? "file"}`);
+        toast.success(`Uploaded ${lastUploadedName || "file"}`);
       } else if (uploadedCount > 1) {
         toast.success(`Uploaded ${uploadedCount} files`);
       }
@@ -1069,6 +1090,10 @@ export function CaptainDriveTab({
           path={selectedPath}
           canEdit={canEdit}
           onBack={() => setSelectedPath(null)}
+          onSelectPath={(nextPath) => {
+            setCurrentDir(driveParentPath(nextPath));
+            setSelectedPath(nextPath);
+          }}
           onRequestMove={openMoveDialog}
           onDelete={handleDeleteEntry}
         />
@@ -1336,9 +1361,14 @@ export function CaptainDriveTab({
                     >
                       <button
                         type="button"
-                        onClick={() =>
-                          isFolder ? setCurrentDir(entry.path) : setSelectedPath(entry.path)
-                        }
+                        onClick={() => {
+                          if (isFolder) {
+                            setCurrentDir(entry.path);
+                            setSearchQuery("");
+                          } else {
+                            setSelectedPath(entry.path);
+                          }
+                        }}
                         title={entry.path}
                         className="flex flex-1 cursor-pointer flex-col text-left outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
                       >
@@ -1423,9 +1453,14 @@ export function CaptainDriveTab({
                     >
                       <button
                         type="button"
-                        onClick={() =>
-                          isFolder ? setCurrentDir(entry.path) : setSelectedPath(entry.path)
-                        }
+                        onClick={() => {
+                          if (isFolder) {
+                            setCurrentDir(entry.path);
+                            setSearchQuery("");
+                          } else {
+                            setSelectedPath(entry.path);
+                          }
+                        }}
                         title={entry.path}
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
                       >
@@ -1499,28 +1534,36 @@ export function CaptainDriveTab({
             )}
           </div>
 
-          {/* Quiet quota footer */}
-          {listQuery.data && (
-            <div
-              data-slot="drive-quota-footer"
-              className="flex shrink-0 items-center gap-2.5 border-t-[0.5px] border-border-1 bg-secondary/20 px-3 py-2 text-micro text-muted-foreground-3 tabular-nums"
-            >
-              <span className="shrink-0">{formatDriveBytes(usedBytes)} in this Drive</span>
-              {quotaBytes > 0 && (
-                <>
-                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className="h-full rounded-full bg-foreground/35 transition-[width] duration-200 ease-out motion-reduce:transition-none"
-                      style={{ width: `${Math.max(quotaPct, workspaceUsedBytes > 0 ? 2 : 0)}%` }}
-                    />
-                  </div>
-                  <span className="shrink-0">
-                    {formatDriveBytes(workspaceUsedBytes)} / {formatDriveBytes(quotaBytes)}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
+          {/* Quiet quota footer — fixed height + matching skeleton while loading (zero layout shift) */}
+          <div
+            data-slot="drive-quota-footer"
+            className="flex h-8 shrink-0 items-center gap-2.5 border-t-[0.5px] border-border-1 bg-secondary/20 px-3 text-micro text-muted-foreground-3 tabular-nums"
+          >
+            {listQuery.isLoading ? (
+              <>
+                <Skeleton className="h-2.5 w-24 rounded-[3px]" />
+                <Skeleton className="h-1 flex-1 rounded-full" />
+                <Skeleton className="h-2.5 w-20 rounded-[3px]" />
+              </>
+            ) : listQuery.data ? (
+              <>
+                <span className="shrink-0">{formatDriveBytes(usedBytes)} in this Drive</span>
+                {quotaBytes > 0 && (
+                  <>
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
+                      <div
+                        className="h-full rounded-full bg-foreground/35 transition-[width] duration-200 ease-out motion-reduce:transition-none"
+                        style={{ width: `${Math.max(quotaPct, workspaceUsedBytes > 0 ? 2 : 0)}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0">
+                      {formatDriveBytes(workspaceUsedBytes)} / {formatDriveBytes(quotaBytes)}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : null}
+          </div>
         </>
       )}
 
@@ -1596,9 +1639,10 @@ function EntryActionMenu({
   onCopyMarkdown: (entry: DriveEntry) => Promise<void>;
   onMove: (entry: DriveEntry) => void;
   onDelete: (entry: DriveEntry) => void;
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const api = useApi();
   const isFolder = entry.kind === "folder";
+  if (isFolder && !canEdit) return null;
   const downloadHref = !isFolder
     ? api.driveFileUrl(captainId, entry.path, { download: true })
     : "";

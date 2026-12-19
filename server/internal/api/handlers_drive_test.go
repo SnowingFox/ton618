@@ -265,4 +265,29 @@ func TestDriveAPIUploadVersioningCacheHeadersAndAuthz(t *testing.T) {
 	if recSpecDel.Code != http.StatusOK {
 		t.Fatalf("DELETE encoded special filename: %d %s", recSpecDel.Code, recSpecDel.Body)
 	}
+
+	// 9. Literal `%` in filenames + trailing multipart fields (`file` sent BEFORE `path` & `note`).
+	var trailBuf bytes.Buffer
+	trailMW := multipart.NewWriter(&trailBuf)
+	fw, err := trailMW.CreateFormFile("file", "100% done.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("# 100% done\n"))
+	_ = trailMW.WriteField("path", "reports/100% done.md")
+	_ = trailMW.WriteField("note", "trailing-fields-ok")
+	_ = trailMW.Close()
+	recTrail := doReq("tok_creator", http.MethodPost, "/api/drive/"+bot.ID+"/upload", &trailBuf, trailMW.FormDataContentType(), nil)
+	if recTrail.Code != http.StatusCreated {
+		t.Fatalf("trailing multipart fields upload: %d %s", recTrail.Code, recTrail.Body)
+	}
+	var trailUp protocol.DriveUploadResponse
+	_ = json.Unmarshal(recTrail.Body.Bytes(), &trailUp)
+	if trailUp.Entry.Path != "reports/100% done.md" {
+		t.Fatalf("expected trailing path to apply, got %q", trailUp.Entry.Path)
+	}
+	recPctGet := doReq("tok_creator", http.MethodGet, "/api/drive/"+bot.ID+"/files/reports/100%25%20done.md", nil, "", nil)
+	if recPctGet.Code != http.StatusOK || recPctGet.Body.String() != "# 100% done\n" {
+		t.Fatalf("GET literal percent filename: %d %q", recPctGet.Code, recPctGet.Body.String())
+	}
 }

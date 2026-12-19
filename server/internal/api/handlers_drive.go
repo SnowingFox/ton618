@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -255,11 +256,18 @@ func (s *Server) handleListDriveVersions(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// driveWildcardPath extracts and percent-unescapes each segment of chi's `*` wildcard param.
-// When JS encodeURIComponent encodes characters Go's URL.EscapedPath leaves raw (e.g. `:`, `+`,
-// `@`, `,`, `=`), net/http populates r.URL.RawPath and chi returns raw percent-encoded segments.
+// driveWildcardPath extracts and percent-unescapes each segment of `/api/drive/{captainId}/files/*`
+// exactly once from r.URL.EscapedPath(). This handles both characters JS encodeURIComponent encodes
+// (`:`, `+`, `@`) AND literal `%` characters (`100% done.md` -> `100%25%20done.md`) without ever
+// double-decoding.
 func driveWildcardPath(r *http.Request) (string, error) {
-	raw := chi.URLParam(r, "*")
+	escaped := r.URL.EscapedPath()
+	const marker = "/files/"
+	idx := strings.Index(escaped, marker)
+	if idx < 0 {
+		return "", nil
+	}
+	raw := escaped[idx+len(marker):]
 	if raw == "" {
 		return "", nil
 	}
@@ -374,11 +382,14 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 	}
 
 	// Optional operator-enabled short-lived presigned GET redirect for S3/R2 downloads (TON-221).
-	// Inline previews stay served via 'self' (CSP img-src / fetch) unless ?presign=1 is also passed.
+	// Never presign active/scriptable inline types (e.g. SVG, PDF, HTML) because S3/R2 presigned
+	// responses cannot carry our Content-Security-Policy sandbox header: only attachment downloads
+	// and safe raster images (when ?presign=1 is explicitly requested) may redirect.
+	canPresignInline := drive.SafeRasterImageMIMEs[mediaType] && r.URL.Query().Get("presign") == "1"
 	wantPresign := r.Method == http.MethodGet &&
 		s.cfg.Storage.PresignRedirect &&
 		s.drive.StorageInfo().Presignable &&
-		(isAttachment || r.URL.Query().Get("presign") == "1")
+		(isAttachment || canPresignInline)
 	if wantPresign {
 		signedURL, err := s.drive.PresignBlob(r.Context(), meta.BlobKey, blobstore.PresignOptions{
 			TTL:                s.cfg.Storage.PresignTTL,
@@ -484,12 +495,19 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 		targetPath   = strings.TrimSpace(r.URL.Query().Get("path"))
 		declaredMIME = strings.TrimSpace(r.URL.Query().Get("mimeType"))
 		note         = strings.TrimSpace(r.URL.Query().Get("note"))
-		uploaded     bool
-		entry        protocol.DriveEntry
-		unchanged    bool
+		partFileName string
+		partHeaderCT string
+		spoolPath    string
 	)
+	defer func() {
+		if spoolPath != "" {
+			_ = os.Remove(spoolPath)
+		}
+	}()
 	author := s.driveAuthorFromRequest(r)
 
+	// Read every multipart part in any order (RFC 7578 allows trailing `path`/`note` fields after `file`).
+	// The file payload is spooled to disk (constant RAM, capped at MaxFileBytes) and committed once all fields are known.
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -524,51 +542,83 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if uploaded {
+		if spoolPath != "" {
 			_ = part.Close()
 			continue
 		}
 
-		fileName := drive.SanitizeFilename(part.FileName())
-		destPath := targetPath
-		if destPath == "" {
-			destPath = fileName
-		} else if strings.HasSuffix(destPath, "/") {
-			destPath = destPath + fileName
-		}
-		partMIME := declaredMIME
-		if partMIME == "" {
-			partMIME = part.Header.Get("Content-Type")
-		}
+		partFileName = drive.SanitizeFilename(part.FileName())
+		partHeaderCT = strings.TrimSpace(part.Header.Get("Content-Type"))
 
-		var putErr error
-		entry, unchanged, putErr = s.drive.PutFile(r.Context(), drive.PutFileInput{
-			WorkspaceID:  bot.WorkspaceID,
-			CaptainID:    bot.ID,
-			Path:         destPath,
-			DeclaredMIME: partMIME,
-			Author:       author,
-			Note:         note,
-			Body:         part,
-		})
+		tmp, err := os.CreateTemp("", "ton618-drive-mp-*")
+		if err != nil {
+			_ = part.Close()
+			writeError(w, http.StatusInternalServerError, "drive_error", "could not spool upload")
+			return
+		}
+		spoolPath = tmp.Name()
+		n, copyErr := io.Copy(tmp, io.LimitReader(part, drive.MaxFileBytes+1))
+		closeErr := tmp.Close()
 		_ = part.Close()
-		if putErr != nil {
+		if copyErr != nil {
 			var maxErr *http.MaxBytesError
-			if errors.As(putErr, &maxErr) {
+			if errors.As(copyErr, &maxErr) {
 				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
 				return
 			}
 			if r.Context().Err() != nil {
 				return
 			}
-			writeDriveError(w, putErr)
+			writeError(w, http.StatusBadRequest, "invalid_multipart", "could not read uploaded file")
 			return
 		}
-		uploaded = true
+		if closeErr != nil {
+			writeError(w, http.StatusInternalServerError, "drive_error", "failed to finish upload spool")
+			return
+		}
+		if n > drive.MaxFileBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+			return
+		}
 	}
 
-	if !uploaded {
+	if spoolPath == "" {
 		writeError(w, http.StatusBadRequest, "missing_file", "multipart field \"file\" is required")
+		return
+	}
+
+	destPath := targetPath
+	if destPath == "" {
+		destPath = partFileName
+	} else if strings.HasSuffix(destPath, "/") {
+		destPath = destPath + partFileName
+	}
+	partMIME := declaredMIME
+	if partMIME == "" {
+		partMIME = partHeaderCT
+	}
+
+	f, err := os.Open(spoolPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "drive_error", "could not open spooled upload")
+		return
+	}
+	defer f.Close()
+
+	entry, unchanged, putErr := s.drive.PutFile(r.Context(), drive.PutFileInput{
+		WorkspaceID:  bot.WorkspaceID,
+		CaptainID:    bot.ID,
+		Path:         destPath,
+		DeclaredMIME: partMIME,
+		Author:       author,
+		Note:         note,
+		Body:         f,
+	})
+	if putErr != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeDriveError(w, putErr)
 		return
 	}
 	status := http.StatusCreated

@@ -156,12 +156,26 @@ echo "__TON_FILES_END__"`, qDir, qManifest, qManifest, qManifest)
 	return out, nil
 }
 
-func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, fullPath string, r io.Reader) error {
+func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, fullPath string, r io.Reader, expectedSize int64) error {
 	parent := path.Dir(fullPath)
 	tmpFile := path.Join(parent, ".ton618-tmp-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	// Verify byte count before atomically replacing target; clean up temp file on any mismatch or error.
+	script := `set -eu
+mkdir -p "$1"
+trap 'rm -f "$2"' EXIT
+cat > "$2"
+if [ "$4" -ge 0 ]; then
+  got=$(wc -c < "$2" | tr -d ' ')
+  if [ "$got" -ne "$4" ]; then
+    echo "short write: got $got want $4" >&2
+    exit 1
+  fi
+fi
+mv -f "$2" "$3"
+trap - EXIT`
 	proc, err := execTarget.ExecStream(ctx, target.ExecRequest{
 		Command: "/bin/sh",
-		Args:    []string{"-c", `mkdir -p "$1" && cat > "$2" && mv -f "$2" "$3"`, "sh", parent, tmpFile, fullPath},
+		Args:    []string{"-c", script, "sh", parent, tmpFile, fullPath, strconv.FormatInt(expectedSize, 10)},
 		Timeout: 60 * time.Second,
 	})
 	if err != nil {
@@ -185,6 +199,10 @@ func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, fu
 	}()
 
 	_, copyErr := io.Copy(proc.Stdin, r)
+	if copyErr != nil {
+		// Cancel before closing stdin so `cat` cannot see a clean EOF and commit a truncated file.
+		_ = proc.Cancel()
+	}
 	closeErr := proc.Stdin.Close()
 	waitErr := proc.Wait()
 	<-doneOut
@@ -209,7 +227,7 @@ func writeSandboxManifest(ctx context.Context, execTarget target.ExecutionTarget
 	if err != nil {
 		return err
 	}
-	return writeSandboxFile(ctx, execTarget, path.Join(driveDir, syncManifestName), bytes.NewReader(data))
+	return writeSandboxFile(ctx, execTarget, path.Join(driveDir, syncManifestName), bytes.NewReader(data), int64(len(data)))
 }
 
 // SyncSandboxPull copies files from Captain Drive into the sandbox's driveDir (e.g. /workspace/.drive).
@@ -261,7 +279,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 			continue
 		}
 		fullPath := path.Join(driveDir, entry.Path)
-		wErr := writeSandboxFile(ctx, execTarget, fullPath, rc)
+		wErr := writeSandboxFile(ctx, execTarget, fullPath, rc, entry.SizeBytes)
 		_ = rc.Close()
 		if wErr != nil {
 			log.Printf("drive sync pull %s/%s: write sandbox: %v", captainID, entry.Path, wErr)

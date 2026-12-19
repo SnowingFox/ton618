@@ -320,7 +320,36 @@ func (d *DB) UpsertDriveFile(ctx context.Context, in DrivePutParams) (protocol.D
 	}
 
 	var saved protocol.DriveEntry
-	if err == nil {
+	if errors.Is(err, ErrNotFound) {
+		entryID := "drv-" + uuid.NewString()
+		saved, err = scanDriveEntry(tx.QueryRow(ctx, `
+			INSERT INTO drive_entries (
+				id, workspace_id, scope, captain_id, path, parent_path, name, kind,
+				sha256, blob_key, size_bytes, mime_type, version,
+				author_kind, author_id, author_name, thread_id, created_at, updated_at
+			) VALUES (
+				$1, $2, $3, $4, $5, $6, $7, 'file',
+				$8, $9, $10, $11, 1,
+				$12, $13, $14, $15, $16, $16
+			)
+			ON CONFLICT (captain_id, path) DO NOTHING
+			RETURNING `+driveEntryColumns,
+			entryID, in.WorkspaceID, string(in.Scope), in.CaptainID, in.Path, parent, name,
+			in.SHA256, in.BlobKey, in.SizeBytes, in.MimeType,
+			in.Author.Kind, in.Author.ID, in.Author.Name, in.Author.ThreadID, now))
+		if errors.Is(err, ErrNotFound) {
+			// A concurrent writer inserted the row first; lock and fall through to the update path.
+			existing, err = scanDriveEntry(tx.QueryRow(ctx,
+				`SELECT `+driveEntryColumns+` FROM drive_entries WHERE captain_id = $1 AND path = $2 FOR UPDATE`,
+				in.CaptainID, in.Path))
+			if err != nil {
+				return protocol.DriveEntry{}, false, err
+			}
+		} else if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+	}
+	if saved.ID == "" {
 		if existing.Kind != protocol.DriveEntryKindFile {
 			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %q is a folder", ErrDrivePathConflict, in.Path)
 		}
@@ -347,25 +376,6 @@ func (d *DB) UpsertDriveFile(ctx context.Context, in DrivePutParams) (protocol.D
 			RETURNING `+driveEntryColumns,
 			existing.ID, in.CaptainID,
 			in.SHA256, in.BlobKey, in.SizeBytes, in.MimeType, nextVersion,
-			in.Author.Kind, in.Author.ID, in.Author.Name, in.Author.ThreadID, now))
-		if err != nil {
-			return protocol.DriveEntry{}, false, err
-		}
-	} else {
-		entryID := "drv-" + uuid.NewString()
-		saved, err = scanDriveEntry(tx.QueryRow(ctx, `
-			INSERT INTO drive_entries (
-				id, workspace_id, scope, captain_id, path, parent_path, name, kind,
-				sha256, blob_key, size_bytes, mime_type, version,
-				author_kind, author_id, author_name, thread_id, created_at, updated_at
-			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, 'file',
-				$8, $9, $10, $11, 1,
-				$12, $13, $14, $15, $16, $16
-			)
-			RETURNING `+driveEntryColumns,
-			entryID, in.WorkspaceID, string(in.Scope), in.CaptainID, in.Path, parent, name,
-			in.SHA256, in.BlobKey, in.SizeBytes, in.MimeType,
 			in.Author.Kind, in.Author.ID, in.Author.Name, in.Author.ThreadID, now))
 		if err != nil {
 			return protocol.DriveEntry{}, false, err
@@ -433,10 +443,21 @@ func (d *DB) EnsureDriveFolder(ctx context.Context, in DriveFolderParams) (proto
 			id, workspace_id, scope, captain_id, path, parent_path, name, kind,
 			version, author_kind, author_id, author_name, thread_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'folder', 1, $8, $9, $10, $11, $12, $12)
+		ON CONFLICT (captain_id, path) DO NOTHING
 		RETURNING `+driveEntryColumns,
 		"drv-"+uuid.NewString(), in.WorkspaceID, string(in.Scope), in.CaptainID, in.Path, parent, name,
 		in.Author.Kind, in.Author.ID, in.Author.Name, in.Author.ThreadID, now))
-	if err != nil {
+	if errors.Is(err, ErrNotFound) {
+		created, err = scanDriveEntry(tx.QueryRow(ctx,
+			`SELECT `+driveEntryColumns+` FROM drive_entries WHERE captain_id = $1 AND path = $2 FOR UPDATE`,
+			in.CaptainID, in.Path))
+		if err != nil {
+			return protocol.DriveEntry{}, err
+		}
+		if created.Kind != protocol.DriveEntryKindFolder {
+			return protocol.DriveEntry{}, fmt.Errorf("%w: %q is a file", ErrDrivePathConflict, in.Path)
+		}
+	} else if err != nil {
 		return protocol.DriveEntry{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
