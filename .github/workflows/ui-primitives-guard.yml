@@ -13,7 +13,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
       - name: Reject raw controls in views
         run: bun run check:ui-primitives
