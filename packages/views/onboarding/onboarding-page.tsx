@@ -26,6 +26,7 @@ import {
   useAuthMe,
   canChangeWorkspaceConfig,
   useAuthProviders,
+  useBillingAccount,
   useBillingPlans,
   useCheckoutPlan,
   useCompleteOnboarding,
@@ -50,7 +51,7 @@ import {
   type ThemeMode,
   useDesktopDownloadInfo,
 } from "@ton618/core";
-import { paidPlansAvailable as paidPlansAvailableFor } from "../billing/billing-checkout-model";
+import { hasIncludedPlan, paidPlansAvailable as paidPlansAvailableFor } from "../billing/billing-checkout-model";
 import {
   Button,
   ClaudeCodeLogo,
@@ -291,11 +292,14 @@ export function OnboardingPage(): React.JSX.Element {
   const authMe = useAuthMe();
   const providers = useAuthProviders({ retry: false });
   const billingPlans = useBillingPlans({ retry: false });
+  const billing = useBillingAccount({ retry: false });
+  const included = hasIncludedPlan(billing.data);
+  const official = billing.data?.officialRoutes !== false;
   const logout = useLogout();
   const completeOnboarding = useCompleteOnboarding();
   const checkoutPlan = useCheckoutPlan();
   // TON-106: without a payment provider, paid plans can't be bought here (checkout is 503).
-  const paidPlansAvailable = paidPlansAvailableFor(providers.data);
+  const paidPlansAvailable = !included && paidPlansAvailableFor(providers.data);
   const createProvider = useCreateProvider();
   const discoverLocal = useDiscoverLocalSkillsAndMCP();
   const importSkills = useImportWorkspaceSkills();
@@ -1761,11 +1765,30 @@ export function OnboardingPage(): React.JSX.Element {
             )}
 
             {/* STEP 7: Pick a plan */}
-            {step === S.plan && (
+            {step === S.plan && billing.isLoading && (
+              <div className="flex flex-col gap-5" aria-hidden="true">
+                <div className="flex flex-col gap-2">
+                  <Skeleton className="h-5 w-36 rounded-[3px]" />
+                  <Skeleton className="h-4 w-72 rounded-[3px]" />
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {[0, 1, 2].map((i) => (
+                    <Skeleton key={i} className="h-[248px] w-full rounded-[var(--radius-card)]" />
+                  ))}
+                </div>
+              </div>
+            )}
+            {step === S.plan && !billing.isLoading && included && (
+              <StepHeader
+                title={`${billing.data?.plan.name ?? "Plan"} included`}
+                description="Your workspace plan is included on this server."
+              />
+            )}
+            {step === S.plan && !billing.isLoading && !included && (
               <div className="flex flex-col gap-5">
                 <StepHeader
                   title="Pick a plan"
-                  description="Included cloud hours plus model credits. Change or cancel anytime."
+                  description={official ? "Machine minutes and model credits. Change or cancel anytime." : "Machine minutes. Change or cancel anytime."}
                   action={<BillingIntervalToggle value={interval} onChange={setInterval} />}
                 />
 
@@ -1814,7 +1837,7 @@ export function OnboardingPage(): React.JSX.Element {
                               label="Machine minutes"
                               value={`${formatCompactCount(tier.includedMachineMinutes)} / mo`}
                             />
-                            <PlanSpecRow label="Model credits" value={`$${tier.includedModelUsd}`} />
+                            {official && <PlanSpecRow label="Model credits" value={`$${tier.includedModelUsd}`} />}
                             <PlanSpecRow label="Concurrent RAM" value={tier.concurrentRamLabel} />
                             <PlanSpecRow label="Max machine size" value={maxSize} />
                           </dl>
@@ -1895,7 +1918,7 @@ export function OnboardingPage(): React.JSX.Element {
                   className="text-muted-foreground-1 hover:text-foreground"
                 >
                   <span>
-                    Skip<span className="max-sm:hidden">, use TON 618 credits</span>
+                    Skip{official && <span className="max-sm:hidden">, use TON 618 credits</span>}
                   </span>
                 </Button>
               )}
@@ -1942,7 +1965,7 @@ export function OnboardingPage(): React.JSX.Element {
                 <Button
                   type="button"
                   variant="ghost"
-                  disabled={Boolean(submittingPlan)}
+                  disabled={Boolean(submittingPlan) || billing.isLoading}
                   onClick={() => void handleFinishFree()}
                   className="-mr-2.5 text-muted-foreground-1 hover:text-foreground"
                 >
@@ -1951,6 +1974,8 @@ export function OnboardingPage(): React.JSX.Element {
                       <DotGridLoader size={12} label="Finishing" />
                       <span>Finishing…</span>
                     </>
+                  ) : included ? (
+                    <span>Finish setup</span>
                   ) : (
                     <span>
                       Skip for now<span className="max-sm:hidden">, stay on Free</span>

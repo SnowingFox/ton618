@@ -293,7 +293,42 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	d2 := newDriver(t, srv2, "false")
 	c2, _, _, _ := d2.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "o", Timeout: time.Minute})
 	s2, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-def456:main"})
-	if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, s2.Ref); err != nil || len(srv2.Snapshots()) != 0 {
+	if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, s2.Ref, true); err == nil || len(srv2.Snapshots()) != 1 {
+		t.Fatalf("an unavailable tags route must not delete a shared template: %v %v", err, srv2.Snapshots())
+	}
+	if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, s2.Ref, false); err != nil || len(srv2.Snapshots()) != 0 {
+		t.Fatalf("non-shared template delete: %v %v", err, srv2.Snapshots())
+	}
+	var sawBareTemplateDelete bool
+	for _, r := range srv2.Requests() {
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.Path, "/templates/") && r.Path != "/templates/tags" {
+			if strings.Contains(r.Path, ":") {
+				t.Fatalf("DELETE /templates/{id} must strip :tag, got %q", r.Path)
+			}
+			sawBareTemplateDelete = true
+		}
+	}
+	if !sawBareTemplateDelete {
+		t.Fatal("expected DELETE /templates/{name} without :tag")
+	}
+	s3, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-ghi789:main"})
+	if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, s3.Ref); err != nil || len(srv2.Snapshots()) != 0 {
 		t.Fatalf("fallback delete: %v %v", err, srv2.Snapshots())
+	}
+	// Empty or leading-colon refs must no-op without calling the provider.
+	before := len(srv2.Requests())
+	for _, blank := range []string{"", "   ", ":main", " :tag "} {
+		if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, blank, false); err != nil {
+			t.Fatalf("DeleteReleasedSnapshot(%q, false) = %v", blank, err)
+		}
+		if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, blank, true); err != nil {
+			t.Fatalf("DeleteReleasedSnapshot(%q, true) = %v", blank, err)
+		}
+		if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, blank); err != nil {
+			t.Fatalf("DeleteSnapshot(%q) = %v", blank, err)
+		}
+	}
+	if len(srv2.Requests()) != before {
+		t.Fatalf("blank/colon refs sent %d provider requests, want 0", len(srv2.Requests())-before)
 	}
 }

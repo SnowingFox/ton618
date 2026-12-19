@@ -44,6 +44,8 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "route_mismatch",
   "magpie_unavailable",
   "device_offline",
+  "cloud_no_route",
+  "cloud_subscription",
 ]);
 
 /**
@@ -102,6 +104,8 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   route_mismatch: "Model not available here",
   magpie_unavailable: "Magpie isn't reachable",
   device_offline: "Device went offline",
+  cloud_no_route: "Pick a model for this thread",
+  cloud_subscription: "Subscription sign-ins aren't supported in Cloud",
 };
 
 /**

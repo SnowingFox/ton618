@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { billingCheckoutAvailable, paidPlansAvailable } from "./billing-checkout-model";
+import { billingCheckoutAvailable, hasIncludedPlan, paidPlansAvailable } from "./billing-checkout-model";
 
 describe("billing checkout availability (TON-106)", () => {
   test("no payment provider: nothing to buy", () => {
@@ -25,5 +25,21 @@ describe("billing checkout availability (TON-106)", () => {
   test("loading: no buy buttons on the account, no flash on onboarding", () => {
     expect(billingCheckoutAvailable(undefined)).toBe(false);
     expect(paidPlansAvailable(undefined)).toBe(true);
+  });
+});
+
+describe("hasIncludedPlan (TON-214)", () => {
+  test("only true when billing is not enforced, checkout is unavailable, defaultPlan is paid, and workspace is not Free", () => {
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "max", checkout: "unavailable" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite", planId: "lite", checkout: "unavailable" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "free", checkout: "unavailable" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite", planId: "lite", checkout: "instant" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "max", stripeConfigured: true })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "max", planId: "max" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "free", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ planId: "free" })).toBe(false);
+    expect(hasIncludedPlan(undefined)).toBe(false);
   });
 });

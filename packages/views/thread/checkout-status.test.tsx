@@ -463,6 +463,33 @@ describe("SetupEnvironmentLine", () => {
     expect(expanded).toContain("0.6s");
   });
 
+  test("shared cloud sandbox attach renders quiet 'Shared sandbox with TH-7 · attached' (not setting up from scratch)", () => {
+    const view = setupEnvironmentView(
+      {
+        phase: "ready",
+        repo: "ton618",
+        path: "/workspace",
+        elapsedMs: 120,
+        sandbox: {
+          sandboxId: "sbx_shared",
+          requestId: "req_shared",
+          startedFrom: "template",
+          sharedWithCode: "TH-7",
+          sharedAttached: true,
+        },
+        steps: [
+          { id: "sandbox_reuse", label: "Shared sandbox with TH-7", status: "completed", detail: "attached · sbx_shared" },
+          { id: "harness_config", label: "Configure harness", status: "completed", detail: "claude · read-only" },
+        ],
+      },
+      { now, isCloud: true },
+    )!;
+    const collapsed = renderToStaticMarkup(<SetupEnvironmentLine view={view} />);
+    expect(collapsed).toContain("Shared sandbox with TH-7");
+    expect(collapsed).toContain("attached");
+    expect(collapsed).not.toContain("setting up from scratch");
+  });
+
   test("error: a status line with a hint of the error tone and exactly one quiet inline fix", () => {
     const view = setupEnvironmentView({
       phase: "error",
@@ -580,5 +607,91 @@ describe("defaultCloneDir", () => {
     expect(defaultCloneDir({ kind: "docker" }, { owner: "acme", name: "web" })).toBe(
       "/workspace/web",
     );
+  });
+});
+
+describe("TON-213 folder sync & local overlay setup steps", () => {
+  test("renders Upload folder, Apply local changes, over-cap skip, and return apply lines", () => {
+    const uploadView = setupEnvironmentView({
+      phase: "ready",
+      repo: "ton618-notes",
+      path: "/workspace/ton618-notes",
+      elapsedMs: 12_000,
+      steps: [
+        {
+          id: "folder_sync",
+          label: "Upload folder",
+          status: "completed",
+          detail: "1,234 files · 48 MB · from Studio Mac · 2 secret files skipped",
+          durationMs: 9_800,
+        },
+      ],
+    });
+    expect(uploadView).not.toBeNull();
+    const uploadHtml = renderToStaticMarkup(<SetupEnvironmentLine view={uploadView!} defaultOpen />);
+    expect(uploadHtml).toContain("Uploaded");
+    expect(uploadHtml).toContain("1,234 files · 48 MB · from Studio Mac · 2 secret files skipped");
+
+    const overlayView = setupEnvironmentView({
+      phase: "ready",
+      repo: "acme/web",
+      path: "/workspace/web",
+      elapsedMs: 5_000,
+      steps: [
+        {
+          id: "local_changes",
+          label: "Apply local changes",
+          status: "completed",
+          detail: "3 commits · 12 files from Studio Mac",
+          durationMs: 1_200,
+        },
+      ],
+    });
+    const overlayHtml = renderToStaticMarkup(<SetupEnvironmentLine view={overlayView!} defaultOpen />);
+    expect(overlayHtml).toContain("Applied");
+    expect(overlayHtml).toContain("3 commits · 12 files from Studio Mac");
+
+    const overCapView = setupEnvironmentView({
+      phase: "ready",
+      repo: "ml-dataset",
+      sandbox: {
+        sandboxId: "sbx1",
+        requestId: "req_1",
+        startedFrom: "template",
+        noCode: true,
+        noCodeReason: "Folder is 1.2 GB after ignores (cap 250 MB) · add a .gitignore or move big files",
+      },
+      steps: [
+        {
+          id: "folder_sync",
+          label: "Upload folder",
+          status: "skipped",
+          detail: "Folder is 1.2 GB after ignores (cap 250 MB) · add a .gitignore or move big files",
+        },
+      ],
+    });
+    const overCapHtml = renderToStaticMarkup(<SetupEnvironmentLine view={overCapView!} defaultOpen />);
+    expect(overCapHtml).toContain("Folder is 1.2 GB after ignores (cap 250 MB)");
+
+    const applyBackView = setupEnvironmentView({
+      phase: "ready",
+      targetName: "Studio Mac",
+      startedAt: "2026-12-19T12:00:00Z",
+      updatedAt: "2026-12-19T12:00:01Z",
+      steps: [
+        {
+          id: "cloud_changes_applied",
+          label: "Cloud changes applied",
+          status: "completed",
+          detail: "5 files · 1 conflict (README.md.cloud)",
+        },
+      ],
+    });
+    expect(applyBackView?.title).toBe("Cloud changes applied");
+    expect(applyBackView?.sandboxNote).toBe("5 files · 1 conflict (README.md.cloud)");
+    expect(resolveSetupAnchor(applyBackView, [], null)).toEqual({ kind: "standalone" });
+    const applyBackHtml = renderToStaticMarkup(<SetupEnvironmentLine view={applyBackView!} />);
+    expect(applyBackHtml).toContain("Cloud changes applied");
+    expect(applyBackHtml).toContain("5 files · 1 conflict (README.md.cloud)");
   });
 });

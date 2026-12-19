@@ -43,7 +43,7 @@ func TestInjectionRunsInOrder(t *testing.T) {
 		Report: func(r sandbox.StepReport) { reported = append(reported, r.ID) }}); err != nil {
 		t.Fatalf("a non-git step failing must warn, not fail the start: %v", err)
 	}
-	want := []sandbox.InjectStep{sandbox.StepGitFetch, sandbox.StepGitCheckout, sandbox.StepEnvInject, sandbox.StepHarnessConfig, sandbox.StepRefresh, sandbox.StepStartup}
+	want := []sandbox.InjectStep{sandbox.StepGitFetch, sandbox.StepGitCheckout, sandbox.StepLocalChanges, sandbox.StepEnvInject, sandbox.StepHarnessConfig, sandbox.StepRefresh, sandbox.StepStartup}
 	if len(inj.steps) != len(want) {
 		t.Fatalf("steps %v, want %v", inj.steps, want)
 	}

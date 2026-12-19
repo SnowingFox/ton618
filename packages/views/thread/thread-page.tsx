@@ -412,12 +412,14 @@ function ThreadPageContent({
     [targets, thread?.targetId],
   );
   // A thread in the cloud runs in a sandbox (TON-204); its virtual target is never listed.
+  // Side threads share their parent's sandbox (TON-217).
   const onCloud = thread?.runOn === "cloud";
-  const threadSandboxQuery = useThreadSandbox(onCloud ? thread?.id : undefined);
+  const sandboxOwnerId = thread?.parentThreadId || thread?.id;
+  const threadSandboxQuery = useThreadSandbox(onCloud ? sandboxOwnerId : undefined);
   // No live sandbox: the newest record says whether it ended (and why) for the quiet idle line.
   const lastSandboxQuery = useCloudSandboxes(
-    { threadId: thread?.id, limit: 1 },
-    { enabled: onCloud && Boolean(thread?.id) && threadSandboxQuery.data === null },
+    { threadId: sandboxOwnerId, limit: 1 },
+    { enabled: onCloud && Boolean(sandboxOwnerId) && threadSandboxQuery.data === null },
   );
   const idleSandbox = threadSandboxQuery.data ?? lastSandboxQuery.data?.sandboxes[0] ?? null;
   const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
@@ -2053,10 +2055,11 @@ function ThreadPageContent({
     () =>
       setupEnvironmentView(thread?.checkoutStatus, {
         isCloud: onCloud,
+        isSideThread: Boolean(thread?.parentThreadId),
         branch: thread?.branch,
         setupScript: project?.setupScript,
       }),
-    [thread?.checkoutStatus, onCloud, thread?.branch, project?.setupScript],
+    [thread?.checkoutStatus, onCloud, thread?.parentThreadId, thread?.branch, project?.setupScript],
   );
 
   const threadTopBarActions = (

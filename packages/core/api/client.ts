@@ -1,8 +1,11 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import type {
   CloudAdminOverview,
+  CloudApplyResult,
   CloudConfig,
+  CloudFolderCopyInfo,
   CloudThreadUsage,
+  ThreadCloudChanges,
   CloudMetricsRange,
   CloudService,
   CloudServiceInput,
@@ -548,6 +551,8 @@ export interface CreateThreadInput {
   machineId?: string;
   /** "cloud" runs the thread in a cloud sandbox (TON-203); "target" on targetId. */
   runOn?: "cloud" | "target";
+  /** Explicit opt-in (TON-213): upload local folder / git overlay on first cloud turn. */
+  carryLocal?: boolean;
   /** Size id from the Cloud size ladder (GET /api/cloud); default: the project's or "large". */
   cloudSize?: string;
   /** @deprecated cloud machines (operator-only). */
@@ -607,6 +612,8 @@ export interface UpdateThreadInput {
   machineId?: string;
   /** "Continue in cloud" (TON-203): the next turn runs in a cloud sandbox. Refused while a turn is live. */
   runOn?: "cloud";
+  /** Explicit handoff toggle (TON-213): carry local folder / git commits & edits into Cloud. */
+  carryLocal?: boolean;
 }
 
 export interface SendTurnInput {
@@ -3509,6 +3516,41 @@ export class Ton618ApiClient {
   async getThreadSandbox(threadId: string, signal?: AbortSignal): Promise<CloudSandbox | null> {
     const data = await this.request<CloudSandbox | null | undefined>(`/api/threads/${enc(threadId)}/sandbox`, { signal });
     return data && typeof data === "object" && "id" in data ? data : null;
+  }
+
+  /** GET /api/threads/{id}/cloud-changes (TON-213): metadata for downloadable cloud changes. */
+  getThreadCloudChanges(threadId: string, signal?: AbortSignal): Promise<ThreadCloudChanges> {
+    return this.request<ThreadCloudChanges>(`/api/threads/${enc(threadId)}/cloud-changes`, { signal });
+  }
+
+  /** GET /api/threads/{id}/cloud-changes/download?format=zip|patch (TON-213, works offline). */
+  async downloadThreadCloudChanges(
+    threadId: string,
+    format: "zip" | "patch" = "zip",
+  ): Promise<{ blob: Blob; filename: string }> {
+    const path = `/api/threads/${enc(threadId)}/cloud-changes/download?format=${encodeURIComponent(format)}`;
+    const response = await this.requestRaw(path);
+    const cd = response.headers.get("Content-Disposition") ?? "";
+    const m = /filename="?([^";]+)"?/i.exec(cd);
+    const filename = m?.[1]?.trim() || `cloud-changes.${format}`;
+    return { blob: await response.blob(), filename };
+  }
+
+  /** POST /api/threads/{id}/cloud-changes/apply (TON-213): apply pending cloud changes to device. */
+  applyThreadCloudChanges(threadId: string): Promise<{ applied: boolean; result?: CloudApplyResult }> {
+    return this.request<{ applied: boolean; result?: CloudApplyResult }>(
+      `/api/threads/${enc(threadId)}/cloud-changes/apply`,
+      { method: "POST" },
+    );
+  }
+
+  /** GET /api/projects/{id}/cloud-folder-copy (TON-213). */
+  async getProjectCloudFolderCopies(projectId: string, signal?: AbortSignal): Promise<CloudFolderCopyInfo[]> {
+    const data = await this.request<{ copies?: CloudFolderCopyInfo[] }>(
+      `/api/projects/${enc(projectId)}/cloud-folder-copy`,
+      { signal },
+    );
+    return asArray<CloudFolderCopyInfo>(data?.copies);
   }
 
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {

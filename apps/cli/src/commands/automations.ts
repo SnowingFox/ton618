@@ -18,7 +18,7 @@ import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
   resolveCurrentThreadId,
-  resolveThreadRef,
+  resolveThreadId,
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
@@ -568,7 +568,7 @@ export const runWakeCommand = async (
 
   const threadOf = async (): Promise<string> => {
     const raw = optString(options.thread);
-    if (raw) return resolveThreadRef(client, raw, runtime, options);
+    if (raw) return resolveThreadId(client, raw, runtime, options);
     const self = resolveCurrentThreadId(runtime);
     if (!self) throw new SilentError('Run this inside a ton618 thread, or pass --thread <TH-n|id>.');
     return self;
@@ -605,7 +605,7 @@ export const runWakeCommand = async (
     case 'list':
     case 'ls': {
       const threadRaw = optString(options.thread);
-      const threadId = threadRaw ? await resolveThreadRef(client, threadRaw, runtime, options) : options.all ? undefined : resolveCurrentThreadId(runtime);
+      const threadId = threadRaw ? await resolveThreadId(client, threadRaw, runtime, options) : options.all ? undefined : resolveCurrentThreadId(runtime);
       const list = await withApiHints(wakeHints(), () => client.listWakeups(threadId ? { threadId } : undefined));
       if (isJsonMode(options)) {
         writeJson(runtime, list);

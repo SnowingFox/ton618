@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 // ServeRoute handles /gateway/r/{routeId}/*: a turn running on a cloud machine calls its
@@ -35,6 +36,12 @@ func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	if routeID == "" || p.RouteID != routeID {
 		writeGatewayError(w, http.StatusForbidden, "forbidden", "this turn token is for another route")
+		return
+	}
+	// Subscription sign-ins are not gateway credentials. Even a matching turn token must
+	// not resolve a reserved id to another provider or reuse a cached gateway route.
+	if strings.EqualFold(strings.TrimSpace(p.RouteKind), string(protocol.RouteKindSubscription)) || provider.IsSubscriptionRouteID(routeID) {
+		writeGatewayError(w, http.StatusBadRequest, "route_unsupported", "Subscription sign-ins are not supported through the gateway. Use a device or pick a different model route.")
 		return
 	}
 	if g.routesForUser == nil && g.routes == nil {

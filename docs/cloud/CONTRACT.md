@@ -29,11 +29,11 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
     - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
     - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
   - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
-  - **E2B named snapshots**: the name comes from the repo and the tag from the branch, giving `ton618-<repo-slug>:<branch-slug>` (sanitized, with a hash suffix when truncated).
+  - **Released with the last project** (TON-212): when the workspace's last project on a repo is deleted, or moves to another repo (its repo URL changes, or another folder becomes its primary), the repo's snapshot rows are removed in the same transaction. Their refs (current and still-pending) go to `cloud_snapshot_deletes`. Project deletion and primary-folder changes trigger an immediate attempt. The reconciler drains the queue in batches, retrying failures until the service confirms. While another project still uses the repo, its snapshots stay. A build that finishes after its row went queues its new snapshot for deletion too. A queued ref that a rebuilt row holds again (the project was added back) is dropped from the queue, not deleted.
+  - **E2B named snapshots**: the stable display name is `ton618-<repo-slug>-<hash>:<branch-slug>`. Each build gets a distinct provider template (`ton618-<repo-slug>-<generation>:<branch-slug>`) so a late build or delayed delete cannot overwrite or delete a replacement.
     - Create with `POST /sandboxes/{id}/snapshots {name}`.
     - Start a sandbox with `templateID` = the snapshot id.
-    - Delete with `DELETE /templates/{id}`.
-    - A rebuild takes a new snapshot under the same name, then deletes the old build.
+    - Delete with `DELETE /templates/{id}`. For a legacy template still used by another branch, delete only the released tag (`DELETE /templates/tags`), never the whole template.
   - **Evicted by the service**: lookups fall back, the row is marked `missing`, and a rebuild is queued only for the default branch.
 
 ## The sandbox is stateless
@@ -44,6 +44,12 @@ Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sa
 - Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
 - The next sandbox gets everything back through injection.
 
+## Model routes
+
+A sandbox uses only a gateway route selected for the turn (Magpie, BYOK, or Official where enabled). No route is `cloud_no_route`. A personal subscription route is `cloud_subscription`, including for the owner with a web sign-in. Refuse it before sandbox creation or reuse, including for side questions. Never put a provider login in a sandbox, proxy a stored subscription, or switch to another route automatically.
+
+[Anthropic](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) rules out third-party intermediation of Claude subscription credentials. [OpenAI's Codex gateway flow](https://developers.openai.com/codex/enterprise/connect-to-a-gateway#sign-in-with-chatgpt-through-a-gateway) requires a signed-in client to supply its ChatGPT credential. It does not document a third-party cloud service substituting a stored personal sign-in for a turn token.
+
 ## Injection (after every create or resume, in this order)
 
 Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every step is listed on every start** (TON-209): a step with nothing to do has status `skipped` and its reason in `detail` ("skipped: ton618 has no git remote (its folder is on MacBook)", "skipped: inputs unchanged", "skipped: no startup entries"). The block is also kept on the turn (`TurnRecord.setupStatus`), so every turn shows its own steps after a reload. A cloud turn never runs in a device path: its cwd is the sandbox worktree, else the project checkout, else `/workspace`. When the sandbox has no project code (no project, no git remote, an empty project), `sandbox.noCode`/`noCodeReason` say why and the agent brief says it in one line.
@@ -51,8 +57,9 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 | # | Step id | Label | What happens |
 |---|---|---|---|
 | 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register |
-| 2 | `git_fetch` | Fetch \<repo\> | Clone (from template) or `git fetch` (from snapshot). Credentials come from the `node.credential` helper; no token on disk |
+| 2 | `git_fetch` / `folder_sync` | Fetch \<repo\> / Upload folder | Clone (from template) or `git fetch` (from snapshot); credentials come from the `node.credential` helper (no token on disk), and a transient network failure (remote end hung up, early EOF, connection reset, timeout, 5xx) is retried once after a 2 s backoff with detail ending in "retried once" (TON-212; auth and not-found never retry; prebuild clone does the same). For non-git folder projects on explicit Continue in cloud, uploads a capped `tar.zst` in 16 MB resumable parts and unpacks under `/workspace/<folder>` with a sandbox-only git baseline (or uses a ≤7d server copy when the device is offline) (TON-213) |
 | 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
+| 3b | `local_changes` | Apply local changes | On explicit Continue in cloud for a git project, applies the device's git bundle overlay (unpushed commits + staged/unstaged/untracked ≤2 MB; never pushes temp branches to the user's remote) |
 | 4 | `env_inject` | Write project secrets | Project env vars and secrets go into a protected file outside the repos (`0600`, sourced by shells). Values are never shown. They are scrubbed before every snapshot, and a prebuild fails if the scrub can't be verified |
 | 5 | `harness_config` | Configure harness | Thread harness config, MCP and instructions (detail "MCP · instructions") |
 | 6 | `refresh` | Run refresh / Run setup | `initialize` from the template. From a snapshot, `refresh` runs only if the setup or lockfile inputs differ from the snapshot's (detail "skipped: inputs unchanged") |
@@ -108,6 +115,10 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
 | `GET /threads/{id}/cloud-usage` | thread readers | own thread | `CloudThreadUsage` (sandbox count, runs, time, cost, newest sandbox live or ended; costs only for full viewers) |
+| `GET /threads/{id}/cloud-changes` | thread readers | own thread only | `ThreadCloudChanges` (whether a downloadable change set exists, works offline) |
+| `GET /threads/{id}/cloud-changes/download?format=zip\|patch` | thread readers | own thread only | ZIP (`files/`, `deleted.txt`, `changes.patch`) or unified `.patch`, works while device is offline |
+| `POST /threads/{id}/cloud-changes/apply` | thread editors + device owner | **no** | `{applied, result?}` (applies pending folder change set back to device, conflicts as `<name>.cloud`) |
+| `GET /projects/{id}/cloud-folder-copy` | project readers (own copies) | own thread's project only | `{copies: CloudFolderCopyInfo[]}` (≤7d retained folder copies) |
 | `PATCH /cloud/default-size {size}` | workspace owners and admins | **no** | `CloudConfig` (422 `unknown_size` off the ladder; `""` = deployment default) |
 | `GET /projects/{id}/cloud-snapshots` | project readers | read | `CloudProjectSnapshots` (the primary repo's snapshots, default branch first) |
 | `GET /projects/{id}/cloud-snapshots/{snapshotId}/log` | project readers | read | `{log}` |
@@ -128,7 +139,7 @@ Threads:
 - `PATCH /threads/{id} {runOn: "cloud"}` is **Continue in cloud**. It is refused with 409 while a turn is live.
 - `Thread.runOn` is `"cloud"` for cloud threads. Their `targetId` is the workspace's virtual cloud target (`kind: "cloud"`), which `GET /targets` and every device list hide.
 
-Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included cloud hours.
+Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included machine minutes.
 
 ## Live updates
 
@@ -182,6 +193,9 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
+| `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
+| `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
+| `TON618_CLOUD_FOLDER_MAX_FILE_BYTES` | `26214400` (25 MB per file; larger files skipped and listed) |
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 
@@ -223,4 +237,4 @@ Outbound from the sandbox, besides the server: the git host of the project's rep
 
 The `providers/e2b/e2btest` package is a fake server that doubles as the contract suite.
 
-Local development against a remote endpoint (path-restricted `/ws/nodes` tunnel) and the 5-minute smoke: [LOCAL.md](./LOCAL.md).
+Checking Cloud from your own computer (the 5-minute provider smoke, the fake provider; no tunnels, a local server can't receive sandbox connections): [LOCAL.md](./LOCAL.md).

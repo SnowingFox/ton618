@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -34,6 +35,118 @@ type CloudSandboxStore interface {
 
 // CloudPushNote is the agent wording for cloud threads (the sandbox is disposable).
 const CloudPushNote = "## Cloud sandbox\nThis thread runs in a disposable cloud sandbox: it is deleted when it goes idle, and the next message starts a fresh one from the repository. Commit and push your work to this thread's branch before you finish a turn; anything not pushed can be lost."
+
+// CloudSideThreadNote is the agent wording for read-only side threads sharing their parent's cloud sandbox (TON-217).
+const CloudSideThreadNote = "## Shared cloud sandbox\nThis side thread shares its parent thread's cloud sandbox in read-only mode. You can inspect the same workspace, files, and /tmp, but must not modify files, commit, or push."
+
+// cloudSetupLock serializes cold-start/attach setup per owner thread ID in Coordinator while
+// honouring caller cancellation so main + side starting at the same moment never race on sandbox
+// creation or initial checkout.
+type cloudSetupLock struct {
+	ch   chan struct{}
+	refs int
+}
+
+func (c *Coordinator) lockCloudSetup(ctx context.Context, ownerThreadID string) (func(), error) {
+	if ownerThreadID == "" {
+		return func() {}, nil
+	}
+	c.cloudSetupMu.Lock()
+	if c.cloudSetupLocks == nil {
+		c.cloudSetupLocks = map[string]*cloudSetupLock{}
+	}
+	l := c.cloudSetupLocks[ownerThreadID]
+	if l == nil {
+		l = &cloudSetupLock{ch: make(chan struct{}, 1)}
+		c.cloudSetupLocks[ownerThreadID] = l
+	}
+	l.refs++
+	c.cloudSetupMu.Unlock()
+
+	select {
+	case l.ch <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-l.ch
+				c.cloudSetupMu.Lock()
+				l.refs--
+				if l.refs == 0 && c.cloudSetupLocks[ownerThreadID] == l {
+					delete(c.cloudSetupLocks, ownerThreadID)
+				}
+				c.cloudSetupMu.Unlock()
+			})
+		}, nil
+	case <-ctx.Done():
+		c.cloudSetupMu.Lock()
+		l.refs--
+		if l.refs == 0 && c.cloudSetupLocks[ownerThreadID] == l {
+			delete(c.cloudSetupLocks, ownerThreadID)
+		}
+		c.cloudSetupMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// cloudSandboxOwner resolves which thread owns the cloud sandbox for thread (TON-217):
+// for an ordinary thread it is thread itself (isSide=false); for a side thread it is the verified
+// parent/root thread in the same workspace (isSide=true). Missing, deleted, cross-workspace, or
+// nested parents fail closed so a side thread can never silently create a side-owned sandbox.
+func (c *Coordinator) cloudSandboxOwner(ctx context.Context, thread protocol.Thread) (protocol.Thread, bool, error) {
+	pid := strings.TrimSpace(thread.ParentThreadID)
+	if pid == "" {
+		return thread, false, nil
+	}
+	if pid == thread.ID {
+		return protocol.Thread{}, true, fmt.Errorf("%w: side thread references itself", ErrParentThreadUnavailable)
+	}
+	parent, err := c.store.GetThread(ctx, pid)
+	if err != nil {
+		return protocol.Thread{}, true, fmt.Errorf("%w: %v", ErrParentThreadUnavailable, err)
+	}
+	if parent.WorkspaceID != thread.WorkspaceID {
+		return protocol.Thread{}, true, fmt.Errorf("%w: parent thread belongs to another workspace", ErrParentThreadUnavailable)
+	}
+	if strings.TrimSpace(parent.ParentThreadID) != "" {
+		return protocol.Thread{}, true, fmt.Errorf("%w: nested side threads are not supported", ErrParentThreadUnavailable)
+	}
+	return parent, true, nil
+}
+
+func shortThreadID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func cloudDirExists(ctx context.Context, tgt target.ExecutionTarget, dir string) bool {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || tgt == nil {
+		return false
+	}
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
+		Command: "[ -d " + target.ShellQuote(dir) + " ]",
+		Shell:   true,
+		Timeout: 10 * time.Second,
+	})
+	return err == nil && res != nil && res.ExitCode == 0
+}
+
+func cloudGitCheckoutExists(ctx context.Context, tgt target.ExecutionTarget, dir string) bool {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || tgt == nil {
+		return false
+	}
+	q := target.ShellQuote(dir)
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
+		Command: "[ -d " + q + " ] && [ -e " + q + "/.git ]",
+		Shell:   true,
+		Timeout: 10 * time.Second,
+	})
+	return err == nil && res != nil && res.ExitCode == 0
+}
 
 // SetCloud wires the cloud sandbox service (nil = Cloud off) and the project repo describer.
 func (c *Coordinator) SetCloud(svc *sandbox.Service, repoInfo CloudRepoInfoFunc) {
@@ -66,7 +179,9 @@ type cloudLaunch struct {
 	started *sandbox.Started
 	// reused: the sandbox was already running (an earlier turn set it up).
 	reused  bool
-	branch  string // the thread's branch
+	isSide  bool            // true when a side thread shares its parent's sandbox (TON-217)
+	owner   protocol.Thread // sandbox owner (main/root thread)
+	branch  string          // the owner thread's branch
 	release func(context.Context)
 	tgtCfg  protocol.ExecutionTarget // the cloud target re-pointed at the sandbox's node
 	exec    target.ExecutionTarget
@@ -78,6 +193,11 @@ type cloudLaunch struct {
 	repoPath string
 	worktree string
 	codeNote string
+	// TON-213: non-git folder copy or carried local git overlay.
+	folderMode  bool
+	gitImported bool
+	gitBaseSHA  string
+	folderBrief string
 	// root is the sandbox's empty workspace when there is no checkout (/workspace; $HOME on a
 	// provider without one, like the local fake).
 	root string
@@ -142,17 +262,19 @@ func cloudGateMessage(err error) string {
 	return "Couldn't start a cloud sandbox: " + msg
 }
 
-// openCloud starts or resumes the thread's sandbox and injects what the turn needs. On failure
-// it has already ended the turn (failLaunch) and returns ok=false.
-func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, res *turnResources) (*cloudLaunch, bool) {
+// openCloud starts or resumes the owner thread's sandbox and holds a refcounted turn lease on it.
+// For a side thread (isSide=true), owner is always its verified parent/root thread so the sandbox
+// is never keyed to or owned by a side thread (TON-217). On failure it has already ended the turn
+// (failLaunch) and returns ok=false.
+func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner protocol.Thread, isSide bool, tgtCfg protocol.ExecutionTarget, res *turnResources) (*cloudLaunch, bool) {
 	svc, repoInfoFn := c.cloudService()
 	if svc == nil || !svc.Enabled() {
 		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New("Cloud is not enabled on this server"))
 		return nil, false
 	}
 	var proj *protocol.Project
-	if thread.ProjectID != "" {
-		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
+	if owner.ProjectID != "" {
+		if p, err := c.store.GetProject(ctx, owner.ProjectID); err == nil {
 			proj = &p
 		}
 	}
@@ -199,16 +321,34 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		size = c.projectCloudSize(ctx, *proj)
 	}
 	if size == "" {
-		size = svc.WorkspaceDefaultSize(ctx, thread.WorkspaceID)
+		size = svc.WorkspaceDefaultSize(ctx, owner.WorkspaceID)
 	}
 	t0 := time.Now()
-	st, err := svc.Ensure(ctx, sandbox.StartRequest{
-		WorkspaceID: thread.WorkspaceID, OwnerUserID: firstNonEmptyStr(thread.CreatedByUserID, l.turnRecord.UserID),
-		ThreadID: thread.ID, ProjectID: thread.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
-		Repo: repo.Repo, Branch: strings.TrimSpace(thread.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
-		Progress: emit,
-	})
-	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID})
+	var (
+		st      *sandbox.Started
+		release func(context.Context)
+		err     error
+	)
+	for attempt := 0; attempt < 2; attempt++ {
+		st, err = svc.Ensure(ctx, sandbox.StartRequest{
+			WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
+			ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
+			Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
+			Progress: emit,
+		})
+		if err != nil {
+			break
+		}
+		release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, db.ErrConflict) || ctx.Err() != nil {
+			break
+		}
+		// The sandbox paused or ended between Ensure and HoldChecked; re-ensure once.
+	}
+	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
 	if err != nil {
 		if ctx.Err() != nil {
 			rep.cancelled()
@@ -232,9 +372,13 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		return nil, false
 	}
 	c.recordTurnSandboxRequest(l.turnRecord.ID, st.Row.RequestID)
-	release := svc.Hold(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+	ownerLabel := firstNonEmptyStr(strings.TrimSpace(owner.Code), shortThreadID(owner.ID))
 	info := protocol.CheckoutSandboxInfo{SandboxID: st.Row.ID, RequestID: st.Row.RequestID, StartedFrom: st.Row.StartedFrom, Resumed: st.Resumed,
 		SnapshotUnavailable: st.SnapshotUnavailable, ProviderLabel: sandbox.ProviderLabel(st.Row.Provider), ServiceName: st.Row.ServiceName, Size: st.Row.Size}
+	if isSide {
+		info.SharedWithCode = ownerLabel
+		info.SharedAttached = st.Reused
+	}
 	if st.Snapshot != nil {
 		info.SnapshotBranch, info.SnapshotCommit = st.Snapshot.Branch, st.Snapshot.SourceCommit
 	}
@@ -259,36 +403,44 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		info.ProjectID = proj.ID
 	}
 	rep.setSandbox(info)
-	// Settle the sandbox steps.
-	switch {
-	case st.Resumed:
-		rep.cloudStepDone(protocol.CheckoutStepSandboxResume, protocol.CheckoutStepCompleted, "")
-	case st.Reused:
-		// A later turn on the running sandbox: the reuse row below says so; nothing started.
-	default:
-		rep.cloudStepDone(protocol.CheckoutStepSandboxRequest, protocol.CheckoutStepCompleted, "")
-		detail := sandbox.ProviderLabel(st.Row.Provider)
-		if info.ServiceName != "" {
-			detail += " · " + info.ServiceName
-		}
-		if sz, ok := svc.Config().SizeByID(st.Row.Size); ok {
-			detail += " · " + sz.Label
-		}
-		// From a snapshot, the snapshot step right after names it; this row says where it runs.
-		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
-	}
-	if st.Reused {
-		// A later turn on the running sandbox: say so instead of a start that didn't happen.
-		rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "")
-	}
-	c.reportSnapshotStep(rep, st, repo, svc)
-	switch {
-	case st.RestartedAgent && st.Resumed:
-		rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
-	case !st.Resumed && !st.Reused:
-		rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepCompleted, "", "", "")
-	default:
+	if isSide && st.Reused {
+		// Side thread attaching directly to its parent's running sandbox: show one quiet attach
+		// step instead of start/snapshot/bootstrap rows (TON-217). If bootstrap had to reconnect a
+		// dropped daemon, settle agent_bootstrap too.
+		rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Shared sandbox with "+ownerLabel, protocol.CheckoutStepCompleted, "attached · "+shortSandboxID(st.Row.ID), "", "")
 		rep.cloudStepDone(protocol.CheckoutStepAgentBootstrap, protocol.CheckoutStepCompleted, "")
+	} else {
+		// Settle the sandbox steps.
+		switch {
+		case st.Resumed:
+			rep.cloudStepDone(protocol.CheckoutStepSandboxResume, protocol.CheckoutStepCompleted, "")
+		case st.Reused:
+			// A later turn on the running sandbox: the reuse row below says so; nothing started.
+		default:
+			rep.cloudStepDone(protocol.CheckoutStepSandboxRequest, protocol.CheckoutStepCompleted, "")
+			detail := sandbox.ProviderLabel(st.Row.Provider)
+			if info.ServiceName != "" {
+				detail += " · " + info.ServiceName
+			}
+			if sz, ok := svc.Config().SizeByID(st.Row.Size); ok {
+				detail += " · " + sz.Label
+			}
+			// From a snapshot, the snapshot step right after names it; this row says where it runs.
+			rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
+		}
+		if st.Reused {
+			// A later turn on the running sandbox: say so instead of a start that didn't happen.
+			rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "")
+		}
+		c.reportSnapshotStep(rep, st, repo, svc)
+		switch {
+		case st.RestartedAgent && st.Resumed:
+			rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
+		case !st.Resumed && !st.Reused:
+			rep.cloudStep(protocol.CheckoutStepAgentBootstrap, "Bootstrap agent", protocol.CheckoutStepCompleted, "", "", "")
+		default:
+			rep.cloudStepDone(protocol.CheckoutStepAgentBootstrap, protocol.CheckoutStepCompleted, "")
+		}
 	}
 	_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: protocol.SandboxStageReady,
 		SandboxID: st.Row.ID, StartedFrom: st.Row.StartedFrom, RequestID: st.Row.RequestID})
@@ -314,19 +466,115 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread protoc
 		return nil, false
 	}
 	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo, reused: st.Reused,
-		branch: strings.TrimSpace(thread.Branch)}
-	if proj != nil && repo.Repo != "" && repo.Enabled {
+		isSide: isSide, owner: owner, branch: strings.TrimSpace(owner.Branch)}
+	if proj != nil && repo.Repo != "" && repo.Enabled && !st.Reused {
 		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use. The
 		// thread says which build it started ("Building a snapshot for main · View").
-		branch := strings.TrimSpace(thread.Branch)
+		branch := strings.TrimSpace(owner.Branch)
 		go func() {
-			planned := svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, thread.WorkspaceID, repo, branch)
+			planned := svc.PlanSnapshots(context.WithoutCancel(ctx), proj.ID, owner.WorkspaceID, repo, branch)
 			if planned.ID != "" && !st.Resumed && !st.Reused {
 				rep.noteSnapshotBuild(turnID, planned.ID, planned.Branch)
 			}
 		}()
 	}
 	return cl, true
+}
+
+// cloudSideCanAttach reports whether an already-running parent sandbox has its workspace ready
+// for direct side-thread attachment without running git injection. When the project has a git
+// remote, the parent must already have a live worktree or checkout directory in the sandbox;
+// otherwise the side turn falls back to injection so it never runs in an empty /workspace.
+func cloudGitBranchMatches(ctx context.Context, tgt target.ExecutionTarget, dir, wantBranch string) bool {
+	dir = strings.TrimSpace(dir)
+	wantBranch = strings.TrimSpace(wantBranch)
+	if dir == "" || wantBranch == "" || tgt == nil {
+		return false
+	}
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
+		Command: "git",
+		Args:    []string{"rev-parse", "--abbrev-ref", "HEAD"},
+		Cwd:     dir,
+		Timeout: 10 * time.Second,
+	})
+	return err == nil && res != nil && res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == wantBranch
+}
+
+func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) bool {
+	if cl == nil || !cl.reused {
+		return false
+	}
+	if cl.project == nil || strings.TrimSpace(cl.project.RepoURL) == "" {
+		if _, _, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder {
+			return onDisk
+		}
+		return true
+	}
+	if wp := strings.TrimSpace(owner.WorktreePath); wp != "" {
+		// When the parent uses a linked worktree, require that worktree's git checkout to exist
+		// rather than falling back to owner.Cwd (which sits on the default branch).
+		return cloudGitCheckoutExists(ctx, cl.exec, wp)
+	}
+	cw := strings.TrimSpace(owner.Cwd)
+	if cw == "" || !cloudGitCheckoutExists(ctx, cl.exec, cw) {
+		return false
+	}
+	if br := strings.TrimSpace(owner.Branch); br != "" {
+		// Main checkout (WorktreePath == "") is valid to attach when its HEAD already sits on owner.Branch.
+		return cloudGitBranchMatches(ctx, cl.exec, cw, br)
+	}
+	return true
+}
+
+// attachCloudSide attaches a side thread directly to its parent's already-running cloud sandbox
+// (TON-217): resolves the parent's live cwd without re-running git fetch/checkout/env/setup/startup
+// and without mutating the parent's Cwd, WorktreePath, git identity, skills, or session.
+func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thread, owner protocol.Thread, res *turnResources) error {
+	folderDir, folderBrief, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner)
+	if isFolder && onDisk {
+		cl.codeNote = ""
+		cl.folderMode = true
+		cl.folderBrief = folderBrief
+		cl.repoPath = folderDir
+	} else {
+		if note := c.cloudNoCodeReason(ctx, cl.project, &owner); note.skip != "" {
+			cl.codeNote = note.brief
+		}
+		hasRepo := cl.project != nil && strings.TrimSpace(cl.project.RepoURL) != ""
+		checkDir := cloudDirExists
+		if hasRepo {
+			checkDir = cloudGitCheckoutExists
+		}
+		if wp := strings.TrimSpace(owner.WorktreePath); wp != "" && checkDir(ctx, cl.exec, wp) {
+			cl.worktree = wp
+			if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
+				cl.repoPath = cw
+			}
+		} else if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
+			cl.root = cw
+		} else {
+			cl.root = sandboxWorkspaceRoot(ctx, cl.exec)
+		}
+	}
+	cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
+	t0 := time.Now()
+	detail := "read-only"
+	if svc, _ := c.cloudService(); svc != nil {
+		hres, herr := svc.EnsureHarness(ctx, cl.started, string(thread.Harness))
+		res.addSpan("cloud.harness_install", t0, herr, map[string]any{"harness": string(thread.Harness), "installed": hres.Installed})
+		if herr != nil {
+			line := harnessMissingLine(thread.Harness)
+			cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, harnessMissingDetail(herr), "", "")
+			return &cloudHarnessError{line: line, err: herr}
+		}
+		if hres.Installed {
+			detail = hres.Binary + " installed · " + detail
+		} else if hres.Binary != "" {
+			detail = hres.Binary + " · " + detail
+		}
+	}
+	cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
+	return nil
 }
 
 // reportSnapshotStep is the snapshot line after the start (TON-209): "Restore snapshot <name>
@@ -441,22 +689,37 @@ func (c *Coordinator) projectCloudSize(ctx context.Context, proj protocol.Projec
 
 // cloudInjector runs the injection steps of one turn start on the sandbox's agent.
 type cloudInjector struct {
-	c        *Coordinator
-	cl       *cloudLaunch
-	thread   *protocol.Thread
-	l        turnLaunch
-	res      *turnResources
-	repoPath string // the project checkout (/workspace/<name>)
-	worktree string // the thread's worktree in the sandbox ("" = none)
+	c             *Coordinator
+	cl            *cloudLaunch
+	thread        *protocol.Thread // the turn's own thread (main or side)
+	owner         *protocol.Thread // sandbox owner (main/root thread; == thread for main turns)
+	isSide        bool
+	freshCheckout bool // true when falling back from attach on a running sandbox that had no repo checkout yet
+	l             turnLaunch
+	res           *turnResources
+	repoPath      string // the project checkout (/workspace/<name>)
+	worktree      string // the thread's worktree in the sandbox ("" = none)
 	// codeNote is why the sandbox has no project code ("" = it has); said once in the Setup
 	// block (the skipped Fetch code step) and once in the agent brief.
-	codeNote string
-	root     string // the sandbox's empty workspace when there is no checkout
+	codeNote    string
+	folderMode  bool
+	gitImported bool
+	gitBaseSHA  string
+	folderBrief string
+	root        string // the sandbox's empty workspace when there is no checkout
+}
+
+func (in *cloudInjector) ownerThread() *protocol.Thread {
+	if in.owner != nil {
+		return in.owner
+	}
+	return in.thread
 }
 
 func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
 	c, cl, rep := in.c, in.cl, in.cl.rep
 	proj := cl.project
+	owner := in.ownerThread()
 	// Every step is listed on every start; one that has nothing to do says why (TON-209).
 	skip := func(id, label, reason string) error {
 		rep.cloudStep(id, label, protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
@@ -464,7 +727,10 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	}
 	switch step {
 	case sandbox.StepGitFetch:
-		if note := c.cloudNoCodeReason(ctx, proj, in.thread); note.skip != "" {
+		if handled, err := c.cloudSyncFolderStep(ctx, in); handled {
+			return err
+		}
+		if note := c.cloudNoCodeReason(ctx, proj, owner); note.skip != "" {
 			in.codeNote = note.brief
 			in.root = sandboxWorkspaceRoot(ctx, cl.exec)
 			rep.setNoCode(note.skip)
@@ -493,12 +759,13 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			}
 		}
 		t0 := time.Now()
-		path, err := c.ensureProjectCheckoutWithProgress(ctx, cl.exec, cl.tgtCfg, *proj, in.thread.WorkspaceID, progress)
-		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path})
+		co, err := c.ensureProjectCheckoutResult(ctx, cl.exec, cl.tgtCfg, *proj, owner.WorkspaceID, progress, false)
+		path := co.path
+		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
-			auth := c.cloneAuth(ctx, in.thread.WorkspaceID, proj.RepoURL)
+			auth := c.cloneAuth(ctx, owner.WorkspaceID, proj.RepoURL)
 			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, auth, true)
-			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, line, "", "")
+			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			return errors.New(line)
 		}
 		in.repoPath = path
@@ -513,11 +780,13 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				}
 			}
 		})
-		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, detail, "", "")
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepCompleted, withRetryNote(detail, co.retried), "", "")
 		return nil
 	case sandbox.StepGitCheckout:
-		branch := strings.TrimSpace(in.thread.Branch)
+		branch := strings.TrimSpace(owner.Branch)
 		switch {
+		case in.folderMode:
+			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "folder copy uses a sandbox-only git baseline")
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "no code to check out")
 		case branch == "":
@@ -537,18 +806,20 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		if wt != "" {
 			in.worktree = wt
-			if in.thread.WorktreePath != wt {
-				in.thread.WorktreePath = wt
-				if latest, err := c.store.GetThread(ctx, in.thread.ID); err == nil {
+			if owner.WorktreePath != wt {
+				owner.WorktreePath = wt
+				if latest, err := c.store.GetThread(ctx, owner.ID); err == nil {
 					latest.WorktreePath = wt
 					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-						*in.thread = updated
+						*owner = updated
 					}
 				}
 			}
 		}
 		rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepCompleted, "", "", "")
 		return nil
+	case sandbox.StepLocalChanges:
+		return c.cloudApplyLocalChangesStep(ctx, in)
 	case sandbox.StepEnvInject:
 		vars := c.cloudEnvVars(ctx, proj)
 		if len(vars) == 0 {
@@ -565,6 +836,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
 		t0 := time.Now()
 		detail := "skills · instructions"
+		if in.isSide {
+			detail = "read-only"
+		}
 		if svc, _ := c.cloudService(); svc != nil {
 			res, herr := svc.EnsureHarness(ctx, cl.started, string(in.thread.Harness))
 			in.res.addSpan("cloud.harness_install", t0, herr, map[string]any{"harness": string(in.thread.Harness), "installed": res.Installed})
@@ -579,27 +853,31 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				detail = res.Binary + " · " + detail
 			}
 		}
-		_, idErr := refreshMachineGitIdentity(ctx, cl.exec, *in.thread)
-		in.res.addSpan("cloud.git_identity", t0, idErr, nil)
-		c.syncSkillsToMachine(ctx, cl.exec, *in.thread)
+		if !in.isSide {
+			_, idErr := refreshMachineGitIdentity(ctx, cl.exec, *owner)
+			in.res.addSpan("cloud.git_identity", t0, idErr, nil)
+		}
+		if !in.isSide || !cl.reused {
+			c.syncSkillsToMachine(ctx, cl.exec, *owner)
+		}
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
 	case sandbox.StepRefresh:
 		// Setup runs once per sandbox: on a fresh one (from the template, or a snapshot whose
-		// inputs changed). A resumed or still-running sandbox already has it.
+		// inputs changed), or when a fallback injection cloned the repo for the first time.
 		switch {
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "no code")
-		case cl.reused:
+		case cl.reused && !in.freshCheckout:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "the sandbox is already set up")
-		case cl.started.Resumed:
+		case cl.started.Resumed && !in.freshCheckout:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "resumed sandbox keeps its setup")
 		}
 		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot)
 	case sandbox.StepStartup:
-		// Startup entries run when processes don't exist yet: a fresh sandbox, or a resume that
-		// lost them (filesystem-only). A still-running sandbox keeps its servers.
-		if cl.reused || (cl.started.Resumed && !cl.started.RestartedAgent) {
+		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
+		// lost them (filesystem-only), or a fallback injection that just checked out the repo.
+		if (cl.reused && !in.freshCheckout) || (cl.started.Resumed && !cl.started.RestartedAgent && !in.freshCheckout) {
 			return skip(protocol.CheckoutStepStartup, "Startup", "processes are still running")
 		}
 		return c.cloudStartup(ctx, cl)
@@ -843,6 +1121,17 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
 		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
 	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" || cl.isSide {
+		return // side threads are strictly read-only (TON-163 / TON-217): never push or capture
+	}
+	if cl.folderMode || cl.gitImported {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
+			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+		}
+		return
+	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
 	if branch == "" || branch == def {
@@ -879,6 +1168,21 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if err != nil {
 		return "", "", err
 	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" {
+		return "", "", sandbox.ErrProtectedBranch
+	}
+	cwd := strings.TrimSpace(sandbox.CheckoutHint(ctx))
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.WorktreePath)
+	}
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.Cwd)
+	}
+	if cwd != "" {
+		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
+			return "", "", cerr
+		}
+	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := "main"
 	if thread.ProjectID != "" {
@@ -888,10 +1192,6 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	if branch == "" || branch == def {
 		return branch, "", sandbox.ErrProtectedBranch
-	}
-	cwd := strings.TrimSpace(thread.WorktreePath)
-	if cwd == "" {
-		cwd = strings.TrimSpace(thread.Cwd)
 	}
 	if cwd == "" {
 		return branch, "", errors.New("the thread has no checkout in its sandbox")
@@ -934,6 +1234,10 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if err != nil {
 		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
 	}
+	// Another project can still own this row after the requesting project changed repos.
+	if job.Repo != "" && protocol.NormalizeRepoRemote(proj.RepoURL) != job.Repo {
+		return sandbox.SetupResult{}, errors.New("the project's repository changed")
+	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
 		return sandbox.SetupResult{}, errors.New("the prebuild sandbox's agent is not connected")
@@ -946,13 +1250,19 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 		return sandbox.SetupResult{}, err
 	}
 	logf("cloning " + protocol.RepoDisplayName(proj))
-	path, err := c.ensureProjectCheckoutWithProgress(ctx, tgt, tgtCfg, proj, job.WorkspaceID, nil)
+	// The build log says when the clone or fetch needed its retry.
+	co, err := c.ensureProjectCheckoutResult(ctx, tgt, tgtCfg, proj, job.WorkspaceID, func(_, step string, _ *int) {
+		if strings.Contains(step, "retrying") {
+			logf(step)
+		}
+	}, true)
+	path := co.path
 	if err != nil {
 		// The same one-line reason a thread's clone gives ("repository not found", "no access").
 		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
 		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
 		logf(err.Error())
-		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, line)
+		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, withRetryNote(line, co.retried))
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)
 	}
 	branch := job.Branch
@@ -972,7 +1282,7 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if cm := shortCommit(out.SourceCommit); cm != "" {
 		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
 	}
-	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, cloneDetail)
+	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, withRetryNote(cloneDetail, co.retried))
 	if repoEnv := c.projectEnvRepo(ctx, &proj); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
 		logf("running setup")
 		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
@@ -1085,7 +1395,8 @@ func (c *Coordinator) projectEnvRepo(ctx context.Context, proj *protocol.Project
 }
 
 // cloudNodeAllowed enforces sandbox node tenancy: a "sandbox-<id>" node runs only turns of the
-// thread its live sandbox serves.
+// main thread its live sandbox serves and that main thread's read-only side threads in the same
+// workspace (TON-217). Unrelated threads are rejected.
 func (c *Coordinator) cloudNodeAllowed(ctx context.Context, thread protocol.Thread, nodeID string) error {
 	sbID := sandbox.SandboxIDFromNode(nodeID)
 	if sbID == "" {
@@ -1102,7 +1413,14 @@ func (c *Coordinator) cloudNodeAllowed(ctx context.Context, thread protocol.Thre
 	if row.WorkspaceID != thread.WorkspaceID {
 		return fmt.Errorf("%w: sandbox %s belongs to another workspace", ErrNodeNotAllowed, sbID)
 	}
-	if row.Kind == string(protocol.CloudSandboxKindThread) && row.ThreadID != thread.ID {
+	if row.Kind != string(protocol.CloudSandboxKindThread) {
+		return fmt.Errorf("%w: sandbox %s does not serve thread turns", ErrNodeNotAllowed, sbID)
+	}
+	owner, _, oerr := c.cloudSandboxOwner(ctx, thread)
+	if oerr != nil {
+		return fmt.Errorf("%w: %v", ErrNodeNotAllowed, oerr)
+	}
+	if row.ThreadID != owner.ID {
 		return fmt.Errorf("%w: sandbox %s serves another thread", ErrNodeNotAllowed, sbID)
 	}
 	return nil

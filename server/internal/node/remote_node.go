@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -810,6 +811,30 @@ func (n *RemoteDaemonNode) DiscoverDocker(ctx context.Context) ([]protocol.Docke
 		return nil, fmt.Errorf("decode discover_docker response: %w", err)
 	}
 	return out.Containers, nil
+}
+
+// CloudSync invokes node.cloud_sync (TON-213) on the connected daemon.
+func (n *RemoteDaemonNode) CloudSync(ctx context.Context, req cloudsync.Request) (cloudsync.Response, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := 60 * time.Second
+		if req.Action == "pack" || req.Action == "finish" {
+			timeout = 5 * time.Minute
+		} else if req.Action == "close" {
+			timeout = 10 * time.Second
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	resp, err := n.callRPC(ctx, FrameCloudSync, req)
+	if err != nil {
+		return cloudsync.Response{}, err
+	}
+	var out cloudsync.Response
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return cloudsync.Response{}, fmt.Errorf("decode cloud_sync response: %w", err)
+	}
+	return out, nil
 }
 
 // remoteExecutionTarget proxies target.ExecutionTarget operations over a RemoteDaemonNode tunnel.

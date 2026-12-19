@@ -46,7 +46,9 @@ Which harnesses can use a BYOK route depends on its protocol: Anthropic keys wor
 
 ## Sign in per provider
 
-Subscriptions connect on the web, with no CLI on the machine that runs the agent. The connection belongs to you (not the workspace), is stored encrypted with the server's secret key, refreshed by the server, never logged, and injected into every turn you start: threads, captains, crew and subagents, on any target.
+A subscription you connect on the web belongs to you, not the workspace. The server stores it encrypted for your own turns on devices.
+
+**Cloud sandboxes don't support personal subscription sign-ins.** This applies even if you connected Claude or Codex on the web. The turn stops before a sandbox starts. Run on a device to use your subscription, or pick a Magpie or API key model for Cloud. The route never switches automatically.
 
 | Provider | How to connect | Why |
 | --- | --- | --- |

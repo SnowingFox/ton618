@@ -12,6 +12,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 const (
@@ -66,6 +68,14 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Check cloud route eligibility before consulting the shared per-thread cache so a refused
+	// cloud route (subscription, missing route, or another member's personal key) never serves
+	// another caller's cached live probe or poisons the cache with an estimate.
+	if s.cloudContextProbeRefused(ctx, r, thread) {
+		writeJSON(w, http.StatusOK, s.estimateThreadContextUsage(ctx, thread))
+		return
+	}
+
 	if cached, ok := s.getCachedThreadContext(threadID); ok {
 		writeJSON(w, http.StatusOK, cached)
 		return
@@ -114,6 +124,32 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 	usage := s.estimateThreadContextUsage(ctx, thread)
 	s.setCachedThreadContext(threadID, usage)
 	writeJSON(w, http.StatusOK, usage)
+}
+
+func (s *Server) cloudContextProbeRefused(ctx context.Context, r *http.Request, thread protocol.Thread) bool {
+	isCloud := isCloudTargetID(thread.TargetID)
+	if !isCloud && s.db != nil && strings.TrimSpace(thread.TargetID) != "" {
+		if tgt, err := s.db.GetTarget(ctx, thread.TargetID); err == nil && tgt.Kind == protocol.TargetKindCloud {
+			isCloud = true
+		}
+	}
+	if !isCloud {
+		return false
+	}
+	if provider.IsSubscriptionRouteID(thread.RouteID) {
+		return true
+	}
+	actor := turn.TurnActingUser(thread, s.callerUserID(r))
+	ri := s.ResolveModelRouteForUser(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
+	if ri.ForeignPersonal || provider.IsSubscriptionRouteID(ri.Meta.RouteID) {
+		return true
+	}
+	switch ri.RouteKind {
+	case protocol.RouteKindBYOK, protocol.RouteKindMagpie, protocol.RouteKindOfficial:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *Server) estimateThreadContextUsage(ctx context.Context, thread protocol.Thread) protocol.ThreadContextUsage {
