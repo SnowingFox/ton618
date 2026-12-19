@@ -1,3 +1,4 @@
+import type { ChatLayout, WorkstreamConfig } from "./workstreams";
 import type { BackgroundTask, HarnessId } from "./blocks";
 import type { IssueStatus } from "./issues";
 import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment, TurnIntent, TurnStatus } from "./targets";
@@ -35,6 +36,10 @@ export interface BotConfig {
   prDefaultDraft?: boolean;
   autoWakeOnCrewDone?: boolean;
   envVars?: Record<string, string>;
+  /** How the conversation is drawn: "" (transcript) or "chat" (TON-228; workstreams default). */
+  chatLayout?: ChatLayout;
+  /** A workstream's goal and template (TON-228). */
+  workstream?: WorkstreamConfig;
 }
 
 export interface FleetThreadStatus {

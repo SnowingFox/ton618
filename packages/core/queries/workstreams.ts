@@ -1,0 +1,146 @@
+import * as React from "react";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
+import { useApi } from "../platform/context";
+import type { ThreadDetail } from "../protocol/targets";
+import type {
+  CreateWorkstreamInput,
+  QueuedMessage,
+  WorkstreamCard,
+  WorkstreamDetail,
+} from "../protocol/workstreams";
+import { queryKeys } from "./keys";
+
+type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
+  UseQueryOptions<TData, Error, TData, TQueryKey>,
+  "queryKey" | "queryFn"
+>;
+
+// ==================== Workstreams (TON-228) ====================
+
+export function useWorkstreams(
+  options?: QueryOptionOverrides<WorkstreamCard[], typeof queryKeys.workstreams.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 15_000,
+    ...options,
+    queryKey: queryKeys.workstreams.all,
+    queryFn: ({ signal }) => api.listWorkstreams(signal),
+  });
+}
+
+export function useWorkstream(
+  id: string | null | undefined,
+  options?: QueryOptionOverrides<WorkstreamDetail, ReturnType<typeof queryKeys.workstreams.detail>>,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    ...options,
+    queryKey: queryKeys.workstreams.detail(id ?? ""),
+    queryFn: ({ signal }) => api.getWorkstream(id!, signal),
+    enabled: Boolean(id) && (options?.enabled ?? true),
+  });
+}
+
+function invalidateWorkstreams(queryClient: QueryClient, id?: string): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
+  void queryClient.invalidateQueries({ queryKey: ["threads", "list"] });
+  if (id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(id) });
+}
+
+export function useCreateWorkstream() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<WorkstreamDetail, Error, CreateWorkstreamInput>({
+    mutationFn: (input) => api.createWorkstream(input),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
+      invalidateWorkstreams(queryClient, detail.id);
+    },
+  });
+}
+
+export function useUpdateWorkstreamGoal() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<WorkstreamDetail, Error, { id: string; goal: string }>({
+    mutationFn: ({ id, goal }) => api.updateWorkstream(id, { goal }),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
+      invalidateWorkstreams(queryClient, detail.id);
+    },
+  });
+}
+
+export function useSetWorkstreamMembers() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<WorkstreamDetail, Error, { id: string; userIds: string[] }>({
+    mutationFn: ({ id, userIds }) => api.setWorkstreamMembers(id, userIds),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
+      invalidateWorkstreams(queryClient, detail.id);
+    },
+  });
+}
+
+export function useLeaveWorkstream() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { id: string }>({
+    mutationFn: ({ id }) => api.leaveWorkstream(id),
+    onSuccess: (_res, { id }) => {
+      queryClient.removeQueries({ queryKey: queryKeys.workstreams.detail(id) });
+      invalidateWorkstreams(queryClient);
+    },
+  });
+}
+
+/** Withdraw a queued message; it disappears at once (the server's thread.queue confirms). */
+export function useWithdrawQueuedMessage() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { threadId: string; queuedId: string }, { prev?: QueuedMessage[] }>({
+    mutationFn: ({ threadId, queuedId }) => api.withdrawQueuedMessage(threadId, queuedId),
+    onMutate: ({ threadId, queuedId }) => {
+      const key = queryKeys.threads.detail(threadId);
+      const prev = queryClient.getQueryData<ThreadDetail>(key)?.queuedMessages;
+      queryClient.setQueryData<ThreadDetail>(key, (d) =>
+        d ? { ...d, queuedMessages: (d.queuedMessages ?? []).filter((q) => q.id !== queuedId) } : d,
+      );
+      return { prev };
+    },
+    onError: (_err, { threadId }, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(threadId), (d) =>
+          d ? { ...d, queuedMessages: ctx.prev } : d,
+        );
+      }
+    },
+  });
+}
+
+/** Add a queued message to the thread's cached queue (the sender sees it before the event). */
+export function rememberQueuedMessage(queryClient: QueryClient, q: QueuedMessage): void {
+  queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(q.threadId), (d) => {
+    if (!d) return d;
+    const list = d.queuedMessages ?? [];
+    if (list.some((x) => x.id === q.id)) return d;
+    return { ...d, queuedMessages: [...list, q] };
+  });
+}
+
+/** `rememberQueuedMessage` bound to the app's query client (for views). */
+export function useRememberQueuedMessage(): (q: QueuedMessage) => void {
+  const queryClient = useQueryClient();
+  return React.useCallback((q: QueuedMessage) => rememberQueuedMessage(queryClient, q), [queryClient]);
+}

@@ -97,6 +97,10 @@ export interface BotOverviewProps {
   onOpenOutcome?: (outcomeRef?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
+  /** Cards shown above the work (a workstream's Goal, People, Drive, TON-228). */
+  header?: React.ReactNode;
+  /** Workstreams have no outcomes (TON-228): drop the Outcome summary row. */
+  hideOutcomes?: boolean;
   className?: string;
 }
 
@@ -560,6 +564,8 @@ export function BotOverview({
   onOpenFlow,
   onOpenOutcome,
   onJumpToRequest,
+  header,
+  hideOutcomes = false,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -682,8 +688,9 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+      {header}
       {/* Outcome: the captain's open measurable goal, one line */}
-      <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />
+      {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
 
       {/* Flows: every request as a small card and a window onto the selected plan */}
       <FlowsSummaryRow

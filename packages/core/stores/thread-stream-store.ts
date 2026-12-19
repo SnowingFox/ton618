@@ -1168,7 +1168,16 @@ function reduceThreadEventInner(
       let optimisticIntent: TurnRecord["intent"];
       let nextTurnsById = prev.turnsById;
       let nextTurnOrder = prev.turnOrder;
-      const hasOptimistic = prev.turnOrder.some((id) => id.startsWith("optimistic-"));
+      // A workstream turn started by another member (TON-228) is not this person's send: their
+      // optimistic bubble stays (the send answers with a queued message and removes it).
+      const otherSender =
+        Boolean(event.senderUserId) &&
+        prev.turnOrder.some((id) => {
+          if (!id.startsWith("optimistic-")) return false;
+          const sender = prev.turnsById[id]?.senderUserId;
+          return Boolean(sender) && sender !== event.senderUserId;
+        });
+      const hasOptimistic = !otherSender && prev.turnOrder.some((id) => id.startsWith("optimistic-"));
       if (hasOptimistic) {
         nextTurnsById = { ...prev.turnsById };
         nextTurnOrder = prev.turnOrder.filter((id) => {
@@ -1190,6 +1199,7 @@ function reduceThreadEventInner(
         attachments: existingTurn?.attachments ?? optimisticAttachments,
         source: event.source ?? existingTurn?.source,
         intent: event.intent ?? existingTurn?.intent ?? optimisticIntent,
+        senderUserId: event.senderUserId ?? existingTurn?.senderUserId,
         harness: event.harness ?? existingTurn?.harness ?? "claude-code",
         modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",
         routeId: event.routeId ?? existingTurn?.routeId ?? "",

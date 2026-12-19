@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
+  isWorkstream,
   useIssue,
   useIssues,
   useThreadPRs,
@@ -30,6 +31,7 @@ import {
   type ThreadTaskEntry,
 } from "../thread/transcript-model";
 import { BotOverview } from "./bot-overview";
+import { WorkstreamOverviewHeader } from "../workstreams/workstream-overview";
 import { partitionOverviewSubagents } from "./issue-model";
 import {
   CollapsibleGroup,
@@ -112,6 +114,26 @@ function subagentTimestampMs(entry: ThreadTaskEntry): number {
 
 /** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
+  if (props.isBot && isWorkstream(props.thread)) {
+    // A workstream (TON-228): Goal, People and Drive above its work in progress; no outcomes.
+    return (
+      <BotOverview
+        botId={props.threadId}
+        thread={props.thread}
+        stream={props.stream}
+        onOpenIssue={props.onOpenIssue ?? (() => undefined)}
+        onOpenIssueTab={props.onOpenIssueTab}
+        onOpenSubagent={props.onOpenSubagent}
+        onNavigateThread={props.onNavigateThread}
+        onOpenTab={props.onOpenTab}
+        onOpenFlow={props.onOpenFlow}
+        onJumpToRequest={props.onJumpToRequest}
+        hideOutcomes
+        header={<WorkstreamOverviewHeader workstreamId={props.threadId} />}
+        className={props.className}
+      />
+    );
+  }
   if (props.isBot) {
     return (
       <BotOverview

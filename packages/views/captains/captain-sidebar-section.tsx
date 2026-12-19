@@ -348,7 +348,8 @@ export function SidebarCaptainsSection({
   }, [threads]);
 
   const captains = React.useMemo(() => {
-    const list = (captainsQuery.data ?? []).filter((c) => !c.archived);
+    // Workstreams (team captains) live in their own section below (TON-228).
+    const list = (captainsQuery.data ?? []).filter((c) => !c.archived && c.captainKind !== "workstream");
     // Prefer the live thread row (ws-updated) for status/title.
     return list
       .map((c) => {

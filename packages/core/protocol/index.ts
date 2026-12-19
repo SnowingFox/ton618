@@ -16,3 +16,4 @@ export * from "./admin";
 export * from "./connectors";
 export * from "./browser";
 export * from "./integrations";
+export * from "./workstreams";

@@ -334,12 +334,15 @@ export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
   isBot: boolean,
+  isWorkstream = false,
 ): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
     ? ["overview", "flows", "outcomes", "issues", "subagent", "integrations"]
     : ["overview", "flows", "outcomes", "issues", "integrations"];
-  return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
+  // A workstream (TON-228) has no outcomes: its Overview carries the goal instead.
+  const own = isWorkstream ? resident.filter((tab) => tab !== "outcomes") : resident;
+  return [...own, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 
 /** Open a flow as its own tab (after the resident tabs, in opening order). */

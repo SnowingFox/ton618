@@ -2,6 +2,7 @@ import * as React from "react";
 import { GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
+  isQueuedSendResponse,
   isSteeredTurnResponse,
   newId,
   useCancelTurn,
@@ -159,6 +160,10 @@ export function SideThreadView({
                 .getState()
                 .rememberSteerAttachments(sideThreadId, [res.steerId, `${res.turnId}:${text.trim()}`], outgoing);
             }
+            return;
+          }
+          if (isQueuedSendResponse(res)) {
+            useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
             return;
           }
           useThreadStreamStore.getState().replaceOptimisticTurn(sideThreadId, tempId, res);

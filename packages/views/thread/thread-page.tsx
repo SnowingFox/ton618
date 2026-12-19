@@ -17,7 +17,9 @@ import {
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
+  isQueuedSendResponse,
   isSteeredTurnResponse,
+  useRememberQueuedMessage,
   newId,
   useApi,
   useBotPRs,
@@ -166,6 +168,8 @@ import {
 } from "./workspace-tabs";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { ThreadReadOnlyContext } from "./thread-read-only";
+import { ChatRoomContext, QueuedMessages } from "../workstreams/chat-presentation";
+import { useWorkstreamChatRoom } from "../workstreams/use-chat-room";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -237,6 +241,7 @@ function ThreadPageContent({
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
   const sendTurn = useSendTurn();
+  const rememberQueued = useRememberQueuedMessage();
   const cancelTurn = useCancelTurn();
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
@@ -377,6 +382,10 @@ function ThreadPageContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread?.id, thread?.unread]);
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
+  // Workstreams (TON-228): a team captain's chat with avatars on every message; a personal
+  // captain can opt into the same chat look in its settings.
+  const chatRoom = useWorkstreamChatRoom(thread);
+  const queuedMessages = detail?.queuedMessages;
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
   const access = useThreadAccess(thread);
   const readOnly = Boolean(thread) && !access.canEdit;
@@ -620,6 +629,8 @@ function ThreadPageContent({
     lastSeq,
   });
   const activeTurnId = turnIsStale ? null : rawActiveTurnId;
+  // Who the live turn acts for (workstreams, TON-228): another member's turn takes no steer.
+  const activeTurnOwner = activeTurnId ? stream?.turnsById[activeTurnId]?.senderUserId : undefined;
 
   const effectiveStatus = turnIsStale
     ? (thread?.status ?? "idle")
@@ -886,6 +897,8 @@ function ThreadPageContent({
           planMode: effectivePlanMode,
           permissionMode: composer.permissionMode,
           intent: options.intent,
+          // Workstreams draw the sender's avatar on the optimistic bubble too (TON-228).
+          senderUserId: chatRoom?.viewerId,
           status: "running",
           startedAt: new Date().toISOString(),
         });
@@ -941,6 +954,13 @@ function ThreadPageContent({
                 status: res.status === "delivered" ? "delivered" : "queued",
                 createdAt: Date.now(),
               });
+            } else if (isQueuedSendResponse(res)) {
+              // A workstream member's message while someone else's turn runs (TON-228): it
+              // waits on the server, shown to everyone under the transcript, and runs next.
+              if (tempTurnId) {
+                useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
+              }
+              rememberQueued(res.queued);
             } else if (tempTurnId) {
               useThreadStreamStore
                 .getState()
@@ -1053,6 +1073,8 @@ function ThreadPageContent({
       clearAttachments,
       restoreToComposer,
       enqueueLocalPending,
+      rememberQueued,
+      chatRoom?.viewerId,
     ],
   );
 
@@ -1126,6 +1148,14 @@ function ThreadPageContent({
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
       if (composer.planMode) composer.setPlanMode(false);
+    }
+
+    // A workstream (TON-228): another member's turn takes no steer from you, so the message goes
+    // through the send route, which steers your own live turn or queues it on the server where
+    // every member sees it.
+    if (chatRoom && activeTurnOwner && chatRoom.viewerId && activeTurnOwner !== chatRoom.viewerId) {
+      sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments, intent: meta?.intent, skipOptimistic: true });
+      return;
     }
 
     // If messages are already held locally waiting for a draining turn to settle,
@@ -2619,6 +2649,7 @@ function ThreadPageContent({
                   </p>
                 </div>
               ) : (
+                <ChatRoomContext.Provider value={chatRoom}>
                 <TranscriptList
                   key={threadId ?? "empty"}
                   threadId={threadId ?? ""}
@@ -2653,6 +2684,7 @@ function ThreadPageContent({
                     ) : undefined
                   }
                 />
+                </ChatRoomContext.Provider>
               )}
 
               {/* Bottom Dock Stack: gradient + floating pills overlay the transcript right above the composer */}
@@ -2886,6 +2918,16 @@ function ThreadPageContent({
                         setPermissionMode(mode);
                         if (threadId) exitThreadPlanMode(threadId);
                       }}
+                    />
+                  )}
+
+                  {/* 2b. Workstreams: members' messages waiting for the running turn (TON-228) */}
+                  {chatRoom && threadId && queuedMessages && queuedMessages.length > 0 && (
+                    <QueuedMessages
+                      threadId={threadId}
+                      queue={queuedMessages}
+                      members={chatRoom.members}
+                      canModerate={chatRoom.canModerate}
                     />
                   )}
 

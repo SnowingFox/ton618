@@ -28,6 +28,8 @@ describe("decision primary (TON-181)", () => {
       "outcomes/outcome-detail.tsx",
       // Accept on a workspace invite link is that page's one decision (TON-197 brief).
       "onboarding/invite-link-page.tsx",
+      // Start workstream is the New Workstream dialog's one decision (TON-228, TON-227 rule).
+      "workstreams/new-workstream-dialog.tsx",
     ]);
     const offenders = sources(ROOT)
       .filter((f) => /variant="primary"|variant=\{"primary"\}|decisionPrimary\b/.test(readFileSync(f, "utf8")))
