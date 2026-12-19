@@ -331,10 +331,19 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
 	}
+	// The goal is the creator's first message. If it can't start now (a route the cloud can't
+	// use, a quota), the workstream still exists and the error comes back, so the person sees why
+	// and can fix it and resend from the chat (the goal is in the Overview).
 	if s.coordinator != nil {
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}); err != nil {
 			log.Printf("workstream %s: first turn not started: %v", created.ID, err)
-		} else if fresh, err := s.db.GetThread(ctx, created.ID); err == nil {
+			writeJSON(w, http.StatusCreated, struct {
+				protocol.WorkstreamDetail
+				StartError string `json:"startError"`
+			}{s.workstreamDetail(r, created), err.Error()})
+			return
+		}
+		if fresh, err := s.db.GetThread(ctx, created.ID); err == nil {
 			created = fresh
 		}
 	}
@@ -443,6 +452,18 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 		if ids, err := s.db.DeleteUserQueuedMessages(ctx, th.WorkspaceID, th.ID, uid); err == nil && len(ids) > 0 {
 			queueChanged = true
 		}
+		// Crew a removed member started stay the team's work: they move to the owner, so the
+		// removed person loses access to them too.
+		if moved, err := s.db.ReassignCrewCreator(ctx, th.ID, uid, updated.CreatedByUserID); err == nil {
+			for _, c := range moved {
+				s.broadcastThreadUpdated(c)
+				if s.realtimeHub != nil {
+					go s.realtimeHub.ReauthorizeThread(c.ID)
+				}
+			}
+		} else {
+			log.Printf("workstream %s: hand over crew of %s: %v", th.ID, uid, err)
+		}
 	}
 	s.broadcastThreadUpdated(updated)
 	s.notifyLostThreadAccess(before, updated)
@@ -535,22 +556,8 @@ func (s *Server) handleUpdateWorkstream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "goal is required (at most 8000 characters)")
 		return
 	}
-	cfg := protocol.BotConfig{}
-	if th.BotConfig != nil {
-		cfg = *th.BotConfig
-	}
-	wsCfg := protocol.WorkstreamConfig{Template: "custom"}
-	if cfg.Workstream != nil {
-		wsCfg = *cfg.Workstream
-	}
-	wsCfg.Goal = goal
-	cfg.Workstream = &wsCfg
-	th.BotConfig = &cfg
-	th.CaptainDescription = collapseGoal(goal)
-	if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) && th.Status == protocol.ThreadStatusIdle {
-		th.Status = protocol.ThreadStatusRunning
-	}
-	updated, err := s.db.UpdateThread(ctx, th)
+	// A narrow update: a live turn's session id and status are never written back (TON-228).
+	updated, err := s.db.SetWorkstreamGoal(ctx, th.ID, goal, collapseGoal(goal))
 	if err != nil {
 		handleDBError(w, err, "update workstream failed")
 		return

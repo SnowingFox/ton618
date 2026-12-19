@@ -203,7 +203,10 @@ export function ThreadUsagePopover({
   // don't shift when the numbers arrive (CLAUDE.md: no layout shift on load). A loaded
   // thread with no usage yet renders nothing.
   if (!hasUsage || usageLoading) {
-    if (!usageLoading && thread && (thread.messageCount ?? 0) === 0) return null;
+    // Loaded with nothing to show (no messages yet, or turns that recorded no usage, e.g. a
+    // workstream whose people wrote but nothing was billed yet): no chip, never a skeleton
+    // that stays forever. The skeleton only holds the slot while something is loading.
+    if (!usageLoading && thread) return null;
     return (
       <span
         data-slot="thread-usage-summary-skeleton"

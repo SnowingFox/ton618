@@ -1523,6 +1523,8 @@ export const TurnView = React.memo(function TurnView({
                 return (
                   <WorkGroup
                     key={chunk.id}
+                    // Chat presentation: "Show steps" opens straight onto the steps.
+                    defaultOpen={chatFolded ? true : undefined}
                     isActive={chunkIsActive}
                     startedAtMs={chunkStartedAtMs}
                     durationMs={chunkDurationMs}

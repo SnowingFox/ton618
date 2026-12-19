@@ -966,6 +966,11 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		if !db.IsCloudTargetID(thread.TargetID) {
 			return protocol.TurnRecord{}, ErrWorkstreamCloudOnly
 		}
+		// Only members run turns here: an explicit sender from a system path (an issue comment,
+		// a flow or outcome nudge, a resumed task) who is not a member never runs as themselves.
+		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
+			return protocol.TurnRecord{}, ErrWorkstreamNotMember
+		}
 		// A system wake (crew update, timer) continues for the last member who wrote, never for
 		// someone who has since left, and never for another member in their place.
 		if strings.TrimSpace(input.UserID) == "" {
@@ -1743,9 +1748,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		foldPending(context.Background(), l.norm, l.turnRecord.ID, &input, pending)
 	}
 	prompt := input.Message
-	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it.
+	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it. Never in
+	// front of a slash command (`/compact`): the harness must still see it as a command. The
+	// preamble names the sender either way.
 	wsPeople, wsSenderName := c.workstreamPeopleFor(ctx, thread, input.UserID)
-	if input.Source == nil {
+	if input.Source == nil && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
 		prompt = workstreamMessagePrefix(wsPeople, input.UserID) + prompt
 	}
 	if input.PromptPrefix != "" {
@@ -3163,6 +3170,9 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 	if err != nil {
 		return protocol.RewindTurnResult{}, err
 	}
+	if err := c.checkWorkstreamRewrite(rewindCtx, thread, turnID, SenderFrom(ctx)); err != nil {
+		return protocol.RewindTurnResult{}, err
+	}
 
 	turns, err := c.store.ListTurns(rewindCtx, threadID)
 	if err != nil {
@@ -3618,6 +3628,12 @@ func (c *Coordinator) EditTurn(
 	// Editing replaces the live turn: not another member's (TON-107).
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return protocol.TurnRecord{}, err
+	}
+	// A workstream's history is everyone's (TON-228): only your own latest messages.
+	if th, err := c.store.GetThread(ctx, threadID); err == nil {
+		if err := c.checkWorkstreamRewrite(ctx, th, turnID, input.UserID); err != nil {
+			return protocol.TurnRecord{}, err
+		}
 	}
 
 	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)

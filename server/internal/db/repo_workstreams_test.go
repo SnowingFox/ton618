@@ -15,9 +15,20 @@ import (
 // TON-228: a workstream row keeps its kind; queued member messages come back in order, a run is
 // one sender's consecutive messages, claims never double-deliver, and the home snapshot is capped.
 
+// ensureTestUser makes a user row (the turns and threads foreign keys need one).
+func ensureTestUser(t *testing.T, store *db.DB, id string) {
+	t.Helper()
+	if _, err := store.Pool().Exec(context.Background(), `
+		INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $3, $1)
+		ON CONFLICT (id) DO NOTHING`, id, db.DefaultWorkspaceID, id+"@example.test"); err != nil {
+		t.Fatalf("user %s: %v", id, err)
+	}
+}
+
 func newWorkstreamRow(t *testing.T, store *db.DB, ws string) protocol.Thread {
 	t.Helper()
 	ctx := context.Background()
+	ensureTestUser(t, store, "u-bob")
 	th, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: ws, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID,
 		Title: "Billing v2", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
@@ -233,5 +244,40 @@ func TestLastMessageTimes(t *testing.T) {
 	times, err := store.LastMessageTimes(ctx, th.ID)
 	if err != nil || times["u-bob"] == "" || times[db.DefaultUserID] == "" {
 		t.Fatalf("times = %v (%v)", times, err)
+	}
+}
+
+func TestSetWorkstreamGoalIsNarrow(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	// A live turn stored a session id after the request read the row.
+	if err := store.UpdateThreadSessionID(ctx, th.ID, "sess-live", false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.SetWorkstreamGoal(ctx, th.ID, "Retire v1 by Feb 7", "Retire v1 by Feb 7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HarnessSessionID != "sess-live" || got.BotConfig == nil || got.BotConfig.Workstream == nil ||
+		got.BotConfig.Workstream.Goal != "Retire v1 by Feb 7" || got.CaptainDescription != "Retire v1 by Feb 7" {
+		t.Fatalf("after goal update: session %q cfg %+v desc %q", got.HarnessSessionID, got.BotConfig, got.CaptainDescription)
+	}
+}
+
+func TestReassignCrewCreator(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	ws := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+	crew, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		CreatedByUserID: "u-bob", EditorUserIDs: []string{db.DefaultUserID}, CaptainID: ws.ID, Title: "crew",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, crew.ID) })
+	moved, err := store.ReassignCrewCreator(ctx, ws.ID, "u-bob", db.DefaultUserID)
+	if err != nil || len(moved) != 1 || moved[0].CreatedByUserID != db.DefaultUserID || len(moved[0].EditorUserIDs) != 0 {
+		t.Fatalf("moved = %+v (%v)", moved, err)
 	}
 }

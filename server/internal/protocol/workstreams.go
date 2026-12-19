@@ -129,3 +129,12 @@ const (
 
 // WorkstreamCloudOnlyMessage is the plain refusal for a device target on a workstream.
 const WorkstreamCloudOnlyMessage = "Workstreams run only on Cloud machines, so their captain and crew can't use a device."
+
+// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): a workstream, or a
+// captain whose owner turned the chat layout on.
+func UsesChatLayout(th Thread) bool {
+	if IsWorkstream(th) {
+		return true
+	}
+	return th.IsCaptain && th.BotConfig != nil && strings.TrimSpace(th.BotConfig.ChatLayout) == ChatLayoutChat
+}

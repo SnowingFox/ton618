@@ -49,7 +49,7 @@ export function MemberSearchList({
               onClick={() => onToggle(m.userId)}
               className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-100 hover:bg-secondary focus-visible:bg-secondary"
             >
-              <PersonAvatar url={m.avatarUrl} size={20} />
+              <PersonAvatar url={m.avatarUrl} seed={m.userId} size={20} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-caption text-foreground">{m.name || m.email}</span>
                 <span className="truncate text-[11px] text-muted-foreground-3">{m.email}</span>
@@ -84,6 +84,7 @@ export function FaceStack({
         <PersonAvatar
           key={p.userId}
           url={p.avatarUrl}
+          seed={p.userId}
           size={size}
           className={i > 0 ? `-ml-1.5 ring-[1.5px] ${ringClass}` : `ring-[1.5px] ${ringClass}`}
         />

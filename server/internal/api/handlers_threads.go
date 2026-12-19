@@ -796,10 +796,10 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if protocol.IsWorkstream(th) {
-		// A workstream's chat shows who sent each message and who is waiting (TON-228).
+	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
+		// A chat shows who sent each message (TON-228); a workstream also who is waiting.
 		fillTurnSenders(detail.Turns)
-		if s.coordinator != nil {
+		if s.coordinator != nil && protocol.IsWorkstream(th) {
 			detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
 		}
 	}
@@ -844,7 +844,7 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "thread history lookup failed")
 		return
 	}
-	if protocol.IsWorkstream(th) {
+	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
 		fillTurnSenders(page.Turns)
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -1523,6 +1523,9 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
 		return
 	}
+	if res.Turn != nil && protocol.UsesChatLayout(thread) {
+		res.Turn.SenderUserID = callerUserID // the chat draws who sent it (TON-228)
+	}
 	writeJSON(w, http.StatusCreated, res.Turn)
 }
 
@@ -1718,6 +1721,8 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
@@ -1868,9 +1873,11 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 		// A side thread never changed files; restoring would touch its parent's checkout.
 		in.RestoreFiles = false
 	}
-	res, err := s.coordinator.RewindTurn(r.Context(), threadID, turnID, in.RestoreFiles)
+	res, err := s.coordinator.RewindTurn(turn.WithSender(r.Context(), s.callerUserID(r)), threadID, turnID, in.RestoreFiles)
 	if err != nil {
 		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):

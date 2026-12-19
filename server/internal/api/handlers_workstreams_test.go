@@ -228,3 +228,46 @@ func TestWorkstreamMemberRemovalDropsQueueAndAccess(t *testing.T) {
 		t.Fatalf("members after removal: %v", got.EditorUserIDs)
 	}
 }
+
+func TestWorkstreamSharedHistoryAndGoalNarrow(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+	ws := f.teamWS.ID
+	if _, err := f.store.EnsureCloudTarget(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	th, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.CloudTargetID(ws), CreatedByUserID: f.creator.ID, Visibility: "private",
+		EditorUserIDs: []string{f.editor.ID}, Title: "WS", Harness: protocol.HarnessClaudeCode,
+		Status: protocol.ThreadStatusIdle, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "old"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creatorTurn, err := f.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: f.creator.ID, TurnIndex: 1, UserMessage: "mine", Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: f.editor.ID, TurnIndex: 2, UserMessage: "theirs", Status: protocol.TurnStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	// The editor can't rewrite (or rewind) the creator's message: the history is shared.
+	if rec := f.do(f.editorTok, ws, "POST", "/api/threads/"+th.ID+"/turns/"+creatorTurn.ID+"/edit", map[string]any{"message": "x"}); rec.Code != http.StatusForbidden || codeOf(rec) != "workstream_history_shared" {
+		t.Fatalf("edit other's: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.editorTok, ws, "POST", "/api/threads/"+th.ID+"/turns/"+creatorTurn.ID+"/rewind", map[string]any{}); rec.Code != http.StatusForbidden || codeOf(rec) != "workstream_history_shared" {
+		t.Fatalf("rewind other's: %d %s", rec.Code, rec.Body)
+	}
+	// The goal update keeps the session.
+	if err := f.store.UpdateThreadSessionID(ctx, th.ID, "sess-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(f.editorTok, ws, "PATCH", "/api/workstreams/"+th.ID, map[string]any{"goal": "new goal"}); rec.Code != http.StatusOK {
+		t.Fatalf("goal: %d %s", rec.Code, rec.Body)
+	}
+	got, _ := f.store.GetThread(ctx, th.ID)
+	if got.HarnessSessionID != "sess-1" || got.BotConfig.Workstream.Goal != "new goal" {
+		t.Fatalf("after goal: session %q goal %q", got.HarnessSessionID, got.BotConfig.Workstream.Goal)
+	}
+}

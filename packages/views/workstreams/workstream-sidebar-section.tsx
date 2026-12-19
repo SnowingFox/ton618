@@ -175,6 +175,7 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
                   <PersonAvatar
                     key={m.userId}
                     url={m.avatarUrl}
+                    seed={m.userId}
                     size={14}
                     className={cn("ring-[1.5px] ring-chrome", i > 0 && "-ml-1")}
                   />

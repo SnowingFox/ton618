@@ -15,6 +15,8 @@ import {
   TimerReset,
 } from "lucide-react";
 import {
+  useThread,
+  isWorkstream,
   isAdminPrincipal,
   useCloudConfig,
   useExtendCloudSandbox,
@@ -258,6 +260,13 @@ export function CloudFooterSummary({
 }): React.JSX.Element {
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
+  // A workstream and its crew never move to a device (the server refuses it too).
+  const captainQuery = useThread(thread.crewOfCaptain ? thread.captainId : undefined, {
+    enabled: Boolean(thread.crewOfCaptain && thread.captainId),
+    limitTurns: 1,
+    staleTime: 60_000,
+  });
+  const cloudOnly = isWorkstream(thread) || isWorkstream(captainQuery.data?.thread);
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
   const meta = live ? cloudStateMeta(live) : null;
   const sizes = config?.sizes ?? [];
@@ -378,7 +387,8 @@ export function CloudFooterSummary({
           <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
         </button>
-        {!readOnly && (
+        {/* A workstream (and its crew) runs only on Cloud: no way onto a device (TON-228). */}
+        {!readOnly && !cloudOnly && (
           <button
             type="button"
             data-slot="footer-switch-runtime"

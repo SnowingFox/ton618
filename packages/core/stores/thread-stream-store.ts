@@ -2811,6 +2811,9 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       const existingReal = nextTurns[realTurn.id];
       nextTurns[realTurn.id] = {
         ...realTurn,
+        // The send response may not carry the sender; keep the one turn_started or the
+        // optimistic bubble already had (workstreams draw it, TON-228).
+        senderUserId: realTurn.senderUserId ?? existingReal?.senderUserId ?? opt?.senderUserId,
         attachments:
           realTurn.attachments ?? existingReal?.attachments ?? opt?.attachments,
       };
