@@ -32,7 +32,7 @@ export function WorkstreamsPage(): React.JSX.Element {
       <TopBar
         title="Workstreams"
         actions={
-          <Button variant="primary" size="sm" onClick={openNewWorkstreamDialog}>
+          <Button variant="secondary" size="sm" onClick={openNewWorkstreamDialog}>
             <Plus aria-hidden="true" />
             New workstream
           </Button>
@@ -239,7 +239,7 @@ function EmptyWorkstreams(): React.JSX.Element {
         the room.
       </p>
       <Button
-        variant="primary"
+        variant="secondary"
         size="sm"
         className="mt-4"
         onClick={openNewWorkstreamDialog}
