@@ -75,7 +75,7 @@ function planPrice(plan: BillingPlan): string {
 
 function planFacts(plan: BillingPlan): { label: string; value: string }[] {
   return [
-    { label: "Machine min", value: plan.includedMachineMinutes > 0 ? formatCount(plan.includedMachineMinutes) : "—" },
+    { label: "Machine minutes", value: plan.includedMachineMinutes > 0 ? formatCount(plan.includedMachineMinutes) : "—" },
     { label: "Model credits", value: plan.includedModelMicros > 0 ? formatMicrosShort(plan.includedModelMicros) : "—" },
     { label: "Memory cap", value: plan.memoryCapGb > 0 ? `${formatCount(plan.memoryCapGb)} GB` : "—" },
     { label: "Max size", value: plan.maxSize || "—" },
@@ -215,7 +215,7 @@ function ChangePlanDialog({
                       </span>
                       <span className="truncate text-micro text-muted-foreground-2 tabular-nums">
                         {plan.includedMachineMinutes > 0
-                          ? `${formatCount(plan.includedMachineMinutes)} machine min · ${formatMicrosShort(plan.includedModelMicros)} model credits · ${formatCount(plan.memoryCapGb)} GB cap`
+                          ? `${formatCount(plan.includedMachineMinutes)} machine minutes · ${formatMicrosShort(plan.includedModelMicros)} model credits · ${formatCount(plan.memoryCapGb)} GB cap`
                           : plan.id === "enterprise"
                             ? "Custom allowances and limits"
                             : "Runs on purchased balance only"}
@@ -574,7 +574,7 @@ function UsageReportSection({ account }: { account: BillingAccount | undefined }
     },
     {
       key: "minutes",
-      header: "Machine min",
+      header: "Machine minutes",
       className: "w-[104px] text-right tabular-nums text-muted-foreground-1",
       cell: (b) => formatCount(b.machineMinutes),
     },
@@ -735,7 +735,7 @@ const LEDGER_COLUMNS: AdminColumn<LedgerEntry>[] = [
   },
   {
     key: "minutes",
-    header: "Machine min",
+    header: "Machine minutes",
     className: "w-[100px] text-right tabular-nums text-muted-foreground-1",
     skeleton: "w-10",
     cell: (e) => (e.machineMinutes !== 0 ? formatCount(e.machineMinutes) : <span className="text-muted-foreground-3">—</span>),

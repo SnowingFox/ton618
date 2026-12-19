@@ -663,7 +663,7 @@ func TestTopUpAndChangePlan(t *testing.T) {
 func TestDefaultPlanOnFirstUse(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
-	for _, plan := range []string{"", billing.PlanFree} {
+	for _, plan := range []string{"", billing.PlanFree, "platinum"} {
 		ws := newWorkspace(t, store)
 		l := newLedger(store, billing.Options{DefaultPlan: plan})
 		if a := account(t, l, ws); a.PlanID != billing.PlanFree || a.DefaultPlan != "" || !a.OfficialRoutes || !a.BillingEnforced || len(ledger(t, l, ws)) != 0 {

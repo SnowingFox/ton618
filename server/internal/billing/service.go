@@ -223,8 +223,8 @@ var _ Service = (*Ledger)(nil)
 
 // NewLedger builds the billing service over store.
 func NewLedger(store *db.DB, opts Options) *Ledger {
-	defaultPlan := strings.TrimSpace(opts.DefaultPlan)
-	if defaultPlan == PlanFree {
+	defaultPlan := strings.ToLower(strings.TrimSpace(opts.DefaultPlan))
+	if _, ok := planRank[defaultPlan]; !ok || defaultPlan == PlanFree {
 		defaultPlan = ""
 	}
 	l := &Ledger{

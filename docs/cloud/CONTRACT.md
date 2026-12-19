@@ -128,7 +128,7 @@ Threads:
 - `PATCH /threads/{id} {runOn: "cloud"}` is **Continue in cloud**. It is refused with 409 while a turn is live.
 - `Thread.runOn` is `"cloud"` for cloud threads. Their `targetId` is the workspace's virtual cloud target (`kind: "cloud"`), which `GET /targets` and every device list hide.
 
-Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included cloud hours.
+Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included machine minutes.
 
 ## Live updates
 

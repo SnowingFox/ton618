@@ -1,5 +1,10 @@
 import type { AuthProviders, BillingAccount } from "@ton618/core";
 
+/** A non-Free default is bundled only on servers that explicitly turn off enforcement. */
+export function hasIncludedPlan(account: Pick<BillingAccount, "defaultPlan" | "billingEnforced"> | undefined): boolean {
+  return account?.billingEnforced === false && Boolean(account.defaultPlan && account.defaultPlan !== "free");
+}
+
 /**
  * Whether self-serve checkout can take a payment on this server (TON-106). Servers without a
  * payment provider report "unavailable": checkout is 503 and nothing is granted, so the UI

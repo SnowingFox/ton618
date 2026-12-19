@@ -20,6 +20,7 @@ import {
   canManageBilling,
   openBillingExternalUrl,
 } from "../billing/billing-shared";
+import { hasIncludedPlan } from "../billing/billing-checkout-model";
 import { useNavigation } from "../navigation";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -41,12 +42,14 @@ export function BillingSettings(): React.JSX.Element {
     (billingParam === "success" || billingParam === "cancelled");
 
   const account = accountQuery.data;
+  const included = hasIncludedPlan(account);
+  const official = account?.officialRoutes !== false;
   const workspace = bootstrapQuery.data?.workspace;
   const canManage = canManageBilling(meQuery.data, workspace);
   const showReadOnlyNotice = !meQuery.isLoading && !canManage;
   // No payment provider on this server (TON-106): no buy buttons, one calm notice.
   const checkoutUnavailable = Boolean(account) && !billingCheckoutAvailable(account);
-  const canBuy = canManage && !checkoutUnavailable;
+  const canBuy = canManage && !included && billingCheckoutAvailable(account);
 
   const handleOpenStripePortal = () => {
     if (!canManage || billingPortal.isPending) return;
@@ -68,13 +71,23 @@ export function BillingSettings(): React.JSX.Element {
     }
   };
 
+  const billingDescription = [
+    "Plan",
+    "included machine minutes",
+    official ? "model credits" : "",
+    !included ? "balance" : "",
+    "and ledger.",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Billing"
-        description="Plan, included cloud hours, model credits, balance, and ledger."
+        description={billingDescription}
         actions={
-          canManage ? (
+          canManage && account && !included ? (
             <div className="flex flex-wrap items-center gap-2">
               {account?.stripeConfigured && account.hasStripeCustomer && (
                 <Button
@@ -117,7 +130,7 @@ export function BillingSettings(): React.JSX.Element {
         </div>
       )}
 
-      {showCheckoutBanner && (
+      {account && !included && showCheckoutBanner && (
         <div
           role="status"
           className={cn(
@@ -150,9 +163,9 @@ export function BillingSettings(): React.JSX.Element {
         </div>
       )}
 
-      {checkoutUnavailable && <BillingUnavailableNotice className="-mt-2" />}
+      {checkoutUnavailable && !included && <BillingUnavailableNotice className="-mt-2" />}
 
-      {showReadOnlyNotice && (
+      {showReadOnlyNotice && account && !included && (
         <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -176,25 +189,28 @@ export function BillingSettings(): React.JSX.Element {
       <PlanComparisonGrid
         plans={plansQuery.data}
         account={account}
-        loading={plansQuery.isLoading && !plansQuery.data}
+        loading={accountQuery.isLoading || plansQuery.isLoading}
         canManage={canManage}
         returnUrl="/settings/billing"
       />
 
-      <BillingPolicyCard
-        account={account}
-        workspace={workspace}
-        loading={accountQuery.isLoading}
-        canManage={canManage}
-      />
+      {!included && (
+        <BillingPolicyCard
+          account={account}
+          workspace={workspace}
+          loading={accountQuery.isLoading}
+          canManage={canManage}
+        />
+      )}
 
       <BillingLedgerTable title="Recent ledger" skeletonRows={6} />
 
       <AddCreditsDialog
-        open={addCreditsOpen}
+        open={canBuy && addCreditsOpen}
         onOpenChange={setAddCreditsOpen}
         stripeConfigured={Boolean(account?.stripeConfigured)}
-        available={!checkoutUnavailable}
+        available={canBuy}
+        official={official}
         returnUrl="/settings/billing"
       />
     </div>

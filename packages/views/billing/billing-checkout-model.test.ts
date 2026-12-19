@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { billingCheckoutAvailable, paidPlansAvailable } from "./billing-checkout-model";
+import { billingCheckoutAvailable, hasIncludedPlan, paidPlansAvailable } from "./billing-checkout-model";
 
 describe("billing checkout availability (TON-106)", () => {
   test("no payment provider: nothing to buy", () => {
@@ -25,5 +25,18 @@ describe("billing checkout availability (TON-106)", () => {
   test("loading: no buy buttons on the account, no flash on onboarding", () => {
     expect(billingCheckoutAvailable(undefined)).toBe(false);
     expect(paidPlansAvailable(undefined)).toBe(true);
+  });
+});
+
+describe("hasIncludedPlan (TON-214)", () => {
+  test("only true when billing is not enforced and defaultPlan is a paid tier", () => {
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "max" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "free" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "" })).toBe(false);
+    expect(hasIncludedPlan({})).toBe(false);
+    expect(hasIncludedPlan(undefined)).toBe(false);
   });
 });

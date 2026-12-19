@@ -46,6 +46,7 @@ import {
   PHONE_SHEET_HEADER,
   useIsPhone,
 } from "../settings/responsive";
+import { hasIncludedPlan } from "./billing-checkout-model";
 import { creditsNeeds, type CreditsNeed } from "./credits-model";
 import {
   BillingIntervalToggle,
@@ -130,7 +131,7 @@ export function FundingSheet({
   onFunded,
   onSwitchToLocal,
   returnUrl = "/settings/billing",
-}: FundingSheetProps): React.JSX.Element {
+}: FundingSheetProps): React.JSX.Element | null {
   const isPhone = useIsPhone();
   const platform = usePlatform();
   const nav = useOptionalNavigation();
@@ -187,7 +188,7 @@ export function FundingSheet({
       : "Cloud runs on a plan or a credit balance. Running locally on Desktop or an SSH devbox costs $0."
     : needsLlm
       ? "Official models are billed to your workspace's credits. Your own subscriptions, API keys, local devices and SSH devboxes stay free."
-      : "Choose a plan with included cloud hours or add a credit balance to run in the cloud. Running locally on Desktop or an SSH devbox costs $0.";
+      : "Choose a plan with included machine minutes or add a credit balance to run in the cloud. Running locally on Desktop or an SSH devbox costs $0.";
 
   const quickPlans = React.useMemo(() => {
     const source =
@@ -260,6 +261,8 @@ export function FundingSheet({
       },
     );
   };
+
+  if (hasIncludedPlan(account)) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -339,17 +342,19 @@ export function FundingSheet({
                     </div>
                     <dl className="flex flex-col gap-1 text-caption">
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt className="truncate text-muted-foreground-2">Machine min</dt>
+                        <dt className="truncate text-muted-foreground-2">Machine minutes</dt>
                         <dd className="shrink-0 font-medium text-foreground tabular-nums">
                           {formatCompactCount(plan.includedMachineMinutes)}
                         </dd>
                       </div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <dt className="truncate text-muted-foreground-2">Model credits</dt>
-                        <dd className="shrink-0 font-medium text-foreground tabular-nums">
-                          {formatMicrosShort(plan.includedModelMicros)}
-                        </dd>
-                      </div>
+                      {account?.officialRoutes !== false && (
+                        <div className="flex items-baseline justify-between gap-2">
+                          <dt className="truncate text-muted-foreground-2">Model credits</dt>
+                          <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                            {formatMicrosShort(plan.includedModelMicros)}
+                          </dd>
+                        </div>
+                      )}
                       <div className="flex items-baseline justify-between gap-2">
                         <dt className="truncate text-muted-foreground-2">Memory cap</dt>
                         <dd className="shrink-0 font-medium text-foreground tabular-nums">

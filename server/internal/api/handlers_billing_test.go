@@ -347,6 +347,59 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	}
 }
 
+func TestBillingIncludedPlanAndOfficialOffAPI(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	wsID := "api-incl-" + uuid.NewString()[:8]
+	if _, err := store.CreateWorkspace(ctx, protocol.Workspace{ID: wsID, Slug: wsID, Name: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+
+	ledger := billing.NewLedger(store, billing.Options{
+		NotEnforced:       true,
+		DefaultPlan:       billing.PlanMax,
+		OfficialRoutesOff: true,
+	})
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	cfg.Stripe = config.StripeConfig{}
+	cfg.BillingInstantTopUp = false
+	cfg.BillingEnforced = false
+	cfg.OfficialRoutesOff = true
+	srv := NewServer(Dependencies{Config: cfg, DB: store, Billing: ledger, Ledger: ledger})
+	router := srv.Router()
+	admin := &auth.Principal{Kind: auth.PrincipalUser, UserID: "u-admin", WorkspaceID: wsID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
+
+	// Usage summary read on a brand-new workspace seeds Max immediately.
+	rec := httptest.NewRecorder()
+	withPrincipal(router, admin).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/usage/summary", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("usage summary: %d %s", rec.Code, rec.Body)
+	}
+	var summary billing.UsageSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if summary.PlanID != billing.PlanMax || summary.PlanName != "Max" {
+		t.Fatalf("usage summary plan: %+v", summary)
+	}
+
+	// Billing account read reports Max, defaultPlan="max", billingEnforced=false, officialRoutes=false.
+	rec = httptest.NewRecorder()
+	withPrincipal(router, admin).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/billing/account", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account: %d %s", rec.Code, rec.Body)
+	}
+	var acct billing.AccountView
+	if err := json.Unmarshal(rec.Body.Bytes(), &acct); err != nil {
+		t.Fatalf("decode account: %v", err)
+	}
+	if acct.PlanID != billing.PlanMax || acct.DefaultPlan != billing.PlanMax || acct.BillingEnforced || acct.OfficialRoutes || acct.OutOfCredits {
+		t.Fatalf("included account: %+v", acct)
+	}
+}
+
 func jsonNumber(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
