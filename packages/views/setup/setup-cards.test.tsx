@@ -8,8 +8,8 @@ import { MagpieOnboardingRow } from "../onboarding/magpie-onboarding-row";
 
 const LOADED = { github: true, devices: true, subscription: true, threads: true };
 
-describe("Finish setting up card (TON-196, ref-2)", () => {
-  test("title, ×, 'n of N' progress, dashed glyphs and one outline action for the next step", () => {
+describe("Finish setting up card (TON-196, ref-2; TON-227)", () => {
+  test("title, ×, 'n of N' progress, dashed glyphs and one solid primary action for the next step", () => {
     const progress = resolveSetupProgress(
       {
         github: { appConfigured: true, installations: [{ id: 1 } as never] },
@@ -30,9 +30,9 @@ describe("Finish setting up card (TON-196, ref-2)", () => {
     expect(html).toContain("Start your first thread");
     expect((html.match(/border-dashed/g) ?? []).length).toBe(3);
     expect(html).toContain('data-step="github" data-done="true"');
-    // The one action is the next undone step, as an outline button (never the solid primary).
+    // The one action is the next undone step, as the solid primary CTA (TON-227).
     expect(html).toContain(">Add a device</button>");
-    expect(html).not.toContain('data-variant="primary"');
+    expect(html).toContain('data-variant="primary"');
   });
 
   test("everything done: no action button", () => {

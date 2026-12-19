@@ -20,17 +20,29 @@ describe("decision primary (TON-181)", () => {
     expect(decisionPrimary).toEqual({ variant: "primary", shape: "pill" });
   });
 
-  test("the black primary is used only for decision cards and rows (no black buttons elsewhere)", () => {
+  test("the solid primary is used only for decision cards/rows and onboarding setup CTA", () => {
     const allowed = new Set([
+      // Outcome decision cards & rows (TON-181, TON-226, TON-227)
       "outcomes/decision-primary.ts",
       "outcomes/budget-decision.tsx",
       "outcomes/outcome-action-card.tsx",
       "outcomes/outcome-detail.tsx",
-      // Accept on a workspace invite link is that page's one decision (TON-197 brief).
+      // Thread decision cards/trays: tool approval, plan approval, agent questions (TON-227)
+      "thread/approval-card.tsx",
+      "thread/approval-tray.tsx",
+      "thread/plan-card.tsx",
+      "thread/plan-tray.tsx",
+      "thread/question-tray.tsx",
+      // Captain-drafted automation approval (TON-227)
+      "automations/automation-detail-page.tsx",
+      // Onboarding: workspace invite Accept (TON-197) + Finish setting up next-step CTA (TON-227)
       "onboarding/invite-link-page.tsx",
+      "setup/setup-checklist.tsx",
     ]);
+    const primaryPattern =
+      /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;
     const offenders = sources(ROOT)
-      .filter((f) => /variant="primary"|variant=\{"primary"\}|decisionPrimary\b/.test(readFileSync(f, "utf8")))
+      .filter((f) => primaryPattern.test(readFileSync(f, "utf8")))
       .map((f) => relative(ROOT, f))
       .filter((f) => !allowed.has(f));
     expect(offenders).toEqual([]);

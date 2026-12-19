@@ -149,6 +149,11 @@
 
   /* Accent & semantic tokens */
   --primary: oklch(20% 0.004 270);
+  /* Solid primary button texture (TON-227, Capy solid): crisp darker edge, 1px top inset sheen
+   * and a subtle charcoal lift on hover so near-black graphite still gives clear hover feedback. */
+  --primary-hover: color-mix(in oklch, var(--primary) 90%, white);
+  --primary-border: color-mix(in oklch, var(--primary) 80%, black);
+  --primary-highlight: oklch(100% 0 0 / 0.12);
   --primary-ink: oklch(24% 0.004 270);
   --primary-soft: oklch(0% 0 0 / 0.06);
   --primary-soft-hover: oklch(0% 0 0 / 0.1);
@@ -297,6 +302,9 @@
   --border-3: oklch(100% 0 0 / 0.16);
 
   --primary: oklch(93% 0.003 270);
+  --primary-hover: color-mix(in oklch, var(--primary) 92%, black);
+  --primary-border: color-mix(in oklch, var(--primary) 80%, black);
+  --primary-highlight: oklch(100% 0 0 / 0.55);
   --primary-ink: oklch(90% 0.003 270);
   --primary-text: oklch(14% 0.003 270);
   --primary-soft: oklch(100% 0 0 / 0.09);

@@ -6,7 +6,7 @@ import {
   type ApprovalBlock,
   type ApprovalDecision,
 } from "@ton618/core";
-import { ApprovalStack, cn, toast } from "@ton618/ui";
+import { ApprovalStack, Button, cn, toast } from "@ton618/ui";
 
 export interface ApprovalTrayProps {
   threadId: string;
@@ -79,7 +79,7 @@ export function ApprovalTray({
         decision,
       },
       {
-        onSettled: () => setBusyId(null),
+        onSettled: () => setBusyId((curr) => (curr === item.approvalId ? null : curr)),
         onError: (err) => toast.error(err.message),
       },
     );
@@ -174,30 +174,37 @@ export function ApprovalTray({
                 <span />
               )}
               <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="default"
+                  shape="pill"
                   disabled={disabled}
                   onClick={() => handleDecision(item, "deny")}
-                  className="inline-flex h-8 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-destructive-soft/45 hover:text-destructive disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                  className="hover:bg-destructive-soft/55 hover:text-destructive"
                 >
                   Deny
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="outline"
+                  size="default"
+                  shape="pill"
                   disabled={disabled}
                   onClick={() => handleDecision(item, "approve_for_session")}
-                  className="inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Allow for session
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="primary"
+                  size="default"
+                  shape="pill"
                   disabled={disabled}
                   onClick={() => handleDecision(item, "approve")}
-                  className="inline-flex h-8 cursor-pointer items-center rounded-full border-[0.5px] border-border-3 bg-transparent px-4 text-[13px] font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Allow
-                </button>
+                </Button>
               </div>
             </div>
           </div>
