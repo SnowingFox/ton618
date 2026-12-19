@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   Check,
-  ChevronRight,
   Copy,
   FileCode2,
   History,
@@ -50,7 +49,7 @@ import {
   usePresence,
   fieldFocusWithin,
 } from "@ton618/ui";
-import { formatDurationMs, formatRelativeTimeAgo } from "../common/format";
+import { formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
 import {
   extractClipboardFiles,
@@ -91,6 +90,8 @@ import {
   chatBubbleClass,
   useChatRoom,
 } from "../workstreams/chat-presentation";
+import { ChatMessageActions } from "./chat-message-actions";
+import { ChatTraceDialog } from "./chat-trace-dialog";
 import {
   countSteps,
   messageOrigin,
@@ -593,45 +594,26 @@ function ChatCaptainFrame({
   room,
   working,
   folded,
-  stepsOpen,
-  onStepsOpenChange,
   stepCount,
   durationMs,
+  turnId,
   children,
 }: {
   room: ReturnType<typeof useChatRoom>;
   working: boolean;
   folded: boolean;
-  stepsOpen: boolean;
-  onStepsOpenChange: (open: boolean) => void;
   stepCount: number;
   durationMs?: number;
+  turnId: string;
   children: React.ReactNode;
 }): React.JSX.Element {
   if (!room) {
     return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
   }
-  const duration = formatDurationMs(durationMs);
   return (
     <ChatCaptainColumn room={room} working={working}>
       {folded && stepCount > 0 && (
-        <button
-          type="button"
-          data-slot="chat-show-steps"
-          aria-expanded={stepsOpen}
-          onClick={() => onStepsOpenChange(!stepsOpen)}
-          className="-ml-1 inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1 text-micro text-muted-foreground-2 outline-none transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", stepsOpen && "rotate-90")}
-          />
-          <span>{stepsOpen ? "Hide steps" : "Show steps"}</span>
-          <span className="text-muted-foreground-3 tabular-nums">
-            · {stepCount} {stepCount === 1 ? "step" : "steps"}
-            {duration ? ` · ${duration}` : ""}
-          </span>
-        </button>
+        <ChatTraceDialog turnId={turnId} stepCount={stepCount} durationMs={durationMs} />
       )}
       {children}
     </ChatCaptainColumn>
@@ -698,8 +680,6 @@ export const TurnView = React.memo(function TurnView({
     () => (room ? resolveChatPerson(turnSenderId(turn, room.viewerId), room.members, room.viewerId) : null),
     [room, turn],
   );
-  const [chatStepsOpen, setChatStepsOpen] = React.useState(false);
-
   const [copiedUser, setCopiedUser] = React.useState(false);
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState(false);
@@ -1265,34 +1245,14 @@ export const TurnView = React.memo(function TurnView({
               origin={chatOrigin}
               timestamp={timestampLabel || undefined}
               actions={
-                <div
-                  data-slot="user-message-actions"
-                  className={cn(
-                    "mt-0.5 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100",
-                    chatSender.isYou ? "flex-row-reverse" : "flex-row",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={handleCopyPrompt}
-                    aria-label="Copy message"
-                    title="Copy message"
-                    className={MESSAGE_ACTION_CLASS}
-                  >
-                    {copiedUser ? <Check className="size-[13px]" /> : <Copy className="size-[13px]" />}
-                  </button>
-                  {!readOnly && chatSender.isYou && !chatOrigin?.via && (
-                    <button
-                      type="button"
-                      onClick={startEditingUser}
-                      aria-label="Edit message"
-                      title="Edit message"
-                      className={MESSAGE_ACTION_CLASS}
-                    >
-                      <Pencil className="size-[13px]" />
-                    </button>
-                  )}
-                </div>
+                <ChatMessageActions
+                  threadId={threadId}
+                  turnId={turn.id}
+                  text={userMessageText}
+                  isMine={chatSender.isYou}
+                  readOnly={readOnly || Boolean(chatOrigin?.via)}
+                  onEdit={startEditingUser}
+                />
               }
             >
               <div
@@ -1411,10 +1371,9 @@ export const TurnView = React.memo(function TurnView({
         room={room}
         working={Boolean(isActiveTurn || turn.status === "running" || turn.status === "queued")}
         folded={chatFolded}
-        stepsOpen={chatStepsOpen}
-        onStepsOpenChange={setChatStepsOpen}
         stepCount={chatStepCount}
         durationMs={durationMs}
+        turnId={turn.id}
       >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
@@ -1487,7 +1446,7 @@ export const TurnView = React.memo(function TurnView({
             <React.Fragment key={seg.id}>
               {/* Chronological work & subagent waves in true creation order */}
               {seg.chunks.map((chunk, chunkIdx) => {
-                if (chatFolded && !chatStepsOpen) return null;
+                if (chatFolded) return null;
                 if (chunk.kind === "subagents") {
                   return (
                     <SubagentGroup

@@ -1,0 +1,135 @@
+import * as React from "react";
+import {
+  Check,
+  Copy,
+  Ellipsis,
+  Hash,
+  MessageCircleReply,
+  Pencil,
+  SmilePlus,
+} from "lucide-react";
+import { useComposerStore } from "@ton618/core";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  IconButton,
+  MenuItem,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  copyText,
+  toast,
+} from "@ton618/ui";
+import { ChatTraceDialog } from "./chat-trace-dialog";
+
+const EMOJIS = ["👍", "❤️", "🎉", "👀", "✅", "😂"] as const;
+
+export interface ChatMessageActionsProps {
+  threadId: string;
+  turnId: string;
+  text: string;
+  isMine?: boolean;
+  readOnly?: boolean;
+  onEdit?: () => void;
+}
+
+/** Capy-style hover actions shared by human chat bubbles. */
+export function ChatMessageActions({
+  threadId,
+  turnId,
+  text,
+  isMine = false,
+  readOnly = false,
+  onEdit,
+}: ChatMessageActionsProps): React.JSX.Element {
+  const restoreDraft = useComposerStore((state) => state.restoreDraft);
+  const [copied, setCopied] = React.useState(false);
+  const [reaction, setReaction] = React.useState<string | null>(null);
+  const [traceOpen, setTraceOpen] = React.useState(false);
+
+  const copyMessage = async () => {
+    if (await copyText(text)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }
+  };
+
+  const reply = () => {
+    const quote = text
+      .trim()
+      .split("\n")
+      .map((line) => (line ? `> ${line}` : ">"))
+      .join("\n");
+    restoreDraft(threadId, `${quote}\n\n`);
+    toast.success("Quote added to composer");
+  };
+
+  const copyLink = async () => {
+    const base = typeof window === "undefined" ? "" : window.location.href.split("#")[0];
+    if (await copyText(`${base}#turn-${turnId}`)) toast.success("Copied message link");
+  };
+
+  const copyId = async () => {
+    if (await copyText(turnId)) toast.success("Copied message ID");
+  };
+
+  return (
+    <div
+      data-slot="chat-message-actions"
+      className={`flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 focus-within:opacity-100 ${
+        isMine ? "flex-row-reverse" : "flex-row"
+      }`}
+    >
+      <Popover>
+        <PopoverTrigger
+          render={<IconButton label="React to message" tooltip="React" size="icon-xs" />}
+        >
+          {reaction ? <span className="text-[12px] leading-none">{reaction}</span> : <SmilePlus className="size-3" />}
+        </PopoverTrigger>
+        <PopoverContent className="w-auto flex-row gap-1 p-1.5" align={isMine ? "end" : "start"}>
+          {EMOJIS.map((emoji) => (
+            <IconButton
+              key={emoji}
+              label={`React ${emoji}`}
+              size="icon-xs"
+              variant={reaction === emoji ? "secondary" : "ghost"}
+              className="text-[13px]"
+              onClick={() => setReaction((current) => (current === emoji ? null : emoji))}
+            >
+              <span aria-hidden="true">{emoji}</span>
+            </IconButton>
+          ))}
+        </PopoverContent>
+      </Popover>
+      <IconButton label="Reply to message" tooltip="Reply" size="icon-xs" onClick={reply}>
+        <MessageCircleReply className="size-3" />
+      </IconButton>
+      <IconButton label="Copy message" tooltip="Copy" size="icon-xs" onClick={() => void copyMessage()}>
+        {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+      </IconButton>
+      {!readOnly && isMine && onEdit ? (
+        <IconButton label="Edit message" tooltip="Edit" size="icon-xs" onClick={onEdit}>
+          <Pencil className="size-3" />
+        </IconButton>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<IconButton label="More message actions" tooltip="More" size="icon-xs" />}>
+          <Ellipsis className="size-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44">
+          <MenuItem leading={<Copy className="size-3.5" />} onSelect={() => void copyLink()}>
+            Copy link
+          </MenuItem>
+          <MenuItem leading={<Hash className="size-3.5" />} onSelect={() => void copyId()}>
+            Copy message ID
+          </MenuItem>
+          <MenuItem leading={<SmilePlus className="size-3.5" />} onSelect={() => setTraceOpen(true)}>
+            View trace
+          </MenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ChatTraceDialog turnId={turnId} open={traceOpen} onOpenChange={setTraceOpen} />
+    </div>
+  );
+}
