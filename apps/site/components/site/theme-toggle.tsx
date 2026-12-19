@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Moon, Sun } from "lucide-react"
+import { IconButton } from "@ton618/ui"
 import { cn } from "cn"
 
 const KEY = "ton618-site-theme"
@@ -26,10 +27,10 @@ export function ThemeToggle({ className }: { className?: string }) {
   }
 
   return (
-    <button
-      type="button"
+    <IconButton
+      size="icon-sm"
+      label={dark ? "Switch to light theme" : "Switch to dark theme"}
       onClick={toggle}
-      aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
       className={cn(
         "grid size-8 place-items-center rounded-[4px] text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",
         className
@@ -38,6 +39,6 @@ export function ThemeToggle({ className }: { className?: string }) {
       {/* Both icons render from the first paint; CSS picks one, so nothing pops in. */}
       <Sun aria-hidden className="hidden size-[15px] dark:block" />
       <Moon aria-hidden className="size-[15px] dark:hidden" />
-    </button>
+    </IconButton>
   )
 }
