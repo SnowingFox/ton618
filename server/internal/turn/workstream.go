@@ -238,6 +238,7 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 			// It can never start as sent (an invalid attachment, a sender who left, a device rule):
 			// drop it, say so in the log, clear any chat typing reaction / notify chat, and try the next run.
 			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
+			queuedRetries.Delete(run[0].ID)
 			if input.Source != nil {
 				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
 			}
@@ -250,12 +251,19 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 				if n := noteQueuedRetry(run[0].ID); n > maxQueuedRunRetries {
 					log.Printf("workstream %s: queued message from %s dropped after %d failed starts: %v", threadID, input.UserID, n-1, err)
 					queuedRetries.Delete(run[0].ID)
+					if input.Source != nil {
+						c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
+					}
 					c.broadcastQueue(ctx, thread)
 					continue
 				}
 			}
 			if rqErr := qs.RequeueThreadMessages(context.WithoutCancel(ctx), thread.WorkspaceID, run); rqErr != nil {
 				log.Printf("workstream %s: requeue failed: %v", threadID, rqErr)
+				queuedRetries.Delete(run[0].ID)
+				if input.Source != nil {
+					c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, rqErr.Error())
+				}
 			} else if !errors.Is(err, ErrTurnAlreadyActive) {
 				log.Printf("workstream %s: queued message kept for a retry: %v", threadID, err)
 			}
