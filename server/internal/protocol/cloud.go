@@ -688,7 +688,7 @@ type CloudUsage struct {
 	// Series per bucket (same length and order as UsageSummary.buckets).
 	SecondsSeries []int64 `json:"secondsSeries"`
 	MicrosSeries  []int64 `json:"microsSeries"`
-	// IncludedSeconds / IncludedRemaining: the plan's included cloud hours this period (0 = none).
+	// IncludedSeconds / IncludedRemaining: the plan's included machine minutes this period, in seconds (0 = none).
 	IncludedSeconds   int64 `json:"includedSeconds"`
 	IncludedRemaining int64 `json:"includedRemaining"`
 }

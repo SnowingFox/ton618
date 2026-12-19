@@ -137,7 +137,9 @@ type AccountView struct {
 	AwakeMemoryGB          int       `json:"awakeMemoryGb"`
 	// BillingEnforced: this server charges credits (hosted ton618). False on a self-hosted
 	// server, where nothing is gated and OutOfCredits is always false (TON-92).
-	BillingEnforced bool `json:"billingEnforced"`
+	BillingEnforced bool   `json:"billingEnforced"`
+	DefaultPlan     string `json:"defaultPlan"`
+	OfficialRoutes  bool   `json:"officialRoutes"`
 	// OutOfCredits: billing is enforced, the workspace doesn't overdraw, and included machine
 	// minutes, included model credits and balance are all used up. It only ever limits what
 	// ton618 bills (Official models and cloud machines), never a user's own subscription or key.
@@ -190,6 +192,9 @@ type Options struct {
 	// The zero value enforces, as a hosted ton618 does: credits gate Official models and
 	// cloud machines.
 	NotEnforced bool
+	// DefaultPlan applies only to Free accounts with no previous change or grant.
+	DefaultPlan       string
+	OfficialRoutesOff bool
 }
 
 // Ledger implements Service on the billing tables: lazy monthly periods, drawdown
@@ -207,6 +212,8 @@ type Ledger struct {
 	windDown         time.Duration
 	stripeConfigured bool
 	enforce          bool
+	defaultPlan      string
+	officialRoutes   bool
 	notifier         *throttle
 	// cloud reports whether Cloud is on (SetCloudEnabled): the usage summary's Cloud block.
 	cloud cloudGate
@@ -216,6 +223,10 @@ var _ Service = (*Ledger)(nil)
 
 // NewLedger builds the billing service over store.
 func NewLedger(store *db.DB, opts Options) *Ledger {
+	defaultPlan := strings.TrimSpace(opts.DefaultPlan)
+	if defaultPlan == PlanFree {
+		defaultPlan = ""
+	}
 	l := &Ledger{
 		store:            store,
 		sizes:            append([]Size(nil), opts.Sizes...),
@@ -225,6 +236,8 @@ func NewLedger(store *db.DB, opts Options) *Ledger {
 		windDown:         opts.WindDown,
 		stripeConfigured: opts.StripeConfigured,
 		enforce:          !opts.NotEnforced,
+		defaultPlan:      defaultPlan,
+		officialRoutes:   !opts.OfficialRoutesOff,
 	}
 	if l.sink == nil {
 		l.sink = telemetry.NoopSink{}
@@ -335,6 +348,13 @@ func (l *Ledger) withAccount(ctx context.Context, workspaceID string, fn lockedF
 				return fmt.Errorf("billing plan %q: %w", acct.PlanID, err)
 			}
 			now := l.now().UTC()
+			// Most sign-ups already have a Free row. Seed under its lock before the first
+			// read or debit, including rows lazily created by EnsureBillingAccount below.
+			if l.defaultPlan != "" && acct.PlanID == PlanFree {
+				if err := l.seedPlanLocked(ctx, tx, &acct, &plan, l.defaultPlan, now); err != nil {
+					return err
+				}
+			}
 			if err := l.rollover(ctx, tx, &acct, plan, now); err != nil {
 				return err
 			}
@@ -407,10 +427,10 @@ func (l *Ledger) insertPlanGrant(ctx context.Context, tx *db.BillingTx, workspac
 }
 
 // current returns the account and plan, rolling the period over (under the lock) only when
-// it has ended or the account doesn't exist yet.
+// it has ended, the account doesn't exist yet or a server default may apply.
 func (l *Ledger) current(ctx context.Context, workspaceID string) (db.BillingAccount, db.BillingPlan, error) {
 	acct, err := l.store.GetBillingAccount(ctx, workspaceID)
-	if err == nil && l.now().Before(acct.PeriodEnd) {
+	if err == nil && l.now().Before(acct.PeriodEnd) && !(l.defaultPlan != "" && acct.PlanID == PlanFree) {
 		plan, perr := l.store.GetBillingPlan(ctx, acct.PlanID)
 		if perr != nil {
 			return db.BillingAccount{}, db.BillingPlan{}, fmt.Errorf("billing plan %q: %w", acct.PlanID, perr)
@@ -474,6 +494,8 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 		StripeSubscriptionID:   a.StripeSubscriptionID,
 		AwakeMemoryGB:          awake,
 		BillingEnforced:        l.enforce,
+		DefaultPlan:            l.defaultPlan,
+		OfficialRoutes:         l.officialRoutes,
 		OutOfCredits: !l.mayOverdraw(a) &&
 			remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0,
 		UpdatedAt: a.UpdatedAt,
@@ -1122,23 +1144,33 @@ func (l *Ledger) SeedDefaultPlan(ctx context.Context, workspaceID, planID string
 	if planID == "" || planID == PlanFree {
 		return nil
 	}
-	newPlan, err := l.store.GetBillingPlan(ctx, planID)
+	return l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		return l.seedPlanLocked(ctx, tx, a, p, planID, now)
+	})
+}
+
+// Never replace a previous grant or an explicit downgrade, including on restart.
+func (l *Ledger) seedPlanLocked(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, planID string, now time.Time) error {
+	if a.PlanID != PlanFree {
+		return nil
+	}
+	for _, kind := range []string{EntryPlanChange, EntryPlanGrant} {
+		if changed, err := tx.LedgerHasEntryType(ctx, kind); err != nil || changed {
+			return err
+		}
+	}
+	newPlan, err := tx.Plan(ctx, planID)
 	if errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("%w: %q", ErrUnknownPlan, planID)
 	}
 	if err != nil {
 		return err
 	}
-	return l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
-		if a.PlanID != PlanFree {
-			return nil
-		}
-		changed, err := tx.LedgerHasEntryType(ctx, EntryPlanChange)
-		if err != nil || changed {
-			return err
-		}
-		return l.applyPlan(ctx, tx, a, *p, newPlan, Actor{Kind: "system"}, fmt.Sprintf("Default plan: %s", newPlan.Name), now)
-	})
+	if err := l.applyPlan(ctx, tx, a, *p, newPlan, Actor{Kind: "system"}, "Default plan: "+newPlan.Name, now); err != nil {
+		return err
+	}
+	*p = newPlan
+	return nil
 }
 
 // ListLedger returns ledger entries newest first; before pages below an entry id.

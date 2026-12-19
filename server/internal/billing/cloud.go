@@ -17,8 +17,8 @@ import (
 )
 
 // Cloud billing (TON-203, owner decision D5): sandbox running time is billed per second at the
-// provider's rates with no margin. A plan's included machine minutes are its "included cloud
-// hours": minutes of one unit (1 vCPU / 4 GiB), the same allowance machines draw from. A
+// provider's rates with no margin. A plan's included machine minutes are minutes of one
+// unit (1 vCPU / 4 GiB), the same allowance machines draw from. A
 // sandbox draws included minutes first (rounded up per sandbox, never per window), then its
 // cost comes from included model credits, then balance. Paused time is free.
 
@@ -54,7 +54,7 @@ var _ sandbox.Billing = (*CloudBilling)(nil)
 func NewCloudBilling(l *Ledger) *CloudBilling { return &CloudBilling{l: l} }
 
 // AdmitSandbox checks the workspace may start or resume a sandbox: always on a server that
-// doesn't enforce billing; otherwise it needs included cloud minutes, included model credits
+// doesn't enforce billing; otherwise it needs included machine minutes, included model credits
 // or balance left (overdraft accounts always pass).
 func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID string) (bool, string, string) {
 	if c == nil || c.l == nil || !c.l.enforce {
@@ -68,7 +68,7 @@ func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID string) (bo
 	if !l.mayOverdraw(acct) &&
 		remainingMinutes(acct, plan) <= 0 && remainingModel(acct, plan) <= 0 && acct.BalanceMicros <= 0 {
 		a := l.deny(workspaceID, protocol.CloudErrOutOfCredits,
-			fmt.Sprintf("Out of credits: included cloud hours and credits are used up until %s. Add balance to keep using Cloud",
+			fmt.Sprintf("Out of credits: included machine minutes and credits are used up until %s. Add balance to keep using Cloud",
 				acct.PeriodEnd.Format("Jan 2")),
 			map[string]any{"kind": "cloud"})
 		return false, a.Code, a.Message
@@ -275,7 +275,7 @@ type cloudSummary struct {
 }
 
 // BuildCloudUsage aggregates metered sandbox rows into the summary's Cloud block, aligned with
-// the buckets that start at starts. Included cloud hours are reported in seconds of one unit
+// the buckets that start at starts. Included machine minutes are reported in seconds of one unit
 // (1 vCPU / 4 GiB), shared with machines.
 func BuildCloudUsage(starts []time.Time, to time.Time, rows []db.CloudUsageRow, sandboxes int, a db.BillingAccount, p db.BillingPlan) *protocol.CloudUsage {
 	n := len(starts)

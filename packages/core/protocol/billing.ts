@@ -42,6 +42,10 @@ export interface BillingAccount {
    * server: nothing is gated and `outOfCredits` is always false. Older servers omit it.
    */
   billingEnforced?: boolean;
+  /** Server default for untouched workspaces. Empty when new workspaces start on Free. */
+  defaultPlan?: string;
+  /** Older servers always offered Official routes. */
+  officialRoutes?: boolean;
   /**
    * True when billing is enforced, the workspace doesn't overdraw, and included allowances and
    * balance are exhausted. Only Official models and cloud machines are affected; a user's own
