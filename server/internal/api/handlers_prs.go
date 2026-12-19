@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -503,13 +504,17 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	// The GitHub App first (server-side, no gh, no online device); the gh CLI on the project's
-	// target stays the fallback for repositories no installation covers.
+	// The GitHub App first (server-side, no gh, no online device); GitLab / self-hosted hosts via
+	// the project creator's sealed token next; the gh CLI on the project's target stays the fallback.
 	if slug := projectRepoSlug(proj); slug != "" {
 		if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
 			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
 			return
 		}
+	}
+	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: repo, PullRequests: prs})
+		return
 	}
 	if isCloudProject(proj) {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
@@ -548,8 +553,8 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		cancel()
 	}
-	// The project's repository through the GitHub App: works while the machine sleeps and
-	// with no gh anywhere.
+	// The project's repository through the GitHub App or GitLab provider: works while the machine
+	// sleeps and with no gh anywhere.
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
 			if slug := projectRepoSlug(proj); slug != "" {
@@ -558,6 +563,11 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 					return
 				}
+			}
+			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: repo,
+					BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
+				return
 			}
 		}
 	}
@@ -592,6 +602,8 @@ func botPRLinkKeys(link db.BotLinkedPR) []string {
 		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
 			keys = append(keys, prRepoNumberKey(m[1]+"/"+m[2], n))
 		}
+	} else if ref, ok := githost.ParseChangeRequestURL(link.PRURL); ok {
+		keys = append(keys, prRepoNumberKey(ref.RepoPath, ref.Number))
 	}
 	return keys
 }
@@ -767,6 +779,11 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		repo := ""
 		if info, iErr := s.db.GetProjectRepoInfo(ctx, projectID); iErr == nil {
 			repo, _ = parseGitHubRepoFromURL(info.RepoURL)
+			if repo == "" && strings.TrimSpace(info.RepoURL) != "" {
+				if ref, perr := githost.ParseURL(info.RepoURL); perr == nil {
+					repo = ref.RepoPath
+				}
+			}
 		}
 		projectRepoCache[projectID] = repo
 		return repo
@@ -807,7 +824,23 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	// Every project repository the bot and its crew work in, through the GitHub App first.
+	// Every GitHub project repository the bot and its crew work in, through the GitHub App first.
+	prDedupKey := func(pr protocol.PullRequestInfo) string {
+		if strings.TrimSpace(pr.FullRepo) == "" {
+			return strings.TrimSpace(pr.URL)
+		}
+		host := strings.ToLower(strings.TrimSpace(pr.Host))
+		if host == "" {
+			host = "github.com"
+		}
+		return host + "/" + strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
+	}
+	projectGitHubSlug := func(projectID string) string {
+		if proj, ok := getProject(projectID); ok {
+			return projectRepoSlug(proj)
+		}
+		return ""
+	}
 	appRepos := map[string]bool{}
 	addAppPRs := func(slug string) {
 		key := strings.ToLower(slug)
@@ -820,16 +853,43 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, pr := range prs {
-			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
+			prKey := prDedupKey(pr)
 			if !seenPRs[prKey] {
 				seenPRs[prKey] = true
 				combined = append(combined, pr)
 			}
 		}
 	}
-	addAppPRs(projectRepo(bot.ProjectID))
-	for _, cb := range crewBranches {
-		addAppPRs(cb.repo)
+	addAppPRs(projectGitHubSlug(bot.ProjectID))
+	for _, th := range crew {
+		addAppPRs(projectGitHubSlug(th.ProjectID))
+	}
+	// Also fetch GitLab / self-hosted MRs for any non-GitHub projects the bot or crew work in.
+	seenHostProjects := map[string]bool{}
+	addHostProjectMRs := func(projectID string) {
+		if projectID == "" || seenHostProjects[projectID] {
+			return
+		}
+		seenHostProjects[projectID] = true
+		proj, ok := getProject(projectID)
+		if !ok {
+			return
+		}
+		prs, _, handled := s.nonGitHubProjectMRs(ctx, proj, s.callerUserID(r), refresh)
+		if !handled {
+			return
+		}
+		for _, pr := range prs {
+			prKey := prDedupKey(pr)
+			if !seenPRs[prKey] {
+				seenPRs[prKey] = true
+				combined = append(combined, pr)
+			}
+		}
+	}
+	addHostProjectMRs(bot.ProjectID)
+	for _, th := range crew {
+		addHostProjectMRs(th.ProjectID)
 	}
 
 	rootRepo := make(map[string]string, len(roots))
@@ -841,10 +901,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		prs, repo := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
 		rootRepo[root.targetID+"\x00"+root.cwd] = repo
 		for _, pr := range prs {
-			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
-			if strings.TrimSpace(pr.FullRepo) == "" {
-				prKey = strings.TrimSpace(pr.URL)
-			}
+			prKey := prDedupKey(pr)
 			if seenPRs[prKey] {
 				continue
 			}

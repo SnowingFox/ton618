@@ -736,11 +736,18 @@ const extractPRUrlFromGhOutput = (stdout: string): string | undefined => {
 
 type LayerView = LocalLayer | (import('@ton618/core/protocol').BotStackLayer);
 
-/** owner/name of the origin remote when it is on github.com. */
-const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+/** raw origin remote URL (if configured). */
+const originRemoteUrl = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
   const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
   if (res.exitCode !== 0) return undefined;
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(res.stdout.trim());
+  return res.stdout.trim() || undefined;
+};
+
+/** owner/name of the origin remote when it is on github.com. */
+const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+  const raw = await originRemoteUrl(runtime);
+  if (!raw) return undefined;
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(raw);
   return m ? `${m[1]}/${m[2]}` : undefined;
 };
 
@@ -924,10 +931,41 @@ export const runPRsCommand = async (
       let prUrl: string | undefined;
       let via = 'app';
       const head = await currentBranchOf(runtime);
+      const originUrl = await originRemoteUrl(runtime);
       const repoSlug = await originRepoSlug(runtime);
       const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
-      let fallbackToGh = !head || (!repoSlug && !threadId);
-      if (!fallbackToGh) {
+      const isNonGitHubOrigin = Boolean(originUrl && !repoSlug);
+      let fallbackToGh = false;
+      if (isNonGitHubOrigin) {
+        if (!head) {
+          throw new SilentError('Could not determine the current git branch for creating a merge request.');
+        }
+        try {
+          const res = await client.createGitHostPull({
+            repoUrl: originUrl,
+            threadId,
+            head,
+            base: baseBranch || (await defaultBaseOf(runtime)) || 'main',
+            title,
+            body,
+            draft: options.draft === true,
+          });
+          prUrl = res.pullRequest.htmlUrl;
+          via = res.via;
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          const details = (err as { details?: { pullRequest?: { htmlUrl?: string } } }).details;
+          if (code === 'pr_exists' && details?.pullRequest?.htmlUrl) {
+            prUrl = details.pullRequest.htmlUrl;
+            via = 'existing';
+          } else {
+            throw new SilentError(`Creating the merge request failed: ${(err as Error).message}`);
+          }
+        }
+      } else {
+        fallbackToGh = !head || (!repoSlug && !threadId);
+      }
+      if (!isNonGitHubOrigin && !fallbackToGh) {
         try {
           const res = await client.createGitHubPull({
             repo: repoSlug,

@@ -537,4 +537,66 @@ describe('ton prs CLI commands', () => {
     expect(ghCalls[0]?.slice(0, 2)).toEqual(['pr', 'create']);
     expect(JSON.parse(output.stdout).via).toBe('gh');
   });
+
+  test('`ton prs create` routes GitLab / self-hosted origins through /api/git-hosts/pulls', async () => {
+    const ghCalls: string[][] = [];
+    const runGit: RunGit = async (args) => {
+      if (args[0] === 'rev-parse') return { stdout: 'origin/feat/gl\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return { stdout: 'feat/gl\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'remote') return { stdout: 'https://gitlab.com/team/sub/service.git\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 1 };
+    };
+    const runGh: RunGh = async (args) => {
+      ghCalls.push(args);
+      return { stdout: '', stderr: '', exitCode: 1 };
+    };
+    const { runtime, requests, output } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'POST' && path === '/api/git-hosts/pulls') {
+          return {
+            status: 201,
+            body: {
+              via: 'gitlab',
+              repo: 'team/sub/service',
+              host: 'gitlab.com',
+              hostKind: 'gitlab',
+              pullRequest: {
+                number: 19,
+                hostKind: 'gitlab',
+                host: 'gitlab.com',
+                kind: 'mr',
+                repoPath: 'team/sub/service',
+                repoName: 'service',
+                title: 'Draft: GitLab MR',
+                htmlUrl: 'https://gitlab.com/team/sub/service/-/merge_requests/19',
+                state: 'open',
+                draft: true,
+                merged: false,
+                headRef: 'feat/gl',
+                baseRef: 'main',
+              },
+            },
+          };
+        }
+        return notFound;
+      },
+      { env: { TON618_THREAD_ID: THREAD_ID }, runGit, runGh }
+    );
+    expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'GitLab MR', '--draft', '--json'], '/repo', runtime)).toBe(0);
+    expect(ghCalls).toEqual([]);
+    const req = requests.find((r) => r.method === 'POST' && r.path === '/api/git-hosts/pulls');
+    expect(req?.body).toMatchObject({
+      repoUrl: 'https://gitlab.com/team/sub/service.git',
+      threadId: THREAD_ID,
+      head: 'feat/gl',
+      base: 'main',
+      title: 'GitLab MR',
+      draft: true,
+    });
+    const out = JSON.parse(output.stdout);
+    expect(out.url).toBe('https://gitlab.com/team/sub/service/-/merge_requests/19');
+    expect(out.via).toBe('gitlab');
+  });
 });

@@ -596,7 +596,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
 		return method == http.MethodPost // the handler allows only the token's own conversation (TON-133)
-	case seg[0] == "github" && len(seg) >= 2 && seg[1] == "pulls":
+	case (seg[0] == "github" || seg[0] == "git-hosts") && len(seg) >= 2 && seg[1] == "pulls":
 		// `ton prs create|land|restack` from inside a turn: the handler pins the request to the
 		// token's own thread (its project's repository, its creator's identity).
 		return method == http.MethodPost || method == http.MethodPatch

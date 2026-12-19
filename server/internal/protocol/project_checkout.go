@@ -93,6 +93,49 @@ func WorkbenchPathForRepo(repoURL, fallbackName string) string {
 	return WorkbenchCheckoutPath(Project{Name: fallbackName, RepoURL: repoURL})
 }
 
+// RepoFullPath returns the full hosted repository path without leading "/" or ".git",
+// preserving nested subgroups (e.g. "group/subgroup/repo" for GitLab). Local paths and file://
+// URLs return "".
+func RepoFullPath(repoURL string) string {
+	s := strings.TrimSpace(repoURL)
+	if s == "" {
+		return ""
+	}
+	var p string
+	switch {
+	case strings.Contains(s, "://"):
+		rest := s[strings.Index(s, "://")+3:]
+		if strings.HasPrefix(strings.ToLower(s), "file://") {
+			return ""
+		}
+		slash := strings.Index(rest, "/")
+		if slash <= 0 {
+			return ""
+		}
+		p = rest[slash+1:]
+	default:
+		i := strings.Index(s, ":")
+		if i <= 0 || strings.Contains(s[:i], "/") {
+			return ""
+		}
+		p = s[i+1:]
+	}
+	if q := strings.IndexAny(p, "?#"); q >= 0 {
+		p = p[:q]
+	}
+	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return ""
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // RepoOwnerAndName splits a hosted git remote (https, ssh://, scp-like git@host:owner/repo) into
 // its last two path segments. Local paths and file:// URLs have no owner ("", "").
 func RepoOwnerAndName(repoURL string) (string, string) {
