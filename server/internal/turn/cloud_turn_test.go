@@ -312,8 +312,8 @@ func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 		!strings.Contains(req.SystemInstructions, "Continue on Studio Mac") {
 		t.Fatalf("agent brief does not say why the code is missing:\n%s", req.SystemInstructions)
 	}
-	if got := e.f.store.threads["th-cloud"].Cwd; got != req.Cwd {
-		t.Fatalf("thread cwd = %q, want the sandbox path %q", got, req.Cwd)
+	if got, err := e.f.store.GetThread(ctx, "th-cloud"); err != nil || got.Cwd != req.Cwd {
+		t.Fatalf("thread cwd = %q (err=%v), want the sandbox path %q", got.Cwd, err, req.Cwd)
 	}
 
 	st := e.lastCheckout()
@@ -360,7 +360,10 @@ func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("harness runs = %d", len(reqs))
 	}
-	got := e.f.store.threads["th-cloud"]
+	got, err := e.f.store.GetThread(ctx, "th-cloud")
+	if err != nil {
+		t.Fatalf("GetThread: %v", err)
+	}
 	if strings.HasPrefix(reqs[0].Cwd, "/Users/") || strings.HasPrefix(got.Cwd, "/Users/") {
 		t.Fatalf("turn cwd %q / thread cwd %q still a device path", reqs[0].Cwd, got.Cwd)
 	}
