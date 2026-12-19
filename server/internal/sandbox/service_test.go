@@ -282,7 +282,12 @@ func TestReclaimMissedHeartbeatProviderPausesOnItsOwn(t *testing.T) {
 	}
 	// A new server process reconciles and records the provider's pause.
 	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) { return e.drivers[row.ID], nil }},
+		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			if d, ok := e.drivers[row.ID]; ok {
+				return d, nil
+			}
+			return nil, errors.New("not a test service")
+		}},
 		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
 	if err := svc2.LoadServices(context.Background()); err != nil {
 		t.Fatal(err)
@@ -567,7 +572,12 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 		}
 	}
 	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) { return e.drivers[row.ID], nil }},
+		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			if d, ok := e.drivers[row.ID]; ok {
+				return d, nil
+			}
+			return nil, errors.New("not a test service")
+		}},
 		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
 	if err := svc2.LoadServices(context.Background()); err != nil {
 		t.Fatal(err)

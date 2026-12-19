@@ -43,7 +43,7 @@ func newCloudSideEnv(t *testing.T, repoURL string, runFn func(context.Context, h
 	svcID := fmt.Sprintf("svc_side_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true, TickEvery: 20 * time.Millisecond, MemoryPause: true})
 	t.Cleanup(drv.Close)
-	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
+	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

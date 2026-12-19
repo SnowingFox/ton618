@@ -135,11 +135,6 @@ export {
   type WorkspacePanelTabId,
   type WorkspacePanelThreadState,
 } from "./workspace-panel-store";
-export {
-  MACHINE_STATE_COPY,
-  MachineConnectingState,
-  type MachineConnectingStateProps,
-} from "./machine-state";
 export { ShellTab, type ShellTabProps } from "./shell-tab";
 export {
   buildShellTerminalTheme,

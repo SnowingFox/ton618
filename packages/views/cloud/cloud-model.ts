@@ -475,7 +475,7 @@ export function cloudTimeline(
       }
       case "shell_opened": {
         label = "Shell opened";
-        const readOnly = d?.read_only === true || d?.readOnly === true;
+        const readOnly = d?.read_only === true || d?.readOnly === true || d?.view_only === true;
         detail = join(
           byYou,
           dataString(d, "cwd"),
@@ -487,9 +487,11 @@ export function cloudTimeline(
         label = "Shell closed";
         const dur = secs(dataNumber(d, "duration_ms", "durationMs"));
         const exitCode = dataNumber(d, "exit_code", "exitCode");
+        const reconnects = dataNumber(d, "reconnects");
         detail = join(
           byYou,
           dur,
+          reconnects && reconnects > 0 ? `${reconnects} ${reconnects === 1 ? "reconnect" : "reconnects"}` : undefined,
           exitCode !== undefined && exitCode !== 0 ? `exit ${exitCode}` : undefined,
         );
         tone = "muted";
@@ -497,8 +499,8 @@ export function cloudTimeline(
       }
       case "desktop_opened": {
         label = "Desktop opened";
-        const readOnly = d?.read_only === true || d?.readOnly === true;
-        detail = join(byYou, readOnly ? "view-only" : undefined);
+        const viewOnly = d?.view_only === true || d?.read_only === true || d?.readOnly === true;
+        detail = join(byYou, viewOnly ? "view-only" : undefined);
         break;
       }
       case "desktop_closed": {
@@ -550,24 +552,6 @@ export function cloudTimeline(
         label = "Snapshot failed";
         detail = dataString(d, "error");
         tone = "error";
-        break;
-      case "desktop_opened":
-        label = "Desktop connected";
-        detail = join(byYou, d?.view_only === true ? "view only" : undefined);
-        break;
-      case "desktop_closed":
-        label = "Desktop disconnected";
-        detail = join(byYou, secs(dataNumber(d, "duration_ms", "durationMs")));
-        tone = "muted";
-        break;
-      case "shell_opened":
-        label = "Shell connected";
-        detail = join(byYou, d?.view_only === true ? "view only" : undefined);
-        break;
-      case "shell_closed":
-        label = "Shell disconnected";
-        detail = join(byYou, secs(dataNumber(d, "duration_ms", "durationMs")));
-        tone = "muted";
         break;
       default:
         label = humanize(e.type);

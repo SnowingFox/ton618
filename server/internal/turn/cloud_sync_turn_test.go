@@ -117,7 +117,7 @@ func newCloudSyncEnv(t *testing.T) *cloudSyncEnv {
 	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
 	t.Cleanup(drv.Close)
 	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{
-		ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+		ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
 	}, false); err != nil {
 		t.Fatal(err)
 	}

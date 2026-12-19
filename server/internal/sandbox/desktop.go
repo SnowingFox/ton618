@@ -91,7 +91,7 @@ func (s *Service) MarkDesktopUnavailable(ctx context.Context, serviceID string) 
 // process does not yet hold the in-memory connection (e.g. after a server restart, so
 // TrafficAccessToken is recovered for non-envd port routing). Preserves any longer remaining TTL
 // from r.ExpiresAt (e.g. a manual Extend) so reconnecting never shortens the sandbox's lifetime.
-func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow, e *svcEntry) (Conn, error) {
+func (s *Service) ensureDesktopConn(ctx context.Context, r db.CloudSandboxRow, e *svcEntry) (Conn, error) {
 	s.mu.Lock()
 	c, cached := s.conns[r.ID]
 	s.mu.Unlock()
@@ -209,7 +209,7 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	if r.State != protocol.CloudSandboxRunning {
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	conn, err := s.ensureConn(ctx, r, e)
+	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
 		return DesktopStatus{}, err
 	}
@@ -280,7 +280,7 @@ func (s *Service) CheckDesktopStatus(ctx context.Context, id string) (DesktopSta
 	if r.State != protocol.CloudSandboxRunning {
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	conn, err := s.ensureConn(ctx, r, e)
+	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
 		return DesktopStatus{}, err
 	}
@@ -346,7 +346,7 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 	if r.State != protocol.CloudSandboxRunning {
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	conn, err := s.ensureConn(ctx, r, e)
+	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
 		return DesktopStatus{}, err
 	}
@@ -412,7 +412,7 @@ func (s *Service) PortTarget(ctx context.Context, id string, port int, path stri
 	if !ok {
 		return PortTarget{}, ErrPortsUnsupported
 	}
-	conn, err := s.ensureConn(ctx, r, e)
+	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
 		return PortTarget{}, err
 	}

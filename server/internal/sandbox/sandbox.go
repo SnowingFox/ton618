@@ -56,13 +56,6 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// DefaultDesktopPort is the WebSocket VNC port (websockify/noVNC) inside desktop-capable templates.
-const DefaultDesktopPort = 6080
-
-// DesktopCommand is the on-demand desktop launcher inside desktop-capable templates
-// (subcommands: start, status, stop, resize).
-const DesktopCommand = "/usr/local/bin/ton618-desktop"
-
 // DefaultSandboxHostname is the neutral container/VM hostname set on cloud machines at create
 // time so interactive prompts (user@cloud) never leak the underlying provider name.
 const DefaultSandboxHostname = "cloud"

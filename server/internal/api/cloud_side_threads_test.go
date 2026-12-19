@@ -35,7 +35,7 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	drv := fake.New(fake.Options{Record: true})
 	t.Cleanup(drv.Close)
 	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
-		ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+		ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
 	}, false); err != nil {
 		t.Fatal(err)
 	}

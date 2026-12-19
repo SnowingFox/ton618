@@ -169,7 +169,8 @@ func TestDriveAPIUploadVersioningCacheHeadersAndAuthz(t *testing.T) {
 	}
 
 	// 3. Workspace viewer can read, cannot write (403 read-only).
-	if rec := doReq("tok_viewer", http.MethodGet, up1.Entry.URL, nil, "", nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+	rec = doReq("tok_viewer", http.MethodGet, up1.Entry.URL, nil, "", nil)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("viewer get image: %d ct=%q body=%s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 	}
 	etag1 := rec.Header().Get("ETag")

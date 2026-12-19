@@ -414,15 +414,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.templateAlias(w, strings.TrimPrefix(r.URL.Path, "/templates/aliases/"))
 	case r.Method == http.MethodDelete && r.URL.Path == "/templates/tags":
 		s.deleteTags(w, body)
-	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases" && r.Method == http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]any{
-			"templateID": parts[2],
-			"public":     false,
-			"capabilities": map[string]any{
-				"desktop":     s.opts.Desktop,
-				"desktopPort": 6080,
-			},
-		})
 	case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "templates" && r.Method == http.MethodDelete:
 		s.deleteSnapshot(w, strings.TrimPrefix(r.URL.Path, "/templates/"))
 	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "metrics" && r.Method == http.MethodGet:
@@ -764,6 +755,19 @@ func (s *Server) templateAlias(w http.ResponseWriter, alias string) {
 			out["capabilities"] = meta.Capabilities
 		}
 		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	if s.opts.Desktop {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"templateID": key,
+			"public":     false,
+			"capabilities": map[string]any{
+				"pty":         true,
+				"desktop":     true,
+				"ports":       true,
+				"desktopPort": 6080,
+			},
+		})
 		return
 	}
 	apiErr(w, http.StatusNotFound, "template alias '"+alias+"' not found")

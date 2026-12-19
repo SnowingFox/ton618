@@ -194,9 +194,6 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 	if d.detectedFSOnly {
 		c.MemoryPause, c.MemorySnapshot = false, false
 	}
-	if d.detectedDesktop != nil {
-		c.Desktop = *d.detectedDesktop
-	}
 	if d.unsupported["pause"] {
 		c.Pause, c.MemoryPause, c.TimeoutAction = false, false, false
 	}

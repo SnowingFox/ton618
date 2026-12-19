@@ -59,8 +59,16 @@ func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *
 		c.Ref = r.ProviderRef
 	}
 	if c.AccessToken == "" && c.Ref != "" {
+		ttl := s.cfg.IdleAfter + s.idleGrace()
+		if r.ExpiresAt != nil {
+			if rem := r.ExpiresAt.Sub(s.now()); rem > 0 {
+				if extended := rem + s.idleGrace(); extended > ttl {
+					ttl = extended
+				}
+			}
+		}
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		conn, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, c.Ref, s.cfg.IdleAfter+s.idleGrace())
+		conn, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, c.Ref, ttl)
 		cancel()
 		if err != nil {
 			return Conn{}, e, err
