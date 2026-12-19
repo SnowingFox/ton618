@@ -117,7 +117,8 @@ function subagentTimestampMs(entry: ThreadTaskEntry): number {
 /** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
   if (props.isBot && isWorkstream(props.thread)) {
-    // A workstream (TON-228): Goal, People and Drive above its work in progress; no outcomes.
+    // A workstream (TON-228): People starts the Overview, followed by shared captain sections
+    // and Drive. The Goal card and Outcomes tab stay out of this view.
     return (
       <BotOverview
         botId={props.threadId}
@@ -131,11 +132,11 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenFlow={props.onOpenFlow}
         onJumpToRequest={props.onJumpToRequest}
         hideOutcomes
-        hideDrive
         hideIntegrations
         header={
           <WorkstreamOverviewHeader
             workstreamId={props.threadId}
+            includeDrive={false}
             onOpenDrive={() => (props.onOpenDrive ? props.onOpenDrive() : props.onOpenTab?.("drive"))}
           />
         }

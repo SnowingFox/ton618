@@ -101,7 +101,7 @@ function ButtonSample({
             ? "bg-destructive-soft/40"
             : "bg-secondary",
     pressed: "scale-[.97] brightness-97 shadow-none",
-    focus: "ring-2 ring-ring/25 ring-offset-1 ring-offset-background",
+    focus: "ring-2 ring-foreground/20 ring-offset-1 ring-offset-background",
     disabled: "pointer-events-none opacity-55",
     loading: "",
   }[previewState]

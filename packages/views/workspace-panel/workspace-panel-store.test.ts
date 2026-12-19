@@ -539,6 +539,15 @@ describe("workspace-panel-store persistence", () => {
     expect(visiblePanelTabs(["overview", "outcomes", "drive"], false)).toEqual(["overview"]);
   });
 
+  test("workstream resident tabs omit Outcomes and Integrations", () => {
+    expect(visiblePanelTabs(["overview", "issues"], true, true)).toEqual([
+      "overview",
+      "flows",
+      "issues",
+      "drive",
+    ]);
+  });
+
   test("Automations opens as a closable captain-only tab after the resident ones", () => {
     const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "automations");
     expect(opened.activeTab).toBe("automations");

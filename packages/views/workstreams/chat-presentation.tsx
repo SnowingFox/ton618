@@ -109,7 +109,7 @@ export function ChatHumanMessage({
       className={cn("group/chatmsg group/prompt flex min-w-0 items-start gap-2", mine ? "justify-end" : "justify-start")}
     >
       {!mine && <ChatPersonAvatar person={person} size={26} className="mt-[22px]" />}
-      <div className={cn("flex min-w-0 max-w-[82%] flex-col", mine ? "items-end" : "items-start")}>
+      <div className={cn("relative flex min-w-0 max-w-[82%] flex-col", mine ? "items-end" : "items-start")}>
         <SenderLine person={person} origin={origin} timestamp={timestamp} align={mine ? "end" : "start"} />
         {children}
         {actions}

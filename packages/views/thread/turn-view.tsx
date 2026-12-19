@@ -1235,6 +1235,8 @@ export const TurnView = React.memo(function TurnView({
                   readOnly={readOnly || Boolean(chatOrigin?.via)}
                   onEdit={startEditingUser}
                   blocks={blocks}
+                  captainName={captainTitle}
+                  timestamp={timestampLabel || undefined}
                 />
               }
             >
@@ -1578,6 +1580,8 @@ export const TurnView = React.memo(function TurnView({
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
+                    captainName={captainTitle}
+                    timestamp={timestampLabel || undefined}
                   >
                     <StreamingMarkdown
                       content={block.content}
@@ -1619,6 +1623,8 @@ export const TurnView = React.memo(function TurnView({
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
+                    captainName={captainTitle}
+                    timestamp={timestampLabel || undefined}
                   >
                     <StreamingMarkdown
                       content={seg.finalTextBlock.content}

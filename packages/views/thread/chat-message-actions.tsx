@@ -33,6 +33,8 @@ export interface ChatMessageActionsProps {
   readOnly?: boolean;
   onEdit?: () => void;
   blocks?: readonly ChatBlock[];
+  captainName?: string;
+  timestamp?: string;
 }
 
 /** Capy-style hover actions shared by human chat bubbles. */
@@ -44,6 +46,8 @@ export function ChatMessageActions({
   readOnly = false,
   onEdit,
   blocks,
+  captainName,
+  timestamp,
 }: ChatMessageActionsProps): React.JSX.Element {
   const restoreDraft = useComposerStore((state) => state.restoreDraft);
   const [copied, setCopied] = React.useState(false);
@@ -79,7 +83,7 @@ export function ChatMessageActions({
   return (
     <div
       data-slot="chat-message-actions"
-      className={`flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 focus-within:opacity-100 ${
+      className={`pointer-coarse:hidden absolute top-0 left-full z-10 flex items-center gap-0.5 pl-1 opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 focus-within:opacity-100 ${
         isMine ? "flex-row-reverse" : "flex-row"
       }`}
     >
@@ -135,6 +139,8 @@ export function ChatMessageActions({
         turnId={turnId}
         threadId={threadId}
         blocks={blocks}
+        captainName={captainName}
+        timestamp={timestamp}
         open={traceOpen}
         onOpenChange={setTraceOpen}
       />

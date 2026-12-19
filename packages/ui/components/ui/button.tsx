@@ -22,19 +22,19 @@ const INTENT_VARS =
   "[--intent-fg:var(--fg)] [--intent-muted:var(--muted-foreground-1)] [--intent-hover:var(--secondary)] data-[intent=danger]:[--intent-fg:var(--destructive)] data-[intent=danger]:[--intent-muted:var(--destructive)] data-[intent=danger]:[--intent-hover:var(--destructive-soft)]"
 
 const OUTLINE =
-  "border-border-2 bg-button text-(--intent-fg) shadow-[inset_0_1px_0_var(--highlight-top,transparent),var(--sh-plate)] hover:bg-button-hover aria-expanded:bg-button-hover"
+  "border-border-2 bg-button text-(--intent-fg) shadow-[inset_0_1px_0_var(--highlight-top,transparent),var(--sh-plate)] hover:bg-(--intent-hover) aria-expanded:bg-(--intent-hover)"
 
 const GHOST =
   "text-(--intent-muted) hover:bg-(--intent-hover) hover:text-(--intent-fg) aria-expanded:bg-(--intent-hover) aria-expanded:text-(--intent-fg)"
 
 const DESTRUCTIVE =
-  "text-destructive hover:bg-destructive-soft/40 hover:text-destructive focus-visible:ring-destructive/20"
+  "text-destructive hover:bg-destructive-soft/40 hover:text-destructive"
 
 const buttonVariants = cva(
   [
     "ton-button group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-transparent bg-clip-padding font-medium whitespace-nowrap outline-none select-none",
     "active:not-aria-[haspopup]:scale-[.97] active:not-aria-[haspopup]:brightness-97 active:shadow-none",
-    "focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55",
+    "focus-visible:ring-2 focus-visible:ring-foreground/20 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55",
     "data-[loading=true]:cursor-wait data-[loading=true]:active:scale-100 data-[loading=true]:active:brightness-100",
     "motion-reduce:active:not-aria-[haspopup]:scale-100 motion-reduce:transition-none",
     "aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20",

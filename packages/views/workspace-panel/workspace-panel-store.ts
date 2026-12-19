@@ -435,8 +435,8 @@ export function visiblePanelTabs(
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
     ? ["overview", "flows", "outcomes", "issues", "drive", "subagent", "integrations"]
     : ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
-  // A workstream (TON-228) has no outcomes: its Overview carries the goal instead.
-  const own = isWorkstream ? resident.filter((tab) => tab !== "outcomes") : resident;
+  // A workstream (TON-228) keeps only the core collaboration tabs.
+  const own = isWorkstream ? resident.filter((tab) => tab !== "outcomes" && tab !== "integrations") : resident;
   return [...own, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 

@@ -3,7 +3,7 @@ import { Activity, Clock3 } from "lucide-react";
 import { useAdminTrace, type ChatBlock } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, cn } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
-import { CompactToolStepRow } from "./transcript-steps";
+import { TranscriptStepList } from "./transcript-steps";
 
 export interface ChatTraceDialogProps {
   turnId: string;
@@ -11,6 +11,8 @@ export interface ChatTraceDialogProps {
   durationMs?: number;
   blocks?: readonly ChatBlock[];
   threadId?: string;
+  captainName?: string;
+  timestamp?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -22,6 +24,8 @@ export function ChatTraceDialog({
   durationMs,
   blocks,
   threadId,
+  captainName,
+  timestamp,
   open,
   onOpenChange,
 }: ChatTraceDialogProps): React.JSX.Element {
@@ -35,6 +39,7 @@ export function ChatTraceDialog({
     () => (blocks ?? []).filter((block) => block.kind === "tool_call"),
     [blocks],
   );
+  const visibleStepCount = stepCount ?? toolBlocks.length;
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -50,15 +55,17 @@ export function ChatTraceDialog({
           {stepCount ? <span className="text-muted-foreground-3">· {stepCount} steps</span> : null}
         </Button>
       )}
-      <DialogContent className="max-h-[min(78dvh,720px)] max-w-[min(92vw,620px)] gap-3 overflow-hidden p-0">
+      <DialogContent className="max-h-[min(78dvh,720px)] max-w-[min(92vw,720px)] gap-3 overflow-hidden p-0">
         <div className="flex min-w-0 flex-col gap-1 border-b-[0.5px] border-border-1 px-4 pt-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-label">
             <Activity aria-hidden="true" className="size-3.5 text-muted-foreground-2" />
             Trace
           </DialogTitle>
           <DialogDescription className="flex items-center gap-2 text-caption">
-            <span className="font-mono text-[11px] text-muted-foreground-2">{turnId.slice(0, 12)}</span>
-            {stepCount ? <span>· {stepCount} steps</span> : null}
+            {captainName ? <span>{captainName}</span> : null}
+            {captainName && timestamp ? <span aria-hidden="true">·</span> : null}
+            {timestamp ? <span>{timestamp}</span> : null}
+            {visibleStepCount ? <span>· {visibleStepCount} steps</span> : null}
             {durationMs !== undefined ? (
               <span className="inline-flex items-center gap-1">
                 <Clock3 aria-hidden="true" className="size-3" />
@@ -69,10 +76,12 @@ export function ChatTraceDialog({
         </div>
         <div className="min-h-0 overflow-auto px-4 pb-4">
           {toolBlocks.length > 0 ? (
-            <div className="flex flex-col gap-1 py-1">
-              {toolBlocks.map((block) => (
-                <CompactToolStepRow key={block.id} block={block} threadId={threadId} />
-              ))}
+            <div className="py-1">
+              <TranscriptStepList
+                threadId={threadId ?? ""}
+                blocks={toolBlocks}
+                turnActive={false}
+              />
             </div>
           ) : trace.isLoading ? (
             <p className="py-8 text-center text-caption text-muted-foreground-2">Loading trace…</p>

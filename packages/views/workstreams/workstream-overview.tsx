@@ -72,9 +72,11 @@ function CardHead({ title, right }: { title: string; right?: React.ReactNode }) 
 export function WorkstreamOverviewHeader({
   workstreamId,
   onOpenDrive,
+  includeDrive = true,
 }: {
   workstreamId: string;
   onOpenDrive?: () => void;
+  includeDrive?: boolean;
 }): React.JSX.Element {
   const query = useWorkstream(workstreamId, { refetchInterval: 20_000 });
   const ws = query.data;
@@ -102,7 +104,7 @@ export function WorkstreamOverviewHeader({
   return (
     <div data-slot="workstream-overview" className="flex flex-col gap-3">
       <PeopleCard ws={ws} />
-      {Drive && <Drive captainId={ws.id} onOpenDrive={onOpenDrive} />}
+      {includeDrive && Drive && <Drive captainId={ws.id} onOpenDrive={onOpenDrive} />}
       {ws.chat?.available && (Chat ? <Chat workstream={ws} /> : <ChatGroupPlaceholder ws={ws} />)}
     </div>
   );
