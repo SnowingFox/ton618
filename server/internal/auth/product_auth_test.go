@@ -91,7 +91,7 @@ func indexSubstr(s, sub string) int {
 // file, and a random per-process CSRF key broke every open tab's writes on each deploy. The
 // server derives the key from the persistent secret, so two processes agree.
 func TestCSRFKeySurvivesRestart(t *testing.T) {
-	cfg := config.Config{AuthMode: "jwt"} // no TON618_SECRET_KEY, as on prod
+	cfg := config.Config{AuthMode: "jwt"} // no GALAXIA_SECRET_KEY, as on prod
 	fileKey := []byte("0123456789abcdef0123456789abcdef")
 	before := NewService(nil, kv.NewMemory(), cfg, Options{CSRFSecret: DeriveCSRFSecret(fileKey)})
 	after := NewService(nil, kv.NewMemory(), cfg, Options{CSRFSecret: DeriveCSRFSecret(fileKey)})

@@ -1,6 +1,6 @@
 "use client"
 
-import { PixelStarfield } from "@ton618/ui/components/widgets/pixel-starfield"
+import { PixelStarfield } from "@galaxia/ui/components/widgets/pixel-starfield"
 
 /**
  * The app's pixel starfield (nebula, twinkling stars, the odd meteor) as a

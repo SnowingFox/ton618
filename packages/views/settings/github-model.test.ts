@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GitHubInstallation } from "@ton618/core";
+import type { GitHubInstallation } from "@galaxia/core";
 import {
   installationScope,
   parseManifestCallback,
@@ -41,18 +41,18 @@ describe("github settings model", () => {
     };
     const doc = { createElement: makeEl, body: { appendChild: (e: unknown) => appended.push(e) } } as unknown as Document;
     submitManifestForm(
-      { postUrl: "https://github.com/settings/apps/new?state=s1", manifest: '{"name":"ton618-x"}', state: "s1", baseUrl: "http://localhost:5178" },
+      { postUrl: "https://github.com/settings/apps/new?state=s1", manifest: '{"name":"galaxia-x"}', state: "s1", baseUrl: "http://localhost:5178" },
       doc,
     );
     expect(appended).toHaveLength(1);
     expect(submitted).toEqual([
-      { action: "https://github.com/settings/apps/new?state=s1", method: "post", fields: { manifest: '{"name":"ton618-x"}' } },
+      { action: "https://github.com/settings/apps/new?state=s1", method: "post", fields: { manifest: '{"name":"galaxia-x"}' } },
     ]);
   });
 
   test("signInErrorMessage explains refusals", () => {
     expect(signInErrorMessage(null)).toBeNull();
-    expect(signInErrorMessage("not_invited")).toContain("TON618_GITHUB_ALLOWED");
+    expect(signInErrorMessage("not_invited")).toContain("GALAXIA_GITHUB_ALLOWED");
     expect(signInErrorMessage("exchange_failed")).toBe("Sign-in failed (exchange failed). Try again.");
   });
 

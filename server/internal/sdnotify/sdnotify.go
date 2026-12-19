@@ -1,7 +1,7 @@
 // Package sdnotify speaks systemd's notification protocol (sd_notify) for zero-downtime
 // reloads (TON-145).
 //
-// ton618-server and ton618-gateway run as Type=notify units with NotifyAccess=all and
+// galaxia-server and galaxia-gateway run as Type=notify units with NotifyAccess=all and
 // KillMode=process. On a reload the running process hands its listening socket to a freshly
 // started binary (internal/handoff). That child calls Ready, which tells systemd it is up AND
 // that it is now the unit's main process (MAINPID=<child>). The old process keeps running in

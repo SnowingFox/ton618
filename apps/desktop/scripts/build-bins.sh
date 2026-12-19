@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build ton618-daemon and ton618-server for every OS/arch the desktop app ships (TON-143).
+# Build galaxia-daemon and galaxia-server for every OS/arch the desktop app ships (TON-143).
 # electron-builder copies apps/desktop/bin/<os>-<arch>/ into the app's Resources/bin
 # (extraResources in electron-builder.yml), where daemon-manager.ts and server-manager.ts
 # look for them. Without this step a packaged app has no daemon and no local server.
@@ -19,7 +19,7 @@ for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
   case "$os" in darwin) ebos=mac ;; *) ebos="$os" ;; esac
   dir="$out/$ebos-$arch"
   mkdir -p "$dir"
-  for cmd in ton618-daemon ton618-server; do
+  for cmd in galaxia-daemon galaxia-server; do
     (cd "$root/server" && CGO_ENABLED=0 GOOS="$os" GOARCH="$goarch" go build -trimpath \
       -ldflags "-s -w -X main.version=$version" -o "$dir/$cmd" "./cmd/$cmd")
   done

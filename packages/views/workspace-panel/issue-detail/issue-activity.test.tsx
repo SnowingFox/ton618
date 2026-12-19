@@ -6,7 +6,7 @@ import {
   type IssueEvent,
   type PlatformAdapter,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { ActorAvatar, ThreadChip } from "../issue-primitives";
 import {
   CommentCard,
@@ -37,7 +37,7 @@ const CREW_THREAD: Thread = {
   code: "TH-379",
   targetId: "t-1",
   cwd: "/w",
-  title: "Publish @ton618/cli to npm (TON-78)",
+  title: "Publish @galaxia/cli to npm (TON-78)",
   harness: "claude-code",
   modelKey: "anthropic/claude-opus-5-5",
   routeId: "r-1",
@@ -73,7 +73,7 @@ describe("Issue activity feed components", () => {
     const avatarHtml = renderToStaticMarkup(
       React.createElement(ActorAvatar, {
         kind: "thread",
-        name: "Publish @ton618/cli to npm (TON-78)",
+        name: "Publish @galaxia/cli to npm (TON-78)",
         threadCode: "TH-379",
         size: 16,
       }),
@@ -95,14 +95,14 @@ describe("Issue activity feed components", () => {
     const entry: Extract<ActivityEntry, { kind: "events" }> = {
       kind: "events",
       id: "events:1",
-      actor: { kind: "thread", id: "th-1", name: "Publish @ton618/cli to npm (TON-78)" },
+      actor: { kind: "thread", id: "th-1", name: "Publish @galaxia/cli to npm (TON-78)" },
       createdAt: "2026-12-14T10:00:00Z",
       events: [
         makeEvent("1", {
           kind: "assignee_changed",
           actorKind: "thread",
           actorId: "th-1",
-          actorName: "Publish @ton618/cli to npm (TON-78)",
+          actorName: "Publish @galaxia/cli to npm (TON-78)",
           to: "th-2",
           data: { threadCode: "TH-394", threadTitle: "Issue activity feed restyle (TON-80)" },
         }),
@@ -142,7 +142,7 @@ describe("Issue activity feed components", () => {
         }),
         makeEvent("3", {
           kind: "linked",
-          data: { repo: "snowingfox/ton618", prNumber: 56 },
+          data: { repo: "snowingfox/galaxia", prNumber: 56 },
           createdAt: "2026-12-14T10:04:00Z",
         }),
       ],
@@ -168,14 +168,14 @@ describe("Issue activity feed components", () => {
     expect(expandedHtml).toContain('data-slot="activity-event-group-list"');
     expect(expandedHtml).toContain("changed status from ");
     expect(expandedHtml).toContain("changed priority from ");
-    expect(expandedHtml).toContain("snowingfox/ton618#56");
+    expect(expandedHtml).toContain("snowingfox/galaxia#56");
   });
 
   test("CommentCard renders thread author as a clickable neutral ThreadEntityChip with aligned square icon", () => {
     const entry: Extract<ActivityEntry, { kind: "comment" }> = {
       kind: "comment",
       id: "comment:1",
-      actor: { kind: "thread", id: "th-1", name: "Publish @ton618/cli to npm (TON-78)" },
+      actor: { kind: "thread", id: "th-1", name: "Publish @galaxia/cli to npm (TON-78)" },
       createdAt: "2026-12-14T10:00:00Z",
       body: "Ready to ship.",
     };

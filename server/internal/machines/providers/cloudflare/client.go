@@ -16,8 +16,8 @@ import (
 )
 
 var (
-	// ErrUnauthorized means the worker rejected TON618_CF_TOKEN.
-	ErrUnauthorized = errors.New("cloudflare machines worker rejected the token (check TON618_CF_TOKEN)")
+	// ErrUnauthorized means the worker rejected GALAXIA_CF_TOKEN.
+	ErrUnauthorized = errors.New("cloudflare machines worker rejected the token (check GALAXIA_CF_TOKEN)")
 	// ErrNotFound means the worker has no record of the machine.
 	ErrNotFound = errors.New("machine is unknown to the cloudflare machines worker")
 	// ErrNotRunning means the machine's container is not running (keepalive, snapshot).
@@ -25,7 +25,7 @@ var (
 	// ErrSnapshotDeletionUnavailable means the worker has no CF_API_TOKEN/CF_ACCOUNT_ID, so it
 	// cannot delete snapshots; they expire 30 days after their last restore instead.
 	ErrSnapshotDeletionUnavailable = errors.New("cloudflare snapshot deletion is not configured on the machines worker")
-	// ErrInvalidRequest means the worker refused the request as malformed (a ton618 bug or a
+	// ErrInvalidRequest means the worker refused the request as malformed (a galaxia bug or a
 	// value outside Cloudflare's limits); retrying will not help.
 	ErrInvalidRequest = errors.New("cloudflare machines worker rejected the request")
 	// ErrUnsupportedSize means the size does not fit a Cloudflare container (max 4 vCPU, 12 GiB).

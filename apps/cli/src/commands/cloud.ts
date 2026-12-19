@@ -8,8 +8,8 @@ import type {
   CloudSandboxStateFilter,
   CloudSize,
   CloudSnapshot,
-} from '@ton618/core/protocol';
-import { CLOUD_END_REASON_LABEL, isCloudSandboxTerminal } from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
+import { CLOUD_END_REASON_LABEL, isCloudSandboxTerminal } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -24,7 +24,7 @@ import {
   resolveProjectId,
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { paint, summarizeEventData, type Tone } from '../ui/cloud';
 import {
@@ -38,7 +38,7 @@ import {
 } from '../ui/format';
 import { resolveEnvProjectId } from './env';
 
-// `ton cloud` (alias `ton sandbox`): cloud sandboxes (TON-203). Routes: docs/cloud/CONTRACT.md.
+// `galaxia cloud` (alias `galaxia sandbox`): cloud sandboxes (TON-203). Routes: docs/cloud/CONTRACT.md.
 // Every line about a sandbox carries its service ("E2B · default") and its request id (req_…),
 // the id people quote when something goes wrong.
 
@@ -57,10 +57,10 @@ export type CloudCommandOptions = GlobalCliOptions & {
   set?: string | number;
 };
 
-type Client = ReturnType<TonCommandRuntime['createClient']>;
+type Client = ReturnType<GalaxiaCommandRuntime['createClient']>;
 
 export const CLOUD_USAGE =
-  'ton cloud [list|show|kill|extend|logs|snapshot|size] [...args]';
+  'galaxia cloud [list|show|kill|extend|logs|snapshot|size] [...args]';
 
 const STATE_FILTERS: readonly CloudSandboxStateFilter[] = [
   'starting',
@@ -151,7 +151,7 @@ const threadCell = (s: CloudSandbox): string => {
 const endReasonLabel = (reason: string | undefined): string =>
   reason ? (CLOUD_END_REASON_LABEL as Record<string, string>)[reason] ?? reason : '';
 
-// ── Availability (`ton cloud`) ───────────────────────────────────────────
+// ── Availability (`galaxia cloud`) ───────────────────────────────────────────
 
 export const formatCloudConfigText = (cfg: CloudConfig, colorize: boolean): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
@@ -164,7 +164,7 @@ export const formatCloudConfigText = (cfg: CloudConfig, colorize: boolean): stri
     const lines = [`${bold('Cloud:')} ${paint('off', 'muted', colorize)}${label ? ` · ${label}` : ''}`];
     if (cfg.provider?.problem) lines.push(`  ${cfg.provider.problem}`);
     lines.push(
-      '  Threads run on your own devices. An operator turns Cloud on (TON618_CLOUD_PROVIDER and the E2B_* settings).'
+      '  Threads run on your own devices. An operator turns Cloud on (GALAXIA_CLOUD_PROVIDER and the E2B_* settings).'
     );
     return lines.join('\n');
   }
@@ -396,7 +396,7 @@ export const formatSnapshotsText = (
 
 const mib = (n: number) => (n >= 1024 ? `${Math.round((n / 1024) * 10) / 10} GB` : `${n} MB`);
 
-/** The size ladder with the workspace default marked (`ton cloud size`). */
+/** The size ladder with the workspace default marked (`galaxia cloud size`). */
 export const formatCloudSizesText = (cfg: CloudConfig, colorize: boolean, changed: boolean): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   const from = cfg.workspaceDefaultSize ? 'workspace default' : 'server default';
@@ -418,7 +418,7 @@ export const formatCloudSizesText = (cfg: CloudConfig, colorize: boolean, change
   lines.push(
     changed
       ? '  Applies to the next sandbox; a running one keeps its size. A project\'s own Cloud size still wins.'
-      : '  Change it with `ton cloud size --set <id>` (owners and admins; `--set default` = the server default). A project\'s own Cloud size wins.'
+      : '  Change it with `galaxia cloud size --set <id>` (owners and admins; `--set default` = the server default). A project\'s own Cloud size wins.'
   );
   return lines.join('\n');
 };
@@ -463,14 +463,14 @@ const listSome = async (client: Client, pages = 5): Promise<CloudSandbox[]> => {
 export const resolveSandboxRef = async (
   client: Client,
   raw: string | undefined,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   options: CloudCommandOptions,
   live = false
 ): Promise<string> => {
   let ref = raw?.trim();
   if (!ref) {
     if (!resolveCurrentThreadId(runtime)) {
-      throw new SilentError('Name a sandbox: an id (sbx_…), a request id (req_…) or a thread (TH-12). Run `ton cloud list`.');
+      throw new SilentError('Name a sandbox: an id (sbx_…), a request id (req_…) or a thread (TH-12). Run `galaxia cloud list`.');
     }
     ref = 'me';
   }
@@ -480,7 +480,7 @@ export const resolveSandboxRef = async (
     return matchByPrefix(
       all.map((s) => ({ id: s.id, label: `${threadCell(s)} ${s.display}` })),
       ref,
-      { noun: 'sandbox', listCommand: 'ton cloud list' }
+      { noun: 'sandbox', listCommand: 'galaxia cloud list' }
     );
   }
   if (ref.startsWith(REQUEST_ID_PREFIX)) {
@@ -493,7 +493,7 @@ export const resolveSandboxRef = async (
       throw new SilentError(`Request id "${ref}" matches ${prefixed.length} sandboxes; use the full id.`);
     }
     throw new SilentError(
-      `No sandbox of yours has request id "${ref}". Request ids of single calls (a pause, a kill) appear in \`ton cloud show <sandbox>\`; operators can search every workspace from the admin Cloud page.`
+      `No sandbox of yours has request id "${ref}". Request ids of single calls (a pause, a kill) appear in \`galaxia cloud show <sandbox>\`; operators can search every workspace from the admin Cloud page.`
     );
   }
   const threadId = await resolveThreadId(client, ref, runtime, options);
@@ -512,7 +512,7 @@ const followLogs = async (
   client: Client,
   id: string,
   options: CloudCommandOptions,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   level: string | undefined,
   colorize: boolean
 ): Promise<number> => {
@@ -548,7 +548,7 @@ const followLogs = async (
 export const runCloudCommand = async (
   args: string[],
   options: CloudCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -558,7 +558,7 @@ export const runCloudCommand = async (
   const ref = rest[0] === undefined ? undefined : String(rest[0]);
   const addresses = ['show', 'get', 'kill', 'end', 'extend', 'logs', 'log'].includes(subcommand ?? '');
   const hints = addresses
-    ? { feature: 'cloud sandboxes', noun: 'sandbox', ref, listCommand: 'ton cloud list' }
+    ? { feature: 'cloud sandboxes', noun: 'sandbox', ref, listCommand: 'galaxia cloud list' }
     : { feature: 'cloud sandboxes' };
 
   return withApiHints(hints, async () => {
@@ -614,7 +614,7 @@ export const runCloudCommand = async (
 
       case 'kill':
       case 'end': {
-        if (!ref?.trim()) throw new SilentError('Usage: ton cloud kill <sbx_id|req_id|TH-n> [--yes]');
+        if (!ref?.trim()) throw new SilentError('Usage: galaxia cloud kill <sbx_id|req_id|TH-n> [--yes]');
         const id = await resolveSandboxRef(client, ref, runtime, options, true);
         await confirmDestructive(
           runtime,
@@ -677,7 +677,7 @@ export const runCloudCommand = async (
           }
           writeLine(
             runtime,
-            `Rebuilding the ${snap.branch || branch || 'default branch'} snapshot of ${snap.repo || projectId} (${snap.status}). Follow with \`ton cloud snapshot ${projectArg ?? projectId}\`.`
+            `Rebuilding the ${snap.branch || branch || 'default branch'} snapshot of ${snap.repo || projectId} (${snap.status}). Follow with \`galaxia cloud snapshot ${projectArg ?? projectId}\`.`
           );
           return 0;
         }
@@ -734,8 +734,8 @@ export const runCloudCommand = async (
   });
 };
 
-/** `ton cloud` (aliases `sandbox`, `sandboxes`): cloud sandboxes and their project snapshots. */
-export const registerCloudCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+/** `galaxia cloud` (aliases `sandbox`, `sandboxes`): cloud sandboxes and their project snapshots. */
+export const registerCloudCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('cloud [...args]', 'Cloud sandboxes: availability, history with request ids, end, extend, logs, project snapshots')
     .alias('sandbox')

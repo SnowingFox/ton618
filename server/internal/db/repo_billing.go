@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// BillingPlan mirrors a billing_plans row. JSON matches @ton618/core/protocol BillingPlan.
+// BillingPlan mirrors a billing_plans row. JSON matches @galaxia/core/protocol BillingPlan.
 type BillingPlan struct {
 	ID                     string `json:"id"`
 	Name                   string `json:"name"`
@@ -40,7 +40,7 @@ type BillingAccount struct {
 	UpdatedAt            time.Time
 }
 
-// BillingLedgerEntry mirrors a billing_ledger row. JSON matches @ton618/core/protocol
+// BillingLedgerEntry mirrors a billing_ledger row. JSON matches @galaxia/core/protocol
 // LedgerEntry; the idempotency key stays server-side.
 type BillingLedgerEntry struct {
 	ID             int64          `json:"id"`

@@ -8,13 +8,13 @@ import (
 	"testing"
 )
 
-// TON-209: the prebuild scrub removes every credential a harness or ton618 could have left in a
+// TON-209: the prebuild scrub removes every credential a harness or galaxia could have left in a
 // sandbox, and fails (no snapshot) when one is still there.
 func TestCloudScrubScriptRemovesCredentials(t *testing.T) {
 	home := t.TempDir()
 	files := []string{
-		".ton618/env", ".git-credentials", ".claude/.credentials.json", ".codex/auth.json",
-		".local/share/opencode/auth.json", ".config/opencode/auth.json", ".ton618/codex-subscriptions/conn1/auth.json",
+		".galaxia/env", ".git-credentials", ".claude/.credentials.json", ".codex/auth.json",
+		".local/share/opencode/auth.json", ".config/opencode/auth.json", ".galaxia/codex-subscriptions/conn1/auth.json",
 		".claude/projects/x/session.jsonl", ".codex/sessions/s.json",
 	}
 	for _, f := range files {

@@ -677,7 +677,7 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
-		writeError(w, http.StatusForbidden, "forbidden", "only people delete automations; turn it off with `ton automations disable`")
+		writeError(w, http.StatusForbidden, "forbidden", "only people delete automations; turn it off with `galaxia automations disable`")
 		return
 	}
 	if err := s.db.DeleteAutomation(r.Context(), a.WorkspaceID, a.ID); err != nil {

@@ -18,18 +18,18 @@ import (
 // TON-143: a paired computer stays online. `pair` installs a per-user service and returns:
 // a LaunchAgent on macOS (RunAtLoad + KeepAlive) and a systemd unit on Linux (a user unit with
 // Restart=always and lingering when allowed, or a system unit when run as root). The service
-// runs `ton618-daemon run --config <file> --service <label>`.
+// runs `galaxia-daemon run --config <file> --service <label>`.
 
 // defaultServiceLabel is the launchd label of the daemon (and the systemd unit's base name).
-const defaultServiceLabel = "ai.ton618.daemon"
+const defaultServiceLabel = "ai.galaxia.daemon"
 
-// serviceLabel is the label to manage: --label, else $TON618_SERVICE_LABEL (tests and smoke
+// serviceLabel is the label to manage: --label, else $GALAXIA_SERVICE_LABEL (tests and smoke
 // runs use their own), else the default.
 func serviceLabel(flagValue string) string {
 	if v := strings.TrimSpace(flagValue); v != "" {
 		return v
 	}
-	if v := strings.TrimSpace(os.Getenv("TON618_SERVICE_LABEL")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GALAXIA_SERVICE_LABEL")); v != "" {
 		return v
 	}
 	return defaultServiceLabel
@@ -47,7 +47,7 @@ func validLabel(label string) error {
 // serviceSpec is what a service runs. Two installs with equal specs write identical files.
 type serviceSpec struct {
 	Label      string
-	Binary     string // absolute path of ton618-daemon
+	Binary     string // absolute path of galaxia-daemon
 	ConfigPath string // the saved pairing
 	LogPath    string
 	Home       string
@@ -73,7 +73,7 @@ var errServiceNotInstalled = errors.New("the background service is not installed
 // idempotent.
 type serviceManager interface {
 	Kind() string     // launchd | systemd
-	Describe() string // "LaunchAgent ai.ton618.daemon", "systemd user unit ton618-daemon.service"
+	Describe() string // "LaunchAgent ai.galaxia.daemon", "systemd user unit galaxia-daemon.service"
 	UnitPath() string
 	// Install writes the service file and (re)loads it so it runs now and at login. It changes
 	// nothing and returns false when the same file is already installed and running.
@@ -157,8 +157,8 @@ func newServiceManager(label string) (serviceManager, error) {
 	}
 }
 
-// logPathFor is where the service writes its output: ~/Library/Logs/ton618 on macOS,
-// $XDG_STATE_HOME/ton618 (~/.local/state/ton618) on Linux, /var/log/ton618 for root.
+// logPathFor is where the service writes its output: ~/Library/Logs/galaxia on macOS,
+// $XDG_STATE_HOME/galaxia (~/.local/state/galaxia) on Linux, /var/log/galaxia for root.
 func logPathFor(goos, home, label string, root bool) string {
 	name := "daemon.log"
 	if label != defaultServiceLabel {
@@ -166,15 +166,15 @@ func logPathFor(goos, home, label string, root bool) string {
 	}
 	switch {
 	case goos == "darwin":
-		return filepath.Join(home, "Library", "Logs", "ton618", name)
+		return filepath.Join(home, "Library", "Logs", "galaxia", name)
 	case root:
-		return filepath.Join("/var/log/ton618", name)
+		return filepath.Join("/var/log/galaxia", name)
 	default:
 		state := os.Getenv("XDG_STATE_HOME")
 		if state == "" {
 			state = filepath.Join(home, ".local", "state")
 		}
-		return filepath.Join(state, "ton618", name)
+		return filepath.Join(state, "galaxia", name)
 	}
 }
 
@@ -185,7 +185,7 @@ func defaultLogPath(label string) string {
 
 // captureEnv is the environment the service gets: the PATH of the shell that installed it
 // (agents need claude, codex, git, gh, ssh, docker...) plus the usual tool directories, and
-// locale and proxy settings, and TON618_DAEMON_AUTO_UPDATE (TON-198). Nothing else from the
+// locale and proxy settings, and GALAXIA_DAEMON_AUTO_UPDATE (TON-198). Nothing else from the
 // shell is copied, so no secrets end up in the service file.
 func captureEnv(getenv func(string) string, home string) map[string]string {
 	env := map[string]string{}
@@ -277,7 +277,7 @@ func launchdPlist(s serviceSpec) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Installed by ton618-daemon. Manage it with: ton618-daemon status | stop | start | uninstall -->
+<!-- Installed by galaxia-daemon. Manage it with: galaxia-daemon status | stop | start | uninstall -->
 <plist version="1.0">
 <dict>
 `)
@@ -476,7 +476,7 @@ type systemdManager struct {
 
 func systemdUnitName(label string) string {
 	if label == defaultServiceLabel {
-		return "ton618-daemon.service"
+		return "galaxia-daemon.service"
 	}
 	return label + ".service"
 }
@@ -523,8 +523,8 @@ func systemdQuote(s string) string {
 // output appended to LogPath when systemd supports it (journal otherwise).
 func systemdUnit(s serviceSpec, appendLogs, system bool) string {
 	var b strings.Builder
-	b.WriteString("# Installed by ton618-daemon. Manage it with: ton618-daemon status | stop | start | uninstall\n")
-	b.WriteString("[Unit]\nDescription=Ton618 daemon (keeps this computer connected to Ton618)\n")
+	b.WriteString("# Installed by galaxia-daemon. Manage it with: galaxia-daemon status | stop | start | uninstall\n")
+	b.WriteString("[Unit]\nDescription=Galaxia daemon (keeps this computer connected to Galaxia)\n")
 	b.WriteString("StartLimitIntervalSec=0\n\n")
 	b.WriteString("[Service]\nType=simple\n")
 	words := make([]string, 0, len(s.args()))

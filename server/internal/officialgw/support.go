@@ -66,7 +66,7 @@ func retryable(code string) bool {
 }
 
 // writeError writes a gateway error in the endpoint's own envelope, with the code also in
-// X-Ton618-Error-Code.
+// X-Galaxia-Error-Code.
 func writeError(w http.ResponseWriter, endpoint string, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set(gatewayapi.ErrorCodeHeader, code)

@@ -289,7 +289,7 @@ exec %s "$@"
 	if body, err := os.ReadFile(filepath.Join(res.path, "README.md")); err != nil || strings.TrimSpace(string(body)) != "hi" {
 		t.Fatalf("working tree incomplete after retry: %q %v", string(body), err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(res.path), ".ton618-clone-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(res.path), ".galaxia-clone-*")); len(left) != 0 {
 		t.Fatalf("staging directories left behind: %v", left)
 	}
 
@@ -305,7 +305,7 @@ exec %s "$@"
 	if _, statErr := os.Stat(filepath.Join(m2.home, "skills")); !os.IsNotExist(statErr) {
 		t.Fatalf("failed partial clones left destination behind: %v", statErr)
 	}
-	if left, _ := filepath.Glob(filepath.Join(m2.home, ".ton618-clone-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(m2.home, ".galaxia-clone-*")); len(left) != 0 {
 		t.Fatalf("staging directories left behind after failure: %v", left)
 	}
 }

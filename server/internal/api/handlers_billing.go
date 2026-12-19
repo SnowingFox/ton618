@@ -45,7 +45,7 @@ func (s *Server) requireBillingAdmin(w http.ResponseWriter, r *http.Request) boo
 // owner or admin as such: every sign-up owns a personal workspace.
 //   - local auth mode: the local owner (loopback, local secret), or the local owner's own
 //     admin API key;
-//   - both modes: the operator's user (TON618_OFFICIAL_OWNER_USER_ID) with an admin principal
+//   - both modes: the operator's user (GALAXIA_OFFICIAL_OWNER_USER_ID) with an admin principal
 //     (owner/admin of the request's workspace, admin scope).
 func (s *Server) requireBillingOperator(w http.ResponseWriter, r *http.Request) bool {
 	if s.isBillingOperator(r) {
@@ -75,7 +75,7 @@ func (s *Server) isBillingOperator(r *http.Request) bool {
 // Self-serve checkout modes (BillingAccount.checkout, AuthProviders.billingCheckout).
 const (
 	checkoutStripe      = "stripe"      // Stripe Checkout; credits and plans land via the signed webhook
-	checkoutInstant     = "instant"     // TON618_BILLING_INSTANT_TOPUP on a loopback dev server: granted without payment
+	checkoutInstant     = "instant"     // GALAXIA_BILLING_INSTANT_TOPUP on a loopback dev server: granted without payment
 	checkoutUnavailable = "unavailable" // no payment provider: checkout is 503 billing_unavailable
 )
 
@@ -378,7 +378,7 @@ func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Reques
 // POST /api/billing/checkout/credits { amountMicros, returnUrl? } (workspace admin)
 // Starts a Stripe Checkout; the credits land only when Stripe's signed webhook confirms the
 // payment. Without Stripe it is 503 billing_unavailable and grants nothing, except on a
-// loopback dev server with TON618_BILLING_INSTANT_TOPUP=1 (mode "instant").
+// loopback dev server with GALAXIA_BILLING_INSTANT_TOPUP=1 (mode "instant").
 func (s *Server) handleBillingCheckoutCredits(w http.ResponseWriter, r *http.Request) {
 	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) || !s.checkoutAvailable(w) {
 		return

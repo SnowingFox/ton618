@@ -5,8 +5,8 @@ import type {
   CheckoutStepStatus,
   ThreadCheckoutStatus,
   TurnRecord,
-} from "@ton618/core";
-import { formatDuration } from "@ton618/ui";
+} from "@galaxia/core";
+import { formatDuration } from "@galaxia/ui";
 import { CHECKOUT_STALE_MS } from "./checkout-status-model";
 
 export type SetupEnvironmentPhase = "running" | "ready" | "error";
@@ -42,7 +42,7 @@ export interface SetupEnvironmentView {
   /** Cloud threads: the sandbox request id (copyable on a failure). */
   requestId?: string;
   /**
-   * Cloud threads (TON-209): the sandbox has no project code, and why ("ton618 has no git remote
+   * Cloud threads (TON-209): the sandbox has no project code, and why ("galaxia has no git remote
    * (its folder is on MacBook)"). Said once, as the settled line's note.
    */
   noCodeReason?: string;
@@ -60,7 +60,7 @@ export interface SetupEnvironmentView {
   activeLabel?: string;
   /** Active determinate percent 0-100 while running. */
   percent?: number;
-  /** Compact checkout path once ready (e.g. "~/.ton618/workbench/acme/web"). */
+  /** Compact checkout path once ready (e.g. "~/.galaxia/workbench/acme/web"). */
   path?: string;
   /** Full one-line error when phase === "error" ("Couldn't clone acme/web: permission denied"). */
   error?: string;
@@ -119,7 +119,7 @@ function firstCommandLine(script: string | undefined): string | undefined {
   return undefined;
 }
 
-/** Shorten absolute home paths ("/Users/alice/.ton618/…" → "~/.ton618/…") for display. */
+/** Shorten absolute home paths ("/Users/alice/.galaxia/…" → "~/.galaxia/…") for display. */
 export function compactCheckoutPath(rawPath?: string): string | undefined {
   const s = rawPath?.trim();
   if (!s) return undefined;

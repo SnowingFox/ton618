@@ -8,7 +8,7 @@ import {
   type DiffFileSummary,
   type TaskBlock,
   type ToolCallBlock,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   CollapsibleStep,
   DotGridLoader,
@@ -25,7 +25,7 @@ import {
   type ProjectedTranscriptItem,
   type StepStatus,
   type TranscriptStep,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ResolvedApprovalPill } from "./approval-card";
 import { ResolvedPlanPill } from "./plan-tray";
 import { ResolvedQuestionPill } from "./question-tray";

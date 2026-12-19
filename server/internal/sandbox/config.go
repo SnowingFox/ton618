@@ -26,7 +26,7 @@ type Config struct {
 	SnapshotExpireAfter time.Duration
 
 	// TurnLeaseTTL is the provider TTL kept while a turn holds the sandbox; it is refreshed
-	// every TurnLeaseHeartbeat. If ton618 dies, the provider acts on its own within the TTL.
+	// every TurnLeaseHeartbeat. If galaxia dies, the provider acts on its own within the TTL.
 	TurnLeaseTTL       time.Duration
 	TurnLeaseHeartbeat time.Duration
 
@@ -43,15 +43,15 @@ type Config struct {
 	// Rates (nano-USD per unit-second, to keep integer math).
 	RateVCPUSecondNanos int64
 	RateGiBSecondNanos  int64
-	// RatesSet: the operator set the rates (TON618_CLOUD_RATE_*); only then does the size
+	// RatesSet: the operator set the rates (GALAXIA_CLOUD_RATE_*); only then does the size
 	// picker show prices (the E2B defaults still meter usage).
 	RatesSet bool
 
 	// Template is the base template name when a size names none.
 	Template string
 
-	// AgentURL (TON618_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
-	// the linux ton618-daemon ("{arch}" = amd64|arm64). Default: this server's
+	// AgentURL (GALAXIA_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
+	// the linux galaxia-daemon ("{arch}" = amd64|arm64). Default: this server's
 	// /api/cloud/agent/ton618-daemon?arch={arch} (its own build, else the release).
 	AgentURL string
 
@@ -132,48 +132,48 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{
-		Provider:            strings.ToLower(get("TON618_CLOUD_PROVIDER")),
-		DefaultSize:         firstNonEmpty(get("TON618_CLOUD_DEFAULT_SIZE"), "large"),
-		IdleAfter:           dur("TON618_CLOUD_IDLE_AFTER", 5*time.Minute, time.Second),
-		PausedRetention:     dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
-		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
-		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
-		SnapshotExpireAfter: dur("TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER", 7*24*time.Hour, time.Second),
-		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 5*time.Minute, time.Second),
-		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", time.Minute, 100*time.Millisecond),
-		AgentWait:           dur("TON618_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),
-		ReconcileEvery:      dur("TON618_CLOUD_RECONCILE_EVERY", 30*time.Second, 100*time.Millisecond),
-		HealthEvery:         dur("TON618_CLOUD_HEALTH_EVERY", 30*time.Second, 100*time.Millisecond),
-		CircuitAfter:        integer("TON618_CLOUD_CIRCUIT_AFTER", 3),
-		CircuitOpenFor:      dur("TON618_CLOUD_CIRCUIT_OPEN", 2*time.Minute, 100*time.Millisecond),
-		StuckAfter:          dur("TON618_CLOUD_STUCK_AFTER", 5*time.Minute, 100*time.Millisecond),
-		EventDataRetains:    dur("TON618_CLOUD_EVENT_DATA_RETAIN", 90*24*time.Hour, time.Hour),
-		RateVCPUSecondNanos: nanos("TON618_CLOUD_RATE_VCPU_SECOND_MICROS", defaultRateVCPUSecondNanos),
-		RateGiBSecondNanos:  nanos("TON618_CLOUD_RATE_GIB_SECOND_MICROS", defaultRateGiBSecondNanos),
-		Template:            firstNonEmpty(get("TON618_E2B_TEMPLATE"), "ton618-agent"),
-		AgentURL:            get("TON618_CLOUD_AGENT_URL"),
+		Provider:            strings.ToLower(get("GALAXIA_CLOUD_PROVIDER")),
+		DefaultSize:         firstNonEmpty(get("GALAXIA_CLOUD_DEFAULT_SIZE"), "large"),
+		IdleAfter:           dur("GALAXIA_CLOUD_IDLE_AFTER", 5*time.Minute, time.Second),
+		PausedRetention:     dur("GALAXIA_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
+		MaxRun:              dur("GALAXIA_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
+		MaxRunning:          integer("GALAXIA_CLOUD_MAX_RUNNING", 5),
+		SnapshotExpireAfter: dur("GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER", 7*24*time.Hour, time.Second),
+		TurnLeaseTTL:        dur("GALAXIA_CLOUD_TURN_TTL", 5*time.Minute, time.Second),
+		TurnLeaseHeartbeat:  dur("GALAXIA_CLOUD_TURN_HEARTBEAT", time.Minute, 100*time.Millisecond),
+		AgentWait:           dur("GALAXIA_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),
+		ReconcileEvery:      dur("GALAXIA_CLOUD_RECONCILE_EVERY", 30*time.Second, 100*time.Millisecond),
+		HealthEvery:         dur("GALAXIA_CLOUD_HEALTH_EVERY", 30*time.Second, 100*time.Millisecond),
+		CircuitAfter:        integer("GALAXIA_CLOUD_CIRCUIT_AFTER", 3),
+		CircuitOpenFor:      dur("GALAXIA_CLOUD_CIRCUIT_OPEN", 2*time.Minute, 100*time.Millisecond),
+		StuckAfter:          dur("GALAXIA_CLOUD_STUCK_AFTER", 5*time.Minute, 100*time.Millisecond),
+		EventDataRetains:    dur("GALAXIA_CLOUD_EVENT_DATA_RETAIN", 90*24*time.Hour, time.Hour),
+		RateVCPUSecondNanos: nanos("GALAXIA_CLOUD_RATE_VCPU_SECOND_MICROS", defaultRateVCPUSecondNanos),
+		RateGiBSecondNanos:  nanos("GALAXIA_CLOUD_RATE_GIB_SECOND_MICROS", defaultRateGiBSecondNanos),
+		Template:            firstNonEmpty(get("GALAXIA_E2B_TEMPLATE"), "ton618-agent"),
+		AgentURL:            get("GALAXIA_CLOUD_AGENT_URL"),
 		EnvE2B: EnvE2B{
 			APIKey:          get("E2B_API_KEY"),
 			APIURL:          get("E2B_API_URL"),
 			SandboxURL:      get("E2B_SANDBOX_URL"),
 			Domain:          get("E2B_DOMAIN"),
 			MemorySnapshots: strings.ToLower(firstNonEmpty(get("E2B_MEMORY_SNAPSHOTS"), "auto")),
-			CAFile:          get("TON618_E2B_CA_FILE"),
+			CAFile:          get("GALAXIA_E2B_CA_FILE"),
 		},
 	}
 	if c.CircuitAfter < 1 {
 		c.CircuitAfter = 1
 	}
-	c.RatesSet = get("TON618_CLOUD_RATE_VCPU_SECOND_MICROS") != "" || get("TON618_CLOUD_RATE_GIB_SECOND_MICROS") != ""
+	c.RatesSet = get("GALAXIA_CLOUD_RATE_VCPU_SECOND_MICROS") != "" || get("GALAXIA_CLOUD_RATE_GIB_SECOND_MICROS") != ""
 	// E2B's default: the sandbox is disposable and is killed at its timeout. "pause" keeps it
 	// (files, and memory where the endpoint supports it) for the paused retention.
-	switch strings.ToLower(get("TON618_CLOUD_IDLE_ACTION")) {
+	switch strings.ToLower(get("GALAXIA_CLOUD_IDLE_ACTION")) {
 	case "", "kill":
 		c.IdleAction = OnTimeoutKill
 	case "pause":
 		c.IdleAction = OnTimeoutPause
 	default:
-		errs = append(errs, "TON618_CLOUD_IDLE_ACTION must be kill or pause")
+		errs = append(errs, "GALAXIA_CLOUD_IDLE_ACTION must be kill or pause")
 		c.IdleAction = OnTimeoutKill
 	}
 	switch c.Provider {
@@ -181,17 +181,17 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	case "off", "none", "false", "0":
 		c.Provider = "off"
 	default:
-		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, fake or off", c.Provider))
+		errs = append(errs, fmt.Sprintf("GALAXIA_CLOUD_PROVIDER=%q: want e2b, fake or off", c.Provider))
 	}
 	if c.Provider == "" && c.EnvE2B.APIKey != "" {
 		c.Provider = string(ProviderE2B)
 	}
-	if raw := get("TON618_CLOUD_SIZES"); raw != "" {
+	if raw := get("GALAXIA_CLOUD_SIZES"); raw != "" {
 		var sizes []Size
 		if err := json.Unmarshal([]byte(raw), &sizes); err != nil {
-			errs = append(errs, "TON618_CLOUD_SIZES is not a JSON array of sizes: "+err.Error())
+			errs = append(errs, "GALAXIA_CLOUD_SIZES is not a JSON array of sizes: "+err.Error())
 		} else if err := ValidateSizes(sizes); err != nil {
-			errs = append(errs, "TON618_CLOUD_SIZES: "+err.Error())
+			errs = append(errs, "GALAXIA_CLOUD_SIZES: "+err.Error())
 		} else {
 			c.Sizes = sizes
 		}
@@ -200,7 +200,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		c.Sizes = DefaultSizes()
 	}
 	if _, ok := c.SizeByID(c.DefaultSize); !ok {
-		errs = append(errs, fmt.Sprintf("TON618_CLOUD_DEFAULT_SIZE=%q is not in the size ladder", c.DefaultSize))
+		errs = append(errs, fmt.Sprintf("GALAXIA_CLOUD_DEFAULT_SIZE=%q is not in the size ladder", c.DefaultSize))
 		c.DefaultSize = c.Sizes[0].ID
 	}
 	switch c.EnvE2B.MemorySnapshots {

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useComposerStore } from "@ton618/core";
+import { useComposerStore } from "@galaxia/core";
 
 type SetSearchParams = (
   next: (prev: URLSearchParams) => URLSearchParams,

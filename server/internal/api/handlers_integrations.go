@@ -26,7 +26,7 @@ import (
 )
 
 // Settings → Integrations. GitHub works like Capy/Multica: the deployment owns one GitHub App
-// (TON618_GITHUB_APP_*, or a manifest-registered app on self-hosted servers); each user
+// (GALAXIA_GITHUB_APP_*, or a manifest-registered app on self-hosted servers); each user
 // connects their GitHub account (user OAuth with PKCE) and installs the app on the accounts and
 // repositories they choose. An installation is linked to a workspace only through the user's
 // own token (GET /user/installations) — never from an installation id in a URL.
@@ -185,7 +185,7 @@ type GitHubIntegration struct {
 	NeedsUserAuth bool                            `json:"needsUserAuth"`
 	// CanManage: the caller may unlink installations and (self-host) register the app.
 	CanManage bool `json:"canManage"`
-	// ConfigProblem explains a partly set TON618_GITHUB_APP_* (owners/admins only; no secrets).
+	// ConfigProblem explains a partly set GALAXIA_GITHUB_APP_* (owners/admins only; no secrets).
 	ConfigProblem string `json:"configProblem,omitempty"`
 }
 
@@ -354,7 +354,7 @@ func (s *Server) handleConnectGitHubIntegration(w http.ResponseWriter, r *http.R
 		Desktop: p.ClientKind == "desktop" || isDesktopOrigin(r.Header.Get("Origin"))}
 	state := githubapp.NewState()
 	conn, _ := s.github.UserConnectionStatus(ctx, ws, uid)
-	// The browser-facing ton618 origin GitHub returns to: the handoff and the callback share
+	// The browser-facing galaxia origin GitHub returns to: the handoff and the callback share
 	// it, so the binding cookie set by one reaches the other.
 	base := info.BaseURL
 	if base == "" {
@@ -402,7 +402,7 @@ func (s *Server) integrationGitHubURL(ctx context.Context, state string, st inte
 
 // GET /api/integrations/github/handoff?state= (public): the browser leg of a connect/install
 // round trip started by POST /api/integrations/github/connect. The browser must be signed in
-// to ton618 as the user who started it (otherwise: sign in first, or refuse when it's someone
+// to galaxia as the user who started it (otherwise: sign in first, or refuse when it's someone
 // else). It then gets the short-lived binding cookie the callback requires, and goes on to
 // GitHub. This is how a desktop-started connection reaches the system browser too.
 func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +416,7 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 	var st integrationState
 	if state == "" || err != nil || !ok || json.Unmarshal(raw, &st) != nil || st.WorkspaceID == "" || st.UserID == "" {
 		writeCalmPage(w, http.StatusBadRequest, "This GitHub link expired",
-			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in TON 618.")
+			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in Galaxia.")
 		return
 	}
 	uid := s.browserUserID(r)
@@ -427,14 +427,14 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 			http.Redirect(w, r, "/signin?return="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
-		writeCalmPage(w, http.StatusUnauthorized, "Sign in to TON 618 in this browser",
-			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Integrations → GitHub.")
+		writeCalmPage(w, http.StatusUnauthorized, "Sign in to Galaxia in this browser",
+			"Connecting GitHub needs this browser to be signed in to Galaxia as you. Open Galaxia here, then start again from Settings → Integrations → GitHub.")
 		return
 	}
 	if uid != st.UserID {
 		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_handoff", "denied", map[string]any{"reason": "different user", "browserUser": uid})
 		writeCalmPage(w, http.StatusForbidden, "This GitHub link belongs to someone else",
-			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
+			"It was started by a different Galaxia account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
 		return
 	}
 	target, err := s.integrationGitHubURL(ctx, state, st)
@@ -607,11 +607,11 @@ func (s *Server) finishIntegration(w http.ResponseWriter, r *http.Request, st in
 	if st.Desktop {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		msg := "GitHub is connected. You can close this tab and return to TON 618."
+		msg := "GitHub is connected. You can close this tab and return to Galaxia."
 		if params.Get("error") != "" {
-			msg = "GitHub couldn't be connected (" + params.Get("error") + "). Close this tab and try again in TON 618."
+			msg = "GitHub couldn't be connected (" + params.Get("error") + "). Close this tab and try again in Galaxia."
 		}
-		_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>TON 618</title><body style="font:14px system-ui;margin:4rem auto;max-width:32rem;color:#222">%s</body>`, html.EscapeString(msg))
+		_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Galaxia</title><body style="font:14px system-ui;margin:4rem auto;max-width:32rem;color:#222">%s</body>`, html.EscapeString(msg))
 		return
 	}
 	if st.ReturnOrigin != "" && config.AllowedAppOrigin(st.ReturnOrigin, s.cfg.PublicURL, s.cfg.AllowedOrigins) {

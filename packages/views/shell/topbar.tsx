@@ -1,7 +1,7 @@
 import * as React from "react";
 import { PanelLeft } from "lucide-react";
-import { usePlatform, useShellStore } from "@ton618/core";
-import { PageTopBar, Tooltip, TooltipContent, TooltipTrigger, cn, type PageCrumb } from "@ton618/ui";
+import { usePlatform, useShellStore } from "@galaxia/core";
+import { PageTopBar, Tooltip, TooltipContent, TooltipTrigger, cn, type PageCrumb } from "@galaxia/ui";
 import { useShellMobile } from "./mobile-context";
 
 /**
@@ -39,7 +39,7 @@ export interface TopBarProps {
 
 /**
  * The app's page top bar (TON-171, owner: 「site 的 header」). It renders `PageTopBar` from
- * `@ton618/ui` (sticky, 44px, panel background, 0.5px bottom hairline, 13px medium title or
+ * `@galaxia/ui` (sticky, 44px, panel background, 0.5px bottom hairline, 13px medium title or
  * breadcrumb, small ghost actions on the right) and adds what only the shell knows: the
  * mobile menu button, the sidebar toggle while the sidebar is collapsed, the macOS traffic
  * light inset, and trailing controls a wrapping route injects through `TopBarTrailing`.

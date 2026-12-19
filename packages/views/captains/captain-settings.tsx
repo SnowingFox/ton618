@@ -21,7 +21,7 @@ import {
   useUpdateThread,
   type CaptainAvatar as CaptainAvatarValue,
   type CaptainCard,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -42,7 +42,7 @@ import {
   Textarea,
   toast,
   type SettingsNavItem,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
@@ -226,7 +226,7 @@ function PaneSkeleton(): React.JSX.Element {
  * General (Capy ref-1): the picture lives on the header avatar; Profile (Name, Description),
  * Organize (Pin), then Remove (turn back into a thread, archive, delete). Owner-only fields are read-only
  * for viewers; archive is open to anyone who can see it (Capy permissions split, TON-116 rules).
- * Alias, Folders and Tags have no backend in ton618 yet, so they are not shown.
+ * Alias, Folders and Tags have no backend in galaxia yet, so they are not shown.
  */
 function GeneralPane({
   captain,

@@ -3,7 +3,7 @@
 // connector: Lark keeps a long connection open, GitHub polls repositories through the user's
 // own `gh` login. Inbound messages reach the bot through the turn coordinator's SendOrSteer
 // with the header `[via <kind> · conversation <id> · from <sender> · <where>]`; bots answer with
-// `ton connectors reply <conversationId> "..."`.
+// `galaxia connectors reply <conversationId> "..."`.
 package connectors
 
 import (
@@ -57,7 +57,7 @@ type WorkspaceOwnerResolver interface {
 	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
 }
 
-// connectorOwner is the ton618 user a message runs as when no person is known (GitHub
+// connectorOwner is the galaxia user a message runs as when no person is known (GitHub
 // comments; Lark messages always carry their linked sender). It used to be the server's local
 // default user, which is not even a member of other workspaces on a multi-workspace server.
 func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
@@ -128,10 +128,10 @@ type Deps struct {
 	Logger      *log.Logger
 	WorkspaceID string
 
-	// Identities links Lark senders to ton618 users (account binding). Nil keeps the legacy
+	// Identities links Lark senders to galaxia users (account binding). Nil keeps the legacy
 	// allow-list only.
 	Identities LarkIdentityStore
-	// Issues files ton618 issues for the /issue chat command (nil: /issue is unavailable).
+	// Issues files galaxia issues for the /issue chat command (nil: /issue is unavailable).
 	Issues IssueCreator
 	// PublicURL is the browser-facing base URL used in account binding links.
 	PublicURL string
@@ -517,7 +517,7 @@ type inbound struct {
 	where       string
 	text        string
 	meta        protocol.ExternalConversationMeta
-	// userID is the ton618 user the sender is linked to ("" = the workspace owner).
+	// userID is the galaxia user the sender is linked to ("" = the workspace owner).
 	userID string
 	// attachments are images delivered with the turn.
 	attachments []protocol.TurnAttachment
@@ -530,7 +530,7 @@ type inbound struct {
 	// senderName is the sender's display name for the conversation log and the turn header.
 	senderName string
 	// metaSender is what the conversation remembers as its latest sender (meta.sender). For Lark
-	// it is only ever the Lark name, never a linked ton618 account's, because a DM falls back to
+	// it is only ever the Lark name, never a linked galaxia account's, because a DM falls back to
 	// meta.sender for its title (TON-90). Empty means use sender.
 	metaSender string
 	// onPaused runs instead of delivery when the conversation is paused.

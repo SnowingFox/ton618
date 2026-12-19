@@ -30,7 +30,7 @@ import {
   type ExecutionTarget,
   type HarnessId,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -48,7 +48,7 @@ import {
   Textarea,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { BotMemoryNotesList } from "../captains/bot-soul-panel";
 import { BotMessagingCardSkeleton, BotMessagingSummary } from "./bot-messaging-card";
 import { larkMessagingCardState } from "../settings/connectors/lark-integration-model";
@@ -411,7 +411,7 @@ export function SetupTab({
     bot?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
-    bot?.botConfig?.branchPrefix ?? "ton618",
+    bot?.botConfig?.branchPrefix ?? "galaxia",
   );
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(bot?.botConfig?.prDefaultDraft),
@@ -445,7 +445,7 @@ export function SetupTab({
       (bot.botConfig?.crewEffort as EffortLevel | undefined) ?? bot.effort ?? "high",
     );
     setMaxConcurrentCrew(bot.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW);
-    setBranchPrefix(bot.botConfig?.branchPrefix ?? "ton618");
+    setBranchPrefix(bot.botConfig?.branchPrefix ?? "galaxia");
     setPrDefaultDraft(Boolean(bot.botConfig?.prDefaultDraft));
     setAutoWakeOnCrewDone(bot.botConfig?.autoWakeOnCrewDone ?? true);
     setEnvEntries(recordToEnvEntries(bot.botConfig?.envVars));
@@ -807,7 +807,7 @@ export function SetupTab({
                   setBranchPrefix(e.target.value);
                   setDirty(true);
                 }}
-                placeholder="ton618"
+                placeholder="galaxia"
                 className="h-7 w-[150px] font-mono text-micro"
               />
             </SetupFieldRow>

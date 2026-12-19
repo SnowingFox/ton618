@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GitHubIntegration } from "@ton618/core";
+import type { GitHubIntegration } from "@galaxia/core";
 import { gitHubPickerState, groupReposByOwner, parseRepoInput } from "./github-repo-picker";
 
 const base: GitHubIntegration = {

@@ -2,11 +2,11 @@ import type {
   ApprovalDecision,
   PlanDecision,
   QuestionAnswers,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import { isJsonMode } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
-import { resolveThreadId, type TonCommandRuntime } from '../../runtime';
+import { resolveThreadId, type GalaxiaCommandRuntime } from '../../runtime';
 import { shortId } from '../../ui/format';
 import type { ThreadsInteractOptions } from './types';
 
@@ -27,11 +27,11 @@ export const runThreadsApproveCommand = async (
   approvalId: string | undefined,
   decision: string | undefined,
   options: ThreadsInteractOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawThreadId || !approvalId || !decision) {
     throw new SilentError(
-      'Usage: ton threads approve <threadId> <approvalId> <approve|approve_for_session|deny>'
+      'Usage: galaxia threads approve <threadId> <approvalId> <approve|approve_for_session|deny>'
     );
   }
   if (!VALID_APPROVAL_DECISIONS.has(decision as ApprovalDecision)) {
@@ -91,11 +91,11 @@ export const runThreadsAnswerCommand = async (
   rawThreadId: string | undefined,
   questionId: string | undefined,
   options: ThreadsInteractOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawThreadId || !questionId) {
     throw new SilentError(
-      'Usage: ton threads answer <threadId> <questionId> (--answer <k=v> | --answers-json <json> | --skip)'
+      'Usage: galaxia threads answer <threadId> <questionId> (--answer <k=v> | --answers-json <json> | --skip)'
     );
   }
 
@@ -150,11 +150,11 @@ export const runThreadsPlanCommand = async (
   planId: string | undefined,
   decision: string | undefined,
   options: ThreadsInteractOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawThreadId || !planId || !decision) {
     throw new SilentError(
-      'Usage: ton threads plan <threadId> <planId> <approve|request_changes|edit_and_approve> [--feedback <text>]'
+      'Usage: galaxia threads plan <threadId> <planId> <approve|request_changes|edit_and_approve> [--feedback <text>]'
     );
   }
   if (!VALID_PLAN_DECISIONS.has(decision as PlanDecision)) {

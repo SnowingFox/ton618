@@ -4,7 +4,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
   name: 'cloud',
   description:
     'Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project\'s snapshots',
-  usageText: 'ton cloud [list|show|kill|extend|logs|snapshot] [...args] [options]',
+  usageText: 'galaxia cloud [list|show|kill|extend|logs|snapshot] [...args] [options]',
   subcommands: [
     ['cloud', 'Availability: provider and service ("E2B · default"), running count and limit, sizes, idle and snapshot policy'],
     ['cloud list [--state running,paused,ended,failed] [--thread TH-n] [--project <p>] [--since 7d]', 'Sandboxes, newest first: state, thread, service, size, time ran, cost, request id'],
@@ -43,29 +43,29 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Everyday',
       examples: [
-        ['ton cloud', 'Is Cloud on here, on which service, and how many sandboxes run.'],
-        ['ton cloud list --state running,paused', 'Live sandboxes with their request ids.'],
-        ['ton cloud show TH-12', 'The sandbox of thread TH-12 and its timeline.'],
-        ['ton cloud show req_4k2p9x7m3q8r1t6v5w0y2z4a', 'Find a sandbox by the request id someone quoted.'],
-        ['ton cloud extend me --minutes 90', 'From inside a cloud thread: keep its sandbox up 90 more minutes.'],
-        ['ton cloud kill TH-12 --yes --ai', 'End a thread\'s sandbox without a prompt (scripts and agents).'],
+        ['galaxia cloud', 'Is Cloud on here, on which service, and how many sandboxes run.'],
+        ['galaxia cloud list --state running,paused', 'Live sandboxes with their request ids.'],
+        ['galaxia cloud show TH-12', 'The sandbox of thread TH-12 and its timeline.'],
+        ['galaxia cloud show req_4k2p9x7m3q8r1t6v5w0y2z4a', 'Find a sandbox by the request id someone quoted.'],
+        ['galaxia cloud extend me --minutes 90', 'From inside a cloud thread: keep its sandbox up 90 more minutes.'],
+        ['galaxia cloud kill TH-12 --yes --ai', 'End a thread\'s sandbox without a prompt (scripts and agents).'],
       ],
     },
     {
       title: 'Snapshots',
       examples: [
-        ['ton cloud snapshot web', 'Snapshot status per branch for project web, with the build log tail.'],
-        ['ton cloud snapshot rebuild web --branch main', 'Rebuild the main branch snapshot now.'],
+        ['galaxia cloud snapshot web', 'Snapshot status per branch for project web, with the build log tail.'],
+        ['galaxia cloud snapshot rebuild web --branch main', 'Rebuild the main branch snapshot now.'],
       ],
     },
   ],
   notes: [
     'Aliases: "sandbox", "sandboxes".',
     'A sandbox reference is an id (sbx_…, a unique prefix works), a request id (req_…) or a thread (TH-12, me, id): a thread means its live sandbox, else its latest one. With no reference inside a thread, `me` is used.',
-    'Every sandbox has a request id (req_…) sent with each call to its service. Quote it when something goes wrong; `ton cloud show` lists the request id of each step.',
+    'Every sandbox has a request id (req_…) sent with each call to its service. Quote it when something goes wrong; `galaxia cloud show` lists the request id of each step.',
     'A sandbox keeps nothing on its own: commit and push before a turn ends. Before an idle sandbox is ended, uncommitted work is committed as WIP on the thread\'s own branch and pushed.',
     'Members see their own sandboxes; workspace owners and admins see every sandbox in the workspace. Ending and extending need the owner or an admin; turn tokens can only read their own thread\'s sandbox.',
-    'Errors: out_of_credits (402) → `ton billing account`; limit_reached → end a running sandbox or wait; cloud_unavailable → the service is down, the next message starts a fresh sandbox elsewhere.',
+    'Errors: out_of_credits (402) → `galaxia billing account`; limit_reached → end a running sandbox or wait; cloud_unavailable → the service is down, the next message starts a fresh sandbox elsewhere.',
   ],
 };
 

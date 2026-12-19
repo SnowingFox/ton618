@@ -76,7 +76,7 @@ export class ServerManager {
   private stopping = false;
 
   constructor(apiBaseUrl?: string) {
-    const raw = (apiBaseUrl ?? process.env.TON618_API_URL ?? DEFAULT_API_URL).trim();
+    const raw = (apiBaseUrl ?? process.env.GALAXIA_API_URL ?? DEFAULT_API_URL).trim();
     this.apiBaseUrl = stripTrailingSlashes(raw || DEFAULT_API_URL);
     this.wsBaseUrl = deriveWsBaseUrl(this.apiBaseUrl);
   }
@@ -103,16 +103,16 @@ export class ServerManager {
 
   private findServerBinary(): string | null {
     const binName =
-      process.platform === "win32" ? "ton618-server.exe" : "ton618-server";
+      process.platform === "win32" ? "galaxia-server.exe" : "galaxia-server";
     const candidates: string[] = [];
 
-    if (process.env.TON618_SERVER_BIN?.trim()) {
-      candidates.push(process.env.TON618_SERVER_BIN.trim());
+    if (process.env.GALAXIA_SERVER_BIN?.trim()) {
+      candidates.push(process.env.GALAXIA_SERVER_BIN.trim());
     }
     if (process.resourcesPath) {
       candidates.push(join(process.resourcesPath, "bin", binName));
     }
-    // Dev monorepo build: apps/desktop/out/main -> ../../../../server/bin/ton618-server
+    // Dev monorepo build: apps/desktop/out/main -> ../../../../server/bin/galaxia-server
     candidates.push(resolve(__dirname, "../../../../server/bin", binName));
     try {
       candidates.push(resolve(app.getAppPath(), "../../server/bin", binName));
@@ -131,7 +131,7 @@ export class ServerManager {
   }
 
   /**
-   * Ensure a ton618-server backend is reachable. If the configured endpoint is
+   * Ensure a galaxia-server backend is reachable. If the configured endpoint is
    * already healthy, attaches passively; otherwise spawns a local binary when
    * targeting localhost and a compiled binary exists.
    */
@@ -158,14 +158,14 @@ export class ServerManager {
       this.running = false;
       this.managed = false;
       this.lastError =
-        "No running ton618-server detected and local server binary was not found";
+        "No running galaxia-server detected and local server binary was not found";
       return this.snapshot();
     }
 
     const env: NodeJS.ProcessEnv = { ...process.env };
     const addr = deriveListenAddr(this.apiBaseUrl);
-    if (addr && !env.TON618_ADDR) {
-      env.TON618_ADDR = addr;
+    if (addr && !env.GALAXIA_ADDR) {
+      env.GALAXIA_ADDR = addr;
     }
 
     this.stopping = false;
@@ -206,10 +206,10 @@ export class ServerManager {
         if (!this.stopping) {
           this.lastError =
             code != null
-              ? `ton618-server exited with code ${code}`
+              ? `galaxia-server exited with code ${code}`
               : signal
-                ? `ton618-server terminated by ${signal}`
-                : "ton618-server stopped";
+                ? `galaxia-server terminated by ${signal}`
+                : "galaxia-server stopped";
         }
       });
 
@@ -239,7 +239,7 @@ export class ServerManager {
     }
     this.running = await this.checkHealth(800);
     if (!this.running && !this.lastError) {
-      this.lastError = `Timed out waiting for ton618-server at ${this.apiBaseUrl}`;
+      this.lastError = `Timed out waiting for galaxia-server at ${this.apiBaseUrl}`;
     }
     return this.snapshot();
   }

@@ -1,12 +1,12 @@
 // The developer devtool's own UI preferences: whether the panel is open, where the DEV pill
 // sits on the right edge, and which folders are collapsed. Durable layout only; no server data.
-// Persisted to localStorage under `ton618.devtool` (the core storage adapter).
+// Persisted to localStorage under `galaxia.devtool` (the core storage adapter).
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createCoreZustandStorage } from "../platform/storage";
 
-export const DEVTOOL_STORAGE_KEY = "ton618.devtool";
+export const DEVTOOL_STORAGE_KEY = "galaxia.devtool";
 
 /** Default pill position, as a fraction of the window height. */
 export const DEVTOOL_DEFAULT_TOP = 0.62;

@@ -33,7 +33,7 @@ import (
 //
 // It never updates a binary the desktop app owns (the app ships its own), one a package manager
 // installed or that sits in a directory it can't write, a development build, or when
-// TON618_DAEMON_AUTO_UPDATE=0. `ton618-daemon update` checks and installs by hand.
+// GALAXIA_DAEMON_AUTO_UPDATE=0. `galaxia-daemon update` checks and installs by hand.
 
 const (
 	updateEvery     = 6 * time.Hour
@@ -56,9 +56,9 @@ const (
 	maxChecksumsDownload = 256 << 10
 	downloadTimeout      = 10 * time.Minute
 
-	autoUpdateEnv = "TON618_DAEMON_AUTO_UPDATE"
+	autoUpdateEnv = "GALAXIA_DAEMON_AUTO_UPDATE"
 	// updateDelayEnv (a duration) sets when the first automatic check runs; smoke tests use it.
-	updateDelayEnv = "TON618_DAEMON_UPDATE_DELAY"
+	updateDelayEnv = "GALAXIA_DAEMON_UPDATE_DELAY"
 )
 
 // updateMode is how this daemon gets new versions (sent to the server as RegisterPayload.UpdateMode).
@@ -67,13 +67,13 @@ type updateMode string
 const (
 	modeAuto     updateMode = "auto"     // it updates itself
 	modeDesktop  updateMode = "desktop"  // the desktop app ships and updates it
-	modeOff      updateMode = "off"      // TON618_DAEMON_AUTO_UPDATE=0
+	modeOff      updateMode = "off"      // GALAXIA_DAEMON_AUTO_UPDATE=0
 	modeManaged  updateMode = "managed"  // a package manager installed it, or its directory is read-only
 	modeDev      updateMode = "dev"      // a development build
 	modeTerminal updateMode = "terminal" // a foreground run: nothing would restart it on a new binary
 )
 
-// manualAllowed reports whether `ton618-daemon update` may install in this mode.
+// manualAllowed reports whether `galaxia-daemon update` may install in this mode.
 func (m updateMode) manualAllowed() bool {
 	return m == modeAuto || m == modeOff || m == modeTerminal
 }
@@ -122,7 +122,7 @@ func decideUpdateMode(in modeInput) (mode updateMode, reason, target string) {
 		return mode, reason, target
 	}
 	if !in.Service {
-		return modeTerminal, "it runs in a terminal; `ton618-daemon update` installs new versions", target
+		return modeTerminal, "it runs in a terminal; `galaxia-daemon update` installs new versions", target
 	}
 	return modeAuto, "it updates itself every 6 hours", target
 }
@@ -134,7 +134,7 @@ func orDev(v string) string {
 	return v
 }
 
-// desktopOwnedPath: the copy the desktop app keeps for its service (~/.ton618/bin), or a
+// desktopOwnedPath: the copy the desktop app keeps for its service (~/.galaxia/bin), or a
 // binary inside an installed app (.app bundle, AppImage mount, the .deb's resources).
 func desktopOwnedPath(p string) bool {
 	s := filepath.ToSlash(p)
@@ -164,7 +164,7 @@ func packageManager(p string) string {
 }
 
 func dirWritable(dir string) error {
-	f, err := os.CreateTemp(dir, ".ton618-daemon-write-check-*")
+	f, err := os.CreateTemp(dir, ".galaxia-daemon-write-check-*")
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func dirWritable(dir string) error {
 
 // ── persisted record ─────────────────────────────────────────────────────────
 
-// updateRecord is <config>.update.json (~/.ton618/daemon.update.json): the last check, the
+// updateRecord is <config>.update.json (~/.galaxia/daemon.update.json): the last check, the
 // failure backoff, the version installed and its trial, and the last rollback.
 type updateRecord struct {
 	LastCheckAt string `json:"lastCheckAt,omitempty"`
@@ -235,7 +235,7 @@ func (s *updateStore) load() updateRecord {
 	return rec
 }
 
-// change applies fn to the record and saves it. The service, its watchdog and `ton618-daemon
+// change applies fn to the record and saves it. The service, its watchdog and `galaxia-daemon
 // update` are separate processes, so the read-modify-write holds a file lock.
 func (s *updateStore) change(fn func(*updateRecord)) updateRecord {
 	s.mu.Lock()
@@ -276,7 +276,7 @@ type releaseSource interface {
 }
 
 // serverReleases asks the paired server (GET /api/daemon/release), which answers with its own
-// builds (TON618_DOWNLOADS_DIR/daemon) or its GitHub release. A server from before TON-198 has
+// builds (GALAXIA_DOWNLOADS_DIR/daemon) or its GitHub release. A server from before TON-198 has
 // no such endpoint (404, or 401 where unknown paths need a sign-in): the daemon then asks GitHub
 // itself, like install.sh does.
 type serverReleases struct {
@@ -291,12 +291,12 @@ func newReleaseSource(server string) serverReleases {
 		server: strings.TrimRight(strings.TrimSpace(server), "/"),
 		http:   &http.Client{Timeout: 20 * time.Second},
 		github: selfupdate.GitHub{
-			Repo:      os.Getenv("TON618_RELEASE_REPO"),
-			APIBase:   os.Getenv("TON618_RELEASE_API_BASE_URL"),
-			UserAgent: "ton618-daemon/" + version,
-			Token:     os.Getenv("TON618_GITHUB_TOKEN"),
+			Repo:      os.Getenv("GALAXIA_RELEASE_REPO"),
+			APIBase:   os.Getenv("GALAXIA_RELEASE_API_BASE_URL"),
+			UserAgent: "galaxia-daemon/" + version,
+			Token:     os.Getenv("GALAXIA_GITHUB_TOKEN"),
 		},
-		ua: "ton618-daemon/" + version,
+		ua: "galaxia-daemon/" + version,
 	}
 }
 
@@ -774,7 +774,7 @@ func (u *updater) pendingInstall() *installRecord {
 	return nil
 }
 
-// errUpdateBusy: another process (the service, or `ton618-daemon update`) is installing.
+// errUpdateBusy: another process (the service, or `galaxia-daemon update`) is installing.
 var errUpdateBusy = errors.New("another update is being installed right now")
 
 // install downloads rel, verifies it and swaps it in. The running binary stays untouched until
@@ -876,7 +876,7 @@ func (u *updater) get(ctx context.Context, rawURL string) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ton618-daemon/"+u.current)
+	req.Header.Set("User-Agent", "galaxia-daemon/"+u.current)
 	resp, err := u.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -1211,7 +1211,7 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// manualRollback is `ton618-daemon update --rollback`: put <binary>.bak back.
+// manualRollback is `galaxia-daemon update --rollback`: put <binary>.bak back.
 func manualRollback(binary string, store *updateStore, now func() time.Time) (string, error) {
 	backup := binary + ".bak"
 	if _, err := os.Stat(backup); err != nil {

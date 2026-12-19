@@ -35,11 +35,11 @@ func (c *Coordinator) integrationPersona(ctx context.Context, thread protocol.Th
 // IntegrationThreadRules is what an integration thread's session is told on top of the bot
 // preamble: which conversation it answers and where its owner is.
 var IntegrationThreadRules = []string{
-	"This session answers ONE external conversation (shown in its title), not your owner's main chat. Every message here comes through the connector with a `[via …]` header; answer it with `ton connectors reply <conversationId> \"...\"`, which goes back to that chat.",
-	"Your owner does not read this session as a chat. Keep your final line short (what you replied or started). When you need the owner (a decision, approval or access), say so in your reply to the chat if appropriate and end your turn with a line starting `Needs you:`; ton618 shows the owner a one-line notice.",
-	"Crew threads you start here (`ton threads create --crew`) report back to this session, not to your main thread. Put the conversation id in their task so they can `ton connectors reply` when useful.",
+	"This session answers ONE external conversation (shown in its title), not your owner's main chat. Every message here comes through the connector with a `[via …]` header; answer it with `galaxia connectors reply <conversationId> \"...\"`, which goes back to that chat.",
+	"Your owner does not read this session as a chat. Keep your final line short (what you replied or started). When you need the owner (a decision, approval or access), say so in your reply to the chat if appropriate and end your turn with a line starting `Needs you:`; galaxia shows the owner a one-line notice.",
+	"Crew threads you start here (`galaxia threads create --crew`) report back to this session, not to your main thread. Put the conversation id in their task so they can `galaxia connectors reply` when useful.",
 	"You share SOUL.md, MEMORY.md, CREW.md and NOTES.md with your main thread: write durable notes there as usual.",
-	"Each message here runs as the linked person who sent it: `ton` and your tools see only what that person may see in ton618, and crew you start belong to them. Other people in a group chat may read your replies, so never paste other threads' transcripts, files or private details into the chat unless the person asking can see them and asked for them.",
+	"Each message here runs as the linked person who sent it: `galaxia` and your tools see only what that person may see in galaxia, and crew you start belong to them. Other people in a group chat may read your replies, so never paste other threads' transcripts, files or private details into the chat unless the person asking can see them and asked for them.",
 }
 
 // prepareIntegrationTurn builds the turn of an integration thread: the persona captain's bot

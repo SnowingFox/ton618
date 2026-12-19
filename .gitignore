@@ -19,8 +19,8 @@ build/
 *.tsbuildinfo
 /server/bin/
 /apps/desktop/bin/
-/server/ton618-server
-/server/ton618-daemon
+/server/galaxia-server
+/server/galaxia-daemon
 /deploy/machines/bin/
 /apps/desktop/release/
 

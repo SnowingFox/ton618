@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
-// identitySourceKey marks git identity values ton618 wrote, so they are the only ones it
+// identitySourceKey marks git identity values galaxia wrote, so they are the only ones it
 // ever removes.
 const identitySourceKey = "ton618.identity-source"
 
@@ -25,8 +25,8 @@ func init() {
 // it to the global git config. Exit 0 also when no identity applies (it then removes only
 // values an earlier run set).
 func runGitIdentity(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon git-identity", flag.ContinueOnError)
-	thread := fs.String("thread", os.Getenv("TON618_THREAD_ID"), "thread whose creator the commits belong to")
+	fs := flag.NewFlagSet("galaxia-daemon git-identity", flag.ContinueOnError)
+	thread := fs.String("thread", os.Getenv("GALAXIA_THREAD_ID"), "thread whose creator the commits belong to")
 	repo := fs.String("repo", "", "owner/name the identity is for (optional)")
 	socket := fs.String("socket", node.DaemonSocketPath(), "machine daemon socket")
 	if err := fs.Parse(args); err != nil {
@@ -39,12 +39,12 @@ func runGitIdentity(args []string) int {
 	defer cancel()
 	ident, err := node.RequestGitIdentityViaSocket(ctx, *socket, node.GitIdentityRequestPayload{ThreadID: strings.TrimSpace(*thread), Repo: *repo})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ton618: git identity: %v\n", err)
+		fmt.Fprintf(os.Stderr, "galaxia: git identity: %v\n", err)
 		return 1
 	}
 	msg, err := applyGitIdentity(ctx, execGitConfig, ident)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ton618: git identity: %v\n", err)
+		fmt.Fprintf(os.Stderr, "galaxia: git identity: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(os.Stdout, msg)
@@ -67,8 +67,8 @@ func execGitConfig(ctx context.Context, args ...string) (string, int, error) {
 	return string(out), 0, nil
 }
 
-// applyGitIdentity writes user.name/user.email (and the ton618 marker) for ident, or, when
-// ident is empty, unsets them only if the marker shows ton618 set them. A user's own git
+// applyGitIdentity writes user.name/user.email (and the galaxia marker) for ident, or, when
+// ident is empty, unsets them only if the marker shows galaxia set them. A user's own git
 // identity (no marker) is never overwritten or removed.
 func applyGitIdentity(ctx context.Context, git gitConfigFunc, ident node.GitIdentityPayload) (string, error) {
 	marker, _, err := git(ctx, "--get", identitySourceKey)
@@ -87,7 +87,7 @@ func applyGitIdentity(ctx context.Context, git gitConfigFunc, ident node.GitIden
 				return "", fmt.Errorf("git config --unset-all %s exited %d", k, code)
 			}
 		}
-		return "no GitHub identity (" + firstNonEmptyStr(ident.Reason, "none applies") + "); removed the identity ton618 set earlier", nil
+		return "no GitHub identity (" + firstNonEmptyStr(ident.Reason, "none applies") + "); removed the identity galaxia set earlier", nil
 	}
 	if marker == "" {
 		if name, _, _ := git(ctx, "--get", "user.name"); strings.TrimSpace(name) != "" {

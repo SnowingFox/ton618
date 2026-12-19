@@ -1,4 +1,4 @@
-import type { Project, Thread } from "@ton618/core";
+import type { Project, Thread } from "@galaxia/core";
 
 export const NO_PROJECT_GROUP_KEY = "__no_project__";
 export const NO_PROJECT_GROUP_LABEL = "Conversations";

@@ -15,7 +15,7 @@ func TestListThreadIDsInDirHasNoRowCap(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
 
-	root := "/tmp/ton618-dir-test-" + uuid.NewString()[:8]
+	root := "/tmp/galaxia-dir-test-" + uuid.NewString()[:8]
 	wt := root + "-wt/feat-a"
 	mk := func(cwd, worktree string, archived bool) string {
 		t.Helper()

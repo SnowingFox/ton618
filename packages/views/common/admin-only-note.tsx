@@ -1,5 +1,5 @@
-import { ADMIN_ONLY_HINT } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { ADMIN_ONLY_HINT } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 
 /**
  * The one quiet line under a workspace setting a member can read but not change (TON-126).

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
-import type { UsageTurnRow } from "@ton618/core";
-import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
+import type { UsageTurnRow } from "@galaxia/core";
+import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@galaxia/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";

@@ -8,7 +8,7 @@ import type {
   IssueStatus,
   Thread,
   ThreadStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /* -------------------------------------------------------------------------- */
 /* Status & priority                                                          */
@@ -795,7 +795,7 @@ export function findUnreadActivityIndex(
   return null;
 }
 
-export const ISSUE_ACTIVITY_SEEN_KEY = "ton618.issue-activity-seen";
+export const ISSUE_ACTIVITY_SEEN_KEY = "galaxia.issue-activity-seen";
 const ISSUE_ACTIVITY_SEEN_MAX = 500;
 
 function getActivitySeenStorage(): Storage | null {

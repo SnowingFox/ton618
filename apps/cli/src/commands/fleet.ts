@@ -1,9 +1,9 @@
-import type { FleetSummary, FleetThreadStatus } from '@ton618/core/protocol';
+import type { FleetSummary, FleetThreadStatus } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import {
   formatCost,
   formatRelativeTime,
@@ -211,7 +211,7 @@ export const formatFleetSummaryText = (
 
 export const runFleetCommand = async (
   options: FleetCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   const rawSummary = await client.getFleetSummary();
@@ -237,7 +237,7 @@ export const runFleetCommand = async (
   return 0;
 };
 
-export const registerFleetCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerFleetCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command(
       'fleet',

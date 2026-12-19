@@ -107,7 +107,7 @@ type BranchLayer struct {
 	// the layer last rebased, so it needs a restack.
 	Ahead  int `json:"ahead"`
 	Behind int `json:"behind"`
-	// LandedInto is set once `ton prs land` merged the layer into that branch.
+	// LandedInto is set once `galaxia prs land` merged the layer into that branch.
 	LandedInto string `json:"landedInto,omitempty"`
 }
 

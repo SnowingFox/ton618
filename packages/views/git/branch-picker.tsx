@@ -13,8 +13,8 @@ import {
   useTargetWorktrees,
   useThreads,
   type WorktreeInfo,
-} from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Skeleton, cn } from "@galaxia/ui";
 import { compactPath } from "../common/format";
 import {
   buildBranchPickerModel,

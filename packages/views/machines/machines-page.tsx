@@ -1,8 +1,8 @@
 import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, Cloud, Laptop, Plus } from "lucide-react";
-import { useCloudConfig, useDevices, useNodes, useTargets } from "@ton618/core";
-import { Button, SettingsCard, SettingsSection, Skeleton } from "@ton618/ui";
+import { useCloudConfig, useDevices, useNodes, useTargets } from "@galaxia/core";
+import { Button, SettingsCard, SettingsSection, Skeleton } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
@@ -40,7 +40,7 @@ export function MachinesPage(): React.JSX.Element {
   const devicesQuery = useDevices();
 
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
-  // `/devices?pair=CODE` (the link `ton618-daemon pair` prints) opens that approval.
+  // `/devices?pair=CODE` (the link `galaxia-daemon pair` prints) opens that approval.
   const [searchParams] = useSearchParams();
   // `/devices?approve=code` (what a multi-tenant server prints, TON-121) opens the code dialog.
   const pairCode = searchParams.get("pair") ?? (searchParams.get("approve") === "code" ? "" : null);

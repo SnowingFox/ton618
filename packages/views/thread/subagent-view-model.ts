@@ -5,7 +5,7 @@ import type {
   SubagentMessage,
   TaskBlock,
   ThreadStreamState,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   describePeerToolCall,
   entryMatchesRef,

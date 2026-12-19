@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Grant is one permission grant (JSON: @ton618/core/protocol PermissionGrant). AccountID ""
+// Grant is one permission grant (JSON: @galaxia/core/protocol PermissionGrant). AccountID ""
 // means any connected account of the connector.
 type Grant struct {
 	ID            string      `json:"id"`

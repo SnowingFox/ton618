@@ -1,4 +1,4 @@
-import { isThreadStatusWorking, type Flow, type FlowStep, type FlowStepStatus, type FlowStepThreadRef } from "@ton618/core";
+import { isThreadStatusWorking, type Flow, type FlowStep, type FlowStepStatus, type FlowStepThreadRef } from "@galaxia/core";
 
 /* -------------------------------------------------------------------------- */
 /* Status (issue statuses)                                                    */

@@ -1,4 +1,4 @@
-import { createCoreZustandStorage } from "@ton618/core";
+import { createCoreZustandStorage } from "@galaxia/core";
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
@@ -44,7 +44,7 @@ export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
 /** Most bots whose panel tabs are remembered across reloads. */
 export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
 
-export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
+export const WORKSPACE_PANEL_PERSIST_KEY = "galaxia.workspace-panel";
 
 const ISSUE_TAB_PREFIX = "issue:";
 const SIDE_TAB_PREFIX = "side:";

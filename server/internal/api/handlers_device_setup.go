@@ -14,7 +14,7 @@ import (
 // Setup keys (TON-89) let the Add a device dialog hand out one command that connects a computer
 // without an approval round trip:
 //
-//	ton618-daemon pair --server <url> --key ton_dk_…
+//	galaxia-daemon pair --server <url> --key ton_dk_…
 //
 // The dialog mints a key for the signed-in user with the scope they chose (Personal/Shared).
 // pair/start with that key creates the pairing in the key's workspace and approves it at once

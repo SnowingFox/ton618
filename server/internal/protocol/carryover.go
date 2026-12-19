@@ -1,11 +1,11 @@
 package protocol
 
-// CarryoverToolName is the tool_call a turn shows when ton618 carried the thread's
+// CarryoverToolName is the tool_call a turn shows when galaxia carried the thread's
 // conversation into it (TON-141): the thread had no native session the harness could resume
 // (another machine, model or agent, or a lost session file), so its earlier turns came along
 // as context, or the native session file moved with the thread. It renders as one quiet line
 // ("Carried over 42 earlier turns", "Moved session from MacBook"), like "Compacted context".
-const CarryoverToolName = "ton618_carryover"
+const CarryoverToolName = "galaxia_carryover"
 
 // Carryover modes (tool_call input "mode").
 const (
@@ -51,4 +51,4 @@ type SessionOrigin struct {
 
 // ActionCardToolName is the synthetic tool_call that shows a decision card (outcome or
 // automation request) in a captain's transcript. Input: {domain, entityId, requestId, kind}.
-const ActionCardToolName = "ton618_action_card"
+const ActionCardToolName = "galaxia_action_card"

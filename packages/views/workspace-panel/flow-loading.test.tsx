@@ -10,8 +10,8 @@ import {
   type Flow,
   type FlowStep,
   type PlatformAdapter,
-} from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+} from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { StepHoverBody, FlowHoverBody } from "./flow-hover";
 import { workingStepKeys } from "./flow-live";

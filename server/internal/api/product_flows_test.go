@@ -201,7 +201,7 @@ func TestEmailOTPOnboardingWorkspaceInvitationsAndSkills(t *testing.T) {
 		t.Fatalf("re-enroll should reuse nodeId %q, got %q", enroll1.NodeID, enroll2.NodeID)
 	}
 
-	// 8. Bob signs in via Desktop OTP handoff (ton618:// code exchange), accepts Alice's invite,
+	// 8. Bob signs in via Desktop OTP handoff (galaxia:// code exchange), accepts Alice's invite,
 	//    and sees the shared skill but NEVER Alice's personal skill.
 	rec = postJSON("/api/auth/email/start", map[string]string{"email": bobEmail}, nil, "", "")
 	if rec.Code != http.StatusOK {
@@ -221,8 +221,8 @@ func TestEmailOTPOnboardingWorkspaceInvitationsAndSkills(t *testing.T) {
 		DesktopURL string `json:"desktopUrl"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &desktopVerify)
-	if !strings.HasPrefix(desktopVerify.DesktopURL, "ton618://auth/callback?") {
-		t.Fatalf("expected ton618:// deep link, got %q", desktopVerify.DesktopURL)
+	if !strings.HasPrefix(desktopVerify.DesktopURL, "galaxia://auth/callback?") {
+		t.Fatalf("expected galaxia:// deep link, got %q", desktopVerify.DesktopURL)
 	}
 	// Extract single-use exchange code from deep link.
 	_, queryPart, _ := strings.Cut(desktopVerify.DesktopURL, "?")
@@ -246,7 +246,7 @@ func TestEmailOTPOnboardingWorkspaceInvitationsAndSkills(t *testing.T) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &exch)
 	if !strings.HasPrefix(exch.SessionToken, auth.SessionPrefix) {
-		t.Fatalf("expected ton_ss_ desktop session token, got %q", exch.SessionToken)
+		t.Fatalf("expected galaxia_ss_ desktop session token, got %q", exch.SessionToken)
 	}
 	if rec := postJSON("/api/auth/desktop/exchange", map[string]string{"code": exchangeCode, "nonce": nonce}, nil, "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("replayed desktop exchange code must fail with 401, got %d", rec.Code)

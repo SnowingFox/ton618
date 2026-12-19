@@ -18,7 +18,7 @@ import (
 )
 
 func TestParseProjectOverviewOutput(t *testing.T) {
-	readme := "# ton618\n\n![badge](x.svg)\n\nA **local-first** AI coding workbench for [`Claude Code`](https://example.com), Codex, and OpenCode.\n\n## Highlights\n"
+	readme := "# galaxia\n\n![badge](x.svg)\n\nA **local-first** AI coding workbench for [`Claude Code`](https://example.com), Codex, and OpenCode.\n\n## Highlights\n"
 	b64 := base64.StdEncoding.EncodeToString([]byte(readme))
 
 	raw := strings.Join([]string{

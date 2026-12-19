@@ -483,7 +483,7 @@ func TestCrewTellAndSteerByCodeDeliversToExactRecipient(t *testing.T) {
 		}
 		return created
 	}
-	captain := mk(protocol.Thread{Title: "ton618", IsCaptain: true, BotHome: filepath.Join(base, "bot-home")})
+	captain := mk(protocol.Thread{Title: "galaxia", IsCaptain: true, BotHome: filepath.Join(base, "bot-home")})
 	// Advance next_thread_number past 500 so crew/sibling codes simulate threads well past page 1.
 	if _, err := store.Pool().Exec(ctx, `UPDATE workspaces SET next_thread_number = 2660 WHERE id = $1`, ws.ID); err != nil {
 		t.Fatal(err)
@@ -590,7 +590,7 @@ func TestCrewTellAndSteerByCodeDeliversToExactRecipient(t *testing.T) {
 	if rec := do(botTok, "POST", "/api/threads/"+crew.Code+"/messages", map[string]any{"message": "ship it"}); rec.Code != http.StatusCreated {
 		t.Fatalf("bot tell crew: %d %s", rec.Code, rec.Body)
 	}
-	expectEvent("turn", crew.ID, "[message from "+captain.Code+` "ton618"]`+"\nship it")
+	expectEvent("turn", crew.ID, "[message from "+captain.Code+` "galaxia"]`+"\nship it")
 	_ = coord.WaitThreadIdle(ctx, crew.ID)
 
 	// 4. Live turn on captain: tell by code steers (202) and direct POST /steer by code steers (200),

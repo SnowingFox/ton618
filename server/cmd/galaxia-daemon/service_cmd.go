@@ -32,10 +32,10 @@ type serviceFlags struct {
 }
 
 func newServiceFlags(name string) serviceFlags {
-	fs := flag.NewFlagSet("ton618-daemon "+name, flag.ContinueOnError)
+	fs := flag.NewFlagSet("galaxia-daemon "+name, flag.ContinueOnError)
 	return serviceFlags{
 		fs:         fs,
-		configPath: fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`"),
+		configPath: fs.String("config", defaultConfigPath(), "Pairing saved by `galaxia-daemon pair`"),
 		label:      fs.String("label", "", "Service label (default "+defaultServiceLabel+")"),
 	}
 }
@@ -113,7 +113,7 @@ func runStatus(args []string) int {
 
 func printStatus(w io.Writer, rep statusReport) {
 	if !rep.Paired {
-		fmt.Fprintln(w, "Not paired. Connect this computer with `ton618-daemon pair --server <url>`.")
+		fmt.Fprintln(w, "Not paired. Connect this computer with `galaxia-daemon pair --server <url>`.")
 	} else {
 		fmt.Fprintf(w, "Paired:     %s as %s (%s)\n", rep.Server, rep.NodeID, rep.Name)
 	}
@@ -131,7 +131,7 @@ func printStatus(w io.Writer, rep statusReport) {
 			}
 		}
 		if !rep.Svc.Enabled {
-			state += ", off until `ton618-daemon start`"
+			state += ", off until `galaxia-daemon start`"
 		}
 		fmt.Fprintf(w, "Service:    %s, %s\n", rep.UnitPath, state)
 	}
@@ -147,7 +147,7 @@ func printStatus(w io.Writer, rep statusReport) {
 			fmt.Fprintln(w, "            a new version is installed; it restarts on it once no agent is running")
 		}
 	} else if rep.Paired {
-		fmt.Fprintln(w, "Daemon:     not running. Start it with `ton618-daemon start`.")
+		fmt.Fprintln(w, "Daemon:     not running. Start it with `galaxia-daemon start`.")
 	}
 	printUpdate(w, rep.Update)
 	if rep.LogPath != "" {
@@ -172,7 +172,7 @@ func runStart(args []string) int {
 	label := serviceLabel(*f.label)
 	if _, err := loadSavedConfig(*f.configPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fatalf("start: this computer is not paired; run `ton618-daemon pair --server <url>` first")
+			return fatalf("start: this computer is not paired; run `galaxia-daemon pair --server <url>` first")
 		}
 		return fatalf("start: %v", err)
 	}
@@ -208,7 +208,7 @@ func runStop(args []string) int {
 	if mgr, err := newServiceManager(label); err == nil {
 		switch err := mgr.Stop(); {
 		case err == nil:
-			fmt.Printf("Stopped %s. It stays off, also after a restart, until `ton618-daemon start`.\n", mgr.Describe())
+			fmt.Printf("Stopped %s. It stays off, also after a restart, until `galaxia-daemon start`.\n", mgr.Describe())
 			stopped = true
 		case !errors.Is(err, errServiceNotInstalled):
 			return fatalf("stop: %v", err)
@@ -217,7 +217,7 @@ func runStop(args []string) int {
 	// A daemon running in a terminal (or an old `pair`) for this pairing.
 	if st, err := readState(statePathFor(*f.configPath)); err == nil && st.live() && st.RunsAs != "service" {
 		if p, err := os.FindProcess(st.PID); err == nil && p.Signal(os.Interrupt) == nil {
-			fmt.Printf("Stopped the ton618-daemon running in a %s (pid %d).\n", st.RunsAs, st.PID)
+			fmt.Printf("Stopped the galaxia-daemon running in a %s (pid %d).\n", st.RunsAs, st.PID)
 			stopped = true
 		}
 	}
@@ -265,7 +265,7 @@ func runUninstall(args []string) int {
 			fmt.Printf("Removed %s.\n", mgr.Describe())
 		}
 	} else {
-		fmt.Fprintf(os.Stderr, "ton618-daemon: %v\n", err)
+		fmt.Fprintf(os.Stderr, "galaxia-daemon: %v\n", err)
 	}
 	if st, err := readState(statePathFor(*f.configPath)); err == nil && st.live() {
 		if p, err := os.FindProcess(st.PID); err == nil {
@@ -282,7 +282,7 @@ func runUninstall(args []string) int {
 		}
 	}
 	if loadErr == nil {
-		fmt.Printf("Removed the pairing with %s (%s). To remove the device from your account too, open Devices in Ton618 and revoke it.\n", saved.Server, saved.NodeID)
+		fmt.Printf("Removed the pairing with %s (%s). To remove the device from your account too, open Devices in Galaxia and revoke it.\n", saved.Server, saved.NodeID)
 	}
 	return 0
 }
@@ -383,7 +383,7 @@ func followFile(ctx context.Context, w io.Writer, path string) int {
 }
 
 func init() {
-	registerCommand("install", "Save a pairing handed over by the desktop app (token in TON618_NODE_TOKEN) and install the service", runInstall)
+	registerCommand("install", "Save a pairing handed over by the desktop app (token in GALAXIA_NODE_TOKEN) and install the service", runInstall)
 }
 
 // runInstall is how the desktop app keeps its computer online (TON-143). With a token it saves
@@ -401,7 +401,7 @@ func runInstall(args []string) int {
 		return code
 	}
 	label := serviceLabel(*f.label)
-	token := strings.TrimSpace(os.Getenv("TON618_NODE_TOKEN"))
+	token := strings.TrimSpace(os.Getenv("GALAXIA_NODE_TOKEN"))
 	existing, loadErr := loadSavedConfig(*f.configPath)
 	if token != "" {
 		srv := strings.TrimRight(strings.TrimSpace(*server), "/")
@@ -411,7 +411,7 @@ func runInstall(args []string) int {
 		// Never replace a pairing someone made with the CLI (another server, or another node on
 		// this one): the caller adopts it or runs its own daemon instead.
 		if loadErr == nil && existing.ManagedBy != "desktop" && (!sameServer(existing.Server, srv) || existing.NodeID != strings.TrimSpace(*nodeID)) {
-			fmt.Fprintf(os.Stderr, "ton618-daemon: this computer is already paired with %s as %s\n", existing.Server, existing.NodeID)
+			fmt.Fprintf(os.Stderr, "galaxia-daemon: this computer is already paired with %s as %s\n", existing.Server, existing.NodeID)
 			return 4
 		}
 		saved := savedConfig{Server: srv, NodeID: strings.TrimSpace(*nodeID), Token: token, Kind: "device",

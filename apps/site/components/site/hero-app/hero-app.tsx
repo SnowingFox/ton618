@@ -172,7 +172,7 @@ function StoryLayer({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The homepage's first showcase: a complete ton618 window in which a captain
+ * The homepage's first showcase: a complete galaxia window in which a captain
  * takes a request, fans it out to four crew threads, lands a stacked PR and
  * asks for one approval. Drawn in DOM and CSS, scaled to fit its column.
  *
@@ -194,7 +194,7 @@ export function HeroApp({ className }: { className?: string }) {
       onPointerLeave={() => setHover(false)}
     >
       <figcaption className="sr-only">
-        A ton618 window. You ask the Web captain to fix a sign-up form that wipes everything when the email
+        A galaxia window. You ask the Web captain to fix a sign-up form that wipes everything when the email
         is taken. The captain files issue TON-128 and splits it into four crew threads that run in parallel;
         they finish one by one, a stack of three pull requests (#355 to #357) opens and is restacked as each
         layer lands, and the only thing left for you is one approval: merge #357.

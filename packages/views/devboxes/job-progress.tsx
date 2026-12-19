@@ -1,9 +1,9 @@
 import * as React from "react";
 import { Check, ChevronRight, X } from "lucide-react";
-import type { BackgroundJob } from "@ton618/core";
-import { SpinningLoader, TextShimmer, cn } from "@ton618/ui";
+import type { BackgroundJob } from "@galaxia/core";
+import { SpinningLoader, TextShimmer, cn } from "@galaxia/ui";
 
-const SWEEP_KEYFRAMES = `@keyframes ton618-job-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}`;
+const SWEEP_KEYFRAMES = `@keyframes galaxia-job-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}`;
 
 /**
  * Thin neutral progress rail. Width eases between server updates; while running a soft
@@ -30,7 +30,7 @@ export function JobProgressBar({
         className,
       )}
     >
-      <style href="ton618-job-sweep" precedence="default">
+      <style href="galaxia-job-sweep" precedence="default">
         {SWEEP_KEYFRAMES}
       </style>
       <div
@@ -44,7 +44,7 @@ export function JobProgressBar({
           <span
             aria-hidden="true"
             className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-background/45 to-transparent motion-reduce:hidden"
-            style={{ animation: "ton618-job-sweep 1.4s linear infinite" }}
+            style={{ animation: "galaxia-job-sweep 1.4s linear infinite" }}
           />
         )}
       </div>

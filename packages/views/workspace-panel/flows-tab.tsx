@@ -1,13 +1,13 @@
 import * as React from "react";
-import { useFlows, type Flow } from "@ton618/core";
-import { DotGridLoader, Skeleton } from "@ton618/ui";
+import { useFlows, type Flow } from "@galaxia/core";
+import { DotGridLoader, Skeleton } from "@galaxia/ui";
 import { applyFlowOrder, orderFlows } from "./flow-model";
 import { useCaptainPRIndex } from "./flow-hover";
 import { useWorkingStepCount } from "./flow-live";
 import { FlowRuns } from "./flow-runs";
 import type { IssueTabRef } from "./workspace-panel-store";
 
-const ORDER_KEY = (captainId: string) => `ton618.flows-order.${captainId}`;
+const ORDER_KEY = (captainId: string) => `galaxia.flows-order.${captainId}`;
 
 /** The owner's run order for one captain (a view preference; never changes a plan). */
 function useFlowOrder(captainId: string): [string[] | undefined, (codes: string[]) => void] {
@@ -130,7 +130,7 @@ export function FlowsTab({ captainId, captainName = "the captain", onOpenThread,
         <span className="text-label font-medium text-foreground">No flows yet</span>
         <span className="max-w-sm text-caption text-muted-foreground-2">
           When a request splits into several steps or parallel crew, the captain draws it here with{" "}
-          <span className="font-mono text-[11px]">ton flows create</span>.
+          <span className="font-mono text-[11px]">galaxia flows create</span>.
         </span>
       </div>
     );

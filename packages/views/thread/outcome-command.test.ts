@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Outcome } from "@ton618/core";
+import type { Outcome } from "@galaxia/core";
 import { isOutcomeCommand, kickoffOutcome, outcomeCommandGoal } from "./outcome-command";
 
 function outcome(over: Partial<Outcome>): Outcome {

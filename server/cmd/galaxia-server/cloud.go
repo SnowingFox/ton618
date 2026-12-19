@@ -24,7 +24,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
-// Cloud = sandboxes (TON-203, docs/cloud/CONTRACT.md). Off unless TON618_CLOUD_PROVIDER (or the
+// Cloud = sandboxes (TON-203, docs/cloud/CONTRACT.md). Off unless GALAXIA_CLOUD_PROVIDER (or the
 // E2B_* env, or an operator-added service) configures a provider.
 
 // cloudNodes reports whether a sandbox's daemon is connected.
@@ -53,14 +53,14 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 			}
 			ec := e2b.Config{APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL, Domain: c.Domain,
 				MemorySnapshots: c.MemorySnapshots, CAPEM: c.CAPEM, Template: firstNonEmptyStr(c.Template, cfg.Template),
-				UserAgent: "ton618/" + api.ServerVersion}
+				UserAgent: "galaxia/" + api.ServerVersion}
 			if row.Source == "env" {
 				ec.CAFile = cfg.EnvE2B.CAFile
 			}
 			return e2b.New(ec)
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
-			return fake.New(fake.Options{Root: fakeRoot, Path: strings.TrimSpace(os.Getenv("TON618_FAKE_SANDBOX_PATH"))}), nil
+			return fake.New(fake.Options{Root: fakeRoot, Path: strings.TrimSpace(os.Getenv("GALAXIA_FAKE_SANDBOX_PATH"))}), nil
 		},
 	}
 }
@@ -98,23 +98,23 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		}
 		// The local fake runs the daemon built next to this server.
 		if exe, err := os.Executable(); err == nil {
-			if d := filepath.Join(filepath.Dir(exe), "ton618-daemon"); fileExists(d) {
+			if d := filepath.Join(filepath.Dir(exe), "galaxia-daemon"); fileExists(d) {
 				daemonCmd = []string{d, "sandbox"}
 			}
 		}
 		noPrepare = true
 	}
 	home, _ := os.UserHomeDir()
-	scope := "ton618-" + firstNonEmptyStr(os.Getenv("TON618_CLOUD_SCOPE"), config.DatabaseName(cfg.DatabaseURL))
+	scope := "ton618-" + firstNonEmptyStr(os.Getenv("GALAXIA_CLOUD_SCOPE"), config.DatabaseName(cfg.DatabaseURL))
 	svc := sandbox.New(sandbox.Options{
 		Store:     store,
 		Config:    sc,
-		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes")),
+		Factories: cloudDriverFactories(sc, filepath.Join(home, ".galaxia", "fake-sandboxes")),
 		Billing:   billing.NewCloudBilling(ledger),
 		Tokens:    authSvc,
 		Nodes:     cloudNodes{hub: hub},
 		Scope:     scope,
-		// Sandboxes reach the server at TON618_CLOUD_SERVER_URL (default the public URL).
+		// Sandboxes reach the server at GALAXIA_CLOUD_SERVER_URL (default the public URL).
 		ServerWSURL:   config.WSURLFor(base),
 		ServerBaseURL: base,
 		PublicURLMissing: func(provider string) bool {
@@ -137,7 +137,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		// Operators may still add services from the admin page: keep the service (it reports off).
 	}
 	if base == "" && sc.Provider != string(sandbox.ProviderFake) && svc.Enabled() {
-		logger.Printf("cloud: no TON618_CLOUD_SERVER_URL or TON618_PUBLIC_URL: sandboxes can't reach this server; Cloud reports unavailable")
+		logger.Printf("cloud: no GALAXIA_CLOUD_SERVER_URL or GALAXIA_PUBLIC_URL: sandboxes can't reach this server; Cloud reports unavailable")
 	}
 	return svc
 }
@@ -147,7 +147,7 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// hostedAgentBinary reads the linux agent this server hosts (TON618_DOWNLOADS_DIR/daemon, the
+// hostedAgentBinary reads the linux agent this server hosts (GALAXIA_DOWNLOADS_DIR/daemon, the
 // same files /api/daemon/release offers), checked against its checksums file.
 func hostedAgentBinary(cfg config.Config) func(arch string) ([]byte, error) {
 	dir := strings.TrimSpace(cfg.DownloadsDir)

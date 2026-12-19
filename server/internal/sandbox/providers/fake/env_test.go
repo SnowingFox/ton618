@@ -26,7 +26,7 @@ func TestSandboxEnvIsolatesHomeConfigAndPath(t *testing.T) {
 	home := filepath.Join(dir, "home")
 	want := map[string]string{
 		"HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude"), "CODEX_HOME": filepath.Join(home, ".codex"),
-		"PATH": "/stubs:/usr/bin", "TON618_FAKE_SANDBOX_PATH_PINNED": "1",
+		"PATH": "/stubs:/usr/bin", "GALAXIA_FAKE_SANDBOX_PATH_PINNED": "1",
 	}
 	for k, v := range want {
 		if env[k] != v {

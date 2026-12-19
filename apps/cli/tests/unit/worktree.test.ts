@@ -4,7 +4,7 @@ import type {
   ThreadGitInfo,
   ThreadWorktreeResult,
   WorktreeList,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import { buildCli, runCli } from '../../src/cli/app';
 import { renderHelp } from '../../src/cli/help';
 import { resolveLocalHead } from '../../src/commands/worktree';
@@ -20,7 +20,7 @@ const SELF_ID = '5e1f5e1f-0000-4000-8000-000000000001';
 const PEER_ID = '7ee77ee7-0000-4000-8000-000000000002';
 const CAPTAIN_ID = 'cafecafe-0000-4000-8000-000000000003';
 const REPO = '/home/dev/repo';
-const WT_LOGIN = '/home/dev/.ton618/worktrees/repo/wt-login';
+const WT_LOGIN = '/home/dev/.galaxia/worktrees/repo/wt-login';
 
 const baseThread = (patch: Partial<Thread>): Thread => ({
   id: SELF_ID,
@@ -78,11 +78,11 @@ const SELF_GIT: ThreadGitInfo = {
   status: { dirty: true, files: 3, staged: 1, untracked: 1, ahead: 2, behind: 0, upstream: 'origin/main' },
 };
 
-const env = { TON618_THREAD_ID: SELF_ID, TON618_CAPTAIN_ID: CAPTAIN_ID, HOME: '/home/dev' };
+const env = { GALAXIA_THREAD_ID: SELF_ID, GALAXIA_CAPTAIN_ID: CAPTAIN_ID, HOME: '/home/dev' };
 
 const notFound = { status: 404, body: { error: 'not found' } };
 
-describe('ton worktree', () => {
+describe('galaxia worktree', () => {
   test('list shows branches, flags, and peer threads per worktree', async () => {
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'GET' && path === `/api/threads/${SELF_ID}/git`) return { body: SELF_GIT };
@@ -91,12 +91,12 @@ describe('ton worktree', () => {
       return notFound;
     }, { env });
 
-    expect(await runCli(['node', 'ton', 'wt', 'list'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'list'], '/repo', runtime)).toBe(0);
     const out = output.stdout;
     expect(out).toContain('Worktrees (3) in ~/repo:');
     expect(out).toMatch(/BRANCH\s+PATH\s+HEAD\s+FLAGS\s+THREADS/);
     expect(out).toMatch(/main\s+~\/repo\s+aaaaaaa\s+current,main\s+Self \(you\)/);
-    expect(out).toMatch(/feat\/login\s+~\/\.ton618\/worktrees\/repo\/wt-login\s+bbbbbbb\s+-\s+Login worker/);
+    expect(out).toMatch(/feat\/login\s+~\/\.galaxia\/worktrees\/repo\/wt-login\s+bbbbbbb\s+-\s+Login worker/);
     expect(out).toMatch(/\(detached\)\s+~\/scratch\s+ccccccc\s+prunable\s+-/);
 
     const wtReq = requests.find((r) => r.path === '/api/targets/local-target/worktrees');
@@ -114,13 +114,13 @@ describe('ton worktree', () => {
     });
 
     expect(
-      await runCli(['node', 'ton', 'worktree', 'list', '--target', 'local-target', '--cwd', '/srv/notes'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'worktree', 'list', '--target', 'local-target', '--cwd', '/srv/notes'], '/repo', runtime)
     ).toBe(0);
     expect(output.stdout).toContain('Not a git repository (plain folder): /srv/notes');
 
     output.stdout = '';
     expect(
-      await runCli(['node', 'ton', 'wt', 'ls', '--target', 'local-target', '--cwd', '/srv/notes', '--json'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'wt', 'ls', '--target', 'local-target', '--cwd', '/srv/notes', '--json'], '/repo', runtime)
     ).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(plain);
   });
@@ -133,16 +133,16 @@ describe('ton worktree', () => {
       if (path === '/api/threads') return { body: [] };
       return notFound;
     });
-    expect(await runCli(['node', 'ton', 'wt', 'list', '--project', 'repo'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'list', '--project', 'repo'], '/repo', runtime)).toBe(0);
     const req = requests.find((r) => r.path === '/api/targets/devbox/worktrees');
     expect(new URLSearchParams(req?.query).get('cwd')).toBe('/data/repo');
   });
 
   test('errors clearly without any context', async () => {
     const { runtime, output } = createTestRuntime(() => notFound);
-    expect(await runCli(['node', 'ton', 'wt', 'list'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'wt', 'list'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('No worktree context');
-    expect(output.stderr).toContain('$TON618_THREAD_ID');
+    expect(output.stderr).toContain('$GALAXIA_THREAD_ID');
   });
 
   test('current inside a thread prints thread git info', async () => {
@@ -150,7 +150,7 @@ describe('ton worktree', () => {
       path === `/api/threads/${SELF_ID}/git` ? { body: SELF_GIT } : notFound,
     { env });
 
-    expect(await runCli(['node', 'ton', 'wt', 'current'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'current'], '/repo', runtime)).toBe(0);
     const out = output.stdout;
     expect(out).toContain(`Thread:     ${SELF_ID}`);
     expect(out).toContain('Cwd:        ~/repo');
@@ -161,7 +161,7 @@ describe('ton worktree', () => {
     expect(out).toContain('Sync:       ahead 2, behind 0 (origin/main)');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'wt', 'current', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'current', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(SELF_GIT);
   });
 
@@ -184,7 +184,7 @@ describe('ton worktree', () => {
       env: { HOME: '/home/dev' },
     });
 
-    expect(await runCli(['node', 'ton', 'wt', 'current', '--json'], `${WT_LOGIN}/apps/cli`, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'current', '--json'], `${WT_LOGIN}/apps/cli`, runtime)).toBe(0);
     expect(requests).toHaveLength(0);
     expect(calls.every((c) => c.cwd === `${WT_LOGIN}/apps/cli`)).toBe(true);
     expect(JSON.parse(output.stdout)).toEqual({
@@ -202,9 +202,9 @@ describe('ton worktree', () => {
     });
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'wt', 'current'], `${WT_LOGIN}/apps/cli`, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'current'], `${WT_LOGIN}/apps/cli`, runtime)).toBe(0);
     expect(output.stdout).toContain('Branch:     feat/login');
-    expect(output.stdout).toContain('Worktree:   yes (~/.ton618/worktrees/repo/wt-login)');
+    expect(output.stdout).toContain('Worktree:   yes (~/.galaxia/worktrees/repo/wt-login)');
     expect(output.stdout).toContain('Repo root:  ~/repo');
   });
 
@@ -236,9 +236,9 @@ describe('ton worktree', () => {
 
   test('create inside a thread moves the thread via POST /api/threads/{id}/worktree', async () => {
     const result: ThreadWorktreeResult = {
-      thread: { ...SELF_THREAD, branch: 'feat/x', worktreePath: '/home/dev/.ton618/worktrees/repo/wt-x' },
+      thread: { ...SELF_THREAD, branch: 'feat/x', worktreePath: '/home/dev/.galaxia/worktrees/repo/wt-x' },
       mode: 'worktree',
-      worktree: { path: '/home/dev/.ton618/worktrees/repo/wt-x', branch: 'feat/x', head: 'ddd' },
+      worktree: { path: '/home/dev/.galaxia/worktrees/repo/wt-x', branch: 'feat/x', head: 'ddd' },
       created: true,
     };
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
@@ -247,7 +247,7 @@ describe('ton worktree', () => {
     }, { env });
 
     expect(
-      await runCli(['node', 'ton', 'wt', 'create', 'feat/x', '--base', 'main', '--new'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'wt', 'create', 'feat/x', '--base', 'main', '--new'], '/repo', runtime)
     ).toBe(0);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
@@ -255,13 +255,13 @@ describe('ton worktree', () => {
       path: `/api/threads/${SELF_ID}/worktree`,
       body: { branch: 'feat/x', base: 'main', newBranch: true, mode: 'worktree' },
     });
-    expect(output.stdout).toContain('Created worktree /home/dev/.ton618/worktrees/repo/wt-x (branch feat/x)');
-    expect(output.stdout).toContain(`Thread ${SELF_ID.slice(0, 8)} now runs in /home/dev/.ton618/worktrees/repo/wt-x (branch feat/x).`);
-    expect(output.stdout).toContain('cd /home/dev/.ton618/worktrees/repo/wt-x');
+    expect(output.stdout).toContain('Created worktree /home/dev/.galaxia/worktrees/repo/wt-x (branch feat/x)');
+    expect(output.stdout).toContain(`Thread ${SELF_ID.slice(0, 8)} now runs in /home/dev/.galaxia/worktrees/repo/wt-x (branch feat/x).`);
+    expect(output.stdout).toContain('cd /home/dev/.galaxia/worktrees/repo/wt-x');
     expect(output.stdout).toContain('next turn starts there automatically');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'wt', 'create', '--branch', 'feat/x', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'create', '--branch', 'feat/x', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(result);
     expect(requests[1]?.body).toEqual({ branch: 'feat/x', mode: 'worktree' });
   });
@@ -270,19 +270,19 @@ describe('ton worktree', () => {
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'GET' && path === `/api/threads/${SELF_ID}/git`) return { body: SELF_GIT };
       if (method === 'POST' && path === '/api/targets/local-target/worktrees') {
-        return { body: { path: '/home/dev/.ton618/worktrees/repo/wt-y', branch: 'feat/y', head: 'eee' } };
+        return { body: { path: '/home/dev/.galaxia/worktrees/repo/wt-y', branch: 'feat/y', head: 'eee' } };
       }
       return notFound;
     }, { env });
 
-    expect(await runCli(['node', 'ton', 'wt', 'create', 'feat/y', '--no-switch'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'create', 'feat/y', '--no-switch'], '/repo', runtime)).toBe(0);
     const post = requests.find((r) => r.method === 'POST');
     expect(post).toMatchObject({
       path: '/api/targets/local-target/worktrees',
       body: { cwd: REPO, branch: 'feat/y' },
     });
     expect(requests.some((r) => r.path.endsWith('/worktree'))).toBe(false);
-    expect(output.stdout).toContain('Worktree ready: /home/dev/.ton618/worktrees/repo/wt-y (branch feat/y)');
+    expect(output.stdout).toContain('Worktree ready: /home/dev/.galaxia/worktrees/repo/wt-y (branch feat/y)');
     expect(output.stdout).toContain('was not moved (--no-switch)');
   });
 
@@ -293,7 +293,7 @@ describe('ton worktree', () => {
       return notFound;
     });
     expect(
-      await runCli(['node', 'ton', 'wt', 'create', 'feat/z', '--target', 'Devbox', '--cwd', '/data/repo', '--base', '1234567'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'wt', 'create', 'feat/z', '--target', 'Devbox', '--cwd', '/data/repo', '--base', '1234567'], '/repo', runtime)
     ).toBe(0);
     expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
       cwd: '/data/repo',
@@ -319,14 +319,14 @@ describe('ton worktree', () => {
       return notFound;
     }, { env });
 
-    expect(await runCli(['node', 'ton', 'wt', 'switch', 'feat/login'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'switch', 'feat/login'], '/repo', runtime)).toBe(0);
     expect(requests.find((r) => r.method === 'POST')?.body).toEqual({ branch: 'feat/login', mode: 'checkout' });
     expect(output.stdout).toContain(`Branch feat/login already lives in worktree ${WT_LOGIN}; re-pointed thread ${SELF_ID.slice(0, 8)} there (was ${REPO}).`);
     expect(output.stdout).toContain(`cd ${WT_LOGIN}`);
 
     output.stdout = '';
     effective = REPO;
-    expect(await runCli(['node', 'ton', 'wt', 'switch', 'fix/typo', '--new', '--base', 'main'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'switch', 'fix/typo', '--new', '--base', 'main'], '/repo', runtime)).toBe(0);
     expect(requests.filter((r) => r.method === 'POST')[1]?.body).toEqual({
       branch: 'fix/typo',
       base: 'main',
@@ -339,7 +339,7 @@ describe('ton worktree', () => {
   test('switch requires a thread context', async () => {
     const { runtime, output } = createTestRuntime(() => notFound);
     expect(
-      await runCli(['node', 'ton', 'wt', 'switch', 'main', '--target', 'local-target', '--cwd', REPO], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'wt', 'switch', 'main', '--target', 'local-target', '--cwd', REPO], '/repo', runtime)
     ).toBe(1);
     expect(output.stderr).toContain('moves a thread');
   });
@@ -353,11 +353,11 @@ describe('ton worktree', () => {
     });
     const ctx = ['--target', 'local-target', '--cwd', REPO];
 
-    expect(await runCli(['node', 'ton', 'wt', 'rm', WT_LOGIN, ...ctx], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', WT_LOGIN, ...ctx], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain(`Removed worktree ${WT_LOGIN} (branch feat/login kept)`);
 
-    expect(await runCli(['node', 'ton', 'wt', 'rm', 'feat/login', '--force', ...ctx], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'wt', 'rm', 'scratch', ...ctx], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', 'feat/login', '--force', ...ctx], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', 'scratch', ...ctx], '/repo', runtime)).toBe(0);
 
     const deletes = requests.filter((r) => r.method === 'DELETE');
     expect(deletes.map((r) => r.body)).toEqual([
@@ -367,11 +367,11 @@ describe('ton worktree', () => {
     ]);
 
     output.stderr = '';
-    expect(await runCli(['node', 'ton', 'wt', 'rm', 'main', ...ctx], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', 'main', ...ctx], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain(`Refusing to remove the main worktree ${REPO}`);
 
     output.stderr = '';
-    expect(await runCli(['node', 'ton', 'wt', 'rm', 'nope', ...ctx], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', 'nope', ...ctx], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('No worktree matches "nope"');
     expect(requests.filter((r) => r.method === 'DELETE')).toHaveLength(3);
   });
@@ -384,7 +384,7 @@ describe('ton worktree', () => {
       if (method === 'GET' && path === '/api/targets/local-target/worktrees') return { body: WORKTREES };
       return { status: 204 };
     }, { env });
-    expect(await runCli(['node', 'ton', 'wt', 'rm', 'feat/login'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'wt', 'rm', 'feat/login'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('move it first');
     expect(requests.some((r) => r.method === 'DELETE')).toBe(false);
   });
@@ -393,26 +393,26 @@ describe('ton worktree', () => {
     const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
     for (const name of ['wt', 'worktree', 'worktrees']) {
       const help = stripAnsi(renderHelp(cli, name));
-      expect(help).toContain('ton worktree');
+      expect(help).toContain('galaxia worktree');
       expect(help).toContain('worktree create <branch>');
       expect(help).toContain('Aliases: "wt", "worktrees"');
     }
     const root = stripAnsi(renderHelp(cli));
     expect(root).toContain('worktree list');
-    expect(root).toContain('ton help worktree');
+    expect(root).toContain('galaxia help worktree');
   });
 });
 
 describe('resolveThreadId("me")', () => {
-  test('prefers $TON618_THREAD_ID over $TON618_CAPTAIN_ID, then falls back', async () => {
+  test('prefers $GALAXIA_THREAD_ID over $GALAXIA_CAPTAIN_ID, then falls back', async () => {
     const both = createTestRuntime(() => notFound, {
-      env: { TON618_THREAD_ID: SELF_ID, TON618_CAPTAIN_ID: CAPTAIN_ID },
+      env: { GALAXIA_THREAD_ID: SELF_ID, GALAXIA_CAPTAIN_ID: CAPTAIN_ID },
     });
     const client = both.runtime.createClient();
     expect(await resolveThreadId(client, 'me', both.runtime)).toBe(SELF_ID);
 
     const captainOnly = createTestRuntime(() => notFound, {
-      env: { TON618_CAPTAIN_ID: CAPTAIN_ID },
+      env: { GALAXIA_CAPTAIN_ID: CAPTAIN_ID },
     });
     expect(await resolveThreadId(client, 'me', captainOnly.runtime)).toBe(CAPTAIN_ID);
     expect(
@@ -421,7 +421,7 @@ describe('resolveThreadId("me")', () => {
 
     const none = createTestRuntime(() => notFound);
     await expect(resolveThreadId(client, 'me', none.runtime)).rejects.toThrow(
-      /\$TON618_THREAD_ID/
+      /\$GALAXIA_THREAD_ID/
     );
   });
 });

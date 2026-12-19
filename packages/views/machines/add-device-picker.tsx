@@ -23,7 +23,7 @@ import {
   usePlatform,
   type DeviceSetupKey,
   type PairedDevice,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AutoHeight,
   Dialog,
@@ -33,7 +33,7 @@ import {
   Skeleton,
   cn,
   copyText,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   PaletteFooter,
   PaletteInput,
@@ -63,7 +63,7 @@ export function addDeviceRows(input: { isDesktop: boolean; os?: string; productN
   return [
     {
       id: "desktop",
-      label: input.isDesktop ? `Add ${computer}` : `${input.productName?.trim() || "TON 618"} Desktop`,
+      label: input.isDesktop ? `Add ${computer}` : `${input.productName?.trim() || "Galaxia"} Desktop`,
       hint: input.isDesktop ? "One click, stays connected" : input.version ? `Download · ${input.version}` : "Download for your OS",
     },
     { id: "cli", label: "Command line", hint: "One command, pairs itself" },
@@ -148,7 +148,7 @@ export function AddDevicePicker({
             <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0">
               <div
                 key={way ?? "list"}
-                className={cn("flex min-w-0 flex-col", direction === "forward" ? "ton-step-forward" : "ton-step-back")}
+                className={cn("flex min-w-0 flex-col", direction === "forward" ? "galaxia-step-forward" : "galaxia-step-back")}
               >
                 {way === null ? (
                   <WayList
@@ -452,7 +452,7 @@ function CliStep({ access, watcher }: { access: Access; watcher: React.ReactNode
     <>
       <p className="text-caption text-muted-foreground-1">
         Run this on the computer you are adding (macOS or Linux). It installs{" "}
-        <code className="font-mono">ton618-daemon</code> and pairs with{" "}
+        <code className="font-mono">galaxia-daemon</code> and pairs with{" "}
         <span className="text-foreground">{serverUrl ? hostOf(serverUrl) : "this server"}</span>.
       </p>
       <CommandBox command={command} error={error} onRetry={renew} />
@@ -479,7 +479,7 @@ function SshStep({
   const [added, setAdded] = React.useState<PairedDevice | null>(null);
   if (added) {
     return (
-      <div className="ton-step-forward">
+      <div className="galaxia-step-forward">
         <PairingConnected
           device={added}
           onDone={onClose}

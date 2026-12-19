@@ -99,7 +99,7 @@ export function useVerifyEmailOtp() {
   });
 }
 
-/** Username + password sign-in (TON618_PASSWORD_SIGNIN servers only, testing). */
+/** Username + password sign-in (GALAXIA_PASSWORD_SIGNIN servers only, testing). */
 export function usePasswordLogin() {
   const api = useApi();
   const queryClient = useQueryClient();

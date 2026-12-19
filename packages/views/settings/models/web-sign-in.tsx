@@ -9,7 +9,7 @@ import {
   useStartCodexDevice,
   type ModelConnection,
   type ModelConnectionProvider,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   Input,
@@ -19,7 +19,7 @@ import {
   copyText,
   toast,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ConnectionStatusPill } from "./add-connection-sheet";
 import { codexPrerequisiteHint, type CodexPrerequisiteHint } from "./codex-device-hint";
@@ -335,7 +335,7 @@ export function CodexWebSignIn({
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground-2">
             <DotGridLoader size={11} />
-            <span className="ton-shimmer">Waiting for approval</span>
+            <span className="galaxia-shimmer">Waiting for approval</span>
           </span>
           <button type="button" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
             Cancel

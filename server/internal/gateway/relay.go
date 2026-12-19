@@ -51,7 +51,7 @@ type cachedNodeMagpie struct {
 
 // Relay forwards `/gateway/v1/*` model API requests through an online NodeRuntime
 // (EmbeddedLocalNode or RemoteDaemonNode) to the user's local Magpie gateway without
-// ever hosting credentials on ton618-server.
+// ever hosting credentials on galaxia-server.
 type Relay struct {
 	nodeHub           *node.NodeHub
 	aggregator        *provider.Aggregator

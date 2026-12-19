@@ -63,7 +63,7 @@ func (m *memStore) GetProject(context.Context, string) (protocol.Project, error)
 
 type nodes struct{ rt node.NodeRuntime }
 
-// daemonNode looks like a remote ton618-daemon host: same commands, but not the server's
+// daemonNode looks like a remote galaxia-daemon host: same commands, but not the server's
 // own filesystem, so the watcher must use the exec-based fingerprint.
 type daemonNode struct{ *node.EmbeddedLocalNode }
 
@@ -218,7 +218,7 @@ func TestWatcherPicksUpThreadMovedIntoWorktree(t *testing.T) {
 	wt := filepath.Join(filepath.Dir(repo), "wt-feat")
 	git(t, repo, "worktree", "add", "-q", "-b", "feat/wt", wt)
 
-	// A thread whose cwd points straight into the worktree (e.g. created via `ton wt create`
+	// A thread whose cwd points straight into the worktree (e.g. created via `galaxia wt create`
 	// before worktreePath was persisted) gets worktreePath + branch filled in.
 	th := store.threads["t1"]
 	th.Cwd = wt

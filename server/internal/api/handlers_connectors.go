@@ -559,7 +559,7 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	defer cancel()
 	reply := connectors.ReplyInput{Text: in.Text, Files: files}
 	if p := auth.FromContext(r.Context()); p.Kind != auth.PrincipalTurn && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) == "" {
-		// A person replying from ton618 (the Integrations view), not a captain's turn.
+		// A person replying from galaxia (the Integrations view), not a captain's turn.
 		reply.FromOwner = true
 		reply.SenderID = s.callerUserID(r)
 		if u, err := s.db.GetUser(r.Context(), reply.SenderID); err == nil {

@@ -1,5 +1,5 @@
 // Package kv is a tiny coordination store: distributed locks, counters (rate limits),
-// a work queue and pub/sub. Redis when TON618_REDIS_URL is set; an in-process memory store
+// a work queue and pub/sub. Redis when GALAXIA_REDIS_URL is set; an in-process memory store
 // otherwise (desktop, tests, single-instance). Nothing durable lives here — Postgres is the
 // source of truth.
 package kv

@@ -1,7 +1,7 @@
 // Cloud sandbox fixtures (TON-203/204): every state the UI must render, two services (one
 // unhealthy), a sandbox that failed over, project snapshots in every status. Shapes mirror the
 // server exactly (docs/cloud/CONTRACT.md); times are relative to FIXTURE_NOW so screenshots are
-// stable. Import from "@ton618/core/fixtures/cloud".
+// stable. Import from "@galaxia/core/fixtures/cloud".
 
 import type {
   CloudAdminOverview,
@@ -968,10 +968,10 @@ export const fixtureCloudUsage: CloudUsage = {
 /** TON-213: non-git folder uploaded into a cloud sandbox with skipped secrets. */
 export const fixtureCheckoutFolderUploaded: ThreadCheckoutStatus = {
   phase: "ready",
-  repo: "ton618-notes",
+  repo: "galaxia-notes",
   targetId: "tgt-cloud-ws",
   targetName: "Cloud",
-  path: "/workspace/ton618-notes",
+  path: "/workspace/galaxia-notes",
   startedAt: at(1),
   updatedAt: at(0),
   elapsedMs: 12_000,
@@ -1029,7 +1029,7 @@ export const fixtureCheckoutGitOverlay: ThreadCheckoutStatus = {
     { id: "snapshot", label: "Restore snapshot ton618-acme-web:main", status: "completed", detail: "a1b2c3d · 1.2 GB · 6h old", durationMs: 400 },
     { id: "agent_bootstrap", label: "Bootstrap agent", status: "completed", durationMs: 310 },
     { id: "git_fetch", label: "Fetch acme/web", status: "completed", detail: "@ a1b2c3d", durationMs: 1_900 },
-    { id: "git_checkout", label: "Switch to ton618/fix-auth", status: "completed", detail: "new from main", durationMs: 280 },
+    { id: "git_checkout", label: "Switch to galaxia/fix-auth", status: "completed", detail: "new from main", durationMs: 280 },
     {
       id: "local_changes",
       label: "Apply local changes",
@@ -1115,7 +1115,7 @@ export const fixtureThreadCloudChanges: ThreadCloudChanges = {
   hasChanges: true,
   downloadable: true,
   pendingApply: true,
-  folderName: "ton618-notes",
+  folderName: "galaxia-notes",
   sourceDeviceName: "Studio Mac",
   baseUploadedAt: at(120),
   changesetAt: at(5),

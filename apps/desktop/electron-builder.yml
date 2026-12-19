@@ -1,5 +1,5 @@
-appId: dev.ton618.desktop
-productName: TON 618
+appId: dev.galaxia.desktop
+productName: Galaxia
 directories:
   buildResources: resources
   output: dist
@@ -12,16 +12,16 @@ files:
 asar: true
 asarUnpack:
   - resources/**
-# TON-143: the Go binaries the app runs (ton618-daemon for this computer's device, and
-# ton618-server for local mode), built per OS/arch by scripts/build-bins.sh. They land in
+# TON-143: the Go binaries the app runs (galaxia-daemon for this computer's device, and
+# galaxia-server for local mode), built per OS/arch by scripts/build-bins.sh. They land in
 # <app>/Contents/Resources/bin (process.resourcesPath/bin), where daemon-manager.ts and
 # server-manager.ts look first. ${os} is mac|linux here, matching build-bins.sh's directories.
 extraResources:
   - from: bin/${os}-${arch}
     to: bin
     filter:
-      - ton618-daemon
-      - ton618-server
+      - galaxia-daemon
+      - galaxia-server
 # Electron fuses (TON-115), flipped in the binary at package time, before signing.
 # - runAsNode off: ELECTRON_RUN_AS_NODE cannot turn the app into a plain Node interpreter
 #   (it would bypass the app's code and inherit its TCC/keychain trust).
@@ -40,9 +40,9 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
 beforePack: ./scripts/mac-update-floor.cjs
 protocols:
-  - name: TON 618
+  - name: Galaxia
     schemes:
-      - ton618
+      - galaxia
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.png
@@ -50,30 +50,30 @@ mac:
   target:
     - dmg
     - zip
-  artifactName: ton618-desktop-${version}-mac-${arch}.${ext}
+  artifactName: galaxia-desktop-${version}-mac-${arch}.${ext}
 dmg:
-  artifactName: ton618-desktop-${version}-mac-${arch}.${ext}
+  artifactName: galaxia-desktop-${version}-mac-${arch}.${ext}
 linux:
-  executableName: ton618-desktop
-  maintainer: "TON 618 <noreply@ton618.dev>"
+  executableName: galaxia-desktop
+  maintainer: "Galaxia <noreply@ton618.dev>"
   synopsis: Workspace for fleets of coding agents
   icon: resources/icon.png
   category: Development
   desktop:
     entry:
-      StartupWMClass: TON 618
+      StartupWMClass: Galaxia
   target:
     - AppImage
     - deb
-  artifactName: ton618-desktop-${version}-linux-${arch}.${ext}
+  artifactName: galaxia-desktop-${version}-linux-${arch}.${ext}
 win:
   icon: resources/icon.png
   target:
     - nsis
-  artifactName: ton618-desktop-${version}-windows-${arch}.${ext}
+  artifactName: galaxia-desktop-${version}-windows-${arch}.${ext}
 publish:
   provider: github
   owner: SnowingFox
-  repo: ton618
+  repo: galaxia
   releaseType: release
 npmRebuild: false

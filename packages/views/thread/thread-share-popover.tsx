@@ -9,7 +9,7 @@ import {
   useWorkspaceStore,
   type Thread,
   type WorkspaceMember,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,7 +22,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 export interface ThreadSharePopoverProps {
   thread: Thread;

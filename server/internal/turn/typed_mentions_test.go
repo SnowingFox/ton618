@@ -47,8 +47,8 @@ func (f fakeMentionStore) GetIssue(_ context.Context, _ string, code string) (pr
 }
 
 func TestParseTypedMentions(t *testing.T) {
-	got := ParseTypedMentions("hey @captain:ton618, look at @thread:TH-74. dup @captain:ton618 mail a@captain:x @issue:TON-57）")
-	want := []string{"captain:ton618", "thread:TH-74", "issue:TON-57"}
+	got := ParseTypedMentions("hey @captain:galaxia, look at @thread:TH-74. dup @captain:galaxia mail a@captain:x @issue:TON-57）")
+	want := []string{"captain:galaxia", "thread:TH-74", "issue:TON-57"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -68,7 +68,7 @@ func TestParseTypedMentions(t *testing.T) {
 
 func TestMentionSlugMatchesComposer(t *testing.T) {
 	for in, want := range map[string]string{
-		"ton618":          "ton618",
+		"galaxia":          "galaxia",
 		"  Captain  Ops ": "captain-ops",
 		"Ops / Release!":  "ops-release",
 		"运维 Bot":          "运维-bot",
@@ -84,13 +84,13 @@ func TestMentionSlugMatchesComposer(t *testing.T) {
 func TestResolveTypedMentions(t *testing.T) {
 	store := fakeMentionStore{
 		threads: []protocol.Thread{
-			{ID: "cap-1", Code: "TH-74", Title: "ton618", IsCaptain: true, Visibility: "workspace"},
+			{ID: "cap-1", Code: "TH-74", Title: "galaxia", IsCaptain: true, Visibility: "workspace"},
 			{ID: "th-2", Code: "TH-12", Title: "Docs site", Visibility: "workspace"},
 			{ID: "th-3", Code: "TH-99", Title: "Secret", Visibility: "private", CreatedByUserID: "u-other"},
 		},
 		issues: []protocol.Issue{{ID: "iss-1", Code: "TON-57", Title: "Fix login"}},
 	}
-	text := "@captain:ton618 and @thread:TH-12, @thread:TH-74 @thread:TH-99 @issue:TON-57 @captain:nobody @thread:TH-1"
+	text := "@captain:galaxia and @thread:TH-12, @thread:TH-74 @thread:TH-99 @issue:TON-57 @captain:nobody @thread:TH-1"
 	existing := []protocol.TurnAttachment{{ID: "thread:th-2", Kind: "thread", Name: "Docs site", Ref: "TH-12", Token: "thread:TH-12"}}
 	got := ResolveTypedMentions(context.Background(), store, "ws", "u-me", text, existing)
 
@@ -101,7 +101,7 @@ func TestResolveTypedMentions(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("want 3 new attachments, got %+v", got)
 	}
-	if a := byToken["captain:ton618"]; a.Kind != "captain" || a.Ref != "TH-74" || a.ID != "captain:cap-1" || a.Name != "ton618" {
+	if a := byToken["captain:galaxia"]; a.Kind != "captain" || a.Ref != "TH-74" || a.ID != "captain:cap-1" || a.Name != "galaxia" {
 		t.Fatalf("captain: %+v", a)
 	}
 	// A thread token naming a captain is attached as the captain it is.

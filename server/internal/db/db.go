@@ -24,11 +24,11 @@ var migrationsFS embed.FS
 // ErrNotFound is returned when a requested database row does not exist.
 var ErrNotFound = errors.New("record not found")
 
-// DB wraps a pgxpool.Pool and exposes typed repositories for ton618.
+// DB wraps a pgxpool.Pool and exposes typed repositories for galaxia.
 type DB struct {
 	pool   *pgxpool.Pool
 	sealer SecretSealer // set once at startup (SetSecretSealer); nil = plaintext
-	// flowIdleAfter overrides TON618_FLOW_STALE_AFTER once flowIdleSet (SetFlowIdleAfter).
+	// flowIdleAfter overrides GALAXIA_FLOW_STALE_AFTER once flowIdleSet (SetFlowIdleAfter).
 	flowIdleAfter atomic.Int64
 	flowIdleSet   atomic.Bool
 }

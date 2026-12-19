@@ -11,7 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// TON-186: a message names a workspace entity with a typed token, `@captain:ton618`,
+// TON-186: a message names a workspace entity with a typed token, `@captain:galaxia`,
 // `@thread:TH-74`, `@issue:TON-57`. The composer attaches what it inserts, so the prompt's
 // "Mentioned:" block already explains those. A token typed by hand (or sent by the CLI) has no
 // attachment: resolveTypedMentions adds one, so the agent sees the same line either way.

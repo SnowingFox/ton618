@@ -1,7 +1,7 @@
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
-import { cn } from "@ton618/ui";
+import { cn } from "@galaxia/ui";
 
 /** Collapsed height of a long chat bubble (~15 lines at 13.5px / 1.58). */
 const COLLAPSED_MESSAGE_PX = 320;

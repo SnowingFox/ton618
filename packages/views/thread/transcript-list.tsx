@@ -5,8 +5,8 @@ import type {
   Thread,
   ThreadStreamState,
   TurnRecord,
-} from "@ton618/core";
-import { cn, DotGridLoader } from "@ton618/ui";
+} from "@galaxia/core";
+import { cn, DotGridLoader } from "@galaxia/ui";
 import {
   SCROLL_KEYS,
   SCROLL_UP_KEYS,

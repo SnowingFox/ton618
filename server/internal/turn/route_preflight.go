@@ -158,7 +158,7 @@ func loginCommand(label string) string {
 }
 
 // OfficialUnavailableMessage is the thread copy when an Official model can't run (gateway
-// unconfigured, unreachable or out of operator supply). Official is ton618's own gateway, so
+// unconfigured, unreachable or out of operator supply). Official is galaxia's own gateway, so
 // the fix is never the user's own subscription or key: they pick another model.
 const OfficialUnavailableMessage = "Official models are temporarily unavailable. Pick another model."
 
@@ -255,7 +255,7 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 	}
 	switch kind {
 	case protocol.RouteKindOfficial:
-		// Official is ton618's gateway: its supply problems never send the user to their own
+		// Official is galaxia's gateway: its supply problems never send the user to their own
 		// subscription or key.
 		if strings.Contains(low, "has no upstream configured") || strings.Contains(low, "has no upstream for") ||
 			strings.Contains(low, "official gateway not configured") || strings.Contains(low, "official gateway upstream is unreachable") ||

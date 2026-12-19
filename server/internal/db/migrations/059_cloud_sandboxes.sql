@@ -117,7 +117,7 @@ CREATE INDEX IF NOT EXISTS idx_cloud_sandbox_events_request ON cloud_sandbox_eve
 
 -- Snapshots keyed by git: one latest snapshot per (workspace, normalized repo remote, branch).
 -- Projects on the same repo share them. No history: a rebuild replaces the row's ref and the old
--- ref is queued in pending_deletes. Unused for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (14d) → deleted
+-- ref is queued in pending_deletes. Unused for GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER (14d) → deleted
 -- at its service and the row removed.
 CREATE TABLE IF NOT EXISTS cloud_snapshots (
     id                 TEXT PRIMARY KEY,                -- snp_<...>

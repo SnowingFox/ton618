@@ -49,7 +49,7 @@ describe("WebSocket auth token", () => {
     token = "ton_sk_two";
     thread.connect();
     thread.close();
-    const events = new WorkspaceWSClient({ wsBaseUrl: "https://ton.example.com", WebSocketImpl, getAuthToken: () => token });
+    const events = new WorkspaceWSClient({ wsBaseUrl: "https://galaxia.example.com", WebSocketImpl, getAuthToken: () => token });
     events.connect();
     events.close();
     const plain = new WorkspaceWSClient({ wsBaseUrl: "ws://127.0.0.1:8618", WebSocketImpl });
@@ -58,7 +58,7 @@ describe("WebSocket auth token", () => {
     assert.deepEqual(urls, [
       "ws://127.0.0.1:8618/ws/threads/th%201?after_seq=4&token=ton_sk_one",
       "ws://127.0.0.1:8618/ws/threads/th%201?after_seq=4&token=ton_sk_two",
-      "wss://ton.example.com/ws/events?token=ton_sk_two",
+      "wss://galaxia.example.com/ws/events?token=ton_sk_two",
       "ws://127.0.0.1:8618/ws/events",
     ]);
   });

@@ -1,5 +1,5 @@
-import type { LocalAuthProbeResult } from "@ton618/core";
-import type { SetupStateKind } from "@ton618/ui";
+import type { LocalAuthProbeResult } from "@galaxia/core";
+import type { SetupStateKind } from "@galaxia/ui";
 
 /**
  * Onboarding step 3 on the desktop app (TON-146 R1): what the local probe found and what the

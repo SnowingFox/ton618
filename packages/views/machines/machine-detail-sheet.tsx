@@ -19,7 +19,7 @@ import {
   type MachineCheckpoint,
   type MachineMetricSample,
   type MachineView,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -37,7 +37,7 @@ import {
   cn,
   toast,
   type SideSheetPresentation,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo, getThreadStatusMeta } from "../common/format";
 import { AppLink } from "../navigation";
 import { ThreadGlyph } from "../entities/thread-glyph";

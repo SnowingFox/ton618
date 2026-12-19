@@ -1,6 +1,6 @@
 import * as React from "react";
 import { X } from "lucide-react";
-import { Button, Dialog, DialogClose, DialogContent, DialogTitle, cn } from "@ton618/ui";
+import { Button, Dialog, DialogClose, DialogContent, DialogTitle, cn } from "@galaxia/ui";
 
 /** Tailwind `sm` is 640px: below it a screen counts as a phone. */
 export const PHONE_QUERY = "(max-width: 639.98px)";

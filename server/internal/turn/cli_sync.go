@@ -17,20 +17,20 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// CLIBundleEnv overrides where the server finds the `ton` CLI bundle it syncs to cloud machines.
-const CLIBundleEnv = "TON618_CLI_BUNDLE"
+// CLIBundleEnv overrides where the server finds the `galaxia` CLI bundle it syncs to cloud machines.
+const CLIBundleEnv = "GALAXIA_CLI_BUNDLE"
 
 // Machine-side layout of the synced CLI. It lives under $HOME because the machine user does
 // not own /opt (the image bakes the CLI there at build time, which goes stale).
 //
-//	$HOME/.ton618/cli/cli.js        the server's bundle
-//	$HOME/.ton618/cli/.sha256       its sha256 (the marker the next sync compares)
-//	$HOME/.ton618/cli/package.json  {"type":"module"} so node loads the bundle as ESM
-//	$HOME/.ton618/cli/node_modules  -> /opt/ton618/cli/node_modules (the image's external deps)
-//	$HOME/.ton618/bin/ton           wrapper: node $HOME/.ton618/cli/cli.js "$@"
-//	$HOME/.local/bin/ton            -> the wrapper, for login shells (~/.profile adds ~/.local/bin)
+//	$HOME/.galaxia/cli/cli.js        the server's bundle
+//	$HOME/.galaxia/cli/.sha256       its sha256 (the marker the next sync compares)
+//	$HOME/.galaxia/cli/package.json  {"type":"module"} so node loads the bundle as ESM
+//	$HOME/.galaxia/cli/node_modules  -> /opt/ton618/cli/node_modules (the image's external deps)
+//	$HOME/.galaxia/bin/galaxia           wrapper: node $HOME/.galaxia/cli/cli.js "$@"
+//	$HOME/.local/bin/galaxia            -> the wrapper, for login shells (~/.profile adds ~/.local/bin)
 const (
-	machineCLIBinSuffix = "/.ton618/bin"
+	machineCLIBinSuffix = "/.galaxia/bin"
 	machineImageCLIDir  = "/opt/ton618/cli"
 )
 
@@ -39,12 +39,12 @@ const (
 	cliInstallTimeout  = 30 * time.Second
 	cliSyncRetryAfter  = 10 * time.Minute
 	maxCLIBundleBytes  = 16 << 20
-	cliWrapperHeredocE = "TON618_WRAPPER_EOF"
+	cliWrapperHeredocE = "GALAXIA_WRAPPER_EOF"
 )
 
-// LocateCLIBundle returns the `ton` CLI bundle the server syncs to cloud machines: $TON618_CLI_BUNDLE,
+// LocateCLIBundle returns the `galaxia` CLI bundle the server syncs to cloud machines: $GALAXIA_CLI_BUNDLE,
 // else apps/cli/dist/cli.js of the repository the server binary was built in
-// (server/bin/ton618-server → ../../apps/cli/dist/cli.js). The bundle may not be built yet: the
+// (server/bin/galaxia-server → ../../apps/cli/dist/cli.js). The bundle may not be built yet: the
 // path is returned whenever the repository layout is found and is stat'ed again on every machine
 // turn. It returns "" when no bundle location is known.
 func LocateCLIBundle(execPath string) string {
@@ -64,7 +64,7 @@ func LocateCLIBundle(execPath string) string {
 	return filepath.Clean(filepath.Join(cliDir, "dist", "cli.js"))
 }
 
-// SetCLIBundlePath sets the `ton` CLI bundle synced to cloud machines at turn start ("" disables the sync).
+// SetCLIBundlePath sets the `galaxia` CLI bundle synced to cloud machines at turn start ("" disables the sync).
 func (c *Coordinator) SetCLIBundlePath(path string) {
 	c.cliBundle.setPath(strings.TrimSpace(path))
 }
@@ -139,13 +139,13 @@ func (k *keyedLocks) lock(key string) func() {
 }
 
 // machineCLIPath is what an agent's PATH needs for the synced CLI to win: the machine's HOME
-// (the wrapper lives in $HOME/.ton618/bin) and the PATH its commands run with. Zero value =
+// (the wrapper lives in $HOME/.galaxia/bin) and the PATH its commands run with. Zero value =
 // leave PATH alone (no synced CLI on the machine).
 type machineCLIPath struct {
 	home, path string
 }
 
-// apply puts $HOME/.ton618/bin first on env's PATH (an explicit PATH in env, else the
+// apply puts $HOME/.galaxia/bin first on env's PATH (an explicit PATH in env, else the
 // machine's own).
 func (p machineCLIPath) apply(env map[string]string) {
 	if p.home == "" || env == nil {
@@ -257,11 +257,11 @@ type machineCLIProbe struct {
 	wrapperOK       bool
 }
 
-const cliProbeScript = `d="$HOME/.ton618/cli"
+const cliProbeScript = `d="$HOME/.galaxia/cli"
 printf 'home=%s\n' "$HOME"
 printf 'path=%s\n' "$PATH"
 printf 'sha=%s\n' "$(cat "$d/.sha256" 2>/dev/null)"
-if [ -x "$HOME/.ton618/bin/ton" ] && [ -s "$d/cli.js" ]; then printf 'wrapper=ok\n'; fi
+if [ -x "$HOME/.galaxia/bin/galaxia" ] && [ -s "$d/cli.js" ]; then printf 'wrapper=ok\n'; fi
 `
 
 func probeMachineCLI(ctx context.Context, tgt target.ExecutionTarget) (machineCLIProbe, error) {
@@ -301,12 +301,12 @@ func installMachineCLI(ctx context.Context, tgt target.ExecutionTarget, b cliBun
 	return machineCLIProbe{home: kv["home"], path: kv["path"], sha: b.sha, wrapperOK: true}, nil
 }
 
-// machineCLIWrapper is $HOME/.ton618/bin/ton: it runs the synced bundle with the machine's
+// machineCLIWrapper is $HOME/.galaxia/bin/galaxia: it runs the synced bundle with the machine's
 // node, falling back to the CLI baked into the image if the synced copy is gone.
 func machineCLIWrapper(home string) string {
-	cli := strings.TrimRight(strings.TrimSpace(home), "/") + "/.ton618/cli/cli.js"
+	cli := strings.TrimRight(strings.TrimSpace(home), "/") + "/.galaxia/cli/cli.js"
 	return "#!/bin/sh\n" +
-		"# ton618: the server's current `ton` CLI, synced to this machine at turn start.\n" +
+		"# galaxia: the server's current `galaxia` CLI, synced to this machine at turn start.\n" +
 		"# Falls back to the CLI baked into the machine image when the synced copy is missing.\n" +
 		"cli=" + target.ShellQuote(cli) + "\n" +
 		"[ -f \"$cli\" ] || cli=" + machineImageCLIDir + "/cli.js\n" +
@@ -320,13 +320,13 @@ func machineCLIWrapper(home string) string {
 func cliInstallScript(sha, wrapper string) string {
 	q := target.ShellQuote(sha)
 	return `set -e
-d="$HOME/.ton618/cli"; b="$HOME/.ton618/bin"
+d="$HOME/.galaxia/cli"; b="$HOME/.galaxia/bin"
 mkdir -p "$d" "$b"
 next="$d/.cli-next-$$.js"
 cat > "$next"
 if command -v sha256sum >/dev/null 2>&1; then
   got=$(sha256sum "$next" | cut -d' ' -f1)
-  if [ "$got" != ` + q + ` ]; then rm -f "$next"; echo "ton CLI upload is corrupt (sha256 $got)" >&2; exit 4; fi
+  if [ "$got" != ` + q + ` ]; then rm -f "$next"; echo "galaxia CLI upload is corrupt (sha256 $got)" >&2; exit 4; fi
 fi
 [ -f "$d/package.json" ] || printf '{"private":true,"type":"module"}\n' > "$d/package.json"
 if [ ! -e "$d/node_modules" ] && [ -d ` + machineImageCLIDir + `/node_modules ]; then ln -sfn ` + machineImageCLIDir + `/node_modules "$d/node_modules"; fi
@@ -340,14 +340,14 @@ cat > "$b/.ton-next-$$" <<'` + cliWrapperHeredocE + `'
 chmod 0755 "$b/.ton-next-$$"
 mv -f "$b/.ton-next-$$" "$b/ton"
 mkdir -p "$HOME/.local/bin"
-if [ -L "$HOME/.local/bin/ton" ] || [ ! -e "$HOME/.local/bin/ton" ]; then ln -sfn "$b/ton" "$HOME/.local/bin/ton"; fi
+if [ -L "$HOME/.local/bin/galaxia" ] || [ ! -e "$HOME/.local/bin/galaxia" ]; then ln -sfn "$b/ton" "$HOME/.local/bin/galaxia"; fi
 printf '%s\n' ` + q + ` > "$d/.sha256"
 printf 'home=%s\n' "$HOME"
 printf 'path=%s\n' "$PATH"
 `
 }
 
-// machineAgentPath is remotePath with $HOME/.ton618/bin first, so `ton` in an agent's shell is
+// machineAgentPath is remotePath with $HOME/.galaxia/bin first, so `galaxia` in an agent's shell is
 // the synced CLI. "" when the machine's HOME or PATH is unknown.
 func machineAgentPath(home, remotePath string) string {
 	home = strings.TrimRight(strings.TrimSpace(home), "/")
@@ -366,7 +366,7 @@ func machineAgentPath(home, remotePath string) string {
 	return strings.Join(parts, ":")
 }
 
-// syncCLIToMachine keeps the `ton` CLI on a cloud machine identical to the server's bundle and
+// syncCLIToMachine keeps the `galaxia` CLI on a cloud machine identical to the server's bundle and
 // returns what agent processes' PATH there needs (zero = leave PATH alone). Best effort: a
 // failure keeps the image's CLI and never fails the turn. nodeEpoch identifies the machine's
 // daemon connection, so a restarted or recreated machine (fresh $HOME) is checked again.
@@ -380,7 +380,7 @@ func (c *Coordinator) syncCLIToMachine(ctx context.Context, execTarget target.Ex
 	}
 	cliPath, uploaded, err := c.cliSync.ensure(ctx, tgtCfg.ID, nodeEpoch, execTarget, b)
 	if uploaded {
-		c.tonProbe.invalidate(tgtCfg.ID)
+		c.galaxiaProbe.invalidate(tgtCfg.ID)
 		log.Printf("machine %s: synced ton CLI %s", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), shortSHA(b.sha))
 	}
 	if err != nil {

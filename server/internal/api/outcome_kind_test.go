@@ -200,7 +200,7 @@ func TestOutcomeGoalKindTransitions(t *testing.T) {
 func TestOutcomeCheckPromptIsNeutral(t *testing.T) {
 	got := OutcomeCheckPrompt(protocol.Outcome{Code: "OC-7", Metric: "Flaky tests"})
 	want := "Outcome check for OC-7 (Flaky tests): measure it the same way as the previous readings (same window and statistic) " +
-		"and note the window and sample size: `ton outcomes measure OC-7 <value> --note '<how; window; sample size>'`. " +
+		"and note the window and sample size: `galaxia outcomes measure OC-7 <value> --note '<how; window; sample size>'`. " +
 		"Then decide what, if anything, to do next."
 	if got != want {
 		t.Fatalf("prompt = %q\nwant      %q", got, want)

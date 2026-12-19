@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
-// `ton618-daemon update [--check] [--rollback]` (TON-198).
+// `galaxia-daemon update [--check] [--rollback]` (TON-198).
 
 func init() {
 	registerCommand("update", "Check for a new version and install it (--check: only check; --rollback: go back to the previous one)", runUpdate)
@@ -21,8 +21,8 @@ func init() {
 }
 
 func runUpdateWatch(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon update-watch", flag.ContinueOnError)
-	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	fs := flag.NewFlagSet("galaxia-daemon update-watch", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `galaxia-daemon pair`")
 	label := fs.String("label", "", "Service label")
 	want := fs.String("version", "", "The version that was installed")
 	wait := fs.Duration("wait", trialWindow+watchdogGrace, "How long the new version has to start")
@@ -114,7 +114,7 @@ func printUpdate(w io.Writer, u updateReport) {
 	case modeDesktop:
 		fmt.Fprintln(w, "Updates:    the desktop app updates it")
 	case modeOff:
-		fmt.Fprintf(w, "Updates:    off (%s); `ton618-daemon update` installs new versions\n", autoUpdateEnv+"=0")
+		fmt.Fprintf(w, "Updates:    off (%s); `galaxia-daemon update` installs new versions\n", autoUpdateEnv+"=0")
 	default:
 		if u.Reason != "" {
 			fmt.Fprintf(w, "Updates:    not automatic: %s\n", u.Reason)
@@ -123,8 +123,8 @@ func printUpdate(w io.Writer, u updateReport) {
 }
 
 func runUpdate(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon update", flag.ContinueOnError)
-	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	fs := flag.NewFlagSet("galaxia-daemon update", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `galaxia-daemon pair`")
 	checkOnly := fs.Bool("check", false, "Only check; install nothing")
 	rollback := fs.Bool("rollback", false, "Go back to the previous version (<binary>.bak)")
 	asJSON := fs.Bool("json", false, "Print the result as JSON")
@@ -207,7 +207,7 @@ func runUpdate(args []string) int {
 	fmt.Printf("%s is available (this is %s).\n", selfupdate.Display(rel.Version), selfupdate.Display(orDev(version)))
 	if *checkOnly {
 		if mode.manualAllowed() {
-			fmt.Println("Install it with `ton618-daemon update`.")
+			fmt.Println("Install it with `galaxia-daemon update`.")
 		} else {
 			fmt.Printf("It is not installed here: %s.\n", reason)
 		}
@@ -234,6 +234,6 @@ func printRestartNote(running *daemonState) {
 	case running != nil && running.Label != "":
 		fmt.Println("The background service restarts on it once no agent is running.")
 	case running != nil:
-		fmt.Printf("Restart the ton618-daemon running in a %s (pid %d) to use it.\n", running.RunsAs, running.PID)
+		fmt.Printf("Restart the galaxia-daemon running in a %s (pid %d) to use it.\n", running.RunsAs, running.PID)
 	}
 }

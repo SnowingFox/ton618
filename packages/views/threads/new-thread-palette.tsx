@@ -12,7 +12,7 @@ import {
   useWorkspaceStore,
   type ExecutionTarget,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Dialog,
   DialogContent,
@@ -29,7 +29,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
@@ -52,7 +52,7 @@ import { PHONE_SHEET } from "../settings/responsive";
  * disagree. Funding checks, attachments and slash commands stay on the full composer (/new).
  */
 
-export const NEW_THREAD_PALETTE_EVENT = "ton618:new-thread-palette";
+export const NEW_THREAD_PALETTE_EVENT = "galaxia:new-thread-palette";
 
 /**
  * Opens the palette from anywhere (the Threads page "+", a shortcut). `projectId` preselects a

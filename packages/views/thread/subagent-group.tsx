@@ -8,7 +8,7 @@ import {
   type PullRequestInfo,
   type TaskBlock,
   type ToolCallBlock,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   SubagentStatsInline,
   SubagentStatusIndicator,
@@ -21,7 +21,7 @@ import {
   useKeysAtMount,
   type SubagentTaskStats,
   type SubagentTaskStatus,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { PullRequestBadge } from "../git/pr-badge";
 import {
   extractPullRequestRefsFromTask,

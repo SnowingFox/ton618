@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { SkillEntry } from "@ton618/core";
+import type { SkillEntry } from "@galaxia/core";
 import {
   PLAN_PREFIX,
   SIDE_PREFIX,
@@ -381,7 +381,7 @@ describe("@mention segments", () => {
   const atts = [
     { id: "t", kind: "thread" as const, name: "Docs site", ref: "TH-12" },
     { id: "f", kind: "mention" as const, name: "main.go", path: "server/main.go" },
-    { id: "p", kind: "pr" as const, name: "ton618#37", ref: "https://github.com/acme/ton618/pull/37" },
+    { id: "p", kind: "pr" as const, name: "galaxia#37", ref: "https://github.com/acme/galaxia/pull/37" },
   ];
   test("old unprefixed tokens in history still split out (back-compat)", () => {
     const segs = splitMentionSegments(
@@ -400,16 +400,16 @@ describe("@mention segments", () => {
   });
   test("prefixed tokens split out with their kind and attachment", () => {
     const sent = [
-      { id: "captain:c1", kind: "captain" as const, name: "ton618", ref: "TH-74", token: "captain:ton618" },
+      { id: "captain:c1", kind: "captain" as const, name: "galaxia", ref: "TH-74", token: "captain:galaxia" },
       { id: "thread:t1", kind: "thread" as const, name: "Docs site", ref: "TH-12", token: "thread:TH-12" },
     ];
     const segs = splitMentionSegments(
-      tokenizeComposerText("然后把 @captain:ton618 最近做的 @thread:TH-12, ok", new Set()),
+      tokenizeComposerText("然后把 @captain:galaxia 最近做的 @thread:TH-12, ok", new Set()),
       mentionTokensFromAttachments(sent),
     );
     expect(segs.map((s) => [s.kind, s.text])).toEqual([
       ["text", "然后把 "],
-      ["mention", "@captain:ton618"],
+      ["mention", "@captain:galaxia"],
       ["text", " 最近做的 "],
       ["mention", "@thread:TH-12"],
       ["text", ", ok"],
@@ -431,7 +431,7 @@ describe("@mention segments", () => {
     ]);
   });
   test("prunes mention attachments whose token was deleted", () => {
-    const kept = pruneMentionAttachments("only @ton618#37 left", atts);
+    const kept = pruneMentionAttachments("only @galaxia#37 left", atts);
     expect(kept.map((a) => a.id)).toEqual(["p"]);
   });
 });

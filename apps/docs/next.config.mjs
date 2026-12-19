@@ -1,5 +1,5 @@
 import { createMDX } from "fumadocs-mdx/next"
-import { securityHeaders } from "@ton618/ui/lib/security-headers"
+import { securityHeaders } from "@galaxia/ui/lib/security-headers"
 
 const withMDX = createMDX()
 
@@ -12,7 +12,7 @@ const config = {
   // No `x-powered-by: Next.js` (review INF-12).
   poweredByHeader: false,
   // The pixel mark comes straight from the workspace UI package as TypeScript source.
-  transpilePackages: ["@ton618/ui"],
+  transpilePackages: ["@galaxia/ui"],
   // Browser caching (TON-93): /_next/static/* stays Next's "public, max-age=31536000,
   // immutable" (content-hashed). Pages, llms.txt and the search API keep their URLs across
   // deploys, so browsers revalidate them (ETag) instead of Next's default "s-maxage=31536000",

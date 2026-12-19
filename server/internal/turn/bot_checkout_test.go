@@ -44,11 +44,11 @@ func (r *reqRunner) last(t *testing.T) harness.TurnRequest {
 func setupDeviceCaptain(t *testing.T, repoURL string) (*checkoutTestStore, *gatedTarget, *reqRunner, *Coordinator, string) {
 	t.Helper()
 	store, gt, _, _ := setupDeviceThread(t, repoURL)
-	home := filepath.Join(gt.home, ".ton618", "bots", "ton618-cap")
+	home := filepath.Join(gt.home, ".galaxia", "bots", "galaxia-cap")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	store.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "ws", ProjectID: "p1", TargetID: "laptop", Title: "ton618",
+	store.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "ws", ProjectID: "p1", TargetID: "laptop", Title: "galaxia",
 		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true, Cwd: home, BotHome: home}
 	run := &reqRunner{}
 	reg := harness.NewRegistry(nil)
@@ -59,7 +59,7 @@ func setupDeviceCaptain(t *testing.T, repoURL string) (*checkoutTestStore, *gate
 
 // TON-140: a captain with a project gets the project checked out on its device (the TON-77
 // workbench, with the cloning → ready status line on its thread) while it keeps running in its
-// home, and is told where the checkout is (brief + TON618_PROJECT_DIR).
+// home, and is told where the checkout is (brief + GALAXIA_PROJECT_DIR).
 func TestCaptainWithProjectGetsCheckoutAndKeepsHome(t *testing.T) {
 	remote := newRemoteRepo(t)
 	store, gt, run, c, home := setupDeviceCaptain(t, remote)
@@ -80,7 +80,7 @@ func TestCaptainWithProjectGetsCheckoutAndKeepsHome(t *testing.T) {
 	if err := c.WaitThreadIdle(ctx, "cap"); err != nil {
 		t.Fatal(err)
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(gt.home, ".ton618", "workbench", "web"))
+	want, _ := filepath.EvalSymlinks(filepath.Join(gt.home, ".galaxia", "workbench", "web"))
 	if _, err := os.Stat(filepath.Join(want, "README.md")); err != nil {
 		t.Fatalf("no workbench clone at %s: %v", want, err)
 	}
@@ -88,10 +88,10 @@ func TestCaptainWithProjectGetsCheckoutAndKeepsHome(t *testing.T) {
 	if req.Cwd != home {
 		t.Fatalf("captain cwd = %q, want its home %q (SOUL/MEMORY/NOTES live there)", req.Cwd, home)
 	}
-	if req.ExtraEnv["TON618_PROJECT_DIR"] != want {
-		t.Fatalf("TON618_PROJECT_DIR = %q, want %q", req.ExtraEnv["TON618_PROJECT_DIR"], want)
+	if req.ExtraEnv["GALAXIA_PROJECT_DIR"] != want {
+		t.Fatalf("GALAXIA_PROJECT_DIR = %q, want %q", req.ExtraEnv["GALAXIA_PROJECT_DIR"], want)
 	}
-	if !strings.Contains(req.SystemInstructions, "Its checkout where you run: `"+want+"` (`$TON618_PROJECT_DIR`)") {
+	if !strings.Contains(req.SystemInstructions, "Its checkout where you run: `"+want+"` (`$GALAXIA_PROJECT_DIR`)") {
 		t.Fatalf("brief doesn't name the checkout:\n%s", req.SystemInstructions)
 	}
 	if got := store.phases(); got[len(got)-1] != protocol.CheckoutPhaseReady {
@@ -136,7 +136,7 @@ func TestCaptainWithProjectGetsCheckoutAndKeepsHome(t *testing.T) {
 
 // TON-140: when the clone fails (no GitHub access), the captain still runs in its home; the
 // status line says why in one line with its fix, and the brief says the project isn't checked
-// out (no promised path, no TON618_PROJECT_DIR).
+// out (no promised path, no GALAXIA_PROJECT_DIR).
 func TestCaptainCheckoutFailureStillRunsInHome(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope.git")
 	store, gt, run, c, home := setupDeviceCaptain(t, missing)
@@ -152,8 +152,8 @@ func TestCaptainCheckoutFailureStillRunsInHome(t *testing.T) {
 	if req.Cwd != home {
 		t.Fatalf("captain cwd = %q, want its home", req.Cwd)
 	}
-	if _, ok := req.ExtraEnv["TON618_PROJECT_DIR"]; ok {
-		t.Fatalf("TON618_PROJECT_DIR set without a checkout: %q", req.ExtraEnv["TON618_PROJECT_DIR"])
+	if _, ok := req.ExtraEnv["GALAXIA_PROJECT_DIR"]; ok {
+		t.Fatalf("GALAXIA_PROJECT_DIR set without a checkout: %q", req.ExtraEnv["GALAXIA_PROJECT_DIR"])
 	}
 	if strings.Contains(req.SystemInstructions, "Its checkout where you run") || !strings.Contains(req.SystemInstructions, "It is not checked out where you run (Couldn't clone") {
 		t.Fatalf("brief must not promise a path:\n%s", req.SystemInstructions)
@@ -208,7 +208,7 @@ func (embeddedNodeRuntime) Info() protocol.NodeInfo {
 	return protocol.NodeInfo{ID: "local-node", Status: protocol.NodeStatusOnline, Embedded: true}
 }
 
-// TON-140: the `ton` CLI of a turn needs a turn token wherever there is no local owner secret
+// TON-140: the `galaxia` CLI of a turn needs a turn token wherever there is no local owner secret
 // for it: every turn on a jwt server, every turn on a paired device or pool host. Turns on the
 // server's own embedded node in local mode keep the local secret.
 func TestCLINeedsTurnToken(t *testing.T) {

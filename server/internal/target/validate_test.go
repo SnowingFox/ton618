@@ -115,7 +115,7 @@ func TestValidateCloneSource(t *testing.T) {
 }
 
 func TestValidateBranchNameHostile(t *testing.T) {
-	ok := []string{"main", "feat/x", "fix-1.2", "user/name_part", "ton618/ton-127-harden", "release/v1.0.0", "feat/ünï"}
+	ok := []string{"main", "feat/x", "fix-1.2", "user/name_part", "galaxia/ton-127-harden", "release/v1.0.0", "feat/ünï"}
 	for _, b := range ok {
 		if err := target.ValidateBranchName(b); err != nil {
 			t.Errorf("ValidateBranchName(%q) = %v, want ok", b, err)
@@ -257,7 +257,7 @@ func TestNewSSHTargetRefusesHostileStoredConfig(t *testing.T) {
 
 func TestValidateDockerTargetConfig(t *testing.T) {
 	ok := []protocol.DockerTargetConfig{
-		{ContainerName: "ton618-dev"},
+		{ContainerName: "galaxia-dev"},
 		{ContainerID: "4f1e2d3c4b5a"},
 		{ContainerName: "app_1", User: "node", Workdir: "/workspace"},
 		{ContainerName: "app", User: "1000:1000", Image: "ghcr.io/acme/app:1.2@sha256:abc", Service: "web"},

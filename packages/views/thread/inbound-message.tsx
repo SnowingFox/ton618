@@ -11,7 +11,7 @@ import {
   type MessageSourceItem,
   type MessageSourceKind,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   GitHubLogo,
   LarkLogo,
@@ -20,7 +20,7 @@ import {
   PreviewCardTrigger,
   cn,
   copyText,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
@@ -31,7 +31,7 @@ import { AppLink } from "../navigation";
 
 /**
  * A message a thread received from an agent or an integration rather than its owner:
- * another thread (`ton threads tell`), a crew update, an issue comment, or a connector.
+ * another thread (`galaxia threads tell`), a crew update, an issue comment, or a connector.
  */
 export interface InboundMessage {
   kind: MessageSourceKind;

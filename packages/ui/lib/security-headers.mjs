@@ -1,5 +1,5 @@
-// Browser security headers for every ton618 web surface (review INF-5): the app and landing
-// pages (apps/site), the docs (apps/docs) and ton618-server's own responses (the Go copy is
+// Browser security headers for every galaxia web surface (review INF-5): the app and landing
+// pages (apps/site), the docs (apps/docs) and galaxia-server's own responses (the Go copy is
 // server/internal/api/security_headers.go; keep the two in step).
 //
 // Plain ESM (no TypeScript) because next.config.* imports it before any bundler runs.

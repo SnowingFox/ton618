@@ -1,9 +1,9 @@
 {
-  "name": "@ton618io/cli",
+  "name": "@galaxiaio/cli",
   "version": "0.2.2",
-  "description": "Command-line interface (`ton`) for inspecting and orchestrating Ton618 workspaces, fleets, captains, threads, issues, outcomes, automations, tasks, and targets.",
+  "description": "Command-line interface (`galaxia`) for inspecting and orchestrating Galaxia workspaces, fleets, captains, threads, issues, outcomes, automations, tasks, and targets.",
   "keywords": [
-    "ton618",
+    "galaxia",
     "cli",
     "ai-agents",
     "coding-agents",
@@ -25,7 +25,7 @@
   "type": "module",
   "module": "dist/cli.js",
   "bin": {
-    "ton": "./dist/cli.js"
+    "galaxia": "./dist/cli.js"
   },
   "engines": {
     "node": ">=20.19.0"
@@ -52,7 +52,7 @@
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
-    "@ton618/core": "workspace:*",
+    "@galaxia/core": "workspace:*",
     "@types/bun": "^1.2.15",
     "tsup": "^8.5.1"
   }

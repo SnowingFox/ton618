@@ -161,7 +161,7 @@ func (c *StripeClient) CreateCreditsCheckout(ctx context.Context, workspaceID, c
 	form.Set("line_items[0][quantity]", "1")
 	form.Set("line_items[0][price_data][currency]", "usd")
 	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(cents, 10))
-	form.Set("line_items[0][price_data][product_data][name]", "TON 618 Credits")
+	form.Set("line_items[0][price_data][product_data][name]", "Galaxia Credits")
 	form.Set("line_items[0][price_data][product_data][description]", fmt.Sprintf("Prepaid usage credits (%s)", formatUSD(chargedMicros)))
 
 	customerID = strings.TrimSpace(customerID)
@@ -303,7 +303,7 @@ func (c *StripeClient) CreatePlanCheckout(ctx context.Context, workspaceID, cust
 		form.Set("line_items[0][price_data][currency]", "usd")
 		form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(unitAmount, 10))
 		form.Set("line_items[0][price_data][recurring][interval]", stripeInterval)
-		form.Set("line_items[0][price_data][product_data][name]", fmt.Sprintf("TON 618 %s Plan", name))
+		form.Set("line_items[0][price_data][product_data][name]", fmt.Sprintf("Galaxia %s Plan", name))
 	}
 
 	customerID = strings.TrimSpace(customerID)

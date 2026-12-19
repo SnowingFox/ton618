@@ -32,7 +32,7 @@ var (
 )
 
 // NormalizePermissionMode canonicalizes a permission mode string across all harnesses.
-// Ton618 strictly enforces "bypassPermissions" for all execution turns (legacy mode names
+// Galaxia strictly enforces "bypassPermissions" for all execution turns (legacy mode names
 // such as "default", "acceptEdits", and "auto" all normalize to "bypassPermissions");
 // only "plan" is preserved for read-only planning turns.
 func NormalizePermissionMode(mode string) string {

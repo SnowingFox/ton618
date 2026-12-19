@@ -11,7 +11,7 @@ const SIDE_ID = '51515151-5151-4515-8515-515151515151';
 const notFound = { status: 404, body: { code: 'not_found', error: 'thread not found' } };
 
 const THREADS = [
-  { id: CAPTAIN_ID, code: 'TH-74', title: 'ton618', status: 'running', targetId: 't', isCaptain: true },
+  { id: CAPTAIN_ID, code: 'TH-74', title: 'galaxia', status: 'running', targetId: 't', isCaptain: true },
   { id: CREW_ID, code: 'TH-2660', title: 'crew', status: 'idle', targetId: 't', captainId: CAPTAIN_ID },
   // The title looks like another code; it must never take precedence over that code.
   { id: '74074074-0740-4740-8740-740740740740', code: 'TH-740', title: 'TH-74', status: 'idle', targetId: 't' },
@@ -26,9 +26,9 @@ const fixture: MockRouteHandler = ({ method, path }) => {
   return notFound;
 };
 
-const run = (args: string[], handler: MockRouteHandler, env: Record<string, string> = { TON618_THREAD_ID: SELF_ID }) => {
+const run = (args: string[], handler: MockRouteHandler, env: Record<string, string> = { GALAXIA_THREAD_ID: SELF_ID }) => {
   const ctx = createTestRuntime(handler, { env });
-  return { ctx, exit: runCli(['node', 'ton', ...args], '/repo', ctx.runtime) };
+  return { ctx, exit: runCli(['node', 'galaxia', ...args], '/repo', ctx.runtime) };
 };
 
 describe('thread codes in every thread verb', () => {
@@ -103,7 +103,7 @@ describe('thread codes in every thread verb', () => {
       const { ctx, exit } = run(['threads', ...verb], fixture);
       expect(await exit).toBe(1);
       expect(ctx.output.stderr).toContain('Thread TH-999 not found (404)');
-      expect(ctx.output.stderr).toContain('ton threads list');
+      expect(ctx.output.stderr).toContain('galaxia threads list');
       expect(ctx.requests.some((r) => r.method !== 'GET')).toBe(false);
     }
     const { ctx, exit } = run(['bots', 'release', 'TH-999', CAPTAIN_ID], fixture);
@@ -149,8 +149,8 @@ describe('thread codes in every thread verb', () => {
 
   test('tell checks later pages for ambiguous prefixes and titles before sending', async () => {
     const firstPage = [THREADS[0], ...Array.from({ length: 499 }, (_, i) => ({ id: `other-${i}`, title: 'other' }))];
-    const lastPage = [{ id: '74747474-aaaa-4444-8888-000000000000', title: 'TON618' }];
-    for (const ref of ['74747474', 'ton618']) {
+    const lastPage = [{ id: '74747474-aaaa-4444-8888-000000000000', title: 'GALAXIA' }];
+    for (const ref of ['74747474', 'galaxia']) {
       const { ctx, exit } = run(['threads', 'tell', ref, 'ready'], ({ query }) => ({
         body: query.get('offset') === '500' ? lastPage : firstPage,
       }));
@@ -234,16 +234,16 @@ describe('thread codes in every thread verb', () => {
     expect(await meNonBot.exit).toBe(1);
     expect(meNonBot.ctx.output.stderr).toContain('Bot TH-2660 not found');
 
-    const selfByCode = run(['threads', 'tell', 'TH-2660', 'hi'], fixture, { TON618_THREAD_ID: 'th-2660' });
+    const selfByCode = run(['threads', 'tell', 'TH-2660', 'hi'], fixture, { GALAXIA_THREAD_ID: 'th-2660' });
     expect(await selfByCode.exit).toBe(1);
     expect(selfByCode.ctx.output.stderr).toContain('own thread');
     expect(selfByCode.ctx.requests.every((r) => r.method === 'GET')).toBe(true);
   });
 
   test('--captain fallback resolves bot name and prefix; exact ID beats earlier duplicate titles', async () => {
-    const bots = [{ id: CAPTAIN_ID, code: 'TH-74', title: 'ton618', status: 'running', targetId: 't', isCaptain: true }];
+    const bots = [{ id: CAPTAIN_ID, code: 'TH-74', title: 'galaxia', status: 'running', targetId: 't', isCaptain: true }];
     const byName = run(
-      ['threads', 'release', 'TH-2660', '--captain', 'ton618'],
+      ['threads', 'release', 'TH-2660', '--captain', 'galaxia'],
       (req) => {
         if (req.method === 'GET' && req.path === '/api/captains') return { body: bots };
         if (req.method === 'DELETE' && req.path === `/api/captains/${CAPTAIN_ID}/crew/${CREW_ID}`) return { status: 204 };
@@ -331,7 +331,7 @@ describe('thread codes in every thread verb', () => {
     );
     expect(await byPrefix.exit).toBe(0);
 
-    const byTitle = run(['threads', 'cancel', 'ton618'], (req) =>
+    const byTitle = run(['threads', 'cancel', 'galaxia'], (req) =>
       req.method === 'POST' && req.path === `/api/threads/${CAPTAIN_ID}/cancel` ? { status: 204 } : fixture(req)
     );
     expect(await byTitle.exit).toBe(0);

@@ -1,6 +1,6 @@
 import * as React from "react";
-import { useCompleteGitHubApp } from "@ton618/core";
-import { buttonVariants, DotGridLoader, GitHubLogo, SettingsCard } from "@ton618/ui";
+import { useCompleteGitHubApp } from "@galaxia/core";
+import { buttonVariants, DotGridLoader, GitHubLogo, SettingsCard } from "@galaxia/ui";
 import { useLocation } from "react-router-dom";
 import { AppLink } from "../navigation";
 import { parseManifestCallback } from "./github-model";
@@ -52,7 +52,7 @@ export function GitHubAppCallback(): React.JSX.Element {
           ) : (
             <>
               <DotGridLoader size={16} label="Finishing" />
-              <span className="text-caption text-muted-foreground-2 ton-shimmer">Finishing the GitHub App registration…</span>
+              <span className="text-caption text-muted-foreground-2 galaxia-shimmer">Finishing the GitHub App registration…</span>
             </>
           )}
         </div>

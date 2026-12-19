@@ -101,7 +101,7 @@ func (i projectCheckoutInfo) applyTo(s *BotSetup) {
 	}
 }
 
-// cliNeedsTurnToken reports whether the `ton` CLI of a turn on tgtCfg needs a turn token to
+// cliNeedsTurnToken reports whether the `galaxia` CLI of a turn on tgtCfg needs a turn token to
 // reach this server at all (TON-140). The local owner secret only exists on a single-user
 // (local auth mode) server's own computer, so:
 //   - a multi-tenant (jwt) server has no local owner: every turn needs a token;

@@ -18,7 +18,7 @@ import {
   useWakeMachine,
   type MachineSize,
   type MachineView,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -36,7 +36,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import {
   formatSizeSpec,

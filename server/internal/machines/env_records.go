@@ -11,7 +11,7 @@ type Environment struct {
 	Name            string          `json:"name"`
 	CurrentVersion  int             `json:"currentVersion"`
 	PrebuildEnabled bool            `json:"prebuildEnabled"`
-	Source          string          `json:"source"` // "app" | "repo" (some repo is owned by .ton618/setup.json)
+	Source          string          `json:"source"` // "app" | "repo" (some repo is owned by .galaxia/setup.json)
 	Spec            EnvironmentSpec `json:"spec"`
 	CurrentPrebuild *Prebuild       `json:"currentPrebuild,omitempty"`
 	CreatedAt       time.Time       `json:"createdAt"`

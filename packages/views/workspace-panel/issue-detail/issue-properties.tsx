@@ -1,6 +1,6 @@
 import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
-import { PROPERTY_CHIP } from "@ton618/ui";
+import { PROPERTY_CHIP } from "@galaxia/ui";
 import {
   CalendarDays,
   CircleDashed,
@@ -17,7 +17,7 @@ import {
   type Issue,
   type Thread,
   type UpdateIssueInput,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,7 +29,7 @@ import {
   cn,
   toast,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   ISSUE_PRIORITY_LABEL,
   ISSUE_STATUS_LABEL,
@@ -53,7 +53,7 @@ import {
   type BotIdentity,
 } from "../issue-primitives";
 
-/** The shared property chip style (lifted into @ton618/ui; re-exported for existing imports). */
+/** The shared property chip style (lifted into @galaxia/ui; re-exported for existing imports). */
 export { PROPERTY_CHIP };
 
 export function useIssuePatch(issue: Pick<Issue, "id"> | undefined) {

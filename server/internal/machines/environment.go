@@ -1,11 +1,11 @@
 package machines
 
-// EnvironmentSpec is a versioned dev-environment recipe (`.ton618/setup.json`
+// EnvironmentSpec is a versioned dev-environment recipe (`.galaxia/setup.json`
 // format_version 1). Stored as JSON in environment_versions.spec.
 type EnvironmentSpec struct {
 	FormatVersion int               `json:"format_version"`
 	Size          string            `json:"size,omitempty"`  // machine size id
-	Image         string            `json:"image,omitempty"` // base image override (default: ton618 machine image)
+	Image         string            `json:"image,omitempty"` // base image override (default: galaxia machine image)
 	Repositories  []EnvironmentRepo `json:"repositories"`
 	Startup       []StartupTask     `json:"startup,omitempty"`
 	Commands      []NamedCommand    `json:"commands,omitempty"`
@@ -24,7 +24,7 @@ type EnvironmentRepo struct {
 	Lazy     bool          `json:"lazy,omitempty"`     // clone on demand; never in a prebuild
 	Prebuild *bool         `json:"prebuild,omitempty"` // include in prebuild (default true unless lazy)
 	// Source is "repo" when the repository's scripts, timeouts and its startup/commands
-	// entries come from its .ton618/setup.json (read-only in the app); SourceRef is the commit
+	// entries come from its .galaxia/setup.json (read-only in the app); SourceRef is the commit
 	// that file was read at.
 	Source    string `json:"source,omitempty"`
 	SourceRef string `json:"sourceRef,omitempty"`
@@ -50,7 +50,7 @@ type StartupTask struct {
 	Cwd     string `json:"cwd,omitempty"`
 	Port    int    `json:"port,omitempty"`
 	Timeout int    `json:"timeout,omitempty"` // seconds, 1..3600, default 300
-	Repo    string `json:"repo,omitempty"`    // url of the repository whose .ton618/setup.json owns it
+	Repo    string `json:"repo,omitempty"`    // url of the repository whose .galaxia/setup.json owns it
 }
 
 // NamedCommand is an on-demand action (test, lint, build, servers).
@@ -59,7 +59,7 @@ type NamedCommand struct {
 	Command string `json:"command"`
 	Cwd     string `json:"cwd,omitempty"`
 	Port    int    `json:"port,omitempty"`
-	Repo    string `json:"repo,omitempty"` // url of the repository whose .ton618/setup.json owns it
+	Repo    string `json:"repo,omitempty"` // url of the repository whose .galaxia/setup.json owns it
 }
 
 // PrebuildSettings controls snapshot builds.

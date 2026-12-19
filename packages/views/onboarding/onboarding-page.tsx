@@ -50,7 +50,7 @@ import {
   type ProviderWireApi,
   type ThemeMode,
   useDesktopDownloadInfo,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { hasIncludedPlan, paidPlansAvailable as paidPlansAvailableFor } from "../billing/billing-checkout-model";
 import {
   Button,
@@ -79,7 +79,7 @@ import {
   buttonVariants,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { BillingIntervalToggle } from "../billing/billing-shared";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
 import { ClaudeWebSignIn, CodexWebSignIn } from "../settings/models/web-sign-in";
@@ -110,7 +110,7 @@ export const ONBOARDING_STEPS = {
 } as const;
 const S = ONBOARDING_STEPS;
 const TOTAL_STEPS = 7;
-const DRAFT_STORAGE_KEY = "ton618.onboardingDraft";
+const DRAFT_STORAGE_KEY = "galaxia.onboardingDraft";
 
 interface OnboardingDraft {
   workspaceKind: "personal" | "team";
@@ -277,7 +277,7 @@ function isValidEmail(raw: string): boolean {
 }
 
 /**
- * /onboarding: 6-step monochrome TON 618 onboarding wizard covering Workspace,
+ * /onboarding: 6-step monochrome Galaxia onboarding wizard covering Workspace,
  * Profile, Subscriptions/BYOK, Local Skills & MCP import, GitHub & essentials, and Plan.
  */
 export function OnboardingPage(): React.JSX.Element {
@@ -1205,7 +1205,7 @@ export function OnboardingPage(): React.JSX.Element {
                         detail={
                           <>
                             Sign in with <code className="font-mono">claude login</code> or{" "}
-                            <code className="font-mono">codex login</code>, then connect TON 618
+                            <code className="font-mono">codex login</code>, then connect Galaxia
                             Desktop to relay them. They stay on your machine.
                           </>
                         }
@@ -1376,7 +1376,7 @@ export function OnboardingPage(): React.JSX.Element {
                   <div className={cn(GROUP_CLASS, "divide-y-0")}>
                     <div className="flex items-center gap-2 bg-section px-4 py-2.5 text-caption text-muted-foreground-1">
                       <DotGridLoader size={12} label="Scanning local directories" />
-                      <span className="ton-shimmer">
+                      <span className="galaxia-shimmer">
                         Scanning ~/.claude, ~/.codex, and ~/.agents…
                       </span>
                     </div>
@@ -1403,7 +1403,7 @@ export function OnboardingPage(): React.JSX.Element {
                       <code className="font-mono text-foreground">~/.claude</code>,{" "}
                       <code className="font-mono text-foreground">~/.codex</code>, and{" "}
                       <code className="font-mono text-foreground">~/.agents</code> skills and
-                      MCP servers anytime from TON 618 Desktop or{" "}
+                      MCP servers anytime from Galaxia Desktop or{" "}
                       <span className="font-medium text-foreground">
                         Settings → Instructions &amp; MCP
                       </span>
@@ -1918,7 +1918,7 @@ export function OnboardingPage(): React.JSX.Element {
                   className="text-muted-foreground-1 hover:text-foreground"
                 >
                   <span>
-                    Skip{official && <span className="max-sm:hidden">, use TON 618 credits</span>}
+                    Skip{official && <span className="max-sm:hidden">, use Galaxia credits</span>}
                   </span>
                 </Button>
               )}

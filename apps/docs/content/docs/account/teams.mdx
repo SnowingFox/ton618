@@ -4,24 +4,24 @@ description: Personal and team workspaces, roles, invitations, private threads, 
 icon: UsersRound
 ---
 
-Everything in ton618 lives in a **workspace**: threads, captains, projects, issues, machines, keys and billing. A workspace is either **personal** (just you) or a **team** (shared threads, roles and invitations).
+Everything in galaxia lives in a **workspace**: threads, captains, projects, issues, machines, keys and billing. A workspace is either **personal** (just you) or a **team** (shared threads, roles and invitations).
 
 ## Auth modes
 
 | Mode | When | Who you are |
 | --- | --- | --- |
 | `local` (default) | A single-user install on your own computer | The person at this computer is the owner. No sign-in; the CLI and apps use the [local secret](/docs/account/security#local-owner-and-the-local-secret). |
-| `jwt` | A shared or hosted server (`TON618_AUTH_MODE=jwt`) | Everyone signs in. |
+| `jwt` | A shared or hosted server (`GALAXIA_AUTH_MODE=jwt`) | Everyone signs in. |
 
-In `jwt` mode people sign in with **GitHub** or **Google**. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with either provider and comes back through the `ton618://` link.
+In `jwt` mode people sign in with **GitHub** or **Google**. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `galaxia login` (browser) or `galaxia auth login` (GitHub); the desktop app signs in through the browser with either provider and comes back through the `galaxia://` link.
 
 ## Sign-in methods
 
 | Method | Turned on by |
 | --- | --- |
-| **GitHub** | The [GitHub App](/docs/integrations/github#the-github-app) (it needs the *Email addresses: read* permission), or a standalone OAuth app (`TON618_GITHUB_CLIENT_ID`, `TON618_GITHUB_CLIENT_SECRET`). |
-| **Google** | `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
-| **Email code** | Off on the hosted service. `TON618_EMAIL_SIGNIN` (`auto` by default) turns it on only with a real mail provider (Cloudflare Email, Resend or SMTP, `TON618_EMAIL_PROVIDER`); the `dev_log` fallback works only on a local server on your own computer. |
+| **GitHub** | The [GitHub App](/docs/integrations/github#the-github-app) (it needs the *Email addresses: read* permission), or a standalone OAuth app (`GALAXIA_GITHUB_CLIENT_ID`, `GALAXIA_GITHUB_CLIENT_SECRET`). |
+| **Google** | `GALAXIA_GOOGLE_CLIENT_ID` and `GALAXIA_GOOGLE_CLIENT_SECRET` (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
+| **Email code** | Off on the hosted service. `GALAXIA_EMAIL_SIGNIN` (`auto` by default) turns it on only with a real mail provider (Cloudflare Email, Resend or SMTP, `GALAXIA_EMAIL_PROVIDER`); the `dev_log` fallback works only on a local server on your own computer. |
 
 The sign-in page shows only the methods the server offers. When it offers none, it says so and links here.
 
@@ -42,7 +42,7 @@ A GitHub account without a verified primary email gets an account of its own. To
 | **Admin** | Workspace settings, invite links and invitations, member roles and removal, shared devices, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
 | **Member** | Work: threads, captains, issues, projects, personal devices and keys. |
 
-Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Their open app windows, desktop app and `ton` sessions stop receiving the workspace's live updates at once.
+Anyone can leave a workspace. When someone leaves or is removed, the API keys they made in that workspace are revoked and the computers they added to it are disconnected and revoked. Their open app windows, desktop app and `galaxia` sessions stop receiving the workspace's live updates at once.
 
 ## Invite links
 
@@ -52,7 +52,7 @@ Anyone can leave a workspace. When someone leaves or is removed, the API keys th
 - **Create link** copies it. The list shows each live link with its role, uses and expiry; **Copy** copies it again and **Revoke** stops it at once.
 - Whoever opens the link signs in first if needed and comes back to it. They see the workspace, who invited them and the role, then **Accept** (they join) or **Decline** (nothing changes).
 - Expiry, the use limit and revocation are checked on the server. Someone an admin removed can't come back with a link made before the removal; a new link or an email invitation lets them back.
-- The link's secret part is after `#`, so browsers never send it to a server and it doesn't show up in server logs. ton618 keeps only a hash of it, plus a copy sealed with the server's secret key so admins can copy the link again. Treat a link like a password: anyone who has it can ask to join until it expires, is used up or is revoked.
+- The link's secret part is after `#`, so browsers never send it to a server and it doesn't show up in server logs. galaxia keeps only a hash of it, plus a copy sealed with the server's secret key so admins can copy the link again. Treat a link like a password: anyone who has it can ask to join until it expires, is used up or is revoked.
 - Accepting is rate-limited, and API keys can't create, list or use links.
 
 Creating a link turns a personal workspace into a team.

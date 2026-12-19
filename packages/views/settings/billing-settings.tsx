@@ -7,8 +7,8 @@ import {
   useBootstrap,
   useCreateBillingPortal,
   usePlatform,
-} from "@ton618/core";
-import { Button, DotGridLoader, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, cn, toast } from "@galaxia/ui";
 import {
   AddCreditsDialog,
   BillingLedgerTable,

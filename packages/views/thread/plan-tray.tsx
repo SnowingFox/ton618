@@ -14,7 +14,7 @@ import {
   useDecidePlan,
   type PermissionMode,
   type PlanBlock,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   hasLeadingPlanToken,
   stripLeadingPlanToken,
@@ -38,7 +38,7 @@ import {
   cn,
   toast,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { showPlanDecisionError } from "./plan-decision";
 
 export function extractPlanOverview(plan: PlanBlock): string {

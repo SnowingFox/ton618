@@ -3,8 +3,8 @@ import type {
   ProjectPullRequestsResponse,
   PullRequestInfo,
   ThreadPullRequestsResponse,
-} from '@ton618/core/protocol';
-import type { Ton618ApiClient } from '@ton618/core/api';
+} from '@galaxia/core/protocol';
+import type { GalaxiaApiClient } from '@galaxia/core/api';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -18,7 +18,7 @@ import {
   resolveProjectId,
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { formatStatus, renderTable, truncate } from '../ui/format';
 import { isPathInside, normalizePath } from '../ui/git';
@@ -56,7 +56,7 @@ export type PRsCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton prs <list|stack|create|restack|land|track> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
+  'galaxia prs <list|stack|create|restack|land|track> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
 
 export type PRScopeResult =
   | { kind: 'bot'; botId: string; raw: BotPullRequestsResponse; pullRequests: PullRequestInfo[] }
@@ -96,13 +96,13 @@ const repoKeyOf = (pr: PullRequestInfo): string =>
 
 /**
  * Fetch pull requests from the API using explicit flags (`--thread`, `--project`, `--bot`/`--captain`),
- * falling back to `$TON618_BOT_ID`, `$TON618_THREAD_ID`, `$TON618_PROJECT_ID`, `$TON618_CAPTAIN_ID`,
+ * falling back to `$GALAXIA_BOT_ID`, `$GALAXIA_THREAD_ID`, `$GALAXIA_PROJECT_ID`, `$GALAXIA_CAPTAIN_ID`,
  * and optionally matching `runtime.cwd` against registered projects.
  */
 export const fetchScopedPRs = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: PRsCommandOptions,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   opts: { allowCwdFallback?: boolean } = {}
 ): Promise<PRScopeResult> => {
   const refresh = options.refresh === true;
@@ -128,8 +128,8 @@ export const fetchScopedPRs = async (
     return { kind: 'bot', botId, raw, pullRequests: raw.pullRequests ?? [] };
   }
 
-  // Smart defaults from session environment: $TON618_BOT_ID > $TON618_THREAD_ID > $TON618_PROJECT_ID > $TON618_CAPTAIN_ID.
-  const envBot = runtime.env.TON618_BOT_ID?.trim();
+  // Smart defaults from session environment: $GALAXIA_BOT_ID > $GALAXIA_THREAD_ID > $GALAXIA_PROJECT_ID > $GALAXIA_CAPTAIN_ID.
+  const envBot = runtime.env.GALAXIA_BOT_ID?.trim();
   if (envBot) {
     const raw = await client.getBotPRs(envBot, refresh);
     return { kind: 'bot', botId: envBot, raw, pullRequests: raw.pullRequests ?? [] };
@@ -141,13 +141,13 @@ export const fetchScopedPRs = async (
     return { kind: 'thread', threadId: envThread, raw, pullRequests: raw.pullRequests ?? [] };
   }
 
-  const envProject = runtime.env.TON618_PROJECT_ID?.trim();
+  const envProject = runtime.env.GALAXIA_PROJECT_ID?.trim();
   if (envProject) {
     const raw = await client.listProjectPRs(envProject, refresh);
     return { kind: 'project', projectId: envProject, raw, pullRequests: raw.pullRequests ?? [] };
   }
 
-  const envCaptain = runtime.env.TON618_CAPTAIN_ID?.trim();
+  const envCaptain = runtime.env.GALAXIA_CAPTAIN_ID?.trim();
   if (envCaptain) {
     const raw = await client.getBotPRs(envCaptain, refresh);
     return { kind: 'bot', botId: envCaptain, raw, pullRequests: raw.pullRequests ?? [] };
@@ -172,7 +172,7 @@ export const fetchScopedPRs = async (
   }
 
   throw new SilentError(
-    'No PR scope found. Pass --project <id>, --bot <id>, or --thread <id|me> (or run inside a ton618 session with $TON618_BOT_ID / $TON618_THREAD_ID / $TON618_PROJECT_ID).'
+    'No PR scope found. Pass --project <id>, --bot <id>, or --thread <id|me> (or run inside a galaxia session with $GALAXIA_BOT_ID / $GALAXIA_THREAD_ID / $GALAXIA_PROJECT_ID).'
   );
 };
 
@@ -479,7 +479,7 @@ export const formatPRStacksText = (
     }
     return [
       bold('PR Stacks (0):'),
-      `  No stacked PRs found (${standalone.length} standalone PR${standalone.length === 1 ? '' : 's'} — run \`ton prs list\` to view).`,
+      `  No stacked PRs found (${standalone.length} standalone PR${standalone.length === 1 ? '' : 's'} — run \`galaxia prs list\` to view).`,
     ].join('\n');
   }
 
@@ -519,7 +519,7 @@ export const formatPRStacksText = (
   if (standalone.length > 0) {
     sections.push(
       dim(
-        `Standalone PRs not in a stack: ${standalone.length} (run \`ton prs list\` to view).`
+        `Standalone PRs not in a stack: ${standalone.length} (run \`galaxia prs list\` to view).`
       )
     );
   }
@@ -534,9 +534,9 @@ export const formatPRStacksText = (
  */
 export const resolveStackOnBase = async (
   rawStackOn: string,
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: PRsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<string> => {
   const trimmed = rawStackOn.trim();
   if (!trimmed) {
@@ -551,7 +551,7 @@ export const resolveStackOnBase = async (
     const match = scope.pullRequests.find((p) => p.number === prNumber);
     if (!match) {
       throw new SilentError(
-        `PR #${prNumber} not found. Run \`ton prs list\` to see available PRs.`
+        `PR #${prNumber} not found. Run \`galaxia prs list\` to see available PRs.`
       );
     }
     if (!match.headBranch) {
@@ -734,10 +734,10 @@ const extractPRUrlFromGhOutput = (stdout: string): string | undefined => {
   return undefined;
 };
 
-type LayerView = LocalLayer | (import('@ton618/core/protocol').BotStackLayer);
+type LayerView = LocalLayer | (import('@galaxia/core/protocol').BotStackLayer);
 
 /** owner/name of the origin remote when it is on github.com. */
-const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+const originRepoSlug = async (runtime: GalaxiaCommandRuntime): Promise<string | undefined> => {
   const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
   if (res.exitCode !== 0) return undefined;
   const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(res.stdout.trim());
@@ -745,13 +745,13 @@ const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | unde
 };
 
 /** origin's default branch (origin/HEAD), when known. */
-const defaultBaseOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+const defaultBaseOf = async (runtime: GalaxiaCommandRuntime): Promise<string | undefined> => {
   const res = await runtime.runGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], runtime.cwd);
   if (res.exitCode !== 0) return undefined;
   return res.stdout.trim().replace(/^origin\//, '') || undefined;
 };
 
-const currentBranchOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+const currentBranchOf = async (runtime: GalaxiaCommandRuntime): Promise<string | undefined> => {
   const res = await runtime.runGit(['symbolic-ref', '-q', '--short', 'HEAD'], runtime.cwd);
   return res.exitCode === 0 ? res.stdout.trim() || undefined : undefined;
 };
@@ -759,7 +759,7 @@ const currentBranchOf = async (runtime: TonCommandRuntime): Promise<string | und
 export const runPRsCommand = async (
   args: string[],
   options: PRsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -822,7 +822,7 @@ export const runPRsCommand = async (
       const parent = optString(options.base) ?? optString(options.stackOn);
       const branch = rest[0]?.trim() || (await currentBranchOf(runtime));
       if (!parent || !branch) {
-        throw new SilentError('Usage: ton prs track [<branch>] --base <parent-branch>');
+        throw new SilentError('Usage: galaxia prs track [<branch>] --base <parent-branch>');
       }
       const tracked = await trackLayer(runtime, runtime.cwd, branch, parent);
       if (isJsonMode(options)) {
@@ -836,7 +836,7 @@ export const runPRsCommand = async (
     case 'land': {
       const branch = rest[0]?.trim() || (await currentBranchOf(runtime));
       if (!branch) {
-        throw new SilentError('Usage: ton prs land [<branch>] [--into <parent>] [--squash [--message "..."]] [--push] [--dry-run]');
+        throw new SilentError('Usage: galaxia prs land [<branch>] [--into <parent>] [--squash [--message "..."]] [--push] [--dry-run]');
       }
       const res = await landLayer(runtime, runtime.cwd, {
         branch,
@@ -872,7 +872,7 @@ export const runPRsCommand = async (
         (rest.length > 0 ? rest.join(' ').trim() : undefined);
       if (!title) {
         throw new SilentError(
-          'Usage: ton prs create --title "..." [--body "..."] [--base <ref>] [--stack-on <prNumber|branch>] [--draft | --ready] [--issue <code|id>]'
+          'Usage: galaxia prs create --title "..." [--body "..."] [--base <ref>] [--stack-on <prNumber|branch>] [--draft | --ready] [--issue <code|id>]'
         );
       }
       if (options.draft === true && options.ready === true) {
@@ -918,14 +918,14 @@ export const runPRsCommand = async (
       }
 
       const body = optString(options.body) ?? '';
-      // Cloud-first (TON-74): the server opens the PR through the ton618 GitHub App (your own
+      // Cloud-first (TON-74): the server opens the PR through the galaxia GitHub App (your own
       // GitHub sign-in when connected, else the app installation), so no gh login is needed.
       // A repository the app doesn't cover falls back to the local gh CLI.
       let prUrl: string | undefined;
       let via = 'app';
       const head = await currentBranchOf(runtime);
       const repoSlug = await originRepoSlug(runtime);
-      const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
+      const threadId = runtime.env.GALAXIA_THREAD_ID?.trim() || undefined;
       let fallbackToGh = !head || (!repoSlug && !threadId);
       if (!fallbackToGh) {
         try {
@@ -964,7 +964,7 @@ export const runPRsCommand = async (
         const ghRes = await runtime.runGh(ghArgs, runtime.cwd);
         if (ghRes.exitCode !== 0) {
           throw new SilentError(
-            `The ton618 GitHub App doesn't cover this repository and gh pr create failed: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
+            `The galaxia GitHub App doesn't cover this repository and gh pr create failed: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
               'Add the repository to the app in Settings → Integrations → GitHub (or sign in to gh on this machine).'
           );
         }
@@ -981,7 +981,7 @@ export const runPRsCommand = async (
       }
 
       const issueRaw =
-        optString(options.issue) || runtime.env.TON618_ISSUE_CODE?.trim();
+        optString(options.issue) || runtime.env.GALAXIA_ISSUE_CODE?.trim();
 
       let linkedIssue:
         | { ref: string; linkId: string; status: 'in_review' }
@@ -1196,7 +1196,7 @@ export const runPRsCommand = async (
 
 export const registerPRsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): void => {
   cli
     .command(
@@ -1215,7 +1215,7 @@ export const registerPRsCommand = (
     .option('--stack-on <ref>', 'Stack on a PR number or branch name (create)')
     .option('--draft', 'Create pull request as draft (create)')
     .option('--ready', 'Create pull request ready for review (create)')
-    .option('--issue <code|id>', 'Link created PR to an issue and set status to in_review (create; default $TON618_ISSUE_CODE)')
+    .option('--issue <code|id>', 'Link created PR to an issue and set status to in_review (create; default $GALAXIA_ISSUE_CODE)')
     .option('--push', 'Push: rebased branches with --force-with-lease (restack, land) and the landed-into branch (land)')
     .option('--dry-run', 'Print the plan without modifying git state (restack, land)')
     .option('--into <branch>', 'Branch to land into; default the recorded parent (land)')

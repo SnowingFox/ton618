@@ -48,7 +48,7 @@ func TestOfficialRoutesOn(t *testing.T) {
 	}
 }
 
-// TON-200, TON618_OFFICIAL_ROUTES=off (a server with no Official gateway): no Official anywhere. Explicit
+// TON-200, GALAXIA_OFFICIAL_ROUTES=off (a server with no Official gateway): no Official anywhere. Explicit
 // picks are refused with a clear error, inherited defaults and favorites are dropped, a turn
 // still on Official fails before launch, and the status tells clients to hide it.
 func TestOfficialRoutesOff(t *testing.T) {

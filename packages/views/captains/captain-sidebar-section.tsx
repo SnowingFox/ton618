@@ -4,7 +4,7 @@ import {
   useCaptains,
   type CaptainCard,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   DropdownMenu,
@@ -18,7 +18,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { ThreadEntityChip } from "../entities";
 import { ThreadGlyph } from "../entities/thread-glyph";
@@ -30,7 +30,7 @@ import {
   openNewCaptainDialog,
 } from "./captain-dialog-store";
 
-const EXPANDED_STORAGE_KEY = "ton618.sidebar.captains.expanded";
+const EXPANDED_STORAGE_KEY = "galaxia.sidebar.captains.expanded";
 
 function readExpanded(): Record<string, boolean> {
   if (typeof window === "undefined") return {};

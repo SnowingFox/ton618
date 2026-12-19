@@ -17,7 +17,7 @@ import (
 )
 
 // TestTurnTokenStaysInItsThread: the turn token of a thread on a cloud machine (what an agent in
-// the container holds as TON618_TOKEN) may start crew threads only on its own target, in its own
+// the container holds as GALAXIA_TOKEN) may start crew threads only on its own target, in its own
 // permission mode, may keep only its own machine awake, and can never decide approvals or change
 // thread settings.
 func TestTurnTokenStaysInItsThread(t *testing.T) {

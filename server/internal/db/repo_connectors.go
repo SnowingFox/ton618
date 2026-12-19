@@ -760,7 +760,7 @@ func (d *DB) SealConnectorSecrets(ctx context.Context) (int, error) {
 }
 
 // UnsealConnectorSecrets writes sealed Lark AppSecrets back as plaintext, the escape hatch
-// before rolling back to a binary that predates sealing (ton618-server unseal-secrets).
+// before rolling back to a binary that predates sealing (galaxia-server unseal-secrets).
 func (d *DB) UnsealConnectorSecrets(ctx context.Context) (int, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, config->>'appSecretEnc' FROM connectors

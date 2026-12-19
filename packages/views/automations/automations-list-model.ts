@@ -1,4 +1,4 @@
-import type { Automation, CreateAutomationInput } from "@ton618/core";
+import type { Automation, CreateAutomationInput } from "@galaxia/core";
 
 /* -------------------------------------------------------------------------- */
 /* List page model: views, filters, groups, templates (pure, tested)          */

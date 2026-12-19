@@ -5,14 +5,14 @@ import {
   useCore,
   useDiscoverProviders,
   useProbeQuotas,
-} from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { cn, toast } from "@galaxia/ui";
 import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
 import { SettingsPageHeader } from "./settings-page-header";
 import { useNavigation } from "../navigation";
-import type { ModelConnectTarget } from "@ton618/core";
+import type { ModelConnectTarget } from "@galaxia/core";
 
 /** `?connect=codex|claude|official` (from a disabled model's Connect action). */
 function parseConnectTarget(raw: string | null): ModelConnectTarget | null {

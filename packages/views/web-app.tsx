@@ -1,10 +1,10 @@
 import * as React from "react";
 import { BrowserRouter } from "react-router-dom";
-import { CoreProvider, createWebPlatformAdapter, type WebPlatformOptions } from "@ton618/core";
-import { Toaster } from "@ton618/ui";
+import { CoreProvider, createWebPlatformAdapter, type WebPlatformOptions } from "@galaxia/core";
+import { Toaster } from "@galaxia/ui";
 import { DevTool } from "./devtool";
 import { WebNavigationProvider } from "./navigation/web";
-import { Ton618Routes } from "./routes";
+import { GalaxiaRoutes } from "./routes";
 import { AuthGate } from "./settings/auth-gate";
 import { AppearanceSync } from "./common/appearance-sync";
 import {
@@ -13,10 +13,10 @@ import {
   RouteErrorBoundary,
   SectionErrorBoundary,
   SilentErrorBoundary,
-  Ton618Shell,
+  GalaxiaShell,
 } from "./shell/app-shell";
 
-export interface Ton618WebAppProps extends WebPlatformOptions {
+export interface GalaxiaWebAppProps extends WebPlatformOptions {
   /** Show the developer devtool (dev builds of the host). */
   devBuild?: boolean;
 }
@@ -27,11 +27,11 @@ export interface Ton618WebAppProps extends WebPlatformOptions {
  * (apps/site) from a client-only catch-all route, so /new, /threads/:id, /fleet, /settings/*
  * and the rest are the same app on the same origin as the landing pages.
  */
-export function Ton618WebApp({
+export function GalaxiaWebApp({
   devBuild = false,
   apiBaseUrl,
   wsBaseUrl,
-}: Ton618WebAppProps): React.JSX.Element {
+}: GalaxiaWebAppProps): React.JSX.Element {
   const platform = React.useMemo(
     () => createWebPlatformAdapter({ apiBaseUrl, wsBaseUrl }),
     [apiBaseUrl, wsBaseUrl],
@@ -48,12 +48,12 @@ export function Ton618WebApp({
           <AppErrorBoundary>
             {/* W14: /signin and the signed-out redirect (remote servers only) */}
             <AuthGate>
-              <Ton618Shell>
+              <GalaxiaShell>
                 {/* Resets on route change; a crashing page never white-screens the app */}
                 <RouteErrorBoundary>
-                  <Ton618Routes />
+                  <GalaxiaRoutes />
                 </RouteErrorBoundary>
-              </Ton618Shell>
+              </GalaxiaShell>
               <SectionErrorBoundary>
                 <CommandPalette />
               </SectionErrorBoundary>

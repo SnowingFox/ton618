@@ -15,7 +15,7 @@ import (
 
 // QR setup of a Feishu/Lark bot (RFC 8628 device flow against accounts.feishu.cn /
 // accounts.larksuite.com). The caller scans the QR in Feishu, Feishu creates a bot app they own,
-// and the server turns its credentials into a lark connector routed to the chosen ton618 bot.
+// and the server turns its credentials into a lark connector routed to the chosen galaxia bot.
 // Sessions live in this process and are visible only to the user and workspace that opened them.
 
 // larkRegistrarFor returns the server's registrar, building it on first use.
@@ -150,7 +150,7 @@ func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegi
 }
 
 // saveRegisteredLarkConnector stores the bot Feishu just created as a lark connector, the same way
-// POST /api/connectors does. The person who scanned is linked to the signed-in ton618 user, so
+// POST /api/connectors does. The person who scanned is linked to the signed-in galaxia user, so
 // they can talk to the bot at once; everyone else links their own account on first message.
 // Scanning again for an app that already has a connector in this workspace refreshes that
 // connector (Feishu rotates the secret) instead of adding a second one, and starts waiting for a

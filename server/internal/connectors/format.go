@@ -11,7 +11,7 @@ import (
 
 // FormatInboundMessage builds the text a bot receives for one external message: the contract
 // header line `[via <kind> · conversation <id> · from <sender> · <where>]`, then the message.
-// Bots answer with `ton connectors reply <conversationId> "..."`.
+// Bots answer with `galaxia connectors reply <conversationId> "..."`.
 func FormatInboundMessage(kind protocol.ConnectorKind, conversationID, sender, where, text string) string {
 	header := fmt.Sprintf("[via %s · conversation %s · from %s · %s]",
 		kind, conversationID, oneLine(sender, "unknown"), oneLine(where, "unknown"))
@@ -73,7 +73,7 @@ func splitText(text string, maxRunes int) []string {
 }
 
 // containsTrigger reports whether body mentions trigger (case-insensitive) as a whole token:
-// `@ton618` matches "hey @ton618, look" but not "@ton618bot".
+// `@galaxia` matches "hey @galaxia, look" but not "@galaxiabot".
 func containsTrigger(body, trigger string) bool {
 	trigger = strings.TrimSpace(trigger)
 	if trigger == "" {

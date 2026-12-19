@@ -1,7 +1,7 @@
 import * as React from "react";
-import type { AdminRun } from "@ton618/core";
-import { useAdminRuns } from "@ton618/core";
-import { HarnessLogo, ModelName } from "@ton618/ui";
+import type { AdminRun } from "@galaxia/core";
+import { useAdminRuns } from "@galaxia/core";
+import { HarnessLogo, ModelName } from "@galaxia/ui";
 import { formatDurationMs } from "../common/format";
 import { useNavigation } from "../navigation";
 import { formatLatency, formatMicros, formatTimestamp } from "./admin-format";

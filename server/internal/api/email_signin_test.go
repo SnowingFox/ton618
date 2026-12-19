@@ -15,7 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 )
 
-// TestEmailSignInModes: TON618_EMAIL_SIGNIN decides whether the OTP service exists, what
+// TestEmailSignInModes: GALAXIA_EMAIL_SIGNIN decides whether the OTP service exists, what
 // /api/auth/providers reports, and whether /api/auth/email/* is mounted at all.
 func TestEmailSignInModes(t *testing.T) {
 	store := openAPITestDB(t)
@@ -70,7 +70,7 @@ func TestEmailSignInModes(t *testing.T) {
 			do := func(method, path, body string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(method, path, strings.NewReader(body))
 				req.RemoteAddr = "203.0.113.9:40000"
-				req.Host = "ton618.example.com"
+				req.Host = "galaxia.example.com"
 				if body != "" {
 					req.Header.Set("Content-Type", "application/json")
 				}

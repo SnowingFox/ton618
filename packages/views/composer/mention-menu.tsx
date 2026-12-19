@@ -12,8 +12,8 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
-import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
+import { FolderTypeIcon, Skeleton, cn } from "@galaxia/ui";
+import type { CaptainAvatar as CaptainAvatarValue } from "@galaxia/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
 import { ThreadGlyph } from "../entities/thread-glyph";

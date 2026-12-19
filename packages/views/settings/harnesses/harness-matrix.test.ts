@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundJob, ExecutionTarget } from "@ton618/core";
+import type { BackgroundJob, ExecutionTarget } from "@galaxia/core";
 import {
   FAILED_JOB_TTL_MS,
   countInstalled,

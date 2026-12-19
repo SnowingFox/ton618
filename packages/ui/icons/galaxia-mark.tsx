@@ -1,9 +1,9 @@
 import * as React from "react"
 import { cn } from "../lib/utils"
 
-export type Ton618Rect = readonly [x: number, y: number, w: number, h: number]
+export type GalaxiaRect = readonly [x: number, y: number, w: number, h: number]
 
-export interface Ton618MarkProps extends React.SVGProps<SVGSVGElement> {
+export interface GalaxiaMarkProps extends React.SVGProps<SVGSVGElement> {
   /** Pixel size shortcut (applies to width and height unless overridden by className). */
   size?: number | string
   /** Visual variant: monochrome UI mark (`"mark"`) or dark rounded-square badge (`"app-icon"`). */
@@ -17,40 +17,40 @@ export interface Ton618MarkProps extends React.SVGProps<SVGSVGElement> {
 }
 
 /**
- * Flat single-colour TON 618 mark (TON-161): a solid disk with a tilted orbit ring (the back arc
+ * Flat single-colour Galaxia mark (TON-161): a solid disk with a tilted orbit ring (the back arc
  * behind the disk, the front arc in front with a clean gap) and one 4-point sparkle. Drawn on a
  * 24x24 grid for 16-20px UI sizes; everything is `currentColor`.
  */
-export const TON618_FLAT_VIEWBOX = 24
-export const TON618_FLAT_FRONT_ARC = "M1.2 13a10.8 3 0 0 0 21.6 0"
-export const TON618_FLAT_SPARKLE = "M19.8 1l.7 1.8l1.8.7l-1.8.7l-.7 1.8l-.7-1.8l-1.8-.7l1.8-.7Z"
+export const GALAXIA_FLAT_VIEWBOX = 24
+export const GALAXIA_FLAT_FRONT_ARC = "M1.2 13a10.8 3 0 0 0 21.6 0"
+export const GALAXIA_FLAT_SPARKLE = "M19.8 1l.7 1.8l1.8.7l-1.8.7l-.7 1.8l-.7-1.8l-1.8-.7l1.8-.7Z"
 
 /** The flat mark as a standalone SVG string (favicons, static assets); `color` fills it. */
-export function ton618FlatMarkSvg(color = "currentColor", idSuffix = "s"): string {
+export function galaxiaFlatMarkSvg(color = "currentColor", idSuffix = "s"): string {
   const mask = `t6-gap-${idSuffix}`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">` +
     `<defs><mask id="${mask}" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36">` +
     `<rect x="-6" y="-6" width="36" height="36" fill="#fff"/>` +
-    `<path d="${TON618_FLAT_FRONT_ARC}" stroke="#000" stroke-width="3.4"/></mask></defs>` +
+    `<path d="${GALAXIA_FLAT_FRONT_ARC}" stroke="#000" stroke-width="3.4"/></mask></defs>` +
     `<g transform="rotate(-20 12 13)">` +
     `<ellipse cx="12" cy="13" rx="10.8" ry="3" stroke="${color}" stroke-width="1.8"/>` +
     `<circle cx="12" cy="13" r="6.6" fill="${color}" mask="url(#${mask})"/>` +
-    `<path d="${TON618_FLAT_FRONT_ARC}" stroke="${color}" stroke-width="1.8"/></g>` +
-    `<path fill="${color}" d="${TON618_FLAT_SPARKLE}"/></svg>`
+    `<path d="${GALAXIA_FLAT_FRONT_ARC}" stroke="${color}" stroke-width="1.8"/></g>` +
+    `<path fill="${color}" d="${GALAXIA_FLAT_SPARKLE}"/></svg>`
   )
 }
 
-function Ton618FlatMark({
+function GalaxiaFlatMark({
   size,
   className,
   ...props
-}: Omit<Ton618MarkProps, "variant" | "detail">): React.JSX.Element {
+}: Omit<GalaxiaMarkProps, "variant" | "detail">): React.JSX.Element {
   const mask = `t6-gap-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox={`0 0 ${TON618_FLAT_VIEWBOX} ${TON618_FLAT_VIEWBOX}`}
+      viewBox={`0 0 ${GALAXIA_FLAT_VIEWBOX} ${GALAXIA_FLAT_VIEWBOX}`}
       width={size}
       height={size}
       fill="none"
@@ -62,15 +62,15 @@ function Ton618FlatMark({
       <defs>
         <mask id={mask} maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36">
           <rect x="-6" y="-6" width="36" height="36" fill="#fff" />
-          <path d={TON618_FLAT_FRONT_ARC} stroke="#000" strokeWidth="3.4" />
+          <path d={GALAXIA_FLAT_FRONT_ARC} stroke="#000" strokeWidth="3.4" />
         </mask>
       </defs>
       <g transform="rotate(-20 12 13)">
         <ellipse cx="12" cy="13" rx="10.8" ry="3" stroke="currentColor" strokeWidth="1.8" />
         <circle cx="12" cy="13" r="6.6" fill="currentColor" mask={`url(#${mask})`} />
-        <path d={TON618_FLAT_FRONT_ARC} stroke="currentColor" strokeWidth="1.8" />
+        <path d={GALAXIA_FLAT_FRONT_ARC} stroke="currentColor" strokeWidth="1.8" />
       </g>
-      <path fill="currentColor" d={TON618_FLAT_SPARKLE} />
+      <path fill="currentColor" d={GALAXIA_FLAT_SPARKLE} />
     </svg>
   )
 }
@@ -81,8 +81,8 @@ function Ton618FlatMark({
  * solid round disk, tilted elliptical ring passing behind at top and in front at
  * bottom with a crisp 1px negative-space gap, and one 4-point sparkle star.
  */
-export const TON618_SMALL_VIEWBOX = 20
-export const TON618_SMALL_RECTS: ReadonlyArray<Ton618Rect> = [
+export const GALAXIA_SMALL_VIEWBOX = 20
+export const GALAXIA_SMALL_RECTS: ReadonlyArray<GalaxiaRect> = [
   [17,1,1,1], [16,2,3,1], [17,3,1,1], [7,5,6,1], [5,6,10,2], [4,8,12,1],
   [17,8,3,1], [4,9,10,1], [16,9,3,1], [4,10,8,1], [15,10,3,1], [1,11,2,1],
   [4,11,6,1], [13,11,4,1], [0,12,3,1], [11,12,6,1], [1,13,12,1], [14,14,2,1],
@@ -96,8 +96,8 @@ export const TON618_SMALL_RECTS: ReadonlyArray<Ton618Rect> = [
  * diagonal gap, encircled by a tilted pixel orbit ring with bold solid near-end
  * arcs, dotted orbital trails, and crisp 4-point pixel sparkles.
  */
-export const TON618_DETAILED_VIEWBOX = 160
-export const TON618_DETAILED_RECTS: ReadonlyArray<Ton618Rect> = [
+export const GALAXIA_DETAILED_VIEWBOX = 160
+export const GALAXIA_DETAILED_RECTS: ReadonlyArray<GalaxiaRect> = [
   [137,19,3,3], [125,20,1,8], [74,24,2,2], [61,27,2,2], [124,28,3,1], [116,29,19,1],
   [124,30,3,1], [125,31,1,8], [49,33,2,2], [39,40,2,2], [72,42,1,1], [77,42,1,1],
   [82,42,1,1], [87,42,1,1], [92,42,1,1], [66,46,2,2], [71,46,2,2], [76,46,3,3],
@@ -141,10 +141,10 @@ export const TON618_DETAILED_RECTS: ReadonlyArray<Ton618Rect> = [
 ]
 
 /** Backwards-compatible alias pointing to the small 20x20 sprite geometry. */
-export const TON618_MARK_RECTS = TON618_SMALL_RECTS
+export const GALAXIA_MARK_RECTS = GALAXIA_SMALL_RECTS
 
-/** Threshold (in CSS px) at which `Ton618Mark` switches to the detailed halftone mark. */
-export const TON618_DETAILED_MIN_SIZE = 28
+/** Threshold (in CSS px) at which `GalaxiaMark` switches to the detailed halftone mark. */
+export const GALAXIA_DETAILED_MIN_SIZE = 28
 
 function parseSizePx(size: number | string | undefined): number {
   if (typeof size === "number") return Number.isFinite(size) ? size : 16
@@ -158,24 +158,24 @@ function parseSizePx(size: number | string | undefined): number {
   return 16
 }
 
-export interface Ton618AppIconProps extends React.SVGProps<SVGSVGElement> {
+export interface GalaxiaAppIconProps extends React.SVGProps<SVGSVGElement> {
   /** Pixel size shortcut (applies to width and height unless overridden by className). */
   size?: number | string
 }
 
 /**
- * Dark rounded-square app-icon variant of the TON 618 halftone black-hole mark.
+ * Dark rounded-square app-icon variant of the Galaxia halftone black-hole mark.
  */
-export function Ton618AppIcon({
+export function GalaxiaAppIcon({
   size = 32,
   className,
   ...props
-}: Ton618AppIconProps): React.JSX.Element {
+}: GalaxiaAppIconProps): React.JSX.Element {
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "")
-  const bgId = `ton618-bg-${uid}`
-  const rimId = `ton618-rim-${uid}`
+  const bgId = `galaxia-bg-${uid}`
+  const rimId = `galaxia-rim-${uid}`
   const useSmall = parseSizePx(size) < 24
-  const rects = useSmall ? TON618_SMALL_RECTS : TON618_DETAILED_RECTS
+  const rects = useSmall ? GALAXIA_SMALL_RECTS : GALAXIA_DETAILED_RECTS
   const innerTransform = useSmall ? "translate(20 20) scale(8)" : "translate(20 20)"
 
   return (
@@ -219,25 +219,25 @@ export function Ton618AppIcon({
   )
 }
 
-export function Ton618Mark({
+export function GalaxiaMark({
   size = 16,
   variant = "mark",
   detail = "flat",
   className,
   ...props
-}: Ton618MarkProps): React.JSX.Element {
+}: GalaxiaMarkProps): React.JSX.Element {
   if (variant === "app-icon") {
-    return <Ton618AppIcon size={size} className={className} {...props} />
+    return <GalaxiaAppIcon size={size} className={className} {...props} />
   }
   if (detail === "flat") {
-    return <Ton618FlatMark size={size} className={className} {...props} />
+    return <GalaxiaFlatMark size={size} className={className} {...props} />
   }
 
   const useDetailed =
     detail === "detailed" ||
-    (detail === "auto" && parseSizePx(size) >= TON618_DETAILED_MIN_SIZE)
-  const vb = useDetailed ? TON618_DETAILED_VIEWBOX : TON618_SMALL_VIEWBOX
-  const rects = useDetailed ? TON618_DETAILED_RECTS : TON618_SMALL_RECTS
+    (detail === "auto" && parseSizePx(size) >= GALAXIA_DETAILED_MIN_SIZE)
+  const vb = useDetailed ? GALAXIA_DETAILED_VIEWBOX : GALAXIA_SMALL_VIEWBOX
+  const rects = useDetailed ? GALAXIA_DETAILED_RECTS : GALAXIA_SMALL_RECTS
 
   return (
     <svg
@@ -258,28 +258,28 @@ export function Ton618Mark({
   )
 }
 
-export interface Ton618WordmarkProps extends React.HTMLAttributes<HTMLSpanElement> {
+export interface GalaxiaWordmarkProps extends React.HTMLAttributes<HTMLSpanElement> {
   markSize?: number
   showMark?: boolean
 }
 
-export function Ton618Wordmark({
+export function GalaxiaWordmark({
   markSize = 18,
   showMark = true,
   className,
   ...props
-}: Ton618WordmarkProps): React.JSX.Element {
+}: GalaxiaWordmarkProps): React.JSX.Element {
   return (
     <span
-      data-slot="ton618-wordmark"
+      data-slot="galaxia-wordmark"
       className={cn(
         "inline-flex items-center gap-2 font-sans text-sm font-semibold tracking-tight text-foreground select-none",
         className
       )}
       {...props}
     >
-      {showMark && <Ton618Mark size={markSize} />}
-      <span className="tracking-[-0.03em]">TON 618</span>
+      {showMark && <GalaxiaMark size={markSize} />}
+      <span className="tracking-[-0.03em]">Galaxia</span>
     </span>
   )
 }
@@ -288,10 +288,10 @@ export function Ton618Wordmark({
  * Self-contained favicon (TON-161): the flat mark in light ink on a flat dark rounded square
  * (no rim, no gradient), matching `apps/web/public/favicon.svg` and `apps/site/app/icon.svg`.
  */
-export const TON618_FAVICON_SVG =
+export const GALAXIA_FAVICON_SVG =
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` +
   `<rect width="24" height="24" rx="5.5" fill="#121214"/>` +
-  ton618FlatMarkSvg("#f4f4f2", "fav")
+  galaxiaFlatMarkSvg("#f4f4f2", "fav")
     .replace(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">`, `<g transform="translate(3 3) scale(0.75)" fill="none">`)
     .replace(/<\/svg>$/, "</g>") +
   `</svg>`

@@ -8,12 +8,12 @@ import (
 	"strings"
 )
 
-// Browser security headers on ton618-server's responses (review INF-5). The same set as the Next
+// Browser security headers on galaxia-server's responses (review INF-5). The same set as the Next
 // apps (packages/ui/lib/security-headers.mjs; keep the two in step): /api, /ws, /gateway, the
-// OAuth and integration pages, and the static SPA (TON618_WEB_DIST) all get them.
+// OAuth and integration pages, and the static SPA (GALAXIA_WEB_DIST) all get them.
 //
 //   - Strict-Transport-Security on https: TLS here, X-Forwarded-Proto: https from the tunnel, or a
-//     server whose TON618_PUBLIC_URL is https (browsers ignore the header over plain http anyway,
+//     server whose GALAXIA_PUBLIC_URL is https (browsers ignore the header over plain http anyway,
 //     so a local http server never pins localhost).
 //   - X-Content-Type-Options: nosniff, Referrer-Policy: strict-origin-when-cross-origin.
 //   - X-Frame-Options: DENY and an enforced CSP of frame-ancestors 'none': nothing frames this

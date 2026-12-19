@@ -19,7 +19,7 @@ func (failingIssues) CreateIssueFromChat(context.Context, protocol.Connector, st
 }
 
 // TON-133 L10: a failed /issue tells the chat something plain; the database error only goes
-// to the connector notice that the bot's managers see in ton618.
+// to the connector notice that the bot's managers see in galaxia.
 func TestLarkIssueErrorStaysOutOfTheChat(t *testing.T) {
 	h, _, ids, _ := bindingHarness(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s"})
 	h.m.deps.Issues = failingIssues{}

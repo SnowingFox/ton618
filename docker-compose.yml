@@ -16,7 +16,7 @@ services:
       timeout: 3s
       retries: 10
 
-  ton618:
+  galaxia:
     build:
       context: .
       dockerfile: Dockerfile
@@ -25,33 +25,33 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      TON618_ADDR: 0.0.0.0:8618
+      GALAXIA_ADDR: 0.0.0.0:8618
       DATABASE_URL: postgres://${POSTGRES_USER:-ton618}:${POSTGRES_PASSWORD:-ton618}@postgres:5432/${POSTGRES_DB:-ton618}?sslmode=disable
-      TON618_WEB_DIST: /app/web
-      TON618_AUTH_MODE: ${TON618_AUTH_MODE:-local}
-      TON618_DEFAULT_HARNESS: ${TON618_DEFAULT_HARNESS:-claude-code}
-      TON618_EMBEDDED_LOCAL_NODE: ${TON618_EMBEDDED_LOCAL_NODE:-true}
-      # Reach host Magpie gateway if running on macOS/Docker Desktop (or connect ton618-daemon to ws://localhost:8618/ws/nodes)
-      TON618_MAGPIE_URL: ${TON618_MAGPIE_URL:-http://host.docker.internal:3425}
+      GALAXIA_WEB_DIST: /app/web
+      GALAXIA_AUTH_MODE: ${GALAXIA_AUTH_MODE:-local}
+      GALAXIA_DEFAULT_HARNESS: ${GALAXIA_DEFAULT_HARNESS:-claude-code}
+      GALAXIA_EMBEDDED_LOCAL_NODE: ${GALAXIA_EMBEDDED_LOCAL_NODE:-true}
+      # Reach host Magpie gateway if running on macOS/Docker Desktop (or connect galaxia-daemon to ws://localhost:8618/ws/nodes)
+      GALAXIA_MAGPIE_URL: ${GALAXIA_MAGPIE_URL:-http://host.docker.internal:3425}
       # Local owner: the host's browser reaches the server from the docker bridge, not
       # loopback, so it signs in once with a login link built from the secret file
-      # (http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret));
+      # (http://127.0.0.1:8618/?ls=$(docker compose exec -T galaxia cat /var/lib/ton618/local-secret));
       # it sets an HttpOnly cookie. The server log never prints the secret. The ton CLI on
-      # the host uses TON618_TOKEN=$(docker compose exec ton618 cat /var/lib/ton618/local-secret).
-      # Don't put the bridge in TON618_AUTH_TRUSTED_NETWORKS: every container on it would be
+      # the host uses GALAXIA_TOKEN=$(docker compose exec galaxia cat /var/lib/ton618/local-secret).
+      # Don't put the bridge in GALAXIA_AUTH_TRUSTED_NETWORKS: every container on it would be
       # the owner.
-      TON618_LOCAL_TRUST: ${TON618_LOCAL_TRUST:-secret}
-      TON618_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret
-      TON618_SECRET_KEY_FILE: /var/lib/ton618/secret.key
-      TON618_MACHINE_ADDR_FILE: /var/lib/ton618/machine-addr.json
+      GALAXIA_LOCAL_TRUST: ${GALAXIA_LOCAL_TRUST:-secret}
+      GALAXIA_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret
+      GALAXIA_SECRET_KEY_FILE: /var/lib/ton618/secret.key
+      GALAXIA_MACHINE_ADDR_FILE: /var/lib/ton618/machine-addr.json
       # Printed login link: the host port mapped below.
-      TON618_LOGIN_BASE_URL: ${TON618_LOGIN_BASE_URL:-http://127.0.0.1:${TON618_PORT:-8618}}
+      GALAXIA_LOGIN_BASE_URL: ${GALAXIA_LOGIN_BASE_URL:-http://127.0.0.1:${GALAXIA_PORT:-8618}}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "${TON618_PORT:-8618}:8618"
+      - "${GALAXIA_PORT:-8618}:8618"
     volumes:
-      - ton618_worktrees:/root/.ton618/worktrees
+      - ton618_worktrees:/root/.galaxia/worktrees
       # Local owner secret and connector key survive container re-creation.
       - ton618_state:/var/lib/ton618
       # Optional: uncomment to mount host SSH config & keys into container for SSH Devboxes

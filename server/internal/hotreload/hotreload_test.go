@@ -335,7 +335,7 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 }
 
 func TestListenerHandoffHelperChild(t *testing.T) {
-	if os.Getenv("TON618_TEST_HANDOFF_CHILD") != "1" {
+	if os.Getenv("GALAXIA_TEST_HANDOFF_CHILD") != "1" {
 		return
 	}
 	ln, inherited, err := AcquireListener("127.0.0.1:0")
@@ -372,7 +372,7 @@ func TestSpawnAndHandoffTransfersListenerFD(t *testing.T) {
 		exe,
 		[]string{"-test.run=^TestListenerHandoffHelperChild$"},
 		ln,
-		map[string]string{"TON618_TEST_HANDOFF_CHILD": "1"},
+		map[string]string{"GALAXIA_TEST_HANDOFF_CHILD": "1"},
 		10*time.Second,
 	)
 	if err != nil {

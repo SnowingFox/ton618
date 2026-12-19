@@ -69,7 +69,7 @@ type Principal struct {
 	RouteKind    string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
 	RateLimitRPM int           `json:"rateLimitRpm,omitempty"`
 	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
-	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
+	// Such principals only resolve while GALAXIA_DEV_AUTH is enabled (config.DevAuthEnabled).
 	IsMock bool `json:"-"`
 	// SessionRotate: the session's user had a role change; a cookie session gets a new token on
 	// this request (TON-118).
@@ -142,7 +142,7 @@ type Authenticator interface {
 	IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
 	// IssueTurnToken mints a short-lived gateway token bound to a turn and a model route
-	// (routeID and its kind; both empty for the `ton` CLI credential of route-less turns).
+	// (routeID and its kind; both empty for the `galaxia` CLI credential of route-less turns).
 	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error)
 	RevokeTurnToken(ctx context.Context, token string)
 }

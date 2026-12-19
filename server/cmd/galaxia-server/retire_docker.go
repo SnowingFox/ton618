@@ -18,13 +18,13 @@ import (
 )
 
 // The docker machine provider is retired (TON-207). A server that still has docker machine rows
-// reaps them once at startup: it removes this server's ton618-managed containers and volumes on
+// reaps them once at startup: it removes this server's galaxia-managed containers and volumes on
 // the nodes that hosted them (best effort, scoped by the same label the provider used) and marks
 // the rows deleted. Nothing else ever touched them again.
 
 // retiredDockerScope is the label scope the docker provider used for this database.
 func retiredDockerScope(cfg config.Config) string {
-	if explicit := strings.TrimSpace(os.Getenv("TON618_DOCKER_SCOPE")); explicit != "" {
+	if explicit := strings.TrimSpace(os.Getenv("GALAXIA_DOCKER_SCOPE")); explicit != "" {
 		return explicit
 	}
 	key := strings.TrimSpace(cfg.DatabaseURL)

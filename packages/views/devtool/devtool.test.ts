@@ -34,7 +34,7 @@ describe("devtool folders helpers", () => {
         userId: "usr-1",
         signedIn: true,
         isMock: true,
-        email: "a@mock.ton618.test",
+        email: "a@mock.galaxia.test",
         csrfToken: "csrf-should-not-leak",
       },
       [{ seq: 1, method: "GET", path: "/api/auth/me", status: 200, startedAt: 0, durationMs: 3 }],

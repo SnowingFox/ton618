@@ -2,8 +2,8 @@ import * as React from "react";
 import {
   clampSidebarWidth,
   useShellStore,
-} from "@ton618/core";
-import { Sheet, SheetContent, TooltipProvider, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Sheet, SheetContent, TooltipProvider, cn } from "@galaxia/ui";
 import { CaptainDialogHost } from "../captains/captain-dialog";
 import { CaptainSettingsHost } from "../captains/captain-settings";
 import { GrainOverlay } from "../common/grain-overlay";
@@ -29,15 +29,15 @@ export function botIdFromPathname(pathname: string): string | null {
   }
 }
 
-export interface Ton618ShellProps {
+export interface GalaxiaShellProps {
   children: React.ReactNode;
   className?: string;
 }
 
-export function Ton618Shell({
+export function GalaxiaShell({
   children,
   className,
-}: Ton618ShellProps): React.JSX.Element {
+}: GalaxiaShellProps): React.JSX.Element {
   const nav = useNavigation();
   const sidebarOpen = useShellStore((s) => s.sidebarOpen);
   const toggleSidebar = useShellStore((s) => s.toggleSidebar);
@@ -137,7 +137,7 @@ export function Ton618Shell({
     <TooltipProvider>
       <ShellMobileContext.Provider value={mobileCtx}>
         <div
-          data-slot="ton618-shell"
+          data-slot="galaxia-shell"
           className={cn(
             "flex h-dvh w-full overflow-hidden bg-chrome pt-[var(--shell-top,0px)]",
             isResizing && "cursor-col-resize select-none",
@@ -191,7 +191,7 @@ export function Ton618Shell({
 
         {/* Floating bg-panel Card */}
         <main
-          data-slot="ton618-panel"
+          data-slot="galaxia-panel"
           className={cn(
             "relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-panel md:my-2 md:mr-2 md:rounded-[var(--radius-panel)] md:border-[0.5px] md:border-[var(--card-hairline)] md:shadow-[var(--sh-card)]",
             // Phones / small tablets: edge-to-edge panel; content clears the notch,

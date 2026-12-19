@@ -15,7 +15,7 @@ describe("local-probe", () => {
   const dirs: string[] = [];
 
   function makeTempHome(): string {
-    const dir = mkdtempSync(join(tmpdir(), "ton618-local-probe-"));
+    const dir = mkdtempSync(join(tmpdir(), "galaxia-local-probe-"));
     dirs.push(dir);
     return dir;
   }

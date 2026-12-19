@@ -1,4 +1,4 @@
-import type { PullRequestInfo, PullRequestState } from "@ton618/core";
+import type { PullRequestInfo, PullRequestState } from "@galaxia/core";
 
 export interface PullRequestStackGroup {
   kind: "stack";

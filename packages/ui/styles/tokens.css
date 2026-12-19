@@ -1,5 +1,5 @@
 /* =============================================================================
- * @ton618/ui — Layer 1: Design Tokens, Typography & Monochrome Light/Dark Theme
+ * @galaxia/ui — Layer 1: Design Tokens, Typography & Monochrome Light/Dark Theme
  *
  * Input field backgrounds use `--field-bg` so utility `border-input` can bind
  * directly to `--border-2` with consistent light/dark contrast.
@@ -430,7 +430,7 @@
   initial-value: 0%;
 }
 
-@keyframes ton-scroll-mask-y {
+@keyframes galaxia-scroll-mask-y {
   0% {
     --scroll-mask-top: 0px;
     --scroll-mask-bottom: var(--scroll-fade-ramp, 28px);
@@ -447,7 +447,7 @@
   }
 }
 
-@keyframes ton-scroll-mask-b {
+@keyframes galaxia-scroll-mask-b {
   0%,
   98% {
     --scroll-mask-bottom: var(--scroll-fade-ramp, 28px);
@@ -457,7 +457,7 @@
   }
 }
 
-@keyframes ton-scroll-mask-t {
+@keyframes galaxia-scroll-mask-t {
   0% {
     --scroll-mask-top: 0px;
   }
@@ -467,7 +467,7 @@
   }
 }
 
-@keyframes ton-scroll-mask-x {
+@keyframes galaxia-scroll-mask-x {
   0% {
     --scroll-mask-left: 0px;
     --scroll-mask-right: var(--scroll-fade-ramp, 28px);
@@ -550,22 +550,22 @@
 
 @supports (animation-timeline: scroll(self)) {
   .scroll-fade-y {
-    animation: ton-scroll-mask-y linear both;
+    animation: galaxia-scroll-mask-y linear both;
     animation-timeline: scroll(self);
   }
 
   .scroll-fade-b {
-    animation: ton-scroll-mask-b linear both;
+    animation: galaxia-scroll-mask-b linear both;
     animation-timeline: scroll(self);
   }
 
   .scroll-fade-t {
-    animation: ton-scroll-mask-t linear both;
+    animation: galaxia-scroll-mask-t linear both;
     animation-timeline: scroll(self);
   }
 
   .scroll-fade-x {
-    animation: ton-scroll-mask-x linear both;
+    animation: galaxia-scroll-mask-x linear both;
     animation-timeline: scroll(self inline);
   }
 }

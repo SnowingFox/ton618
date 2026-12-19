@@ -9,8 +9,8 @@ import {
   type IssueEventsFilter,
   type IssueLink,
   type Thread,
-} from "@ton618/core";
-import { DotGridLoader, Markdown, Skeleton, TextShimmer, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { DotGridLoader, Markdown, Skeleton, TextShimmer, cn } from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ThreadEntityChip } from "../../entities";
 import {
@@ -133,7 +133,7 @@ function resolveActor(actor: ActivityActor, r: ActorResolver) {
   if (actor.kind === "user") {
     return { name: actor.name || "You", bot: null, threadCode: undefined, thread: null };
   }
-  return { name: actor.name || "Ton618", bot: null, threadCode: undefined, thread: null };
+  return { name: actor.name || "Galaxia", bot: null, threadCode: undefined, thread: null };
 }
 
 /** Actor name: neutral thread reference when the actor is a thread, medium text otherwise. */
@@ -679,7 +679,7 @@ export function IssueActivity({
             {respondingActor && (
               <li
                 data-slot="issue-responding-indicator"
-                className="ton-row-enter my-0.5 flex min-w-0 items-center gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card/70 px-4 py-2"
+                className="galaxia-row-enter my-0.5 flex min-w-0 items-center gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card/70 px-4 py-2"
               >
                 <ActorAvatar
                   kind={respondingActor.kind === "captain" ? "bot" : "thread"}

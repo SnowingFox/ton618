@@ -26,9 +26,9 @@ import (
 
 // Lark account binding, linked senders, media and chat issues.
 //
-// A Lark user who messages a bot before their ton618 account is linked gets a one-time link to
+// A Lark user who messages a bot before their galaxia account is linked gets a one-time link to
 // /lark/bind?token=…. The link only names that sender; on its own it proves nothing about who
-// opens it (TON-131). The page (behind ton618 sign-in) reads GET /api/connectors/lark/bind/{token},
+// opens it (TON-131). The page (behind galaxia sign-in) reads GET /api/connectors/lark/bind/{token},
 // then the signed-in member confirms with Feishu/Lark for the bot's own app
 // (POST …/verify, then POST …/verify/{id} until done, see handlers_lark_bind_verify.go). Only
 // when Lark's open_id equals the sender is the sender linked to the member, and the held message
@@ -458,7 +458,7 @@ func (s larkIdentityStore) UserDisplayName(ctx context.Context, userID string) (
 	return p.Name, err
 }
 
-// UserProfile returns a linked ton618 user's display name and avatar URL.
+// UserProfile returns a linked galaxia user's display name and avatar URL.
 func (s larkIdentityStore) UserProfile(ctx context.Context, userID string) (connectors.LarkProfile, error) {
 	u, err := s.db.GetUser(ctx, userID)
 	if err != nil {

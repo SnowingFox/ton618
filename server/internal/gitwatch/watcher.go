@@ -1,4 +1,4 @@
-// Package gitwatch notices git changes made outside ton618 (an agent running `git switch -c`,
+// Package gitwatch notices git changes made outside galaxia (an agent running `git switch -c`,
 // `git worktree add`, a user committing in a terminal) and reflects them on threads.
 //
 // For every distinct (target, effective cwd) of recently active threads it polls a cheap

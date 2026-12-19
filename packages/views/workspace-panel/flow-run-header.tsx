@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { Flow } from "@ton618/core";
-import { DotGridLoader, DurationRoll, cn, formatDuration } from "@ton618/ui";
+import type { Flow } from "@galaxia/core";
+import { DotGridLoader, DurationRoll, cn, formatDuration } from "@galaxia/ui";
 
 /*
  * A run's header (TON-157/158): the title, then one plain progress bar filled to done/total, the

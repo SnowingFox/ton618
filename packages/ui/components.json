@@ -12,9 +12,9 @@
   },
   "iconLibrary": "lucide",
   "aliases": {
-    "components": "@ton618/ui/components",
-    "ui": "@ton618/ui/components/ui",
-    "lib": "@ton618/ui/lib",
-    "utils": "@ton618/ui/lib/utils"
+    "components": "@galaxia/ui/components",
+    "ui": "@galaxia/ui/components/ui",
+    "lib": "@galaxia/ui/lib",
+    "utils": "@galaxia/ui/lib/utils"
   }
 }

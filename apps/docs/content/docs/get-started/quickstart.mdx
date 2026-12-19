@@ -4,19 +4,19 @@ description: From an empty server to a merged pull request.
 icon: Zap
 ---
 
-ton618 runs the coding agents you already use, Claude Code, Codex or OpenCode, in threads you can watch and steer, and opens a pull request when the work is done. Follow these steps to go from nothing to a merged pull request.
+galaxia runs the coding agents you already use, Claude Code, Codex or OpenCode, in threads you can watch and steer, and opens a pull request when the work is done. Follow these steps to go from nothing to a merged pull request.
 
 <Steps>
 <Step>
 
-### Run ton618
+### Run galaxia
 
 Start the server with Docker Compose, which brings PostgreSQL and serves the app on port 8618:
 
 ```bash
-git clone https://github.com/SnowingFox/ton618.git && cd ton618
+git clone https://github.com/SnowingFox/ton618.git && cd galaxia
 docker compose up --build -d
-open "http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"   # sign in once
+open "http://127.0.0.1:8618/?ls=$(docker compose exec -T galaxia cat /var/lib/ton618/local-secret)"   # sign in once
 ```
 
 Prefer running from source or the desktop app? See [Install](/docs/get-started/install).
@@ -28,7 +28,7 @@ Prefer running from source or the desktop app? See [Install](/docs/get-started/i
 
 Connect a model: sign in to Codex (device code) or Claude (setup token) on the web in **Settings → Models**, use the [Official gateway](/docs/get-started/models#official-gateway) on workspace credits, add your own API keys, or sign in to an agent CLI (`claude`, `codex` or `opencode`) on the computer where agents run. See [Models & routes](/docs/get-started/models#sign-in-per-provider).
 
-Running the server in Docker, or using the hosted ton618? Add your own computer (**Devices → Add a device**) so agents can reach your repositories and CLIs: [Devices & pairing](/docs/workspace/devices).
+Running the server in Docker, or using the hosted galaxia? Add your own computer (**Devices → Add a device**) so agents can reach your repositories and CLIs: [Devices & pairing](/docs/workspace/devices).
 
 </Step>
 <Step>
@@ -56,14 +56,14 @@ The transcript streams the agent's text, commands and file changes as they happe
 
 ### Review the pull request
 
-Ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
+Ask the agent to open a PR. It runs `galaxia prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
 
 </Step>
 <Step>
 
 ### Merge
 
-Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves the ones above it onto the new base.
+Merge on GitHub. If the PR was part of a stack, `galaxia prs restack --push` moves the ones above it onto the new base.
 
 </Step>
 </Steps>
@@ -72,8 +72,8 @@ Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves t
 
 ## Good to know
 
-- ton618 never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
+- galaxia never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
 - Turns run on the server and the target, not in your browser. Close the tab and the thread keeps going.
 - A message sent while the agent works is a steer: it reaches the agent at its next step. **Stop turn** interrupts. See [Steering](/docs/agent/threads#send-and-steer-messages).
 - For work that spans several PRs, create a [captain](/docs/agent/bots). It files issues, starts a crew thread per piece and reports back.
-- Everything here is also a command: `ton threads create`, `ton prs create`, `ton fleet`. See the [CLI reference](/docs/cli).
+- Everything here is also a command: `galaxia threads create`, `galaxia prs create`, `galaxia fleet`. See the [CLI reference](/docs/cli).

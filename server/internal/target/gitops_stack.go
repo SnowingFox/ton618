@@ -13,9 +13,9 @@ import (
 // are shared by every worktree of a repository:
 //
 //	branch.<name>.ton-parent  the branch this layer is stacked on (a layer, a batch branch or trunk)
-//	branch.<name>.ton-landed  set by `ton prs land` once the layer was merged into that branch
+//	branch.<name>.ton-landed  set by `galaxia prs land` once the layer was merged into that branch
 //
-// The `ton` CLI reads and writes the same keys (apps/cli/src/commands/prs-layers.ts).
+// The `galaxia` CLI reads and writes the same keys (apps/cli/src/commands/prs-layers.ts).
 //
 //	branch.<name>.ton-parent-sha  the parent commit the layer was last based on, so a restack
 //	                              can `rebase --onto` past a parent that was rewritten

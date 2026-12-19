@@ -5,7 +5,7 @@ import {
   useTestSshHost,
   type PairedDevice,
   type SSHHostTest,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapse,
@@ -16,7 +16,7 @@ import {
   Textarea,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 type Access = PairedDevice["access"];
 

@@ -8,7 +8,7 @@ import (
 )
 
 // TON-200: the Official catalog source is registered by default and left out entirely with
-// TON618_OFFICIAL_ROUTES=off, so no models/providers API can list it.
+// GALAXIA_OFFICIAL_ROUTES=off, so no models/providers API can list it.
 func TestModelSourcesOfficialFlag(t *testing.T) {
 	official := provider.NewOfficialSource("http://127.0.0.1:1", "")
 	has := func(off bool) bool {
@@ -24,6 +24,6 @@ func TestModelSourcesOfficialFlag(t *testing.T) {
 		t.Fatal("Official source missing with the flag unset")
 	}
 	if has(true) {
-		t.Fatal("Official source registered with TON618_OFFICIAL_ROUTES=off")
+		t.Fatal("Official source registered with GALAXIA_OFFICIAL_ROUTES=off")
 	}
 }

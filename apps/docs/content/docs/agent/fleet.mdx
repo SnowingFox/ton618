@@ -28,14 +28,14 @@ The **Fleet** page (`/fleet`) is the control tower: every thread in the workspac
 ## From the CLI
 
 ```bash
-ton fleet                 # totals, bots, threads and active tasks
-ton fleet --attention     # only threads blocked on a human
-ton fleet --working
-ton fleet --stale         # status says running but no live turn exists
-ton fleet --tasks-only
-ton fleet --json          # the full FleetSummary payload
+galaxia fleet                 # totals, bots, threads and active tasks
+galaxia fleet --attention     # only threads blocked on a human
+galaxia fleet --working
+galaxia fleet --stale         # status says running but no live turn exists
+galaxia fleet --tasks-only
+galaxia fleet --json          # the full FleetSummary payload
 ```
 
-`--stale` finds threads whose stored status is `running` while the coordinator has no live turn for them, which can happen after a crash. `ton status` highlights them too.
+`--stale` finds threads whose stored status is `running` while the coordinator has no live turn for them, which can happen after a crash. `galaxia status` highlights them too.
 
 A phone-width layout makes the board usable on the go; see [Install](/docs/get-started/install#web-app).

@@ -236,7 +236,7 @@ func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
 		t.Fatalf("a held sandbox must keep running (heartbeat), got %s", r.State)
 	}
 	release(context.Background())
-	// Idle → ton618 pauses at IdleAfter (the provider's own timeout trails it, for when ton618
+	// Idle → galaxia pauses at IdleAfter (the provider's own timeout trails it, for when galaxia
 	// is down).
 	r := e.waitState(st.Row.ID, protocol.CloudSandboxPaused, 3*time.Second)
 	if r.PauseMode == "" || r.ExpiresAt == nil || r.RunSeconds < 0 {

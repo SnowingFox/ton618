@@ -26,7 +26,7 @@ export const STEER_CARDS: SteerCard[] = [
   {
     id: "github",
     title: "From GitHub",
-    body: "Mention @ton618 on an issue or a pull request and the work lands in a Captain's thread.",
+    body: "Mention @galaxia on an issue or a pull request and the work lands in a Captain's thread.",
     href: docs("integrations/github"),
   },
   {
@@ -38,7 +38,7 @@ export const STEER_CARDS: SteerCard[] = [
   {
     id: "cli",
     title: "From a terminal",
-    body: "ton threads steer, send and create work from any shell, script or another agent.",
+    body: "galaxia threads steer, send and create work from any shell, script or another agent.",
     href: docs("cli/threads"),
   },
 ]
@@ -56,9 +56,9 @@ function Stage({ id }: { id: SteerCard["id"] }) {
         <MiniTerminal
           className="w-full max-w-[400px]"
           lines={[
-            { cmd: "ton threads steer TH-41 \"skip the UI tests\"" },
+            { cmd: "galaxia threads steer TH-41 \"skip the UI tests\"" },
             { out: "steered TH-41 (turn 3, running)", dim: true },
-            { cmd: "ton fleet --attention" },
+            { cmd: "galaxia fleet --attention" },
             { out: "needs you  TON-31  Pick A or B" },
           ]}
         />

@@ -6,7 +6,7 @@ package turn
 // thread/resume, opencode session/load): the harness holds the full conversation, tool results
 // included, and compacts it itself. When there is no session to resume (the thread moved to
 // another machine whose disk doesn't have the session file, switched agent, or the file is
-// gone) the next turn starts a fresh native session, and ton618 carries the conversation over
+// gone) the next turn starts a fresh native session, and galaxia carries the conversation over
 // from its own transcript:
 //
 //   - every earlier turn: the user's message (with attachment references), the assistant's

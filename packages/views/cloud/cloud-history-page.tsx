@@ -7,7 +7,7 @@ import {
   useProjects,
   type CloudSandbox,
   type CloudSize,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,7 +20,7 @@ import {
   FlipGroup,
   Skeleton,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ThreadEntityChip } from "../entities/entity-chips";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { useNavigation } from "../navigation";

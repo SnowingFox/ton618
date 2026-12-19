@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, ChevronDown, Package, X } from "lucide-react";
-import { useJobs, type BackgroundJob } from "@ton618/core";
+import { useJobs, type BackgroundJob } from "@galaxia/core";
 import {
   HarnessLogo,
   Popover,
@@ -10,14 +10,14 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 
 /* -------------------------------------------------------------------------- */
 /* Dismissed-job store (shared by the sidebar card stack and the floating ball) */
 /* -------------------------------------------------------------------------- */
 
-const DISMISS_STORAGE_KEY = "ton618.jobs.dismissed";
+const DISMISS_STORAGE_KEY = "galaxia.jobs.dismissed";
 /** Finished jobs stay visible this long unless dismissed. */
 const FINISHED_VISIBLE_MS = 10 * 60 * 1000;
 

@@ -19,7 +19,7 @@ import {
   ADMIN_ONLY_HINT,
   type Environment,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Input,
@@ -37,7 +37,7 @@ import {
   Textarea,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { LineStrut } from "../machines/machine-status";
@@ -142,7 +142,7 @@ function EnvironmentEditor({
   };
 
   const snapshotExpiry = formatRetention(configQuery.data?.limits.snapshotExpireAfterSeconds);
-  // Cloud size comes from the deployment's ladder (TON618_CLOUD_SIZES); default is its default.
+  // Cloud size comes from the deployment's ladder (GALAXIA_CLOUD_SIZES); default is its default.
   const sizes = configQuery.data?.sizes ?? [];
   const defaultSize = sizes.find((s) => s.id === configQuery.data?.defaultSize);
   const selectedSize = sizes.find((s) => s.id === draft.size);
@@ -155,7 +155,7 @@ function EnvironmentEditor({
           <FileCode2 className="size-4 shrink-0 text-muted-foreground-2" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-label font-medium text-foreground">
-              Synced from <code className="font-mono">.ton618/setup.json</code>
+              Synced from <code className="font-mono">.galaxia/setup.json</code>
             </span>
             <span className="text-caption text-muted-foreground-2">
               The repository's file owns this setup, so it is read-only here. Edit
@@ -868,7 +868,7 @@ function VersionHistory({
                     disabled={readOnly || rollback.isPending}
                     title={
                       repoOwned
-                        ? "This environment is owned by .ton618/setup.json"
+                        ? "This environment is owned by .galaxia/setup.json"
                         : readOnly
                           ? ADMIN_ONLY_HINT
                           : undefined

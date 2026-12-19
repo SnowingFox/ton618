@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// DefaultBaseURL is the browser-facing ton618 URL in local development (Vite on :5178, which
+// DefaultBaseURL is the browser-facing galaxia URL in local development (Vite on :5178, which
 // proxies /api to the server).
 const DefaultBaseURL = "http://localhost:5178"
 
@@ -108,7 +108,7 @@ func NormalizeBaseURL(raw string) (string, error) {
 //     to the callback URL without our state, so the sign-in can't be verified. Instead the
 //     setup page sends a user who isn't signed in through "Continue with GitHub", which
 //     returns them to the same page.
-//   - setup_on_update: adding or removing repositories also returns to ton618, which
+//   - setup_on_update: adding or removing repositories also returns to galaxia, which
 //     re-syncs installations (no webhooks locally).
 //   - Expiring user tokens are the default for new apps (the manifest has no field for it).
 func BuildManifest(in ManifestInput, webBase, suffix string) (ManifestForm, error) {
@@ -122,7 +122,7 @@ func BuildManifest(in ManifestInput, webBase, suffix string) (ManifestForm, erro
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		name = "ton618-" + suffix
+		name = "galaxia-" + suffix
 	}
 	if !appNameRe.MatchString(name) {
 		return ManifestForm{}, errors.New("app name must be 1-34 letters, digits, spaces, dots, dashes or underscores")
@@ -134,7 +134,7 @@ func BuildManifest(in ManifestInput, webBase, suffix string) (ManifestForm, erro
 	m := Manifest{
 		Name:                  name,
 		URL:                   base,
-		Description:           "ton618 cloud agents: sign in with GitHub and let agents clone, push and open pull requests on the repositories you choose.",
+		Description:           "galaxia cloud agents: sign in with GitHub and let agents clone, push and open pull requests on the repositories you choose.",
 		HookAttributes:        HookAttributes{URL: base + "/api/github-app/webhook", Active: false},
 		RedirectURL:           base + ManifestCallbackPath,
 		CallbackURLs:          []string{base + OAuthCallbackPath},

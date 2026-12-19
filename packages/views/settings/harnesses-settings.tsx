@@ -8,7 +8,7 @@ import {
   type BackgroundJob,
   type ExecutionTarget,
   type HarnessId,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   HarnessLogo,
@@ -21,7 +21,7 @@ import {
   buttonVariants,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/format";
 import { AppLink } from "../navigation";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";

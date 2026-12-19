@@ -213,7 +213,7 @@ func generateTitleViaGateway(ctx context.Context, req harness.TurnRequest, userM
 	if model == "" {
 		model = strings.TrimSpace(req.Model)
 	}
-	if override := strings.TrimSpace(os.Getenv("TON618_TITLE_MODEL")); override != "" {
+	if override := strings.TrimSpace(os.Getenv("GALAXIA_TITLE_MODEL")); override != "" {
 		model = override
 	}
 	if model == "" {

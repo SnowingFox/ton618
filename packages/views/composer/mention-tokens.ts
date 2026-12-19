@@ -1,14 +1,14 @@
-import type { TurnAttachment } from "@ton618/core";
+import type { TurnAttachment } from "@galaxia/core";
 
 /**
  * @-mention tokens (TON-186).
  *
  * A mention has three written forms:
- * - wire: what the message carries and the agent reads, `@captain:ton618`, `@thread:TH-74`,
+ * - wire: what the message carries and the agent reads, `@captain:galaxia`, `@thread:TH-74`,
  *   `@issue:TON-57`, `@pr:37`, `@person:ada`, `@file:src/app.ts`. The prefix tells the model
  *   what the token is; the attachment's `token` field holds it (without `@`).
  * - display: what the composer's text holds while drafting, `@` + a figure space + the name
- *   (`@ ton618`). The figure space keeps room for the avatar or icon drawn over it, and names
+ *   (`@ galaxia`). The figure space keeps room for the avatar or icon drawn over it, and names
  *   use no-break spaces, so the token never wraps and the prefix is never shown.
  * - legacy: messages sent before TON-186 wrote `@TH-74`, `@Ada-Lovelace`, `@src/app.ts`.
  */
@@ -280,7 +280,7 @@ export function findMentions(
   return out;
 }
 
-/** The value after a typed prefix (`@captain:ton618` → `ton618`), or after `@` for other forms. */
+/** The value after a typed prefix (`@captain:galaxia` → `galaxia`), or after `@` for other forms. */
 export function mentionValue(text: string): string {
   const m = /^@([a-z]+):(.+)$/.exec(text);
   if (m && MENTION_PREFIX_KINDS[m[1]!]) return m[2]!;
@@ -303,7 +303,7 @@ function replaceMentions(
 }
 
 /**
- * Composer text → message text: every chip becomes its wire token (`@captain:ton618`). An icon
+ * Composer text → message text: every chip becomes its wire token (`@captain:galaxia`). An icon
  * slot left behind by a chip whose attachment is gone (a reloaded draft) is dropped.
  */
 export function toWireText(text: string, attachments: readonly TurnAttachment[] | undefined): string {
@@ -312,7 +312,7 @@ export function toWireText(text: string, attachments: readonly TurnAttachment[] 
   const wire = replaceMentions(text, matches, (m) => {
     const att = m.attachmentId ? byId.get(m.attachmentId) : undefined;
     if (!att) return m.text;
-    // `ton618` + a typed `-` would read as `@captain:ton618-`: keep the token whole.
+    // `galaxia` + a typed `-` would read as `@captain:galaxia-`: keep the token whole.
     const glued = m.end < text.length && /[A-Za-z0-9_\-/]/.test(text[m.end] ?? "");
     return `@${mentionWireToken(att)}${glued ? " " : ""}`;
   });

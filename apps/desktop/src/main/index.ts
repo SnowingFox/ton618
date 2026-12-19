@@ -28,7 +28,7 @@ import { BrowserManager } from "./browser/manager";
 import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
 import { isTrustedSender, registerAppWebContents, setAppRendererEntry } from "./ipc-guard";
-import { buildAppCsp, findDeepLinkArg, parseTon618DeepLink } from "./security";
+import { buildAppCsp, findDeepLinkArg, parseGalaxiaDeepLink } from "./security";
 import { DESKTOP_PROFILE } from "../shared/profile";
 import { SERVICE_LABEL_DEFAULT } from "./daemon-service";
 import { ServerManager } from "./server-manager";
@@ -76,11 +76,11 @@ if (process.platform !== "win32") {
 
 // TON-190: a build for another server (its own profile) runs its own background device service
 // with its own pairing file, so it never takes over the public app's device on this computer.
-if (DESKTOP_PROFILE.serviceLabel !== SERVICE_LABEL_DEFAULT && !process.env.TON618_SERVICE_LABEL?.trim()) {
-  process.env.TON618_SERVICE_LABEL = DESKTOP_PROFILE.serviceLabel;
+if (DESKTOP_PROFILE.serviceLabel !== SERVICE_LABEL_DEFAULT && !process.env.GALAXIA_SERVICE_LABEL?.trim()) {
+  process.env.GALAXIA_SERVICE_LABEL = DESKTOP_PROFILE.serviceLabel;
 }
-if (DESKTOP_PROFILE.daemonConfig && !process.env.TON618_DAEMON_CONFIG?.trim()) {
-  process.env.TON618_DAEMON_CONFIG = DESKTOP_PROFILE.daemonConfig.replace(/^~(?=$|\/)/, homedir());
+if (DESKTOP_PROFILE.daemonConfig && !process.env.GALAXIA_DAEMON_CONFIG?.trim()) {
+  process.env.GALAXIA_DAEMON_CONFIG = DESKTOP_PROFILE.daemonConfig.replace(/^~(?=$|\/)/, homedir());
 }
 
 const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
@@ -103,10 +103,10 @@ function extractDeepLinkFromArgv(argv: readonly string[]): string | null {
 }
 
 function handleIncomingDeepLink(rawUrl: string): void {
-  // Only `ton618://auth/callback?code=…&nonce=…` is accepted (see security.ts); anything else
+  // Only `galaxia://auth/callback?code=…&nonce=…` is accepted (see security.ts); anything else
   // from the OS is dropped before it reaches the auth manager.
-  if (!parseTon618DeepLink(rawUrl)) {
-    console.warn("[ton618:security] ignored malformed ton618:// deep link");
+  if (!parseGalaxiaDeepLink(rawUrl)) {
+    console.warn("[galaxia:security] ignored malformed galaxia:// deep link");
     return;
   }
   if (!authManager) {
@@ -117,7 +117,7 @@ function handleIncomingDeepLink(rawUrl: string): void {
     if (result.handled) {
       focusMainWindow();
       if (!result.ok && result.error) {
-        console.warn(`[ton618:auth] deep link failed: ${result.error}`);
+        console.warn(`[galaxia:auth] deep link failed: ${result.error}`);
       }
     }
   });
@@ -140,15 +140,15 @@ function readLoginItemOptOut(): boolean {
   return false;
 }
 
-/** The local owner secret ton618-server writes on this computer (undefined when absent). */
+/** The local owner secret galaxia-server writes on this computer (undefined when absent). */
 function readLocalSecret(): string | undefined {
-  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim();
+  const configured = process.env.GALAXIA_LOCAL_SECRET_FILE?.trim();
   const file = configured
     ? configured.replace(/^~(?=$|\/)/, homedir())
-    : join(homedir(), ".ton618", "local-secret");
+    : join(homedir(), ".galaxia", "local-secret");
   try {
     const secret = readFileSync(file, "utf8").trim();
-    return secret.startsWith("ton_ls_") ? secret : undefined;
+    return secret.startsWith("galaxia_ls_") ? secret : undefined;
   } catch {
     return undefined;
   }
@@ -168,7 +168,7 @@ function isLocalServerRequest(url: string): boolean {
 }
 const daemonManager = new DaemonManager(serverManager.wsBaseUrl);
 
-// Built-in browser: tabs live in main and are driven by `ton browser ...` through the server.
+// Built-in browser: tabs live in main and are driven by `galaxia browser ...` through the server.
 let browserHostBridge: BrowserHostBridge | null = null;
 const browserManager = new BrowserManager({
   onTabsChanged: (tabs) => {
@@ -188,7 +188,7 @@ browserHostBridge = new BrowserHostBridge({
     const secret = readLocalSecret();
     return secret ? `Bearer ${secret}` : undefined;
   },
-  log: (message) => console.log(`[ton618:browser-host] ${message}`),
+  log: (message) => console.log(`[galaxia:browser-host] ${message}`),
 });
 let cleanupBrowserIpc: (() => void) | null = null;
 
@@ -580,7 +580,7 @@ function createMainWindow(): BrowserWindow {
 
 // Dev/test only: a separate profile so a second instance does not collide with the user's
 // running app (single-instance lock, window state, browser cookies).
-const userDataOverride = process.env.TON618_DESKTOP_USER_DATA?.trim();
+const userDataOverride = process.env.GALAXIA_DESKTOP_USER_DATA?.trim();
 if (userDataOverride) {
   app.setPath("userData", userDataOverride);
 }
@@ -589,8 +589,8 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  // Register ton618:// protocol handler for browser-based desktop sign-in callbacks. A scratch
-  // profile (TON618_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
+  // Register galaxia:// protocol handler for browser-based desktop sign-in callbacks. A scratch
+  // profile (GALAXIA_DESKTOP_USER_DATA, dev/test runs) never takes the handler from the
   // installed app.
   // A build whose profile has no scheme (TON-190) signs in inside the app only.
   const scheme = DESKTOP_PROFILE.protocol;
@@ -651,7 +651,7 @@ if (!gotSingleInstanceLock) {
           app.setLoginItemSettings({ openAtLogin: true });
         }
       } catch (err) {
-        console.warn("[ton618:desktop] could not register the login item:", err);
+        console.warn("[galaxia:desktop] could not register the login item:", err);
       }
     }
 
@@ -684,10 +684,10 @@ if (!gotSingleInstanceLock) {
     hardenDefaultSession();
 
     // Strip Origin header on WebSocket upgrades so localhost / file:// renderer
-    // origins connect cleanly to ton618-server. Inject the appropriate auth token:
+    // origins connect cleanly to galaxia-server. Inject the appropriate auth token:
     // - Remote mode: Bearer <sessionToken> ONLY to the configured remote server
-    //   (never inject local ton_ls_ secret in remote mode or to remote URLs).
-    // - Local mode: local owner secret (~/.ton618/local-secret) ONLY to loopback.
+    //   (never inject local galaxia_ls_ secret in remote mode or to remote URLs).
+    // - Local mode: local owner secret (~/.galaxia/local-secret) ONLY to loopback.
     session.defaultSession.webRequest.onBeforeSendHeaders(
       { urls: ["ws://*/*", "wss://*/*", "http://*/*", "https://*/*"] },
       (details, callback) => {
@@ -767,7 +767,7 @@ if (!gotSingleInstanceLock) {
 
     createMainWindow();
 
-    // Handle any ton618:// deep link that arrived before app initialization completed.
+    // Handle any galaxia:// deep link that arrived before app initialization completed.
     const initialDeepLink =
       pendingDeepLinkUrl ?? extractDeepLinkFromArgv(process.argv);
     pendingDeepLinkUrl = null;
@@ -816,7 +816,7 @@ if (!gotSingleInstanceLock) {
         cancelId: 2,
         message: "Keep this computer online?",
         detail:
-          "Agents can keep running here after you quit. Take it offline to stop them until you open Ton618 again.",
+          "Agents can keep running here after you quit. Take it offline to stop them until you open Galaxia again.",
       });
       if (choice === 2) return;
       quitAnswered = true;

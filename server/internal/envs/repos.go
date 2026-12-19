@@ -21,7 +21,7 @@ import (
 type RepoInspector interface {
 	// ResolveBranch returns branch (the remote default branch when empty) and its head commit.
 	ResolveBranch(ctx context.Context, repoURL, branch string) (resolvedBranch, commit string, err error)
-	// FetchSetupFile returns .ton618/setup.json at ref; found=false when the file is absent.
+	// FetchSetupFile returns .galaxia/setup.json at ref; found=false when the file is absent.
 	FetchSetupFile(ctx context.Context, repoURL, ref string) (data []byte, found bool, err error)
 }
 

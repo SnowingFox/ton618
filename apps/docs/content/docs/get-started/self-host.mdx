@@ -1,21 +1,21 @@
 ---
 title: Self-host
-description: What a server needs installed, and the environment variables ton618-server reads.
+description: What a server needs installed, and the environment variables galaxia-server reads.
 icon: ServerCog
 ---
 
-`ton618-server` is one Go binary with one PostgreSQL database. This page lists what you need to run it yourself and how to configure it. To try ton618 first, `docker compose up` in the [Quickstart](/docs/get-started/quickstart) brings up all of it.
+`galaxia-server` is one Go binary with one PostgreSQL database. This page lists what you need to run it yourself and how to configure it. To try galaxia first, `docker compose up` in the [Quickstart](/docs/get-started/quickstart) brings up all of it.
 
 ## Requirements
 
 | What | Version | Needed for |
 | --- | --- | --- |
-| Bun | 1.x | Installing the workspace (`bun.lock`) and building the web app, the desktop app and the `ton` CLI |
-| Go | 1.25 (`server/go.mod`) | Building `ton618-server` and `ton618-daemon` |
+| Bun | 1.x | Installing the workspace (`bun.lock`) and building the web app, the desktop app and the `galaxia` CLI |
+| Go | 1.25 (`server/go.mod`) | Building `galaxia-server` and `galaxia-daemon` |
 | PostgreSQL | 17 | All durable state. `make db-up` starts `postgres:17-alpine` on `127.0.0.1:5438` with Docker Compose, which matches the default `DATABASE_URL`. |
 | An agent CLI | `claude`, `codex` or `opencode` | Running agents. Install and sign in to at least one on every computer where agents run; see [Agent CLIs](/docs/get-started/install#agent-clis). |
 | Docker | With Docker Compose | `make db-up` and `docker compose up`. Agents never run in Docker on the server: cloud work runs in [Cloud sandboxes](/docs/cli/cloud) on an E2B-compatible endpoint. |
-| Node.js | 20.19 or later | Running the built `ton` CLI |
+| Node.js | 20.19 or later | Running the built `galaxia` CLI |
 | `git` | | Worktrees and clones. The Docker image includes it. [SSH hosts](/docs/workspace/devices#ssh-hosts) use the server's built-in SSH client. |
 
 From a checkout:
@@ -23,46 +23,46 @@ From a checkout:
 ```bash
 make db-up          # PostgreSQL 17 on 127.0.0.1:5438
 make install        # bun install + go mod tidy
-make server         # build and run ton618-server on 127.0.0.1:8618
+make server         # build and run galaxia-server on 127.0.0.1:8618
 ```
 
 The server applies its database migrations at startup. It also creates a second database for telemetry (the main database's name plus `_telemetry`) when it can.
 
 ## Configuration
 
-`ton618-server` reads plain environment variables when it starts. It doesn't load a `.env` file itself: `.env.example` at the repository root lists the common ones, so export them in your shell, set them under `environment:` in `docker-compose.yml`, or point systemd's `EnvironmentFile=` at a file. Every variable is optional. With none set, the server runs in `local` mode on `127.0.0.1:8618` against the `make db-up` database.
+`galaxia-server` reads plain environment variables when it starts. It doesn't load a `.env` file itself: `.env.example` at the repository root lists the common ones, so export them in your shell, set them under `environment:` in `docker-compose.yml`, or point systemd's `EnvironmentFile=` at a file. Every variable is optional. With none set, the server runs in `local` mode on `127.0.0.1:8618` against the `make db-up` database.
 
 Booleans take `true`/`false` or `1`/`0`; a value that doesn't parse keeps the default. File paths may start with `~/` unless noted.
 
-A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` binds anything but loopback, or `TON618_PUBLIC_URL` has a non-loopback host. Development shortcuts, such as printing email sign-in codes to the log, never run on an internet-facing server.
+A server is **internet-facing** when `GALAXIA_ENV=production`, `GALAXIA_ADDR` binds anything but loopback, or `GALAXIA_PUBLIC_URL` has a non-loopback host. Development shortcuts, such as printing email sign-in codes to the log, never run on an internet-facing server.
 
 ### Core
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_ADDR` | `127.0.0.1:8618` | Listen address for the API, WebSockets and the web app. |
+| `GALAXIA_ADDR` | `127.0.0.1:8618` | Listen address for the API, WebSockets and the web app. |
 | `DATABASE_URL` | `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` | PostgreSQL connection string. |
-| `TON618_AUTH_MODE` | `local` | `local`: one owner, no sign-in. `jwt`: everyone signs in. Any other value means `local`. See [Auth modes](/docs/account/teams#auth-modes). |
-| `TON618_PUBLIC_URL` | None | The URL people and machines reach the server at, e.g. `https://ton618.ai-skills.sh`. OAuth callbacks, device setup and approval links are built from it, it is an allowed browser origin, and cloud machines and daemons connect through it. An `https` URL also turns on HSTS and `Secure` cookies. Without it, links use the host of each request. |
-| `TON618_ALLOWED_ORIGINS` | None | Extra browser origins allowed to call the API, comma-separated. `localhost` and `127.0.0.1` on any port and the desktop app are always allowed. |
-| `TON618_WEB_DIST` | None | Directory of the built web app (`apps/web/dist`). When set, the server serves the app on its own port. The Docker image sets `/app/web`. |
-| `TON618_ENV` | Unset | Set `production` on a production deployment. The server is then internet-facing, and the Official gateway never falls back to a Magpie on the same computer. |
-| `TON618_SECRET_KEY_FILE` | `~/.ton618/secret.key` | Key that encrypts stored provider keys and connector secrets. Generated on first start (mode `0600`). Back it up with the database: without it the stored secrets can't be read. |
-| `TON618_SECRET_KEY` | None | Key material to use instead of the file: 64 hex characters or base64 of 32 bytes are used as is, any other string is hashed. |
+| `GALAXIA_AUTH_MODE` | `local` | `local`: one owner, no sign-in. `jwt`: everyone signs in. Any other value means `local`. See [Auth modes](/docs/account/teams#auth-modes). |
+| `GALAXIA_PUBLIC_URL` | None | The URL people and machines reach the server at, e.g. `https://ton618.ai-skills.sh`. OAuth callbacks, device setup and approval links are built from it, it is an allowed browser origin, and cloud machines and daemons connect through it. An `https` URL also turns on HSTS and `Secure` cookies. Without it, links use the host of each request. |
+| `GALAXIA_ALLOWED_ORIGINS` | None | Extra browser origins allowed to call the API, comma-separated. `localhost` and `127.0.0.1` on any port and the desktop app are always allowed. |
+| `GALAXIA_WEB_DIST` | None | Directory of the built web app (`apps/web/dist`). When set, the server serves the app on its own port. The Docker image sets `/app/web`. |
+| `GALAXIA_ENV` | Unset | Set `production` on a production deployment. The server is then internet-facing, and the Official gateway never falls back to a Magpie on the same computer. |
+| `GALAXIA_SECRET_KEY_FILE` | `~/.galaxia/secret.key` | Key that encrypts stored provider keys and connector secrets. Generated on first start (mode `0600`). Back it up with the database: without it the stored secrets can't be read. |
+| `GALAXIA_SECRET_KEY` | None | Key material to use instead of the file: 64 hex characters or base64 of 32 bytes are used as is, any other string is hashed. |
 
 ### Sign-in & auth
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_LOCAL_TRUST` | `secret` while machines are enabled, otherwise `loopback` | `local` mode only: who counts as the owner without a token. `secret`: only callers that present the local secret. `loopback`: any caller on this computer too. Unknown values mean `secret`. See [Local owner and the local secret](/docs/account/security#local-owner-and-the-local-secret). |
-| `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | The local owner secret, created on first start (mode `0600`). The `ton` CLI, the desktop app and the Vite dev proxy on this computer read it. |
-| `TON618_LOGIN_BASE_URL` | `TON618_PUBLIC_URL`, otherwise the listen address | Base URL of the local-owner login link in the startup log, e.g. the host port when the server runs in Docker. |
-| `TON618_AUTH_TRUSTED_NETWORKS` | None | Comma-separated CIDRs whose callers count as the local owner without a token in `local` mode. Never add a Docker bridge: every container on it would become the owner. |
-| `TON618_GITHUB_CLIENT_ID`, `TON618_GITHUB_CLIENT_SECRET` | None | GitHub sign-in through a standalone OAuth app, for servers without a GitHub App. |
-| `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`, `TON618_GITHUB_APP_PRIVATE_KEY` (or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`), `TON618_GITHUB_APP_WEBHOOK_SECRET` | None | Pin the deployment's own GitHub App instead of registering one from the app. All but the webhook secret must be set together. See [Registering the app](/docs/integrations/github#registering-the-app-self-hosting). |
-| `TON618_GITHUB_ALLOWED` | None | GitHub logins and `org:<name>` entries allowed to sign in with GitHub, comma-separated. When empty, `local` mode admits only the first GitHub user (who becomes the owner) and `jwt` mode admits anyone. |
-| `TON618_GOOGLE_CLIENT_ID`, `TON618_GOOGLE_CLIENT_SECRET` | None | Google sign-in (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
-| `TON618_EMAIL_SIGNIN` | `auto` | Email-code sign-in: `on`, `off` or `auto`. `auto` turns it on with a real mail provider, and with the `dev_log` fallback only on a `local` mode server nobody else can reach. See [Sign-in methods](/docs/account/teams#sign-in-methods). |
+| `GALAXIA_LOCAL_TRUST` | `secret` while machines are enabled, otherwise `loopback` | `local` mode only: who counts as the owner without a token. `secret`: only callers that present the local secret. `loopback`: any caller on this computer too. Unknown values mean `secret`. See [Local owner and the local secret](/docs/account/security#local-owner-and-the-local-secret). |
+| `GALAXIA_LOCAL_SECRET_FILE` | `~/.galaxia/local-secret` | The local owner secret, created on first start (mode `0600`). The `galaxia` CLI, the desktop app and the Vite dev proxy on this computer read it. |
+| `GALAXIA_LOGIN_BASE_URL` | `GALAXIA_PUBLIC_URL`, otherwise the listen address | Base URL of the local-owner login link in the startup log, e.g. the host port when the server runs in Docker. |
+| `GALAXIA_AUTH_TRUSTED_NETWORKS` | None | Comma-separated CIDRs whose callers count as the local owner without a token in `local` mode. Never add a Docker bridge: every container on it would become the owner. |
+| `GALAXIA_GITHUB_CLIENT_ID`, `GALAXIA_GITHUB_CLIENT_SECRET` | None | GitHub sign-in through a standalone OAuth app, for servers without a GitHub App. |
+| `GALAXIA_GITHUB_APP_ID`, `GALAXIA_GITHUB_APP_SLUG`, `GALAXIA_GITHUB_APP_CLIENT_ID`, `GALAXIA_GITHUB_APP_CLIENT_SECRET`, `GALAXIA_GITHUB_APP_PRIVATE_KEY` (or `GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE`), `GALAXIA_GITHUB_APP_WEBHOOK_SECRET` | None | Pin the deployment's own GitHub App instead of registering one from the app. All but the webhook secret must be set together. See [Registering the app](/docs/integrations/github#registering-the-app-self-hosting). |
+| `GALAXIA_GITHUB_ALLOWED` | None | GitHub logins and `org:<name>` entries allowed to sign in with GitHub, comma-separated. When empty, `local` mode admits only the first GitHub user (who becomes the owner) and `jwt` mode admits anyone. |
+| `GALAXIA_GOOGLE_CLIENT_ID`, `GALAXIA_GOOGLE_CLIENT_SECRET` | None | Google sign-in (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
+| `GALAXIA_EMAIL_SIGNIN` | `auto` | Email-code sign-in: `on`, `off` or `auto`. `auto` turns it on with a real mail provider, and with the `dev_log` fallback only on a `local` mode server nobody else can reach. See [Sign-in methods](/docs/account/teams#sign-in-methods). |
 
 ### Email
 
@@ -70,29 +70,29 @@ Mail carries sign-in codes and workspace invitations.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_EMAIL_PROVIDER` | The first provider with credentials set: `cf_email`, `resend`, `smtp`; otherwise `dev_log` | `cf_email`, `resend`, `smtp` or `dev_log`. `dev_log` sends nothing: on a local development server it prints messages to the log, elsewhere it logs that a message was dropped. |
-| `TON618_EMAIL_FROM` | `noreply@ton618.ai-skills.sh` | Sender address. |
-| `TON618_EMAIL_FROM_NAME` | `TON 618` | Sender name. |
-| `TON618_CF_EMAIL_ACCOUNT_ID`, `TON618_CF_EMAIL_API_TOKEN` | `CLOUDFLARE_ACCOUNT_ID`, `CF_EMAIL_API_TOKEN` | Cloudflare Email Service. |
-| `TON618_RESEND_API_KEY` | `RESEND_API_KEY` | Resend. |
-| `TON618_SMTP_HOST`, `TON618_SMTP_PORT`, `TON618_SMTP_USER`, `TON618_SMTP_PASS` | Port `587` | SMTP server and login. |
-| `TON618_SMTP_TLS` | `true` | Connect over TLS on port 465. Other ports upgrade with STARTTLS when the server offers it. |
+| `GALAXIA_EMAIL_PROVIDER` | The first provider with credentials set: `cf_email`, `resend`, `smtp`; otherwise `dev_log` | `cf_email`, `resend`, `smtp` or `dev_log`. `dev_log` sends nothing: on a local development server it prints messages to the log, elsewhere it logs that a message was dropped. |
+| `GALAXIA_EMAIL_FROM` | `noreply@ton618.ai-skills.sh` | Sender address. |
+| `GALAXIA_EMAIL_FROM_NAME` | `Galaxia` | Sender name. |
+| `GALAXIA_CF_EMAIL_ACCOUNT_ID`, `GALAXIA_CF_EMAIL_API_TOKEN` | `CLOUDFLARE_ACCOUNT_ID`, `CF_EMAIL_API_TOKEN` | Cloudflare Email Service. |
+| `GALAXIA_RESEND_API_KEY` | `RESEND_API_KEY` | Resend. |
+| `GALAXIA_SMTP_HOST`, `GALAXIA_SMTP_PORT`, `GALAXIA_SMTP_USER`, `GALAXIA_SMTP_PASS` | Port `587` | SMTP server and login. |
+| `GALAXIA_SMTP_TLS` | `true` | Connect over TLS on port 465. Other ports upgrade with STARTTLS when the server offers it. |
 
 ### Agents & machines
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_EMBEDDED_LOCAL_NODE` | `true` | Run agents on the server's own computer (the embedded local node). Set `false` when agents shouldn't run there, and connect other computers with the [daemon](/docs/workspace/devices). |
-| `TON618_DEFAULT_HARNESS` | `claude-code` | Harness for threads that don't choose one: `claude-code`, `codex` or `opencode`. Other values mean `claude-code`. |
-| `TON618_WORKTREE_ROOT` | `~/.ton618/worktrees` | Where thread worktrees are created on the embedded node. |
-| `TON618_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `TON618_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
-| `TON618_CLOUD_PROVIDER` | Off | `e2b` turns on [Cloud sandboxes](/docs/cli/cloud): threads that run in a disposable sandbox on an E2B-compatible endpoint. Set the endpoint with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); setting `E2B_API_KEY` alone also turns it on. |
-| `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
-| `TON618_MACHINES_ENABLED` | `false` | Legacy cloud machines, retired and operator-only (Cloudflare provider only). New servers leave it off. |
-| `TON618_MACHINE_DEFAULT_PROVIDER` | None | `cloudflare` when it is configured. The `docker` provider is retired. |
-| `TON618_CF_WORKER_URL`, `TON618_CF_TOKEN` | None | The Cloudflare Containers provider, on when both are set. See [Providers](/docs/workspace/machines#providers). |
-| `TON618_MACHINE_ADDR` | `TON618_ADDR`'s host on a random port, remembered across restarts | The listener cloud machines connect to; `off` disables it. See [The machine listener](/docs/account/security#the-machine-listener). |
-| `TON618_BROWSER_HOST_ALLOW_REMOTE` | Off | Accept the desktop app's [browser](/docs/workspace/browser) from another computer (`1` or `true`). |
+| `GALAXIA_EMBEDDED_LOCAL_NODE` | `true` | Run agents on the server's own computer (the embedded local node). Set `false` when agents shouldn't run there, and connect other computers with the [daemon](/docs/workspace/devices). |
+| `GALAXIA_DEFAULT_HARNESS` | `claude-code` | Harness for threads that don't choose one: `claude-code`, `codex` or `opencode`. Other values mean `claude-code`. |
+| `GALAXIA_WORKTREE_ROOT` | `~/.galaxia/worktrees` | Where thread worktrees are created on the embedded node. |
+| `GALAXIA_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `GALAXIA_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
+| `GALAXIA_CLOUD_PROVIDER` | Off | `e2b` turns on [Cloud sandboxes](/docs/cli/cloud): threads that run in a disposable sandbox on an E2B-compatible endpoint. Set the endpoint with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); setting `E2B_API_KEY` alone also turns it on. |
+| `GALAXIA_CLOUD_SERVER_URL` | `GALAXIA_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
+| `GALAXIA_MACHINES_ENABLED` | `false` | Legacy cloud machines, retired and operator-only (Cloudflare provider only). New servers leave it off. |
+| `GALAXIA_MACHINE_DEFAULT_PROVIDER` | None | `cloudflare` when it is configured. The `docker` provider is retired. |
+| `GALAXIA_CF_WORKER_URL`, `GALAXIA_CF_TOKEN` | None | The Cloudflare Containers provider, on when both are set. See [Providers](/docs/workspace/machines#providers). |
+| `GALAXIA_MACHINE_ADDR` | `GALAXIA_ADDR`'s host on a random port, remembered across restarts | The listener cloud machines connect to; `off` disables it. See [The machine listener](/docs/account/security#the-machine-listener). |
+| `GALAXIA_BROWSER_HOST_ALLOW_REMOTE` | Off | Accept the desktop app's [browser](/docs/workspace/browser) from another computer (`1` or `true`). |
 
 The sleep, hibernate and reclaim timings and the local CPU and memory caps are on [Machines](/docs/workspace/machines#sleep-wake-and-keep-awake). The Official gateway's upstreams are on [Models & routes](/docs/get-started/models#configure-the-gateway-self-hosting).
 
@@ -100,26 +100,26 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_BILLING` | `on` for a `jwt` server with Stripe or a standalone Official gateway (`TON618_OFFICIAL_GATEWAY_URL`); otherwise `off` | `on`: credits gate Official models and cloud machines. `off`: usage is still recorded, but nothing is ever gated. |
-| `TON618_BILLING_DEFAULT_PLAN` | `lite` in `local` mode, none in `jwt` mode | Plan untouched workspaces start on (on first use) while they have never changed plan. `free` keeps them on Free. |
-| `TON618_OFFICIAL_OWNER_USER_ID` | None | The operator in `jwt` mode: the only user who may grant credits and plans by hand. In `local` mode the local owner is the operator. |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | None | Stripe Checkout and the billing portal; the webhook goes to `/api/webhooks/stripe`. Without them, checkout answers `503`. `TON618_STRIPE_SECRET_KEY` and `TON618_STRIPE_WEBHOOK_SECRET` win when set. See [Stripe](/docs/account/billing#stripe). |
-| `STRIPE_PRICE_<PLAN>_<INTERVAL>` | None | Stripe price IDs for plan subscriptions, with `PLAN` one of `LITE`, `PRO`, `MAX` and `INTERVAL` one of `MONTHLY`, `ANNUAL`. Without one, checkout prices the plan from ton618's plan table. |
+| `GALAXIA_BILLING` | `on` for a `jwt` server with Stripe or a standalone Official gateway (`GALAXIA_OFFICIAL_GATEWAY_URL`); otherwise `off` | `on`: credits gate Official models and cloud machines. `off`: usage is still recorded, but nothing is ever gated. |
+| `GALAXIA_BILLING_DEFAULT_PLAN` | `lite` in `local` mode, none in `jwt` mode | Plan untouched workspaces start on (on first use) while they have never changed plan. `free` keeps them on Free. |
+| `GALAXIA_OFFICIAL_OWNER_USER_ID` | None | The operator in `jwt` mode: the only user who may grant credits and plans by hand. In `local` mode the local owner is the operator. |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | None | Stripe Checkout and the billing portal; the webhook goes to `/api/webhooks/stripe`. Without them, checkout answers `503`. `GALAXIA_STRIPE_SECRET_KEY` and `GALAXIA_STRIPE_WEBHOOK_SECRET` win when set. See [Stripe](/docs/account/billing#stripe). |
+| `STRIPE_PRICE_<PLAN>_<INTERVAL>` | None | Stripe price IDs for plan subscriptions, with `PLAN` one of `LITE`, `PRO`, `MAX` and `INTERVAL` one of `MONTHLY`, `ANNUAL`. Without one, checkout prices the plan from galaxia's plan table. |
 
 ### Operations
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TON618_DRAIN_TIMEOUT` | `30m` | During a hot reload (`make reload`) or a zero-downtime deploy, how long the old server keeps running its turns. Turns still running then end and can be resumed. A Go duration. |
-| `TON618_HOTRELOAD_DIR` | A directory under the system temp directory, one per address and database | Sockets for handing turns to the next server. Use an absolute path (`~` isn't expanded). Set a stable path so a server started after a hard restart still finds the turns an older one is draining. |
-| `TON618_REDIS_URL` | None | Redis for rate limits and turn tokens. When empty or unreachable, the server keeps them in memory. |
-| `TON618_BLOB_DIR` | `~/.ton618/blobs` | Machine checkpoints and uploaded attachments. |
-| `TON618_TELEMETRY_DATABASE_URL` | `DATABASE_URL` with `_telemetry` added to the database name | Telemetry database. When it can't be reached, telemetry isn't stored and the admin views stay empty. |
-| `TON618_TELEMETRY_RETENTION_DAYS` | `30` | Days of telemetry kept. |
-| `TON618_OTLP_ENDPOINT` | None | Also export telemetry over OTLP/HTTP. |
+| `GALAXIA_DRAIN_TIMEOUT` | `30m` | During a hot reload (`make reload`) or a zero-downtime deploy, how long the old server keeps running its turns. Turns still running then end and can be resumed. A Go duration. |
+| `GALAXIA_HOTRELOAD_DIR` | A directory under the system temp directory, one per address and database | Sockets for handing turns to the next server. Use an absolute path (`~` isn't expanded). Set a stable path so a server started after a hard restart still finds the turns an older one is draining. |
+| `GALAXIA_REDIS_URL` | None | Redis for rate limits and turn tokens. When empty or unreachable, the server keeps them in memory. |
+| `GALAXIA_BLOB_DIR` | `~/.galaxia/blobs` | Machine checkpoints and uploaded attachments. |
+| `GALAXIA_TELEMETRY_DATABASE_URL` | `DATABASE_URL` with `_telemetry` added to the database name | Telemetry database. When it can't be reached, telemetry isn't stored and the admin views stay empty. |
+| `GALAXIA_TELEMETRY_RETENTION_DAYS` | `30` | Days of telemetry kept. |
+| `GALAXIA_OTLP_ENDPOINT` | None | Also export telemetry over OTLP/HTTP. |
 
 ## Production
 
-`ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. The README section [One domain for the site, the app and the API](https://github.com/SnowingFox/ton618#one-domain-for-the-site-the-app-and-the-api) and [`apps/site/ROUTING.md`](https://github.com/SnowingFox/ton618/blob/main/apps/site/ROUTING.md) have the route table and a `cloudflared` example.
+`galaxia-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `galaxia-server` and everything else to the site (`apps/site`), and set `GALAXIA_PUBLIC_URL` to that origin. The README section [One domain for the site, the app and the API](https://github.com/SnowingFox/ton618#one-domain-for-the-site-the-app-and-the-api) and [`apps/site/ROUTING.md`](https://github.com/SnowingFox/ton618/blob/main/apps/site/ROUTING.md) have the route table and a `cloudflared` example.
 
-A shared server usually also sets `TON618_AUTH_MODE=jwt` and `TON618_ENV=production`, turns on at least one [sign-in method](/docs/account/teams#sign-in-methods), and backs up the database together with the secret key file.
+A shared server usually also sets `GALAXIA_AUTH_MODE=jwt` and `GALAXIA_ENV=production`, turns on at least one [sign-in method](/docs/account/teams#sign-in-methods), and backs up the database together with the secret key file.

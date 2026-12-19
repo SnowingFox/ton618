@@ -54,7 +54,7 @@ const SUBCOMMAND_CLIS = new Set([
   "docker",
   "kubectl",
   "gh",
-  "ton",
+  "galaxia",
   "orca",
   "make",
   "brew",

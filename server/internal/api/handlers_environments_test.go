@@ -102,7 +102,7 @@ func TestEnvironmentEndpoints(t *testing.T) {
 	}
 
 	rec = do(http.MethodPost, "/api/environments/"+env.ID+"/sync-repo", "")
-	if rec.Code != http.StatusOK || rec.Header().Get("X-Ton618-Sync-Changed") != "true" {
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Galaxia-Sync-Changed") != "true" {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body)
 	}
 	var synced machines.Environment

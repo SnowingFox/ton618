@@ -2,7 +2,7 @@ import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
   PlatformDesktopConnection,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export type DesktopPlatformOS = "macos" | "windows" | "linux" | "unknown";
 
@@ -178,7 +178,7 @@ export interface DesktopBrowserHostStatus {
   error?: string;
 }
 
-export interface Ton618DesktopAPI {
+export interface GalaxiaDesktopAPI {
   runtimeConfig: DesktopRuntimeConfig;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   /** Native dialog with multiSelections (TON-194): the picked folders in order, [] when cancelled. */
@@ -198,7 +198,7 @@ export interface Ton618DesktopAPI {
     getStatus(): Promise<ServerStatus>;
     restart(): Promise<void>;
   };
-  /** The built-in browser (tabs are WebContentsViews in main, driven by `ton browser`). */
+  /** The built-in browser (tabs are WebContentsViews in main, driven by `galaxia browser`). */
   browser: {
     listTabs(): Promise<DesktopBrowserTab[]>;
     openTab(input: { threadId?: string; url?: string }): Promise<DesktopBrowserTab>;
@@ -237,46 +237,46 @@ export interface Ton618DesktopAPI {
 }
 
 export const IPC_CHANNELS = {
-  RUNTIME_CONFIG_GET: "ton618:runtime-config:get",
-  PICK_DIRECTORY: "ton618:dialog:pick-directory",
-  PICK_DIRECTORIES: "ton618:dialog:pick-directories",
-  OPEN_EXTERNAL: "ton618:shell:open-external",
-  NOTIFY: "ton618:notification:show",
-  REPORT_CHROME: "ton618:window:report-chrome",
-  WINDOW_CLOSE: "ton618:window:close",
-  SHORTCUT: "ton618:shortcut",
-  DAEMON_GET_STATUS: "ton618:daemon:get-status",
-  DAEMON_START: "ton618:daemon:start",
-  DAEMON_STOP: "ton618:daemon:stop",
-  DAEMON_STATUS: "ton618:daemon:status",
-  SERVER_GET_STATUS: "ton618:server:get-status",
-  SERVER_RESTART: "ton618:server:restart",
-  UPDATER_GET_STATUS: "ton618:updater:get-status",
-  UPDATER_STATUS: "ton618:updater:status",
-  UPDATER_CHECK: "ton618:updater:check",
-  UPDATER_DOWNLOAD: "ton618:updater:download",
-  UPDATER_INSTALL: "ton618:updater:install",
-  UPDATER_GET_PREFERENCES: "ton618:updater:get-preferences",
-  UPDATER_SET_AUTOMATIC_UPDATES: "ton618:updater:set-automatic-updates",
-  BROWSER_LIST_TABS: "ton618:browser:list-tabs",
-  BROWSER_OPEN_TAB: "ton618:browser:open-tab",
-  BROWSER_NAVIGATE: "ton618:browser:navigate",
-  BROWSER_NAV: "ton618:browser:nav",
-  BROWSER_CLOSE_TAB: "ton618:browser:close-tab",
-  BROWSER_PLACE: "ton618:browser:place",
-  BROWSER_TABS: "ton618:browser:tabs",
-  BROWSER_HOST_STATUS: "ton618:browser:host-status",
-  LOCAL_PROBE_AUTH: "ton618:local:probe-auth",
-  LOCAL_SCAN_SKILLS_MCP: "ton618:local:scan-skills-mcp",
-  AUTH_GET_CONNECTION: "ton618:auth:get-connection",
-  AUTH_SET_CONNECTION: "ton618:auth:set-connection",
-  AUTH_START_BROWSER_SIGNIN: "ton618:auth:start-browser-signin",
-  AUTH_SIGN_OUT: "ton618:auth:sign-out",
-  AUTH_ENROLL_RELAY: "ton618:auth:enroll-relay",
-  AUTH_DECLINE_ENROLL: "ton618:auth:decline-enroll",
-  AUTH_BEGIN_INAPP_SIGNIN: "ton618:auth:begin-inapp-signin",
-  AUTH_COMPLETE_INAPP_SIGNIN: "ton618:auth:complete-inapp-signin",
-  AUTH_CHANGED: "ton618:auth-changed",
+  RUNTIME_CONFIG_GET: "galaxia:runtime-config:get",
+  PICK_DIRECTORY: "galaxia:dialog:pick-directory",
+  PICK_DIRECTORIES: "galaxia:dialog:pick-directories",
+  OPEN_EXTERNAL: "galaxia:shell:open-external",
+  NOTIFY: "galaxia:notification:show",
+  REPORT_CHROME: "galaxia:window:report-chrome",
+  WINDOW_CLOSE: "galaxia:window:close",
+  SHORTCUT: "galaxia:shortcut",
+  DAEMON_GET_STATUS: "galaxia:daemon:get-status",
+  DAEMON_START: "galaxia:daemon:start",
+  DAEMON_STOP: "galaxia:daemon:stop",
+  DAEMON_STATUS: "galaxia:daemon:status",
+  SERVER_GET_STATUS: "galaxia:server:get-status",
+  SERVER_RESTART: "galaxia:server:restart",
+  UPDATER_GET_STATUS: "galaxia:updater:get-status",
+  UPDATER_STATUS: "galaxia:updater:status",
+  UPDATER_CHECK: "galaxia:updater:check",
+  UPDATER_DOWNLOAD: "galaxia:updater:download",
+  UPDATER_INSTALL: "galaxia:updater:install",
+  UPDATER_GET_PREFERENCES: "galaxia:updater:get-preferences",
+  UPDATER_SET_AUTOMATIC_UPDATES: "galaxia:updater:set-automatic-updates",
+  BROWSER_LIST_TABS: "galaxia:browser:list-tabs",
+  BROWSER_OPEN_TAB: "galaxia:browser:open-tab",
+  BROWSER_NAVIGATE: "galaxia:browser:navigate",
+  BROWSER_NAV: "galaxia:browser:nav",
+  BROWSER_CLOSE_TAB: "galaxia:browser:close-tab",
+  BROWSER_PLACE: "galaxia:browser:place",
+  BROWSER_TABS: "galaxia:browser:tabs",
+  BROWSER_HOST_STATUS: "galaxia:browser:host-status",
+  LOCAL_PROBE_AUTH: "galaxia:local:probe-auth",
+  LOCAL_SCAN_SKILLS_MCP: "galaxia:local:scan-skills-mcp",
+  AUTH_GET_CONNECTION: "galaxia:auth:get-connection",
+  AUTH_SET_CONNECTION: "galaxia:auth:set-connection",
+  AUTH_START_BROWSER_SIGNIN: "galaxia:auth:start-browser-signin",
+  AUTH_SIGN_OUT: "galaxia:auth:sign-out",
+  AUTH_ENROLL_RELAY: "galaxia:auth:enroll-relay",
+  AUTH_DECLINE_ENROLL: "galaxia:auth:decline-enroll",
+  AUTH_BEGIN_INAPP_SIGNIN: "galaxia:auth:begin-inapp-signin",
+  AUTH_COMPLETE_INAPP_SIGNIN: "galaxia:auth:complete-inapp-signin",
+  AUTH_CHANGED: "galaxia:auth-changed",
 } as const;
 
 export function normalizePlatformOS(platform: string): DesktopPlatformOS {

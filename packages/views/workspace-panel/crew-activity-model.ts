@@ -1,4 +1,4 @@
-import type { ThreadUsageSummary } from "@ton618/core";
+import type { ThreadUsageSummary } from "@galaxia/core";
 
 /** What one crew thread has cost so far in time and money (Overview crew rows). */
 

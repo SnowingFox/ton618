@@ -17,7 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
-// Ledger is the gateway's view of ton618-server's credit ledger (reserve, extend, settle).
+// Ledger is the gateway's view of galaxia-server's credit ledger (reserve, extend, settle).
 type Ledger interface {
 	Reserve(ctx context.Context, r gatewayapi.ReserveRequest) (gatewayapi.ReserveResponse, error)
 	Extend(ctx context.Context, r gatewayapi.ExtendRequest) (gatewayapi.ExtendResponse, error)
@@ -259,7 +259,7 @@ func (c *call) run(w http.ResponseWriter, r *http.Request, targets []string, key
 				continue
 			}
 			if code == gatewayapi.CodeSupplyExhausted && resp.Header.Get("X-Magpie-Resets-At") != "" {
-				w.Header().Set("X-Ton618-Resets-At", resp.Header.Get("X-Magpie-Resets-At"))
+				w.Header().Set("X-Galaxia-Resets-At", resp.Header.Get("X-Magpie-Resets-At"))
 			}
 			break
 		}
@@ -334,7 +334,7 @@ func (c *call) send(ctx context.Context, target, key string) (*http.Response, er
 	if c.p.ThreadID != "" {
 		req.Header.Set("X-Magpie-Session", c.p.ThreadID) // keep a conversation on one upstream (prompt cache)
 	}
-	req.Header.Set("X-Magpie-Caller-Name", "ton618:"+c.p.WorkspaceID+":"+c.p.UserID)
+	req.Header.Set("X-Magpie-Caller-Name", "galaxia:"+c.p.WorkspaceID+":"+c.p.UserID)
 	return c.g.cfg.Client.Do(req)
 }
 

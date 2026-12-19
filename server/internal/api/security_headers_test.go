@@ -15,7 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
-// INF-5: every ton618-server response carries the browser security headers.
+// INF-5: every galaxia-server response carries the browser security headers.
 func TestSecurityHeadersOnAPIAndSPA(t *testing.T) {
 	dist := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html><title>app</title>"), 0o644); err != nil {
@@ -72,7 +72,7 @@ func TestSecurityHeadersOnAPIAndSPA(t *testing.T) {
 	common(t, "404", get("/api/no-such-route", nil).Header())
 
 	// A server with an https public URL (prod behind the tunnel) always sends HSTS.
-	prod := NewServer(Dependencies{Config: config.Config{AuthMode: "jwt", PublicURL: "https://ton618.example"}}).Router()
+	prod := NewServer(Dependencies{Config: config.Config{AuthMode: "jwt", PublicURL: "https://galaxia.example"}}).Router()
 	rec := httptest.NewRecorder()
 	prod.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000; includeSubDomains" {

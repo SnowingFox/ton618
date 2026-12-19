@@ -407,7 +407,7 @@ func TestCloudSyncFolderOverCapAndOfflineFallback(t *testing.T) {
 	e := newCloudSyncEnv(t)
 
 	// 1. Over-cap test: set tiny byte cap, verify nothing uploads and Setup line explains why.
-	t.Setenv("TON618_CLOUD_FOLDER_MAX_BYTES", "20")
+	t.Setenv("GALAXIA_CLOUD_FOLDER_MAX_BYTES", "20")
 	bigDir := filepath.Join(t.TempDir(), "too-big")
 	writeFile(t, bigDir, "data.txt", strings.Repeat("a", 64))
 
@@ -443,7 +443,7 @@ func TestCloudSyncFolderOverCapAndOfflineFallback(t *testing.T) {
 	}
 
 	// 2. Offline device with a server-retained copy (uploaded 2h ago): sandbox uses it and shows age!
-	t.Setenv("TON618_CLOUD_FOLDER_MAX_BYTES", "10485760")
+	t.Setenv("GALAXIA_CLOUD_FOLDER_MAX_BYTES", "10485760")
 	okDir := filepath.Join(t.TempDir(), "offline-proj")
 	writeFile(t, okDir, "hello.txt", "cached hello\n")
 	projOff, err := e.pg.CreateProject(ctx, protocol.Project{
@@ -544,7 +544,7 @@ func TestCloudSyncGitBundleOverlayThroughCoordinator(t *testing.T) {
 	}
 	th, err := e.pg.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
-		Branch: "ton618/carry-test", Title: "Carry git", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+		Branch: "galaxia/carry-test", Title: "Carry git", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -657,7 +657,7 @@ func TestCloudSyncSideColdStartPreservesCarriedGitOverlay(t *testing.T) {
 	}
 	mainTh, err := e.pg.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
-		Branch: "ton618/carry-side", Title: "Carry git main", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+		Branch: "galaxia/carry-side", Title: "Carry git main", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -36,7 +36,7 @@ const conversation = {
     sender: 'octo',
     repo: 'acme/app',
     number: 7,
-    lastMessageText: '@ton618 please look at the flaky test',
+    lastMessageText: '@galaxia please look at the flaky test',
     lastMessageAt: '2026-12-09T23:58:00Z',
   },
   createdAt: '2026-12-09T23:58:00Z',
@@ -51,7 +51,7 @@ describe('connectors command', () => {
       return { status: 404, body: { error: 'not found' } };
     });
 
-    expect(await runCli(['node', 'ton', 'connectors', 'list', '--bot', connector.botId], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'connectors', 'list', '--bot', connector.botId], '/repo', runtime)).toBe(0);
     const out = stripAnsi(output.stdout);
     expect(out).toContain('Connectors (1):');
     expect(out).toContain('Team Lark');
@@ -59,7 +59,7 @@ describe('connectors command', () => {
     expect(out).toContain('c0ffee00 error: lark credentials check failed: app secret invalid (code 10014)');
     expect(out).toContain(conversation.id);
     expect(out).toContain('acme/app#7');
-    expect(out).toContain('ton connectors reply');
+    expect(out).toContain('galaxia connectors reply');
     const convReq = requests.find((r) => r.path === '/api/connectors/conversations');
     expect(convReq?.query).toContain(`botId=${connector.botId}`);
     expect(convReq?.query).toContain('limit=20');
@@ -69,7 +69,7 @@ describe('connectors command', () => {
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/connectors' ? { body: [connector] } : { body: [] }
     );
-    expect(await runCli(['node', 'ton', 'conn', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'conn', '--json'], '/repo', runtime)).toBe(0);
     const parsed = JSON.parse(output.stdout) as { connectors: unknown[]; conversations: unknown[] };
     expect(parsed.connectors).toHaveLength(1);
     expect(parsed.conversations).toEqual([]);
@@ -91,7 +91,7 @@ describe('connectors command', () => {
     });
 
     expect(
-      await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, 'Fixed', 'in #12.'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id, 'Fixed', 'in #12.'], '/repo', runtime)
     ).toBe(0);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.body).toEqual({ text: 'Fixed in #12.' });
@@ -108,7 +108,7 @@ describe('connectors command', () => {
         body: { ok: true, conversationId: conversation.id },
       }), { cwd: dir });
       expect(
-        await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, '--file', 'answer.md', '--json'], dir, runtime)
+        await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id, '--file', 'answer.md', '--json'], dir, runtime)
       ).toBe(0);
       expect(requests[0]?.body).toEqual({ text: body.trim() });
     } finally {
@@ -125,7 +125,7 @@ describe('connectors command', () => {
         body: { ok: true, conversationId: conversation.id, externalIds: ['om_1', 'om_2'] },
       }), { cwd: dir });
       expect(
-        await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, 'Here', '--attach', 'chart.png', '--attach', 'data.csv'], dir, runtime)
+        await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id, 'Here', '--attach', 'chart.png', '--attach', 'data.csv'], dir, runtime)
       ).toBe(0);
       expect(requests[0]?.body).toEqual({
         text: 'Here',
@@ -136,7 +136,7 @@ describe('connectors command', () => {
       });
 
       // Files alone are a valid reply.
-      expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, '--attach', 'chart.png'], dir, runtime)).toBe(0);
+      expect(await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id, '--attach', 'chart.png'], dir, runtime)).toBe(0);
       expect((requests[1]?.body as { text: string }).text).toBe('');
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -155,13 +155,13 @@ describe('connectors command', () => {
         }
         return { status: 404, body: { error: 'not found' } };
       }, { cwd: dir });
-      expect(await runCli(['node', 'ton', 'connectors', 'file', conversation.id, 'file_v3_x', '-o', dir], dir, runtime)).toBe(0);
+      expect(await runCli(['node', 'galaxia', 'connectors', 'file', conversation.id, 'file_v3_x', '-o', dir], dir, runtime)).toBe(0);
       expect(readFileSync(join(dir, 'spec v2.pdf'), 'utf-8')).toBe('pdf-bytes');
       expect(output.stdout).toContain('Saved spec v2.pdf (application/pdf, 9 bytes)');
       expect(requests[0]?.method).toBe('GET');
 
-      expect(await runCli(['node', 'ton', 'connectors', 'file', conversation.id], dir, runtime)).toBe(1);
-      expect(output.stderr).toContain('Usage: ton connectors file');
+      expect(await runCli(['node', 'galaxia', 'connectors', 'file', conversation.id], dir, runtime)).toBe(1);
+      expect(output.stderr).toContain('Usage: galaxia connectors file');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -169,12 +169,12 @@ describe('connectors command', () => {
 
   test('reply without text fails with a usage hint and sends nothing', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
-    expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Reply text is required');
     expect(requests).toHaveLength(0);
 
-    expect(await runCli(['node', 'ton', 'connectors', 'reply'], '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton connectors');
+    expect(await runCli(['node', 'galaxia', 'connectors', 'reply'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia connectors');
   });
 
   test('server errors (e.g. disabled connector) are reported', async () => {
@@ -182,7 +182,7 @@ describe('connectors command', () => {
       status: 409,
       body: { code: 'connector_disabled', error: 'connector is disabled' },
     }));
-    expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, 'hi'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'connectors', 'reply', conversation.id, 'hi'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('API error 409 (connector_disabled): connector is disabled');
   });
 
@@ -201,33 +201,33 @@ describe('connectors command', () => {
 describe('agent-context', () => {
   test('inside a bot it carries a one-line setup summary', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ status: 500, body: {} }), {
-      env: { TON618_BOT_ID: 'b0b00000-0000-4000-8000-000000000001', TON618_PROJECT_ID: 'p-skills', TON618_MACHINE_ID: 'm-123' },
+      env: { GALAXIA_BOT_ID: 'b0b00000-0000-4000-8000-000000000001', GALAXIA_PROJECT_ID: 'p-skills', GALAXIA_MACHINE_ID: 'm-123' },
     });
-    expect(await runCli(['node', 'ton', 'agent-context'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'agent-context'], '/repo', runtime)).toBe(0);
     expect(requests).toHaveLength(0);
     const schema = JSON.parse(output.stdout) as ReturnType<typeof buildAgentContext>;
     expect(schema.setup).toBe(
-      'Your setup: bot b0b00000-0000-4000-8000-000000000001, project p-skills, on cloud machine m-123. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (`ton threads create --crew`) default to this project. Details: `ton bots show`.'
+      'Your setup: bot b0b00000-0000-4000-8000-000000000001, project p-skills, on cloud machine m-123. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (`galaxia threads create --crew`) default to this project. Details: `galaxia bots show`.'
     );
     expect(Object.keys(schema).indexOf('setup')).toBeLessThan(Object.keys(schema).indexOf('commands'));
   });
 
   test('setup line without a project, and none outside a bot', () => {
-    expect(agentSetupLine({ TON618_BOT_ID: 'bot-1' })).toBe(
-      'Your setup: bot bot-1, no project set. Work only in the project your owner names; never infer it from what is on disk. Details: `ton bots show`.'
+    expect(agentSetupLine({ GALAXIA_BOT_ID: 'bot-1' })).toBe(
+      'Your setup: bot bot-1, no project set. Work only in the project your owner names; never infer it from what is on disk. Details: `galaxia bots show`.'
     );
-    expect(agentSetupLine({ TON618_THREAD_ID: 't-1', TON618_PROJECT_ID: 'p-1' })).toBeUndefined();
+    expect(agentSetupLine({ GALAXIA_THREAD_ID: 't-1', GALAXIA_PROJECT_ID: 'p-1' })).toBeUndefined();
     const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
     expect('setup' in buildAgentContext(cli, {})).toBe(false);
   });
 
   test('prints JSON for every registered command without calling the server', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ status: 500, body: {} }));
-    expect(await runCli(['node', 'ton', 'agent-context'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'agent-context'], '/repo', runtime)).toBe(0);
     expect(requests).toHaveLength(0);
     const schema = JSON.parse(output.stdout) as ReturnType<typeof buildAgentContext>;
     expect(schema.schemaVersion).toBe(1);
-    expect(schema.cli).toBe('ton');
+    expect(schema.cli).toBe('galaxia');
     expect(schema.commandCount).toBe(schema.commands.length);
 
     const names = schema.commands.map((c) => c.command);
@@ -248,7 +248,7 @@ describe('agent-context', () => {
     const connectors = schema.commands.find((c) => c.command === 'connectors');
     expect(connectors?.aliases).toEqual(['connector', 'conn']);
     expect(connectors?.subcommands.map((s) => s.command)).toEqual(['connectors list', 'connectors reply', 'connectors file']);
-    expect(connectors?.subcommands[1]?.usage).toBe('ton connectors reply <conversationId> "<text>"');
+    expect(connectors?.subcommands[1]?.usage).toBe('galaxia connectors reply <conversationId> "<text>"');
     const file = connectors?.flags.find((f) => f.flag === '--file <path>');
     expect(file).toEqual({
       flag: '--file <path>',
@@ -257,12 +257,12 @@ describe('agent-context', () => {
       description: 'Read the reply text from a file (reply)',
     });
     expect(connectors?.arguments).toEqual([{ name: 'args', required: false, variadic: true }]);
-    expect(connectors?.notes.join('\n')).toContain('ton connectors reply <conversationId>');
+    expect(connectors?.notes.join('\n')).toContain('galaxia connectors reply <conversationId>');
 
     const captains = schema.commands.find((c) => c.command === 'bots');
     expect(captains?.aliases).toContain('captains');
     expect(captains?.subcommands.map((s) => s.name)).toContain('recruit');
-    expect(captains?.subcommands.some((s) => s.usage.startsWith('ton bot '))).toBe(false);
+    expect(captains?.subcommands.some((s) => s.usage.startsWith('galaxia bot '))).toBe(false);
     const bot = schema.commands.find((c) => c.command === 'bot');
     expect(bot?.subcommands.map((s) => s.name)).toEqual([
       'soul',
@@ -301,16 +301,16 @@ describe('agent-context', () => {
       'comment',
       'import-github',
     ]);
-    // Agents discover issues here: say up front that they are ton618's tracker, not GitHub's.
+    // Agents discover issues here: say up front that they are galaxia's tracker, not GitHub's.
     expect(issues?.description).toStartWith(
-      'Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.'
+      'Issues are your native galaxia work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.'
     );
-    expect(issues?.description).toContain('ton threads create --crew --issue <code>');
+    expect(issues?.description).toContain('galaxia threads create --crew --issue <code>');
     expect(issues?.flags.map((f) => f.flag)).toEqual(
       expect.arrayContaining(['--all', '--assignee <thread>', '--mentions <thread>', '--due <date>', '--filter <filter>'])
     );
     expect(issues?.subcommands.find((s) => s.name === 'events')?.usage).toBe(
-      'ton issues events <code|id> [--filter all|comments|agents]'
+      'galaxia issues events <code|id> [--filter all|comments|agents]'
     );
 
     const prs = schema.commands.find((c) => c.command === 'prs');

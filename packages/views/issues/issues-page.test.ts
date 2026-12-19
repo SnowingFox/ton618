@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Issue, Thread } from "@ton618/core";
+import type { Issue, Thread } from "@galaxia/core";
 import {
   GLOBAL_ISSUE_STATUS_ORDER,
   filterIssuesByScope,

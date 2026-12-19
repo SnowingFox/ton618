@@ -7,7 +7,7 @@ import {
   isAppRendererUrl,
   isSameServer,
   isTrustedAppFrame,
-  parseTon618DeepLink,
+  parseGalaxiaDeepLink,
   type IpcEventLike,
 } from "./security";
 
@@ -99,17 +99,17 @@ describe("isTrustedAppFrame", () => {
   });
 });
 
-describe("parseTon618DeepLink", () => {
+describe("parseGalaxiaDeepLink", () => {
   const code = "a".repeat(48);
   const nonce = "b".repeat(48);
 
   it("accepts the auth callback", () => {
-    assert.deepEqual(parseTon618DeepLink(`ton618://auth/callback?code=${code}&nonce=${nonce}`), {
+    assert.deepEqual(parseGalaxiaDeepLink(`galaxia://auth/callback?code=${code}&nonce=${nonce}`), {
       kind: "auth-callback",
       code,
       nonce,
     });
-    assert.ok(parseTon618DeepLink(`ton618://auth/callback/?nonce=${nonce}&code=${code}`));
+    assert.ok(parseGalaxiaDeepLink(`galaxia://auth/callback/?nonce=${nonce}&code=${code}`));
   });
 
   it("rejects anything else", () => {
@@ -118,29 +118,29 @@ describe("parseTon618DeepLink", () => {
       42,
       "",
       `https://auth/callback?code=${code}&nonce=${nonce}`,
-      `ton618://evil/callback?code=${code}&nonce=${nonce}`,
-      `ton618://auth/other?code=${code}&nonce=${nonce}`,
-      `ton618://auth/callback/x?code=${code}&nonce=${nonce}`,
-      `ton618://user:pw@auth/callback?code=${code}&nonce=${nonce}`,
-      `ton618://auth:99/callback?code=${code}&nonce=${nonce}`,
-      `ton618://auth/callback?code=${code}&nonce=${nonce}#frag`,
-      `ton618://auth/callback?code=${code}`,
-      `ton618://auth/callback?code=${code}&nonce=${nonce}&next=https://evil`,
-      `ton618://auth/callback?code=${code}&code=${code}&nonce=${nonce}`,
-      `ton618://auth/callback?code=${code}&nonce=<script>`,
-      `ton618://auth/callback?code=short&nonce=${nonce}`,
-      `ton618://auth/callback?code=${code}&nonce=${nonce}\n`,
-      `ton618://auth/callback?code=${"c".repeat(3000)}&nonce=${nonce}`,
+      `galaxia://evil/callback?code=${code}&nonce=${nonce}`,
+      `galaxia://auth/other?code=${code}&nonce=${nonce}`,
+      `galaxia://auth/callback/x?code=${code}&nonce=${nonce}`,
+      `galaxia://user:pw@auth/callback?code=${code}&nonce=${nonce}`,
+      `galaxia://auth:99/callback?code=${code}&nonce=${nonce}`,
+      `galaxia://auth/callback?code=${code}&nonce=${nonce}#frag`,
+      `galaxia://auth/callback?code=${code}`,
+      `galaxia://auth/callback?code=${code}&nonce=${nonce}&next=https://evil`,
+      `galaxia://auth/callback?code=${code}&code=${code}&nonce=${nonce}`,
+      `galaxia://auth/callback?code=${code}&nonce=<script>`,
+      `galaxia://auth/callback?code=short&nonce=${nonce}`,
+      `galaxia://auth/callback?code=${code}&nonce=${nonce}\n`,
+      `galaxia://auth/callback?code=${"c".repeat(3000)}&nonce=${nonce}`,
     ];
     for (const input of bad) {
-      assert.equal(parseTon618DeepLink(input), null, String(input).slice(0, 80));
+      assert.equal(parseGalaxiaDeepLink(input), null, String(input).slice(0, 80));
     }
   });
 });
 
 describe("findDeepLinkArg", () => {
-  it("finds a ton618:// argument", () => {
-    assert.equal(findDeepLinkArg(["/usr/bin/app", "--flag", "ton618://auth/callback?x"]), "ton618://auth/callback?x");
+  it("finds a galaxia:// argument", () => {
+    assert.equal(findDeepLinkArg(["/usr/bin/app", "--flag", "galaxia://auth/callback?x"]), "galaxia://auth/callback?x");
     assert.equal(findDeepLinkArg(["/usr/bin/app", "https://x"]), null);
   });
 });

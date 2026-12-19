@@ -1,6 +1,6 @@
 ---
 title: Lark / Feishu
-description: Give a ton618 captain a Feishu or Lark identity so your team can message it in direct chats and groups.
+description: Give a galaxia captain a Feishu or Lark identity so your team can message it in direct chats and groups.
 icon: MessageCircle
 ---
 
@@ -10,7 +10,7 @@ A Lark (or Feishu) bot lets people work with one of your [captains](/docs/agent/
 A Feishu/Lark bot binds to one **captain**. Plain threads, crew threads and subagents can't be connected. Lark messages are answered by the captain, but never in its main chat: each Lark conversation runs in an **integration thread** of its own (see [Conversations](#conversations)). The captain may start crew to do the work; crew never receive Lark messages directly, but can answer in the chat when given the conversation id (see [Replying from crew](#replying-from-crew)).
 </Callout>
 
-ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
+galaxia talks to Lark over Lark's **long connection** (a WebSocket galaxia opens), so there is no webhook or public callback URL to set up.
 
 ## Connect a bot
 
@@ -28,19 +28,19 @@ In the **Lark / Feishu** section of the **Integrations** pane, pick the region y
 
 ### Scan the code
 
-Scan the QR code with the Feishu or Lark app on your phone and approve. Feishu creates a bot app that you own, with the permissions and the message event ton618 needs already filled in. Nothing to copy by hand. As soon as Feishu finishes, the pane switches to the connected bot (within a second or two). A code lasts up to an hour; if it runs out, or you cancel in Feishu, start again.
+Scan the QR code with the Feishu or Lark app on your phone and approve. Feishu creates a bot app that you own, with the permissions and the message event galaxia needs already filled in. Nothing to copy by hand. As soon as Feishu finishes, the pane switches to the connected bot (within a second or two). A code lasts up to an hour; if it runs out, or you cancel in Feishu, start again.
 
 </Step>
 <Step>
 
 ### Send the first message
 
-The pane now shows the bot with **Waiting for first message**. Under **Message it from Feishu**, click **Open chat** (or copy the bot's name to find it) and say hello: DM it, or add it to a group and @-mention it. When your message reaches ton618 the status switches to **Connected**.
+The pane now shows the bot with **Waiting for first message**. Under **Message it from Feishu**, click **Open chat** (or copy the bot's name to find it) and say hello: DM it, or add it to a group and @-mention it. When your message reaches galaxia the status switches to **Connected**.
 
 </Step>
 </Steps>
 
-**Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the captain can run; check the status dot and the bot's runtime for that.
+**Connected** means a message has reached galaxia through this bot at least once. It doesn't promise that the long connection is up right now or that the captain can run; check the status dot and the bot's runtime for that.
 
 Once connected, the pane shows the bot, how to message it, and **Access** (who can use it, see below). Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations and their threads stay.
 
@@ -52,23 +52,23 @@ You can also connect from **Settings → Integrations → Lark / Feishu**, which
 
 ## Replying from crew
 
-When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `ton connectors reply <id> "…"`: the reply goes out through the captain's connector, into that Lark chat. Crew started from a conversation's integration thread report back to that thread (not the captain's main chat), so the captain can also wait for the crew report and reply itself.
+When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `galaxia connectors reply <id> "…"`: the reply goes out through the captain's connector, into that Lark chat. Crew started from a conversation's integration thread report back to that thread (not the captain's main chat), so the captain can also wait for the crew report and reply itself.
 
 If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Captain settings › Integrations**.
 
 ## Who can talk to the bot
 
-ton618 has to know which workspace member is writing before it runs anything.
+galaxia has to know which workspace member is writing before it runs anything.
 
 - **You** (the person who scanned) are linked automatically.
-- **Anyone else**: on their first message, the bot replies (in a direct chat) with a one-time link. They open it, sign in to ton618, click **Continue with Feishu** and approve in Feishu. When Feishu confirms it is the person the link was sent to, the page shows that Feishu name next to their ton618 account and they click **Link account**. Approve only on your own device and never share the code the page shows. Their waiting message then goes to the bot; they don't need to send it again. In a group, the link goes out as a direct message, never into the group.
+- **Anyone else**: on their first message, the bot replies (in a direct chat) with a one-time link. They open it, sign in to galaxia, click **Continue with Feishu** and approve in Feishu. When Feishu confirms it is the person the link was sent to, the page shows that Feishu name next to their galaxia account and they click **Link account**. Approve only on your own device and never share the code the page shows. Their waiting message then goes to the bot; they don't need to send it again. In a group, the link goes out as a direct message, never into the group.
 - **People outside the workspace** can open the link but can't use it, and the page shows them nothing about the bot, the workspace or the message. If a linked person later leaves the workspace, the bot politely turns them away.
 
 A link works only for the person it was sent to: a forwarded or shared link links nobody, because whoever opens it signs in to Feishu as themselves. Links work once and expire after 15 minutes. Sending the bot another message gets a new one, which cancels the older links (at most one every 10 minutes; a newer message replaces the one waiting).
 
-A chat account stays linked to one ton618 account. To move it, remove the link first: the person sends **/unlink** to the bot, or removes it under **Settings › Integrations › Lark / Feishu › Your linked accounts**. Whenever a chat account is linked to you, ton618 shows a notice and the bot tells the person in Feishu, so a link you didn't make is easy to spot.
+A chat account stays linked to one galaxia account. To move it, remove the link first: the person sends **/unlink** to the bot, or removes it under **Settings › Integrations › Lark / Feishu › Your linked accounts**. Whenever a chat account is linked to you, galaxia shows a notice and the bot tells the person in Feishu, so a link you didn't make is easy to spot.
 
-Each linked person's messages run as their own ton618 account. Workspace owners and admins, and the captain's owner, see and remove links under **Linked accounts** in **Captain settings › Integrations**; everyone can remove their own.
+Each linked person's messages run as their own galaxia account. Workspace owners and admins, and the captain's owner, see and remove links under **Linked accounts** in **Captain settings › Integrations**; everyone can remove their own.
 
 <Callout>
 Linking only confirms who is writing. It doesn't add anyone to your workspace: invite teammates first (see [Teams](/docs/account/teams)).
@@ -91,7 +91,7 @@ Lark traffic never fills the captain's main chat. Each conversation runs in its 
 - **Group**: one conversation per group chat. Add the bot to the group and @-mention it; it ignores messages that don't mention it. If the app may read the group's history (see [Group context](#group-context) below), each mention also brings the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
 - **Topic**: a mention inside a group topic gets a conversation of its own, and the bot answers inside the topic.
 
-An integration thread *is* the captain: same SOUL.md, MEMORY.md, CREW.md and NOTES.md, the same crew powers, and replies go back to Lark. It just runs in its own session, so its work doesn't interleave with what you discuss with the captain. Each message runs as the sender's linked ton618 account.
+An integration thread *is* the captain: same SOUL.md, MEMORY.md, CREW.md and NOTES.md, the same crew powers, and replies go back to Lark. It just runs in its own session, so its work doesn't interleave with what you discuss with the captain. Each message runs as the sender's linked galaxia account.
 
 The captain's main chat stays clean. When a conversation needs you (an approval, a question, or crew waiting on you), a one-line notice appears above the captain's composer: **Ann needs you · Open**. Nothing from Lark is added to the main transcript.
 
@@ -108,7 +108,7 @@ It isn't a chat client: people reply in Feishu, and the captain replies with its
 - **Mute** it (no unread dot, no main-chat notice) or **Pause** it (messages are kept but the captain doesn't answer; the chat is told once).
 - **Earlier history**, for conversations that used to run in the captain's main chat.
 
-A direct message is named after the person in Lark. When the bot can't read names yet, it reads **Feishu user**, with the ton618 account they linked underneath (*Linked to Ada*), and the view shows one line to add contact access (see [Permissions](#permissions)).
+A direct message is named after the person in Lark. When the bot can't read names yet, it reads **Feishu user**, with the galaxia account they linked underneath (*Linked to Ada*), and the view shows one line to add contact access (see [Permissions](#permissions)).
 
 The captain's **Overview** has a one-line **Integrations** summary (for example *Feishu · 2 DMs · 1 group · 3 active · 1 issue today*) linking to this view. It's hidden while no integration is connected. In the sidebar, a captain's integration threads sit under one collapsible **Integrations** item instead of its crew list.
 
@@ -136,8 +136,8 @@ The bot answers these itself; they never reach the captain's thread. In groups, 
 
 | Command | What it does |
 | --- | --- |
-| `/issue <title>` | Creates a ton618 issue in the bot's project, assigned to the bot, and replies with its code and a link. Lines after the first become the description. `/issue` alone replies with the format. The issue shows under its conversation in the Integrations view. |
-| `/unlink` | Unlinks the sender's chat account from their ton618 account. Their next message gets a new link. Works even after they left the workspace. |
+| `/issue <title>` | Creates a galaxia issue in the bot's project, assigned to the bot, and replies with its code and a link. Lines after the first become the description. `/issue` alone replies with the format. The issue shows under its conversation in the Integrations view. |
+| `/unlink` | Unlinks the sender's chat account from their galaxia account. Their next message gets a new link. Works even after they left the workspace. |
 | `/help` | Lists the commands. |
 
 ```text
@@ -150,18 +150,18 @@ Safari stays on the sign-in page after a successful sign-in.
 **From chat to the bot.** Images (sent on their own or inside a rich-text message) reach the bot as image attachments, up to four per message and 10 MB each. Files appear as a line naming the file and its key; the bot downloads them when it needs them:
 
 ```bash
-ton connectors file 3f2a… file_v3_00ab… -o /tmp/
+galaxia connectors file 3f2a… file_v3_00ab… -o /tmp/
 ```
 
 **From the bot to chat.** Markdown replies go out as cards. The bot can attach images and files:
 
 ```bash
-ton connectors reply 3f2a… "Here is the error rate since the deploy." --attach chart.png --attach errors.csv
+galaxia connectors reply 3f2a… "Here is the error rate since the deploy." --attach chart.png --attach errors.csv
 ```
 
 Images up to 10 MB appear inside the reply card; other files (up to 30 MB) follow as file messages in the same chat. A reply with only an image is sent as an image message.
 
-Full reference: [`ton connectors`](/docs/cli/connectors).
+Full reference: [`galaxia connectors`](/docs/cli/connectors).
 
 ## Permissions
 
@@ -183,15 +183,15 @@ A bot created by QR asks for these app permissions, all of which a regular membe
 
 Reading a group's recent messages needs one more permission, `im:message.group_msg` (read all messages in groups). Feishu treats it as sensitive and a workspace admin has to approve it, so QR setup leaves it out. To turn group context on, open **Manage in Feishu**, add `im:message.group_msg` under permissions and publish a new version. Without it the bot still answers @-mentions; it just doesn't see the messages before them.
 
-plus the `im.message.receive_v1` event, delivered over the long connection. ton618 never asks for `im:message.group_msg` (every message in every group); the bot only sees groups when someone mentions it.
+plus the `im.message.receive_v1` event, delivered over the long connection. galaxia never asks for `im:message.group_msg` (every message in every group); the bot only sees groups when someone mentions it.
 
 ## Troubleshooting
 
-- **The bot never replies, and the card stays on "Waiting for first message".** In the developer console (**Manage in Feishu**), open **Events & Callbacks**. Check that the subscription mode is **long connection**, not a request URL; that `im.message.receive_v1` is subscribed; and that the version with these settings is published (and approved, if your company reviews app releases). An app set to a request URL shows Connected in the console but never delivers anything to ton618.
-- **Status says "Needs attention".** The message under the bot names the problem. *Credentials check failed* means the App Secret changed: scan the QR again (ton618 updates the existing connector) or paste the new secret under **Advanced**.
+- **The bot never replies, and the card stays on "Waiting for first message".** In the developer console (**Manage in Feishu**), open **Events & Callbacks**. Check that the subscription mode is **long connection**, not a request URL; that `im.message.receive_v1` is subscribed; and that the version with these settings is published (and approved, if your company reviews app releases). An app set to a request URL shows Connected in the console but never delivers anything to galaxia.
+- **Status says "Needs attention".** The message under the bot names the problem. *Credentials check failed* means the App Secret changed: scan the QR again (galaxia updates the existing connector) or paste the new secret under **Advanced**.
 - **The bot keeps sending me a sign-in link.** Open the newest link and click **Link account** while signed in with the account that belongs to this workspace. If the page says you're not a member, ask an admin to invite you.
 - **"The link was already used or has expired."** Send the bot any message to get a new link.
-- **The bot replies "no longer a member".** The linked ton618 account left the workspace. Get invited again, or have an admin remove the old link under **Linked accounts** so you can link another account.
+- **The bot replies "no longer a member".** The linked galaxia account left the workspace. Get invited again, or have an admin remove the old link under **Linked accounts** so you can link another account.
 - **No group context.** The bot needs `im:message:readonly`. Bots created before this permission was added: add it in the console under **Permissions & Scopes** and publish a version.
 - **Images or files don't come through.** Add `im:resource` (sending) and `im:message:readonly` (receiving) the same way.
 - **No Typing reaction.** Add `im:message.reactions:write_only`. Everything else works without it.

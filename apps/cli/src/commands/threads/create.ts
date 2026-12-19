@@ -1,4 +1,4 @@
-import type { CreateThreadInput } from '@ton618/core/api';
+import type { CreateThreadInput } from '@galaxia/core/api';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { optString } from '../../cli/args';
@@ -8,14 +8,14 @@ import {
   resolveCaptainRef,
   resolveProjectId,
   resolveTargetId,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
 import type { ThreadsCreateOptions } from './types';
 
 /**
  * An id/name flag value, or undefined when absent or empty. cac turns an empty value
- * (`--project ""`, e.g. an unset `$TON618_PROJECT_ID`) into the number 0, which no
+ * (`--project ""`, e.g. an unset `$GALAXIA_PROJECT_ID`) into the number 0, which no
  * project, target, machine or issue is: treat it as absent so the server applies its
  * defaults (for `--crew`, the issue's project, else the bot's) instead of looking up "0".
  */
@@ -25,7 +25,7 @@ const optRef = (value: unknown): string | undefined =>
 export const runThreadsCreateCommand = async (
   positionalMessage: string | undefined,
   options: ThreadsCreateOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
 
@@ -41,7 +41,7 @@ export const runThreadsCreateCommand = async (
     const active = runtime.resolveCaptainId(options);
     if (!active) {
       throw new SilentError(
-        '--crew requires --captain <botId> or $TON618_BOT_ID / $TON618_CAPTAIN_ID to be set.'
+        '--crew requires --captain <botId> or $GALAXIA_BOT_ID / $GALAXIA_CAPTAIN_ID to be set.'
       );
     }
     captainId = await resolveCaptainRef(client, undefined, runtime, options);

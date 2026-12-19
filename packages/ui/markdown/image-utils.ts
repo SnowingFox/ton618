@@ -5,7 +5,7 @@ export type MarkdownImageResolver = (src: string) => string | null
 
 const REMOTE_SRC_RE = /^(?:https?:|data:|blob:)/i
 const DATA_IMAGE_RE = /^data:image\/[\w.+-]+[;,]/i
-const ENTITY_HREF_RE = /^ton-entity:\/\/(?:pr|issue|thread)\//i
+const ENTITY_HREF_RE = /^galaxia-entity:\/\/(?:pr|issue|thread)\//i
 
 /**
  * True for an image `src` that names a file on the agent's machine: an absolute path,
@@ -44,7 +44,7 @@ export function threadImageUrl(apiBaseUrl: string, threadId: string, src: string
 /**
  * react-markdown's default transform drops custom schemes. Keep `file:` and
  * `data:image/*` for image sources only (an `<img>` cannot run script), allow
- * internal `ton-entity://` links for `<a href>`, and use the default for the rest.
+ * internal `galaxia-entity://` links for `<a href>`, and use the default for the rest.
  */
 export const markdownUrlTransform: UrlTransform = (url, key, node) => {
   if (key === "src" && node.tagName === "img") {

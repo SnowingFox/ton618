@@ -25,8 +25,8 @@ import {
   type FlowProposal,
   type FlowStep,
   type PullRequestInfo,
-} from "@ton618/core";
-import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
@@ -632,7 +632,7 @@ function PipelineGraph({
             d={p.d}
             className={cn(
               "transition-[d,opacity] duration-200 motion-reduce:transition-none",
-              p.moving ? "stroke-muted-foreground-3/40" : p.live ? "ton-flow-rail-live stroke-muted-foreground-2/70" : "stroke-muted-foreground-3/55",
+              p.moving ? "stroke-muted-foreground-3/40" : p.live ? "galaxia-flow-rail-live stroke-muted-foreground-2/70" : "stroke-muted-foreground-3/55",
             )}
             strokeDasharray={p.moving ? "3 3" : undefined}
             strokeWidth={1}

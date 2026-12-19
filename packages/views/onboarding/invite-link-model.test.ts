@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { InviteLinkInfo } from "@ton618/core";
+import type { InviteLinkInfo } from "@galaxia/core";
 import {
   inviteLine,
   inviteLinkErrorView,

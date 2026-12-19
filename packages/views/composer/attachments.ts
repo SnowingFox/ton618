@@ -1,9 +1,9 @@
 import {
   newId,
-  Ton618ApiError,
+  GalaxiaApiError,
   type TurnAttachment,
   type UploadedAttachmentResponse,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
@@ -271,7 +271,7 @@ export function isRetryableErrorText(error?: string): boolean {
  * 401/403/422) where retrying cannot succeed.
  */
 export function isRetryableAttachmentError(err: unknown): boolean {
-  if (err instanceof Ton618ApiError) {
+  if (err instanceof GalaxiaApiError) {
     return err.status >= 500 || err.status === 408 || err.status === 429;
   }
   if (err instanceof Error) {

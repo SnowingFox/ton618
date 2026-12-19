@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TurnAttachment } from "../protocol/targets";
 import {
-  Ton618ApiClient,
+  GalaxiaApiClient,
   blobIdFromAttachmentUrl,
   isInlineAttachmentData,
   toWireAttachments,
@@ -84,7 +84,7 @@ describe("toWireAttachments", () => {
 describe("api client sends attachment references, never URLs as data", () => {
   const recording = () => {
     const bodies: Record<string, unknown> = {};
-    const client = new Ton618ApiClient({
+    const client = new GalaxiaApiClient({
       baseUrl: "http://ton.test",
       fetch: (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(typeof input === "string" ? input : input.toString());

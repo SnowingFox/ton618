@@ -3,7 +3,7 @@
 // scripts only from the app bundle (TON-115).
 (function () {
   try {
-    var raw = window.localStorage.getItem("ton618.theme");
+    var raw = window.localStorage.getItem("galaxia.theme");
     var parsed = raw ? JSON.parse(raw) : null;
     var state = parsed && typeof parsed === "object" ? parsed.state || parsed : null;
     var mode = state && state.mode ? state.mode : "system";

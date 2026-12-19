@@ -53,7 +53,7 @@ const NotesSeed = "# Notes\n\nScratchpad for active plans, drafts, and open ques
 const ClaudeMD = "@AGENTS.md\n"
 
 // RootRelDir is where bot homes live, relative to $HOME on the target.
-const RootRelDir = ".ton618/bots"
+const RootRelDir = ".galaxia/bots"
 
 // MaxWorkspaceFileBytes is the maximum file size read or written via workspace file APIs (256 KB).
 const MaxWorkspaceFileBytes = 256 * 1024
@@ -95,7 +95,7 @@ func IsStarterSoul(soul string) bool {
 	return true
 }
 
-// AgentsMD is the generated AGENTS.md for a bot; ton618 rewrites it whenever it differs.
+// AgentsMD is the generated AGENTS.md for a bot; galaxia rewrites it whenever it differs.
 func AgentsMD(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -104,18 +104,18 @@ func AgentsMD(name string) string {
 	return strings.Join([]string{
 		"# " + name,
 		"",
-		"You are " + name + ", a bot that runs in ton618. This folder is your home.",
+		"You are " + name + ", a bot that runs in galaxia. This folder is your home.",
 		"",
 		"- SOUL.md says who you are and how you work. Change it only when your owner asks (or on your first run).",
 		"- CREW.md defines guidelines and conventions for crew threads you spawn.",
 		"- MEMORY.md is your memory: one line per fact, newest first, dated; details in memory/<topic>.md.",
 		"- NOTES.md is your scratchpad for active plans, drafts, and open questions.",
 		"- reports/ holds written reports, audits, and summaries; renders/ holds visual artifacts (SVG, HTML).",
-		"- Keep memory current and never store secrets. `ton bot memory add '<fact>'` adds a dated line.",
+		"- Keep memory current and never store secrets. `galaxia bot memory add '<fact>'` adds a dated line.",
 		"- This folder is for notes and artifacts, not code: never clone a repository, add a worktree or install dependencies here.",
-		"  Hand code work to crew threads: `ton threads create --crew --project <id> --branch <name> --worktree --message '...'`.",
+		"  Hand code work to crew threads: `galaxia threads create --crew --project <id> --branch <name> --worktree --message '...'`.",
 		"",
-		"ton618 writes this file and CLAUDE.md; edits to them are replaced.",
+		"galaxia writes this file and CLAUDE.md; edits to them are replaced.",
 		"",
 	}, "\n")
 }
@@ -259,7 +259,7 @@ func writeSeed(sb *strings.Builder, name, text string) {
 }
 
 func writeGenerated(sb *strings.Builder, name, text string) {
-	sb.WriteString(`t="$d/.` + name + `.ton618-tmp"; printf '%s' ` + target.ShellQuote(text) + ` > "$t"` + "\n")
+	sb.WriteString(`t="$d/.` + name + `.galaxia-tmp"; printf '%s' ` + target.ShellQuote(text) + ` > "$t"` + "\n")
 	sb.WriteString(`if cmp -s "$t" "$d/` + name + `"; then rm -f "$t"; else mv -f "$t" "$d/` + name + `"; fi` + "\n")
 }
 
@@ -346,7 +346,7 @@ func WriteFile(ctx context.Context, tgt target.ExecutionTarget, dir, rel, text s
 		return err
 	}
 	q := target.ShellQuote(p)
-	tmp := target.ShellQuote(p + ".ton618-tmp")
+	tmp := target.ShellQuote(p + ".galaxia-tmp")
 	cmd := `mkdir -p ` + target.ShellQuote(path.Dir(p)) + ` && cat > ` + tmp + ` && mv -f ` + tmp + ` ` + q
 	req := target.ExecRequest{Command: cmd, Shell: true, Timeout: execTimeout, Stdin: []byte(text)}
 	if text == "" {
@@ -492,7 +492,7 @@ func ValidateRelPath(rel string, forWrite bool) (string, error) {
 		return "", fmt.Errorf("%w: extension %q is not allowed", ErrInvalidPath, ext)
 	}
 	if forWrite && isGeneratedFile(clean) {
-		return "", fmt.Errorf("%w: %s is managed by ton618", ErrReadOnlyFile, clean)
+		return "", fmt.Errorf("%w: %s is managed by galaxia", ErrReadOnlyFile, clean)
 	}
 	return clean, nil
 }
@@ -695,7 +695,7 @@ func WriteWorkspaceFile(ctx context.Context, tgt target.ExecutionTarget, dir, re
 	baseName := path.Base(fullPath)
 	qPath := target.ShellQuote(fullPath)
 	qParent := target.ShellQuote(parentDir)
-	tmpExpr := target.ShellQuote(path.Join(parentDir, "."+baseName+".ton618-tmp.")) + "$$"
+	tmpExpr := target.ShellQuote(path.Join(parentDir, "."+baseName+".galaxia-tmp.")) + "$$"
 
 	writeBody := `cat > "$tmp"`
 	var stdin []byte

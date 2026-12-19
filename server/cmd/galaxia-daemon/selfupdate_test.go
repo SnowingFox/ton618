@@ -21,7 +21,7 @@ import (
 
 func TestDecideUpdateMode(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir()) // macOS: /var → /private/var
-	bin := filepath.Join(dir, "ton618-daemon")
+	bin := filepath.Join(dir, "galaxia-daemon")
 	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +36,9 @@ func TestDecideUpdateMode(t *testing.T) {
 	for _, in := range []modeInput{
 		{Binary: bin, Version: "v0.2.1", RunsAs: "desktop", Service: true},
 		{Binary: bin, Version: "v0.2.1", RunsAs: "service", Service: true, ManagedBy: "desktop"},
-		{Binary: "/Users/me/.ton618/bin/ton618-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
-		{Binary: "/Applications/TON 618.app/Contents/Resources/bin/ton618-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
-		{Binary: "/tmp/.mount_TON618xyz/resources/bin/ton618-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
+		{Binary: "/Users/me/.galaxia/bin/galaxia-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
+		{Binary: "/Applications/Galaxia.app/Contents/Resources/bin/galaxia-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
+		{Binary: "/tmp/.mount_TON618xyz/resources/bin/galaxia-daemon", Version: "v0.2.1", RunsAs: "service", Service: true},
 	} {
 		in.Getenv, in.Writable = env(nil), writable
 		if m, _, _ := decideUpdateMode(in); m != modeDesktop {
@@ -66,7 +66,7 @@ func TestDecideUpdateMode(t *testing.T) {
 			t.Fatalf("version %q = %s", v, m)
 		}
 	}
-	for _, p := range []string{"/opt/homebrew/Cellar/ton618/0.2.1/bin/ton618-daemon", "/usr/bin/ton618-daemon", "/nix/store/abc/bin/ton618-daemon"} {
+	for _, p := range []string{"/opt/homebrew/Cellar/galaxia/0.2.1/bin/galaxia-daemon", "/usr/bin/galaxia-daemon", "/nix/store/abc/bin/galaxia-daemon"} {
 		in := base
 		in.Binary = p
 		if m, _, _ := decideUpdateMode(in); m != modeManaged {
@@ -110,14 +110,14 @@ func newFakeRelease(t *testing.T, version string, asset []byte) *fakeRelease {
 	t.Helper()
 	f := &fakeRelease{version: version, asset: asset}
 	sum := sha256.Sum256(asset)
-	f.sums = hex.EncodeToString(sum[:]) + "  " + selfupdate.AssetName("ton618", "linux", "amd64") + "\n"
+	f.sums = hex.EncodeToString(sum[:]) + "  " + selfupdate.AssetName("galaxia", "linux", "amd64") + "\n"
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch r.URL.Path {
 		case "/api/daemon/release":
 			fmt.Fprintf(w, `{"source":"server","version":%q,"assetName":%q,"url":%q,"checksumsUrl":%q,"sha256":%q}`,
-				f.version, selfupdate.AssetName("ton618", "linux", "amd64"), f.srv.URL+"/downloads/daemon/bin", f.srv.URL+"/downloads/daemon/sums", f.digest)
+				f.version, selfupdate.AssetName("galaxia", "linux", "amd64"), f.srv.URL+"/downloads/daemon/bin", f.srv.URL+"/downloads/daemon/sums", f.digest)
 		case "/downloads/daemon/bin":
 			f.downloads++
 			_, _ = w.Write(f.asset)
@@ -143,7 +143,7 @@ type testUpdater struct {
 func newTestUpdater(t *testing.T, server string, current string) testUpdater {
 	t.Helper()
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "ton618-daemon")
+	bin := filepath.Join(dir, "galaxia-daemon")
 	if err := os.WriteFile(bin, []byte("old binary "+current), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestSelfUpdateInstallsVerifiedRelease(t *testing.T) {
 
 func TestSelfUpdateChecksumMismatchNoSwap(t *testing.T) {
 	rel := newFakeRelease(t, "v0.2.2", []byte("daemon v0.2.2"))
-	rel.sums = strings.Repeat("0", 64) + "  " + selfupdate.AssetName("ton618", "linux", "amd64") + "\n"
+	rel.sums = strings.Repeat("0", 64) + "  " + selfupdate.AssetName("galaxia", "linux", "amd64") + "\n"
 	tu := newTestUpdater(t, rel.srv.URL, "v0.2.1")
 
 	wait := tu.cycle(context.Background(), false)
@@ -291,12 +291,12 @@ func TestSelfUpdateUpToDateAndForeignURLs(t *testing.T) {
 	if last, _ := tu.lastStatus(); last.State != "up_to_date" || rel.downloads != 0 {
 		t.Fatalf("status = %+v downloads = %d", last, rel.downloads)
 	}
-	src := newReleaseSource("https://ton.example")
+	src := newReleaseSource("https://galaxia.example")
 	for url, ok := range map[string]bool{
-		"https://ton.example/downloads/daemon/ton618-daemon-linux-amd64":                true,
-		"https://github.com/SnowingFox/ton618/releases/download/v0.2.2/ton618-daemon-x": true,
-		"http://ton.example/downloads/daemon/x":                                         false,
-		"https://evil.example/ton618-daemon":                                            false,
+		"https://galaxia.example/downloads/daemon/galaxia-daemon-linux-amd64":                true,
+		"https://github.com/SnowingFox/ton618/releases/download/v0.2.2/galaxia-daemon-x": true,
+		"http://galaxia.example/downloads/daemon/x":                                         false,
+		"https://evil.example/galaxia-daemon":                                            false,
 		"https://github.com/SnowingFox/ton618/archive/main.zip":                         false,
 	} {
 		if src.allowed(url) != ok {
@@ -308,12 +308,12 @@ func TestSelfUpdateUpToDateAndForeignURLs(t *testing.T) {
 // A server-hosted build behind a proxy that rewrote Host still downloads from the paired server.
 func TestServerBuildURLsFollowThePairedServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"source":"server","version":"v0.2.2","assetName":"ton618-daemon-linux-amd64","url":"http://internal:8618/downloads/daemon/ton618-daemon-linux-amd64","checksumsUrl":"http://internal:8618/downloads/daemon/ton618-daemon-checksums.txt"}`)
+		fmt.Fprint(w, `{"source":"server","version":"v0.2.2","assetName":"galaxia-daemon-linux-amd64","url":"http://internal:8618/downloads/daemon/galaxia-daemon-linux-amd64","checksumsUrl":"http://internal:8618/downloads/daemon/galaxia-daemon-checksums.txt"}`)
 	}))
 	defer srv.Close()
 	src := newReleaseSource(srv.URL)
 	rel, err := src.latest(context.Background(), "linux", "amd64")
-	if err != nil || rel.URL != srv.URL+"/downloads/daemon/ton618-daemon-linux-amd64" || !src.allowed(rel.URL) || !src.allowed(rel.ChecksumsURL) {
+	if err != nil || rel.URL != srv.URL+"/downloads/daemon/galaxia-daemon-linux-amd64" || !src.allowed(rel.URL) || !src.allowed(rel.ChecksumsURL) {
 		t.Fatalf("rel = %+v, %v", rel, err)
 	}
 }
@@ -321,7 +321,7 @@ func TestServerBuildURLsFollowThePairedServer(t *testing.T) {
 // A server from before TON-198 has no /api/daemon/release: the daemon asks GitHub itself.
 func TestReleaseSourceFallsBackToGitHub(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"tag_name":"v0.2.2","assets":[{"name":"ton618-daemon-linux-amd64","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-linux-amd64"},{"name":"ton618-daemon-checksums.txt","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-checksums.txt"}]}`)
+		fmt.Fprint(w, `{"tag_name":"v0.2.2","assets":[{"name":"galaxia-daemon-linux-amd64","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/galaxia-daemon-linux-amd64"},{"name":"galaxia-daemon-checksums.txt","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/galaxia-daemon-checksums.txt"}]}`)
 	}))
 	defer gh.Close()
 	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized, http.StatusServiceUnavailable} {
@@ -330,7 +330,7 @@ func TestReleaseSourceFallsBackToGitHub(t *testing.T) {
 		src.github.APIBase = gh.URL
 		rel, err := src.latest(context.Background(), "linux", "amd64")
 		old.Close()
-		if err != nil || rel.Version != "v0.2.2" || rel.Source != "github" || rel.AssetName != "ton618-daemon-linux-amd64" {
+		if err != nil || rel.Version != "v0.2.2" || rel.Source != "github" || rel.AssetName != "galaxia-daemon-linux-amd64" {
 			t.Fatalf("HTTP %d: rel = %+v, %v", status, rel, err)
 		}
 	}
@@ -449,7 +449,7 @@ func TestSelfUpdateRollbackWhenNotConnecting(t *testing.T) {
 
 func TestManualRollback(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "ton618-daemon")
+	bin := filepath.Join(dir, "galaxia-daemon")
 	store := &updateStore{path: filepath.Join(dir, "daemon.update.json")}
 	if _, err := manualRollback(bin, store, time.Now); err == nil {
 		t.Fatal("rolled back without a .bak")

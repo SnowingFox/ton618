@@ -726,13 +726,13 @@ func TestGitHubPollTriggersOnAllowedMentionsAndSkipsMarkers(t *testing.T) {
 	ts := func(min int) string { return start.Add(time.Duration(min) * time.Minute).Format(time.RFC3339) }
 	gh.setRoute("repos/acme/app/issues", fmt.Sprintf(`[
 		{"id": 501, "number": 7, "title": "Old bug", "body": "", "html_url": "https://github.com/acme/app/issues/7", "user": {"login": "octo"}, "created_at": "2026-11-01T00:00:00Z", "updated_at": %q},
-		{"id": 502, "number": 8, "title": "@ton618 triage flaky test", "body": "CI fails on main", "html_url": "https://github.com/acme/app/pull/8", "user": {"login": "octo"}, "pull_request": {"url": "x"}, "created_at": %q, "updated_at": %q}
+		{"id": 502, "number": 8, "title": "@galaxia triage flaky test", "body": "CI fails on main", "html_url": "https://github.com/acme/app/pull/8", "user": {"login": "octo"}, "pull_request": {"url": "x"}, "created_at": %q, "updated_at": %q}
 	]`, ts(3), ts(1), ts(1)))
 	gh.setRoute("repos/acme/app/issues/comments", fmt.Sprintf(`[
-		{"id": 1, "body": "@ton618 please look", "html_url": "https://github.com/acme/app/issues/7#issuecomment-1", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
-		{"id": 2, "body": "@ton618 do my bidding", "html_url": "u2", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "mallory"}, "created_at": %q, "updated_at": %q},
-		{"id": 3, "body": "Done. @ton618\n\n<!-- ton618:bot=bot-1 -->", "html_url": "u3", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
-		{"id": 4, "body": "ping @ton618bot", "html_url": "u4", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q}
+		{"id": 1, "body": "@galaxia please look", "html_url": "https://github.com/acme/app/issues/7#issuecomment-1", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
+		{"id": 2, "body": "@galaxia do my bidding", "html_url": "u2", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "mallory"}, "created_at": %q, "updated_at": %q},
+		{"id": 3, "body": "Done. @galaxia\n\n<!-- galaxia:bot=bot-1 -->", "html_url": "u3", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
+		{"id": 4, "body": "ping @galaxiabot", "html_url": "u4", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q}
 	]`, ts(2), ts(2), ts(3), ts(3), ts(4), ts(4), ts(5), ts(5)))
 
 	if err := r.pollRepo(context.Background(), "acme/app"); err != nil {
@@ -750,7 +750,7 @@ func TestGitHubPollTriggersOnAllowedMentionsAndSkipsMarkers(t *testing.T) {
 		t.Fatalf("unexpected PR message %q", pr)
 	}
 	comment := sender.sends[1].message
-	if !strings.Contains(comment, `Comment on issue acme/app#7 "Old bug" (https://github.com/acme/app/issues/7):`) || !strings.Contains(comment, "@ton618 please look") {
+	if !strings.Contains(comment, `Comment on issue acme/app#7 "Old bug" (https://github.com/acme/app/issues/7):`) || !strings.Contains(comment, "@galaxia please look") {
 		t.Fatalf("unexpected comment message %q", comment)
 	}
 	if got := r.state.Repos["acme/app"]; !got.Equal(start.Add(5 * time.Minute)) {
@@ -783,7 +783,7 @@ func TestGitHubPollTriggersOnAllowedMentionsAndSkipsMarkers(t *testing.T) {
 	}
 	var body struct{ Body string }
 	_ = json.Unmarshal([]byte(posts[0].stdin), &body)
-	if body.Body != "Looking into it.\n\n<!-- ton618:bot=bot-1 -->" || !HasGitHubMarker(body.Body) {
+	if body.Body != "Looking into it.\n\n<!-- galaxia:bot=bot-1 -->" || !HasGitHubMarker(body.Body) {
 		t.Fatalf("reply body %q", body.Body)
 	}
 	if res.URL == "" || res.ExternalMessageID == "" {
@@ -819,16 +819,16 @@ func TestGitHubFailedDeliveryHoldsCursor(t *testing.T) {
 
 func TestGitHubTriggerAndRepoNormalization(t *testing.T) {
 	cases := map[string]bool{
-		"@ton618 look":        true,
+		"@galaxia look":        true,
 		"hey @TON618, please": true,
-		"(@ton618)":           true,
-		"@ton618bot":          false,
-		"me@ton618":           false, // email-like text is not a mention
-		"x@ton618-y":          false,
+		"(@galaxia)":           true,
+		"@galaxiabot":          false,
+		"me@galaxia":           false, // email-like text is not a mention
+		"x@galaxia-y":          false,
 		"nothing here":        false,
 	}
 	for body, want := range cases {
-		if got := containsTrigger(body, "@ton618"); got != want {
+		if got := containsTrigger(body, "@galaxia"); got != want {
 			t.Errorf("containsTrigger(%q) = %v, want %v", body, got, want)
 		}
 	}

@@ -57,7 +57,7 @@ func TestContinuityStoresPostgresIntegration(t *testing.T) {
 	if o, err := store.GetThreadSessionOrigin(ctx, thr.ID); err != nil || o != nil {
 		t.Fatalf("empty origin: %+v %v", o, err)
 	}
-	origin := protocol.SessionOrigin{Harness: protocol.HarnessCodex, SessionID: "01a278a1-3885", TargetID: db.DefaultLocalTargetID, Cwd: "/repo", ConfigDir: "/home/u/.ton618/codex-subscriptions/x", LastTurnID: "turn-45"}
+	origin := protocol.SessionOrigin{Harness: protocol.HarnessCodex, SessionID: "01a278a1-3885", TargetID: db.DefaultLocalTargetID, Cwd: "/repo", ConfigDir: "/home/u/.galaxia/codex-subscriptions/x", LastTurnID: "turn-45"}
 	if err := store.PutThreadSessionOrigin(ctx, thr.ID, origin); err != nil {
 		t.Fatalf("PutThreadSessionOrigin: %v", err)
 	}

@@ -265,7 +265,7 @@ type ProvisionUserInput struct {
 	GitHubLogin     string
 	WorkspaceName   string
 	// IsMock provisions a developer mock sign-in user and personal workspace (is_mock; the
-	// email must be in the reserved @mock.ton618.test domain, Provider a mock_* provider).
+	// email must be in the reserved @mock.galaxia.test domain, Provider a mock_* provider).
 	IsMock bool
 }
 

@@ -40,7 +40,7 @@ export interface AutomationRun {
   triggerKind: string;
   status: AutomationRunStatus;
   reason?: string;
-  /** How many scheduled times this one run covers (missed while ton618 was offline). */
+  /** How many scheduled times this one run covers (missed while galaxia was offline). */
   folded?: number;
   scheduledFor?: string;
   threadId?: string;

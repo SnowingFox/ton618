@@ -4,7 +4,7 @@ description: A repository on a target with defaults for new threads, system inst
 icon: Folder
 ---
 
-A **project** is a repository ton618 knows about: where it lives (a target and a directory, or a GitHub repository to clone), and the defaults every thread started in it inherits. Projects group threads in the sidebar, own [issues](/docs/agent/issues) under their prefix, and carry the [environment](/docs/workspace/environments) cloud machines boot with.
+A **project** is a repository galaxia knows about: where it lives (a target and a directory, or a GitHub repository to clone), and the defaults every thread started in it inherits. Projects group threads in the sidebar, own [issues](/docs/agent/issues) under their prefix, and carry the [environment](/docs/workspace/environments) cloud machines boot with.
 
 Projects keep the order you give them; they never reorder because a thread became active.
 
@@ -14,9 +14,9 @@ Projects keep the order you give them; they never reorder because a thread becam
 
 <Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
 
-1. **Repository**: the repositories the ton618 GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
+1. **Repository**: the repositories the galaxia GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
 2. **Branch** and **Name** fill themselves in from the repository.
-3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional), into `~/.ton618/workbench/<owner>/<repo>` (see [Where repositories are cloned](#where-repositories-are-cloned)).
+3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional), into `~/.galaxia/workbench/<owner>/<repo>` (see [Where repositories are cloned](#where-repositories-are-cloned)).
 
 | State | What you see |
 | --- | --- |
@@ -35,10 +35,10 @@ Projects keep the order you give them; they never reorder because a thread becam
 A cloud project's README, commits, files, pull requests and GitHub issues come from GitHub through the app, so the project page works with no device online. When a device project's device is offline, the page says so and offers **Use a cloud machine**.
 
 ```bash
-ton projects create --repo-url https://github.com/acme/api.git            # cloud project
-ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
-ton projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.ton618/workbench/acme/api
-ton projects create --name stack --folder ~/code/web --folder ~/code/api --target my-laptop            # one project, two folders
+galaxia projects create --repo-url https://github.com/acme/api.git            # cloud project
+galaxia projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
+galaxia projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.galaxia/workbench/acme/api
+galaxia projects create --name stack --folder ~/code/web --folder ~/code/api --target my-laptop            # one project, two folders
 ```
 
 ## Several folders
@@ -62,10 +62,10 @@ Every agent's brief also lists them with absolute paths, for example *This proje
 A single-folder project looks and works exactly as before; its Folders card has one row.
 
 ```bash
-ton projects folders list stack
-ton projects folders add stack ~/code/docs
-ton projects folders set-primary stack api     # threads start in api from now on
-ton projects folders remove stack docs         # files stay
+galaxia projects folders list stack
+galaxia projects folders add stack ~/code/docs
+galaxia projects folders set-primary stack api     # threads start in api from now on
+galaxia projects folders remove stack docs         # files stay
 ```
 
 ## Several machines
@@ -74,20 +74,20 @@ A project can also live on more than one of your machines: **Projects → ▸ �
 
 ## Where repositories are cloned
 
-When ton618 clones a project's repository onto one of your own devices (a paired computer, an SSH host, or the computer running the server), it goes under the **workbench**:
+When galaxia clones a project's repository onto one of your own devices (a paired computer, an SSH host, or the computer running the server), it goes under the **workbench**:
 
 ```text
-~/.ton618/
-  workbench/<owner>/<repo>    # repositories ton618 cloned, e.g. ~/.ton618/workbench/acme/web
+~/.galaxia/
+  workbench/<owner>/<repo>    # repositories galaxia cloned, e.g. ~/.galaxia/workbench/acme/web
   worktrees/...               # one worktree per thread branch (unchanged)
 ```
 
 - `<owner>/<repo>` comes from the repository's remote (`github.com/acme/web` → `acme/web`). A remote without an owner uses the project name.
 - `~` means the home directory **on the device**, so on Windows (WSL) it is your Linux home.
-- A **Folder** project (a directory you picked) stays exactly where it is; ton618 never clones or moves it.
+- A **Folder** project (a directory you picked) stays exactly where it is; galaxia never clones or moves it.
 - Cloud machines keep their checkouts in `/workspace/<name>`.
 
-**Existing checkouts are kept.** If a device already has the project's repository at its older location (`~/<name>`), ton618 keeps using it there and records the path, rather than cloning again. Nothing is moved, and your branches, stashes and uncommitted work stay as they are. Only new clones go to the workbench. To move an old checkout yourself, move the folder and then the thread worktrees with `git worktree repair`.
+**Existing checkouts are kept.** If a device already has the project's repository at its older location (`~/<name>`), galaxia keeps using it there and records the path, rather than cloning again. Nothing is moved, and your branches, stashes and uncommitted work stay as they are. Only new clones go to the workbench. To move an old checkout yourself, move the folder and then the thread worktrees with `git worktree repair`.
 
 ## While a repository gets ready
 
@@ -102,7 +102,7 @@ The first time a thread runs where the project isn't checked out yet, setting up
 
 A new thread whose repository is still cloning shows the same line on its own until you send a message.
 
-The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. Private GitHub repositories clone with the ton618 GitHub App's short-lived token for that one repository, so the device needs no git login of its own.
+The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. Private GitHub repositories clone with the galaxia GitHub App's short-lived token for that one repository, so the device needs no git login of its own.
 
 ## Project page
 
@@ -129,9 +129,9 @@ Threads created in a project start with its harness, model and route unless you 
 ## CLI
 
 ```bash
-ton projects list
-ton projects update my-app --harness codex --model gpt-6.2-sol
-ton projects delete my-app --yes
+galaxia projects list
+galaxia projects update my-app --harness codex --model gpt-6.2-sol
+galaxia projects delete my-app --yes
 ```
 
-Full reference: [`ton projects`](/docs/cli/projects).
+Full reference: [`galaxia projects`](/docs/cli/projects).

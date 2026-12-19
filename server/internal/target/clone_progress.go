@@ -103,8 +103,8 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 	auth := ""
 	read := ""
 	if strings.TrimSpace(req.Token) != "" {
-		helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TON618_CLONE_TOKEN"; }; f`
-		read = "IFS= read -r TON618_CLONE_TOKEN || exit 3\nexport TON618_CLONE_TOKEN\n"
+		helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GALAXIA_CLONE_TOKEN"; }; f`
+		read = "IFS= read -r GALAXIA_CLONE_TOKEN || exit 3\nexport GALAXIA_CLONE_TOKEN\n"
 		auth = " -c credential.helper= -c credential.helper=" + ShellQuote(helper)
 	}
 	return fmt.Sprintf(`%sdest=%s
@@ -119,7 +119,7 @@ if [ -e "$dest" ]; then
 fi
 parent=$(dirname -- "$dest")
 mkdir -p -- "$parent" || exit 1
-tmp=$(mktemp -d "${parent%%/}/.ton618-clone-XXXXXX") || exit 1
+tmp=$(mktemp -d "${parent%%/}/.galaxia-clone-XXXXXX") || exit 1
 lock=""
 cleanup() {
   [ -n "$lock" ] && rmdir -- "$lock" 2>/dev/null || true
@@ -131,7 +131,7 @@ trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 trap 'cleanup; exit 129' HUP
 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$tmp/repo" >/dev/null || exit $?
-lk="${dest}.ton618-lock"
+lk="${dest}.galaxia-lock"
 i=0
 while :; do
   if mkdir -- "$lk" 2>/dev/null; then

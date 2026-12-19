@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { BtwQuestionInput, TurnAttachment } from "@ton618/core";
+import type { BtwQuestionInput, TurnAttachment } from "@galaxia/core";
 import {
   IMAGE_ONLY_QUESTION,
   SIDE_CHAT_MAX_PER_THREAD,

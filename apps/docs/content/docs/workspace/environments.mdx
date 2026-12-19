@@ -1,10 +1,10 @@
 ---
 title: Environments
-description: The project's machine environment, kept in .ton618/setup.json, with versions, startup tasks, commands and prebuilt snapshots.
+description: The project's machine environment, kept in .galaxia/setup.json, with versions, startup tasks, commands and prebuilt snapshots.
 icon: Hexagon
 ---
 
-An **environment** tells cloud machines how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Edit it in the project's **Environment** tab, or keep it in the repository as `.ton618/setup.json`.
+An **environment** tells cloud machines how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Edit it in the project's **Environment** tab, or keep it in the repository as `.galaxia/setup.json`.
 
 ## The Environment tab
 
@@ -16,7 +16,7 @@ An **environment** tells cloud machines how to get a project ready to work: whic
 | **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
 | **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
 | **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |
-| **Environment variables** | Non-secret `KEY=value` lines loaded into setup scripts, startup tasks and the agent's shell. `TON618_*` keys are reserved. |
+| **Environment variables** | Non-secret `KEY=value` lines loaded into setup scripts, startup tasks and the agent's shell. `GALAXIA_*` keys are reserved. |
 | **Snapshots** | Prebuild a machine image so new machines boot ready (below). |
 
 Saving creates a new **version** with an optional note.
@@ -25,7 +25,7 @@ Saving creates a new **version** with an optional note.
 
 The repository file covers the scripts, timeouts, startup tasks and commands. Size, repositories, environment variables and snapshot settings stay in the app.
 
-```json title=".ton618/setup.json"
+```json title=".galaxia/setup.json"
 {
   "format_version": 1,
   "scripts": {
@@ -58,25 +58,25 @@ Unknown fields are rejected, and the file may be at most 256 KB (64 KB per scrip
 ## Versions and sync
 
 ```bash
-ton env show                                      # repos, scripts, startup, commands, prebuild state
-ton env export --out .ton618/setup.json           # write the current spec into the repo
-ton env edit --file .ton618/setup.json --note "add redis"   # validate and save a new version
-ton env versions                                  # history (* = current)
-ton env rollback 3                                # make version 3 current again
-ton env sync                                      # re-read setup.json from the default branch
+galaxia env show                                      # repos, scripts, startup, commands, prebuild state
+galaxia env export --out .galaxia/setup.json           # write the current spec into the repo
+galaxia env edit --file .galaxia/setup.json --note "add redis"   # validate and save a new version
+galaxia env versions                                  # history (* = current)
+galaxia env rollback 3                                # make version 3 current again
+galaxia env sync                                      # re-read setup.json from the default branch
 ```
 
 ## Snapshots (prebuilds)
 
-With **Snapshot this environment** on, ton618 builds a machine image ahead of time: a temporary build machine clones the repositories, runs `initialize`, is scrubbed of secrets, and is snapshotted. New machines then boot from the snapshot instead of starting cold.
+With **Snapshot this environment** on, galaxia builds a machine image ahead of time: a temporary build machine clones the repositories, runs `initialize`, is scrubbed of secrets, and is snapshotted. New machines then boot from the snapshot instead of starting cold.
 
-A build is keyed by the base image, repository commits, environment version, disk tier and provider, so identical inputs never rebuild. An hourly check (`TON618_PREBUILD_CHECK_EVERY`) rebuilds when commits, setup or size change; enabling snapshots does not build right away. **Also snapshot smaller machine sizes** builds one image per disk tier. A failed build leaves the previous snapshot serving, and build history keeps each phase's log.
+A build is keyed by the base image, repository commits, environment version, disk tier and provider, so identical inputs never rebuild. An hourly check (`GALAXIA_PREBUILD_CHECK_EVERY`) rebuilds when commits, setup or size change; enabling snapshots does not build right away. **Also snapshot smaller machine sizes** builds one image per disk tier. A failed build leaves the previous snapshot serving, and build history keeps each phase's log.
 
 ```bash
-ton env prebuild --wait          # build now and wait
-ton env prebuild --test --wait   # a test build that never becomes current
-ton env prebuilds
-ton env prebuild-log <id>
+galaxia env prebuild --wait          # build now and wait
+galaxia env prebuild --test --wait   # a test build that never becomes current
+galaxia env prebuilds
+galaxia env prebuild-log <id>
 ```
 
-Full reference: [`ton env`](/docs/cli/env).
+Full reference: [`galaxia env`](/docs/cli/env).

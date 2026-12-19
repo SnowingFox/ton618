@@ -1,4 +1,4 @@
-import type { Thread, WhoAmI } from "@ton618/core";
+import type { Thread, WhoAmI } from "@galaxia/core";
 
 /** Who is looking, as far as thread ownership goes. */
 export type ThreadViewer = Pick<WhoAmI, "kind" | "userId"> | null | undefined;

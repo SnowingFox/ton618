@@ -39,7 +39,7 @@ func (f *integrationFixture) assertNoGitHubToken(session string) {
 
 // The reported attack: bob (attacker) starts a connect and sends the URL to carol (victim, who
 // authorized the app before, so GitHub sends her straight back). Neither her browser without a
-// ton618 session, nor with her own session, nor a replay of GitHub's return URL may put her
+// galaxia session, nor with her own session, nor a replay of GitHub's return URL may put her
 // GitHub token on bob's account or link her installation into bob's workspace.
 func TestIntegrationsGitHubConnectLinkForwardedToAnotherBrowserStoresNothing(t *testing.T) {
 	f := newIntegrationFixture(t)
@@ -49,7 +49,7 @@ func TestIntegrationsGitHubConnectLinkForwardedToAnotherBrowserStoresNothing(t *
 	if handoff.Host != "localhost:5178" || strings.Contains(handoff.String(), "code_challenge") {
 		t.Fatalf("connect URL: %s", handoff)
 	}
-	// Victim's browser, not signed in to ton618: sign in first (jwt), no binding cookie.
+	// Victim's browser, not signed in to galaxia: sign in first (jwt), no binding cookie.
 	victim := &browser{}
 	rec := f.get(victim, handoff.RequestURI())
 	if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), "/signin?return=") || len(victim.jar) != 0 {

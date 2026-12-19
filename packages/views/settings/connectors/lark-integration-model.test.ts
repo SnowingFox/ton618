@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Connector } from "@ton618/core";
+import type { Connector } from "@galaxia/core";
 import {
   LARK_PROFILE_SCOPES,
   LARK_REQUIRED_SCOPES,
@@ -128,7 +128,7 @@ describe("larkQrPhase (TON-72)", () => {
     expect(larkQrPhase({ started: true, session: pending, lost: true })).toBe("error");
   });
   test("reach copy names the bot", () => {
-    expect(larkReachCopy("ton618 · TON 618")).toBe("DM ton618 · TON 618, or @ton618 · TON 618 in a group");
+    expect(larkReachCopy("galaxia · Galaxia")).toBe("DM galaxia · Galaxia, or @galaxia · Galaxia in a group");
     expect(larkReachCopy(undefined)).toBe("DM the bot, or @the bot in a group");
   });
   test("scan status flips to authorizing once the app exists", () => {

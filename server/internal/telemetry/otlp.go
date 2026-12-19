@@ -62,7 +62,7 @@ func NewOTLPSink(ctx context.Context, endpoint, serviceVersion string, opts PGSi
 	w := &otlpWriter{
 		exporter: exp,
 		res: resource.NewSchemaless(
-			attribute.String("service.name", "ton618-server"),
+			attribute.String("service.name", "galaxia-server"),
 			attribute.String("service.version", serviceVersion),
 		),
 		scope: instrumentation.Scope{Name: "github.com/SnowingFox/ton618/server/internal/telemetry"},

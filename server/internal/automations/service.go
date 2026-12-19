@@ -537,7 +537,7 @@ func FormatRunMessage(a db.AutomationRecord, in LaunchInput) string {
 	}
 	sb.WriteString("\n")
 	if in.Folded > 1 {
-		sb.WriteString(fmt.Sprintf("(%d scheduled runs came due while ton618 was offline; this one run covers them.)\n", in.Folded))
+		sb.WriteString(fmt.Sprintf("(%d scheduled runs came due while galaxia was offline; this one run covers them.)\n", in.Folded))
 	}
 	if p := strings.TrimSpace(a.Preflight); p != "" {
 		sb.WriteString("Run only when: " + p + "\nCheck that first. If it does not hold, reply with one line `" + SkipMarker + " <short reason>` and stop.\n")
@@ -648,7 +648,7 @@ func ValidateWakeTime(fireAt, now time.Time) error {
 	return nil
 }
 
-// ScheduleWakeup stores a pending wake-up (timers from `ton wake`, one-off outcome checks).
+// ScheduleWakeup stores a pending wake-up (timers from `galaxia wake`, one-off outcome checks).
 func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.ThreadWakeup, error) {
 	if strings.TrimSpace(in.ThreadID) == "" {
 		return protocol.ThreadWakeup{}, errors.New("a wake-up needs a thread")

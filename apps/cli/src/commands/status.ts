@@ -1,16 +1,16 @@
-import { Ton618ApiError, type HealthResponse } from '@ton618/core/api';
+import { GalaxiaApiError, type HealthResponse } from '@galaxia/core/api';
 import type {
   BackgroundJob,
   FleetSummary,
   GatewayRelayStatus,
   MachineDetail,
   NodeInfo,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import { countMachinesByStatus, formatMachineStatusCounts } from '../ui/cloud';
 import { formatStatus, shortId } from '../ui/format';
 
@@ -33,7 +33,7 @@ export const formatHealthText = (
   const badge = formatStatus(health.status || (health.ok ? 'ok' : 'error'), colorize);
   const ver = health.version ? ` v${health.version}` : '';
   const time = health.time ? ` (${health.time})` : '';
-  return `ton618-server ${badge}${ver} @ ${apiUrl}${time}`;
+  return `galaxia-server ${badge}${ver} @ ${apiUrl}${time}`;
 };
 
 export const formatStatusText = (
@@ -120,15 +120,15 @@ export const formatStatusText = (
 
 /**
  * Machines for the status overview. Servers without the machines API (404) or where the
- * caller may not list machines (401/403) leave the line out instead of failing `ton status`.
+ * caller may not list machines (401/403) leave the line out instead of failing `galaxia status`.
  */
 const listMachinesIfAvailable = async (
-  client: ReturnType<TonCommandRuntime['createClient']>
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>
 ): Promise<MachineDetail[] | undefined> => {
   try {
     return await client.listMachines();
   } catch (error) {
-    if (error instanceof Ton618ApiError && [401, 403, 404, 501].includes(error.status)) {
+    if (error instanceof GalaxiaApiError && [401, 403, 404, 501].includes(error.status)) {
       return undefined;
     }
     throw error;
@@ -137,7 +137,7 @@ const listMachinesIfAvailable = async (
 
 export const runHealthCommand = async (
   options: GlobalCliOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   const apiUrl = runtime.resolveApiUrl(options);
@@ -157,7 +157,7 @@ export const runHealthCommand = async (
 
 export const runStatusCommand = async (
   options: GlobalCliOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   const apiUrl = runtime.resolveApiUrl(options);
@@ -195,10 +195,10 @@ export const runStatusCommand = async (
 
 export const registerStatusCommands = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
-    .command('health', 'Check ton618-server liveness and version')
+    .command('health', 'Check galaxia-server liveness and version')
     .action((options: GlobalCliOptions) => runHealthCommand(options, runtime));
 
   cli

@@ -28,14 +28,14 @@ the target's own `GitOps`, or builds one from `t.ExecOnce`.
 
 `node.NodeRuntime` (node/node.go) is a machine or daemon that can build and run targets:
 
-- `EmbeddedLocalNode`: in-process, the ton618 server's own machine (`local-node`).
-  `TON618_EMBEDDED_LOCAL_NODE=false` disables it, e.g. for a cloud server with no workspace.
-- `RemoteDaemonNode`: a `ton618-daemon` connected over `/ws/nodes`. Every exec, file read and
+- `EmbeddedLocalNode`: in-process, the galaxia server's own machine (`local-node`).
+  `GALAXIA_EMBEDDED_LOCAL_NODE=false` disables it, e.g. for a cloud server with no workspace.
+- `RemoteDaemonNode`: a `galaxia-daemon` connected over `/ws/nodes`. Every exec, file read and
   HTTP proxy call goes through the tunnel.
 
 `NodeHub` holds the connected nodes. Cloud and local targets coexist: each target row has a
 `node_id`, and a laptop, a cloud VM and a CN devbox are all just nodes. A local devbox running
-`ton618-daemon` is another node; its `local` targets are "local" to the devbox, not to the
+`galaxia-daemon` is another node; its `local` targets are "local" to the devbox, not to the
 server.
 
 ## Resolving a target's node
@@ -66,9 +66,9 @@ the default node, and an unknown id is unavailable.
    (gitwatch checks `kind == local && rt.Info().Embedded` before reading `.git` directly).
 2. **Worktree roots are per target kind and expanded by the target's shell**
    (`WorktreeRootForKind`):
-   - `local` on the embedded node: `TON618_WORKTREE_ROOT`, default `~/.ton618/worktrees`.
-   - `ssh` and daemon-hosted targets: `~/.ton618/worktrees` on that host.
-   - `docker`: `/tmp/ton618-worktrees` inside the container.
+   - `local` on the embedded node: `GALAXIA_WORKTREE_ROOT`, default `~/.galaxia/worktrees`.
+   - `ssh` and daemon-hosted targets: `~/.galaxia/worktrees` on that host.
+   - `docker`: `/tmp/galaxia-worktrees` inside the container.
 
    The layout is `<root>/<repo>/<sanitized-branch>[-N]`. The server never pre-expands `~`.
 3. **Unreachable node → 503, no silent local fallback.** If the node is down, the request

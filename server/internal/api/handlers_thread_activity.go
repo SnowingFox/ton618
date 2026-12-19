@@ -42,7 +42,7 @@ func (s *Server) loadAccessibleThreadRef(w http.ResponseWriter, r *http.Request,
 	return th, true
 }
 
-// handleGetThreadActivity is GET /api/threads/{id}/activity (`ton threads peek`): a compact
+// handleGetThreadActivity is GET /api/threads/{id}/activity (`galaxia threads peek`): a compact
 // summary of what a thread is doing now. {id} may be a thread id or code (TH-12). It reads the
 // latest turn only, never tool outputs, and finds the branch PR without calling GitHub.
 func (s *Server) handleGetThreadActivity(w http.ResponseWriter, r *http.Request) {

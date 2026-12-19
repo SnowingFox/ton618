@@ -14,8 +14,8 @@ import (
 
 func testSpec(dir string) serviceSpec {
 	return serviceSpec{
-		Label:      "ai.ton618.daemon.test",
-		Binary:     "/opt/homebrew/bin/ton618-daemon",
+		Label:      "ai.galaxia.daemon.test",
+		Binary:     "/opt/homebrew/bin/galaxia-daemon",
 		ConfigPath: filepath.Join(dir, "daemon.json"),
 		LogPath:    filepath.Join(dir, "logs", "daemon.log"),
 		Home:       "/Users/me",
@@ -28,8 +28,8 @@ func TestLaunchdPlist(t *testing.T) {
 	spec.Env["HTTPS_PROXY"] = "http://a&b<c>"
 	got := launchdPlist(spec)
 	for _, want := range []string{
-		"<key>Label</key>\n\t<string>ai.ton618.daemon.test</string>",
-		"<string>/opt/homebrew/bin/ton618-daemon</string>\n\t\t<string>run</string>\n\t\t<string>--config</string>\n\t\t<string>/tmp/x/daemon.json</string>\n\t\t<string>--service</string>\n\t\t<string>ai.ton618.daemon.test</string>",
+		"<key>Label</key>\n\t<string>ai.galaxia.daemon.test</string>",
+		"<string>/opt/homebrew/bin/galaxia-daemon</string>\n\t\t<string>run</string>\n\t\t<string>--config</string>\n\t\t<string>/tmp/x/daemon.json</string>\n\t\t<string>--service</string>\n\t\t<string>ai.galaxia.daemon.test</string>",
 		"<key>RunAtLoad</key>\n\t<true/>",
 		"<key>KeepAlive</key>\n\t<true/>",
 		"<key>StandardOutPath</key>\n\t<string>/tmp/x/logs/daemon.log</string>",
@@ -56,17 +56,17 @@ func TestLaunchdPlist(t *testing.T) {
 }
 
 func TestSystemdUnit(t *testing.T) {
-	spec := testSpec("/home/me/.ton618")
-	spec.Binary = "/home/me/.local/bin/ton618-daemon"
+	spec := testSpec("/home/me/.galaxia")
+	spec.Binary = "/home/me/.local/bin/galaxia-daemon"
 	spec.Env["X"] = `a "b" 100% $HOME`
 	user := systemdUnit(spec, true, false)
 	for _, want := range []string{
-		`ExecStart="/home/me/.local/bin/ton618-daemon" "run" "--config" "/home/me/.ton618/daemon.json" "--service" "ai.ton618.daemon.test"`,
+		`ExecStart="/home/me/.local/bin/galaxia-daemon" "run" "--config" "/home/me/.galaxia/daemon.json" "--service" "ai.galaxia.daemon.test"`,
 		"Restart=always\n",
 		"RestartSec=5\n",
 		"StartLimitIntervalSec=0\n",
-		"StandardOutput=append:/home/me/.ton618/logs/daemon.log\n",
-		"StandardError=append:/home/me/.ton618/logs/daemon.log\n",
+		"StandardOutput=append:/home/me/.galaxia/logs/daemon.log\n",
+		"StandardError=append:/home/me/.galaxia/logs/daemon.log\n",
 		"WantedBy=default.target\n",
 		`Environment="X=a \"b\" 100%% $$HOME"`,
 		`Environment="PATH=/opt/homebrew/bin:/usr/bin"`,
@@ -82,17 +82,17 @@ func TestSystemdUnit(t *testing.T) {
 	if sys := systemdUnit(spec, true, true); !strings.Contains(sys, "WantedBy=multi-user.target") {
 		t.Error("root install must be wanted by multi-user.target")
 	}
-	if systemdUnitName(defaultServiceLabel) != "ton618-daemon.service" || systemdUnitName("t.x") != "t.x.service" {
+	if systemdUnitName(defaultServiceLabel) != "galaxia-daemon.service" || systemdUnitName("t.x") != "t.x.service" {
 		t.Error("unit names")
 	}
 }
 
 func TestServiceLabelAndLogPath(t *testing.T) {
-	t.Setenv("TON618_SERVICE_LABEL", "")
+	t.Setenv("GALAXIA_SERVICE_LABEL", "")
 	if serviceLabel("") != defaultServiceLabel || serviceLabel(" x.y ") != "x.y" {
 		t.Error("serviceLabel default/flag")
 	}
-	t.Setenv("TON618_SERVICE_LABEL", "env.label")
+	t.Setenv("GALAXIA_SERVICE_LABEL", "env.label")
 	if serviceLabel("") != "env.label" {
 		t.Error("serviceLabel env")
 	}
@@ -102,16 +102,16 @@ func TestServiceLabelAndLogPath(t *testing.T) {
 		}
 	}
 	t.Setenv("XDG_STATE_HOME", "")
-	if got := logPathFor("darwin", "/Users/me", defaultServiceLabel, false); got != "/Users/me/Library/Logs/ton618/daemon.log" {
+	if got := logPathFor("darwin", "/Users/me", defaultServiceLabel, false); got != "/Users/me/Library/Logs/galaxia/daemon.log" {
 		t.Errorf("darwin log = %s", got)
 	}
-	if got := logPathFor("darwin", "/Users/me", "t.x", false); got != "/Users/me/Library/Logs/ton618/t.x.log" {
+	if got := logPathFor("darwin", "/Users/me", "t.x", false); got != "/Users/me/Library/Logs/galaxia/t.x.log" {
 		t.Errorf("darwin test-label log = %s", got)
 	}
-	if got := logPathFor("linux", "/home/me", defaultServiceLabel, false); got != "/home/me/.local/state/ton618/daemon.log" {
+	if got := logPathFor("linux", "/home/me", defaultServiceLabel, false); got != "/home/me/.local/state/galaxia/daemon.log" {
 		t.Errorf("linux log = %s", got)
 	}
-	if got := logPathFor("linux", "/root", defaultServiceLabel, true); got != "/var/log/ton618/daemon.log" {
+	if got := logPathFor("linux", "/root", defaultServiceLabel, true); got != "/var/log/galaxia/daemon.log" {
 		t.Errorf("root log = %s", got)
 	}
 }
@@ -158,7 +158,7 @@ func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
 	}
 	switch args[0] {
 	case "print":
-		if strings.HasSuffix(args[1], "/ai.ton618.daemon.test") {
+		if strings.HasSuffix(args[1], "/ai.galaxia.daemon.test") {
 			if !f.loaded {
 				return "", errors.New("not loaded")
 			}
@@ -167,9 +167,9 @@ func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
 		return "", nil // the domain exists
 	case "print-disabled":
 		if f.disabled {
-			return `"ai.ton618.daemon.test" => disabled`, nil
+			return `"ai.galaxia.daemon.test" => disabled`, nil
 		}
-		return `"ai.ton618.daemon.test" => enabled`, nil
+		return `"ai.galaxia.daemon.test" => enabled`, nil
 	case "bootstrap":
 		f.loaded = true
 	case "bootout":
@@ -201,7 +201,7 @@ func (f *fakeLaunchctl) count(prefix string) int {
 func TestLaunchdInstallIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeLaunchctl{}
-	m := &launchdManager{label: "ai.ton618.daemon.test", agentsDir: filepath.Join(dir, "LaunchAgents"), uid: 501, domain: "gui/501", run: fake.run, sleep: func(time.Duration) {}}
+	m := &launchdManager{label: "ai.galaxia.daemon.test", agentsDir: filepath.Join(dir, "LaunchAgents"), uid: 501, domain: "gui/501", run: fake.run, sleep: func(time.Duration) {}}
 	spec := testSpec(dir)
 
 	changed, err := m.Install(spec)
@@ -229,7 +229,7 @@ func TestLaunchdInstallIdempotent(t *testing.T) {
 	}
 
 	// A new binary path (upgrade to another location): rewritten and reloaded.
-	spec.Binary = "/usr/local/bin/ton618-daemon"
+	spec.Binary = "/usr/local/bin/galaxia-daemon"
 	if changed, err = m.Install(spec); err != nil || !changed {
 		t.Fatalf("changed install: changed=%v err=%v", changed, err)
 	}
@@ -324,14 +324,14 @@ func (f *fakeSystemctl) run(name string, args ...string) (string, error) {
 func TestSystemdInstallIdempotentAndLinger(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeSystemctl{linger: "no", lingerE: errors.New("access denied")}
-	m := &systemdManager{label: "ai.ton618.daemon.test", unitDir: filepath.Join(dir, "systemd", "user"), user: "me", appendLogs: true, run: fake.run}
+	m := &systemdManager{label: "ai.galaxia.daemon.test", unitDir: filepath.Join(dir, "systemd", "user"), user: "me", appendLogs: true, run: fake.run}
 	spec := testSpec(dir)
 
 	changed, err := m.Install(spec)
 	if err != nil || !changed {
 		t.Fatalf("install: %v %v", changed, err)
 	}
-	want := []string{"systemctl --user daemon-reload", "systemctl --user enable ai.ton618.daemon.test.service", "systemctl --user restart ai.ton618.daemon.test.service"}
+	want := []string{"systemctl --user daemon-reload", "systemctl --user enable ai.galaxia.daemon.test.service", "systemctl --user restart ai.galaxia.daemon.test.service"}
 	for _, w := range want {
 		found := false
 		for _, c := range fake.calls {
@@ -424,7 +424,7 @@ func TestStateFileAndLock(t *testing.T) {
 
 func TestBinaryWatcherWaitsForIdle(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "ton618-daemon")
+	bin := filepath.Join(dir, "galaxia-daemon")
 	if err := os.WriteFile(bin, []byte("v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestBinaryWatcherWaitsForIdle(t *testing.T) {
 
 func TestBinaryWatcherSkipsBrokenBinary(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "ton618-daemon")
+	bin := filepath.Join(dir, "galaxia-daemon")
 	_ = os.WriteFile(bin, []byte("v1"), 0o755)
 	var restarted bool
 	var logs bytes.Buffer
@@ -513,7 +513,7 @@ func TestBinaryWatcherSkipsBrokenBinary(t *testing.T) {
 }
 
 func TestSameServerAndTokenRejected(t *testing.T) {
-	if !sameServer("https://Ton.example/", "https://ton.example") || sameServer("https://a", "https://b") {
+	if !sameServer("https://Galaxia.example/", "https://galaxia.example") || sameServer("https://a", "https://b") {
 		t.Error("sameServer")
 	}
 	for _, msg := range []string{"dial wss://x/ws/nodes: 401 Unauthorized (node token rejected)", "registration rejected: type=error err=unauthorized: invalid or unknown token"} {

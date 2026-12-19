@@ -7,8 +7,8 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { usePlatform, useThreads, type Thread } from "@ton618/core";
-import { HarnessLogo, Ton618Mark, cn } from "@ton618/ui";
+import { usePlatform, useThreads, type Thread } from "@galaxia/core";
+import { HarnessLogo, GalaxiaMark, cn } from "@galaxia/ui";
 import { useTabStore, type DesktopTab } from "./tab-store";
 
 function extractThreadId(path: string): string | null {
@@ -29,7 +29,7 @@ function TabIcon({
   }
   const pathname = path.split(/[?#]/, 1)[0] ?? "";
   if (pathname === "/" || pathname === "/new") {
-    return <Ton618Mark size={13} className="text-foreground/80" />;
+    return <GalaxiaMark size={13} className="text-foreground/80" />;
   }
   if (pathname.startsWith("/threads")) {
     return <MessageSquare className="size-3.5 shrink-0" />;
@@ -43,7 +43,7 @@ function TabIcon({
   if (pathname.startsWith("/settings")) {
     return <Settings className="size-3.5 shrink-0" />;
   }
-  return <Ton618Mark size={13} className="text-foreground/80" />;
+  return <GalaxiaMark size={13} className="text-foreground/80" />;
 }
 
 interface TabPillProps {
@@ -121,7 +121,7 @@ function TabPill({
 /**
  * Native frameless desktop tab strip (`h-10` = `2.5rem`) rendered at the top of
  * the window whenever more than one tab is open. Sets `data-tab-strip="true"`
- * on `<html>` so `--shell-top: 2.5rem` cleanly offsets `Ton618Shell`.
+ * on `<html>` so `--shell-top: 2.5rem` cleanly offsets `GalaxiaShell`.
  */
 export function DesktopTabStrip(): React.JSX.Element | null {
   const platform = usePlatform();

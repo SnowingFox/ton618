@@ -27,7 +27,7 @@ import {
   type IntegrationProviderSummary,
   type Issue,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -40,7 +40,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { formatRelativeTime } from "../common/format";
 import { ThreadEntityChip } from "../entities";

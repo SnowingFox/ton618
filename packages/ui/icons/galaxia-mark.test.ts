@@ -5,17 +5,17 @@ import * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import {
-  TON618_DETAILED_MIN_SIZE,
-  TON618_DETAILED_RECTS,
-  TON618_DETAILED_VIEWBOX,
-  TON618_FAVICON_SVG,
-  TON618_FLAT_VIEWBOX,
-  TON618_SMALL_RECTS,
-  TON618_SMALL_VIEWBOX,
-  Ton618AppIcon,
-  Ton618Mark,
-  Ton618Wordmark,
-} from "./ton618-mark"
+  GALAXIA_DETAILED_MIN_SIZE,
+  GALAXIA_DETAILED_RECTS,
+  GALAXIA_DETAILED_VIEWBOX,
+  GALAXIA_FAVICON_SVG,
+  GALAXIA_FLAT_VIEWBOX,
+  GALAXIA_SMALL_RECTS,
+  GALAXIA_SMALL_VIEWBOX,
+  GalaxiaAppIcon,
+  GalaxiaMark,
+  GalaxiaWordmark,
+} from "./galaxia-mark"
 
 function assertNonOverlappingIntegerRects(
   rects: ReadonlyArray<readonly [number, number, number, number]>,
@@ -43,16 +43,16 @@ function assertNonOverlappingIntegerRects(
   }
 }
 
-describe("Ton618Mark", () => {
+describe("GalaxiaMark", () => {
   test("small (20x20) and detailed (160x160) geometries stay on clean non-overlapping integer grids", () => {
-    assertNonOverlappingIntegerRects(TON618_SMALL_RECTS, TON618_SMALL_VIEWBOX)
-    assertNonOverlappingIntegerRects(TON618_DETAILED_RECTS, TON618_DETAILED_VIEWBOX)
+    assertNonOverlappingIntegerRects(GALAXIA_SMALL_RECTS, GALAXIA_SMALL_VIEWBOX)
+    assertNonOverlappingIntegerRects(GALAXIA_DETAILED_RECTS, GALAXIA_DETAILED_VIEWBOX)
   })
 
   test("defaults to the flat single-colour mark at every size (TON-161)", () => {
     for (const size of [16, 20, 32, 48]) {
-      const html = renderToStaticMarkup(React.createElement(Ton618Mark, { size, className: "text-foreground" }))
-      expect(html).toContain(`viewBox="0 0 ${TON618_FLAT_VIEWBOX} ${TON618_FLAT_VIEWBOX}"`)
+      const html = renderToStaticMarkup(React.createElement(GalaxiaMark, { size, className: "text-foreground" }))
+      expect(html).toContain(`viewBox="0 0 ${GALAXIA_FLAT_VIEWBOX} ${GALAXIA_FLAT_VIEWBOX}"`)
       expect(html).toContain('data-detail="flat"')
       expect(html).toContain(`width="${size}"`)
       expect(html).toContain('stroke="currentColor"')
@@ -61,7 +61,7 @@ describe("Ton618Mark", () => {
     }
     // Two marks on one page never share a mask id.
     const twice = renderToStaticMarkup(
-      React.createElement("div", null, React.createElement(Ton618Mark), React.createElement(Ton618Mark)),
+      React.createElement("div", null, React.createElement(GalaxiaMark), React.createElement(GalaxiaMark)),
     )
     const ids = [...twice.matchAll(/mask id="([^"]+)"/g)].map((m) => m[1])
     expect(new Set(ids).size).toBe(2)
@@ -69,50 +69,50 @@ describe("Ton618Mark", () => {
 
   test("auto still switches between the pixel sprite below 28px and the halftone mark at 28px+", () => {
     const smallHtml = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: 18, detail: "auto", className: "text-foreground" })
+      React.createElement(GalaxiaMark, { size: 18, detail: "auto", className: "text-foreground" })
     )
-    expect(smallHtml).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
+    expect(smallHtml).toContain(`viewBox="0 0 ${GALAXIA_SMALL_VIEWBOX} ${GALAXIA_SMALL_VIEWBOX}"`)
     expect(smallHtml).toContain('width="18"')
     expect(smallHtml).toContain('fill="currentColor"')
     expect(smallHtml).toContain('shape-rendering="crispEdges"')
-    expect(smallHtml.match(/<rect /g)?.length).toBe(TON618_SMALL_RECTS.length)
+    expect(smallHtml.match(/<rect /g)?.length).toBe(GALAXIA_SMALL_RECTS.length)
 
     const detailedHtml = renderToStaticMarkup(
-      React.createElement(Ton618Mark, {
-        size: TON618_DETAILED_MIN_SIZE,
+      React.createElement(GalaxiaMark, {
+        size: GALAXIA_DETAILED_MIN_SIZE,
         detail: "auto",
         className: "text-foreground/90",
       })
     )
     expect(detailedHtml).toContain(
-      `viewBox="0 0 ${TON618_DETAILED_VIEWBOX} ${TON618_DETAILED_VIEWBOX}"`
+      `viewBox="0 0 ${GALAXIA_DETAILED_VIEWBOX} ${GALAXIA_DETAILED_VIEWBOX}"`
     )
-    expect(detailedHtml).toContain(`width="${TON618_DETAILED_MIN_SIZE}"`)
+    expect(detailedHtml).toContain(`width="${GALAXIA_DETAILED_MIN_SIZE}"`)
     expect(detailedHtml).toContain('fill="currentColor"')
     expect(detailedHtml).toContain('shape-rendering="crispEdges"')
     expect(detailedHtml).toContain("text-foreground/90")
-    expect(detailedHtml.match(/<rect /g)?.length).toBe(TON618_DETAILED_RECTS.length)
+    expect(detailedHtml.match(/<rect /g)?.length).toBe(GALAXIA_DETAILED_RECTS.length)
   })
 
   test("respects explicit detail override and string sizes", () => {
     const forcedSmall = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: 48, detail: "small" })
+      React.createElement(GalaxiaMark, { size: 48, detail: "small" })
     )
-    expect(forcedSmall).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
+    expect(forcedSmall).toContain(`viewBox="0 0 ${GALAXIA_SMALL_VIEWBOX} ${GALAXIA_SMALL_VIEWBOX}"`)
 
     const forcedDetailed = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: "2rem", detail: "auto" })
+      React.createElement(GalaxiaMark, { size: "2rem", detail: "auto" })
     )
     expect(forcedDetailed).toContain(
-      `viewBox="0 0 ${TON618_DETAILED_VIEWBOX} ${TON618_DETAILED_VIEWBOX}"`
+      `viewBox="0 0 ${GALAXIA_DETAILED_VIEWBOX} ${GALAXIA_DETAILED_VIEWBOX}"`
     )
   })
 
   test("renders the dark rounded-square app-icon variant", () => {
     const viaVariant = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { variant: "app-icon", size: 48 })
+      React.createElement(GalaxiaMark, { variant: "app-icon", size: 48 })
     )
-    const direct = renderToStaticMarkup(React.createElement(Ton618AppIcon, { size: 48 }))
+    const direct = renderToStaticMarkup(React.createElement(GalaxiaAppIcon, { size: 48 }))
 
     for (const html of [viaVariant, direct]) {
       expect(html).toContain('viewBox="0 0 200 200"')
@@ -122,28 +122,28 @@ describe("Ton618Mark", () => {
       expect(html).toContain('transform="translate(20 20)"')
     }
 
-    const tinyAppIcon = renderToStaticMarkup(React.createElement(Ton618AppIcon, { size: 16 }))
+    const tinyAppIcon = renderToStaticMarkup(React.createElement(GalaxiaAppIcon, { size: 16 }))
     expect(tinyAppIcon).toContain('transform="translate(20 20) scale(8)"')
   })
 
-  test("Ton618Wordmark renders mark and label and respects showMark", () => {
-    const withMark = renderToStaticMarkup(React.createElement(Ton618Wordmark, { markSize: 20 }))
-    expect(withMark).toContain('data-slot="ton618-wordmark"')
+  test("GalaxiaWordmark renders mark and label and respects showMark", () => {
+    const withMark = renderToStaticMarkup(React.createElement(GalaxiaWordmark, { markSize: 20 }))
+    expect(withMark).toContain('data-slot="galaxia-wordmark"')
     expect(withMark).toContain('width="20"')
-    expect(withMark).toContain("TON 618")
+    expect(withMark).toContain("Galaxia")
 
     const withoutMark = renderToStaticMarkup(
-      React.createElement(Ton618Wordmark, { showMark: false })
+      React.createElement(GalaxiaWordmark, { showMark: false })
     )
     expect(withoutMark).not.toContain("<svg")
-    expect(withoutMark).toContain("TON 618")
+    expect(withoutMark).toContain("Galaxia")
   })
 
-  test("TON618_FAVICON_SVG stays in sync with web and site favicon files", () => {
+  test("GALAXIA_FAVICON_SVG stays in sync with web and site favicon files", () => {
     const repoRoot = resolve(import.meta.dir, "../../..")
     const webFavicon = readFileSync(resolve(repoRoot, "apps/web/public/favicon.svg"), "utf8").trim()
     const siteIcon = readFileSync(resolve(repoRoot, "apps/site/app/icon.svg"), "utf8").trim()
-    expect(webFavicon).toBe(TON618_FAVICON_SVG)
-    expect(siteIcon).toBe(TON618_FAVICON_SVG)
+    expect(webFavicon).toBe(GALAXIA_FAVICON_SVG)
+    expect(siteIcon).toBe(GALAXIA_FAVICON_SVG)
   })
 })

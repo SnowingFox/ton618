@@ -19,7 +19,7 @@ import (
 // own: one per direct chat, one per group chat, and one per topic inside a group. The thread is
 // owned by the captain (threads.integration_bot_id) and its turns run as the captain (same SOUL,
 // MEMORY, CREW and crew powers, see turn.Coordinator), but in a separate session. Replies still go
-// back through `ton connectors reply`. The captain's main chat is never written to; the UI shows a
+// back through `galaxia connectors reply`. The captain's main chat is never written to; the UI shows a
 // one-line notice there when a conversation needs the owner.
 
 // ThreadCreator creates threads (satisfied by *db.DB). When the Store implements it together with
@@ -280,7 +280,7 @@ func legacyHistoryNote(conv protocol.ExternalConversation, th protocol.Thread, l
 		return ""
 	}
 	ref := firstNonEmpty(legacyCode, conv.LegacyThreadID)
-	return "[ton618: this conversation used to run in your main thread (" + ref + "); its earlier messages are there. From now on it has this thread of its own.]"
+	return "[galaxia: this conversation used to run in your main thread (" + ref + "); its earlier messages are there. From now on it has this thread of its own.]"
 }
 
 // LarkNamer looks up display names (optional on a LarkAPI; the SDK client implements it). Chat
@@ -297,12 +297,12 @@ type LarkProfiler interface {
 	UserProfile(ctx context.Context, openID string) (LarkProfile, error)
 }
 
-// UserNamer resolves a ton618 user's display name (satisfied by the identity store adapter).
+// UserNamer resolves a galaxia user's display name (satisfied by the identity store adapter).
 type UserNamer interface {
 	UserDisplayName(ctx context.Context, userID string) (string, error)
 }
 
-// UserProfiler resolves a ton618 user's display name and avatar URL.
+// UserProfiler resolves a galaxia user's display name and avatar URL.
 type UserProfiler interface {
 	UserProfile(ctx context.Context, userID string) (LarkProfile, error)
 }
@@ -388,7 +388,7 @@ func (c *larkProfileCache) get(key string, fetch func() LarkProfile) LarkProfile
 	return p
 }
 
-func (m *Manager) ton618UserProfile(ctx context.Context, userID string) LarkProfile {
+func (m *Manager) galaxiaUserProfile(ctx context.Context, userID string) LarkProfile {
 	if strings.TrimSpace(userID) == "" || m.deps.Identities == nil {
 		return LarkProfile{}
 	}
@@ -415,7 +415,7 @@ func mergeProfiles(primary, fallback LarkProfile) LarkProfile {
 }
 
 // larkSenderProfile resolves a sender's Lark name and avatar (contact API, cached). It never
-// falls back to the linked ton618 user: a conversation is named after the person in Lark, and
+// falls back to the linked galaxia user: a conversation is named after the person in Lark, and
 // the linked account is only a hint (larkLinkedName). A missing contact scope is remembered so
 // the owner can be told how to add it.
 func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, api LarkAPI, openID string) LarkProfile {
@@ -442,7 +442,7 @@ func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, a
 	})
 }
 
-// larkLinkedName is the name of the ton618 account a Lark sender is linked to (or the
+// larkLinkedName is the name of the galaxia account a Lark sender is linked to (or the
 // connector owner, for the person who created the bot by QR): a hint, never the chat's name.
 func (m *Manager) larkLinkedName(ctx context.Context, c protocol.Connector, openID, userID string) string {
 	uid := strings.TrimSpace(userID)
@@ -457,7 +457,7 @@ func (m *Manager) larkLinkedName(ctx context.Context, c protocol.Connector, open
 	if uid == "" {
 		return ""
 	}
-	return m.ton618UserProfile(ctx, uid).Name
+	return m.galaxiaUserProfile(ctx, uid).Name
 }
 
 // noteProfileScope records whether a connector's app may read names: a scope error marks it
@@ -620,8 +620,8 @@ type ConversationByThread interface {
 
 // larkTurnFailedText is what a chat sees when the turn its message started could not run. The
 // reason (a model the person can't use, an offline machine, a checkout error) only goes to the
-// connector notice, which the captain's managers see in ton618 (TON-133 L10).
-const larkTurnFailedText = "Sorry, I couldn't start on that. Whoever manages this bot in ton618 can see why."
+// connector notice, which the captain's managers see in galaxia (TON-133 L10).
+const larkTurnFailedText = "Sorry, I couldn't start on that. Whoever manages this bot in galaxia can see why."
 
 // NotifyTurnLaunchFailed tells the chat behind an integration thread that the turn its message
 // started failed before it ran, and records the reason in the connector notice. Wire it to

@@ -171,7 +171,7 @@ func executeProbeRequest(
 	}
 
 	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "ton618/1.0")
+	httpReq.Header.Set("User-Agent", "galaxia/1.0")
 
 	if wire == "anthropic_messages" {
 		httpReq.Header.Set("anthropic-version", anthropicVersion)

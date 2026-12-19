@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronRight, Workflow } from "lucide-react";
-import type { Flow } from "@ton618/core";
-import { Skeleton } from "@ton618/ui";
+import type { Flow } from "@galaxia/core";
+import { Skeleton } from "@galaxia/ui";
 import { useCaptainPRIndex } from "./flow-hover";
 import { FlowRuns } from "./flow-runs";
 import { useCaptainFlows } from "./flows-tab";

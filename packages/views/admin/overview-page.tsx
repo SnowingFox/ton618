@@ -1,7 +1,7 @@
 import * as React from "react";
-import type { AdminOverview, AdminRange, TelemetryEvent } from "@ton618/core";
-import { useAdminOverview } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import type { AdminOverview, AdminRange, TelemetryEvent } from "@galaxia/core";
+import { useAdminOverview } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import {
   ADMIN_RANGES,
   countAwake,

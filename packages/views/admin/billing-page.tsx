@@ -6,7 +6,7 @@ import type {
   BillingUsageBucket,
   BillingUsageReport,
   LedgerEntry,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   useBillingAccount,
   useBillingPlans,
@@ -14,7 +14,7 @@ import {
   useChangePlan,
   useLedger,
   useTopUp,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -30,7 +30,7 @@ import {
   cn,
   toast,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatTokenCount } from "../settings/usage/usage-model";
 import {
   LEDGER_SOURCE_LABEL,

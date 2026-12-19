@@ -246,7 +246,7 @@ export const useShellStore = create<ShellStore>()(
         }),
     }),
     {
-      name: "ton618.shell",
+      name: "galaxia.shell",
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state) => ({
         sidebarOpen: state.sidebarOpen,

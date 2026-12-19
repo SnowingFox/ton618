@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { Ton618ApiClient } from "./client";
+import { GalaxiaApiClient } from "./client";
 import { useWorkspaceStore } from "../stores/workspace-store";
 
 type Seen = { method: string; path: string; csrf: string | null };
@@ -13,16 +13,16 @@ const scriptedClient = (handlers: {
 }) => {
   const seen: Seen[] = [];
   let attempts = 0;
-  const client = new Ton618ApiClient({
+  const client = new GalaxiaApiClient({
     baseUrl: "http://ton.test/",
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       const headers = new Headers(init?.headers);
       const method = init?.method ?? "GET";
-      seen.push({ method, path: url.pathname, csrf: headers.get("X-Ton618-CSRF") });
+      seen.push({ method, path: url.pathname, csrf: headers.get("X-Galaxia-CSRF") });
       if (url.pathname === "/api/auth/me") return handlers.me();
       attempts += 1;
-      return handlers.mutation(headers.get("X-Ton618-CSRF"), attempts);
+      return handlers.mutation(headers.get("X-Galaxia-CSRF"), attempts);
     }) as typeof fetch,
   });
   return { client, seen };

@@ -22,7 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
-// savedConfig is ~/.ton618/daemon.json, written by `pair` and read by `run`.
+// savedConfig is ~/.galaxia/daemon.json, written by `pair` and read by `run`.
 type savedConfig struct {
 	Server      string `json:"server"` // http(s)://host:port
 	NodeID      string `json:"nodeId"`
@@ -36,13 +36,13 @@ type savedConfig struct {
 	ManagedBy string `json:"managedBy,omitempty"`
 }
 
-// defaultConfigPath is ~/.ton618/daemon.json, or $TON618_DAEMON_CONFIG (smoke tests and the
+// defaultConfigPath is ~/.galaxia/daemon.json, or $GALAXIA_DAEMON_CONFIG (smoke tests and the
 // desktop app's scratch profiles use their own).
 func defaultConfigPath() string {
-	if v := strings.TrimSpace(os.Getenv("TON618_DAEMON_CONFIG")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GALAXIA_DAEMON_CONFIG")); v != "" {
 		return config.ExpandHome(v)
 	}
-	return config.ExpandHome("~/.ton618/daemon.json")
+	return config.ExpandHome("~/.galaxia/daemon.json")
 }
 
 func loadSavedConfig(path string) (savedConfig, error) {
@@ -55,7 +55,7 @@ func loadSavedConfig(path string) (savedConfig, error) {
 		return savedConfig{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if cfg.Server == "" || cfg.NodeID == "" || cfg.Token == "" {
-		return savedConfig{}, fmt.Errorf("%s is incomplete; pair again with `ton618-daemon pair`", path)
+		return savedConfig{}, fmt.Errorf("%s is incomplete; pair again with `galaxia-daemon pair`", path)
 	}
 	return cfg, nil
 }
@@ -178,7 +178,7 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 		if started.ApproveURL != "" {
 			fmt.Fprintf(p.out, "Open %s and type the code,\n", started.ApproveURL)
 		}
-		fmt.Fprintf(p.out, "or run `ton devices approve %s` on a computer signed in to the server.\n", started.Code)
+		fmt.Fprintf(p.out, "or run `galaxia devices approve %s` on a computer signed in to the server.\n", started.Code)
 		if started.ExpiresAt != "" {
 			fmt.Fprintf(p.out, "The code expires at %s.\n", started.ExpiresAt)
 		}
@@ -227,16 +227,16 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 }
 
 // runPair pairs this computer (or a pool host) with a server, saves the node token to
-// ~/.ton618/daemon.json, installs the background service and returns once it is connected
+// ~/.galaxia/daemon.json, installs the background service and returns once it is connected
 // (TON-143). On a computer that is already paired with that server it only makes sure the
 // service is installed and running.
 func runPair(args []string) int {
 	hostname, _ := os.Hostname()
-	fs := flag.NewFlagSet("ton618-daemon pair", flag.ContinueOnError)
-	server := fs.String("server", "", "Server URL, e.g. https://ton618.example.com or http://192.168.1.5:8618")
+	fs := flag.NewFlagSet("galaxia-daemon pair", flag.ContinueOnError)
+	server := fs.String("server", "", "Server URL, e.g. https://galaxia.example.com or http://192.168.1.5:8618")
 	name := fs.String("name", hostname, "Display name for this computer")
 	pool := fs.Bool("pool", false, "Retired: pool hosts ran the docker machines (pair as a shared device instead)")
-	key := fs.String("key", os.Getenv("TON618_SETUP_KEY"), "Setup key from the app's Add a device dialog (connects without a code)")
+	key := fs.String("key", os.Getenv("GALAXIA_SETUP_KEY"), "Setup key from the app's Add a device dialog (connects without a code)")
 	configPath := fs.String("config", defaultConfigPath(), "Where to save the pairing")
 	noRun := fs.Bool("no-run", false, "Save the pairing and exit (no service, nothing runs)")
 	foreground := fs.Bool("foreground", false, "Run in this terminal instead of installing the background service")
@@ -349,7 +349,7 @@ func ensureService(mgr serviceManager, label, configPath string, out io.Writer) 
 		return false, fatalf("can't find this program's path: %v", err)
 	}
 	if st, err := readState(statePathFor(configPath)); err == nil && st.live() && st.Label == "" && st.PID != os.Getpid() {
-		fmt.Fprintf(out, "Stopping the ton618-daemon already running in a terminal (pid %d)...\n", st.PID)
+		fmt.Fprintf(out, "Stopping the galaxia-daemon already running in a terminal (pid %d)...\n", st.PID)
 		if p, err := os.FindProcess(st.PID); err == nil {
 			_ = p.Signal(os.Interrupt)
 		}
@@ -410,11 +410,11 @@ func waitConnected(ctx context.Context, mgr serviceManager, statePath, nodeID st
 			last = st
 			if st.Connected && st.live() {
 				fmt.Fprintf(out, "Connected as %s. It keeps running in the background, after you close this terminal and after a restart.\n", st.NodeID)
-				fmt.Fprintln(out, "Check it with `ton618-daemon status`; see its log with `ton618-daemon logs`.")
+				fmt.Fprintln(out, "Check it with `galaxia-daemon status`; see its log with `galaxia-daemon logs`.")
 				return 0
 			}
 			if st.LastError != "" && tokenRejected(st.LastError) {
-				fmt.Fprintf(out, "The server rejected this computer's token (%s). Pair again with `ton618-daemon pair --server <url> --force`.\n", st.LastError)
+				fmt.Fprintf(out, "The server rejected this computer's token (%s). Pair again with `galaxia-daemon pair --server <url> --force`.\n", st.LastError)
 				return 1
 			}
 		}
@@ -423,7 +423,7 @@ func waitConnected(ctx context.Context, mgr serviceManager, statePath, nodeID st
 		}
 		select {
 		case <-ctx.Done():
-			fmt.Fprintln(out, "\nStopped waiting. The background service keeps trying; check it with `ton618-daemon status`.")
+			fmt.Fprintln(out, "\nStopped waiting. The background service keeps trying; check it with `galaxia-daemon status`.")
 			return 0
 		case <-time.After(500 * time.Millisecond):
 		}
@@ -431,11 +431,11 @@ func waitConnected(ctx context.Context, mgr serviceManager, statePath, nodeID st
 	svc, _ := mgr.Status()
 	switch {
 	case !svc.Running:
-		fmt.Fprintf(out, "The service is installed but not running (%s). See `ton618-daemon logs`.\n", orUnknown(svc.LastExit))
+		fmt.Fprintf(out, "The service is installed but not running (%s). See `galaxia-daemon logs`.\n", orUnknown(svc.LastExit))
 	case last.LastError != "":
-		fmt.Fprintf(out, "The service is running but not connected yet: %s\nIt keeps retrying in the background. See `ton618-daemon logs`.\n", last.LastError)
+		fmt.Fprintf(out, "The service is running but not connected yet: %s\nIt keeps retrying in the background. See `galaxia-daemon logs`.\n", last.LastError)
 	default:
-		fmt.Fprintln(out, "The service is running but has not connected yet. It keeps retrying in the background; see `ton618-daemon status`.")
+		fmt.Fprintln(out, "The service is running but has not connected yet. It keeps retrying in the background; see `galaxia-daemon status`.")
 	}
 	return 1
 }
@@ -449,8 +449,8 @@ func orUnknown(s string) string {
 
 // runSaved runs with the saved pairing (the service's command, or `run` by hand).
 func runSaved(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon run", flag.ContinueOnError)
-	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `ton618-daemon pair`")
+	fs := flag.NewFlagSet("galaxia-daemon run", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfigPath(), "Pairing saved by `galaxia-daemon pair`")
 	service := fs.String("service", "", "Set by the background service: its label")
 	runsAs := fs.String("runs-as", "", "How this run is kept alive: service | desktop | terminal")
 	if err := fs.Parse(args); err != nil {
@@ -472,7 +472,7 @@ func runSaved(args []string) int {
 				// loaded: idle instead of exiting, so launchd/systemd do not restart us in a loop.
 				return idleWithoutPairing(*configPath)
 			}
-			return fatalf("run: no pairing at %s; run `ton618-daemon pair --server <url>` first", *configPath)
+			return fatalf("run: no pairing at %s; run `galaxia-daemon pair --server <url>` first", *configPath)
 		}
 		return fatalf("run: %v", err)
 	}
@@ -495,7 +495,7 @@ func runSaved(args []string) int {
 // process is stopped. Exiting instead would make launchd/systemd restart it every few seconds.
 func idleWithoutPairing(configPath string) int {
 	logger := newLogger()
-	logger.Printf("no pairing at %s; waiting (run `ton618-daemon pair` or `ton618-daemon uninstall`)", configPath)
+	logger.Printf("no pairing at %s; waiting (run `galaxia-daemon pair` or `galaxia-daemon uninstall`)", configPath)
 	ctx, stop := signalContext()
 	defer stop()
 	ticker := time.NewTicker(10 * time.Second)
@@ -534,9 +534,9 @@ func runWithConfig(ctx context.Context, configPath string, saved savedConfig, ru
 	}
 	if !ok {
 		st, _ := readState(statePathFor(configPath))
-		how := "another ton618-daemon"
+		how := "another galaxia-daemon"
 		if st.RunsAs != "" {
-			how = fmt.Sprintf("ton618-daemon (%s, pid %d)", st.RunsAs, st.PID)
+			how = fmt.Sprintf("galaxia-daemon (%s, pid %d)", st.RunsAs, st.PID)
 		}
 		if label != "" {
 			// Someone else runs it (a terminal): stay out of the way without exiting, so the
@@ -544,7 +544,7 @@ func runWithConfig(ctx context.Context, configPath string, saved savedConfig, ru
 			logger.Printf("%s already runs this pairing; waiting for it to stop", how)
 			return waitForLock(ctx, configPath, saved, runsAs, label, logger)
 		}
-		return fatalf("%s already runs this pairing (%s). Check it with `ton618-daemon status`.", how, configPath)
+		return fatalf("%s already runs this pairing (%s). Check it with `galaxia-daemon status`.", how, configPath)
 	}
 	defer lock.release()
 	return runLocked(ctx, configPath, saved, wsURL, kind, runsAs, label, logger)
@@ -625,7 +625,7 @@ func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL,
 		WorkspaceID:   saved.WorkspaceID,
 		Name:          saved.Name,
 		SSHControlDir: config.DefaultSSHControlDir(),
-		WorktreeRoot:  config.ExpandHome("~/.ton618/worktrees"),
+		WorktreeRoot:  config.ExpandHome("~/.galaxia/worktrees"),
 		Logger:        logger,
 		Token:         saved.Token,
 		Kind:          kind,

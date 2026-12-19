@@ -1326,7 +1326,7 @@ func (d *DB) FillOutcomeRequest(ctx context.Context, requestID string, payload m
 // (TON-179): a pending "complete" request the captain fills with its acceptance report. Written
 // only while the outcome is a one-time goal in met_monitoring, no completion card is pending, and
 // no person chose "Keep monitoring" on an earlier one (the captain can still propose with
-// `ton outcomes complete`). created=false when nothing was written. The outcome row is locked, so
+// `galaxia outcomes complete`). created=false when nothing was written. The outcome row is locked, so
 // concurrent readings post one card.
 func (d *DB) PostOutcomeCompletionCard(ctx context.Context, outcomeID string, payload map[string]any, threadID, turnID string) (OutcomeRequest, bool, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})

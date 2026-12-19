@@ -1,5 +1,5 @@
-import type { PairedDevice, PlatformDesktopConnection } from "@ton618/core";
-import type { SetupStateKind } from "@ton618/ui";
+import type { PairedDevice, PlatformDesktopConnection } from "@galaxia/core";
+import type { SetupStateKind } from "@galaxia/ui";
 
 /** Docs page for adding a headless computer from a terminal (the CLI path lives only there). */
 export const DEVICE_TERMINAL_DOCS_URL =
@@ -75,12 +75,12 @@ export interface DeviceRowView {
 
 /**
  * One paired device's row (TON-146 R2 + TON-143). Online: "Online · Background service".
- * Offline for a while: "Offline · last seen 2h ago" plus one fix (Open TON 618, or
- * `ton618-daemon start`). Pool hosts (they hosted the retired docker machines) read "Shared device".
+ * Offline for a while: "Offline · last seen 2h ago" plus one fix (Open Galaxia, or
+ * `galaxia-daemon start`). Pool hosts (they hosted the retired docker machines) read "Shared device".
  */
 export function deviceRowView(
   device: Pick<PairedDevice, "online" | "lastSeenAt" | "runsAs" | "kind" | "revokedAt" | "ssh">,
-  hint: { lastSeen: string; fix: "Open Ton618" | "ton618-daemon start" } | null,
+  hint: { lastSeen: string; fix: "Open Galaxia" | "galaxia-daemon start" } | null,
   seenAgo?: string,
 ): DeviceRowView {
   if (device.kind === "ssh") return sshHostRowView(device.ssh, device.online);
@@ -99,9 +99,9 @@ export function deviceRowView(
       label: "Offline",
       detail: hint.lastSeen ? `last seen ${hint.lastSeen}` : undefined,
       fix:
-        hint.fix === "Open Ton618"
-          ? { kind: "open_app", label: "Open TON 618 on it" }
-          : { kind: "command", command: "ton618-daemon start" },
+        hint.fix === "Open Galaxia"
+          ? { kind: "open_app", label: "Open Galaxia on it" }
+          : { kind: "command", command: "galaxia-daemon start" },
       fragile: false,
     };
   }
@@ -245,10 +245,10 @@ export function deviceUpdateView(
 const UPDATE_HINT: Record<NonNullable<PairedDeviceUpdateMode> | "legacy", string> = {
   auto: "",
   desktop: "The desktop app on that computer updates it.",
-  off: "Updates are off there (TON618_DAEMON_AUTO_UPDATE=0). Run ton618-daemon update on it.",
+  off: "Updates are off there (GALAXIA_DAEMON_AUTO_UPDATE=0). Run galaxia-daemon update on it.",
   managed: "Installed by a package manager there; update it with that.",
   dev: "It runs a development build.",
-  terminal: "It runs in a terminal. Run ton618-daemon update on it.",
+  terminal: "It runs in a terminal. Run galaxia-daemon update on it.",
   legacy: "Its daemon is too old to update itself. Run the install command from Add a device on it once.",
 };
 

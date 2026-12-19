@@ -80,7 +80,7 @@ func TestSubscriptionTurnWithZeroCredits(t *testing.T) {
 	}
 }
 
-// TestHostedOfficialTurnWithZeroCredits: on hosted ton618, an Official model call from a
+// TestHostedOfficialTurnWithZeroCredits: on hosted galaxia, an Official model call from a
 // workspace with zero credits is refused (out_of_credits) and never charged.
 func TestHostedOfficialTurnWithZeroCredits(t *testing.T) {
 	store := openTestDB(t)
@@ -109,9 +109,9 @@ func TestHostedOfficialTurnWithZeroCredits(t *testing.T) {
 	}
 }
 
-// TestBillingEnforcedDefaults: only a hosted ton618 (jwt with Stripe or ton618's Official
+// TestBillingEnforcedDefaults: only a hosted galaxia (jwt with Stripe or galaxia's Official
 // gateway) enforces credits by default; local-mode and other self-hosted servers don't, and
-// TON618_BILLING overrides either way.
+// GALAXIA_BILLING overrides either way.
 func TestBillingEnforcedDefaults(t *testing.T) {
 	for _, tc := range []struct {
 		raw, mode string
@@ -120,7 +120,7 @@ func TestBillingEnforcedDefaults(t *testing.T) {
 	}{
 		{"", "local", false, false},
 		{"", "local", true, false}, // local mode is always someone's own install
-		{"", "jwt", true, true},    // ton618.ai: Official gateway / Stripe
+		{"", "jwt", true, true},    // galaxia.ai: Official gateway / Stripe
 		{"", "jwt", false, false},  // a friend's self-hosted multi-user server
 		{"on", "local", false, true},
 		{"off", "jwt", true, false},

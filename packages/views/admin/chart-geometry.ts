@@ -1,5 +1,5 @@
 /**
- * Re-exports shared pure SVG chart geometry from `@ton618/ui`.
+ * Re-exports shared pure SVG chart geometry from `@galaxia/ui`.
  */
 export {
   buildAreaPath,
@@ -16,4 +16,4 @@ export {
   timeFractions,
   type ChartPoint,
   type SeriesGeometry,
-} from "@ton618/ui";
+} from "@galaxia/ui";

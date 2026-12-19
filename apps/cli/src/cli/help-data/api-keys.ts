@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const API_KEYS_GROUP_COMMAND: HelpCommand = {
   name: 'api-keys',
   description: 'Workspace API keys (ton_sk_…) for the CLI, scripts, and the model gateway',
-  usageText: 'ton api-keys <list|create|revoke> [...args] [options]',
+  usageText: 'galaxia api-keys <list|create|revoke> [...args] [options]',
   subcommands: [
     ['api-keys list', 'Keys with prefix, scopes, state, last use, and expiry'],
     ['api-keys create <name> [--scope ...] [--expires-days N]', 'Create a key; the secret prints once'],
@@ -20,9 +20,9 @@ export const API_KEYS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Keys for scripts',
       examples: [
-        ['ton api-keys create ci --scope gateway,threads --expires-days 30', 'A 30-day key for CI.'],
-        ['ton api-keys create ci --json | jq -r .secret', 'Capture only the secret.'],
-        ['TON618_TOKEN=ton_sk_… ton whoami', 'Check what a key can do.'],
+        ['galaxia api-keys create ci --scope gateway,threads --expires-days 30', 'A 30-day key for CI.'],
+        ['galaxia api-keys create ci --json | jq -r .secret', 'Capture only the secret.'],
+        ['GALAXIA_TOKEN=ton_sk_… galaxia whoami', 'Check what a key can do.'],
       ],
     },
   ],
@@ -35,7 +35,7 @@ export const API_KEYS_GROUP_COMMAND: HelpCommand = {
 export const WHOAMI_HELP_COMMAND: HelpCommand = {
   name: 'whoami',
   description: 'Show who the server thinks you are: principal kind, workspace, role, API key, scopes',
-  usageText: 'ton whoami [--json]',
+  usageText: 'galaxia whoami [--json]',
   options: [['--json', 'Print the raw WhoAmI payload']],
   notes: ['Loopback requests without a token are the trusted local owner.'],
 };

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
-import type { IntegrationStatus } from "@ton618/core";
-import { cn, Skeleton } from "@ton618/ui";
+import type { IntegrationStatus } from "@galaxia/core";
+import { cn, Skeleton } from "@galaxia/ui";
 import { AppLink } from "../../navigation";
 import { integrationStatusLabel } from "./integrations-model";
 

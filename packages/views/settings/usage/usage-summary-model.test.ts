@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { UsageSummary, UsageSummarySeries } from "@ton618/core";
+import type { UsageSummary, UsageSummarySeries } from "@galaxia/core";
 import {
   MAX_SPLIT_SERIES,
   buildSpendChart,
@@ -87,7 +87,7 @@ describe("labels", () => {
     );
   });
   test("chart caption", () => {
-    expect(chartCaption("billed", "model", "hour")).toBe("Billed by ton618 per hour, by model");
+    expect(chartCaption("billed", "model", "hour")).toBe("Billed by galaxia per hour, by model");
     expect(chartCaption("tokens", "total", "day")).toBe("Tokens per day");
   });
 });

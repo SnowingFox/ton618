@@ -1,9 +1,9 @@
 import * as React from "react";
-import { useThreadStreamStore, type LoadEarlierOptions } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { useThreadStreamStore, type LoadEarlierOptions } from "@galaxia/core";
+import { toast } from "@galaxia/ui";
 import { REVEAL_TURN_EVENT, type RevealTurnDetail } from "./transcript-paging";
 
-export const FOCUS_TURN_EVENT = "ton618:focus-turn";
+export const FOCUS_TURN_EVENT = "galaxia:focus-turn";
 
 export interface FocusTurnDetail {
   threadId: string;
@@ -30,7 +30,7 @@ function findTurnEl(turnId: string): HTMLElement | null {
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
 
 /**
- * Scroll to a turn when asked (`ton618:focus-turn`): loads the history pages down to the one
+ * Scroll to a turn when asked (`galaxia:focus-turn`): loads the history pages down to the one
  * holding the turn (in as few requests as the server allows when its index is known), renders
  * the transcript down to it, scrolls it to the middle and rings it briefly. A turn that no
  * longer exists (rewound away) leaves the view where it is and says so.

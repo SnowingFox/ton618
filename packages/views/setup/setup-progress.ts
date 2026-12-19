@@ -16,7 +16,7 @@ import type {
   PairedDevice,
   QuotaStatus,
   Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export type SetupStepId = "github" | "device" | "subscription" | "thread";
 

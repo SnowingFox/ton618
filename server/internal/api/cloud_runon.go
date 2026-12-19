@@ -366,7 +366,7 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 }
 
 // cloudThreadBranch is the branch a cloud thread works on: its own when it names one other than
-// the project's default branch, else a new "ton618/<title-slug>-<random>" branch (created from
+// the project's default branch, else a new "galaxia/<title-slug>-<random>" branch (created from
 // the default branch by the first turn).
 func (s *Server) cloudThreadBranch(ctx context.Context, projectID, branch, title string) string {
 	branch = strings.TrimSpace(branch)
@@ -383,5 +383,5 @@ func (s *Server) cloudThreadBranch(ctx context.Context, projectID, branch, title
 	if slug == "" || slug == "new-thread" {
 		slug = "cloud"
 	}
-	return "ton618/" + slug + "-" + strings.ToLower(sandbox.NewRequestID()[4:10])
+	return "galaxia/" + slug + "-" + strings.ToLower(sandbox.NewRequestID()[4:10])
 }

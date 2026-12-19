@@ -236,7 +236,7 @@ func TestMagpieSourceAndAggregatorEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rt := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/galaxia-ssh-test", filepath.Join(home, "wt"))
 	rt.SetHomeDirOverride(home)
 
 	byok := provider.NewBYOKSource(stubBYOKLister{
@@ -306,7 +306,7 @@ func TestDiscoverAllFilteredAndMagpieRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rt := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/galaxia-ssh-test", filepath.Join(home, "wt"))
 	rt.SetHomeDirOverride(home)
 
 	magpieSrc := provider.NewMagpieSource(gw.URL + "/v1")

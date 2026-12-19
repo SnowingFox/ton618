@@ -14,7 +14,7 @@ import (
 )
 
 // Environments & prebuilds (W3): per-project dev environment recipes, versions with rollback,
-// .ton618/setup.json sync and prebuild snapshots.
+// .galaxia/setup.json sync and prebuild snapshots.
 
 func (s *Server) mountEnvironmentRoutes(api chi.Router) {
 	api.Get("/projects/{id}/environment", s.handleGetProjectEnvironment)
@@ -190,13 +190,13 @@ func (s *Server) handleSyncEnvironmentRepo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// Returns the (possibly new) Environment like the other environment writes (the TS client
-	// types it as Environment); whether a version was saved is in X-Ton618-Sync-Changed.
+	// types it as Environment); whether a version was saved is in X-Galaxia-Sync-Changed.
 	res, err := s.envs.SyncRepo(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "environment not found")
 		return
 	}
-	w.Header().Set("X-Ton618-Sync-Changed", strconv.FormatBool(res.Changed))
+	w.Header().Set("X-Galaxia-Sync-Changed", strconv.FormatBool(res.Changed))
 	writeJSON(w, http.StatusOK, res.Environment)
 }
 

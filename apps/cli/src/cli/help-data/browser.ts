@@ -3,8 +3,8 @@ import type { HelpCommand } from './types';
 export const BROWSER_GROUP_COMMAND: HelpCommand = {
   name: 'browser',
   description:
-    'Drive the browser built into the ton618 desktop app (works from any execution target that reaches the server)',
-  usageText: 'ton browser <command> [...args] [--tab <id>] [--json]',
+    'Drive the browser built into the galaxia desktop app (works from any execution target that reaches the server)',
+  usageText: 'galaxia browser <command> [...args] [--tab <id>] [--json]',
   subcommands: [
     ['browser tabs [--all]', "This thread's tabs (--all: every tab, with its thread)"],
     ['browser open <url>', 'Open a new tab for this thread and wait for it to load'],
@@ -27,9 +27,9 @@ export const BROWSER_GROUP_COMMAND: HelpCommand = {
   ],
   optionGroups: [
     {
-      title: 'Tab selection (default: newest tab of $TON618_THREAD_ID)',
+      title: 'Tab selection (default: newest tab of $GALAXIA_THREAD_ID)',
       options: [
-        ['--tab <id>', 'Tab ID or unique prefix (`ton browser tabs` lists them)'],
+        ['--tab <id>', 'Tab ID or unique prefix (`galaxia browser tabs` lists them)'],
         ['--thread <id|me>', 'Use another thread\'s newest tab / open tabs for it'],
         ['--json', 'Print the raw API result (screenshot: metadata + path)'],
       ],
@@ -39,17 +39,17 @@ export const BROWSER_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Inside an agent thread',
       examples: [
-        ['ton browser open http://localhost:3000', 'Open your dev server in a tab of this thread (the user sees it live).'],
-        ['ton browser snapshot', 'Read the page structure; note the [ref=eN] of the element you need.'],
-        ['ton browser fill e3 "ada@example.com" && ton browser press Enter', 'Fill a field and submit.'],
-        ['ton browser click e7 && ton browser wait --text "Saved"', 'Click and wait for the result.'],
-        ['ton browser screenshot /tmp/after.png', 'Then embed it in your reply with ![after](/tmp/after.png).'],
+        ['galaxia browser open http://localhost:3000', 'Open your dev server in a tab of this thread (the user sees it live).'],
+        ['galaxia browser snapshot', 'Read the page structure; note the [ref=eN] of the element you need.'],
+        ['galaxia browser fill e3 "ada@example.com" && galaxia browser press Enter', 'Fill a field and submit.'],
+        ['galaxia browser click e7 && galaxia browser wait --text "Saved"', 'Click and wait for the result.'],
+        ['galaxia browser screenshot /tmp/after.png', 'Then embed it in your reply with ![after](/tmp/after.png).'],
       ],
     },
   ],
   options: [],
   notes: [
-    'Alias: "br". The browser runs in the ton618 desktop app: without one connected, commands fail with browser_host_unavailable.',
+    'Alias: "br". The browser runs in the galaxia desktop app: without one connected, commands fail with browser_host_unavailable.',
     'Refs reset on every snapshot and navigation; take a new snapshot after the page changes.',
     'Tabs persist cookies/logins across restarts (session partition persist:ton618-browser).',
   ],

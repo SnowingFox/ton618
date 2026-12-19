@@ -8,7 +8,7 @@ import (
 )
 
 // OfficialCatalogModel is one model of the built-in Official catalog: the models the hosted
-// "TON 618 Official Gateway" sells on workspace credits, at the maker's list price.
+// "Galaxia Official Gateway" sells on workspace credits, at the maker's list price.
 //
 // The catalog is modeled on Capy's (docs.capy.ai/models-and-pricing): every model appears once,
 // named by its maker as maker/model, with context and list prices per 1M tokens. Prices above

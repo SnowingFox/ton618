@@ -200,7 +200,7 @@ func (d *DB) sealMCPSecrets(ctx context.Context) (int, error) {
 
 // UnsealSecretsAtRest writes every sealed provider and MCP secret back to the plaintext
 // columns and clears secrets_enc. It is the escape hatch before rolling back to a binary
-// that predates sealing (ton618-server unseal-secrets); the running server re-seals them on
+// that predates sealing (galaxia-server unseal-secrets); the running server re-seals them on
 // its next start.
 func (d *DB) UnsealSecretsAtRest(ctx context.Context) (providers, mcps int, err error) {
 	provs, err := d.pool.Query(ctx, `SELECT id, api_key, headers, secrets_enc FROM provider_configs WHERE secrets_enc IS NOT NULL`)

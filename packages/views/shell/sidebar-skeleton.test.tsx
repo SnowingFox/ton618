@@ -10,8 +10,8 @@ import {
   type PlatformAdapter,
   type Project,
   type Thread,
-} from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+} from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { WebNavigationProvider } from "../navigation/web";
 import { MainSidebar, SIDEBAR_MY_THREADS_PARAMS } from "./sidebar";
@@ -34,7 +34,7 @@ const RECENT = new Date(Date.now() - 5 * 60_000).toISOString();
 function makeThread(overrides: Partial<Thread> & { id: string; title: string }): Thread {
   return {
     targetId: "local",
-    cwd: "/Users/dev/ton618",
+    cwd: "/Users/dev/galaxia",
     harness: "claude-code",
     modelKey: "claude-sonnet-5-5",
     routeId: "default",
@@ -61,9 +61,9 @@ function makeCaptain(overrides: Partial<CaptainCard> & { id: string; title: stri
 
 const PROJECT: Project = {
   id: "proj-ton",
-  name: "ton618",
+  name: "galaxia",
   targetId: "local",
-  cwd: "/Users/dev/ton618",
+  cwd: "/Users/dev/galaxia",
   createdAt: "2026-12-01T00:00:00Z",
   updatedAt: "2026-12-01T00:00:00Z",
 };
@@ -110,10 +110,10 @@ describe("SidebarCaptainsSection loading", () => {
 
   test("renders the real rows, not skeletons, once captains are cached", () => {
     const html = render(<SidebarCaptainsSection threads={[]} />, [
-      [queryKeys.captains.all, [makeCaptain({ id: "cap-1", title: "ton618" })]],
+      [queryKeys.captains.all, [makeCaptain({ id: "cap-1", title: "galaxia" })]],
     ]);
     expect(html).not.toContain("captain-row-skeleton");
-    expect(html).toContain("ton618");
+    expect(html).toContain("galaxia");
     expect(html).toContain("1/3 crew");
   });
 

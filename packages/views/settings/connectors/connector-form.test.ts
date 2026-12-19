@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Connector } from "@ton618/core";
+import type { Connector } from "@galaxia/core";
 import {
   connectorStatusView,
   connectorSummary,
@@ -57,7 +57,7 @@ describe("connector form", () => {
       name: undefined,
       botId: "bot-1",
       enabled: true,
-      github: { repos: ["acme/app"], triggerWord: "@ton618", allowedLogins: ["octo", "hubot"] },
+      github: { repos: ["acme/app"], triggerWord: "@galaxia", allowedLogins: ["octo", "hubot"] },
     });
   });
 

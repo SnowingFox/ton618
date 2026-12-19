@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PairedDevice } from '@ton618/core/protocol';
+import type { PairedDevice } from '@galaxia/core/protocol';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import { runCli } from '../cli/app';
 import {
@@ -13,10 +13,10 @@ import {
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
 
-describe('ton devices setup-key', () => {
+describe('galaxia devices setup-key', () => {
   test('prints the install line and a single-use pair command', () => {
     const command = formatPairCommand('https://ton618.ai-skills.sh/', ' ton_dk_abc ');
-    expect(command).toBe('ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_abc');
+    expect(command).toBe('galaxia-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_abc');
     // Pool hosts are retired with the docker machines (TON-207): no --pool in the command.
     expect(command).not.toContain('--pool');
     const text = formatSetupKeyText(
@@ -59,7 +59,7 @@ const sshDevice = (over: Partial<PairedDevice> = {}): PairedDevice => ({
   ...over,
 });
 
-describe('ton devices: SSH hosts (TON-160)', () => {
+describe('galaxia devices: SSH hosts (TON-160)', () => {
   test('list shows SSH hosts with the Devices page status words', () => {
     const now = new Date('2026-12-16T10:00:00Z');
     const text = formatDeviceListText(
@@ -101,7 +101,7 @@ describe('ton devices: SSH hosts (TON-160)', () => {
       }
     );
     const code = await runCli(
-      ['node', 'ton', 'devices', 'add-ssh', '--host', 'gpu.example.com', '--port', '2222', '--user', 'dev', '--key', '~/.ssh/gpu_ed25519', '--name', 'gpu-box'],
+      ['node', 'galaxia', 'devices', 'add-ssh', '--host', 'gpu.example.com', '--port', '2222', '--user', 'dev', '--key', '~/.ssh/gpu_ed25519', '--name', 'gpu-box'],
       '/repo',
       runtime
     );
@@ -125,7 +125,7 @@ describe('ton devices: SSH hosts (TON-160)', () => {
       { readFile: () => KEY }
     );
     const code = await runCli(
-      ['node', 'ton', 'devices', 'add-ssh', '--host', 'h.example.com', '--user', 'dev', '--key', 'k', '--ai'],
+      ['node', 'galaxia', 'devices', 'add-ssh', '--host', 'h.example.com', '--user', 'dev', '--key', 'k', '--ai'],
       '/repo',
       runtime
     );
@@ -140,7 +140,7 @@ describe('ton devices: SSH hosts (TON-160)', () => {
       { readFile: () => KEY }
     );
     const code = await runCli(
-      ['node', 'ton', 'devices', 'add-ssh', '--host', 'h.example.com', '--user', 'dev', '--key', 'k', '--yes'],
+      ['node', 'galaxia', 'devices', 'add-ssh', '--host', 'h.example.com', '--user', 'dev', '--key', 'k', '--yes'],
       '/repo',
       runtime
     );
@@ -154,7 +154,7 @@ describe('ton devices: SSH hosts (TON-160)', () => {
       readFile: () => 'ssh-ed25519 AAAA me@laptop',
     });
     const code = await runCli(
-      ['node', 'ton', 'devices', 'add-ssh', '--host', 'h', '--user', 'u', '--key', 'id.pub', '--yes'],
+      ['node', 'galaxia', 'devices', 'add-ssh', '--host', 'h', '--user', 'u', '--key', 'id.pub', '--yes'],
       '/repo',
       runtime
     );
@@ -181,7 +181,7 @@ describe('ton devices: SSH hosts (TON-160)', () => {
       },
       { readFile: () => KEY }
     );
-    const code = await runCli(['node', 'ton', 'devices', 'ssh-key', 'cn-devbox', '--key', 'k', '--yes'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'devices', 'ssh-key', 'cn-devbox', '--key', 'k', '--yes'], '/repo', runtime);
     expect(code).toBe(0);
     expect(calls).toBe(2);
     expect(requests.at(-1)?.body).toMatchObject({ privateKey: KEY, hostKey: HOST_KEY });

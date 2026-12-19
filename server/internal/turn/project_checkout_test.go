@@ -20,7 +20,7 @@ func requireGit(t *testing.T) {
 
 // TestMain keeps checkouts out of a real /workspace when the tests run on a cloud machine.
 func TestMain(m *testing.M) {
-	checkoutRoot = filepath.Join(os.TempDir(), "ton618-turn-test-no-workspace")
+	checkoutRoot = filepath.Join(os.TempDir(), "galaxia-turn-test-no-workspace")
 	os.Exit(m.Run())
 }
 

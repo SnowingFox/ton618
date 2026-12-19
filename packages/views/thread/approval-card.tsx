@@ -4,8 +4,8 @@ import {
   useDecideApproval,
   type ApprovalBlock,
   type ApprovalDecision,
-} from "@ton618/core";
-import { ApprovalStack, Badge, Button, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { ApprovalStack, Badge, Button, cn, toast } from "@galaxia/ui";
 
 export interface ApprovalQueueProps {
   threadId: string;

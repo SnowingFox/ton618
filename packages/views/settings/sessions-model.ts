@@ -1,4 +1,4 @@
-import type { AuthSession } from "@ton618/core";
+import type { AuthSession } from "@galaxia/core";
 
 /** A short, human label for where a session lives ("Chrome on macOS", "Desktop app", "CLI"). */
 export function sessionDeviceLabel(session: Pick<AuthSession, "clientKind" | "userAgent">): string {

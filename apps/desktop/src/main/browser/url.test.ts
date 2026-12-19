@@ -53,7 +53,7 @@ describe("host bridge authorization (TON-135)", () => {
 
   it("sends the authorization header, read fresh on every connect", () => {
     const seen: Record<string, string>[] = [];
-    let secret = "Bearer ton_ls_one";
+    let secret = "Bearer galaxia_ls_one";
     const bridge = new BrowserHostBridge({
       wsBaseUrl: "ws://127.0.0.1:8618",
       executor,
@@ -65,10 +65,10 @@ describe("host bridge authorization (TON-135)", () => {
     });
     bridge.start();
     bridge.stop();
-    secret = "Bearer ton_ls_two";
+    secret = "Bearer galaxia_ls_two";
     bridge.start();
     bridge.stop();
-    assert.deepEqual(seen, [{ Authorization: "Bearer ton_ls_one" }, { Authorization: "Bearer ton_ls_two" }]);
+    assert.deepEqual(seen, [{ Authorization: "Bearer galaxia_ls_one" }, { Authorization: "Bearer galaxia_ls_two" }]);
   });
 
   it("sends no header without a credential", () => {

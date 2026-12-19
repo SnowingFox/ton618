@@ -14,7 +14,7 @@ import {
   usePlatform,
   type PullRequestInfo,
   type PullRequestState,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapsible,
@@ -25,7 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTime } from "../common/format";
 import { PanelIconButton } from "./issue-primitives";
 import {

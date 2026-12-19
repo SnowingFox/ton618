@@ -5,7 +5,7 @@ import {
   type DisconnectProviderResult,
   type ReconnectProviderResult,
   type RefreshProviderResult,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /**
  * Shared provider lifecycle actions (refresh models, disconnect, reconnect) with

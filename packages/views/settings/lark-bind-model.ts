@@ -1,4 +1,4 @@
-import type { LarkBindInfo, LarkBindVerify } from "@ton618/core";
+import type { LarkBindInfo, LarkBindVerify } from "@galaxia/core";
 
 /**
  * What the /lark/bind page shows. A link is linked only after Feishu/Lark confirms that the
@@ -65,7 +65,7 @@ export function larkBindRetryText(retry: LarkBindRetry, cloud: string): string {
     case "mismatch":
       return `That ${cloud} account isn't the one this link was sent to. Only the person who got the link can use it.`;
     case "linked_elsewhere":
-      return "This chat account is already linked to another ton618 account. Send /unlink to the bot first, then message it again.";
+      return "This chat account is already linked to another galaxia account. Send /unlink to the bot first, then message it again.";
     case "denied":
       return `You cancelled in ${cloud}.`;
     case "expired":

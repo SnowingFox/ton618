@@ -1,4 +1,4 @@
-import { DEFAULT_THREAD_WINDOW_TURNS } from "@ton618/core";
+import { DEFAULT_THREAD_WINDOW_TURNS } from "@galaxia/core";
 
 /**
  * Page-based transcript (TON-152). Loaded turns render as plain DOM, page by page: a thread
@@ -11,7 +11,7 @@ import { DEFAULT_THREAD_WINDOW_TURNS } from "@ton618/core";
 export const TRANSCRIPT_PAGE_TURNS = DEFAULT_THREAD_WINDOW_TURNS;
 
 /** Asks the open transcript to render down to a loaded turn and stop following the end. */
-export const REVEAL_TURN_EVENT = "ton618:reveal-turn";
+export const REVEAL_TURN_EVENT = "galaxia:reveal-turn";
 
 export interface RevealTurnDetail {
   threadId: string;

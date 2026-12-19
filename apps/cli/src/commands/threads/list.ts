@@ -1,4 +1,4 @@
-import type { Thread } from '@ton618/core/protocol';
+import type { Thread } from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
@@ -6,7 +6,7 @@ import {
   resolveCaptainRef,
   resolveProjectId,
   resolveTargetId,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import {
   formatCost,
@@ -74,7 +74,7 @@ export const formatThreadListText = (
 
 export const runThreadsListCommand = async (
   options: ThreadsListOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
 

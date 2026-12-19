@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AuthSession } from "@ton618/core";
+import type { AuthSession } from "@galaxia/core";
 import { sessionDeviceLabel, sortSessions } from "./sessions-model";
 
 const UA = {
@@ -26,8 +26,8 @@ describe("sessionDeviceLabel", () => {
   });
 
   test("names the desktop app and the CLI by kind", () => {
-    expect(sessionDeviceLabel({ clientKind: "desktop", userAgent: "ton618-desktop" })).toBe("Desktop app");
-    expect(sessionDeviceLabel({ clientKind: "cli", userAgent: "ton618-cli" })).toBe("Command line (ton)");
+    expect(sessionDeviceLabel({ clientKind: "desktop", userAgent: "galaxia-desktop" })).toBe("Desktop app");
+    expect(sessionDeviceLabel({ clientKind: "cli", userAgent: "galaxia-cli" })).toBe("Command line (ton)");
   });
 });
 

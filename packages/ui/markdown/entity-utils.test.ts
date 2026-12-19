@@ -15,7 +15,7 @@ import { MarkdownEntityResolverProvider } from "./MarkdownEntityResolver"
 describe("entity-utils tokenization", () => {
   test("recognizes PR references: owner/repo#123, repo#123, #123, and GitHub PR URLs", () => {
     const segs = tokenizeEntities(
-      "Merged acme/web#42, api#7, #19, and https://github.com/acme/ton618/pull/108."
+      "Merged acme/web#42, api#7, #19, and https://github.com/acme/galaxia/pull/108."
     )
     const entities = segs.filter((s) => s.type === "entity").map((s) => s.ref)
     expect(entities).toEqual([
@@ -24,12 +24,12 @@ describe("entity-utils tokenization", () => {
       { kind: "pr", raw: "#19", id: "#19", number: 19 },
       {
         kind: "pr",
-        raw: "https://github.com/acme/ton618/pull/108",
-        id: "acme/ton618#108",
+        raw: "https://github.com/acme/galaxia/pull/108",
+        id: "acme/galaxia#108",
         owner: "acme",
-        repo: "ton618",
+        repo: "galaxia",
         number: 108,
-        url: "https://github.com/acme/ton618/pull/108",
+        url: "https://github.com/acme/galaxia/pull/108",
       },
     ])
     // Trailing period stays plain text.
@@ -79,14 +79,14 @@ describe("entity-utils tokenization", () => {
       const parsed = parseEntityToken(raw)
       expect(parsed).not.toBeNull()
       const href = buildEntityHref(parsed!)
-      expect(href.startsWith(`ton-entity://${parsed!.kind}/`)).toBe(true)
+      expect(href.startsWith(`galaxia-entity://${parsed!.kind}/`)).toBe(true)
       expect(parseEntityHref(href)).toEqual(parsed)
     }
 
     expect(parseEntityHref("https://example.com")).toBeNull()
-    expect(parseEntityHref("ton-entity://unknown/ENG-1")).toBeNull()
-    expect(parseEntityHref("ton-entity://issue/UTF-8")).toBeNull()
-    expect(parseEntityHref("ton-entity://pr/ENG-1")).toBeNull()
+    expect(parseEntityHref("galaxia-entity://unknown/ENG-1")).toBeNull()
+    expect(parseEntityHref("galaxia-entity://issue/UTF-8")).toBeNull()
+    expect(parseEntityHref("galaxia-entity://pr/ENG-1")).toBeNull()
   })
 })
 
@@ -128,19 +128,19 @@ describe("remarkInlineEntities", () => {
     expect(pChildren[0]).toEqual({ type: "text", value: "Fixes " })
     expect(pChildren[1]).toEqual({
       type: "link",
-      url: "ton-entity://issue/ENG-42",
+      url: "galaxia-entity://issue/ENG-42",
       children: [{ type: "text", value: "ENG-42" }],
     })
     expect(pChildren[2]).toEqual({ type: "text", value: " and " })
     expect(pChildren[3]).toEqual({
       type: "link",
-      url: "ton-entity://pr/%2315",
+      url: "galaxia-entity://pr/%2315",
       children: [{ type: "text", value: "#15" }],
     })
     expect(pChildren[4]).toEqual({ type: "text", value: " in " })
     expect(pChildren[5]).toEqual({
       type: "link",
-      url: "ton-entity://thread/TH-9",
+      url: "galaxia-entity://thread/TH-9",
       children: [{ type: "text", value: "TH-9" }],
     })
 
@@ -177,22 +177,22 @@ describe("remarkInlineEntities", () => {
     })
 
     test("issue code `SKI-5` becomes an entity link", () => {
-      expect(run("SKI-5")).toEqual(codeLink("ton-entity://issue/SKI-5", "SKI-5"))
+      expect(run("SKI-5")).toEqual(codeLink("galaxia-entity://issue/SKI-5", "SKI-5"))
     })
 
     test("surrounding whitespace is trimmed", () => {
-      expect(run(" SKI-5 ")).toEqual(codeLink("ton-entity://issue/SKI-5", "SKI-5"))
+      expect(run(" SKI-5 ")).toEqual(codeLink("galaxia-entity://issue/SKI-5", "SKI-5"))
     })
 
     test("thread code `TH-12` becomes a thread link", () => {
-      expect(run("TH-12")).toEqual(codeLink("ton-entity://thread/TH-12", "TH-12"))
+      expect(run("TH-12")).toEqual(codeLink("galaxia-entity://thread/TH-12", "TH-12"))
     })
 
     test("PR refs and GitHub PR URLs become PR links", () => {
-      expect(run("repo#42")).toEqual(codeLink("ton-entity://pr/repo%2342", "repo#42"))
+      expect(run("repo#42")).toEqual(codeLink("galaxia-entity://pr/repo%2342", "repo#42"))
       expect(run("https://github.com/o/r/pull/4")).toEqual(
         codeLink(
-          `ton-entity://pr/${encodeURIComponent("https://github.com/o/r/pull/4")}`,
+          `galaxia-entity://pr/${encodeURIComponent("https://github.com/o/r/pull/4")}`,
           "https://github.com/o/r/pull/4"
         )
       )
@@ -237,7 +237,7 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
     expect(matchFileLink("https://example.com/src/foo.ts")).toBeNull()
     expect(matchFileLink("https://example.com/server/api/")).toBeNull()
     expect(matchFileLink("example.com")).toBeNull()
-    expect(matchFileLink("ton-entity://issue/ENG-42")).toBeNull()
+    expect(matchFileLink("galaxia-entity://issue/ENG-42")).toBeNull()
     expect(matchFileLink("#heading")).toBeNull()
   })
 
@@ -249,7 +249,7 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
       })
     )
     expect(unresolvedHtml).not.toContain("<a ")
-    expect(unresolvedHtml).not.toContain("ton-entity://")
+    expect(unresolvedHtml).not.toContain("galaxia-entity://")
     expect(unresolvedHtml).toContain("ENG-42")
     expect(unresolvedHtml).toContain("#123")
     expect(unresolvedHtml).toContain("TH-7")
@@ -275,7 +275,7 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
     expect(resolvedHtml).toContain("Issue:ENG-42")
     // Unresolved #999 falls back to verbatim plain text (no broken link)
     expect(resolvedHtml).toContain("#999")
-    expect(resolvedHtml).not.toContain("ton-entity://")
+    expect(resolvedHtml).not.toContain("galaxia-entity://")
     // Unresolved GitHub PR URL remains a normal working external link
     expect(resolvedHtml).toContain('href="https://github.com/acme/web/pull/5"')
   })
@@ -299,7 +299,7 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
       })
     )
     expect(html).toContain('data-entity="SKI-5"')
-    expect(html).not.toContain("ton-entity://")
+    expect(html).not.toContain("galaxia-entity://")
     // Unresolved code entity falls back to inline code, not bare text.
     expect(html).toMatch(/<code[^>]*>SKI-404<\/code>/)
     expect(html).toMatch(/<code[^>]*>foo SKI-5<\/code>/)
@@ -317,12 +317,12 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
             : null,
         children: React.createElement(Markdown, {
           mode: "minimal",
-          children: "Review https://github.com/acme/ton618/pull/42 now.",
+          children: "Review https://github.com/acme/galaxia/pull/42 now.",
         }),
       })
     )
-    expect(html).toContain('data-pr="acme/ton618#42"')
-    expect(html).toContain("PR:acme/ton618#42")
+    expect(html).toContain('data-pr="acme/galaxia#42"')
+    expect(html).toContain("PR:acme/galaxia#42")
   })
 
   test("routes svg, chart, viz, files, and tree fences to visual blocks without auto-opening files", () => {

@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
+import { isSteeredTurnResponse, type UpdateThreadInput } from '@galaxia/core/api';
 import { canPrompt, isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
@@ -7,7 +7,7 @@ import {
   resolveCaptainRef,
   resolveCurrentThreadId,
   resolveThreadId,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
 import type { ThreadsControlOptions } from './types';
@@ -16,13 +16,13 @@ export const runThreadsSendCommand = async (
   rawId: string | undefined,
   messageParts: string[],
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const message =
     options.message?.trim() || messageParts.join(' ').trim();
   if (!rawId || !message) {
     throw new SilentError(
-      'Usage: ton threads send <threadId> <message> [options]'
+      'Usage: galaxia threads send <threadId> <message> [options]'
     );
   }
 
@@ -58,23 +58,23 @@ export const runThreadsSendCommand = async (
 };
 
 /**
- * `ton threads tell <id> <message>`: message another thread as the calling agent thread. The
+ * `galaxia threads tell <id> <message>`: message another thread as the calling agent thread. The
  * recipient sees it as from this thread (not the owner). Steers a running turn, starts one when idle.
  */
 export const runThreadsTellCommand = async (
   rawId: string | undefined,
   messageParts: string[],
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const message = options.message?.trim() || messageParts.join(' ').trim();
   if (!rawId || !message) {
-    throw new SilentError('Usage: ton threads tell <threadId> <message>');
+    throw new SilentError('Usage: galaxia threads tell <threadId> <message>');
   }
   const selfId = resolveCurrentThreadId(runtime);
   if (!selfId) {
     throw new SilentError(
-      'ton threads tell only works inside a ton618 thread ($TON618_THREAD_ID is unset). To message a thread as the owner, use `ton threads send <threadId> <message>`.'
+      'galaxia threads tell only works inside a galaxia thread ($GALAXIA_THREAD_ID is unset). To message a thread as the owner, use `galaxia threads send <threadId> <message>`.'
     );
   }
 
@@ -109,11 +109,11 @@ export const runThreadsSteerCommand = async (
   rawId: string | undefined,
   textParts: string[],
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const text = options.message?.trim() || textParts.join(' ').trim();
   if (!rawId || !text) {
-    throw new SilentError('Usage: ton threads steer <threadId> <text>');
+    throw new SilentError('Usage: galaxia threads steer <threadId> <text>');
   }
 
   const client = runtime.createClient(options);
@@ -132,10 +132,10 @@ export const runThreadsSteerCommand = async (
 export const runThreadsCancelCommand = async (
   rawId: string | undefined,
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads cancel <threadId>');
+    throw new SilentError('Usage: galaxia threads cancel <threadId>');
   }
 
   const client = runtime.createClient(options);
@@ -154,10 +154,10 @@ export const runThreadsCancelCommand = async (
 export const runThreadsCompactCommand = async (
   rawId: string | undefined,
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads compact <threadId>');
+    throw new SilentError('Usage: galaxia threads compact <threadId>');
   }
 
   const client = runtime.createClient(options);
@@ -176,10 +176,10 @@ export const runThreadsCompactCommand = async (
 export const runThreadsUpdateCommand = async (
   rawId: string | undefined,
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads update <threadId> [options]');
+    throw new SilentError('Usage: galaxia threads update <threadId> [options]');
   }
 
   const client = runtime.createClient(options);
@@ -226,10 +226,10 @@ export const runThreadsUpdateCommand = async (
 export const runThreadsDeleteCommand = async (
   rawId: string | undefined,
   options: ThreadsControlOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads delete <threadId> [--yes]');
+    throw new SilentError('Usage: galaxia threads delete <threadId> [--yes]');
   }
 
   const client = runtime.createClient(options);

@@ -1,9 +1,9 @@
-import type { BackgroundJob } from '@ton618/core/protocol';
+import type { BackgroundJob } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import {
   formatRelativeTime,
   formatStatus,
@@ -65,7 +65,7 @@ export const formatJobsListText = (
 export const runJobsCommand = async (
   _args: string[],
   options: JobsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   let jobs = await client.listJobs();
@@ -90,7 +90,7 @@ export const runJobsCommand = async (
   return 0;
 };
 
-export const registerJobsCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerJobsCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command(
       'jobs [...args]',

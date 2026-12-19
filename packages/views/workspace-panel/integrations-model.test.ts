@@ -5,7 +5,7 @@ import type {
   IntegrationProviderSummary,
   Issue,
   PullRequestInfo,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   conversationMetaLine,
   integrationProgress,
@@ -100,12 +100,12 @@ describe("summary and row copy", () => {
     expect(conversationMetaLine(conv({ id: "b", workingThreadCount: 1 }))).toBe("1 thread working");
     expect(conversationMetaLine(conv({ id: "c", issueCount: 3 }))).toBe("3 issues");
     expect(conversationMetaLine(conv({ id: "d" }))).toBe("");
-    expect(messageAuthor({ direction: "out", senderKind: "owner" }, "ton618")).toBe("You");
-    expect(messageAuthor({ direction: "out", senderKind: "bot" }, "ton618")).toBe("ton618");
+    expect(messageAuthor({ direction: "out", senderKind: "owner" }, "galaxia")).toBe("You");
+    expect(messageAuthor({ direction: "out", senderKind: "bot" }, "galaxia")).toBe("galaxia");
     // The connector's own notices (the /issue confirmation) are not the captain's words.
-    expect(messageAuthor({ direction: "out", senderKind: "connector" }, "ton618")).toBe("Lark");
+    expect(messageAuthor({ direction: "out", senderKind: "connector" }, "galaxia")).toBe("Lark");
     expect(messageAuthor({ direction: "out", senderKind: "connector" }, "Atlas", "Feishu")).toBe("Feishu");
-    expect(messageAuthor({ direction: "in", senderKind: "external", senderName: "Alice" }, "ton618")).toBe("Alice");
+    expect(messageAuthor({ direction: "in", senderKind: "external", senderName: "Alice" }, "galaxia")).toBe("Alice");
   });
 
   test("Progress comes first and is the default view; Finished sits before Conversations", () => {

@@ -1,4 +1,4 @@
-import type { GitHubIntegrationInstallation, IntegrationStatus } from "@ton618/core";
+import type { GitHubIntegrationInstallation, IntegrationStatus } from "@galaxia/core";
 
 /** Pill copy for an integration status. */
 export function integrationStatusLabel(status: IntegrationStatus | undefined): string {
@@ -52,7 +52,7 @@ export function gitHubErrorMessage(code: string): string {
     case "browser_mismatch":
       return "That GitHub link was opened in a different browser than the one that started it, so nothing was connected. Start again here.";
     case "session_mismatch":
-      return "That GitHub link was started by a different TON 618 account than the one signed in, so nothing was connected. Start again here.";
+      return "That GitHub link was started by a different Galaxia account than the one signed in, so nothing was connected. Start again here.";
     default:
       return `GitHub couldn't be connected (${code.replace(/_/g, " ")}).`;
   }

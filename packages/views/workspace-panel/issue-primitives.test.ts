@@ -58,17 +58,17 @@ describe("Multica-style IssueStatusIcon", () => {
     expect(html).toContain('d="M5 5 L9 9 M9 5 L5 9"');
   });
 
-  test("CollapsibleGroup wires .ton-collapse-grid and data-open attribute", () => {
+  test("CollapsibleGroup wires .galaxia-collapse-grid and data-open attribute", () => {
     const openHtml = renderToStaticMarkup(
       React.createElement(CollapsibleGroup, { open: true, children: "Rows" }),
     );
-    expect(openHtml).toContain("ton-collapse-grid");
+    expect(openHtml).toContain("galaxia-collapse-grid");
     expect(openHtml).toContain('data-open="true"');
 
     const closedHtml = renderToStaticMarkup(
       React.createElement(CollapsibleGroup, { open: false, children: "Rows" }),
     );
-    expect(closedHtml).toContain("ton-collapse-grid");
+    expect(closedHtml).toContain("galaxia-collapse-grid");
     expect(closedHtml).not.toContain('data-open="true"');
   });
 });

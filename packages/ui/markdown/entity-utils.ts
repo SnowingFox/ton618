@@ -22,7 +22,7 @@ export type EntityTokenSegment =
   | { type: "text"; value: string }
   | { type: "entity"; ref: ParsedEntityRef }
 
-export const ENTITY_SCHEME_PREFIX = "ton-entity://"
+export const ENTITY_SCHEME_PREFIX = "galaxia-entity://"
 
 const EXCLUDED_ISSUE_PREFIXES = new Set([
   "TH",
@@ -181,14 +181,14 @@ export function parseEntityToken(raw: string): ParsedEntityRef | null {
   return null
 }
 
-/** Build the internal `ton-entity://<kind>/<encoded-raw>` href for a parsed entity. */
+/** Build the internal `galaxia-entity://<kind>/<encoded-raw>` href for a parsed entity. */
 export function buildEntityHref(ref: ParsedEntityRef): string {
   return `${ENTITY_SCHEME_PREFIX}${ref.kind}/${encodeURIComponent(ref.raw)}`
 }
 
-/** Decode a `ton-entity://<kind>/<encoded-raw>` href back into a `ParsedEntityRef`. */
+/** Decode a `galaxia-entity://<kind>/<encoded-raw>` href back into a `ParsedEntityRef`. */
 export function parseEntityHref(href: string): ParsedEntityRef | null {
-  const match = /^ton-entity:\/\/(pr|issue|thread)\/(.+)$/i.exec(href.trim())
+  const match = /^galaxia-entity:\/\/(pr|issue|thread)\/(.+)$/i.exec(href.trim())
   if (!match) return null
   const kind = match[1]!.toLowerCase() as EntityTokenKind
   let raw: string
@@ -412,7 +412,7 @@ function transformMdastNode(node: MdastNode): void {
 
 /**
  * Remark plugin that rewrites inline PR, issue, and thread references in text
- * nodes into `ton-entity://<kind>/<encoded-raw>` links while skipping code,
+ * nodes into `galaxia-entity://<kind>/<encoded-raw>` links while skipping code,
  * link, linkReference, image, and html nodes. Inline code is rewritten only when
  * its whole value is a single entity token.
  */

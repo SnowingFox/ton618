@@ -1,12 +1,12 @@
 import { isAbsolute, join, resolve } from 'node:path';
-import type { Ton618ApiClient } from '@ton618/core/api';
+import type { GalaxiaApiClient } from '@galaxia/core/api';
 import type {
   GitHeadInfo,
   Thread,
   ThreadGitInfo,
   WorktreeInfo,
   WorktreeList,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -19,7 +19,7 @@ import {
   resolveThreadId,
   type GlobalCliOptions,
   type RunGit,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { renderTable, shortId, truncate } from '../ui/format';
 import {
@@ -45,10 +45,10 @@ export type WorktreeCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton worktree <list|current|create|switch|rm> [...args] [--thread <id|me>] [--project <id>] [--target <id> --cwd <path>]';
+  'galaxia worktree <list|current|create|switch|rm> [...args] [--thread <id|me>] [--project <id>] [--target <id> --cwd <path>]';
 
 const NO_CONTEXT_MESSAGE =
-  'No worktree context: run inside a ton618 thread ($TON618_THREAD_ID), or pass --thread <id|me>, --project <id|slug|name>, or --target <id|name> --cwd <path>.';
+  'No worktree context: run inside a galaxia thread ($GALAXIA_THREAD_ID), or pass --thread <id|me>, --project <id|slug|name>, or --target <id|name> --cwd <path>.';
 
 /** A thread whose effective cwd decides target + repository. */
 export type ThreadScope = { kind: 'thread'; threadId: string };
@@ -80,10 +80,10 @@ const optStr = (value: unknown): string | undefined => {
 };
 
 /** Resolve a user-supplied `--cwd` against the shell cwd (keeps `~` and absolute paths). */
-const resolveCwdOption = (cwd: string, runtime: TonCommandRuntime): string =>
+const resolveCwdOption = (cwd: string, runtime: GalaxiaCommandRuntime): string =>
   cwd.startsWith('~') || isAbsolute(cwd) ? cwd : resolve(runtime.cwd, cwd);
 
-const homeOf = (runtime: TonCommandRuntime): string | undefined =>
+const homeOf = (runtime: GalaxiaCommandRuntime): string | undefined =>
   runtime.env.HOME?.trim() || undefined;
 
 /** Expand a leading `~` for paths used on this machine (local git). */
@@ -96,7 +96,7 @@ const expandHome = (path: string, home: string | undefined): string =>
 export const shellQuote = (value: string): string =>
   /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 
-const defaultTargetId = async (client: Ton618ApiClient): Promise<string> => {
+const defaultTargetId = async (client: GalaxiaApiClient): Promise<string> => {
   const targets = await client.listTargets();
   const target =
     targets.find((t) => t.isDefault) ?? targets.find((t) => t.kind === 'local');
@@ -110,14 +110,14 @@ const defaultTargetId = async (client: Ton618ApiClient): Promise<string> => {
 
 /**
  * Work out which repository a worktree command operates on.
- * Precedence: `--thread` > `--project` > `--target/--cwd` > `$TON618_THREAD_ID`.
- * `--cwd` alone uses `$TON618_TARGET_ID` (inside a thread) or the default target.
+ * Precedence: `--thread` > `--project` > `--target/--cwd` > `$GALAXIA_THREAD_ID`.
+ * `--cwd` alone uses `$GALAXIA_TARGET_ID` (inside a thread) or the default target.
  * Returns undefined when nothing identifies a context.
  */
 export const resolveWorktreeScope = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: WorktreeCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<WorktreeScope | undefined> => {
   const threadRef = optStr(options.thread);
   if (threadRef) {
@@ -158,7 +158,7 @@ export const resolveWorktreeScope = async (
   }
 
   if (cwd) {
-    const envTarget = runtime.env.TON618_TARGET_ID?.trim();
+    const envTarget = runtime.env.GALAXIA_TARGET_ID?.trim();
     return {
       kind: 'location',
       targetId: envTarget || (await defaultTargetId(client)),
@@ -174,9 +174,9 @@ export const resolveWorktreeScope = async (
 };
 
 const requireScope = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: WorktreeCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<WorktreeScope> => {
   const scope = await resolveWorktreeScope(client, options, runtime);
   if (!scope) {
@@ -187,7 +187,7 @@ const requireScope = async (
 
 /** Turn a scope into target + cwd (a thread scope costs one `GET /api/threads/{id}/git`). */
 export const loadLocation = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   scope: WorktreeScope
 ): Promise<ResolvedLocation> => {
   if (scope.kind === 'location') {
@@ -405,7 +405,7 @@ export const matchWorktree = (
 const cdHint = (
   path: string,
   threadId: string,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): string =>
   threadId === resolveCurrentThreadId(runtime)
     ? `You are this thread: run \`cd ${shellQuote(path)}\` for the rest of this turn; your next turn starts there automatically.`
@@ -414,7 +414,7 @@ const cdHint = (
 export const runWorktreeCommand = async (
   args: string[],
   options: WorktreeCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -494,7 +494,7 @@ export const runWorktreeCommand = async (
       const branch = optStr(options.branch) ?? optStr(rest[0]);
       if (!branch) {
         throw new SilentError(
-          'Usage: ton worktree create <branch> [--base <ref>] [--new] [--thread <id|me>] [--no-switch]'
+          'Usage: galaxia worktree create <branch> [--base <ref>] [--new] [--thread <id|me>] [--no-switch]'
         );
       }
       const base = optStr(options.base);
@@ -560,7 +560,7 @@ export const runWorktreeCommand = async (
       const branch = optStr(rest[0]) ?? optStr(options.branch);
       if (!branch) {
         throw new SilentError(
-          'Usage: ton worktree switch <branch> [--thread <id|me>] [--new] [--base <ref>]'
+          'Usage: galaxia worktree switch <branch> [--thread <id|me>] [--new] [--base <ref>]'
         );
       }
       // Switch always acts on a thread: --thread, else the calling thread.
@@ -570,7 +570,7 @@ export const runWorktreeCommand = async (
         : resolveCurrentThreadId(runtime);
       if (!switchThreadId) {
         throw new SilentError(
-          '`ton worktree switch` moves a thread: run it inside a ton618 thread ($TON618_THREAD_ID) or pass --thread <id|me>. To add a worktree without a thread, use `ton worktree create --no-switch`.'
+          '`galaxia worktree switch` moves a thread: run it inside a galaxia thread ($GALAXIA_THREAD_ID) or pass --thread <id|me>. To add a worktree without a thread, use `galaxia worktree create --no-switch`.'
         );
       }
       const scope: ThreadScope = { kind: 'thread', threadId: switchThreadId };
@@ -616,7 +616,7 @@ export const runWorktreeCommand = async (
     case 'delete': {
       const ref = optStr(rest[0]) ?? optStr(options.branch);
       if (!ref) {
-        throw new SilentError('Usage: ton worktree rm <path|branch> [--force]');
+        throw new SilentError('Usage: galaxia worktree rm <path|branch> [--force]');
       }
       const location = await loadLocation(
         client,
@@ -636,7 +636,7 @@ export const runWorktreeCommand = async (
       }
       if (location.threadId && isPathInside(location.cwd, match.path)) {
         throw new SilentError(
-          `Thread ${shortId(location.threadId)} runs in ${match.path}; move it first (ton worktree switch <branch> / ton worktree create <branch>).`
+          `Thread ${shortId(location.threadId)} runs in ${match.path}; move it first (galaxia worktree switch <branch> / galaxia worktree create <branch>).`
         );
       }
       const force = options.force === true ? true : undefined;
@@ -671,7 +671,7 @@ export const runWorktreeCommand = async (
 
 export const registerWorktreeCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(
@@ -681,7 +681,7 @@ export const registerWorktreeCommand = (
     .alias('wt')
     .alias('worktrees')
     .usage(USAGE)
-    .option('--thread <id>', 'Thread ID, prefix, or "me" (default: $TON618_THREAD_ID)')
+    .option('--thread <id>', 'Thread ID, prefix, or "me" (default: $GALAXIA_THREAD_ID)')
     .option('--project <id>', 'Project ID, slug, or name (uses project target + cwd)')
     .option('--target <id>', 'Execution target ID or name (with --cwd)')
     .option('--cwd <path>', 'Repository directory on the target')

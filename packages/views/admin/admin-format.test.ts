@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BillingAccount, BillingPlan } from "@ton618/core";
+import type { BillingAccount, BillingPlan } from "@galaxia/core";
 import {
   countAwake,
   creditSources,

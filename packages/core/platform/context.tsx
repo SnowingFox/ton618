@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Ton618ApiClient } from "../api/client";
+import { GalaxiaApiClient } from "../api/client";
 import { shouldRetryQuery } from "../api/retry";
 import {
   WorkspaceWSClient,
@@ -32,7 +32,7 @@ import type { WorkspaceEvent } from "../protocol/events";
 export interface CoreContextValue {
   platform: PlatformAdapter;
   storage: StorageAdapter;
-  api: Ton618ApiClient;
+  api: GalaxiaApiClient;
   queryClient: QueryClient;
   workspaceWs: WorkspaceWSClient;
   workspaceWsStatus: WSConnectionStatus;
@@ -90,8 +90,8 @@ export function CoreProvider({
 
   // The platform's token source (an API key for remote servers; none for the local owner).
   const getAuthToken = platform.getAuthToken;
-  const api = useMemo<Ton618ApiClient>(
-    () => new Ton618ApiClient({ baseUrl: platform.apiBaseUrl, getAuthToken }),
+  const api = useMemo<GalaxiaApiClient>(
+    () => new GalaxiaApiClient({ baseUrl: platform.apiBaseUrl, getAuthToken }),
     [platform.apiBaseUrl, getAuthToken],
   );
 
@@ -226,7 +226,7 @@ export function useCore(): CoreContextValue {
   return ctx;
 }
 
-export function useApi(): Ton618ApiClient {
+export function useApi(): GalaxiaApiClient {
   return useCore().api;
 }
 

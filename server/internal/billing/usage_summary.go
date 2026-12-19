@@ -15,14 +15,14 @@ import (
 // Usage summary: the data behind Settings > Usage's "What's left" and "Spend and tokens".
 //
 // Three metrics, each from its own source of truth:
-//   - Billed by ton618: what model usage and machine time drew from workspace credits (included
+//   - Billed by galaxia: what model usage and machine time drew from workspace credits (included
 //     model credits and purchased balance), summed from the credit ledger.
 //   - Est. API value: tokens that ran on the user's own plans and keys (Claude/Codex
 //     subscriptions, Magpie, BYOK) priced at the catalog list price. Nothing is billed for them;
 //     it is an estimate of what the same tokens would cost at API prices.
 //   - Tokens: every token in turn_usage (input + output + cache read + cache write).
 //
-// A turn counts as "billed by ton618" when it ran on the Official route (route id "official" or
+// A turn counts as "billed by galaxia" when it ran on the Official route (route id "official" or
 // a model key under "official/"); every other route is the user's own plan or key.
 //
 // Splits: by model (catalog display name, so routing aliases of one model merge), by member
@@ -34,7 +34,7 @@ import (
 // Usage summary sources (the page's "All sources" dropdown).
 const (
 	SummarySourceAll    = "all"
-	SummarySourceTon618 = "ton618" // billed by ton618: Official route and credits
+	SummarySourceGalaxia = "galaxia" // billed by galaxia: Official route and credits
 	SummarySourceOwn    = "own"    // own plans and keys: subscription, Magpie, BYOK
 )
 
@@ -259,9 +259,9 @@ func ResolveSummaryQuery(q SummaryQuery, periodStart, now time.Time) (SummaryInp
 	switch source {
 	case "":
 		source = SummarySourceAll
-	case SummarySourceAll, SummarySourceTon618, SummarySourceOwn:
+	case SummarySourceAll, SummarySourceGalaxia, SummarySourceOwn:
 	default:
-		return SummaryInput{}, fmt.Errorf("%w: source %q (use all, ton618 or own)", ErrInvalidRange, q.Source)
+		return SummaryInput{}, fmt.Errorf("%w: source %q (use all, galaxia or own)", ErrInvalidRange, q.Source)
 	}
 	bucket := strings.ToLower(strings.TrimSpace(q.Bucket))
 	switch bucket {
@@ -285,8 +285,8 @@ func ResolveSummaryQuery(q SummaryQuery, periodStart, now time.Time) (SummaryInp
 	return SummaryInput{From: from, To: to, Bucket: bucket, Source: source, Location: loc, Price: q.Price, ModelName: q.ModelName}, nil
 }
 
-// IsTon618Route reports whether a turn ran on the Official route (billed from credits).
-func IsTon618Route(routeID, modelKey string) bool {
+// IsGalaxiaRoute reports whether a turn ran on the Official route (billed from credits).
+func IsGalaxiaRoute(routeID, modelKey string) bool {
 	return strings.TrimSpace(routeID) == "official" || strings.HasPrefix(strings.TrimSpace(modelKey), "official/")
 }
 
@@ -469,8 +469,8 @@ func BuildUsageSummary(in SummaryInput) UsageSummary {
 	}
 
 	for _, r := range in.Turns {
-		ton618 := IsTon618Route(r.RouteID, r.ModelKey)
-		if (in.Source == SummarySourceTon618 && !ton618) || (in.Source == SummarySourceOwn && ton618) {
+		galaxia := IsGalaxiaRoute(r.RouteID, r.ModelKey)
+		if (in.Source == SummarySourceGalaxia && !galaxia) || (in.Source == SummarySourceOwn && galaxia) {
 			continue
 		}
 		idx := bucketIndex(starts, r.Hour)
@@ -479,7 +479,7 @@ func BuildUsageSummary(in SummaryInput) UsageSummary {
 		}
 		tokens := max(r.TotalTokens, r.InputTokens+r.OutputTokens+r.CacheReadTokens+r.CacheWriteTokens)
 		m := SummaryMetrics{Tokens: tokens}
-		if !ton618 {
+		if !galaxia {
 			counts := TokenCounts{Input: r.InputTokens, Output: r.OutputTokens, CacheRead: r.CacheReadTokens, CacheWrite: r.CacheWriteTokens}
 			priced := false
 			if in.Price != nil {

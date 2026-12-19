@@ -41,10 +41,10 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ActingThreadHeader is sent by the `ton` CLI inside an agent turn ($TON618_THREAD_ID), so issue
+// ActingThreadHeader is sent by the `galaxia` CLI inside an agent turn ($GALAXIA_THREAD_ID), so issue
 // changes made by an agent are attributed to its bot or crew thread instead of the person whose
 // credentials the CLI uses. See mayActAsThread for whom it is honoured.
-const ActingThreadHeader = "X-Ton618-Acting-Thread"
+const ActingThreadHeader = "X-Galaxia-Acting-Thread"
 
 // issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
 // acts as its own thread; the local owner or a signed-in user acts as the thread named by
@@ -96,7 +96,7 @@ func (s *Server) issueActor(r *http.Request) db.IssueActor {
 // mayActAsThread reports whether a local-owner or signed-in caller may have its issue changes
 // attributed to th (ActingThreadHeader). The local owner may act as any thread. A signed-in user
 // (session or API key) may act only as a thread of their workspace that they created, or that
-// belongs to a bot they created: agents on a paired device run the `ton` CLI with their owner's
+// belongs to a bot they created: agents on a paired device run the `galaxia` CLI with their owner's
 // sign-in. Acting as a thread only narrows a request: thread and bot comments wake no agent and
 // never answer a needs_you issue.
 func (s *Server) mayActAsThread(ctx context.Context, p auth.Principal, th protocol.Thread) bool {

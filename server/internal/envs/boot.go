@@ -19,14 +19,14 @@ import (
 
 // Boot paths inside a machine.
 const (
-	LogDir      = WorkspaceRoot + "/.ton618/logs"
+	LogDir      = WorkspaceRoot + "/.galaxia/logs"
 	BootLogFile = LogDir + "/boot.log"
 	// EventBootWarning is the telemetry event for a degraded boot (failed phase, startup entry
 	// not ready); the machine still comes up.
 	EventBootWarning = "boot.warning"
 	// initMarker marks a checkout whose initialize succeeded (lives in .git, so it travels
 	// with prebuild snapshots and never shows up in git status).
-	initMarker = ".git/ton618-initialized"
+	initMarker = ".git/galaxia-initialized"
 	// cloneTimeout bounds a clone; fetchTimeout a fetch + fast-forward.
 	cloneTimeout = 30 * time.Minute
 	fetchTimeout = 10 * time.Minute
@@ -403,7 +403,7 @@ func (b *booter) startTask(ctx context.Context, spec machines.EnvironmentSpec, t
 if [ -f %[2]s ]; then old="$(cat %[2]s)"; [ -n "$old" ] && kill -TERM -- "-$old" 2>/dev/null || true; fi
 rm -f %[3]s
 cd %[4]s
-setsid nohup bash -c 'bash -c "$1"; echo $? > "$2"' ton618-startup %[5]s %[3]s > %[6]s 2>&1 < /dev/null &
+setsid nohup bash -c 'bash -c "$1"; echo $? > "$2"' galaxia-startup %[5]s %[3]s > %[6]s 2>&1 < /dev/null &
 echo $! > %[2]s
 echo PID=$!`, q(LogDir), q(pidf), q(exitf), q(cwd), q(t.Command), q(logf))
 	lr := b.run(ctx, "/", launch, quickTimeout)

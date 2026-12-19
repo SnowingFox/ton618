@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const BILLING_GROUP_COMMAND: HelpCommand = {
   name: 'billing',
   description: 'Plan, included machine minutes and model credits, balance, usage reports, ledger, top-ups',
-  usageText: 'ton billing <account|plans|usage|ledger|topup|plan> [...args] [options]',
+  usageText: 'galaxia billing <account|plans|usage|ledger|topup|plan> [...args] [options]',
   subcommands: [
     ['billing account', 'Plan, period, minutes and credits used/included, balance, out-of-credits'],
     ['billing plans', 'Available plans and what they include (* = current)'],
@@ -23,9 +23,9 @@ export const BILLING_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Credits and spend',
       examples: [
-        ['ton billing', 'Show the account summary.'],
-        ['ton billing usage --group-by machine', 'Which machines used the most minutes this period.'],
-        ['ton billing topup 25 --note "December"', 'Add $25.00 to the balance.'],
+        ['galaxia billing', 'Show the account summary.'],
+        ['galaxia billing usage --group-by machine', 'Which machines used the most minutes this period.'],
+        ['galaxia billing topup 25 --note "December"', 'Add $25.00 to the balance.'],
       ],
     },
   ],

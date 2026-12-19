@@ -1,4 +1,4 @@
-// Package selfupdate is what ton618-daemon's self-update (TON-198) and the server share:
+// Package selfupdate is what galaxia-daemon's self-update (TON-198) and the server share:
 // release versions, the names of the daemon's release assets and their checksum files.
 package selfupdate
 

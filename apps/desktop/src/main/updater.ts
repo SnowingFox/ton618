@@ -72,7 +72,7 @@ export interface AutoUpdaterLike extends ChannelConfigurableUpdater {
 }
 
 export interface ReleaseChecksum {
-  /** Release asset this build should download (e.g. `ton618-desktop-0.2.1-mac-arm64.dmg`). */
+  /** Release asset this build should download (e.g. `galaxia-desktop-0.2.1-mac-arm64.dmg`). */
   assetName: string;
   /** Lowercase hex SHA-256, listed in SHA256SUMS.txt and matching GitHub's own asset digest. */
   sha256: string;
@@ -320,18 +320,18 @@ export function releaseAssetName(
   const v = normalizeVersion(version);
   switch (platform) {
     case "darwin":
-      return arch === "arm64" || arch === "x64" ? `ton618-desktop-${v}-mac-${arch}.dmg` : null;
+      return arch === "arm64" || arch === "x64" ? `galaxia-desktop-${v}-mac-${arch}.dmg` : null;
     case "linux":
       if (opts.appImage) {
-        if (arch === "x64") return `ton618-desktop-${v}-linux-x86_64.AppImage`;
-        if (arch === "arm64") return `ton618-desktop-${v}-linux-arm64.AppImage`;
+        if (arch === "x64") return `galaxia-desktop-${v}-linux-x86_64.AppImage`;
+        if (arch === "arm64") return `galaxia-desktop-${v}-linux-arm64.AppImage`;
         return null;
       }
-      if (arch === "x64") return `ton618-desktop-${v}-linux-amd64.deb`;
-      if (arch === "arm64") return `ton618-desktop-${v}-linux-arm64.deb`;
+      if (arch === "x64") return `galaxia-desktop-${v}-linux-amd64.deb`;
+      if (arch === "arm64") return `galaxia-desktop-${v}-linux-arm64.deb`;
       return null;
     case "win32":
-      return arch === "x64" || arch === "arm64" ? `ton618-desktop-${v}-windows-${arch}.exe` : null;
+      return arch === "x64" || arch === "arm64" ? `galaxia-desktop-${v}-windows-${arch}.exe` : null;
     default:
       return null;
   }
@@ -440,17 +440,17 @@ export async function fetchLatestGitHubRelease(
   context: ReleaseCheckContext = { platform: process.platform, arch: process.arch },
 ): Promise<DevReleaseCheckOutcome> {
   const repo =
-    process.env.TON618_RELEASE_REPO?.trim().replace(/^\/+|\/+$/g, "") ||
+    process.env.GALAXIA_RELEASE_REPO?.trim().replace(/^\/+|\/+$/g, "") ||
     DEFAULT_RELEASE_REPO;
   const apiBase =
-    process.env.TON618_RELEASE_API_BASE_URL?.trim().replace(/\/+$/, "") ||
+    process.env.GALAXIA_RELEASE_API_BASE_URL?.trim().replace(/\/+$/, "") ||
     "https://api.github.com";
   const url = `${apiBase}/repos/${repo}/releases/latest`;
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
-    "User-Agent": `ton618-desktop/${normalizeVersion(currentVersion)}`,
+    "User-Agent": `galaxia-desktop/${normalizeVersion(currentVersion)}`,
   };
-  const token = process.env.TON618_GITHUB_TOKEN?.trim();
+  const token = process.env.GALAXIA_GITHUB_TOKEN?.trim();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -533,7 +533,7 @@ export async function fetchLatestGitHubRelease(
       };
     }
     // Missing asset or sums file (older or partial release): still point at the release page.
-    console.warn(`[ton618:updater] release v${latestVersion} not checksum-verified: ${verified.reason}`);
+    console.warn(`[galaxia:updater] release v${latestVersion} not checksum-verified: ${verified.reason}`);
     return base;
   } catch (err) {
     return {
@@ -570,7 +570,7 @@ export async function fetchLatestServerRelease(
   const base = serverUrl.replace(/\/+$/, "");
   try {
     const res = await fetchFn(`${base}/api/desktop/download`, {
-      headers: { Accept: "application/json", "User-Agent": `ton618-desktop/${normalizeVersion(currentVersion)}` },
+      headers: { Accept: "application/json", "User-Agent": `galaxia-desktop/${normalizeVersion(currentVersion)}` },
       signal: AbortSignal.timeout(DEV_GITHUB_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return { ok: false, error: `Update check failed (HTTP ${res.status}).` };
@@ -616,7 +616,7 @@ export function setupAutoUpdater(
   const arch = options.arch ?? process.arch;
   const isPackaged =
     options.isPackaged ??
-    (electronApp.isPackaged || process.env.TON618_FORCE_DEV_UPDATER === "1");
+    (electronApp.isPackaged || process.env.GALAXIA_FORCE_DEV_UPDATER === "1");
   const currentVersion = normalizeVersion(
     options.currentVersion ?? electronApp.getVersion(),
   );
@@ -626,13 +626,13 @@ export function setupAutoUpdater(
   const installWatchdogMs =
     options.installWatchdogMs ?? INSTALL_QUIT_WATCHDOG_MS;
   // Unsigned builds never download or install updates by themselves (TON-115): they only
-  // check GitHub Releases and offer "View release". TON618_FORCE_NATIVE_UPDATER=1 is a
+  // check GitHub Releases and offer "View release". GALAXIA_FORCE_NATIVE_UPDATER=1 is a
   // developer override for testing the native path.
   const manualUpdatesOnly =
     options.manualUpdatesOnly ??
     (isPackaged &&
       !options.autoUpdater &&
-      process.env.TON618_FORCE_NATIVE_UPDATER !== "1" &&
+      process.env.GALAXIA_FORCE_NATIVE_UPDATER !== "1" &&
       !canSelfUpdate({
         platform,
         macCodesign: platform === "darwin" ? readMacCodesignInfo(process.execPath) : null,
@@ -778,7 +778,7 @@ export function setupAutoUpdater(
       const message = err instanceof Error ? err.message : String(err);
       const userInitiated = pendingUserInitiated;
       pendingUserInitiated = false;
-      console.error("[ton618:updater] auto-updater error:", message);
+      console.error("[galaxia:updater] auto-updater error:", message);
       broadcastStatus({
         state: "error",
         message,
@@ -799,7 +799,7 @@ export function setupAutoUpdater(
       .then((result) => {
         void result?.downloadPromise?.catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
-          console.error("[ton618:updater] failed to download update:", message);
+          console.error("[galaxia:updater] failed to download update:", message);
           broadcastStatus({
             state: "error",
             message,
@@ -847,12 +847,12 @@ export function setupAutoUpdater(
       startupTimer = setTimeout(() => {
         startupTimer = null;
         startupCheckElapsed = true;
-        runAutomaticCheck("[ton618:updater] startup check failed:");
+        runAutomaticCheck("[galaxia:updater] startup check failed:");
       }, startupDelayMs);
     }
     if (periodicTimer === null) {
       periodicTimer = setInterval(() => {
-        runAutomaticCheck("[ton618:updater] periodic check failed:");
+        runAutomaticCheck("[galaxia:updater] periodic check failed:");
       }, periodicIntervalMs);
     }
   };
@@ -871,7 +871,7 @@ export function setupAutoUpdater(
   const handlePowerResume = (): void => {
     if (disposed || !isPackaged || !automaticUpdatesEnabled) return;
     if (Date.now() - lastCheckAt >= periodicIntervalMs) {
-      runAutomaticCheck("[ton618:updater] resume check failed:");
+      runAutomaticCheck("[galaxia:updater] resume check failed:");
     }
   };
 
@@ -1005,7 +1005,7 @@ export function setupAutoUpdater(
         await options.onBeforeInstall?.();
       } catch (err) {
         console.error(
-          "[ton618:updater] pre-install cleanup failed; proceeding anyway:",
+          "[galaxia:updater] pre-install cleanup failed; proceeding anyway:",
           err,
         );
       }
@@ -1024,7 +1024,7 @@ export function setupAutoUpdater(
           installing: false,
         });
         void Promise.resolve(options.onInstallAborted?.()).catch((err) => {
-          console.error("[ton618:updater] install abort recovery failed:", err);
+          console.error("[galaxia:updater] install abort recovery failed:", err);
         });
       }, installWatchdogMs);
 
@@ -1078,7 +1078,7 @@ export function setupAutoUpdater(
   ): void => {
     electronIpc.handle(channel, (event, ...args) => {
       if (ipcGuard && !ipcGuard(event)) {
-        console.warn(`[ton618:security] refused IPC ${channel} from untrusted sender`);
+        console.warn(`[galaxia:security] refused IPC ${channel} from untrusted sender`);
         throw new Error("Not allowed");
       }
       return listener(event, ...args);
@@ -1127,7 +1127,7 @@ export function setupAutoUpdater(
         cancelBackgroundChecks();
       } else if (!wasEnabled) {
         if (startupCheckElapsed) {
-          runAutomaticCheck("[ton618:updater] check failed:");
+          runAutomaticCheck("[galaxia:updater] check failed:");
         }
         scheduleBackgroundChecks();
       }

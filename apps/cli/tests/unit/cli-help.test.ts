@@ -7,7 +7,7 @@ import { padVisible, stripAnsi, truncate, visibleLength } from '../../src/ui/for
 import { createTestRuntime } from './helpers';
 
 describe('help & banner rendering', () => {
-  test('renders 6-line TON 618 ASCII banner', () => {
+  test('renders 6-line Galaxia ASCII banner', () => {
     expect(BANNER_LINES).toHaveLength(6);
     const logo = renderLogo();
     expect(stripAnsi(logo).split('\n')).toHaveLength(6);
@@ -15,7 +15,7 @@ describe('help & banner rendering', () => {
 
   test('--help prints once without duplication', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
-    const code = await runCli(['node', 'ton', '--help'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', '--help'], '/repo', runtime);
     expect(code).toBe(0);
     const plain = stripAnsi(output.stdout);
     expect(plain.match(/Usage:/g)?.length).toBe(1);
@@ -26,9 +26,9 @@ describe('help & banner rendering', () => {
     expect(plain).toContain('bots crew');
     expect(plain).toContain('bot memory');
     expect(plain).toContain('bot crew-rules');
-    expect(plain).toContain('ton help issues');
-    expect(plain).toContain('ton help prs');
-    expect(plain).toContain('Control plane CLI for Ton618 fleets, bots, and sessions.');
+    expect(plain).toContain('galaxia help issues');
+    expect(plain).toContain('galaxia help prs');
+    expect(plain).toContain('Control plane CLI for Galaxia fleets, bots, and sessions.');
   });
 
   test('renders command tree with --tree and `help --tree`', async () => {
@@ -39,24 +39,24 @@ describe('help & banner rendering', () => {
     expect(tree).toContain('└── mcp');
 
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
-    const code = await runCli(['node', 'ton', 'help', '--tree'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'help', '--tree'], '/repo', runtime);
     expect(code).toBe(0);
     expect(stripAnsi(output.stdout)).toContain('├── fleet');
   });
 
-  test('renders detailed command group help via `ton help <group>` and `-h`', async () => {
+  test('renders detailed command group help via `galaxia help <group>` and `-h`', async () => {
     const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
     const threadsHelp = stripAnsi(renderHelp(cli, 'threads'));
-    expect(threadsHelp).toContain('ton threads');
+    expect(threadsHelp).toContain('galaxia threads');
     expect(threadsHelp).toContain('threads approve');
     expect(threadsHelp).toContain('threads watch');
     expect(threadsHelp).toContain('Aliases: "thread", "th"');
 
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
     // `captains` stays an alias of `bots`.
-    const code = await runCli(['node', 'ton', 'captains', '-h'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'captains', '-h'], '/repo', runtime);
     expect(code).toBe(0);
-    expect(stripAnsi(output.stdout)).toContain('ton bots');
+    expect(stripAnsi(output.stdout)).toContain('galaxia bots');
     expect(stripAnsi(output.stdout)).toContain('bots recruit');
     expect(stripAnsi(output.stdout)).toContain('Aliases: "captains", "captain", "cap"');
     expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot soul [--set-file <path>]');
@@ -65,12 +65,12 @@ describe('help & banner rendering', () => {
     expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot files');
 
     const issuesHelp = stripAnsi(renderHelp(cli, 'iss'));
-    expect(issuesHelp).toContain('ton issues');
+    expect(issuesHelp).toContain('galaxia issues');
     expect(issuesHelp).toContain('issues import-github');
     expect(issuesHelp).toContain('Aliases: "issue", "iss"');
 
     const prsHelp = stripAnsi(renderHelp(cli, 'pr'));
-    expect(prsHelp).toContain('ton prs');
+    expect(prsHelp).toContain('galaxia prs');
     expect(prsHelp).toContain('prs restack');
     expect(prsHelp).toContain('--stack-on <prNumber|branch>');
     expect(prsHelp).toContain('Alias: "pr"');

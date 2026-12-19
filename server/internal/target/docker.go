@@ -49,7 +49,7 @@ func NewDockerTarget(cfg *protocol.DockerTargetConfig, defaultCwd string, baseEn
 		User:      strings.TrimSpace(cfg.User),
 		WorkDir:   workdir,
 		BaseEnv:   baseEnv,
-		// Container-local path; the server's TON618_WORKTREE_ROOT does not exist inside it.
+		// Container-local path; the server's GALAXIA_WORKTREE_ROOT does not exist inside it.
 		WorktreeRoot: WorktreeRootForKind(protocol.TargetKindDocker, ""),
 		DockerBin:    "docker",
 	}
@@ -289,9 +289,9 @@ func DiscoverContainers(ctx context.Context) ([]protocol.DockerContainerInfo, er
 			continue
 		}
 		name := strings.TrimPrefix(raw.Names, "/")
-		// Hide ton618-managed cloud machine and legacy cloud-devbox containers from BYO discovery;
+		// Hide galaxia-managed cloud machine and legacy cloud-devbox containers from BYO discovery;
 		// users manage cloud machines in the Cloud machines section, and connect their own containers here.
-		if strings.HasPrefix(name, "ton618-m-") || strings.HasPrefix(name, "ton618-devbox-") ||
+		if strings.HasPrefix(name, "galaxia-m-") || strings.HasPrefix(name, "galaxia-devbox-") ||
 			strings.Contains(raw.Labels, "ton618.managed=true") {
 			continue
 		}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundTask, ChatBlock, PullRequestInfo } from "@ton618/core";
+import type { BackgroundTask, ChatBlock, PullRequestInfo } from "@galaxia/core";
 import {
   extractCreatedPullRequestRefsFromBlocks,
   extractPullRequestRefsFromTask,
@@ -18,7 +18,7 @@ describe("pr-refs", () => {
     expect(extractPullRequestRefsFromText(text)).toEqual([
       {
         owner: "SnowingFox",
-        repo: "ton618",
+        repo: "galaxia",
         fullRepo: "SnowingFox/ton618",
         number: 137,
         url: "https://github.com/SnowingFox/ton618/pull/137",
@@ -55,7 +55,7 @@ describe("pr-refs", () => {
     const live: PullRequestInfo[] = [
       {
         number: 23,
-        repo: "ton618",
+        repo: "galaxia",
         fullRepo: "SnowingFox/ton618",
         title: "Stack tests",
         url: "https://github.com/SnowingFox/ton618/pull/23",
@@ -66,16 +66,16 @@ describe("pr-refs", () => {
     const resolved = resolvePullRequestRefs(refs, live);
     expect(resolved[0]?.state).toBe("merged");
     expect(resolved[0]?.title).toBe("Stack tests");
-    expect(formatPRLabel(resolved[0]!)).toBe("ton618#23");
+    expect(formatPRLabel(resolved[0]!)).toBe("galaxia#23");
     expect(formatPRLabel(resolved[0]!, true)).toBe("#23");
   });
 
   test("findPRForBranch prioritizes open > draft > merged > closed and skips main", () => {
     const prs: PullRequestInfo[] = [
-      { number: 10, repo: "ton618", url: "https://github.com/a/ton618/pull/10", state: "closed", headBranch: "feat/cli" },
-      { number: 12, repo: "ton618", url: "https://github.com/a/ton618/pull/12", state: "merged", headBranch: "feat/cli" },
-      { number: 15, repo: "ton618", url: "https://github.com/a/ton618/pull/15", state: "open", headBranch: "feat/cli" },
-      { number: 99, repo: "ton618", url: "https://github.com/a/ton618/pull/99", state: "open", headBranch: "main" },
+      { number: 10, repo: "galaxia", url: "https://github.com/a/galaxia/pull/10", state: "closed", headBranch: "feat/cli" },
+      { number: 12, repo: "galaxia", url: "https://github.com/a/galaxia/pull/12", state: "merged", headBranch: "feat/cli" },
+      { number: 15, repo: "galaxia", url: "https://github.com/a/galaxia/pull/15", state: "open", headBranch: "feat/cli" },
+      { number: 99, repo: "galaxia", url: "https://github.com/a/galaxia/pull/99", state: "open", headBranch: "main" },
     ];
     expect(findPRForBranch(prs, "feat/cli")?.number).toBe(15);
     expect(findPRForBranch(prs, "main")).toBeUndefined();
@@ -93,7 +93,7 @@ describe("pr-refs", () => {
         toolName: "Bash",
         category: "shell",
         status: "completed",
-        input: { command: "ton prs list" },
+        input: { command: "galaxia prs list" },
         output: "1 open https://github.com/acme/app/pull/3\n2 open https://github.com/acme/app/pull/4",
         startedAt: "2026-12-11T00:00:00Z",
       },
@@ -133,7 +133,7 @@ describe("pr-refs", () => {
               id: "st1",
               kind: "tool_call",
               toolName: "Bash",
-              content: "ton prs create --title x",
+              content: "galaxia prs create --title x",
               output: "Created PR: https://github.com/acme/app/pull/8",
             },
             {

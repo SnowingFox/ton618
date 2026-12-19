@@ -11,7 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 )
 
-// Username + password sign-in (TON-189): a testing convenience behind TON618_PASSWORD_SIGNIN.
+// Username + password sign-in (TON-189): a testing convenience behind GALAXIA_PASSWORD_SIGNIN.
 // Without the flag s.passwordSvc is nil, the routes are not mounted (404) and
 // /api/auth/providers reports password:false.
 

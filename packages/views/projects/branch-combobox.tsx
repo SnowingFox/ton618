@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, GitBranch, Plus } from "lucide-react";
-import type { BranchList } from "@ton618/core";
-import { SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
+import type { BranchList } from "@galaxia/core";
+import { SpinningLoader, cn, fieldFocusWithin } from "@galaxia/ui";
 import { useIsPhone } from "../settings/responsive";
 import {
   ComboboxFooterHints,

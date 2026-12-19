@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Select, SelectItem } from "@ton618/ui";
+import { Select, SelectItem } from "@galaxia/ui";
 import {
   ADD_PROJECT_VALUE,
   NoProjectsHint,

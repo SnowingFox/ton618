@@ -186,7 +186,7 @@ func TestSweepIdleFlowSteps(t *testing.T) {
 	if len(wakes) != 2 || !strings.Contains(wakes[1], ci.Code+" cache: in progress for 13h") || strings.Contains(wakes[1], "runner-size") {
 		t.Fatalf("new window wakes = %q", wakes)
 	}
-	if !strings.Contains(wakes[1], "Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set "+ci.Code+" cache --status <s> --note '...'`).") {
+	if !strings.Contains(wakes[1], "Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`galaxia flows step set "+ci.Code+" cache --status <s> --note '...'`).") {
 		t.Fatalf("single-step wake wording:\n%s", wakes[1])
 	}
 
@@ -247,7 +247,7 @@ func TestFormatFlowIdleWakeReleasedCrew(t *testing.T) {
 	msg, _ := formatFlowIdleWake([]idleNudge{{flow: f, step: st}}, now)
 	want := "[flow stale] FL-15\n" +
 		"- FL-15 fix: in progress for 3h, crew TH-40 released (TON-9 still in progress).\n" +
-		"Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set FL-15 fix --status <s> --note '...'`)."
+		"Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`galaxia flows step set FL-15 fix --status <s> --note '...'`)."
 	if msg != want {
 		t.Fatalf("wake =\n%s\nwant\n%s", msg, want)
 	}

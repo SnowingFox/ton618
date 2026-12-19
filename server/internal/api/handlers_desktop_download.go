@@ -17,8 +17,8 @@ import (
 )
 
 // Desktop downloads (TON-190): one answer, chosen by the server the user is on, for every
-// "Download TON 618 Desktop" button (web app, Add a device, onboarding, the site) and for the
-// daemon installer. A server whose TON618_DOWNLOADS_DIR holds an electron-builder output in
+// "Download Galaxia Desktop" button (web app, Add a device, onboarding, the site) and for the
+// daemon installer. A server whose GALAXIA_DOWNLOADS_DIR holds an electron-builder output in
 // desktop/ (latest-mac.yml and the packages) offers those files from /downloads/desktop/,
 // which is also the desktop app's update feed. Any other server points at the GitHub release.
 
@@ -36,7 +36,7 @@ type DesktopDownloadInfo struct {
 	// Source: "server" (files hosted by this server) or "github" (a GitHub release).
 	Source  string `json:"source"`
 	Version string `json:"version,omitempty"`
-	// ProductName is the app's name ("TON 618"), from the feed when the server hosts it.
+	// ProductName is the app's name ("Galaxia"), from the feed when the server hosts it.
 	ProductName string                 `json:"productName,omitempty"`
 	Assets      []DesktopDownloadAsset `json:"assets"`
 	// PageURL lists every package (release page, or this server's /downloads/desktop/).
@@ -46,7 +46,7 @@ type DesktopDownloadInfo struct {
 	PublishedAt string `json:"publishedAt,omitempty"`
 	// ServerURL is where devices reach this server (the CLI and SSH pairing commands use it).
 	ServerURL string `json:"serverUrl"`
-	// InstallScriptURL installs ton618-daemon on macOS/Linux (curl … | sh).
+	// InstallScriptURL installs galaxia-daemon on macOS/Linux (curl … | sh).
 	InstallScriptURL string `json:"installScriptUrl"`
 }
 
@@ -82,11 +82,11 @@ func githubDesktopDownload(cfg config.Config) DesktopDownloadInfo {
 	asset := func(os, arch, kind, name string) DesktopDownloadAsset {
 		return DesktopDownloadAsset{OS: os, Arch: arch, Kind: kind, Name: name, URL: base + "/download/v" + v + "/" + name}
 	}
-	p := "ton618-desktop-" + v
+	p := "galaxia-desktop-" + v
 	return DesktopDownloadInfo{
 		Source:      "github",
 		Version:     v,
-		ProductName: "TON 618",
+		ProductName: "Galaxia",
 		Assets: []DesktopDownloadAsset{
 			asset("macos", "arm64", "dmg", p+"-mac-arm64.dmg"),
 			asset("macos", "x64", "dmg", p+"-mac-x64.dmg"),
@@ -184,7 +184,7 @@ func (s *Server) handleDesktopDownload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.desktopDownloadInfo(r))
 }
 
-// downloadsHandler serves TON618_DOWNLOADS_DIR at /downloads/: files only (no listings except
+// downloadsHandler serves GALAXIA_DOWNLOADS_DIR at /downloads/: files only (no listings except
 // a generated page for /downloads/desktop/), feeds revalidated, versioned packages cached.
 func (s *Server) downloadsHandler() http.Handler {
 	root := s.cfg.DownloadsDir
@@ -239,7 +239,7 @@ func (s *Server) writeDesktopDownloadsPage(w http.ResponseWriter, r *http.Reques
 	}
 	name := info.ProductName
 	if name == "" {
-		name = "TON 618"
+		name = "Galaxia"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s Desktop %s</title>`, htmlEscape(name), htmlEscape(info.Version))
@@ -275,15 +275,15 @@ var safeURLRE = regexp.MustCompile(`^https?://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._
 // GET /install.sh: the daemon installer with this server's defaults filled in, so
 // `curl -fsSL <server>/install.sh | sh -s -- --server <server> --key <key>` installs and pairs
 // against the server the user is on, with its own daemon builds when it hosts them
-// (<downloads>/daemon/ton618-daemon-checksums.txt), else the GitHub release.
+// (<downloads>/daemon/galaxia-daemon-checksums.txt), else the GitHub release.
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	base := s.serverURL(r)
 	var defaults strings.Builder
 	if safeURLRE.MatchString(base) {
-		fmt.Fprintf(&defaults, "TON618_SERVER_DEFAULT='%s'\n", base)
+		fmt.Fprintf(&defaults, "GALAXIA_SERVER_DEFAULT='%s'\n", base)
 		if s.cfg.DownloadsDir != "" {
-			if _, err := os.Stat(filepath.Join(s.cfg.DownloadsDir, "daemon", "ton618-daemon-checksums.txt")); err == nil {
-				fmt.Fprintf(&defaults, ": \"${TON618_DOWNLOAD_BASE:=%s/downloads/daemon}\"\n", base)
+			if _, err := os.Stat(filepath.Join(s.cfg.DownloadsDir, "daemon", "galaxia-daemon-checksums.txt")); err == nil {
+				fmt.Fprintf(&defaults, ": \"${GALAXIA_DOWNLOAD_BASE:=%s/downloads/daemon}\"\n", base)
 			}
 		}
 	}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApiKey, CreatedApiKey } from '@ton618/core/protocol';
+import type { ApiKey, CreatedApiKey } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
-import { apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const keys: ApiKey[] = [
@@ -54,16 +54,16 @@ const handler = ({ method, path }: { method: string; path: string }) => {
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
 };
 
-describe('ton api-keys', () => {
+describe('galaxia api-keys', () => {
   test('list shows prefix, scopes, state, expiry', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('api-keys'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('api-keys'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toMatch(/key-ab12cd34\s+ci\s+ton_sk_ab12cd\s+gateway,threads\s+user\s+active\s+600\s+5m ago\s+in 30d 0h 0m 0s\s+9d ago/);
     expect(text).toMatch(/key-ab99ff00\s+old\s+ton_sk_ab99ff\s+\*\s+service\s+revoked\s+-\s+-\s+never/);
 
     output.stdout = '';
-    expect(await runCli(ton('keys', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('keys', 'list', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(keys);
   });
 
@@ -71,7 +71,7 @@ describe('ton api-keys', () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
       await runCli(
-        ton('api-keys', 'create', 'deploy', 'bot', '--scope', 'gateway,threads', '--scope', 'machines', '--expires-days', '30'),
+        galaxia('api-keys', 'create', 'deploy', 'bot', '--scope', 'gateway,threads', '--scope', 'machines', '--expires-days', '30'),
         '/repo',
         runtime
       )
@@ -89,53 +89,53 @@ describe('ton api-keys', () => {
     expect(text.match(/ton_sk_new000_SECRETVALUE/g)).toHaveLength(1);
 
     output.stdout = '';
-    expect(await runCli(ton('api-keys', 'create', 'svc', '--service', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('api-keys', 'create', 'svc', '--service', '--json'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ name: 'svc', kind: 'service' });
     expect(JSON.parse(output.stdout).secret).toBe('ton_sk_new000_SECRETVALUE');
   });
 
   test('create validates scopes and requires a name', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('api-keys', 'create', 'x', '--scope', 'gateway,root'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('api-keys', 'create', 'x', '--scope', 'gateway,root'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Unknown scope root. Valid scopes: *, gateway, threads, machines, read, admin.');
     output.stderr = '';
-    expect(await runCli(ton('api-keys', 'create'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton api-keys create <name>');
-    expect(await runCli(ton('api-keys', 'create', 'x', '--expires-days', '0'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('api-keys', 'create'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia api-keys create <name>');
+    expect(await runCli(galaxia('api-keys', 'create', 'x', '--expires-days', '0'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--expires-days must be a whole number 1..3650');
     expect(requests).toHaveLength(0);
   });
 
   test('revoke resolves prefix, name, or display prefix and enforces --yes rules', async () => {
     const ai = createTestRuntime(handler);
-    expect(await runCli(ton('api-keys', 'revoke', 'ci', '--ai'), '/repo', ai.runtime)).toBe(1);
+    expect(await runCli(galaxia('api-keys', 'revoke', 'ci', '--ai'), '/repo', ai.runtime)).toBe(1);
     expect(ai.output.stderr).toContain('Refusing to revoke API key key-ab12 without --yes');
 
     const yes = createTestRuntime(handler);
-    expect(await runCli(ton('api-keys', 'revoke', 'ton_sk_ab99ff', '--yes'), '/repo', yes.runtime)).toBe(0);
+    expect(await runCli(galaxia('api-keys', 'revoke', 'ton_sk_ab99ff', '--yes'), '/repo', yes.runtime)).toBe(0);
     expect(yes.requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/api-keys/key-ab99ff00' });
     expect(plain(yes.output.stdout)).toContain('Revoked API key key-ab99ff00.');
 
     const ambiguous = createTestRuntime(handler);
-    expect(await runCli(ton('api-keys', 'revoke', 'key-ab', '--yes'), '/repo', ambiguous.runtime)).toBe(1);
+    expect(await runCli(galaxia('api-keys', 'revoke', 'key-ab', '--yes'), '/repo', ambiguous.runtime)).toBe(1);
     expect(ambiguous.output.stderr).toContain('Ambiguous API key "key-ab" matches 2');
 
     const tty = createTestRuntime(handler, { isTTY: true, confirm: async () => true });
-    expect(await runCli(ton('keys', 'rm', 'key-ab12'), '/repo', tty.runtime)).toBe(0);
+    expect(await runCli(galaxia('keys', 'rm', 'key-ab12'), '/repo', tty.runtime)).toBe(0);
     expect(tty.requests.at(-1)?.path).toBe('/api/api-keys/key-ab12cd34');
   });
 
   test('401 suggests a token', async () => {
     const { runtime, output } = createTestRuntime(() => apiError(401, 'unauthorized', 'missing bearer token'));
-    expect(await runCli(ton('api-keys'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('api-keys'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Unauthorized: missing bearer token. Pass an API key with --token');
   });
 });
 
-describe('ton whoami', () => {
+describe('galaxia whoami', () => {
   test('prints principal, role, key, scopes; --json is raw', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('whoami'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('whoami'), '/repo', runtime)).toBe(0);
     // whoami, then /api/auth/me for the GitHub login (404 on this fake → shown without it).
     expect(requests).toEqual([
       { method: 'GET', path: '/api/auth/whoami', query: '', body: undefined },
@@ -149,17 +149,17 @@ describe('ton whoami', () => {
     expect(text).toContain('Scopes:    gateway, threads');
 
     output.stdout = '';
-    expect(await runCli(ton('whoami', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('whoami', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toMatchObject({ kind: 'user', role: 'admin' });
   });
 
   test('local owner and missing API', async () => {
     const local = createTestRuntime(() => ({ body: { kind: 'local_owner', workspaceId: 'default', role: 'owner' } }));
-    expect(await runCli(ton('whoami'), '/repo', local.runtime)).toBe(0);
+    expect(await runCli(galaxia('whoami'), '/repo', local.runtime)).toBe(0);
     expect(plain(local.output.stdout)).toContain('Trusted loopback request');
 
     const missing = createTestRuntime(() => missingEndpoint());
-    expect(await runCli(ton('whoami'), '/repo', missing.runtime)).toBe(1);
-    expect(missing.output.stderr).toContain('This ton618-server has no auth API');
+    expect(await runCli(galaxia('whoami'), '/repo', missing.runtime)).toBe(1);
+    expect(missing.output.stderr).toContain('This galaxia-server has no auth API');
   });
 });

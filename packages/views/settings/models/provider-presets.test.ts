@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ProviderConfig, QuotaStatus } from "@ton618/core";
+import type { ProviderConfig, QuotaStatus } from "@galaxia/core";
 import {
   connectDeepLinkTarget,
   describeSubscription,
@@ -63,7 +63,7 @@ describe("connectionCheckFingerprint", () => {
     wireApi: "chat_completions",
     apiKey: "sk-or-v1-test",
     clearApiKey: false,
-    headers: [{ key: "HTTP-Referer", value: "https://ton618.local" }],
+    headers: [{ key: "HTTP-Referer", value: "https://galaxia.local" }],
   };
 
   test("invalidates when baseUrl, wireApi, apiKey, clearApiKey, or headers change", () => {
@@ -109,7 +109,7 @@ describe("connectionCheckFingerprint", () => {
         ...base,
         headers: [
           ...base.headers,
-          { key: "X-Title", value: "ton618" },
+          { key: "X-Title", value: "galaxia" },
         ],
       }),
     ).not.toBe(fp);
@@ -120,8 +120,8 @@ describe("connectionCheckFingerprint", () => {
       ...base,
       baseUrl: "https://openrouter.ai/api/v1/",
       headers: [
-        { key: "X-Title", value: "ton618" },
-        { key: "HTTP-Referer", value: "https://ton618.local" },
+        { key: "X-Title", value: "galaxia" },
+        { key: "HTTP-Referer", value: "https://galaxia.local" },
         { key: "  ", value: "ignored" },
       ],
     });
@@ -129,8 +129,8 @@ describe("connectionCheckFingerprint", () => {
       ...base,
       baseUrl: "https://openrouter.ai/api/v1",
       headers: [
-        { key: "HTTP-Referer", value: "https://ton618.local" },
-        { key: "X-Title", value: "ton618" },
+        { key: "HTTP-Referer", value: "https://galaxia.local" },
+        { key: "X-Title", value: "galaxia" },
       ],
     });
     expect(fp1).toBe(fp2);

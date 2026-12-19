@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const TARGETS_GROUP_COMMAND: HelpCommand = {
   name: 'targets',
   description: 'Inspect execution targets (local, SSH host, Docker), git status, files, and branches',
-  usageText: 'ton targets <list|probe|git|files|dirs|branches|discover|docker> [...args] [options]',
+  usageText: 'galaxia targets <list|probe|git|files|dirs|branches|discover|docker> [...args] [options]',
   subcommands: [
     ['targets list', 'List configured execution targets with health & installed harnesses'],
     ['targets probe <id>', 'Probe target health and installed agent CLIs'],
@@ -11,7 +11,7 @@ export const TARGETS_GROUP_COMMAND: HelpCommand = {
     ['targets files <id> [--cwd <path>] [-q <q>]', 'List files on a target'],
     ['targets dirs <id> [-q <q>] [--limit <n>]', 'Browse directories on a target'],
     ['targets branches <id> [--cwd <path>]', 'List git branches on a target'],
-    ['targets discover docker [--node <id>]', 'Discover Docker containers on a node (SSH hosts: `ton devices add-ssh`)'],
+    ['targets discover docker [--node <id>]', 'Discover Docker containers on a node (SSH hosts: `galaxia devices add-ssh`)'],
     ['targets docker <id> <start|stop|restart>', 'Control a Docker container target'],
   ],
   options: [
@@ -25,10 +25,10 @@ export const TARGETS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Inspecting targets & repos',
       examples: [
-        ['ton targets list', 'List local, SSH, and Docker execution targets.'],
-        ['ton targets probe local-target', 'Re-probe health and installed CLIs on local-target.'],
-        ['ton targets git local-target --cwd /path/to/repo', 'Inspect git branch and dirty file summary.'],
-        ['ton targets discover docker', 'Discover Docker containers on this computer.'],
+        ['galaxia targets list', 'List local, SSH, and Docker execution targets.'],
+        ['galaxia targets probe local-target', 'Re-probe health and installed CLIs on local-target.'],
+        ['galaxia targets git local-target --cwd /path/to/repo', 'Inspect git branch and dirty file summary.'],
+        ['galaxia targets discover docker', 'Discover Docker containers on this computer.'],
       ],
     },
   ],
@@ -37,8 +37,8 @@ export const TARGETS_GROUP_COMMAND: HelpCommand = {
 
 export const PROJECTS_GROUP_COMMAND: HelpCommand = {
   name: 'projects',
-  description: 'List and manage registered Ton618 projects',
-  usageText: 'ton projects <list|create|update|delete|folders> [...args] [options]',
+  description: 'List and manage registered Galaxia projects',
+  usageText: 'galaxia projects <list|create|update|delete|folders> [...args] [options]',
   subcommands: [
     ['projects list', 'List workspace projects'],
     ['projects create --name <name> --cwd <path> [options]', 'Register a new project'],
@@ -67,11 +67,11 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Managing projects',
       examples: [
-        ['ton projects list', 'List all workspace projects with target and default harness.'],
-        ['ton projects create --name ton618 --cwd /path/to/repo', 'Register a local repository as a project.'],
-        ['ton projects create --name stack --folder ~/dev/web --folder ~/dev/api', 'One project with two folders; threads start in web.'],
-        ['ton projects folders add stack ~/dev/docs', 'Add another folder to the project.'],
-        ['ton projects folders set-primary stack api', 'Threads start in api from now on.'],
+        ['galaxia projects list', 'List all workspace projects with target and default harness.'],
+        ['galaxia projects create --name galaxia --cwd /path/to/repo', 'Register a local repository as a project.'],
+        ['galaxia projects create --name stack --folder ~/dev/web --folder ~/dev/api', 'One project with two folders; threads start in web.'],
+        ['galaxia projects folders add stack ~/dev/docs', 'Add another folder to the project.'],
+        ['galaxia projects folders set-primary stack api', 'Threads start in api from now on.'],
       ],
     },
   ],

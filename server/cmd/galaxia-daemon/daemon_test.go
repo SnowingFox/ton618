@@ -109,11 +109,11 @@ func TestLoadMachineEnv(t *testing.T) {
 	envOf := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 	env, err := loadMachineEnv(envOf(map[string]string{
-		"TON618_SERVER_WS":          "ws://host.docker.internal:8651/ws/nodes",
-		"TON618_NODE_TOKEN":         " ton_nt_1 ",
-		"TON618_MACHINE_ID":         "m1",
-		"TON618_MACHINE_GENERATION": "4",
-		"TON618_WORKSPACE_ID":       "ws1",
+		"GALAXIA_SERVER_WS":          "ws://host.docker.internal:8651/ws/nodes",
+		"GALAXIA_NODE_TOKEN":         " ton_nt_1 ",
+		"GALAXIA_MACHINE_ID":         "m1",
+		"GALAXIA_MACHINE_GENERATION": "4",
+		"GALAXIA_WORKSPACE_ID":       "ws1",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -122,17 +122,17 @@ func TestLoadMachineEnv(t *testing.T) {
 		t.Fatalf("env = %+v", env)
 	}
 
-	env, err = loadMachineEnv(envOf(map[string]string{"TON618_SERVER_WS": "ws://x/ws/nodes", "TON618_NODE_ID": "machine-test"}))
+	env, err = loadMachineEnv(envOf(map[string]string{"GALAXIA_SERVER_WS": "ws://x/ws/nodes", "GALAXIA_NODE_ID": "machine-test"}))
 	if err != nil || env.MachineID != "test" || env.WorkspaceID != "default" {
 		t.Fatalf("node id only: %+v %v", env, err)
 	}
-	if _, err := loadMachineEnv(envOf(map[string]string{"TON618_NODE_ID": "machine-a"})); err == nil {
+	if _, err := loadMachineEnv(envOf(map[string]string{"GALAXIA_NODE_ID": "machine-a"})); err == nil {
 		t.Error("missing server accepted")
 	}
-	if _, err := loadMachineEnv(envOf(map[string]string{"TON618_SERVER_WS": "ws://x"})); err == nil {
+	if _, err := loadMachineEnv(envOf(map[string]string{"GALAXIA_SERVER_WS": "ws://x"})); err == nil {
 		t.Error("missing identity accepted")
 	}
-	if _, err := loadMachineEnv(envOf(map[string]string{"TON618_SERVER_WS": "ws://x", "TON618_MACHINE_ID": "a", "TON618_MACHINE_GENERATION": "two"})); err == nil {
+	if _, err := loadMachineEnv(envOf(map[string]string{"GALAXIA_SERVER_WS": "ws://x", "GALAXIA_MACHINE_ID": "a", "GALAXIA_MACHINE_GENERATION": "two"})); err == nil {
 		t.Error("bad generation accepted")
 	}
 }
@@ -161,15 +161,15 @@ func TestDispatch(t *testing.T) {
 func TestWSURLFor(t *testing.T) {
 	for in, want := range map[string]string{
 		"http://127.0.0.1:8651":    "ws://127.0.0.1:8651/ws/nodes",
-		"https://ton.example/":     "wss://ton.example/ws/nodes",
-		"https://ton.example/base": "wss://ton.example/base/ws/nodes",
+		"https://galaxia.example/":     "wss://galaxia.example/ws/nodes",
+		"https://galaxia.example/base": "wss://galaxia.example/base/ws/nodes",
 		"ws://10.0.0.2:8618":       "ws://10.0.0.2:8618/ws/nodes",
 	} {
 		if got, err := wsURLFor(in); err != nil || got != want {
 			t.Errorf("wsURLFor(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "ton.example", "ftp://x"} {
+	for _, bad := range []string{"", "galaxia.example", "ftp://x"} {
 		if _, err := wsURLFor(bad); err == nil {
 			t.Errorf("wsURLFor(%q) accepted", bad)
 		}

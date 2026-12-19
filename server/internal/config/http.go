@@ -65,8 +65,8 @@ func CORSHandler(publicURL ...string) func(http.Handler) http.Handler {
 	return cors.Handler(cors.Options{
 		AllowedOrigins:   origins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Requested-With", "X-Workspace-ID", "X-Ton618-CSRF", "Idempotency-Key"},
-		ExposedHeaders:   []string{"Link", "X-Ton618-Request-Id"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Requested-With", "X-Workspace-ID", "X-Galaxia-CSRF", "Idempotency-Key"},
+		ExposedHeaders:   []string{"Link", "X-Galaxia-Request-Id"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	})

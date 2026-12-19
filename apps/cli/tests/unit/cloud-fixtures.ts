@@ -1,7 +1,7 @@
 import type {
   MachineDetail,
   MachinesConfig,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 
 /** Fixed clock for every test runtime (see helpers.ts). */
 export const NOW = '2026-12-10T00:00:00.000Z';
@@ -151,5 +151,5 @@ export const missingEndpoint = () => apiError(404, 'not_found', 'endpoint not fo
 /** Strip ANSI escapes so assertions don't depend on colour. */
 export const plain = (s: string): string => s.replace(/\x1B\[[0-9;]*m/g, '');
 
-/** `ton <args...>` argv. */
-export const ton = (...args: string[]): string[] => ['node', 'ton', ...args];
+/** `galaxia <args...>` argv. */
+export const galaxia = (...args: string[]): string[] => ['node', 'galaxia', ...args];

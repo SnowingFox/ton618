@@ -28,7 +28,7 @@ import {
   type ProbeProviderResult,
   type ProviderConfig,
   type ProviderWireApi,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -45,7 +45,7 @@ import {
   ModelName,
   type SetupStateKind,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
 import {
@@ -1044,7 +1044,7 @@ export function AddConnectionSheet({
                         detail={
                           isDesktop
                             ? "Use a CLI login on this machine or a devbox."
-                            : "Needs TON 618 Desktop or a paired devbox."
+                            : "Needs Galaxia Desktop or a paired devbox."
                         }
                         action={activeSubDisconnected ? undefined : renderCliCheckButton(false)}
                       >
@@ -1227,10 +1227,10 @@ export function AddConnectionSheet({
                     <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="font-medium text-foreground">
-                        Local Magpie uses TON 618 Desktop
+                        Local Magpie uses Galaxia Desktop
                       </span>
                       <span className="leading-relaxed text-muted-foreground-2">
-                        Open TON 618 Desktop to relay local Magpie on 127.0.0.1
+                        Open Galaxia Desktop to relay local Magpie on 127.0.0.1
                         to this browser session, or configure a custom URL below.
                       </span>
                     </div>

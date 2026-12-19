@@ -57,10 +57,10 @@ describe("useThreadInteractionStore", () => {
     // Simulate a reload: keep what was saved, wipe in-memory state (which also
     // saves the wipe), put the saved copy back, then rehydrate like a fresh page.
     const storage = getCoreStorageAdapter();
-    const saved = storage.getItem("ton618.thread-interactions");
+    const saved = storage.getItem("galaxia.thread-interactions");
     assert.ok(saved?.includes("after this, also update the docs"));
     useThreadInteractionStore.setState({ steerQueueByThread: {} });
-    storage.setItem("ton618.thread-interactions", saved!);
+    storage.setItem("galaxia.thread-interactions", saved!);
     await useThreadInteractionStore.persist.rehydrate();
 
     const restored = useThreadInteractionStore.getState().steerQueueByThread.t1;

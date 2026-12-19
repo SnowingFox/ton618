@@ -4,7 +4,7 @@ import * as React from "react"
 import { Check, Copy } from "lucide-react"
 import { Tabs } from "@base-ui/react/tabs"
 import { cn } from "cn"
-import { copyText } from "@ton618/ui/lib/clipboard"
+import { copyText } from "@galaxia/ui/lib/clipboard"
 
 import { Inset, Section, SectionHeader } from "@/components/site/primitives"
 import { GITHUB_URL, docs } from "@/lib/site"
@@ -15,9 +15,9 @@ const INSTALLS = [
     label: "Docker",
     note: "PostgreSQL, the Go server and the web UI in one compose file. Sign in with the link it prints.",
     lines: [
-      `git clone ${GITHUB_URL} && cd ton618`,
+      `git clone ${GITHUB_URL} && cd galaxia`,
       "docker compose up --build -d",
-      "docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'",
+      "docker compose logs galaxia | grep -o 'http://[^ ]*?ls=[^ ]*'",
     ],
   },
   {
@@ -25,9 +25,9 @@ const INSTALLS = [
     label: "Pair a device",
     note: "Connect your own computer (its repos, SSH config and agent CLIs) to a server running anywhere.",
     lines: [
-      "cd server && go run ./cmd/ton618-daemon pair \\",
-      "  --server https://ton.example.com",
-      "ton devices approve <code>",
+      "cd server && go run ./cmd/galaxia-daemon pair \\",
+      "  --server https://galaxia.example.com",
+      "galaxia devices approve <code>",
     ],
   },
   {
@@ -35,9 +35,9 @@ const INSTALLS = [
     label: "CLI",
     note: "The ton CLI from npm (Node.js 20.19+). Sign in to the hosted workspace or your own server.",
     lines: [
-      "npm i -g @ton618io/cli",
-      "ton login --server https://ton618.ai-skills.sh",
-      "ton fleet --attention",
+      "npm i -g @galaxiaio/cli",
+      "galaxia login --server https://ton618.ai-skills.sh",
+      "galaxia fleet --attention",
     ],
   },
   {

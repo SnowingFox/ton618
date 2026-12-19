@@ -37,14 +37,14 @@ func (s *unlinkingIdentities) PruneBindTokens(context.Context, time.Duration) er
 }
 
 // TON-131: a linked sender sends /unlink; the link is removed (even when they were removed from
-// the workspace), they are told in the chat, the linked ton618 user gets a notice for them only,
+// the workspace), they are told in the chat, the linked galaxia user gets a notice for them only,
 // and nothing reaches the bot.
 func TestLarkUnlinkCommandRemovesTheLinkAndTellsTheMember(t *testing.T) {
 	ids := &unlinkingIdentities{memIdentities: newMemIdentities()}
 	ids.links["conn-lark|ou_ada"] = "user-ada" // not a member any more: /unlink still works
 	h, _ := newLarkHarnessWith(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s", BotName: "Atlas"}, func(d *Deps) {
 		d.Identities = ids
-		d.PublicURL = "https://ton.example/"
+		d.PublicURL = "https://galaxia.example/"
 	})
 	stream := h.start(t)
 

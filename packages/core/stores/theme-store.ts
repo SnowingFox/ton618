@@ -149,7 +149,7 @@ export const useThemeStore = create<ThemeStore>()(
       reset: () => set({ ...DEFAULT_THEME_SETTINGS }),
     }),
     {
-      name: "ton618.theme",
+      name: "galaxia.theme",
       storage: createJSONStorage(() => createCoreZustandStorage()),
     },
   ),

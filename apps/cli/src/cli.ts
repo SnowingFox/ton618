@@ -1,4 +1,4 @@
-import type { TonCommandRuntimeOverrides } from './runtime';
+import type { GalaxiaCommandRuntimeOverrides } from './runtime';
 
 /**
  * Minimum Node.js runtime supported by the CLI dependency graph.
@@ -19,7 +19,7 @@ type NodeVersion = {
 export const runCli = async (
   argv = process.argv,
   cwd = process.cwd(),
-  runtime: TonCommandRuntimeOverrides = {},
+  runtime: GalaxiaCommandRuntimeOverrides = {},
   nodeVersion = process.versions.node
 ): Promise<number> => {
   if (!isSupportedNodeVersion(nodeVersion)) {
@@ -62,7 +62,7 @@ export const isSupportedNodeVersion = (version: string): boolean => {
 /** Format an actionable message when running under an older Node.js version. */
 export const formatUnsupportedNodeVersionMessage = (version: string): string =>
   [
-    `ton requires Node.js >= ${MIN_NODE_VERSION}.`,
+    `galaxia requires Node.js >= ${MIN_NODE_VERSION}.`,
     `Current Node.js version: ${version}.`,
     'Please upgrade Node.js (or run with Bun) and try again.',
     '',

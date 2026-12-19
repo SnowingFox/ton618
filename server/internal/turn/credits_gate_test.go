@@ -10,9 +10,9 @@ import (
 )
 
 // TestSubscriptionTurnNeverGatedOnCredits is TON-92 A on the turn path: a subscription or BYOK
-// turn in a workspace with zero ton618 credits starts and completes (the coordinator never
+// turn in a workspace with zero galaxia credits starts and completes (the coordinator never
 // asks billing), and a provider's own "out of credits" error is shown as that provider's,
-// never as ton618's "Out of credits".
+// never as galaxia's "Out of credits".
 func TestSubscriptionTurnNeverGatedOnCredits(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -46,7 +46,7 @@ func TestSubscriptionTurnNeverGatedOnCredits(t *testing.T) {
 				t.Fatalf("subscription turn did not complete: %+v", turns)
 			}
 
-			// 2. The provider itself refuses for billing: its error, never ton618's credits.
+			// 2. The provider itself refuses for billing: its error, never galaxia's credits.
 			fail = true
 			if _, err := coord.StartTurn(context.Background(), "th", turn.StartTurnInput{Message: "again"}); err != nil {
 				t.Fatalf("StartTurn: %v", err)
@@ -55,7 +55,7 @@ func TestSubscriptionTurnNeverGatedOnCredits(t *testing.T) {
 			ev := lastTurnFailedEvent(t, store, "th")
 			switch ev.Code {
 			case "out_of_credits", "model_out_of_credits", "insufficient_credits":
-				t.Fatalf("own-route billing error shown as ton618 credits: %q %q", ev.Code, ev.Message)
+				t.Fatalf("own-route billing error shown as galaxia credits: %q %q", ev.Code, ev.Message)
 			}
 		})
 	}

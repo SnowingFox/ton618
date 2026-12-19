@@ -29,7 +29,7 @@ const (
 	FrameSize = 256 << 10
 )
 
-// Request is sent by ton618-server to a daemon (device or sandbox) over the authenticated
+// Request is sent by galaxia-server to a daemon (device or sandbox) over the authenticated
 // /ws/nodes connection. Only opaque per-transfer IDs cross the wire; temp paths never leave
 // the node.
 type Request struct {
@@ -100,7 +100,7 @@ func rootDir(path string) (string, error) {
 }
 
 // Handle serves one cloud sync request. sandbox must reflect the node's own trusted startup
-// identity (ton618-daemon sandbox vs paired device) and never come from the request payload.
+// identity (galaxia-daemon sandbox vs paired device) and never come from the request payload.
 func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Response, error) {
 	var out Response
 	if q.Action == "pack" || q.Action == "receive" {

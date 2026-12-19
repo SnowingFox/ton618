@@ -47,8 +47,8 @@ func TestMachineURLs(t *testing.T) {
 			"http://10.0.0.5:8628", "ws://10.0.0.5:8628/ws/nodes"},
 		{"listener off falls back to main", config.Config{Addr: "127.0.0.1:8618"},
 			"http://127.0.0.1:8618", "ws://127.0.0.1:8618/ws/nodes"},
-		{"public URL wins (remote/cloudflare machines)", config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628", PublicURL: "https://ton.example.com/"},
-			"https://ton.example.com", "wss://ton.example.com/ws/nodes"},
+		{"public URL wins (remote/cloudflare machines)", config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628", PublicURL: "https://galaxia.example.com/"},
+			"https://galaxia.example.com", "wss://galaxia.example.com/ws/nodes"},
 	} {
 		if got := tc.cfg.MachineBaseURL(); got != tc.wantHTTP {
 			t.Fatalf("%s: MachineBaseURL = %q, want %q", tc.name, got, tc.wantHTTP)
@@ -60,17 +60,17 @@ func TestMachineURLs(t *testing.T) {
 	cfg := config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628"}
 	cfg.Machines.ServerWSURL = "ws://custom:1/ws/nodes"
 	if got := cfg.MachineWSURL(); got != "ws://custom:1/ws/nodes" {
-		t.Fatalf("TON618_MACHINE_SERVER_WS override: %q", got)
+		t.Fatalf("GALAXIA_MACHINE_SERVER_WS override: %q", got)
 	}
 }
 
 func TestLoadMachineAddr(t *testing.T) {
-	t.Setenv("TON618_ADDR", "127.0.0.1:8661")
-	t.Setenv("TON618_MACHINE_ADDR", "")
+	t.Setenv("GALAXIA_ADDR", "127.0.0.1:8661")
+	t.Setenv("GALAXIA_MACHINE_ADDR", "")
 	if got := config.Load().MachineAddr; got != "127.0.0.1:0" {
 		t.Fatalf("default: %q", got)
 	}
-	t.Setenv("TON618_MACHINE_ADDR", "off")
+	t.Setenv("GALAXIA_MACHINE_ADDR", "off")
 	if got := config.Load().MachineAddr; got != "" {
 		t.Fatalf("off: %q", got)
 	}
@@ -147,12 +147,12 @@ func TestResolveLocalTrust(t *testing.T) {
 		}
 	}
 	// Machines default to off and the docker provider name is ignored.
-	t.Setenv("TON618_MACHINES_ENABLED", "")
-	t.Setenv("TON618_MACHINE_DEFAULT_PROVIDER", "docker")
+	t.Setenv("GALAXIA_MACHINES_ENABLED", "")
+	t.Setenv("GALAXIA_MACHINE_DEFAULT_PROVIDER", "docker")
 	if c := config.Load(); c.Machines.Enabled || c.Machines.DefaultProvider != "" || c.LocalTrust != config.LocalTrustSecret {
 		t.Fatalf("defaults: machines=%v provider=%q trust=%q", c.Machines.Enabled, c.Machines.DefaultProvider, c.LocalTrust)
 	}
-	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/x-secret")
+	t.Setenv("GALAXIA_LOCAL_SECRET_FILE", "/tmp/x-secret")
 	if got := config.Load().LocalSecretFile; got != "/tmp/x-secret" {
 		t.Fatalf("secret file: %q", got)
 	}
@@ -166,16 +166,16 @@ func TestDockerComposeLocalTrust(t *testing.T) {
 		t.Skipf("docker-compose.yml: %v", err)
 	}
 	compose := string(raw)
-	for _, want := range []string{"TON618_LOCAL_TRUST: ${TON618_LOCAL_TRUST:-secret}", "TON618_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret", "ton618_state:/var/lib/ton618"} {
+	for _, want := range []string{"GALAXIA_LOCAL_TRUST: ${GALAXIA_LOCAL_TRUST:-secret}", "GALAXIA_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret", "ton618_state:/var/lib/ton618"} {
 		if !strings.Contains(compose, want) {
 			t.Fatalf("docker-compose.yml lacks %q", want)
 		}
 	}
-	if regexp.MustCompile(`(?m)^\s+TON618_AUTH_TRUSTED_NETWORKS:`).MatchString(compose) {
+	if regexp.MustCompile(`(?m)^\s+GALAXIA_AUTH_TRUSTED_NETWORKS:`).MatchString(compose) {
 		t.Fatal("docker-compose.yml must not trust the bridge network (every container on it would be the owner)")
 	}
-	t.Setenv("TON618_LOCAL_TRUST", "secret")
-	t.Setenv("TON618_LOCAL_SECRET_FILE", "/var/lib/ton618/local-secret")
+	t.Setenv("GALAXIA_LOCAL_TRUST", "secret")
+	t.Setenv("GALAXIA_LOCAL_SECRET_FILE", "/var/lib/ton618/local-secret")
 	if cfg := config.Load(); cfg.LocalTrust != config.LocalTrustSecret || cfg.LocalSecretFile != "/var/lib/ton618/local-secret" {
 		t.Fatalf("compose env: %q %q", cfg.LocalTrust, cfg.LocalSecretFile)
 	}
@@ -185,8 +185,8 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	noFile := func(string) ([]byte, error) { return nil, os.ErrNotExist }
 	full := map[string]string{
-		"TON618_GITHUB_APP_ID": "123", "TON618_GITHUB_APP_SLUG": "ton618", "TON618_GITHUB_APP_CLIENT_ID": "Iv1.x",
-		"TON618_GITHUB_APP_CLIENT_SECRET": "s", "TON618_GITHUB_APP_PRIVATE_KEY": `-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`,
+		"GALAXIA_GITHUB_APP_ID": "123", "GALAXIA_GITHUB_APP_SLUG": "galaxia", "GALAXIA_GITHUB_APP_CLIENT_ID": "Iv1.x",
+		"GALAXIA_GITHUB_APP_CLIENT_SECRET": "s", "GALAXIA_GITHUB_APP_PRIVATE_KEY": `-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`,
 	}
 	g := config.LoadGitHubAppConfig(env(full), noFile)
 	if !g.Configured() || g.AppID != 123 || g.Problem != "" || !strings.Contains(g.PrivateKey, "KEY-----\nabc\n-----END") {
@@ -195,8 +195,8 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 	if g := config.LoadGitHubAppConfig(env(map[string]string{}), noFile); g.Configured() || g.Problem != "" {
 		t.Fatalf("empty = %+v", g)
 	}
-	partial := map[string]string{"TON618_GITHUB_APP_ID": "123", "TON618_GITHUB_APP_SLUG": "ton618"}
-	if g := config.LoadGitHubAppConfig(env(partial), noFile); g.Configured() || !strings.Contains(g.Problem, "TON618_GITHUB_APP_CLIENT_ID") {
+	partial := map[string]string{"GALAXIA_GITHUB_APP_ID": "123", "GALAXIA_GITHUB_APP_SLUG": "galaxia"}
+	if g := config.LoadGitHubAppConfig(env(partial), noFile); g.Configured() || !strings.Contains(g.Problem, "GALAXIA_GITHUB_APP_CLIENT_ID") {
 		t.Fatalf("partial = %+v", g)
 	}
 	keyFile := filepath.Join(t.TempDir(), "app.pem")
@@ -207,8 +207,8 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 	for k, v := range full {
 		fromFile[k] = v
 	}
-	delete(fromFile, "TON618_GITHUB_APP_PRIVATE_KEY")
-	fromFile["TON618_GITHUB_APP_PRIVATE_KEY_FILE"] = keyFile
+	delete(fromFile, "GALAXIA_GITHUB_APP_PRIVATE_KEY")
+	fromFile["GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE"] = keyFile
 	if g := config.LoadGitHubAppConfig(env(fromFile), os.ReadFile); !g.Configured() || !strings.Contains(g.PrivateKey, "\nfile\n") {
 		t.Fatalf("key file = %+v", g)
 	}

@@ -30,7 +30,7 @@ import {
   type HarnessId,
   type ModelCatalogEntry,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -54,7 +54,7 @@ import {
   cn,
   toast,
   ModelLogo,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { machineStatusMeta } from "../machines/machine-model";
 import { ModelPicker } from "../model-picker/model-picker";
@@ -484,7 +484,7 @@ export function CaptainForm({
     existing?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
-    existing?.botConfig?.branchPrefix ?? "ton618",
+    existing?.botConfig?.branchPrefix ?? "galaxia",
   );
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(existing?.botConfig?.prDefaultDraft),
@@ -716,7 +716,7 @@ export function CaptainForm({
           : crewRouteId || undefined,
       crewEffort: crewEffortPinned ? crewEffort : undefined,
       maxConcurrentCrew: clampedMax,
-      branchPrefix: branchPrefix.trim() || "ton618",
+      branchPrefix: branchPrefix.trim() || "galaxia",
       prDefaultDraft,
       autoWakeOnCrewDone,
     };
@@ -1079,7 +1079,7 @@ export function CaptainForm({
                 </button>
                 <div
                   id={crewPanelId}
-                  className="ton-collapse-grid"
+                  className="galaxia-collapse-grid"
                   data-open={crewSectionOpen ? "true" : "false"}
                   aria-hidden={!crewSectionOpen || undefined}
                   inert={!crewSectionOpen || undefined}
@@ -1246,7 +1246,7 @@ export function CaptainForm({
                         <Input
                           value={branchPrefix}
                           onChange={(e) => setBranchPrefix(e.target.value)}
-                          placeholder="ton618"
+                          placeholder="galaxia"
                           className="h-7 w-[140px] border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-micro transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
                         />
                       </DialogRow>

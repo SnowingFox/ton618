@@ -3,7 +3,7 @@ import {
   ClaudeCodeLogo,
   CodexLogo,
   OpenCodeLogo,
-} from "@ton618/ui/icons/logos"
+} from "@galaxia/ui/icons/logos"
 
 import { HeroApp } from "@/components/site/hero-app/hero-app"
 import { Container } from "@/components/site/primitives"
@@ -14,7 +14,7 @@ import { GITHUB_URL } from "@/lib/site"
 /**
  * A calm hero: a big two-line headline on the left, the supporting copy set
  * right on a 12-column grid, the two actions under the headline, the pixel
- * starfield behind it all, and then the first showcase: a full ton618 window
+ * starfield behind it all, and then the first showcase: a full galaxia window
  * with a captain at work.
  */
 export function Hero() {
@@ -24,7 +24,7 @@ export function Hero() {
       <Container className="relative pt-20 sm:pt-28">
         <div className="mb-7 flex flex-wrap items-center gap-x-2 gap-y-3 text-[13px]">
           <span className="font-mono text-[12px] tracking-[0.06em] text-foreground uppercase">
-            TON 618
+            Galaxia
           </span>
           <a
             href={GITHUB_URL}

@@ -1,7 +1,7 @@
-// Package browserhost bridges the ton618 desktop app's built-in browser to the server.
+// Package browserhost bridges the galaxia desktop app's built-in browser to the server.
 //
 // The desktop app's main process opens a WebSocket to /ws/browser-host and registers as the
-// browser host. The REST API (and through it `ton browser ...` on any execution target) sends
+// browser host. The REST API (and through it `galaxia browser ...` on any execution target) sends
 // requests {id, op, tabId?, args} down that socket; the host answers {id, ok, result|error}.
 // The host also pushes {type:"tabs", tabs} whenever its tab list changes; the hub caches the
 // list and fans it out as a `browser.tabs` workspace event so UIs follow along.
@@ -11,7 +11,7 @@
 // for them) may drive it or see its tabs. One host per owner: the owner's latest connection
 // wins and their previous one is closed with CloseReplaced; other owners' hosts are untouched.
 // The host socket is only accepted from loopback without an Origin header unless
-// TON618_BROWSER_HOST_ALLOW_REMOTE=1, and the Authorizer (set by the API server) decides whose
+// GALAXIA_BROWSER_HOST_ALLOW_REMOTE=1, and the Authorizer (set by the API server) decides whose
 // host it is.
 package browserhost
 
@@ -113,7 +113,7 @@ type Status struct {
 // Options tunes a Hub.
 type Options struct {
 	// AllowRemote accepts the host socket from non-loopback peers (default: env
-	// TON618_BROWSER_HOST_ALLOW_REMOTE=1/true).
+	// GALAXIA_BROWSER_HOST_ALLOW_REMOTE=1/true).
 	AllowRemote *bool
 	// DefaultTimeout overrides DefaultTimeout (tests).
 	DefaultTimeout time.Duration
@@ -141,7 +141,7 @@ type hostEntry struct {
 
 // NewHub creates a Hub. broadcaster may be nil.
 func NewHub(broadcaster Broadcaster, opts Options) *Hub {
-	allowRemote := envBool("TON618_BROWSER_HOST_ALLOW_REMOTE")
+	allowRemote := envBool("GALAXIA_BROWSER_HOST_ALLOW_REMOTE")
 	if opts.AllowRemote != nil {
 		allowRemote = *opts.AllowRemote
 	}
@@ -170,7 +170,7 @@ func NewHub(broadcaster Broadcaster, opts Options) *Hub {
 }
 
 // CloseAll closes every connected host socket with "going away" (a draining server
-// generation, TON-145): desktops reconnect to the new generation, which serves `ton browser`.
+// generation, TON-145): desktops reconnect to the new generation, which serves `galaxia browser`.
 func (h *Hub) CloseAll() {
 	h.mu.Lock()
 	conns := make([]*hostConn, 0, len(h.hosts))

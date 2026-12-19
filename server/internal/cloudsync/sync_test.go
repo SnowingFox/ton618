@@ -53,7 +53,7 @@ func TestPackerFilesOnlyIgnoresSecretsAndCaps(t *testing.T) {
 	l := Policy()
 	l.FileBytes = 64
 
-	// Regular files, default ignores, nested git repo (the tar directory trap!), .gitignore & .ton618ignore.
+	// Regular files, default ignores, nested git repo (the tar directory trap!), .gitignore & .galaxiaignore.
 	for _, p := range []string{
 		"src/file.txt",
 		"src/credential.go", // code file: must NOT be flagged as secret
@@ -80,7 +80,7 @@ func TestPackerFilesOnlyIgnoresSecretsAndCaps(t *testing.T) {
 	}
 	put(t, dir, ".gitignore", "logs/*\n!logs/ok.log\n")
 	put(t, dir, "src/.gitignore", "*.me\n")
-	put(t, dir, ".ton618ignore", "extra/\n")
+	put(t, dir, ".galaxiaignore", "extra/\n")
 	put(t, dir, "large.bin", strings.Repeat("x", 65))
 	// Nested git repository: ls-files emits "nested/", packer must NEVER recurse into it or pass dirs to tar.
 	run(t, filepath.Join(dir, "nested"), "init", "-q")
@@ -141,7 +141,7 @@ func TestPackerFilesOnlyIgnoresSecretsAndCaps(t *testing.T) {
 		}
 		paths = append(paths, h.Name)
 	}
-	want := "manifest.json,files/.env.example,files/.gitignore,files/.ton618ignore,files/logs/ok.log,files/src/.gitignore,files/src/credential.go,files/src/file.txt,files/src/id_helper.go"
+	want := "manifest.json,files/.env.example,files/.gitignore,files/.galaxiaignore,files/logs/ok.log,files/src/.gitignore,files/src/credential.go,files/src/file.txt,files/src/id_helper.go"
 	if got := strings.Join(paths, ","); got != want {
 		t.Fatalf("tar paths:\ngot:  %s\nwant: %s", got, want)
 	}
@@ -158,9 +158,9 @@ func TestPackerFilesOnlyIgnoresSecretsAndCaps(t *testing.T) {
 
 func TestPolicyEnvOverrides(t *testing.T) {
 	env := map[string]string{
-		"TON618_CLOUD_FOLDER_MAX_FILES":      "5000",
-		"TON618_CLOUD_FOLDER_MAX_BYTES":      "104857600",
-		"TON618_CLOUD_FOLDER_MAX_FILE_BYTES": "5242880",
+		"GALAXIA_CLOUD_FOLDER_MAX_FILES":      "5000",
+		"GALAXIA_CLOUD_FOLDER_MAX_BYTES":      "104857600",
+		"GALAXIA_CLOUD_FOLDER_MAX_FILE_BYTES": "5242880",
 	}
 	got := PolicyFrom(func(k string) string { return env[k] })
 	if got.Files != 5000 || got.Bytes != 104857600 || got.FileBytes != 5242880 {
@@ -414,11 +414,11 @@ func TestGitBundleOverlayAndLinkedWorktree(t *testing.T) {
 	base := run(t, d, "rev-parse", "HEAD")
 	run(t, d, "update-ref", "refs/remotes/origin/main", base)
 
-	// Sandbox clone with a linked worktree on a new cloud branch ton618/topic-xyz (while device is on main!).
+	// Sandbox clone with a linked worktree on a new cloud branch galaxia/topic-xyz (while device is on main!).
 	sbMain := filepath.Join(t.TempDir(), "sb-main")
 	sbWT := filepath.Join(t.TempDir(), "sb-wt")
 	run(t, d, "clone", "-q", d, sbMain)
-	run(t, sbMain, "worktree", "add", "-q", "-b", "ton618/topic-xyz", sbWT, "origin/main")
+	run(t, sbMain, "worktree", "add", "-q", "-b", "galaxia/topic-xyz", sbWT, "origin/main")
 
 	// Device stays on main with 1 unpushed commit + staged + unstaged + untracked + >2 MB untracked + secret.
 	put(t, d, "a.txt", "committed\n")
@@ -466,12 +466,12 @@ func TestGitBundleOverlayAndLinkedWorktree(t *testing.T) {
 		t.Fatal("device index or refs were mutated")
 	}
 
-	// Apply onto the sandbox linked worktree on ton618/topic-xyz!
-	applyReq := Request{Kind: Git, Branch: "ton618/topic-xyz", Limits: Policy()}
+	// Apply onto the sandbox linked worktree on galaxia/topic-xyz!
+	applyReq := Request{Kind: Git, Branch: "galaxia/topic-xyz", Limits: Policy()}
 	if err := overlay(t.Context(), sbWT, file, applyReq); err != nil {
 		t.Fatalf("overlay into linked worktree: %v", err)
 	}
-	if run(t, sbWT, "symbolic-ref", "--short", "HEAD") != "ton618/topic-xyz" {
+	if run(t, sbWT, "symbolic-ref", "--short", "HEAD") != "galaxia/topic-xyz" {
 		t.Fatal("sandbox worktree branch changed")
 	}
 	if run(t, sbWT, "rev-parse", "HEAD") != run(t, d, "rev-parse", "HEAD") {

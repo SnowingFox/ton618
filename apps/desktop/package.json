@@ -1,11 +1,11 @@
 {
-  "name": "@ton618/desktop",
-  "productName": "TON 618",
+  "name": "@galaxia/desktop",
+  "productName": "Galaxia",
   "version": "0.2.1",
   "private": true,
   "homepage": "https://ton618.ai-skills.sh",
   "license": "MIT",
-  "description": "TON 618 Desktop: open-source, cloud-first agent platform for running and supervising fleets of Claude Code, Codex, and OpenCode agents.",
+  "description": "Galaxia Desktop: open-source, cloud-first agent platform for running and supervising fleets of Claude Code, Codex, and OpenCode agents.",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "install-electron && electron-vite dev",
@@ -17,9 +17,9 @@
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "@tanstack/react-query": "^5.74.0",
-    "@ton618/core": "workspace:*",
-    "@ton618/ui": "workspace:*",
-    "@ton618/views": "workspace:*",
+    "@galaxia/core": "workspace:*",
+    "@galaxia/ui": "workspace:*",
+    "@galaxia/views": "workspace:*",
     "electron-updater": "6.8.12",
     "fix-path": "^4.0.0",
     "lucide-react": "^0.511.0",

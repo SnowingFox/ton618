@@ -11,7 +11,7 @@
 --   the server was down fold into one.
 -- automation_runs: every fire, including skipped ones (cap reached, preflight said no), with the
 --   thread it ran in and the estimated cost of that run.
--- thread_wakeups: a future message to a thread (a timer the agent set with `ton wake`, an
+-- thread_wakeups: a future message to a thread (a timer the agent set with `galaxia wake`, an
 --   automation's wake, an outcome check). The scheduler delivers due rows once.
 
 CREATE TABLE IF NOT EXISTS automations (

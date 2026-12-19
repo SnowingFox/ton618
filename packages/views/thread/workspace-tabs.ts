@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { DiffFileSummary } from "@ton618/core";
-import { parseUnifiedDiff, type LineChangeKind } from "@ton618/ui";
+import type { DiffFileSummary } from "@galaxia/core";
+import { parseUnifiedDiff, type LineChangeKind } from "@galaxia/ui";
 
 export type ThreadWorkspaceTab =
   | { kind: "thread" }

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Target } from "lucide-react";
-import { useOutcomes, type Outcome, type TurnIntent } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { useOutcomes, type Outcome, type TurnIntent } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 
 /** The plain text a "new outcome" command carries for the harness ("New outcome: <goal>"). */

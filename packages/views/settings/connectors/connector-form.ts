@@ -4,7 +4,7 @@ import type {
   CreateConnectorInput,
   LarkDomain,
   UpdateConnectorInput,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { effectiveLarkAccess, larkAccessSummary } from "./lark-integration-model";
 
 /** Editable fields of the connector dialog (lists are newline/comma separated text). */
@@ -22,7 +22,7 @@ export interface ConnectorDraft {
   githubAllowedLogins: string;
 }
 
-export const DEFAULT_GITHUB_TRIGGER = "@ton618";
+export const DEFAULT_GITHUB_TRIGGER = "@galaxia";
 
 export function emptyDraft(kind: ConnectorKind, botId = "", ghLogin = ""): ConnectorDraft {
   return {

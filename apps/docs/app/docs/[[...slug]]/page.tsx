@@ -32,12 +32,12 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
         style: "clerk",
         footer: (
           <div className="mt-6 flex flex-col items-start gap-1 border-t border-fd-border pt-4">
-            <MarkdownCopyButton markdownUrl={markdownUrl} className="ton-quiet-action">
+            <MarkdownCopyButton markdownUrl={markdownUrl} className="galaxia-quiet-action">
               Copy page
             </MarkdownCopyButton>
-            <a href={APP_URL} target="_blank" rel="noreferrer" className="ton-quiet-action inline-flex items-center gap-2 p-2 text-sm">
+            <a href={APP_URL} target="_blank" rel="noreferrer" className="galaxia-quiet-action inline-flex items-center gap-2 p-2 text-sm">
               <ArrowUpRight className="size-3.5" />
-              Open ton618
+              Open galaxia
             </a>
           </div>
         ),

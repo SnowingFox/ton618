@@ -10,7 +10,7 @@ import type {
   Prebuild,
   PrebuildStatus,
   StartupTask,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export const INITIALIZE_TIMEOUT_DEFAULT = 900;
 export const REFRESH_TIMEOUT_DEFAULT = 300;

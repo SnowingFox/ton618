@@ -32,18 +32,18 @@ const asset = (os: "macos" | "linux", arch: "arm64" | "x64", kind: "dmg" | "AppI
 const GITHUB: DesktopDownloadInfo = {
   source: "github",
   version: "0.2.0",
-  productName: "TON 618",
+  productName: "Galaxia",
   assets: [
-    asset("macos", "arm64", "dmg", "ton618-desktop-0.2.0-mac-arm64.dmg"),
-    asset("macos", "x64", "dmg", "ton618-desktop-0.2.0-mac-x64.dmg"),
-    asset("linux", "x64", "AppImage", "ton618-desktop-0.2.0-linux-x86_64.AppImage"),
-    asset("linux", "arm64", "AppImage", "ton618-desktop-0.2.0-linux-arm64.AppImage"),
-    asset("linux", "x64", "deb", "ton618-desktop-0.2.0-linux-amd64.deb"),
-    asset("linux", "arm64", "deb", "ton618-desktop-0.2.0-linux-arm64.deb"),
+    asset("macos", "arm64", "dmg", "galaxia-desktop-0.2.0-mac-arm64.dmg"),
+    asset("macos", "x64", "dmg", "galaxia-desktop-0.2.0-mac-x64.dmg"),
+    asset("linux", "x64", "AppImage", "galaxia-desktop-0.2.0-linux-x86_64.AppImage"),
+    asset("linux", "arm64", "AppImage", "galaxia-desktop-0.2.0-linux-arm64.AppImage"),
+    asset("linux", "x64", "deb", "galaxia-desktop-0.2.0-linux-amd64.deb"),
+    asset("linux", "arm64", "deb", "galaxia-desktop-0.2.0-linux-arm64.deb"),
   ],
   pageUrl: `${GH}/latest`,
-  serverUrl: "https://ton.example",
-  installScriptUrl: "https://ton.example/install.sh",
+  serverUrl: "https://galaxia.example",
+  installScriptUrl: "https://galaxia.example/install.sh",
 };
 /** A server that hosts its own macOS build only. */
 const HOSTED: DesktopDownloadInfo = {
@@ -77,16 +77,16 @@ describe("desktop download", () => {
     const d = resolveDesktopDownload(GITHUB, "macos", "arm64");
     assert.equal(d.label, "Download for macOS");
     assert.equal(d.note, "Apple silicon · 0.2.0");
-    assert.equal(d.url, `${GH}/download/v0.2.0/ton618-desktop-0.2.0-mac-arm64.dmg`);
-    assert.deepEqual(d.alternates, [{ label: "Intel Mac", url: `${GH}/download/v0.2.0/ton618-desktop-0.2.0-mac-x64.dmg` }]);
+    assert.equal(d.url, `${GH}/download/v0.2.0/galaxia-desktop-0.2.0-mac-arm64.dmg`);
+    assert.deepEqual(d.alternates, [{ label: "Intel Mac", url: `${GH}/download/v0.2.0/galaxia-desktop-0.2.0-mac-x64.dmg` }]);
   });
 
   test("Linux: AppImage first, .deb as the alternate", () => {
     const d = resolveDesktopDownload(GITHUB, "linux", "x64");
-    assert.equal(d.url.endsWith("/ton618-desktop-0.2.0-linux-x86_64.AppImage"), true);
-    assert.equal(d.alternates[0]?.url.endsWith("/ton618-desktop-0.2.0-linux-amd64.deb"), true);
+    assert.equal(d.url.endsWith("/galaxia-desktop-0.2.0-linux-x86_64.AppImage"), true);
+    assert.equal(d.alternates[0]?.url.endsWith("/galaxia-desktop-0.2.0-linux-amd64.deb"), true);
     const arm = resolveDesktopDownload(GITHUB, "linux", "arm64");
-    assert.equal(arm.url.endsWith("/ton618-desktop-0.2.0-linux-arm64.AppImage"), true);
+    assert.equal(arm.url.endsWith("/galaxia-desktop-0.2.0-linux-arm64.AppImage"), true);
   });
 
   test("Windows has no build yet: the download page", () => {

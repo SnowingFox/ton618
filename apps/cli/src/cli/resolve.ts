@@ -1,4 +1,4 @@
-import type { Ton618ApiClient } from '@ton618/core/api';
+import type { GalaxiaApiClient } from '@galaxia/core/api';
 import { SilentError } from '../errors';
 
 const UUID_RE =
@@ -15,7 +15,7 @@ export type PrefixCandidate = {
 export type PrefixOptions = {
   /** Singular noun for messages, e.g. "machine". */
   noun: string;
-  /** Command that lists valid ids, e.g. "ton devices list". */
+  /** Command that lists valid ids, e.g. "galaxia devices list". */
   listCommand: string;
   /**
    * Strict (default): no match is an error. Non-strict returns the input unchanged so a
@@ -71,7 +71,7 @@ export const isFullId = (input: string): boolean => UUID_RE.test(input.trim());
 
 /** Resolve a machine id, unique id prefix, or exact name. */
 export const resolveMachineId = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string,
   strict = true
 ): Promise<string> => {
@@ -80,13 +80,13 @@ export const resolveMachineId = async (
   return matchByPrefix(
     machines.map((m) => ({ id: m.id, names: [m.name], label: m.name })),
     input,
-    { noun: 'machine', listCommand: 'ton devices list', strict }
+    { noun: 'machine', listCommand: 'galaxia devices list', strict }
   );
 };
 
 /** Resolve an API key id, unique id prefix, exact name, or display prefix (`ton_sk_ab12cd`). */
 export const resolveApiKeyId = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string
 ): Promise<string> => {
   if (isFullId(input)) return input.trim();
@@ -94,13 +94,13 @@ export const resolveApiKeyId = async (
   return matchByPrefix(
     keys.map((k) => ({ id: k.id, names: [k.name, k.prefix], label: k.name })),
     input,
-    { noun: 'API key', listCommand: 'ton api-keys list' }
+    { noun: 'API key', listCommand: 'galaxia api-keys list' }
   );
 };
 
 /** Resolve a permission grant id or unique id prefix. */
 export const resolveGrantId = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string
 ): Promise<string> => {
   if (isFullId(input)) return input.trim();
@@ -108,20 +108,20 @@ export const resolveGrantId = async (
   return matchByPrefix(
     grants.map((g) => ({ id: g.id, label: `${g.connector} ${g.resource}` })),
     input,
-    { noun: 'grant', listCommand: 'ton grants list' }
+    { noun: 'grant', listCommand: 'galaxia grants list' }
   );
 };
 
 /** Resolve a paired device node id, unique prefix, device name, or hostname. */
 export const resolveDeviceNodeId = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string
 ): Promise<string> => {
   const devices = await client.listDevices();
   return matchByPrefix(
     devices.map((d) => ({ id: d.nodeId, names: [d.name, d.hostname], label: d.name })),
     input,
-    { noun: 'device', listCommand: 'ton devices list' }
+    { noun: 'device', listCommand: 'galaxia devices list' }
   );
 };
 
@@ -137,7 +137,7 @@ export const isIssueCode = (input: string): boolean => ISSUE_CODE_RE.test(input.
  *   so the server answers 404.
  */
 export const resolveIssueRef = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string
 ): Promise<string> => {
   const trimmed = input.trim();
@@ -151,7 +151,7 @@ export const resolveIssueRef = async (
   return matchByPrefix(
     issues.map((i) => ({ id: i.id, names: [i.code], label: `${i.code} ${i.title}` })),
     trimmed,
-    { noun: 'issue', listCommand: 'ton issues list', strict: false }
+    { noun: 'issue', listCommand: 'galaxia issues list', strict: false }
   );
 };
 
@@ -160,7 +160,7 @@ export const resolveIssueRef = async (
  * (needed for FK fields such as `parentIssueId` or `CreateThreadInput.issueId`).
  */
 export const resolveIssueUuid = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   input: string
 ): Promise<string> => {
   const trimmed = input.trim();
@@ -177,6 +177,6 @@ export const resolveIssueUuid = async (
   return matchByPrefix(
     issues.map((i) => ({ id: i.id, names: [i.code], label: `${i.code} ${i.title}` })),
     trimmed,
-    { noun: 'issue', listCommand: 'ton issues list', strict: false }
+    { noun: 'issue', listCommand: 'galaxia issues list', strict: false }
   );
 };

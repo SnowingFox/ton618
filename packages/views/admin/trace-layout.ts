@@ -1,4 +1,4 @@
-import type { TraceSpan } from "@ton618/core";
+import type { TraceSpan } from "@galaxia/core";
 import { formatLatency } from "./admin-format";
 
 export interface WaterfallRow {

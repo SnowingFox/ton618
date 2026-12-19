@@ -69,12 +69,12 @@ const (
 	ToolKindTodo        ToolKind = "todo"
 	ToolKindSkill       ToolKind = "skill"
 	ToolKindCompaction  ToolKind = "compaction"
-	// ToolKindCarryover: ton618 carried the conversation into a new native session (another
+	// ToolKindCarryover: galaxia carried the conversation into a new native session (another
 	// machine, model or agent), or moved the native session file; one quiet status line.
 	ToolKindCarryover ToolKind = "carryover"
 	ToolKindImageView ToolKind = "image_view"
 	ToolKindSchedule  ToolKind = "schedule"
-	// ToolKindActionCard: a decision card ton618 adds to a captain's turn (outcome Track goal,
+	// ToolKindActionCard: a decision card galaxia adds to a captain's turn (outcome Track goal,
 	// budget approval, completion; automation approval). Its state lives server-side; the card
 	// fetches it and its buttons call the API (TON-169).
 	ToolKindActionCard ToolKind = "action_card"
@@ -105,7 +105,7 @@ const (
 	DiffFileRenamed  DiffFileStatus = "renamed"
 )
 
-// DiffFileSummary matches @ton618/core/protocol DiffFileSummary.
+// DiffFileSummary matches @galaxia/core/protocol DiffFileSummary.
 type DiffFileSummary struct {
 	Path      string         `json:"path"`
 	OldPath   string         `json:"oldPath,omitempty"`
@@ -115,14 +115,14 @@ type DiffFileSummary struct {
 	Patch     string         `json:"patch"`
 }
 
-// QuestionOption matches @ton618/core/protocol QuestionOption.
+// QuestionOption matches @galaxia/core/protocol QuestionOption.
 type QuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
 	Preview     string `json:"preview,omitempty"`
 }
 
-// QuestionItem matches @ton618/core/protocol QuestionItem.
+// QuestionItem matches @galaxia/core/protocol QuestionItem.
 type QuestionItem struct {
 	ID          string           `json:"id"`
 	Header      string           `json:"header,omitempty"`
@@ -134,7 +134,7 @@ type QuestionItem struct {
 	Options     []QuestionOption `json:"options"`
 }
 
-// ToolCallStatus matches @ton618/core/protocol ToolCallStatus.
+// ToolCallStatus matches @galaxia/core/protocol ToolCallStatus.
 type ToolCallStatus string
 
 const (
@@ -145,7 +145,7 @@ const (
 	ToolCallCancelled ToolCallStatus = "cancelled"
 )
 
-// PlanStatus matches @ton618/core/protocol PlanStatus.
+// PlanStatus matches @galaxia/core/protocol PlanStatus.
 type PlanStatus string
 
 const (
@@ -159,7 +159,7 @@ const (
 	PlanProceeding PlanStatus = "proceeding"
 )
 
-// PlanDecision matches @ton618/core/protocol PlanDecision.
+// PlanDecision matches @galaxia/core/protocol PlanDecision.
 type PlanDecision string
 
 const (
@@ -168,7 +168,7 @@ const (
 	PlanDecisionEditAndApprove PlanDecision = "edit_and_approve"
 )
 
-// ApprovalStatus matches @ton618/core/protocol ApprovalStatus.
+// ApprovalStatus matches @galaxia/core/protocol ApprovalStatus.
 type ApprovalStatus string
 
 const (
@@ -179,7 +179,7 @@ const (
 	ApprovalExpired            ApprovalStatus = "expired"
 )
 
-// ApprovalDecision matches @ton618/core/protocol ApprovalDecision.
+// ApprovalDecision matches @galaxia/core/protocol ApprovalDecision.
 type ApprovalDecision string
 
 const (
@@ -188,7 +188,7 @@ const (
 	ApprovalDecisionDeny              ApprovalDecision = "deny"
 )
 
-// QuestionStatus matches @ton618/core/protocol QuestionStatus.
+// QuestionStatus matches @galaxia/core/protocol QuestionStatus.
 type QuestionStatus string
 
 const (
@@ -197,10 +197,10 @@ const (
 	QuestionSkipped  QuestionStatus = "skipped"
 )
 
-// QuestionAnswers matches @ton618/core/protocol QuestionAnswers (Record<string, string | string[]>).
+// QuestionAnswers matches @galaxia/core/protocol QuestionAnswers (Record<string, string | string[]>).
 type QuestionAnswers map[string]any
 
-// BlockKind matches @ton618/core/protocol ChatBlockKind.
+// BlockKind matches @galaxia/core/protocol ChatBlockKind.
 type BlockKind string
 
 const (
@@ -289,7 +289,7 @@ type SubagentMessage struct {
 	TS        string `json:"ts,omitempty"`
 }
 
-// ChatBlock is the discriminated-union wire shape matching @ton618/core/protocol ChatBlock.
+// ChatBlock is the discriminated-union wire shape matching @galaxia/core/protocol ChatBlock.
 type ChatBlock struct {
 	// Base fields (all kinds)
 	ID        string    `json:"id"`
@@ -360,7 +360,7 @@ type ChatBlock struct {
 	Message string `json:"message,omitempty"`
 }
 
-// StreamEvent matches @ton618/core/protocol StreamEvent discriminated union.
+// StreamEvent matches @galaxia/core/protocol StreamEvent discriminated union.
 type StreamEvent struct {
 	Type string `json:"type"`
 
@@ -505,7 +505,7 @@ type ThreadEventRecord struct {
 	Raw      json.RawMessage `json:"-"`
 }
 
-// WSServerMessage matches @ton618/core/protocol WSServerMessage.
+// WSServerMessage matches @galaxia/core/protocol WSServerMessage.
 type WSServerMessage struct {
 	Type         string       `json:"type"` // "hello" | "replay_start" | "event" | "replay_end" | "pong" | "error"
 	ThreadID     string       `json:"threadId,omitempty"`
@@ -521,7 +521,7 @@ type WSServerMessage struct {
 	Message      string       `json:"message,omitempty"`
 }
 
-// WSClientMessage matches @ton618/core/protocol WSClientMessage.
+// WSClientMessage matches @galaxia/core/protocol WSClientMessage.
 type WSClientMessage struct {
 	Type       string          `json:"type"` // "subscribe" | "turn.cancel" | "turn.steer" | "approval.decide" | "question.answer" | "plan.decide" | "ping"
 	ThreadID   string          `json:"threadId,omitempty"`
@@ -556,7 +556,7 @@ type BackgroundJob struct {
 	CompletedAt string   `json:"completedAt,omitempty"`
 }
 
-// WorkspaceEvent matches @ton618/core/protocol WorkspaceEvent.
+// WorkspaceEvent matches @galaxia/core/protocol WorkspaceEvent.
 type WorkspaceEvent struct {
 	// Routing metadata (never serialized to clients): restricts delivery to one workspace
 	// (and optionally one user, e.g. for private thread updates).
@@ -620,7 +620,7 @@ type WorkspaceEvent struct {
 	TS            string         `json:"ts,omitempty"`
 }
 
-// ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
+// ModelRouteKind matches @galaxia/core/protocol ModelRouteKind.
 type ModelRouteKind string
 
 const (
@@ -628,12 +628,12 @@ const (
 	RouteKindMagpie       ModelRouteKind = "magpie"
 	RouteKindBYOK         ModelRouteKind = "byok"
 	RouteKindBuiltin      ModelRouteKind = "builtin"
-	// RouteKindOfficial is the ton618 official gateway (/gateway/official/v1), billed with
+	// RouteKindOfficial is the galaxia official gateway (/gateway/official/v1), billed with
 	// workspace credits; upstream is Magpie locally, a managed provider pool in production.
 	RouteKindOfficial ModelRouteKind = "official"
 )
 
-// ModelPricing matches @ton618/core/protocol ModelPricing (USD per 1M tokens).
+// ModelPricing matches @galaxia/core/protocol ModelPricing (USD per 1M tokens).
 type ModelPricing struct {
 	InputPer1M      *float64 `json:"inputPer1M,omitempty"`
 	OutputPer1M     *float64 `json:"outputPer1M,omitempty"`
@@ -641,7 +641,7 @@ type ModelPricing struct {
 	CacheWritePer1M *float64 `json:"cacheWritePer1M,omitempty"`
 }
 
-// ModelCatalogEntry matches @ton618/core/protocol ModelCatalogEntry.
+// ModelCatalogEntry matches @galaxia/core/protocol ModelCatalogEntry.
 type ModelCatalogEntry struct {
 	ID              string         `json:"id"`
 	Key             string         `json:"key"`
@@ -683,7 +683,7 @@ type ModelCatalogEntry struct {
 	PriceNote string `json:"priceNote,omitempty"`
 }
 
-// ModelConnection matches @ton618/core/protocol ModelConnection: a subscription the user signed
+// ModelConnection matches @galaxia/core/protocol ModelConnection: a subscription the user signed
 // in to on the web (never carries a token).
 type ModelConnection struct {
 	ID           string `json:"id"`
@@ -698,7 +698,7 @@ type ModelConnection struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
-// CodexDeviceSession matches @ton618/core/protocol CodexDeviceSession.
+// CodexDeviceSession matches @galaxia/core/protocol CodexDeviceSession.
 type CodexDeviceSession struct {
 	SessionID       string           `json:"sessionId"`
 	Status          string           `json:"status"` // pending | connected | expired | denied | error
@@ -710,7 +710,7 @@ type CodexDeviceSession struct {
 	Connection      *ModelConnection `json:"connection,omitempty"`
 }
 
-// QuotaWindow matches @ton618/core/protocol QuotaWindow.
+// QuotaWindow matches @galaxia/core/protocol QuotaWindow.
 type QuotaWindow struct {
 	ID            string  `json:"id"`
 	Label         string  `json:"label"`
@@ -722,7 +722,7 @@ type QuotaWindow struct {
 	LimitedModel  string  `json:"limitedModel,omitempty"`
 }
 
-// QuotaSource matches @ton618/core/protocol QuotaSource.
+// QuotaSource matches @galaxia/core/protocol QuotaSource.
 type QuotaSource string
 
 const (
@@ -731,7 +731,7 @@ const (
 	QuotaSourceLive   QuotaSource = "live"
 )
 
-// QuotaAuthState matches @ton618/core/protocol QuotaAuthState.
+// QuotaAuthState matches @galaxia/core/protocol QuotaAuthState.
 type QuotaAuthState string
 
 const (
@@ -742,7 +742,7 @@ const (
 	AuthStateUnknown      QuotaAuthState = "unknown"
 )
 
-// QuotaStatus matches @ton618/core/protocol QuotaStatus.
+// QuotaStatus matches @galaxia/core/protocol QuotaStatus.
 type QuotaStatus struct {
 	ID           string         `json:"-"` // internal DB key
 	WorkspaceID  string         `json:"-"` // internal DB scope
@@ -763,7 +763,7 @@ type QuotaStatus struct {
 	Connected *bool `json:"connected,omitempty"`
 }
 
-// FavoriteModelSlot matches @ton618/core/protocol FavoriteModelSlot.
+// FavoriteModelSlot matches @galaxia/core/protocol FavoriteModelSlot.
 type FavoriteModelSlot struct {
 	ModelKey string      `json:"modelKey"`
 	RouteID  string      `json:"routeId"`
@@ -771,7 +771,7 @@ type FavoriteModelSlot struct {
 	FastMode bool        `json:"fastMode,omitempty"`
 }
 
-// NodeStatus matches @ton618/core/protocol NodeStatus.
+// NodeStatus matches @galaxia/core/protocol NodeStatus.
 type NodeStatus string
 
 const (
@@ -781,7 +781,7 @@ const (
 	NodeStatusError      NodeStatus = "error"
 )
 
-// NodeInfo matches @ton618/core/protocol NodeInfo.
+// NodeInfo matches @galaxia/core/protocol NodeInfo.
 type NodeInfo struct {
 	ID           string     `json:"id"`
 	WorkspaceID  string     `json:"-"`
@@ -806,7 +806,7 @@ type NodeInfo struct {
 	UpdateMode string `json:"updateMode,omitempty"`
 }
 
-// TargetKind matches @ton618/core/protocol TargetKind.
+// TargetKind matches @galaxia/core/protocol TargetKind.
 type TargetKind string
 
 const (
@@ -815,7 +815,7 @@ const (
 	TargetKindDocker TargetKind = "docker"
 )
 
-// TargetStatus matches @ton618/core/protocol TargetStatus.
+// TargetStatus matches @galaxia/core/protocol TargetStatus.
 type TargetStatus string
 
 const (
@@ -826,7 +826,7 @@ const (
 	TargetStatusUnknown TargetStatus = "unknown"
 )
 
-// HarnessProbeInfo matches @ton618/core/protocol HarnessProbeInfo.
+// HarnessProbeInfo matches @galaxia/core/protocol HarnessProbeInfo.
 type HarnessProbeInfo struct {
 	Harness      HarnessID      `json:"harness"`
 	Installed    bool           `json:"installed"`
@@ -840,7 +840,7 @@ type HarnessProbeInfo struct {
 	ProbedAt     string         `json:"probedAt,omitempty"`
 }
 
-// SSHTargetConfig matches @ton618/core/protocol SSHTargetConfig.
+// SSHTargetConfig matches @galaxia/core/protocol SSHTargetConfig.
 //
 // Since TON-160 an SSH host connects from the server with its own stored key only: Host, Port
 // and User, the private key (sealed at rest, never in JSON) and the host key pinned when it was
@@ -865,7 +865,7 @@ type SSHTargetConfig struct {
 	HasKey bool `json:"hasKey,omitempty"`
 }
 
-// DockerTargetConfig matches @ton618/core/protocol DockerTargetConfig.
+// DockerTargetConfig matches @galaxia/core/protocol DockerTargetConfig.
 type DockerTargetConfig struct {
 	ContainerID   string `json:"containerId,omitempty"`
 	ContainerName string `json:"containerName,omitempty"`
@@ -876,7 +876,7 @@ type DockerTargetConfig struct {
 	Service       string `json:"service,omitempty"`
 }
 
-// ExecutionTarget matches @ton618/core/protocol ExecutionTarget.
+// ExecutionTarget matches @galaxia/core/protocol ExecutionTarget.
 type ExecutionTarget struct {
 	ID           string              `json:"id"`
 	WorkspaceID  string              `json:"workspaceId,omitempty"`
@@ -922,7 +922,7 @@ func HarnessMapToSlice(m map[HarnessID]HarnessProbeInfo) []HarnessProbeInfo {
 	return out
 }
 
-// DockerContainerInfo matches @ton618/core/protocol DockerContainerInfo.
+// DockerContainerInfo matches @galaxia/core/protocol DockerContainerInfo.
 type DockerContainerInfo struct {
 	ID        string            `json:"id"`
 	Name      string            `json:"name"`
@@ -935,7 +935,7 @@ type DockerContainerInfo struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 }
 
-// TargetFileEntry matches @ton618/core/protocol TargetFileEntry.
+// TargetFileEntry matches @galaxia/core/protocol TargetFileEntry.
 type TargetFileEntry struct {
 	Path       string `json:"path"`
 	Name       string `json:"name"`
@@ -1139,7 +1139,7 @@ type ThreadPullRequestsResponse struct {
 	PullRequests []PullRequestInfo `json:"pullRequests"`
 }
 
-// GitFileStatus matches @ton618/core/protocol GitFileStatus.
+// GitFileStatus matches @galaxia/core/protocol GitFileStatus.
 type GitFileStatus string
 
 const (
@@ -1151,7 +1151,7 @@ const (
 	GitFileConflicted GitFileStatus = "conflicted"
 )
 
-// GitFileChange matches @ton618/core/protocol GitFileChange.
+// GitFileChange matches @galaxia/core/protocol GitFileChange.
 type GitFileChange struct {
 	Path      string        `json:"path"`
 	OldPath   string        `json:"oldPath,omitempty"`
@@ -1161,7 +1161,7 @@ type GitFileChange struct {
 	Deletions *int          `json:"deletions,omitempty"`
 }
 
-// GitStatusAndDiff matches @ton618/core/protocol GitStatusAndDiff.
+// GitStatusAndDiff matches @galaxia/core/protocol GitStatusAndDiff.
 type GitStatusAndDiff struct {
 	IsRepo         bool              `json:"isRepo"`
 	Root           string            `json:"root,omitempty"`
@@ -1176,7 +1176,7 @@ type GitStatusAndDiff struct {
 	TotalDeletions int               `json:"totalDeletions"`
 }
 
-// Project matches @ton618/core/protocol Project.
+// Project matches @galaxia/core/protocol Project.
 type Project struct {
 	ID string `json:"id"`
 	// SortOrder is the user-defined sidebar position (lower first). Projects never reorder
@@ -1285,7 +1285,7 @@ type ProjectFileContent struct {
 	Binary    bool   `json:"binary,omitempty"`
 }
 
-// ThreadStatus matches @ton618/core/protocol ThreadStatus.
+// ThreadStatus matches @galaxia/core/protocol ThreadStatus.
 type ThreadStatus string
 
 const (
@@ -1298,7 +1298,7 @@ const (
 	ThreadStatusArchived         ThreadStatus = "archived"
 )
 
-// TurnUsage matches @ton618/core/protocol TurnUsage.
+// TurnUsage matches @galaxia/core/protocol TurnUsage.
 type TurnUsage struct {
 	ID               string  `json:"-"` // internal DB key
 	TurnID           string  `json:"-"` // internal DB fk
@@ -1359,7 +1359,7 @@ type UsageSnapshot struct {
 	Models    map[string]UsageCounters `json:"models"`
 }
 
-// TurnAttachment matches @ton618/core/protocol TurnAttachment.
+// TurnAttachment matches @galaxia/core/protocol TurnAttachment.
 type TurnAttachment struct {
 	ID string `json:"id"`
 	// "file" | "image" | "mention" | "skill", or an @-mentioned entity:
@@ -1370,7 +1370,7 @@ type TurnAttachment struct {
 	// device id, subagent task id or a person's email.
 	Ref string `json:"ref,omitempty"`
 	// Token is a mention's token as written in the message, without "@" (TON-186):
-	// "captain:ton618", "thread:TH-74", "issue:TON-57", "pr:37", "person:ada", "file:src/app.ts".
+	// "captain:galaxia", "thread:TH-74", "issue:TON-57", "pr:37", "person:ada", "file:src/app.ts".
 	Token    string `json:"token,omitempty"`
 	Path     string `json:"path,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
@@ -1436,7 +1436,7 @@ func (ev *WorkspaceEvent) ScopeToThread(th Thread) bool {
 	return true
 }
 
-// Thread matches @ton618/core/protocol Thread.
+// Thread matches @galaxia/core/protocol Thread.
 type Thread struct {
 	ID              string `json:"id"`
 	Code            string `json:"code,omitempty"`
@@ -1558,7 +1558,7 @@ type FleetSummary struct {
 	Captains            []CaptainCard       `json:"captains"`
 }
 
-// TurnIntent matches @ton618/core/protocol TurnIntent: what a person's message was sent as when
+// TurnIntent matches @galaxia/core/protocol TurnIntent: what a person's message was sent as when
 // it was a command rather than plain chat (TON-176). The harness never sees it; it still gets
 // the message text. Empty = an ordinary message.
 type TurnIntent string
@@ -1578,7 +1578,7 @@ func NormalizeTurnIntent(v string) TurnIntent {
 	return ""
 }
 
-// TurnStatus matches @ton618/core/protocol TurnStatus.
+// TurnStatus matches @galaxia/core/protocol TurnStatus.
 type TurnStatus string
 
 const (
@@ -1589,7 +1589,7 @@ const (
 	TurnStatusCancelled TurnStatus = "cancelled"
 )
 
-// TurnRecord matches @ton618/core/protocol TurnRecord.
+// TurnRecord matches @galaxia/core/protocol TurnRecord.
 type TurnRecord struct {
 	ID                        string           `json:"id"`
 	ThreadID                  string           `json:"threadId"`
@@ -1654,7 +1654,7 @@ type ThreadUsageSummary struct {
 	RunningSince string `json:"runningSince,omitempty"`
 }
 
-// ThreadDetail matches @ton618/core/protocol ThreadDetail.
+// ThreadDetail matches @galaxia/core/protocol ThreadDetail.
 type ThreadDetail struct {
 	Thread          Thread              `json:"thread"`
 	Turns           []TurnRecord        `json:"turns"`
@@ -1679,7 +1679,7 @@ type ThreadHistoryPage struct {
 	OldestTurnIndex int          `json:"oldestTurnIndex"`
 }
 
-// ProviderConfig matches @ton618/core/protocol ProviderConfig.
+// ProviderConfig matches @galaxia/core/protocol ProviderConfig.
 // Raw APIKey is never serialized to JSON.
 type ProviderConfig struct {
 	ID          string            `json:"id"`
@@ -1702,7 +1702,7 @@ type ProviderConfig struct {
 	UpdatedAt   string            `json:"updatedAt"`
 }
 
-// DiscoveredProvider matches @ton618/core/protocol DiscoveredProvider.
+// DiscoveredProvider matches @galaxia/core/protocol DiscoveredProvider.
 type DiscoveredProvider struct {
 	ID           string         `json:"id"`
 	Name         string         `json:"name"`
@@ -1719,7 +1719,7 @@ type DiscoveredProvider struct {
 	Details      map[string]any `json:"details,omitempty"`
 }
 
-// MCPServer matches @ton618/core/protocol MCPServer.
+// MCPServer matches @galaxia/core/protocol MCPServer.
 type MCPServer struct {
 	ID          string            `json:"id"`
 	WorkspaceID string            `json:"workspaceId,omitempty"`
@@ -1757,7 +1757,7 @@ type WorkspaceSkill struct {
 	UpdatedAt   string            `json:"updatedAt"`
 }
 
-// UserPreferences matches @ton618/core/protocol UserPreferences.
+// UserPreferences matches @galaxia/core/protocol UserPreferences.
 type UserPreferences struct {
 	UserID          string              `json:"-"`
 	WorkspaceID     string              `json:"-"`
@@ -1780,7 +1780,7 @@ type UserPreferences struct {
 	UpdatedAt      string   `json:"updatedAt,omitempty"`
 }
 
-// Workspace matches @ton618/core/protocol Workspace.
+// Workspace matches @galaxia/core/protocol Workspace.
 type Workspace struct {
 	ID                      string `json:"id"`
 	Name                    string `json:"name"`
@@ -1794,7 +1794,7 @@ type Workspace struct {
 	UpdatedAt               string `json:"updatedAt"`
 }
 
-// User matches @ton618/core/protocol User.
+// User matches @galaxia/core/protocol User.
 type User struct {
 	ID                 string `json:"id"`
 	WorkspaceID        string `json:"-"`
@@ -1822,7 +1822,7 @@ type GatewayRelayStatus struct {
 	// says why the official models can't run when they can't.
 	OfficialConfigured bool   `json:"officialConfigured"`
 	OfficialReason     string `json:"officialReason,omitempty"`
-	// OfficialOff: this server has no Official provider at all (TON618_OFFICIAL_ROUTES=off);
+	// OfficialOff: this server has no Official provider at all (GALAXIA_OFFICIAL_ROUTES=off);
 	// clients hide every Official surface instead of showing it unavailable (TON-200).
 	OfficialOff bool `json:"officialOff,omitempty"`
 }
@@ -1896,7 +1896,7 @@ type UsageAnalyticsResponse struct {
 	Turns     []UsageTurnRow      `json:"turns"`
 }
 
-// BootstrapResponse matches @ton618/core/protocol BootstrapResponse.
+// BootstrapResponse matches @galaxia/core/protocol BootstrapResponse.
 type BootstrapResponse struct {
 	Version       string              `json:"version,omitempty"`
 	AuthMode      string              `json:"authMode"`
@@ -1932,7 +1932,7 @@ type ContextCategory struct {
 	Kind   ContextCategoryKind `json:"kind"`
 }
 
-// ThreadContextUsage matches @ton618/core/protocol ThreadContextUsage returned by GET /api/threads/{id}/context.
+// ThreadContextUsage matches @galaxia/core/protocol ThreadContextUsage returned by GET /api/threads/{id}/context.
 type ThreadContextUsage struct {
 	ThreadID   string            `json:"threadId"`
 	Harness    HarnessID         `json:"harness"`
@@ -1945,14 +1945,14 @@ type ThreadContextUsage struct {
 	UpdatedAt  string            `json:"updatedAt"`
 }
 
-// SteerReceipt matches @ton618/core/protocol SteerReceipt returned by POST /api/threads/{id}/steer.
+// SteerReceipt matches @galaxia/core/protocol SteerReceipt returned by POST /api/threads/{id}/steer.
 type SteerReceipt struct {
 	SteerID string `json:"steerId"`
 	TurnID  string `json:"turnId"`
 	Status  string `json:"status"` // "queued" | "delivered"
 }
 
-// RewindTurnResult matches @ton618/core/protocol RewindTurnResult returned by POST /api/threads/{id}/turns/{turnId}/rewind.
+// RewindTurnResult matches @galaxia/core/protocol RewindTurnResult returned by POST /api/threads/{id}/turns/{turnId}/rewind.
 type RewindTurnResult struct {
 	ThreadID       string   `json:"threadId"`
 	TurnID         string   `json:"turnId"`
@@ -1969,7 +1969,7 @@ type RewindTurnResult struct {
 	Intent TurnIntent `json:"intent,omitempty"`
 }
 
-// BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.
+// BtwAnswer matches @galaxia/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.
 type BtwAnswer struct {
 	ID         string `json:"id"`
 	ThreadID   string `json:"threadId"`

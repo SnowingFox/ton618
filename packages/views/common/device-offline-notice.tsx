@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Cloud } from "lucide-react";
-import { Button, cn } from "@ton618/ui";
+import { Button, cn } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 
 const OFFLINE_CODES = new Set(["node_unavailable", "node_offline"]);

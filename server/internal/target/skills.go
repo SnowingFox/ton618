@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	skillRecordMarker = "===TON618_SKILL==="
+	skillRecordMarker = "===GALAXIA_SKILL==="
 	maxSkillReadBytes = 8192
 	maxSkillDescRunes = 240
 )

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Issue, PullRequestInfo } from "@ton618/core";
+import type { Issue, PullRequestInfo } from "@galaxia/core";
 import {
   collectThreadPullRequests,
   issuePullRequestRefs,

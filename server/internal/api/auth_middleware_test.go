@@ -141,7 +141,7 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"GET", "/api/issues/TON-4", sc, true},
 		{"GET", "/api/projects/p1/prs", sc, true},
 		{"GET", "/api/projects/p1/github-issues", sc, true},
-		// `ton prs create|land|restack` (handler pins the request to the token's own thread).
+		// `galaxia prs create|land|restack` (handler pins the request to the token's own thread).
 		{"POST", "/api/github/pulls", sc, true},
 		{"POST", "/api/github/pulls/4/merge", sc, true},
 		{"PATCH", "/api/github/pulls/4", sc, true},
@@ -191,7 +191,7 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/threads/th-own/turns/tu1/edit", sc, false},
 		{"POST", "/api/threads/th-own/turns/tu1/rewind", sc, false},
 		{"POST", "/api/threads/th-own/compact", sc, false},
-		// Thread messages (`ton threads tell`): crew, captain and fellow crew; not itself or others.
+		// Thread messages (`galaxia threads tell`): crew, captain and fellow crew; not itself or others.
 		{"POST", "/api/threads/th-crew/messages", sc, true},
 		{"POST", "/api/threads/th-captain/messages", sc, true},
 		{"POST", "/api/threads/th-sibling/messages", sc, true},
@@ -381,7 +381,7 @@ func TestAuthMiddlewareEnforcement(t *testing.T) {
 		}
 	}
 	rec = call("GET", "/api/auth/whoami", "ton_sk_slow", remote, nil)
-	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), `"_tag":"ton618/RateLimited"`) || !strings.Contains(rec.Body.String(), "retryAfterSeconds") {
+	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), `"_tag":"galaxia/RateLimited"`) || !strings.Contains(rec.Body.String(), "retryAfterSeconds") {
 		t.Fatalf("rate limit: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
 

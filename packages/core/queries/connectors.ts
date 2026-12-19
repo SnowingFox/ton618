@@ -88,7 +88,7 @@ export function useCancelLarkRegistration() {
   });
 }
 
-// Account binding: Lark users linked to ton618 accounts per connector, and the /lark/bind page.
+// Account binding: Lark users linked to galaxia accounts per connector, and the /lark/bind page.
 
 export const connectorIdentityKeys = {
   list: (connectorId: string) => ["connectors", "identities", connectorId] as const,
@@ -97,7 +97,7 @@ export const connectorIdentityKeys = {
   mine: ["connectors", "linked-accounts"] as const,
 };
 
-/** Lark users linked to ton618 accounts on a connector. */
+/** Lark users linked to galaxia accounts on a connector. */
 export function useConnectorIdentities(connectorId: string | undefined) {
   const api = useApi();
   return useQuery<ConnectorIdentity[]>({

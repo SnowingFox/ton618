@@ -161,7 +161,7 @@ export interface AuthProviders {
   emailProvider?: string;
   /** This server sends email, so an email invitation reaches the person (TON-197). */
   inviteEmails?: boolean;
-  /** Username + password sign-in (TON618_PASSWORD_SIGNIN, a testing convenience; off by default). */
+  /** Username + password sign-in (GALAXIA_PASSWORD_SIGNIN, a testing convenience; off by default). */
   password?: boolean;
   stripeEnabled?: boolean;
   /** Self-serve checkout on this server (see BillingAccount.checkout). */
@@ -169,7 +169,7 @@ export interface AuthProviders {
   appSlug?: string;
   installUrl?: string;
   localMode: boolean;
-  /** Developer mock sign-in (/api/dev/auth/*) is enabled (TON618_DEV_AUTH servers only). */
+  /** Developer mock sign-in (/api/dev/auth/*) is enabled (GALAXIA_DEV_AUTH servers only). */
   devAuth?: boolean;
 }
 
@@ -196,7 +196,7 @@ export interface AuthMe extends WhoAmI {
 /** GET /api/auth/sessions: one place the caller is signed in (TON-118). */
 export interface AuthSession {
   id: string;
-  /** web (a browser), desktop (the desktop app) or cli (`ton login`). */
+  /** web (a browser), desktop (the desktop app) or cli (`galaxia login`). */
   clientKind: "web" | "desktop" | "cli";
   userAgent?: string;
   createdAt: string;

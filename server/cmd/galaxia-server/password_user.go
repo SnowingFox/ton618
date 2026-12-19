@@ -15,9 +15,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
-const passwordUserUsage = `usage: ton618-server password-user <command> [flags]
+const passwordUserUsage = `usage: galaxia-server password-user <command> [flags]
 
-Accounts for username + password sign-in (TON618_PASSWORD_SIGNIN=1, testing only).
+Accounts for username + password sign-in (GALAXIA_PASSWORD_SIGNIN=1, testing only).
 Run on the server host; it talks to the server's database directly.
 
   create  --username <name> [--email <addr>] [--name <display>] [--password-stdin]
@@ -30,7 +30,7 @@ Without --password-stdin a random 20-character password is generated and printed
 stdout. Passwords are never written to the log.
 `
 
-// runPasswordUserCommand is `ton618-server password-user …` (TON-189).
+// runPasswordUserCommand is `galaxia-server password-user …` (TON-189).
 func runPasswordUserCommand(args []string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stderr, passwordUserUsage)
@@ -63,7 +63,7 @@ func runPasswordUserCommand(args []string, cfg config.Config, stdin io.Reader, s
 		return 1
 	}
 	if !cfg.PasswordSignIn && cmd != "list" {
-		fmt.Fprintln(stderr, "note: TON618_PASSWORD_SIGNIN is not set for this environment; the server only offers password sign-in when it is")
+		fmt.Fprintln(stderr, "note: GALAXIA_PASSWORD_SIGNIN is not set for this environment; the server only offers password sign-in when it is")
 	}
 	return 0
 }

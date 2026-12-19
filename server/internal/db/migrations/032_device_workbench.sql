@@ -1,8 +1,8 @@
--- 032_device_workbench.sql: device checkouts under ~/.ton618/workbench + thread checkout status (TON-77).
+-- 032_device_workbench.sql: device checkouts under ~/.galaxia/workbench + thread checkout status (TON-77).
 --
 -- project_checkouts records where a project's repository is checked out on a target that is not
 -- the project's own (a paired desktop, an SSH devbox, the embedded local node). New clones go to
--- ~/.ton618/workbench/<owner>/<repo>; a checkout found at the old $HOME/<name> location is
+-- ~/.galaxia/workbench/<owner>/<repo>; a checkout found at the old $HOME/<name> location is
 -- recorded here and kept (never moved silently), so later turns reuse it without re-probing.
 CREATE TABLE IF NOT EXISTS project_checkouts (
     project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

@@ -7,7 +7,7 @@ import {
   useQuotas,
   useUsage,
   type HarnessId,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   HarnessLogo,
@@ -18,7 +18,7 @@ import {
   ViewTabs,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/format";
 import { describeSubscription, mergeSubscriptions } from "./models/model-catalog";
 import { QuotaWindows } from "./quota-windows";

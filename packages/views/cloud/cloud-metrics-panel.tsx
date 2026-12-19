@@ -4,7 +4,7 @@ import {
   type CloudConfig,
   type CloudSandbox,
   type CloudSandboxMetric,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Skeleton,
   buildAreaPath,
@@ -13,7 +13,7 @@ import {
   cn,
   evenFractions,
   nearestIndex,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatBytes, formatClock, formatMiB } from "./cloud-model";
 
 const GIB = 1024 ** 3;

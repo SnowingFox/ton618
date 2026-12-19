@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronDown, Pencil } from "lucide-react";
-import { usePlatform, type Issue } from "@ton618/core";
-import { Button, Markdown, Textarea, cn } from "@ton618/ui";
+import { usePlatform, type Issue } from "@galaxia/core";
+import { Button, Markdown, Textarea, cn } from "@galaxia/ui";
 import { useIssuePatch } from "./issue-properties";
 
 /** ~10 lines of caption text before the description folds. */

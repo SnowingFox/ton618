@@ -1,5 +1,5 @@
 import { UserRound } from "lucide-react";
-import { cn } from "@ton618/ui";
+import { cn } from "@galaxia/ui";
 
 /** A person's picture, or a neutral person glyph when they have none (no letter tiles). */
 export function PersonAvatar({ url, size = 16, className }: { url?: string; size?: number; className?: string }) {

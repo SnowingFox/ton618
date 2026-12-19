@@ -33,7 +33,7 @@ function fakeExec(responses: Array<{ code: number; stdout?: string; stderr?: str
 
 describe("daemon service (TON-143)", () => {
   it("compares servers across http/ws schemes and the /ws/nodes suffix", () => {
-    assert.equal(sameServerUrl("https://Ton618.ai-skills.sh", "wss://ton618.ai-skills.sh/ws/nodes"), true);
+    assert.equal(sameServerUrl("https://Galaxia.ai-skills.sh", "wss://ton618.ai-skills.sh/ws/nodes"), true);
     assert.equal(sameServerUrl("http://127.0.0.1:8618", "ws://127.0.0.1:8618/ws/nodes"), true);
     assert.equal(sameServerUrl("https://a.example", "https://b.example"), false);
     assert.equal(sameServerUrl("http://h:1", "https://h:1"), false);
@@ -52,10 +52,10 @@ describe("daemon service (TON-143)", () => {
   it("passes the node token in the environment, never on the command line", async () => {
     const { exec, calls } = fakeExec([{ code: 0, stdout: report() }]);
     const svc = new DaemonServiceController({
-      findBinary: () => "/Users/me/.ton618/bin/ton618-daemon",
+      findBinary: () => "/Users/me/.galaxia/bin/galaxia-daemon",
       exec,
-      env: { PATH: "/usr/bin", TON618_NODE_TOKEN: "leak" },
-      label: "ai.ton618.daemon.test",
+      env: { PATH: "/usr/bin", GALAXIA_NODE_TOKEN: "leak" },
+      label: "ai.galaxia.daemon.test",
     });
     const res = await svc.install({
       serverUrl: "https://ton618.ai-skills.sh",
@@ -66,11 +66,11 @@ describe("daemon service (TON-143)", () => {
     assert.equal(res.ok, true);
     assert.equal(res.report?.nodeId, "device-1");
     const call = calls[0]!;
-    assert.equal(call.file, "/Users/me/.ton618/bin/ton618-daemon");
+    assert.equal(call.file, "/Users/me/.galaxia/bin/galaxia-daemon");
     assert.equal(call.args[0], "install");
     assert.equal(call.args.includes("ton_nt_secret"), false);
-    assert.equal(call.env.TON618_NODE_TOKEN, "ton_nt_secret");
-    assert.equal(call.env.TON618_SERVICE_LABEL, "ai.ton618.daemon.test");
+    assert.equal(call.env.GALAXIA_NODE_TOKEN, "ton_nt_secret");
+    assert.equal(call.env.GALAXIA_SERVICE_LABEL, "ai.galaxia.daemon.test");
     assert.deepEqual(call.args.slice(call.args.indexOf("--managed-by"), call.args.indexOf("--managed-by") + 2), [
       "--managed-by",
       "desktop",
@@ -78,15 +78,15 @@ describe("daemon service (TON-143)", () => {
 
     // Other calls never carry a token, even one inherited from the app's environment.
     const { exec: exec2, calls: calls2 } = fakeExec([{ code: 0, stdout: report() }]);
-    const svc2 = new DaemonServiceController({ findBinary: () => "/b", exec: exec2, env: { TON618_NODE_TOKEN: "leak" } });
+    const svc2 = new DaemonServiceController({ findBinary: () => "/b", exec: exec2, env: { GALAXIA_NODE_TOKEN: "leak" } });
     await svc2.status();
-    assert.equal(calls2[0]!.env.TON618_NODE_TOKEN, undefined);
-    assert.equal(calls2[0]!.env.TON618_SERVICE_LABEL, "ai.ton618.daemon");
+    assert.equal(calls2[0]!.env.GALAXIA_NODE_TOKEN, undefined);
+    assert.equal(calls2[0]!.env.GALAXIA_SERVICE_LABEL, "ai.galaxia.daemon");
   });
 
   it("reports a pairing with another server instead of replacing it", async () => {
     const { exec } = fakeExec([
-      { code: EXIT_PAIRED_ELSEWHERE, stderr: "ton618-daemon: this computer is already paired with https://other as device-9\n" },
+      { code: EXIT_PAIRED_ELSEWHERE, stderr: "galaxia-daemon: this computer is already paired with https://other as device-9\n" },
     ]);
     const svc = new DaemonServiceController({ findBinary: () => "/b", exec });
     const res = await svc.install({ serverUrl: "https://ton618.ai-skills.sh", nodeId: "d", nodeToken: "t", name: "n" });

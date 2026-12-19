@@ -43,7 +43,7 @@ import {
   type QuestionBlock,
   type Thread,
   type ThreadStreamState,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   SlideIndicator,
   DotGridLoader,
@@ -66,7 +66,7 @@ import {
   toast,
   usePresence,
   type SideSheetPresentation,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   isMachineAsleep,
   machineStatusMeta,
@@ -784,7 +784,7 @@ export function WorkspacePanel({
         title="Couldn't render panel view"
         description="Something went wrong displaying this tab."
       >
-        <div key={activeTab} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div key={activeTab} className="galaxia-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "overview" && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <OverviewTab

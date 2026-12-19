@@ -102,12 +102,12 @@ func LarkConsoleURL(region, appID string) string {
 	return host + "/app/" + url.PathEscape(appID)
 }
 
-// LarkBotNamePreset is the bot name pre-filled on the creation page ("<bot> · TON 618").
+// LarkBotNamePreset is the bot name pre-filled on the creation page ("<bot> · Galaxia").
 func LarkBotNamePreset(botName string) string {
 	if name := strings.TrimSpace(botName); name != "" {
-		return name + " · TON 618"
+		return name + " · Galaxia"
 	}
-	return "TON 618"
+	return "Galaxia"
 }
 
 // --- Protocol client ---
@@ -118,7 +118,7 @@ type LarkRegistrationClientConfig struct {
 	FeishuDomain string // default LarkAccountsFeishu
 	LarkDomain   string // default LarkAccountsLark
 	HTTPClient   *http.Client
-	// Source tags the QR URL (`source=go-sdk/<Source>`); default "ton618".
+	// Source tags the QR URL (`source=go-sdk/<Source>`); default "galaxia".
 	Source string
 	// TimeUnit is the length of one protocol second (interval, expires_in, slow_down).
 	// Default time.Second; tests shrink it.
@@ -144,7 +144,7 @@ func NewLarkRegistrationClient(cfg LarkRegistrationClientConfig) *LarkRegistrati
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if cfg.Source == "" {
-		cfg.Source = "ton618"
+		cfg.Source = "galaxia"
 	}
 	if cfg.TimeUnit <= 0 {
 		cfg.TimeUnit = time.Second

@@ -1,4 +1,4 @@
-# TON 618 design system
+# Galaxia design system
 
 The spec behind every screen. It is derived from `packages/ui/styles/tokens.css`,
 `shadcn-bridge.css`, `base.css`, `motion.css` and the components in
@@ -90,7 +90,7 @@ code, paths and keys only. Text colours: `text-foreground` → `muted-foreground
 
 ## Pills
 
-One component, `Pill` (`@ton618/ui`), `h-5 px-2 text-micro rounded-full` (`size="sm"`
+One component, `Pill` (`@galaxia/ui`), `h-5 px-2 text-micro rounded-full` (`size="sm"`
 is `h-4` for inline tags such as `SKILL` / `MCP`).
 
 | Tone | Use |
@@ -140,6 +140,6 @@ Never add `sky-*`, `violet-*`, `emerald-*`, `amber-*`, `teal-*` or similar utili
 ## Loading & motion
 
 Follow `CLAUDE.md`: skeletons with the final footprint (`Skeleton`), `DotGridLoader` +
-`ton-shimmer` for in-progress text, no ring spinners. Transitions are 150–200ms on
+`galaxia-shimmer` for in-progress text, no ring spinners. Transitions are 150–200ms on
 colour/border/shadow only (`--ease-out`); dialogs use `--dialog-enter-*`. Respect
 `prefers-reduced-motion`.

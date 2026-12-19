@@ -122,7 +122,7 @@ func TestBillingCheckoutModes(t *testing.T) {
 	// 2. The dev flag is ignored on anything internet-facing (fail closed).
 	for name, mutate := range map[string]func(*config.Config){
 		"production env":      func(c *config.Config) { c.Env = "production" },
-		"public URL":          func(c *config.Config) { c.PublicURL = "https://ton618.example.com" },
+		"public URL":          func(c *config.Config) { c.PublicURL = "https://galaxia.example.com" },
 		"wildcard listener":   func(c *config.Config) { c.Addr = "0.0.0.0:8618" },
 		"lan listener":        func(c *config.Config) { c.Addr = "192.168.1.20:8618" },
 		"prod and public URL": func(c *config.Config) { c.Env = "prod"; c.PublicURL = "https://ton618.ai-skills.sh" },
@@ -183,7 +183,7 @@ func TestBillingCheckoutModes(t *testing.T) {
 	defer stripeSrv.Close()
 	withStripe := base
 	withStripe.Env = "production"
-	withStripe.PublicURL = "https://ton618.example.com"
+	withStripe.PublicURL = "https://galaxia.example.com"
 	withStripe.Stripe = config.StripeConfig{SecretKey: "sk_test_ton106", WebhookSecret: "whsec_ton106"}
 	if got := checkoutMode(withStripe); got != "stripe" {
 		t.Fatalf("stripe checkout mode %q", got)
@@ -208,7 +208,7 @@ func TestBillingCheckoutModes(t *testing.T) {
 	}
 }
 
-// TON-106: in jwt mode only the operator user (TON618_OFFICIAL_OWNER_USER_ID) may grant by hand.
+// TON-106: in jwt mode only the operator user (GALAXIA_OFFICIAL_OWNER_USER_ID) may grant by hand.
 func TestBillingOperatorGrantsJWT(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -222,7 +222,7 @@ func TestBillingOperatorGrantsJWT(t *testing.T) {
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
 	cfg.Env = "production"
-	cfg.PublicURL = "https://ton618.example.com"
+	cfg.PublicURL = "https://galaxia.example.com"
 	cfg.Stripe = config.StripeConfig{}
 	cfg.OfficialGateway.OwnerUserID = "u-op"
 	router := NewServer(Dependencies{Config: cfg, DB: store, Billing: ledger, Ledger: ledger}).Router()

@@ -3,20 +3,20 @@ import cac, { type CAC } from 'cac';
 import { registerCoreCommands } from '../commands';
 import {
   createTonCommandRuntime,
-  type TonCommandRuntime,
-  type TonCommandRuntimeOverrides,
+  type GalaxiaCommandRuntime,
+  type GalaxiaCommandRuntimeOverrides,
 } from '../runtime';
 import { setupHelpOverride } from './help';
 import { formatCliError, resolveCliResult, runParsedCli } from './runtime';
 
 /**
- * CLI application entrypoint. Applies Clack settings, builds the `ton`
+ * CLI application entrypoint. Applies Clack settings, builds the `galaxia`
  * command parser, and executes the matched command with unified error policy.
  */
 export const runCli = async (
   argv = process.argv,
   cwd = process.cwd(),
-  runtimeOverrides: TonCommandRuntimeOverrides = {}
+  runtimeOverrides: GalaxiaCommandRuntimeOverrides = {}
 ): Promise<number> => {
   updateSettings({
     messages: {
@@ -30,9 +30,9 @@ export const runCli = async (
   return runParsedCli(cli, argv, runtime);
 };
 
-/** Build the configured `cac('ton')` CLI parser with all core commands. */
-export const buildCli = (runtime: TonCommandRuntime): CAC => {
-  const cli = cac('ton');
+/** Build the configured `cac('galaxia')` CLI parser with all core commands. */
+export const buildCli = (runtime: GalaxiaCommandRuntime): CAC => {
+  const cli = cac('galaxia');
   cli.usage('<command> [...args]');
   setupHelpOverride(cli);
   registerCoreCommands(cli, runtime);

@@ -5,8 +5,8 @@ import {
   useTargetDirs,
   type DirEntry,
   type ExecutionTarget,
-} from "@ton618/core";
-import { Button, SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, SpinningLoader, cn, fieldFocusWithin } from "@galaxia/ui";
 import { compactPath } from "../common/format";
 import { useIsPhone } from "../settings/responsive";
 import {

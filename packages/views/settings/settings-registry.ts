@@ -78,7 +78,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     rows: [
       { title: "GitHub", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
       { title: "Lark / Feishu", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
-      { title: "GitHub issue & PR triggers", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
+      { title: "GitHub issue & PR triggers", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@galaxia", "connector"] },
     ],
   },
   {
@@ -119,7 +119,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     description: "Provider connections, local relay status, and available models.",
     rows: [
       { title: "Your connections", keywords: ["connections", "claude", "codex", "openrouter", "anthropic", "openai", "byok", "api key", "endpoint", "check", "probe", "5h", "7d", "quota"] },
-      { title: "Gateway relay", keywords: ["gateway", "relay", "daemon", "ton618-daemon", "magpie", "127.0.0.1", "3425", "proxy"] },
+      { title: "Gateway relay", keywords: ["gateway", "relay", "daemon", "galaxia-daemon", "magpie", "127.0.0.1", "3425", "proxy"] },
       { title: "Models", keywords: ["models", "catalog", "provider", "filter", "search", "harness", "compatibility"] },
     ],
   },
@@ -159,7 +159,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     description: "Default place to run, connected devices, Cloud.",
     rows: [
       { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine"] },
-      { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded", "paired", "device"] },
+      { title: "Connected nodes", keywords: ["daemon", "galaxia-daemon", "embedded", "paired", "device"] },
     ],
   },
   {
@@ -181,7 +181,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "system",
     groupLabel: "System",
     title: "API keys",
-    description: "Keys for the Ton618 API and the official model gateway.",
+    description: "Keys for the Galaxia API and the official model gateway.",
     rows: [
       { title: "Your API keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
       { title: "Official API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages"] },

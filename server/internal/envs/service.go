@@ -64,7 +64,7 @@ type Options struct {
 	Exec machineexec.MachineExec
 	// Nodes resolves project targets (default-branch / remote discovery) and the host node.
 	Nodes node.NodeLookup
-	// Repos reads remote branches and .ton618/setup.json (default: HostRepos on Nodes).
+	// Repos reads remote branches and .galaxia/setup.json (default: HostRepos on Nodes).
 	Repos RepoInspector
 	// Images resolves base image ids for build keys (default: HostImages on Nodes).
 	Images ImageResolver
@@ -75,7 +75,7 @@ type Options struct {
 	Tracer    *telemetry.Tracer
 	// Broadcast publishes prebuild.updated workspace events (realtimeHub.BroadcastWorkspaceEvent).
 	Broadcast func(protocol.WorkspaceEvent)
-	// CheckEvery is the prebuild input check interval (TON618_PREBUILD_CHECK_EVERY, default 1h).
+	// CheckEvery is the prebuild input check interval (GALAXIA_PREBUILD_CHECK_EVERY, default 1h).
 	CheckEvery time.Duration
 	// MaxConcurrentBuilds bounds parallel prebuild builds (default 1).
 	MaxConcurrentBuilds int
@@ -180,7 +180,7 @@ func NewService(store Store, opts Options) *Service {
 	return s
 }
 
-// ParseCheckEvery parses TON618_PREBUILD_CHECK_EVERY (default 1h, minimum 10s).
+// ParseCheckEvery parses GALAXIA_PREBUILD_CHECK_EVERY (default 1h, minimum 10s).
 func ParseCheckEvery(raw string) time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(raw))
 	if err != nil || d <= 0 {
@@ -344,7 +344,7 @@ func scoreOf(p machines.Prebuild, provider machines.ProviderID, tier string) int
 	return score
 }
 
-// Update saves spec as a new version. Repositories owned by their .ton618/setup.json keep
+// Update saves spec as a new version. Repositories owned by their .galaxia/setup.json keep
 // their scripts/timeouts and file entries (edits to them are rejected).
 func (s *Service) Update(ctx context.Context, envID string, spec machines.EnvironmentSpec, author, note string) (machines.Environment, error) {
 	cur, err := s.store.GetEnvironment(ctx, envID)
@@ -417,7 +417,7 @@ type RepoSyncResult struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// SyncRepo re-reads .ton618/setup.json of every repository from its branch (the default
+// SyncRepo re-reads .galaxia/setup.json of every repository from its branch (the default
 // branch when none is set) and saves a new version, attributed to repo@<sha>, when anything
 // changed. A repository whose file disappeared keeps the last values as an app entry.
 func (s *Service) SyncRepo(ctx context.Context, envID string) (SyncResult, error) {

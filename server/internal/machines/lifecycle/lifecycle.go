@@ -83,7 +83,7 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	tgt := &protocol.ExecutionTarget{
 		ID: uuid.NewString(), WorkspaceID: ws, NodeID: machines.NodeIDFor(id), Name: name,
 		Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOffline, DefaultCwd: workspaceDir,
-		Env: map[string]string{"TON618_API_URL": c.cfg.MachineBaseURL(), "TON618_MACHINE_ID": id},
+		Env: map[string]string{"GALAXIA_API_URL": c.cfg.MachineBaseURL(), "GALAXIA_MACHINE_ID": id},
 	}
 	m := machines.Machine{
 		ID: id, WorkspaceID: ws, OwnerUserID: in.OwnerUserID, ProjectID: strings.TrimSpace(in.ProjectID),
@@ -681,15 +681,15 @@ func (c *Controller) daemonEnv(m machines.Machine, plan machines.BootPlan, gen i
 	for k, v := range plan.Env {
 		env[k] = v
 	}
-	env["TON618_SERVER_WS"] = c.cfg.MachineWSURL()
-	env["TON618_NODE_ID"] = machines.NodeIDFor(m.ID)
-	env["TON618_MACHINE_ID"] = m.ID
-	env["TON618_MACHINE_GENERATION"] = strconv.FormatInt(gen, 10)
-	env["TON618_WORKSPACE_ID"] = m.WorkspaceID
-	env["TON618_NODE_NAME"] = m.Name
+	env["GALAXIA_SERVER_WS"] = c.cfg.MachineWSURL()
+	env["GALAXIA_NODE_ID"] = machines.NodeIDFor(m.ID)
+	env["GALAXIA_MACHINE_ID"] = m.ID
+	env["GALAXIA_MACHINE_GENERATION"] = strconv.FormatInt(gen, 10)
+	env["GALAXIA_WORKSPACE_ID"] = m.WorkspaceID
+	env["GALAXIA_NODE_NAME"] = m.Name
 	env["CLAUDE_CONFIG_DIR"] = claudeConfigDir
 	if token != "" {
-		env["TON618_NODE_TOKEN"] = token
+		env["GALAXIA_NODE_TOKEN"] = token
 	}
 	return env
 }

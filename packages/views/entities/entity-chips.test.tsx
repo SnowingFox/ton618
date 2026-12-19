@@ -9,7 +9,7 @@ import {
   type PullRequestInfo,
   type Thread,
   type ThreadDetail,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   IssueEntityChip,
   IssueHoverCardBody,
@@ -66,7 +66,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     id: "thr-12",
     code: "TH-12",
     targetId: "tgt-cloud",
-    cwd: "/workspace/ton618",
+    cwd: "/workspace/galaxia",
     title: "Polish entity chips and hover cards",
     harness: "claude-code",
     modelKey: "anthropic/claude-opus-4-6",
@@ -387,10 +387,10 @@ describe("flat inline entity triggers", () => {
   test("PREntityChip renders flat inline link with subtle stack and checks dot", () => {
     const pr: PullRequestInfo = {
       number: 25,
-      repo: "ton618",
-      fullRepo: "acme/ton618",
+      repo: "galaxia",
+      fullRepo: "acme/galaxia",
       title: "Flatten hover cards",
-      url: "https://github.com/acme/ton618/pull/25",
+      url: "https://github.com/acme/galaxia/pull/25",
       state: "open",
       stackPosition: 1,
       stackSize: 3,
@@ -399,7 +399,7 @@ describe("flat inline entity triggers", () => {
     const html = renderWithCore(React.createElement(PREntityChip, { pr }));
     expect(html).toContain('data-slot="pr-entity-chip"');
     expect(html).toContain("text-[var(--text-link)]");
-    expect(html).toContain("ton618#25");
+    expect(html).toContain("galaxia#25");
     expect(html).toContain('data-slot="pr-entity-stack"');
     expect(html).toContain("1/3");
     expect(html).toContain('data-slot="pr-entity-checks"');
@@ -427,9 +427,9 @@ describe("flat hover card bodies", () => {
         linkedThreads: [{ threadId: "thr-12", code: "TH-12", title: "Work" }],
         linkedPRs: [
           {
-            key: "acme/ton618#25",
-            label: "ton618#25",
-            url: "https://github.com/acme/ton618/pull/25",
+            key: "acme/galaxia#25",
+            label: "galaxia#25",
+            url: "https://github.com/acme/galaxia/pull/25",
           },
         ],
         onNavigateThread: () => undefined,
@@ -445,7 +445,7 @@ describe("flat hover card bodies", () => {
     expect(html).toContain('data-slot="captain-avatar"');
     expect(html).toContain("Atlas");
     expect(html).toContain("TH-12");
-    expect(html).toContain("ton618#25");
+    expect(html).toContain("galaxia#25");
     expect(html).toContain("2/4");
     expect(html).toContain("border-t-[0.5px] border-border-1/70");
     // No noisy pill backgrounds or uppercase section labels
@@ -535,7 +535,7 @@ describe("flat hover card bodies", () => {
         href: "/bots/thr-12",
         status: "running",
         isCaptain: true,
-        projectName: "ton618",
+        projectName: "galaxia",
         target: CLOUD_TARGET,
         rawModelKey: "anthropic/claude-opus-4-6",
         harness: "claude-code",
@@ -549,7 +549,7 @@ describe("flat hover card bodies", () => {
     expect(html).toContain("Captain");
     expect(html).not.toContain(">Bot<");
     expect(html).toContain("Claude Opus 4.6");
-    expect(html).toContain("ton618");
+    expect(html).toContain("galaxia");
     expect(html).toContain("Cloud");
     expect(html).toContain(">Issues<");
     expect(html).toContain(">Subagents<");
@@ -572,10 +572,10 @@ describe("flat hover card bodies", () => {
       React.createElement(PRHoverCardBody, {
         pr: {
           number: 25,
-          repo: "ton618",
-          fullRepo: "acme/ton618",
+          repo: "galaxia",
+          fullRepo: "acme/galaxia",
           title: "Polish entity hover cards",
-          url: "https://github.com/acme/ton618/pull/25",
+          url: "https://github.com/acme/galaxia/pull/25",
           state: "open",
           headBranch: "feat/capy-p4-cards",
           baseBranch: "main",
@@ -591,7 +591,7 @@ describe("flat hover card bodies", () => {
     );
 
     expect(html).toContain("Open");
-    expect(html).toContain("acme/ton618#25");
+    expect(html).toContain("acme/galaxia#25");
     expect(html).toContain("Passing");
     expect(html).toContain("main ← feat/capy-p4-cards");
     expect(html).toContain("Layer 1 of 2");

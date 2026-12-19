@@ -48,7 +48,7 @@ func FormatRelatedThreadsBrief(items []protocol.RelatedThread, max int) string {
 	sb.WriteString("## Related threads\n")
 	for i, it := range items {
 		if i >= max {
-			sb.WriteString("- ... more: `ton threads related`\n")
+			sb.WriteString("- ... more: `galaxia threads related`\n")
 			break
 		}
 		code := strings.TrimSpace(it.Code)
@@ -65,6 +65,6 @@ func FormatRelatedThreadsBrief(items []protocol.RelatedThread, max int) string {
 		}
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString("Check before touching the same files: `ton threads peek <code>`; coordinate with `ton threads tell <code> \"...\"`.")
+	sb.WriteString("Check before touching the same files: `galaxia threads peek <code>`; coordinate with `galaxia threads tell <code> \"...\"`.")
 	return sb.String()
 }

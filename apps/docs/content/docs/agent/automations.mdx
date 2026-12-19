@@ -3,7 +3,7 @@ title: "Automations & wake-ups"
 description: "Run a prompt on a schedule, and let a thread wake itself up later."
 ---
 
-ton618 threads can sleep and be woken. Two things wake them: **automations** (stored prompts that
+galaxia threads can sleep and be woken. Two things wake them: **automations** (stored prompts that
 run on a schedule or on demand) and **wake-ups** (a reminder an agent sets for itself). Crew
 updates and [outcome checks](/docs/agent/outcomes#scheduled-checks) wake captains the same way.
 
@@ -50,12 +50,12 @@ its **Automations** filter, and each run links to its thread.
 
 ### Captains propose, you approve
 
-A captain can draft an automation from chat with `ton automations create`, after confirming the
+A captain can draft an automation from chat with `galaxia automations create`, after confirming the
 name, schedule and instructions with you. A draft stays **off** until you press **Approve** on
 the automation page (or the card in chat); it then runs as you.
 
 ```bash
-ton automations create --name "Daily PR sweep" \
+galaxia automations create --name "Daily PR sweep" \
   --instructions "Sweep open PRs, nudge stale ones, post a summary" \
   --every weekday --at 09:00 --tz Asia/Shanghai --mode single --max-per-day 2
 ```
@@ -65,10 +65,10 @@ ton automations create --name "Daily PR sweep" \
 An agent that promises to check back later sets a wake-up and ends its turn instead of waiting:
 
 ```bash
-ton wake in 2h --message "Check the deploy: health, smoke, error rate"
-ton wake at 09:00 --tz Asia/Shanghai --message "Post the standup summary"
-ton wake list
-ton wake cancel <id>
+galaxia wake in 2h --message "Check the deploy: health, smoke, error rate"
+galaxia wake at 09:00 --tz Asia/Shanghai --message "Post the standup summary"
+galaxia wake list
+galaxia wake cancel <id>
 ```
 
 Wake-ups are at most 7 days out. While one is pending, the thread's last line reads

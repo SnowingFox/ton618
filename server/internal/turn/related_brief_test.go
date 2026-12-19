@@ -18,14 +18,14 @@ func TestWorkspaceCLIBriefTellsAgentsToCheckPeers(t *testing.T) {
 		if lines := strings.Count(brief, "\n") + 1; lines > 10 {
 			t.Fatalf("brief must stay <= 10 lines, got %d:\n%s", lines, brief)
 		}
-		for _, want := range []string{"`ton threads related`", "`ton threads peek TH-n`", "`ton threads tell TH-n"} {
+		for _, want := range []string{"`galaxia threads related`", "`galaxia threads peek TH-n`", "`galaxia threads tell TH-n"} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("brief missing %q:\n%s", want, brief)
 			}
 		}
 	}
 	captain := BuildCaptainSystemBrief(protocol.Thread{ID: "cap-1", Title: "Ops", IsCaptain: true}, nil, "http://x")
-	if !strings.Contains(captain, "`ton threads peek <id|TH-n>`") {
+	if !strings.Contains(captain, "`galaxia threads peek <id|TH-n>`") {
 		t.Fatalf("captain brief should mention peek:\n%s", captain)
 	}
 }
@@ -35,16 +35,16 @@ func TestFormatRelatedThreadsBrief(t *testing.T) {
 		t.Fatalf("no peers -> empty, got %q", got)
 	}
 	items := []protocol.RelatedThread{
-		{ThreadID: "a", Code: "TH-14", Title: "Auth API", Status: protocol.ThreadStatusRunning, Relations: []string{"fellow crew", "sub-issue TON-9"}, Branch: "ton618/ton-9"},
+		{ThreadID: "a", Code: "TH-14", Title: "Auth API", Status: protocol.ThreadStatusRunning, Relations: []string{"fellow crew", "sub-issue TON-9"}, Branch: "galaxia/ton-9"},
 		{ThreadID: "b", Code: "TH-15", Title: "Docs", Status: protocol.ThreadStatusAwaitingQuestion, NeedsYou: true, Relations: []string{"fellow crew"}},
 		{ThreadID: "c", Code: "TH-3", Title: "Lead", Status: protocol.ThreadStatusIdle, Relations: []string{"captain"}, Branch: "main"},
 	}
 	got := FormatRelatedThreadsBrief(items, 2)
 	want := "## Related threads\n" +
-		"- `TH-14` [running] Auth API (fellow crew, sub-issue TON-9) on `ton618/ton-9`\n" +
+		"- `TH-14` [running] Auth API (fellow crew, sub-issue TON-9) on `galaxia/ton-9`\n" +
 		"- `TH-15` [needs you] Docs (fellow crew)\n" +
-		"- ... more: `ton threads related`\n" +
-		"Check before touching the same files: `ton threads peek <code>`; coordinate with `ton threads tell <code> \"...\"`."
+		"- ... more: `galaxia threads related`\n" +
+		"Check before touching the same files: `galaxia threads peek <code>`; coordinate with `galaxia threads tell <code> \"...\"`."
 	if got != want {
 		t.Fatalf("brief:\n%s\nwant:\n%s", got, want)
 	}

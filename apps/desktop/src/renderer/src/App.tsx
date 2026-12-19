@@ -1,7 +1,7 @@
 import * as React from "react";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, useCore, useShellStore } from "@ton618/core";
-import { Toaster } from "@ton618/ui";
+import { CoreProvider, useCore, useShellStore } from "@galaxia/core";
+import { Toaster } from "@galaxia/ui";
 import {
   AppErrorBoundary,
   AppearanceSync,
@@ -11,9 +11,9 @@ import {
   RouteErrorBoundary,
   SectionErrorBoundary,
   SilentErrorBoundary,
-  Ton618Routes,
-  Ton618Shell,
-} from "@ton618/views";
+  GalaxiaRoutes,
+  GalaxiaShell,
+} from "@galaxia/views";
 import type { DesktopShortcutAction } from "../../shared/ipc-types";
 import { DesktopNavigationProvider } from "./platform/desktop-navigation";
 import { createDesktopPlatformAdapter } from "./platform/desktop-platform";
@@ -28,7 +28,7 @@ function DesktopAuthSync({
   const { platform, queryClient, workspaceWs } = useCore();
 
   React.useEffect(() => {
-    const desktop = window.ton618Desktop;
+    const desktop = window.galaxiaDesktop;
     if (!desktop?.desktopAuth?.onAuthChanged) return;
 
     return desktop.desktopAuth.onAuthChanged((payload) => {
@@ -78,9 +78,9 @@ export function App(): React.JSX.Element {
   // Sync OS window title with active tab title (the build profile's app name, TON-190)
   React.useEffect(() => {
     if (typeof document !== "undefined") {
-      const appName = window.ton618Desktop?.runtimeConfig.productName || "TON 618";
+      const appName = window.galaxiaDesktop?.runtimeConfig.productName || "Galaxia";
       document.title =
-        activeTab.title && activeTab.title !== "TON 618" && activeTab.title !== appName
+        activeTab.title && activeTab.title !== "Galaxia" && activeTab.title !== appName
           ? `${activeTab.title} — ${appName}`
           : appName;
     }
@@ -88,7 +88,7 @@ export function App(): React.JSX.Element {
 
   // Wire native Electron menu & keyboard shortcuts from preload
   React.useEffect(() => {
-    const desktop = window.ton618Desktop;
+    const desktop = window.galaxiaDesktop;
     if (!desktop) return;
 
     const handleShortcut = (action: DesktopShortcutAction) => {
@@ -169,19 +169,19 @@ export function App(): React.JSX.Element {
               <SectionErrorBoundary>
                 <CommandPalette />
               </SectionErrorBoundary>
-              <Ton618Shell>
+              <GalaxiaShell>
                 {/* Resets on route change; a crashing page never white-screens the app */}
                 <RouteErrorBoundary>
-                  <Ton618Routes />
+                  <GalaxiaRoutes />
                 </RouteErrorBoundary>
-              </Ton618Shell>
+              </GalaxiaShell>
             </AuthGate>
           </AppErrorBoundary>
           {/* Developer devtool: Vite dev builds and dev-auth servers only; outside AuthGate */}
           <SilentErrorBoundary>
             <DevTool
               kind="desktop"
-              viteDev={window.ton618Desktop?.runtimeConfig?.isPackaged === false}
+              viteDev={window.galaxiaDesktop?.runtimeConfig?.isPackaged === false}
               build={platform.appVersion}
               apiBaseUrl={platform.apiBaseUrl}
             />

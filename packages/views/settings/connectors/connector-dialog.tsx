@@ -7,7 +7,7 @@ import {
   type Connector,
   type ConnectorKind,
   type LarkDomain,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -27,7 +27,7 @@ import {
   Switch,
   Textarea,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   draftFromConnector,
   draftToCreateInput,
@@ -190,7 +190,7 @@ export function ConnectorDialog({
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Trigger word" htmlFor="conn-trigger">
-                    <Input id="conn-trigger" value={draft.githubTriggerWord} onChange={(e) => set("githubTriggerWord", e.target.value)} placeholder="@ton618" className="font-mono" />
+                    <Input id="conn-trigger" value={draft.githubTriggerWord} onChange={(e) => set("githubTriggerWord", e.target.value)} placeholder="@galaxia" className="font-mono" />
                   </Field>
                   <Field label="Allowed logins" htmlFor="conn-logins" hint={ghLogin ? `gh: ${ghLogin}` : undefined}>
                     <Input id="conn-logins" value={draft.githubAllowedLogins} onChange={(e) => set("githubAllowedLogins", e.target.value)} placeholder="your-login" className="font-mono" />

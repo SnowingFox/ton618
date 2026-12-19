@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Flow, FlowStep, FlowStepStatus } from "@ton618/core";
+import type { Flow, FlowStep, FlowStepStatus } from "@galaxia/core";
 import {
   applyFlowOrder,
   flowPRs,

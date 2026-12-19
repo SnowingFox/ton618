@@ -24,8 +24,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
-// End to end (TON-66): caller -> ton618-server (auth, tier, signed principal) ->
-// ton618-gateway (routes, tier key, reserve/settle) -> magpie (operator supply), with the real
+// End to end (TON-66): caller -> galaxia-server (auth, tier, signed principal) ->
+// galaxia-gateway (routes, tier key, reserve/settle) -> magpie (operator supply), with the real
 // credit ledger in Postgres.
 
 const e2eRoutes = `{"subscriptionProviders":["codex","claude"],"models":[
@@ -33,7 +33,7 @@ const e2eRoutes = `{"subscriptionProviders":["codex","claude"],"models":[
  {"id":"openai/gpt-6.3-astra","owner":["codex/gpt-6.3-astra"]}]}`
 
 type e2e struct {
-	server  *httptest.Server // ton618-server
+	server  *httptest.Server // galaxia-server
 	ledger  *billing.Ledger
 	ws      string
 	magpieM sync.Mutex
@@ -113,7 +113,7 @@ func newE2E(t *testing.T) *e2e {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ton618-server: auth knows two users; "owner" is the operator.
+	// galaxia-server: auth knows two users; "owner" is the operator.
 	authz := fakeAuth{
 		"ton_sk_owner": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "owner", APIKeyID: "k1", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_other": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "other", APIKeyID: "k2", Scopes: []auth.Scope{auth.ScopeGateway}},

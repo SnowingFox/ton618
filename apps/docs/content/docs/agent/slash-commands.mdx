@@ -28,7 +28,7 @@ Type `/` in the composer to open the menu: built-in commands first, then every s
 
 ## Skills
 
-A skill is a folder with a `SKILL.md` that describes when to use it and what to do. ton618 discovers skills in the same places the harnesses themselves look, both in the thread's working directory and in the home directory on its target:
+A skill is a folder with a `SKILL.md` that describes when to use it and what to do. galaxia discovers skills in the same places the harnesses themselves look, both in the thread's working directory and in the home directory on its target:
 
 | Harness | Project and home directories |
 | --- | --- |
@@ -36,10 +36,10 @@ A skill is a folder with a `SKILL.md` that describes when to use it and what to 
 | Codex | `.codex/skills`, `.agents/skills` (plus Codex's system skills in `~/.codex/skills/.system`) |
 | OpenCode | `.opencode/skills`, `.agents/skills`, `.claude/skills`, and `~/.config/opencode/skills` |
 
-Skills must be user-invocable and have a name to appear in the menu. Picking one attaches it to the message; the harness loads it natively (Codex receives a native skill input) instead of ton618 pasting it into the prompt.
+Skills must be user-invocable and have a name to appear in the menu. Picking one attaches it to the message; the harness loads it natively (Codex receives a native skill input) instead of galaxia pasting it into the prompt.
 
 ## Shared skills and cloud machines
 
-**Settings → Instructions & MCP** manages **shared skills** for the workspace or just for you, and can import the skills already on this computer (Claude Code, Codex, `~/.agents`). Before a turn on a [cloud machine](/docs/workspace/machines), ton618 syncs them into the machine's `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, so a fresh machine has the same skills as your laptop.
+**Settings → Instructions & MCP** manages **shared skills** for the workspace or just for you, and can import the skills already on this computer (Claude Code, Codex, `~/.agents`). Before a turn on a [cloud machine](/docs/workspace/machines), galaxia syncs them into the machine's `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, so a fresh machine has the same skills as your laptop.
 
 The same page manages [MCP servers](/docs/integrations/mcp). Harnesses also pick up `CLAUDE.md` and `AGENTS.md` from the project's working directory on their own, and projects can add [system instructions](/docs/workspace/projects#instructions) for every thread.

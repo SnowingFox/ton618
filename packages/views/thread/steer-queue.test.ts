@@ -8,7 +8,7 @@ import {
   type StreamEvent,
   type ThreadDetail,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   findUndeliveredSteers,
   settleRestoredSteers,
@@ -53,7 +53,7 @@ describe("restored steers are never replayed (TON-129)", () => {
     // Browser A queued a steer into turn-1 and closed the tab: it sits in localStorage.
     useThreadInteractionStore.getState().enqueueSteer("th1", steer({}));
     const storage = getCoreStorageAdapter();
-    const saved = storage.getItem("ton618.thread-interactions")!;
+    const saved = storage.getItem("galaxia.thread-interactions")!;
     expect(saved).toContain("G3-STEER");
 
     // Browser A opens again: the persisted queue is restored on load.

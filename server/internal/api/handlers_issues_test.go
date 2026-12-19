@@ -675,7 +675,7 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	for _, want := range []string{
 		"[issue comment] " + iss.Code + ` "Fix reconnect loop" (status: in_progress) — ` + ownerName + ` commented:`,
 		"Please add jitter to backoff",
-		"ton issues comment " + iss.Code,
+		"galaxia issues comment " + iss.Code,
 	} {
 		if !strings.Contains(got.prompt, want) {
 			t.Fatalf("crew wake prompt missing %q:\n%s", want, got.prompt)
@@ -717,7 +717,7 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	}
 }
 
-// TestThreadMessageRecordsSender covers POST /api/threads/{id}/messages (`ton threads tell`):
+// TestThreadMessageRecordsSender covers POST /api/threads/{id}/messages (`galaxia threads tell`):
 // only an agent thread may send, the turn carries a thread source naming the sender (so the UI
 // does not draw it as the owner's message), and the agent still gets a plain-text header.
 func TestThreadMessageRecordsSender(t *testing.T) {

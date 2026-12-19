@@ -118,7 +118,7 @@ func openCodeRunRequest(args []string, message string) target.ExecRequest {
 	for _, a := range args {
 		quoted = append(quoted, target.ShellQuote(a))
 	}
-	script := `f=$(mktemp "${TMPDIR:-/tmp}/ton618-prompt-XXXXXX") || exit 1; cat > "$f"; ` +
+	script := `f=$(mktemp "${TMPDIR:-/tmp}/galaxia-prompt-XXXXXX") || exit 1; cat > "$f"; ` +
 		strings.Join(quoted, " ") + ` -f "$f" ` + target.ShellQuote(openCodeAttachedPrompt) + `; s=$?; rm -f "$f"; exit $s`
 	return target.ExecRequest{Command: script, Shell: true, Stdin: []byte(message)}
 }
@@ -305,8 +305,8 @@ func WriteSessionFile(ctx context.Context, execTarget target.ExecutionTarget, f 
 		return fmt.Errorf("moving %s sessions is not supported", f.Harness)
 	}
 	// base64 -d decodes on GNU coreutils, busybox and macOS alike.
-	script := `p=` + dest + `; [ -e "$p" ] && exit 0; mkdir -p "$(dirname "$p")" && base64 -d > "$p.ton618-tmp" && ` +
-		`[ -s "$p.ton618-tmp" ] && mv -f "$p.ton618-tmp" "$p"`
+	script := `p=` + dest + `; [ -e "$p" ] && exit 0; mkdir -p "$(dirname "$p")" && base64 -d > "$p.galaxia-tmp" && ` +
+		`[ -s "$p.galaxia-tmp" ] && mv -f "$p.galaxia-tmp" "$p"`
 	var stdin bytes.Buffer
 	enc := base64.NewEncoder(base64.StdEncoding, &stdin)
 	if _, err := io.Copy(enc, bytes.NewReader(f.Data)); err != nil {

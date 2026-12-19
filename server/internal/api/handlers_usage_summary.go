@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
-// handleGetUsageSummary serves GET /api/usage/summary?from&to&source=all|ton618|own&bucket=hour|day&tz.
+// handleGetUsageSummary serves GET /api/usage/summary?from&to&source=all|galaxia|own&bucket=hour|day&tz.
 // It returns the current period, the "What's left" allowance cards and per-bucket spend, est.
 // API value and tokens split by model, member and private work (billing.UsageSummary).
 func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {

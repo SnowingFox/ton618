@@ -4,7 +4,7 @@ description: Subagents, background shells and monitors that outlive a turn, and 
 icon: Repeat
 ---
 
-Agents often start work that keeps running after their turn ends: a subagent exploring the codebase, a dev server, a test watcher. ton618 tracks each one as a **background task** attached to its thread.
+Agents often start work that keeps running after their turn ends: a subagent exploring the codebase, a dev server, a test watcher. galaxia tracks each one as a **background task** attached to its thread.
 
 ## Kinds
 
@@ -29,10 +29,10 @@ Stopping a turn does not stop its background tasks, the same as pressing Esc in 
 ## From the CLI
 
 ```bash
-ton tasks list                          # active tasks across the fleet
-ton tasks list --thread 6fabdd86 --all  # every task on one thread, finished included
-ton tasks stop 6fabdd86 bbdiq097y       # stop one
-ton fleet --tasks-only
+galaxia tasks list                          # active tasks across the fleet
+galaxia tasks list --thread 6fabdd86 --all  # every task on one thread, finished included
+galaxia tasks stop 6fabdd86 bbdiq097y       # stop one
+galaxia fleet --tasks-only
 ```
 
-A stopped task is marked `stopped` with the summary *Stopped by user*. See [`ton tasks`](/docs/cli/tasks).
+A stopped task is marked `stopped` with the summary *Stopped by user*. See [`galaxia tasks`](/docs/cli/tasks).

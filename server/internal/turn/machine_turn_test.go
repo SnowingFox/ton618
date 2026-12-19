@@ -47,7 +47,7 @@ func (m *machineShellTarget) ExecOnce(ctx context.Context, req target.ExecReques
 	case req.Command == "git":
 		cmd = exec.CommandContext(ctx, req.Command, req.Args...)
 	default:
-		// Never run host tools (claude, ton618-daemon) from a test.
+		// Never run host tools (claude, galaxia-daemon) from a test.
 		return &target.ExecResult{ExitCode: 127, Stderr: req.Command + ": not available in tests"}, nil
 	}
 	cmd.Dir = m.home
@@ -263,7 +263,7 @@ func TestMachineTurnSyncsTheCLIAndPutsItFirstOnPATH(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	bundle := filepath.Join(t.TempDir(), "cli.js")
-	if err := os.WriteFile(bundle, []byte("#!/usr/bin/env node\nconsole.log('ton test');\n"), 0o755); err != nil {
+	if err := os.WriteFile(bundle, []byte("#!/usr/bin/env node\nconsole.log('galaxia test');\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	f := newMachineTurnFixture(t, "", protocol.Thread{ID: "th", Title: "x"})
@@ -272,13 +272,13 @@ func TestMachineTurnSyncsTheCLIAndPutsItFirstOnPATH(t *testing.T) {
 	f.coord.SetCLIBundlePath(bundle)
 
 	req := f.run(t, "th")
-	wrapperDir := filepath.Join(f.mach.home, ".ton618", "bin")
+	wrapperDir := filepath.Join(f.mach.home, ".galaxia", "bin")
 	if !strings.HasPrefix(req.ExtraEnv["PATH"], wrapperDir+":") {
 		t.Fatalf("machine turn PATH = %q, want %s first", req.ExtraEnv["PATH"], wrapperDir)
 	}
 	out, err := exec.Command("sh", "-c", "PATH="+req.ExtraEnv["PATH"]+" HOME="+f.mach.home+" ton").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "ton test" {
-		t.Fatalf("`ton` on the agent PATH = %q, %v", out, err)
+	if err != nil || strings.TrimSpace(string(out)) != "galaxia test" {
+		t.Fatalf("`galaxia` on the agent PATH = %q, %v", out, err)
 	}
 	if n := f.mach.count(isUpload); n != 1 {
 		t.Fatalf("uploads = %d, want 1", n)

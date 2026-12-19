@@ -172,7 +172,7 @@ function renderStaticBayerLayer(
 }
 
 /**
- * Animated pixel-art starfield backdrop for the Ton618 home (`/new`) page.
+ * Animated pixel-art starfield backdrop for the Galaxia home (`/new`) page.
  *
  * Combines a Capy-inspired Bayer 8x8 ordered-dither corner fade with twinkling
  * pixel stars, open star clusters, a tilted 2-arm logarithmic pixel spiral

@@ -1,5 +1,5 @@
 // Package cloudflare is the machines.Provider backed by Cloudflare Containers. Each machine
-// is a `MachineSandbox` Durable Object in the ton618 machines worker
+// is a `MachineSandbox` Durable Object in the galaxia machines worker
 // (deploy/cloudflare/machines-worker), addressed by the machine id; the provider drives it
 // over the worker's authenticated /v1 HTTP API.
 //
@@ -51,7 +51,7 @@ type Instance struct {
 	DiskMB    int     `json:"diskMb"`
 }
 
-// sizeInstances maps ton618 sizes onto Cloudflare custom instance types. ton618 sizes promise
+// sizeInstances maps galaxia sizes onto Cloudflare custom instance types. galaxia sizes promise
 // 64 GB of disk; Cloudflare caps a container at 20 GB (disk and snapshot), so Cloudflare
 // machines get 20 GB. "large" (4 vCPU / 16 GiB) and up exceed the 12 GiB memory limit and are
 // not offered here.
@@ -63,7 +63,7 @@ var sizeInstances = map[string]Instance{
 // SupportedSizes lists the size ids Cloudflare can run, small to large.
 var SupportedSizes = []string{"small", "medium"}
 
-// InstanceForSize returns the Cloudflare instance for a ton618 size id.
+// InstanceForSize returns the Cloudflare instance for a galaxia size id.
 func InstanceForSize(sizeID string) (Instance, error) {
 	inst, ok := sizeInstances[sizeID]
 	if !ok {
@@ -105,7 +105,7 @@ var _ machines.Provider = (*Provider)(nil)
 func New(opts Options) (*Provider, error) {
 	base := strings.TrimRight(strings.TrimSpace(opts.WorkerURL), "/")
 	if base == "" {
-		return nil, errors.New("cloudflare provider: worker URL is required (TON618_CF_WORKER_URL)")
+		return nil, errors.New("cloudflare provider: worker URL is required (GALAXIA_CF_WORKER_URL)")
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -113,7 +113,7 @@ func New(opts Options) (*Provider, error) {
 	}
 	token := strings.TrimSpace(opts.Token)
 	if token == "" {
-		return nil, errors.New("cloudflare provider: token is required (TON618_CF_TOKEN)")
+		return nil, errors.New("cloudflare provider: token is required (GALAXIA_CF_TOKEN)")
 	}
 	hc := opts.HTTPClient
 	if hc == nil {
@@ -148,7 +148,7 @@ func New(opts Options) (*Provider, error) {
 }
 
 // RegisterIfEnabled registers the Cloudflare provider on reg when cfg.Cloudflare is
-// configured (TON618_CF_WORKER_URL and TON618_CF_TOKEN); otherwise it does nothing.
+// configured (GALAXIA_CF_WORKER_URL and GALAXIA_CF_TOKEN); otherwise it does nothing.
 func RegisterIfEnabled(reg *machines.Registry, cfg config.Config) error {
 	if !cfg.Cloudflare.Enabled() {
 		return nil
@@ -455,7 +455,7 @@ func (p *Provider) KeepAlive(ctx context.Context, inst machines.Instance, until 
 	return p.c.do(ctx, http.MethodPost, machinePath(inst.MachineID, "keepalive"), requestTimeout, body, nil)
 }
 
-// ExecResult is the worker's answer to an exec (debug and health checks only; ton618 runs
+// ExecResult is the worker's answer to an exec (debug and health checks only; galaxia runs
 // commands through the daemon tunnel).
 type ExecResult struct {
 	ExitCode  int    `json:"exitCode"`
@@ -596,5 +596,5 @@ func truncateBytes(s string, n int) string {
 }
 
 func snapshotName(inst machines.Instance, reason string) string {
-	return fmt.Sprintf("ton618-%s-g%d-%s", inst.MachineID, inst.Generation, reason)
+	return fmt.Sprintf("galaxia-%s-g%d-%s", inst.MachineID, inst.Generation, reason)
 }

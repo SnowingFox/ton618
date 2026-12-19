@@ -28,7 +28,7 @@ import (
 )
 
 // RequestIDHeader carries the gateway request id on the response and the upstream request.
-const RequestIDHeader = "X-Ton618-Request-Id"
+const RequestIDHeader = "X-Galaxia-Request-Id"
 
 // OfficialRouteID is the route id of official-gateway models (provider.OfficialSource).
 const OfficialRouteID = "official"
@@ -61,7 +61,7 @@ type ModelGatewayConfig struct {
 	// Official routes built-in catalog models (provider.OfficialCatalog) to upstreams; its
 	// Default falls back to UpstreamURL/UpstreamKey.
 	Official OfficialRouting
-	// OfficialOff (TON618_OFFICIAL_ROUTES=off): this server has no Official provider at all.
+	// OfficialOff (GALAXIA_OFFICIAL_ROUTES=off): this server has no Official provider at all.
 	// /gateway/official is not mounted and OfficialStatus reports OfficialReasonOff.
 	OfficialOff          bool
 	Auth                 TokenResolver
@@ -112,7 +112,7 @@ type ModelGateway struct {
 	routeMu    sync.Mutex
 	routeCache map[string]cachedRoute
 
-	// remote: Official served by ton618-gateway (TON-66); nil keeps the in-process path.
+	// remote: Official served by galaxia-gateway (TON-66); nil keeps the in-process path.
 	remote      *RemoteOfficial
 	remoteState *remoteState
 }
@@ -212,7 +212,7 @@ const (
 )
 
 // OfficialOff reports whether this server has the Official provider turned off
-// (TON618_OFFICIAL_ROUTES=off).
+// (GALAXIA_OFFICIAL_ROUTES=off).
 func (g *ModelGateway) OfficialOff() bool { return g.officialOff }
 
 // OfficialConfigured reports whether any official upstream is set.

@@ -61,9 +61,9 @@ func (l *LocalTarget) CheckHealth(ctx context.Context) HealthStatus {
 // AugmentedPath prepends standard CLI install locations ($HOME/.local/bin, $HOME/.bun/bin,
 // $HOME/.claude/local, /opt/homebrew/bin, /usr/local/bin) without duplicating entries.
 func AugmentedPath(basePath string) string {
-	// A fake cloud sandbox pins PATH to stub CLIs (TON618_FAKE_SANDBOX_PATH, docs/cloud/LOCAL.md):
+	// A fake cloud sandbox pins PATH to stub CLIs (GALAXIA_FAKE_SANDBOX_PATH, docs/cloud/LOCAL.md):
 	// never add the host's install locations back (TON-209).
-	if os.Getenv("TON618_SANDBOX_ROOT") != "" && os.Getenv("TON618_FAKE_SANDBOX_PATH_PINNED") == "1" {
+	if os.Getenv("GALAXIA_SANDBOX_ROOT") != "" && os.Getenv("GALAXIA_FAKE_SANDBOX_PATH_PINNED") == "1" {
 		return basePath
 	}
 	home, _ := os.UserHomeDir()
@@ -91,37 +91,37 @@ func AugmentedPath(basePath string) string {
 	return strings.Join(out, string(os.PathListSeparator))
 }
 
-// serverPrivateEnvVars are ton618-server's own runtime secrets and database/listener
+// serverPrivateEnvVars are galaxia-server's own runtime secrets and database/listener
 // settings that must not be inherited from os.Environ() by spawned agents or target commands
 // (otherwise e.g. an agent running `go test` connects to the live server's DATABASE_URL and
 // reconciles active threads/subagents as stale). Explicit BaseEnv / overrides still win.
 var serverPrivateEnvVars = map[string]bool{
 	"DATABASE_URL":                  true,
-	"TON618_TELEMETRY_DATABASE_URL": true,
-	"TON618_ADDR":                   true,
-	"TON618_MACHINE_ADDR":           true,
-	"TON618_INHERITED_LISTENER_FD":  true,
-	"TON618_READY_FD":               true,
-	"TON618_LOCAL_SECRET_FILE":      true,
-	"TON618_LOCAL_TRUST":            true,
-	"TON618_LOGIN_BASE_URL":         true,
-	"TON618_NODE_TOKEN":             true,
-	"TON618_CF_TOKEN":               true,
-	"TON618_SETUP_KEY":              true,
+	"GALAXIA_TELEMETRY_DATABASE_URL": true,
+	"GALAXIA_ADDR":                   true,
+	"GALAXIA_MACHINE_ADDR":           true,
+	"GALAXIA_INHERITED_LISTENER_FD":  true,
+	"GALAXIA_READY_FD":               true,
+	"GALAXIA_LOCAL_SECRET_FILE":      true,
+	"GALAXIA_LOCAL_TRUST":            true,
+	"GALAXIA_LOGIN_BASE_URL":         true,
+	"GALAXIA_NODE_TOKEN":             true,
+	"GALAXIA_CF_TOKEN":               true,
+	"GALAXIA_SETUP_KEY":              true,
 	"STRIPE_SECRET_KEY":             true,
 	"STRIPE_WEBHOOK_SECRET":         true,
 }
 
 // isServerPrivateEnv reports a variable a target command must never inherit from the server or
-// daemon process: the fixed list above and every TON618_* secret (keys, tokens, passwords,
-// private keys), e.g. TON618_SECRET_KEY, TON618_GITHUB_APP_PRIVATE_KEY, TON618_SMTP_PASS. A turn
-// still gets its own TON618_TOKEN through the request's explicit Env.
+// daemon process: the fixed list above and every GALAXIA_* secret (keys, tokens, passwords,
+// private keys), e.g. GALAXIA_SECRET_KEY, GALAXIA_GITHUB_APP_PRIVATE_KEY, GALAXIA_SMTP_PASS. A turn
+// still gets its own GALAXIA_TOKEN through the request's explicit Env.
 func isServerPrivateEnv(k string) bool {
 	if serverPrivateEnvVars[k] {
 		return true
 	}
 	u := strings.ToUpper(k)
-	if !strings.HasPrefix(u, "TON618_") {
+	if !strings.HasPrefix(u, "GALAXIA_") {
 		return false
 	}
 	for _, marker := range []string{"SECRET", "TOKEN", "PASS", "PRIVATE", "_KEY", "DATABASE_URL"} {

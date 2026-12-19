@@ -16,14 +16,14 @@ import {
   type IssueStatus,
   type ListIssuesParams,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
   Switch,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   ISSUE_PRIORITY_LABEL,
   ISSUE_PRIORITY_ORDER,

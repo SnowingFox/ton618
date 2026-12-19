@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowRight } from "lucide-react";
-import { DotGridLoader, NumberRoll, cn } from "@ton618/ui";
+import { DotGridLoader, NumberRoll, cn } from "@galaxia/ui";
 import { DOCK_PILL_CLASS } from "./activity-tray";
 
 /**

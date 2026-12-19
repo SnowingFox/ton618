@@ -119,7 +119,7 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread, 
 }
 
 // Backfill names and avatars from Lark as the panel polls (TON-90). Lark is the source of truth:
-// a name cached from the linked ton618 account before the bot could read contacts ("Local
+// a name cached from the linked galaxia account before the bot could read contacts ("Local
 // Owner") is replaced as soon as Lark returns the real one. A missing scope or unavailable
 // profile never prevents reading the conversation; the manager caches hits and misses.
 func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[string]protocol.Connector, convs []protocol.ExternalConversation) []protocol.ExternalConversation {
@@ -152,7 +152,7 @@ func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[str
 	return convs
 }
 
-// linkedUserNames maps "connector|open_id" of DM senders to the name of the ton618 account they
+// linkedUserNames maps "connector|open_id" of DM senders to the name of the galaxia account they
 // linked, the secondary hint shown next to a person's Lark name.
 func (s *Server) linkedUserNames(ctx context.Context, conns map[string]protocol.Connector) map[string]string {
 	out := map[string]string{}

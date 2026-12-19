@@ -1,7 +1,7 @@
 -- 028_lark_bindings.sql: who is talking to a Lark bot, and whether a bot has heard anything yet.
 --
 -- connector_identities links a sender id of an external chat app (a Lark open_id, which is
--- specific to the app that saw it) to a ton618 user. A connector only hands a message to its
+-- specific to the app that saw it) to a galaxia user. A connector only hands a message to its
 -- bot when the sender is linked and that user is still a member of the connector's workspace.
 --
 -- connector_bind_tokens are one-time links sent to an unlinked sender. Only the SHA-256 of the

@@ -3,7 +3,7 @@ import type {
   LarkAccessPolicy,
   LarkDomain,
   LarkRegistrationSession,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /** Feishu/Lark scopes the connector needs (manual setup lists them; QR setup pre-fills them). */
 export const LARK_REQUIRED_SCOPES = [

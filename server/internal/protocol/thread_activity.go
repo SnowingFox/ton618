@@ -1,7 +1,7 @@
 package protocol
 
 // ThreadActivity is a compact, token-cheap summary of what a thread is doing right now
-// (GET /api/threads/{id}/activity, `ton threads peek`). It is built from the latest turn only.
+// (GET /api/threads/{id}/activity, `galaxia threads peek`). It is built from the latest turn only.
 type ThreadActivity struct {
 	ThreadID string       `json:"threadId"`
 	Code     string       `json:"code,omitempty"`
@@ -110,7 +110,7 @@ type ThreadActivityPR struct {
 }
 
 // RelatedThread is a thread that matters to another one (GET /api/threads/{id}/related,
-// `ton threads related`): its captain, fellow crew, threads on the same, parent or child issues,
+// `galaxia threads related`): its captain, fellow crew, threads on the same, parent or child issues,
 // and threads on the same branch.
 type RelatedThread struct {
 	ThreadID   string       `json:"threadId"`

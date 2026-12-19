@@ -114,10 +114,10 @@ export function FeatureMock({ id }: { id: string }) {
         <MiniTerminal
           className="w-full max-w-[520px]"
           lines={[
-            { cmd: "ton bots crew" },
+            { cmd: "galaxia bots crew" },
             { out: "TH-41  working  Backfill billing events   ton/ton-13" },
             { out: "TH-42  waiting  Docs for the new plans    ton/ton-15" },
-            { cmd: "ton prs restack --push" },
+            { cmd: "galaxia prs restack --push" },
             { out: "restacked 2 layers onto main, pushed", dim: true },
           ]}
         />

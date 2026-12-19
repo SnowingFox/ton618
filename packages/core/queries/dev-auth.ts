@@ -1,4 +1,4 @@
-// Developer mock sign-in (TON618_DEV_AUTH servers only): personas and the dev auth actions.
+// Developer mock sign-in (GALAXIA_DEV_AUTH servers only): personas and the dev auth actions.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";

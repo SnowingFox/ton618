@@ -1,6 +1,6 @@
 import * as React from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
-import { Button, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import { Button, Popover, PopoverContent, PopoverTrigger, cn } from "@galaxia/ui";
 import { PhoneSheet, useIsPhone } from "../responsive";
 import {
   buildMonthGrid,

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ton618ApiClient } from "./client";
+import { GalaxiaApiClient } from "./client";
 
 type Seen = { method: string; path: string; contentType: string | null; body?: string };
 
 const recordingClient = () => {
   const seen: Seen[] = [];
-  const client = new Ton618ApiClient({
+  const client = new GalaxiaApiClient({
     baseUrl: "http://ton.test/",
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input.toString());

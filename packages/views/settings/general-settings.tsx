@@ -10,7 +10,7 @@ import {
   type HarnessId,
   type ModelGroupingMode,
   type PlatformDesktopConnection,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Input,
@@ -26,7 +26,7 @@ import {
   SettingsSection,
   Switch,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { getEffortLabel, HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -166,7 +166,7 @@ export function GeneralSettings(): React.JSX.Element {
             description={workspace?.slug || "local"}
             control={
               <span className="text-caption font-medium text-foreground">
-                {workspace?.name || "TON 618 Local"}
+                {workspace?.name || "Galaxia Local"}
               </span>
             }
           />
@@ -250,14 +250,14 @@ function DesktopServerConnectionSection({
   return (
     <SettingsSection
       title="Desktop Server & Magpie Relay"
-      description="Connect TON 618 Desktop to your remote workspace to relay your local Magpie gateway and subscriptions strictly for your account."
+      description="Connect Galaxia Desktop to your remote workspace to relay your local Magpie gateway and subscriptions strictly for your account."
     >
       <SettingsCard>
         <SettingsRow
           title="Connection mode"
           description={
             mode === "remote"
-              ? "Signed in to a remote TON 618 server with personal Desktop relay."
+              ? "Signed in to a remote Galaxia server with personal Desktop relay."
               : "Running standalone against the local server on this computer."
           }
           control={
@@ -280,7 +280,7 @@ function DesktopServerConnectionSection({
         {mode === "remote" && (
           <SettingsRow
             title="Server URL"
-            description="Remote TON 618 control plane (e.g. https://ton618.ai-skills.sh or http://127.0.0.1:8618)."
+            description="Remote Galaxia control plane (e.g. https://ton618.ai-skills.sh or http://127.0.0.1:8618)."
             control={
               <div className="flex items-center gap-1.5">
                 <Input
@@ -328,7 +328,7 @@ function DesktopServerConnectionSection({
                 ? conn.relayOnline
                   ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your Cloud sandboxes.`
                   : "Signed in; enroll or reconnect to relay your local Magpie."
-                : "Sign in in your browser to link this Desktop app via ton618://."
+                : "Sign in in your browser to link this Desktop app via galaxia://."
             }
             control={
               <div className="flex items-center gap-1.5">

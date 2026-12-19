@@ -46,7 +46,7 @@ func NewMailer(cfg config.EmailConfig) Mailer {
 	}
 	fromName := strings.TrimSpace(cfg.FromName)
 	if fromName == "" {
-		fromName = "TON 618"
+		fromName = "Galaxia"
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "cf_email":
@@ -293,16 +293,16 @@ func (m *devLogMailer) Send(_ context.Context, msg MailMessage) error {
 	return nil
 }
 
-// BuildLoginCodeEmail renders a clean TON 618 monochrome 6-digit login code email.
+// BuildLoginCodeEmail renders a clean Galaxia monochrome 6-digit login code email.
 func BuildLoginCodeEmail(to, code string) MailMessage {
-	subject := fmt.Sprintf("%s is your TON 618 sign-in code", code)
-	text := fmt.Sprintf("Your TON 618 sign-in code is: %s\n\nThis code expires in 10 minutes. If you didn't request it, you can ignore this email.\n", code)
+	subject := fmt.Sprintf("%s is your Galaxia sign-in code", code)
+	text := fmt.Sprintf("Your Galaxia sign-in code is: %s\n\nThis code expires in 10 minutes. If you didn't request it, you can ignore this email.\n", code)
 	htmlBody := fmt.Sprintf(`<!doctype html>
 <html>
 <body style="margin:0;padding:32px;background:#f5f5f7;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;">
   <div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:32px;">
-    <div style="font-size:13px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#71717a;margin-bottom:16px;">TON 618</div>
-    <h1 style="font-size:20px;font-weight:600;margin:0 0 8px;letter-spacing:-0.02em;">Sign in to TON 618</h1>
+    <div style="font-size:13px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#71717a;margin-bottom:16px;">Galaxia</div>
+    <h1 style="font-size:20px;font-weight:600;margin:0 0 8px;letter-spacing:-0.02em;">Sign in to Galaxia</h1>
     <p style="font-size:14px;color:#52525b;margin:0 0 24px;line-height:1.5;">Enter this verification code to continue. It expires in 10 minutes.</p>
     <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:600;letter-spacing:0.22em;text-align:center;background:#fafafa;border:1px solid #e4e4e7;border-radius:8px;padding:18px 12px;color:#09090b;">%s</div>
     <p style="font-size:12px;color:#71717a;margin:24px 0 0;line-height:1.5;">If you didn't request this code, you can safely ignore this email.</p>
@@ -312,15 +312,15 @@ func BuildLoginCodeEmail(to, code string) MailMessage {
 	return MailMessage{To: to, Subject: subject, Text: text, HTML: htmlBody}
 }
 
-// BuildWorkspaceInviteEmail renders a clean TON 618 monochrome workspace invitation email.
+// BuildWorkspaceInviteEmail renders a clean Galaxia monochrome workspace invitation email.
 func BuildWorkspaceInviteEmail(to, inviterName, workspaceName, inviteURL string) MailMessage {
-	subject := fmt.Sprintf("%s invited you to %s on TON 618", inviterName, workspaceName)
-	text := fmt.Sprintf("%s invited you to join the %s workspace on TON 618.\n\nAccept your invitation: %s\n\nThis invite expires in 7 days.\n", inviterName, workspaceName, inviteURL)
+	subject := fmt.Sprintf("%s invited you to %s on Galaxia", inviterName, workspaceName)
+	text := fmt.Sprintf("%s invited you to join the %s workspace on Galaxia.\n\nAccept your invitation: %s\n\nThis invite expires in 7 days.\n", inviterName, workspaceName, inviteURL)
 	htmlBody := fmt.Sprintf(`<!doctype html>
 <html>
 <body style="margin:0;padding:32px;background:#f5f5f7;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;">
   <div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:32px;">
-    <div style="font-size:13px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#71717a;margin-bottom:16px;">TON 618</div>
+    <div style="font-size:13px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#71717a;margin-bottom:16px;">Galaxia</div>
     <h1 style="font-size:20px;font-weight:600;margin:0 0 8px;letter-spacing:-0.02em;">Join %s</h1>
     <p style="font-size:14px;color:#52525b;margin:0 0 24px;line-height:1.5;">%s invited you to collaborate on threads, machines and reviews in <strong>%s</strong>.</p>
     <a href="%s" style="display:inline-block;background:#18181b;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Accept invitation</a>

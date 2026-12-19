@@ -4,7 +4,7 @@ import type {
   PullRequestInfo,
   PullRequestState,
   ToolCallBlock,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export interface ExtractedPullRequestRef {
   owner: string;
@@ -145,7 +145,7 @@ export function extractPullRequestRefsFromBlocks(
   return out;
 }
 
-/** A tool call that opens a pull request: `gh pr create`, `ton prs create`, a create-PR MCP tool. */
+/** A tool call that opens a pull request: `gh pr create`, `galaxia prs create`, a create-PR MCP tool. */
 const CREATE_PR_CALL_RE =
   /\bgh\s+pr\s+create\b|\bton\s+prs?\s+create\b|\bhub\s+pull-request\b|create_pull_request|pull_request_create/i;
 /** Output of a PR-creating command, for subagent steps that do not record the command. */
@@ -188,7 +188,7 @@ function extractCreatedPullRequestRefsFromBlock(blk: ChatBlock): ExtractedPullRe
 /**
  * GitHub PR links a thread opened itself: the output of PR-creating tool calls in its transcript,
  * including its subagents'. Unlike `extractPullRequestRefsFromBlocks`, URLs that only appear in
- * listings (`ton prs list`, `gh pr list`) or in prose are ignored.
+ * listings (`galaxia prs list`, `gh pr list`) or in prose are ignored.
  */
 export function extractCreatedPullRequestRefsFromBlocks(
   blocks: readonly ChatBlock[],

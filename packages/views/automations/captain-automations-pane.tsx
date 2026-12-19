@@ -1,7 +1,7 @@
 import * as React from "react";
 import { CalendarClock, Plus } from "lucide-react";
-import { useAutomations, type Automation } from "@ton618/core";
-import { CARD_CLASS, CardEmpty, SectionLabel, Skeleton, cn } from "@ton618/ui";
+import { useAutomations, type Automation } from "@galaxia/core";
+import { CARD_CLASS, CardEmpty, SectionLabel, Skeleton, cn } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 import { automationStateLabel, formatUntil } from "./automation-model";
 import { NewAutomationDialog } from "./new-automation-dialog";

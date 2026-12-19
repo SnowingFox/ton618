@@ -3,8 +3,8 @@ import { AlertCircle, Check, ShieldOff } from "lucide-react";
 import {
   useEnableTargetBypassPermissions,
   type EnableBypassPermissionsResult,
-} from "@ton618/core";
-import { toast, buttonVariants } from "@ton618/ui";
+} from "@galaxia/core";
+import { toast, buttonVariants } from "@galaxia/ui";
 
 const BYPASS_FAILURE_RE =
   /bypasspermissions mode is disabled|disablebypasspermissionsmode|skipdangerousmodepermissionprompt|background-bypass-unconsented|dangerously-skip-permissions.*(cannot be used|disabled|not allowed|denied|refused|prompt)|danger-full-access.*(disabled|not allowed|disallowed|denied|policy|requirements)/i;

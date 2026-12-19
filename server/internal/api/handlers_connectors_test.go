@@ -242,7 +242,7 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 	var ghc protocol.Connector
 	_ = json.Unmarshal(rec.Body.Bytes(), &ghc)
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), ghc.ID) })
-	if ghc.GitHub == nil || ghc.GitHub.Repos[0] != "acme/app" || ghc.GitHub.TriggerWord != "@ton618" || ghc.GitHub.AllowedLogins[0] != "octo" || ghc.Name != "GitHub acme/app" {
+	if ghc.GitHub == nil || ghc.GitHub.Repos[0] != "acme/app" || ghc.GitHub.TriggerWord != "@galaxia" || ghc.GitHub.AllowedLogins[0] != "octo" || ghc.Name != "GitHub acme/app" {
 		t.Fatalf("github connector %+v %+v", ghc, ghc.GitHub)
 	}
 	if rec := do(http.MethodPost, "/api/connectors", `{"kind":"github","botId":"`+bot.ID+`","github":{"repos":["not a repo"]}}`); rec.Code != http.StatusBadRequest {

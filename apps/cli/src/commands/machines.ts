@@ -4,7 +4,7 @@ import type {
   MachineProviderId,
   MachinesConfig,
   TelemetryEvent,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isAICommand, isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
@@ -16,7 +16,7 @@ import { SilentError } from '../errors';
 import {
   resolveProjectId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import {
   formatMachineStatus,
@@ -53,7 +53,7 @@ export type MachinesCommandOptions = GlobalCliOptions & {
 };
 
 export const MACHINES_USAGE =
-  'ton devices <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
+  'galaxia devices <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
 
 // The docker provider is retired (TON-207); servers no longer offer it.
 const PROVIDERS: readonly MachineProviderId[] = ['cloudflare', 'aws'];
@@ -75,7 +75,7 @@ export const formatMachineListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (machines.length === 0) {
-    return `${bold(`${heading} (0):`)}\n  (no cloud machines; create one with \`ton devices create\`)`;
+    return `${bold(`${heading} (0):`)}\n  (no cloud machines; create one with \`galaxia devices create\`)`;
   }
   const ids = uniquePrefixes(machines.map((m) => m.id));
   const rows = machines.map((m) => [
@@ -276,7 +276,7 @@ export const formatMachinesConfigText = (
         ]
       : ['  - (cloud machines are turned off on this server)']),
     '',
-    `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: ton devices sizes)`,
+    `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: galaxia devices sizes)`,
   ];
   return lines.join('\n');
 };
@@ -321,10 +321,10 @@ const describeProgress = (m: MachineDetail): string => {
  * only the final payload. Returns the exit code.
  */
 const waitForMachineReady = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>,
   first: MachineDetail,
   options: MachinesCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const json = isJsonMode(options);
   const live = !json && runtime.isTTY && !isAICommand(options, runtime);
@@ -370,7 +370,7 @@ const waitForMachineReady = async (
       if (json) writeJson(runtime, machine);
       else
         runtime.stderr(
-          `Machine ${label} failed to wake: ${machine.error || machine.stateReason || status}. Inspect with \`ton devices events ${shortId(machine.id)}\`.\n`
+          `Machine ${label} failed to wake: ${machine.error || machine.stateReason || status}. Inspect with \`galaxia devices events ${shortId(machine.id)}\`.\n`
         );
       return 1;
     }
@@ -397,7 +397,7 @@ const requireArg = (value: string | undefined, usage: string): string => {
 
 /** Resolve a checkpoint id or unique prefix among the machine's checkpoints. */
 const resolveCheckpointId = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>,
   machineId: string,
   input: string
 ): Promise<string> => {
@@ -407,14 +407,14 @@ const resolveCheckpointId = async (
   return matchByPrefix(
     checkpoints.map((c) => ({ id: c.id, label: `${c.kind} ${c.status} ${c.reason}` })),
     input,
-    { noun: 'checkpoint', listCommand: `ton devices show ${shortId(machineId)}` }
+    { noun: 'checkpoint', listCommand: `galaxia devices show ${shortId(machineId)}` }
   );
 };
 
 export const runMachinesCommand = async (
   args: string[],
   options: MachinesCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -425,7 +425,7 @@ export const runMachinesCommand = async (
   // Only subcommands that address one machine blame a 404 on "machine <ref>".
   const addressesMachine = ![undefined, 'list', 'ls', 'create', 'new', 'sizes', 'config'].includes(subcommand);
   const hints = addressesMachine
-    ? { feature: 'cloud machines', noun: 'machine', ref, listCommand: 'ton devices list' }
+    ? { feature: 'cloud machines', noun: 'machine', ref, listCommand: 'galaxia devices list' }
     : { feature: 'cloud machines' };
 
   return withApiHints(hints, async () => {
@@ -461,8 +461,8 @@ export const runMachinesCommand = async (
         }
         const next =
           options.start === false
-            ? `Start it with \`ton devices wake ${shortId(created.id)}\`.`
-            : `Provisioning in the background; follow with \`ton devices show ${shortId(created.id)}\` or \`ton devices wake ${shortId(created.id)} --wait\`.`;
+            ? `Start it with \`galaxia devices wake ${shortId(created.id)}\`.`
+            : `Provisioning in the background; follow with \`galaxia devices show ${shortId(created.id)}\` or \`galaxia devices wake ${shortId(created.id)} --wait\`.`;
         writeLine(
           runtime,
           `Created machine ${created.name} (${created.id})  size=${created.size}  provider=${created.provider}  status=${created.displayStatus || created.state}\n${next}`
@@ -474,7 +474,7 @@ export const runMachinesCommand = async (
       case 'get': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton devices show <id>')
+          requireArg(ref, 'galaxia devices show <id>')
         );
         const machine = await client.getMachine(id);
         if (json) {
@@ -489,7 +489,7 @@ export const runMachinesCommand = async (
       case 'start': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton devices wake <id> [--wait]')
+          requireArg(ref, 'galaxia devices wake <id> [--wait]')
         );
         const machine = await client.wakeMachine(id);
         const current = machine?.id ? machine : await client.getMachine(id);
@@ -512,7 +512,7 @@ export const runMachinesCommand = async (
 
       case 'sleep':
       case 'stop': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton devices sleep <id>'));
+        const id = await resolveMachineId(client, requireArg(ref, 'galaxia devices sleep <id>'));
         const machine = await client.sleepMachine(id);
         if (json) {
           writeJson(runtime, machine ?? { ok: true, machineId: id, action: 'sleep' });
@@ -520,7 +520,7 @@ export const runMachinesCommand = async (
         }
         writeLine(
           runtime,
-          `Putting machine ${machine?.name ?? shortId(id)} to sleep${machine?.id ? ` (${describeProgress(machine)})` : ''}: it checkpoints, then stops. Wake it with \`ton devices wake ${shortId(id)}\`.`
+          `Putting machine ${machine?.name ?? shortId(id)} to sleep${machine?.id ? ` (${describeProgress(machine)})` : ''}: it checkpoints, then stops. Wake it with \`galaxia devices wake ${shortId(id)}\`.`
         );
         return 0;
       }
@@ -528,7 +528,7 @@ export const runMachinesCommand = async (
       case 'keep-awake': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton devices keep-awake <id> [--hours 1-4]')
+          requireArg(ref, 'galaxia devices keep-awake <id> [--hours 1-4]')
         );
         const hours = optInt(options.hours, '--hours', 1, 4);
         const machine = await client.keepMachineAwake(id, hours);
@@ -541,7 +541,7 @@ export const runMachinesCommand = async (
           machine?.activeLeases?.find((l) => l.kind === 'manual')?.expiresAt;
         writeLine(
           runtime,
-          `Keeping machine ${machine?.name ?? shortId(id)} awake${until ? ` until ${until} (${formatUntil(until, now)})` : hours ? ` for ${hours}h` : ''}. Cancel with \`ton devices cancel-keep-awake ${shortId(id)}\`.`
+          `Keeping machine ${machine?.name ?? shortId(id)} awake${until ? ` until ${until} (${formatUntil(until, now)})` : hours ? ` for ${hours}h` : ''}. Cancel with \`galaxia devices cancel-keep-awake ${shortId(id)}\`.`
         );
         return 0;
       }
@@ -550,7 +550,7 @@ export const runMachinesCommand = async (
       case 'release': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton devices cancel-keep-awake <id>')
+          requireArg(ref, 'galaxia devices cancel-keep-awake <id>')
         );
         const machine = await client.cancelKeepAwake(id);
         if (json) {
@@ -565,7 +565,7 @@ export const runMachinesCommand = async (
       }
 
       case 'checkpoint': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton devices checkpoint <id>'));
+        const id = await resolveMachineId(client, requireArg(ref, 'galaxia devices checkpoint <id>'));
         const checkpoint = await client.checkpointMachine(id);
         if (json) {
           writeJson(runtime, checkpoint);
@@ -579,7 +579,7 @@ export const runMachinesCommand = async (
       }
 
       case 'restore': {
-        const usage = 'ton devices restore <id> <checkpointId>';
+        const usage = 'galaxia devices restore <id> <checkpointId>';
         const id = await resolveMachineId(client, requireArg(ref, usage));
         const checkpointId = await resolveCheckpointId(client, id, requireArg(rest[1], usage));
         const machine = await client.restoreMachine(id, checkpointId);
@@ -589,14 +589,14 @@ export const runMachinesCommand = async (
         }
         writeLine(
           runtime,
-          `Restoring machine ${machine?.name ?? shortId(id)} from checkpoint ${shortId(checkpointId)}${machine?.id ? ` (${describeProgress(machine)})` : ''}. Follow with \`ton devices wake ${shortId(id)} --wait\`.`
+          `Restoring machine ${machine?.name ?? shortId(id)} from checkpoint ${shortId(checkpointId)}${machine?.id ? ` (${describeProgress(machine)})` : ''}. Follow with \`galaxia devices wake ${shortId(id)} --wait\`.`
         );
         return 0;
       }
 
       case 'delete':
       case 'rm': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton devices delete <id> [--yes]'));
+        const id = await resolveMachineId(client, requireArg(ref, 'galaxia devices delete <id> [--yes]'));
         await confirmDestructive(
           runtime,
           options,
@@ -615,7 +615,7 @@ export const runMachinesCommand = async (
       case 'events': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton devices events <id> [--limit <n>]'),
+          requireArg(ref, 'galaxia devices events <id> [--limit <n>]'),
           false
         );
         const limit = optInt(options.limit, '--limit', 1, 1000) ?? 50;

@@ -14,7 +14,7 @@ import (
 
 func deviceOpts() checkoutOptions { return checkoutOptions{device: true} }
 
-// A new device clone goes to ~/.ton618/workbench/<owner>/<repo>; ~ is expanded on the target.
+// A new device clone goes to ~/.galaxia/workbench/<owner>/<repo>; ~ is expanded on the target.
 func TestDeviceCheckoutClonesIntoWorkbench(t *testing.T) {
 	remote := newRemoteRepo(t)
 	m := newFakeMachineTarget(t)
@@ -27,7 +27,7 @@ func TestDeviceCheckoutClonesIntoWorkbench(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(m.home, ".ton618", "workbench", "skills"))
+	want, _ := filepath.EvalSymlinks(filepath.Join(m.home, ".galaxia", "workbench", "skills"))
 	if res.path != want || !res.cloned || res.legacy {
 		t.Fatalf("checkout = %+v, want a fresh workbench clone at %q", res, want)
 	}
@@ -62,7 +62,7 @@ func TestDeviceCheckoutKeepsOldLocation(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("legacy checkout lost local work: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(m.home, ".ton618", "workbench")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(m.home, ".galaxia", "workbench")); !os.IsNotExist(err) {
 		t.Fatal("no workbench clone may be made when the old checkout is used")
 	}
 }
@@ -86,13 +86,13 @@ func TestDeviceCheckoutRecordedAndCollision(t *testing.T) {
 		t.Fatalf("recorded path not used: %+v %v", res, err)
 	}
 
-	wb := filepath.Join(m.home, ".ton618", "workbench", "skills")
+	wb := filepath.Join(m.home, ".galaxia", "workbench", "skills")
 	if err := os.MkdirAll(filepath.Dir(wb), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, m.home, "clone", other, wb)
 	res, err = ensureProjectCheckout(context.Background(), m, protocol.Project{ID: "abcdef12-99", Name: "skills", RepoURL: remote}, deviceOpts())
-	if err != nil || filepath.Base(res.path) != "skills-abcdef12" || !strings.Contains(res.path, ".ton618/workbench") {
+	if err != nil || filepath.Base(res.path) != "skills-abcdef12" || !strings.Contains(res.path, ".galaxia/workbench") {
 		t.Fatalf("collision = %+v %v, want workbench/skills-abcdef12", res, err)
 	}
 }
@@ -216,7 +216,7 @@ func TestPendingSendsQueueOnlyWhilePreparing(t *testing.T) {
 }
 
 // TON-127: a workbench destination that is a symlink, or whose parent resolves outside
-// ~/.ton618/workbench (e.g. at another member's checkout on a shared device), is never cloned
+// ~/.galaxia/workbench (e.g. at another member's checkout on a shared device), is never cloned
 // into or reused.
 func TestDeviceCheckoutRefusesSymlinkedWorkbench(t *testing.T) {
 	remote := newRemoteRepo(t)
@@ -225,20 +225,20 @@ func TestDeviceCheckoutRefusesSymlinkedWorkbench(t *testing.T) {
 		setup func(t *testing.T, home, outside string)
 	}{
 		{"destination is a symlink", func(t *testing.T, home, outside string) {
-			if err := os.MkdirAll(filepath.Join(home, ".ton618", "workbench"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(home, ".galaxia", "workbench"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			for _, d := range []string{"skills", "skills-p1"} {
-				if err := os.Symlink(outside, filepath.Join(home, ".ton618", "workbench", d)); err != nil {
+				if err := os.Symlink(outside, filepath.Join(home, ".galaxia", "workbench", d)); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}},
 		{"workbench root is a symlink", func(t *testing.T, home, outside string) {
-			if err := os.MkdirAll(filepath.Join(home, ".ton618"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(home, ".galaxia"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, filepath.Join(home, ".ton618", "workbench")); err != nil {
+			if err := os.Symlink(outside, filepath.Join(home, ".galaxia", "workbench")); err != nil {
 				t.Fatal(err)
 			}
 		}},

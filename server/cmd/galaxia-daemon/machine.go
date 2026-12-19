@@ -34,20 +34,20 @@ type machineEnv struct {
 
 func loadMachineEnv(getenv func(string) string) (machineEnv, error) {
 	env := machineEnv{
-		ServerWS:    strings.TrimSpace(getenv("TON618_SERVER_WS")),
-		Token:       strings.TrimSpace(getenv("TON618_NODE_TOKEN")),
-		NodeID:      strings.TrimSpace(getenv("TON618_NODE_ID")),
-		MachineID:   strings.TrimSpace(getenv("TON618_MACHINE_ID")),
-		WorkspaceID: strings.TrimSpace(getenv("TON618_WORKSPACE_ID")),
-		Name:        strings.TrimSpace(getenv("TON618_NODE_NAME")),
+		ServerWS:    strings.TrimSpace(getenv("GALAXIA_SERVER_WS")),
+		Token:       strings.TrimSpace(getenv("GALAXIA_NODE_TOKEN")),
+		NodeID:      strings.TrimSpace(getenv("GALAXIA_NODE_ID")),
+		MachineID:   strings.TrimSpace(getenv("GALAXIA_MACHINE_ID")),
+		WorkspaceID: strings.TrimSpace(getenv("GALAXIA_WORKSPACE_ID")),
+		Name:        strings.TrimSpace(getenv("GALAXIA_NODE_NAME")),
 	}
 	if env.ServerWS == "" {
-		return env, fmt.Errorf("TON618_SERVER_WS is required (e.g. wss://ton.example.com/ws/nodes)")
+		return env, fmt.Errorf("GALAXIA_SERVER_WS is required (e.g. wss://galaxia.example.com/ws/nodes)")
 	}
-	if raw := strings.TrimSpace(getenv("TON618_MACHINE_GENERATION")); raw != "" {
+	if raw := strings.TrimSpace(getenv("GALAXIA_MACHINE_GENERATION")); raw != "" {
 		g, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
-			return env, fmt.Errorf("TON618_MACHINE_GENERATION %q is not an integer", raw)
+			return env, fmt.Errorf("GALAXIA_MACHINE_GENERATION %q is not an integer", raw)
 		}
 		env.Generation = g
 	}
@@ -56,7 +56,7 @@ func loadMachineEnv(getenv func(string) string) (machineEnv, error) {
 	}
 	if env.NodeID == "" {
 		if env.MachineID == "" {
-			return env, fmt.Errorf("TON618_NODE_ID or TON618_MACHINE_ID is required")
+			return env, fmt.Errorf("GALAXIA_NODE_ID or GALAXIA_MACHINE_ID is required")
 		}
 		env.NodeID = "machine-" + env.MachineID
 	}
@@ -73,7 +73,7 @@ func loadMachineEnv(getenv func(string) string) (machineEnv, error) {
 // token, reports cgroup metrics, serves read_file_abs under /workspace, keeps streams alive
 // through short disconnects and answers the git credential helper on the daemon socket.
 func runMachineMode(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon machine", flag.ContinueOnError)
+	fs := flag.NewFlagSet("galaxia-daemon machine", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	socketPath := fs.String("socket", node.DaemonSocketPath(), "Unix socket for local helpers (credential)")
 	if err := fs.Parse(args); err != nil {
@@ -93,7 +93,7 @@ func runMachineMode(args []string) int {
 	}
 	// W14: agent processes the daemon starts inherit its environment; they must not see the
 	// node token (the daemon keeps it in memory for reconnects).
-	_ = os.Unsetenv("TON618_NODE_TOKEN")
+	_ = os.Unsetenv("GALAXIA_NODE_TOKEN")
 	logger := newLogger()
 	var client *node.DaemonClient
 	client = node.NewDaemonClient(node.DaemonConfig{

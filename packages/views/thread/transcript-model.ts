@@ -20,11 +20,11 @@ import {
   type ToolCallBlock,
   type ToolCallStatus,
   type ToolCategory,
-} from "@ton618/core";
-import { formatShortShellCommand } from "@ton618/ui/components/glass/step-grouping";
+} from "@galaxia/core";
+import { formatShortShellCommand } from "@galaxia/ui/components/glass/step-grouping";
 import { presentToolCall } from "./tool-presentation";
 
-/** Mirrors `WorkGroupActivity` from @ton618/ui (kept structural to stay React-free). */
+/** Mirrors `WorkGroupActivity` from @galaxia/ui (kept structural to stay React-free). */
 export interface LiveActivity {
   kind: "thinking" | "tool" | "waiting" | "planning";
   label: string;
@@ -714,7 +714,7 @@ export interface TurnSegment {
   endDiffBlocks: DiffBlock[];
   errorBlocks: ErrorBlock[];
   /**
-   * Decision cards ton618 added to the turn (outcome / automation requests, TON-169). They
+   * Decision cards galaxia added to the turn (outcome / automation requests, TON-169). They
    * render after the segment's message, never inside the collapsed work group.
    */
   actionCardBlocks: ToolCallBlock[];
@@ -1042,9 +1042,9 @@ export function findFinalTextIndex(
   return -1;
 }
 
-/** A decision card ton618 added to the turn (server-stamped kind, or its tool name). */
+/** A decision card galaxia added to the turn (server-stamped kind, or its tool name). */
 export function isActionCardBlock(block: ToolCallBlock): boolean {
-  return block.toolKind === "action_card" || block.toolName === "ton618_action_card";
+  return block.toolKind === "action_card" || block.toolName === "galaxia_action_card";
 }
 
 function finalizeTurnSegment(

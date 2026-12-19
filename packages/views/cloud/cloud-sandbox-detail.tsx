@@ -16,7 +16,7 @@ import {
   type CloudSandboxDetail,
   type CloudSandboxMetric,
   type CloudSize,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -42,7 +42,7 @@ import {
   cn,
   toast,
   type SideSheetPresentation,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
 import {

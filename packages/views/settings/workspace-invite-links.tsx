@@ -5,7 +5,7 @@ import {
   useRevokeWorkspaceInviteLink,
   useWorkspaceInviteLinks,
   type WorkspaceInviteLink,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -21,7 +21,7 @@ import {
   Skeleton,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CopyButton } from "./connectors/lark-qr-setup";
 import {
   INVITE_LINK_EXPIRY_OPTIONS,

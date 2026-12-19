@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { OutcomeDirection, OutcomeReading } from "@ton618/core";
-import { cn, nearestIndex, niceCeil } from "@ton618/ui";
+import type { OutcomeDirection, OutcomeReading } from "@galaxia/core";
+import { cn, nearestIndex, niceCeil } from "@galaxia/ui";
 import {
   chartRange,
   formatMetricNumber,

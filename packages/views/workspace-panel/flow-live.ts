@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useThreadLiveStatuses, type Flow, type FlowStep, type ThreadStatus } from "@ton618/core";
+import { useThreadLiveStatuses, type Flow, type FlowStep, type ThreadStatus } from "@galaxia/core";
 import { isStepWorking, stepCrew } from "./flow-model";
 
 type FlowSteps = Pick<Flow, "captainId" | "steps">;

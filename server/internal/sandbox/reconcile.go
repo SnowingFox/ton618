@@ -168,7 +168,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		}
 		// Idle: providers with a timeout action act on their own; for the others (and as a
 		// backstop when the provider missed it), apply it here.
-		// The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618 acts at
+		// The provider's own timeout trails ExpiresAt by idleGrace (release), so galaxia acts at
 		// ExpiresAt itself, with time to save work first.
 		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
 			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {

@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { CloudSandbox } from "@ton618/core";
+import type { CloudSandbox } from "@galaxia/core";
 import {
   Dialog,
   DialogContent,
@@ -7,7 +7,7 @@ import {
   DialogTitle,
   Skeleton,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { cloudServiceLabel, formatClock, shortSandboxId } from "./cloud-model";
 import { useSandboxLogs } from "./cloud-sandbox-detail";
 import { CopyableId } from "./cloud-state";

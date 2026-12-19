@@ -34,21 +34,21 @@ const (
 // mountProductAuthRoutes mounts multi-provider auth, desktop/CLI handoffs, onboarding,
 // workspaces, invitations, and shared skills/MCP import endpoints.
 func (s *Server) mountProductAuthRoutes(api chiRouter) {
-	// Email OTP: mounted only when email sign-in is on (TON618_EMAIL_SIGNIN); otherwise the
+	// Email OTP: mounted only when email sign-in is on (GALAXIA_EMAIL_SIGNIN); otherwise the
 	// paths answer 404 like any unknown endpoint.
 	if s.otpSvc != nil {
 		api.Post("/auth/email/start", s.handleEmailOTPStart)
 		api.Post("/auth/email/verify", s.handleEmailOTPVerify)
 	}
 
-	// Username + password (testing only): mounted only with TON618_PASSWORD_SIGNIN (TON-189).
+	// Username + password (testing only): mounted only with GALAXIA_PASSWORD_SIGNIN (TON-189).
 	s.mountPasswordAuthRoutes(api)
 
 	// Google OAuth2 + PKCE
 	api.Get("/auth/google/login", s.handleGoogleLogin)
 	api.Get("/auth/google/callback", s.handleGoogleCallback)
 
-	// Desktop (ton618://) & CLI (ton login) secure code exchange
+	// Desktop (galaxia://) & CLI (galaxia login) secure code exchange
 	api.Post("/auth/desktop/exchange", s.handleDesktopAuthExchange)
 	api.Post("/auth/cli/approve", s.handleCLIAuthApprove)
 	api.Post("/auth/cli/exchange", s.handleCLIAuthExchange)
@@ -481,7 +481,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, value 
 	})
 }
 
-// --- Desktop (ton618://) & CLI (ton login) Handoffs ---
+// --- Desktop (galaxia://) & CLI (galaxia login) Handoffs ---
 
 type desktopAuthCodeRecord struct {
 	UserID      string `json:"userId"`
@@ -501,7 +501,7 @@ func (s *Server) mintDesktopAuthRedirect(ctx context.Context, userID, workspaceI
 	if err := s.kvValues().SetValue(ctx, kvDesktopCodePrefix+code, raw, desktopCodeTTL); err != nil {
 		return "", err
 	}
-	return "ton618://auth/callback?code=" + url.QueryEscape(code) + "&nonce=" + url.QueryEscape(nonce), nil
+	return "galaxia://auth/callback?code=" + url.QueryEscape(code) + "&nonce=" + url.QueryEscape(nonce), nil
 }
 
 // POST /api/auth/desktop/exchange { code, nonce } -> { sessionToken, expiresAt, user, workspaces, activeWorkspaceId }
@@ -541,7 +541,7 @@ func (s *Server) handleDesktopAuthExchange(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "ton618-desktop", "desktop")
+	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "galaxia-desktop", "desktop")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "session_failed", err.Error())
 		return
@@ -564,7 +564,7 @@ type cliAuthCodeRecord struct {
 }
 
 // POST /api/auth/cli/approve { state, callbackUrl } -> { redirectUrl }. Only an interactive
-// signed-in session (or the local owner) may approve a `ton login`: an API key, whatever its
+// signed-in session (or the local owner) may approve a `galaxia login`: an API key, whatever its
 // scopes, never turns itself into a full session that would outlive the key (TON-18, TON-117). The new CLI session is pinned to a
 // workspace the person is still a member of: the active one, else their own default (TON-118,
 // review A8: a removed member's stale session must not mint a session for the old team).
@@ -639,7 +639,7 @@ func (s *Server) handleCLIAuthExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "ton618-cli", "cli")
+	tok, _, exp, err := s.authSvc.CreateSessionWithKind(r.Context(), rec.WorkspaceID, rec.UserID, "galaxia-cli", "cli")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "session_failed", err.Error())
 		return

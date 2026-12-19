@@ -75,7 +75,7 @@ describe("AuthManager", () => {
   const dirs: string[] = [];
 
   function makeTempDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-mgr-"));
+    const dir = mkdtempSync(join(tmpdir(), "galaxia-auth-mgr-"));
     dirs.push(dir);
     return dir;
   }
@@ -152,7 +152,7 @@ describe("AuthManager", () => {
       if (url.endsWith("/api/auth/desktop/exchange")) {
         return new Response(
           JSON.stringify({
-            sessionToken: "ton_ss_secret_session",
+            sessionToken: "galaxia_ss_secret_session",
             user: { id: "user-42" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -199,9 +199,9 @@ describe("AuthManager", () => {
     // Malformed callbacks are refused before any network call (TON-115).
     const requestsBefore = requests.length;
     for (const junk of [
-      `ton618://auth/callback?code=goodcode&nonce=${nonce}&next=https://evil.example`,
-      `ton618://auth/callback?code=good%20code&nonce=${nonce}`,
-      `ton618://auth/callback?code=goodcode&nonce=${nonce}#x`,
+      `galaxia://auth/callback?code=goodcode&nonce=${nonce}&next=https://evil.example`,
+      `galaxia://auth/callback?code=good%20code&nonce=${nonce}`,
+      `galaxia://auth/callback?code=goodcode&nonce=${nonce}#x`,
     ]) {
       const res = await mgr.handleDeepLink(junk);
       assert.equal(res.ok, false, junk);
@@ -210,7 +210,7 @@ describe("AuthManager", () => {
 
     // Wrong nonce must fail WITHOUT wiping pending nonce.
     const bad = await mgr.handleDeepLink(
-      `ton618://auth/callback?code=abcdefgh&nonce=${"0".repeat(48)}`,
+      `galaxia://auth/callback?code=abcdefgh&nonce=${"0".repeat(48)}`,
     );
     assert.equal(bad.handled, true);
     assert.equal(bad.ok, false);
@@ -218,12 +218,12 @@ describe("AuthManager", () => {
 
     // Valid deep link succeeds right after the rejected mismatch.
     const good = await mgr.handleDeepLink(
-      `ton618://auth/callback?code=goodcode&nonce=${nonce}`,
+      `galaxia://auth/callback?code=goodcode&nonce=${nonce}`,
     );
     assert.equal(good.handled, true);
     assert.equal(good.ok, true);
     assert.equal(mgr.isSignedIn(), true);
-    assert.equal(mgr.getSessionToken(), "ton_ss_secret_session");
+    assert.equal(mgr.getSessionToken(), "galaxia_ss_secret_session");
     assert.equal(authChangedCount, 1);
 
     // TON-143 / audit R3: signing in never adds this computer by itself; the app asks once.
@@ -245,7 +245,7 @@ describe("AuthManager", () => {
 
     // Tokens on disk are encrypted via safeStorage, not stored in plaintext.
     const rawOnDisk = readFileSync(join(dir, "connection.json"), "utf8");
-    assert.equal(rawOnDisk.includes("ton_ss_secret_session"), false);
+    assert.equal(rawOnDisk.includes("galaxia_ss_secret_session"), false);
     assert.equal(rawOnDisk.includes("ton_nt_secret_node"), false);
 
     // Sign out revokes remote session, clears tokens, stops daemon, and notifies.
@@ -260,7 +260,7 @@ describe("AuthManager", () => {
       requests.some(
         (r) =>
           r.url === "https://ton618.ai-skills.sh/api/auth/logout" &&
-          r.auth === "Bearer ton_ss_secret_session",
+          r.auth === "Bearer galaxia_ss_secret_session",
       ),
       true,
     );
@@ -279,7 +279,7 @@ describe("AuthManager", () => {
       const fakeFetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/api/auth/desktop/exchange")) {
-          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u" } }), { status: 200 });
+          return new Response(JSON.stringify({ sessionToken: "galaxia_ss_s", user: { id: "u" } }), { status: 200 });
         }
         if (url.endsWith("/api/devices/enroll")) {
           return new Response(JSON.stringify({ nodeId: "d", nodeToken: "ton_nt_n", wsUrl: "wss://x/ws/nodes" }), { status: 200 });
@@ -299,7 +299,7 @@ describe("AuthManager", () => {
       });
       await mgr.startBrowserSignIn();
       const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
-      await mgr.handleDeepLink(`ton618://auth/callback?code=code1234&nonce=${nonce}`);
+      await mgr.handleDeepLink(`galaxia://auth/callback?code=code1234&nonce=${nonce}`);
       assert.equal(mgr.isSignedIn(), true, c.name);
 
       const res = await mgr.signOut();
@@ -315,7 +315,7 @@ describe("AuthManager", () => {
 
 describe("AuthManager device enrollment (TON-143)", () => {
   it("adopts the CLI service for this server instead of enrolling a second device", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-adopt-"));
+    const dir = mkdtempSync(join(tmpdir(), "galaxia-auth-adopt-"));
     try {
       const { daemon, connectCalls } = createFakeDaemon();
       const adoptCalls: string[] = [];
@@ -330,7 +330,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
       const fakeFetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/api/auth/desktop/exchange")) {
-          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u1" } }), { status: 200 });
+          return new Response(JSON.stringify({ sessionToken: "galaxia_ss_s", user: { id: "u1" } }), { status: 200 });
         }
         if (url.endsWith("/api/devices")) {
           // Personal devices of other people are not listed to the caller (server rule).
@@ -354,7 +354,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
       });
       await mgr.startBrowserSignIn();
       const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
-      const res = await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+      const res = await mgr.handleDeepLink(`galaxia://auth/callback?code=goodcode&nonce=${nonce}`);
       assert.equal(res.ok, true);
       assert.deepEqual(adoptCalls, ["wss://ton618.ai-skills.sh/ws/nodes"]);
       assert.deepEqual(adoptable, [false]);
@@ -369,7 +369,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
   });
 
   it("declining stops asking, and sign-out removes the desktop's service", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-decline-"));
+    const dir = mkdtempSync(join(tmpdir(), "galaxia-auth-decline-"));
     try {
       const { daemon } = createFakeDaemon();
       let removed = 0;
@@ -379,7 +379,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
       const fakeFetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/api/auth/desktop/exchange")) {
-          return new Response(JSON.stringify({ sessionToken: "ton_ss_s", user: { id: "u1" } }), { status: 200 });
+          return new Response(JSON.stringify({ sessionToken: "galaxia_ss_s", user: { id: "u1" } }), { status: 200 });
         }
         if (url.endsWith("/api/auth/logout")) {
           return new Response(JSON.stringify({ revoked: true }), { status: 200 });
@@ -398,7 +398,7 @@ describe("AuthManager device enrollment (TON-143)", () => {
       });
       await mgr.startBrowserSignIn();
       const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
-      await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+      await mgr.handleDeepLink(`galaxia://auth/callback?code=goodcode&nonce=${nonce}`);
       assert.equal(mgr.getConnection().enrollPending, true);
       mgr.declineEnroll();
       assert.equal(mgr.getConnection().enrollPending, undefined);

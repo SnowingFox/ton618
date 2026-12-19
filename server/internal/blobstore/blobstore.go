@@ -1,6 +1,6 @@
 // Package blobstore stores content-addressed blobs and manifests for portable checkpoints,
 // prebuild artifacts and large tool outputs. LocalFS today; R2/S3 later behind the same
-// interface (TON618_BLOB_DRIVER=local|r2).
+// interface (GALAXIA_BLOB_DRIVER=local|r2).
 package blobstore
 
 import (

@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { SideSheetPresentation } from "@ton618/ui";
+import type { SideSheetPresentation } from "@galaxia/ui";
 
 /** Phones: side views and task lists open full screen like a pushed page. */
 export const THREAD_PHONE_QUERY = "(max-width: 639.98px)";

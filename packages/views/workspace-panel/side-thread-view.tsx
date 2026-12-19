@@ -16,8 +16,8 @@ import {
   type ModelCatalogEntry,
   type Thread,
   type TurnAttachment,
-} from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { cn, toast } from "@galaxia/ui";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
@@ -199,7 +199,7 @@ export function SideThreadView({
       <div
         data-slot="side-thread-view"
         data-side-thread-id={sideThreadId}
-        className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
+        className={cn("galaxia-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       >
         <SideThreadDivider parent={parent} onOpenParent={onOpenParent} />
         {isLoading && !stream ? (

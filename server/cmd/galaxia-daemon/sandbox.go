@@ -26,7 +26,7 @@ const (
 )
 
 func init() {
-	registerCommand("sandbox", "Run inside a cloud sandbox (configured from TON618_* environment; never self-updates)", runSandboxMode)
+	registerCommand("sandbox", "Run inside a cloud sandbox (configured from GALAXIA_* environment; never self-updates)", runSandboxMode)
 }
 
 // sandboxEnv is sandbox mode's configuration, set by the server through the provider's exec.
@@ -43,31 +43,31 @@ type sandboxEnv struct {
 func loadSandboxEnv(getenv func(string) string) (sandboxEnv, error) {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	env := sandboxEnv{
-		ServerWS:    get("TON618_SERVER_WS"),
-		Token:       get("TON618_NODE_TOKEN"),
-		NodeID:      get("TON618_NODE_ID"),
-		SandboxID:   get("TON618_SANDBOX_ID"),
-		RequestID:   get("TON618_REQUEST_ID"),
-		WorkspaceID: get("TON618_WORKSPACE_ID"),
-		Root:        get("TON618_SANDBOX_ROOT"),
+		ServerWS:    get("GALAXIA_SERVER_WS"),
+		Token:       get("GALAXIA_NODE_TOKEN"),
+		NodeID:      get("GALAXIA_NODE_ID"),
+		SandboxID:   get("GALAXIA_SANDBOX_ID"),
+		RequestID:   get("GALAXIA_REQUEST_ID"),
+		WorkspaceID: get("GALAXIA_WORKSPACE_ID"),
+		Root:        get("GALAXIA_SANDBOX_ROOT"),
 	}
 	if env.ServerWS == "" {
-		return env, fmt.Errorf("TON618_SERVER_WS is required")
+		return env, fmt.Errorf("GALAXIA_SERVER_WS is required")
 	}
 	if env.SandboxID == "" && strings.HasPrefix(env.NodeID, "sandbox-") {
 		env.SandboxID = strings.TrimPrefix(env.NodeID, "sandbox-")
 	}
 	if env.NodeID == "" {
 		if env.SandboxID == "" {
-			return env, fmt.Errorf("TON618_NODE_ID or TON618_SANDBOX_ID is required")
+			return env, fmt.Errorf("GALAXIA_NODE_ID or GALAXIA_SANDBOX_ID is required")
 		}
 		env.NodeID = "sandbox-" + env.SandboxID
 	}
 	if !strings.HasPrefix(env.NodeID, "sandbox-") {
-		return env, fmt.Errorf("TON618_NODE_ID %q is not a sandbox node id (sandbox-<id>)", env.NodeID)
+		return env, fmt.Errorf("GALAXIA_NODE_ID %q is not a sandbox node id (sandbox-<id>)", env.NodeID)
 	}
 	if env.Token == "" {
-		return env, fmt.Errorf("TON618_NODE_TOKEN is required (the server issues a scoped sandbox token)")
+		return env, fmt.Errorf("GALAXIA_NODE_TOKEN is required (the server issues a scoped sandbox token)")
 	}
 	if env.WorkspaceID == "" {
 		env.WorkspaceID = "default"
@@ -84,7 +84,7 @@ func loadSandboxEnv(getenv func(string) string) (sandboxEnv, error) {
 func sandboxSelfUpdates() bool { return false }
 
 func runSandboxMode(args []string) int {
-	fs := flag.NewFlagSet("ton618-daemon sandbox", flag.ContinueOnError)
+	fs := flag.NewFlagSet("galaxia-daemon sandbox", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	socketPath := fs.String("socket", node.DaemonSocketPath(), "Unix socket for local helpers (credential)")
 	if err := fs.Parse(args); err != nil {
@@ -103,7 +103,7 @@ func runSandboxMode(args []string) int {
 	}
 	// Agent processes inherit the daemon's environment: they must not see the node token (the
 	// daemon keeps it in memory for reconnects) or the request id plumbing.
-	_ = os.Unsetenv("TON618_NODE_TOKEN")
+	_ = os.Unsetenv("GALAXIA_NODE_TOKEN")
 	// Belt and braces for TON-198: nothing in this process may start the self-updater.
 	_ = os.Setenv(autoUpdateEnv, "0")
 	logger := newLogger()

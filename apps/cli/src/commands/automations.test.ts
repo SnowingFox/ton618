@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Automation, AutomationRun, ThreadWakeup } from '@ton618/core/protocol';
+import type { Automation, AutomationRun, ThreadWakeup } from '@galaxia/core/protocol';
 import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
@@ -16,7 +16,7 @@ const AUTO: Automation = {
   instructions: 'Sweep open PRs',
   targetKind: 'captain',
   captainId: BOT_ID,
-  captainTitle: 'ton618',
+  captainTitle: 'galaxia',
   threadMode: 'single',
   runAs: { userId: 'u-1', name: 'Owner' },
   enabled: true,
@@ -69,7 +69,7 @@ describe('rendering', () => {
   test('list shows schedule, state and next run', () => {
     const out = stripAnsi(formatAutomationList([AUTO, { ...AUTO, id: 'b', name: 'Release notes', enabled: false, approval: 'pending', nextRunAt: undefined }], NOW, false));
     expect(out).toContain('aa98cc70  Daily PR sweep  on');
-    expect(out).toContain('Weekdays at 9:00 AM Asia/Shanghai · @ton618 · next in 13h 0m · 19 runs/30d $6.18');
+    expect(out).toContain('Weekdays at 9:00 AM Asia/Shanghai · @galaxia · next in 13h 0m · 19 runs/30d $6.18');
     expect(out).toContain('Release notes  needs approval');
   });
 
@@ -81,17 +81,17 @@ describe('rendering', () => {
   });
 });
 
-describe('ton automations', () => {
-  test('create from inside a captain: --every compiles, captain defaults to $TON618_BOT_ID, idempotency key sent', async () => {
+describe('galaxia automations', () => {
+  test('create from inside a captain: --every compiles, captain defaults to $GALAXIA_BOT_ID, idempotency key sent', async () => {
     const { runtime, output, requests } = createTestRuntime(
       ({ method, path }) => {
         if (method === 'POST' && path === '/api/automations') return { status: 201, body: { ...AUTO, approval: 'pending', enabled: false } };
         return { status: 404, body: { message: 'not found' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID }, now: () => NOW }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: BOT_ID }, now: () => NOW }
     );
     const code = await runCli(
-      ['node', 'ton', 'automations', 'create', '--name', 'Daily PR sweep', '--instructions', 'Sweep open PRs', '--every', 'weekday', '--at', '09:00', '--tz', 'Asia/Shanghai', '--mode', 'single', '--max-per-day', '2', '--run-when', 'there are open PRs'],
+      ['node', 'galaxia', 'automations', 'create', '--name', 'Daily PR sweep', '--instructions', 'Sweep open PRs', '--every', 'weekday', '--at', '09:00', '--tz', 'Asia/Shanghai', '--mode', 'single', '--max-per-day', '2', '--run-when', 'there are open PRs'],
       '/repo',
       runtime
     );
@@ -119,9 +119,9 @@ describe('ton automations', () => {
         }
         return { status: 404, body: { message: 'not found' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID }, now: () => NOW }
+      { env: { GALAXIA_BOT_ID: BOT_ID }, now: () => NOW }
     );
-    const base = ['node', 'ton', 'automations', 'create', '--name', 'Same name', '--every', 'day', '--at', '09:00', '--tz', 'UTC'];
+    const base = ['node', 'galaxia', 'automations', 'create', '--name', 'Same name', '--every', 'day', '--at', '09:00', '--tz', 'UTC'];
     await runCli([...base, '--instructions', 'first'], '/repo', runtime);
     await runCli([...base, '--instructions', 'first'], '/repo', runtime);
     await runCli([...base, '--instructions', 'second'], '/repo', runtime);
@@ -134,16 +134,16 @@ describe('ton automations', () => {
     const { runtime, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'POST' && path === `/api/threads/${THREAD_ID}/wakeups`) return { status: 201, body: { id: 'w', threadId: THREAD_ID, fireAt: '2026-12-16T12:30:00Z', message: 'x', source: 'timer', status: 'pending', createdAt: NOW.toISOString() } };
       return { status: 404, body: { message: 'not found' } };
-    }, { env: { TON618_THREAD_ID: THREAD_ID }, now: () => NOW });
-    expect(await runCli(['node', 'ton', 'wake', 'in', '30min', '--message', 'x'], '/repo', runtime)).toBe(0);
+    }, { env: { GALAXIA_THREAD_ID: THREAD_ID }, now: () => NOW });
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '30min', '--message', 'x'], '/repo', runtime)).toBe(0);
     expect((requests.at(-1)?.body as { fireAt: string }).fireAt).toBe('2026-12-16T12:30:00Z');
-    expect(await runCli(['node', 'ton', 'wake', 'in', '2hours', '--message', 'x'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '2hours', '--message', 'x'], '/repo', runtime)).toBe(0);
     expect((requests.at(-1)?.body as { fireAt: string }).fireAt).toBe('2026-12-16T14:00:00Z');
   });
 
   test('create needs a schedule unless --manual-only', async () => {
-    const { runtime, output } = createTestRuntime(() => ({ status: 201, body: AUTO }), { env: { TON618_BOT_ID: BOT_ID }, now: () => NOW });
-    const code = await runCli(['node', 'ton', 'automations', 'create', '--name', 'x', '--instructions', 'y'], '/repo', runtime);
+    const { runtime, output } = createTestRuntime(() => ({ status: 201, body: AUTO }), { env: { GALAXIA_BOT_ID: BOT_ID }, now: () => NOW });
+    const code = await runCli(['node', 'galaxia', 'automations', 'create', '--name', 'x', '--instructions', 'y'], '/repo', runtime);
     expect(code).not.toBe(0);
     expect(output.stderr + output.stdout).toContain('Add a schedule');
   });
@@ -157,15 +157,15 @@ describe('ton automations', () => {
       if (method === 'GET' && path === `/api/automations/${AID}/runs`) return { body: [run] };
       return { status: 404, body: { message: 'not found' } };
     }, { now: () => NOW });
-    expect(await runCli(['node', 'ton', 'automations', 'run', 'aa98'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'automations', 'run', 'aa98'], '/repo', runtime)).toBe(0);
     expect(stripAnsi(output.stdout)).toContain('Run started in TH-1');
-    expect(await runCli(['node', 'ton', 'automations', 'disable', 'aa98'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'automations', 'disable', 'aa98'], '/repo', runtime)).toBe(0);
     expect(requests.find((r) => r.method === 'PATCH')?.body).toEqual({ enabled: false });
-    expect(await runCli(['node', 'ton', 'automations', 'runs', 'aa98', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'automations', 'runs', 'aa98', '--json'], '/repo', runtime)).toBe(0);
   });
 });
 
-describe('ton wake', () => {
+describe('galaxia wake', () => {
   const WAKE: ThreadWakeup = {
     id: 'w-1111',
     threadId: THREAD_ID,
@@ -181,18 +181,18 @@ describe('ton wake', () => {
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'POST' && path === `/api/threads/${THREAD_ID}/wakeups`) return { status: 201, body: WAKE };
       return { status: 404, body: { message: 'not found' } };
-    }, { env: { TON618_THREAD_ID: THREAD_ID }, now: () => NOW });
-    expect(await runCli(['node', 'ton', 'wake', 'in', '2h', '--message', 'Check the deploy'], '/repo', runtime)).toBe(0);
+    }, { env: { GALAXIA_THREAD_ID: THREAD_ID }, now: () => NOW });
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '2h', '--message', 'Check the deploy'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ fireAt: '2026-12-16T14:00:00Z', message: 'Check the deploy' });
     expect(stripAnsi(output.stdout)).toContain('Wake-up set for 2026-12-16T14:00:00Z (in 2h 0m) on TH-9');
   });
 
   test('refuses more than 7 days and less than a minute, and needs a message', async () => {
-    const { runtime, output } = createTestRuntime(() => ({ status: 201, body: WAKE }), { env: { TON618_THREAD_ID: THREAD_ID }, now: () => NOW });
-    expect(await runCli(['node', 'ton', 'wake', 'in', '8d', '--message', 'x'], '/repo', runtime)).not.toBe(0);
+    const { runtime, output } = createTestRuntime(() => ({ status: 201, body: WAKE }), { env: { GALAXIA_THREAD_ID: THREAD_ID }, now: () => NOW });
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '8d', '--message', 'x'], '/repo', runtime)).not.toBe(0);
     expect(output.stderr + output.stdout).toContain('at most 7 days');
-    expect(await runCli(['node', 'ton', 'wake', 'in', '30s', '--message', 'x'], '/repo', runtime)).not.toBe(0);
-    expect(await runCli(['node', 'ton', 'wake', 'in', '2h'], '/repo', runtime)).not.toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '30s', '--message', 'x'], '/repo', runtime)).not.toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wake', 'in', '2h'], '/repo', runtime)).not.toBe(0);
   });
 
   test('at HH:MM uses --tz; list and cancel', async () => {
@@ -201,12 +201,12 @@ describe('ton wake', () => {
       if (method === 'GET' && path === '/api/wakeups') return { body: [WAKE] };
       if (method === 'DELETE' && path === '/api/wakeups/w-1111') return { status: 204, body: null };
       return { status: 404, body: { message: 'not found' } };
-    }, { env: { TON618_THREAD_ID: THREAD_ID }, now: () => NOW });
-    expect(await runCli(['node', 'ton', 'wake', 'at', '09:00', '--tz', 'Asia/Shanghai', '--message', 'Standup'], '/repo', runtime)).toBe(0);
+    }, { env: { GALAXIA_THREAD_ID: THREAD_ID }, now: () => NOW });
+    expect(await runCli(['node', 'galaxia', 'wake', 'at', '09:00', '--tz', 'Asia/Shanghai', '--message', 'Standup'], '/repo', runtime)).toBe(0);
     expect((requests.at(-1)?.body as { fireAt: string }).fireAt).toBe('2026-12-17T01:00:00Z');
-    expect(await runCli(['node', 'ton', 'wake', 'list'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wake', 'list'], '/repo', runtime)).toBe(0);
     expect(stripAnsi(output.stdout)).toContain('w-1111  TH-9  in 2h 0m');
-    expect(await runCli(['node', 'ton', 'wake', 'cancel', 'w-1111'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'wake', 'cancel', 'w-1111'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.method).toBe('DELETE');
   });
 });

@@ -51,7 +51,7 @@ var ServerVersion = "0.2.1"
 // -ldflags -X); /api/health reports it so a deploy can tell the new binary is serving.
 var ServerRevision = ""
 
-// Server groups all HTTP & WebSocket handlers for ton618-server.
+// Server groups all HTTP & WebSocket handlers for galaxia-server.
 type Server struct {
 	cfg         config.Config
 	db          *db.DB
@@ -115,7 +115,7 @@ type Server struct {
 	googleOAuth *auth.GoogleOAuth
 	mailer      auth.Mailer
 	otpSvc      *auth.OTPService
-	passwordSvc *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
+	passwordSvc *auth.PasswordService // GALAXIA_PASSWORD_SIGNIN (TON-189); nil = off
 	kv          kv.Store
 	flowState   *kv.Memory
 
@@ -180,7 +180,7 @@ type Dependencies struct {
 	// hooks left nil on TelemetryQuery are filled from DB.
 	TelemetryQuery *telemetry.Query
 
-	// W3: dev environments, versions, .ton618/setup.json sync and prebuilds (nil = 503).
+	// W3: dev environments, versions, .galaxia/setup.json sync and prebuilds (nil = 503).
 	Envs *envs.Service
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	Machines *lifecycle.Controller
@@ -272,12 +272,12 @@ func NewServer(deps Dependencies) *Server {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
 	s.mailer = auth.NewMailer(deps.Config.Email)
-	// Email-code sign-in (TON618_EMAIL_SIGNIN): without the OTP service no code is generated,
+	// Email-code sign-in (GALAXIA_EMAIL_SIGNIN): without the OTP service no code is generated,
 	// stored, mailed or logged, and /api/auth/email/* are not mounted (404).
 	if on, _ := deps.Config.EmailSignIn(); on && deps.DB != nil && s.authSvc != nil {
 		s.otpSvc = auth.NewOTPService(deps.DB, s.authSvc, s.mailer, s.kvValues())
 	}
-	// Password sign-in (TON618_PASSWORD_SIGNIN, testing only): without the service the
+	// Password sign-in (GALAXIA_PASSWORD_SIGNIN, testing only): without the service the
 	// /api/auth/password/* routes are not mounted (404) and providers reports password:false.
 	if deps.Config.PasswordSignIn && deps.DB != nil && s.authSvc != nil {
 		s.passwordSvc = auth.NewPasswordService(deps.DB, s.kvValues(), s.kvCounters(), deps.Config.PasswordAllowlist)
@@ -604,13 +604,13 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 }
 
 // officialGatewayBaseURL is the official gateway as reached from this server's host
-// (TON618_PUBLIC_URL, else the listen address); the coordinator rewrites it per target.
+// (GALAXIA_PUBLIC_URL, else the listen address); the coordinator rewrites it per target.
 func (s *Server) officialGatewayBaseURL() string {
 	return ServerBaseURL(s.cfg) + "/gateway/official"
 }
 
 // ServerBaseURL is the base URL clients on this host use to reach the server:
-// TON618_PUBLIC_URL, else the listen address with wildcard hosts as 127.0.0.1.
+// GALAXIA_PUBLIC_URL, else the listen address with wildcard hosts as 127.0.0.1.
 func ServerBaseURL(cfg config.Config) string {
 	if pub := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"); pub != "" {
 		return pub
@@ -942,7 +942,7 @@ func (s *Server) Router() http.Handler {
 		s.mountMachineRoutes(api)
 		// TON-203: Cloud sandboxes
 		s.mountCloudRoutes(api)
-		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
+		// Developer mock sign-in (GALAXIA_DEV_AUTH=1 only; see handlers_dev_auth.go)
 		if s.devAuth {
 			s.mountDevAuthRoutes(api)
 		}
@@ -976,7 +976,7 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)
 		api.Post("/connectors/{id}/test", s.handleTestConnector)
-		// Desktop browser (runs in the ton618 desktop app; driven by `ton browser ...`)
+		// Desktop browser (runs in the galaxia desktop app; driven by `galaxia browser ...`)
 		api.Get("/browser/status", s.handleBrowserStatus)
 		api.Get("/browser/tabs", s.handleListBrowserTabs)
 		api.Post("/browser/tabs", s.handleOpenBrowserTab)
@@ -1288,7 +1288,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 }
 
 // officialForCaller keeps only the Official models the caller has operator supply for when
-// ton618-gateway serves Official: makers with no supply for the caller's tier are hidden (not
+// galaxia-gateway serves Official: makers with no supply for the caller's tier are hidden (not
 // listed disabled). The aggregated discovery is shared across callers, so this copies it.
 func (s *Server) officialForCaller(ctx context.Context, disc *provider.AggregatedDiscovery, workspaceID, userID string) *provider.AggregatedDiscovery {
 	if s.modelGateway == nil || !s.modelGateway.RemoteOfficialConfigured() {

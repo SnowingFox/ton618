@@ -8,8 +8,8 @@ import {
   usePlatform,
   usePreferences,
   useThemeStore,
-} from "@ton618/core";
-import { applyDiffColorMode, applyThemeMode } from "@ton618/ui";
+} from "@galaxia/core";
+import { applyDiffColorMode, applyThemeMode } from "@galaxia/ui";
 
 /**
  * Synchronizes local Zustand theme/composer state with server preferences,

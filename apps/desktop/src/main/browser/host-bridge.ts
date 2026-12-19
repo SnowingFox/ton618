@@ -2,7 +2,7 @@
  * Desktop <-> server bridge for the built-in browser.
  *
  * Main keeps a WebSocket open to `<server>/ws/browser-host` and registers as the browser
- * host. The server forwards `ton browser ...` requests `{id, op, tabId?, args}`; the bridge
+ * host. The server forwards `galaxia browser ...` requests `{id, op, tabId?, args}`; the bridge
  * runs them on the BrowserManager and answers `{id, ok, result}` or `{id, ok: false, error}`.
  * Tab list changes are pushed as `{type: "tabs", tabs}`. Reconnects with backoff.
  *
@@ -25,7 +25,7 @@ export interface BrowserHostBridgeOptions {
   platform?: string;
   onStatus?: (status: { connected: boolean; error?: string }) => void;
   /**
-   * `Authorization` header value for the host socket (e.g. `Bearer ton_ls_…`), read on every
+   * `Authorization` header value for the host socket (e.g. `Bearer galaxia_ls_…`), read on every
    * connect; undefined sends none. The server decides whose browser this is from it.
    */
   authorization?: () => string | undefined;
@@ -146,7 +146,7 @@ export class BrowserHostBridge {
       if (this.socket !== socket) return;
       this.send({
         type: "hello",
-        name: hostname() || "ton618 desktop",
+        name: hostname() || "galaxia desktop",
         platform: this.options.platform ?? process.platform,
         version: this.options.appVersion,
         tabs: this.options.executor.list(),
@@ -177,7 +177,7 @@ export class BrowserHostBridge {
       if (this.socket !== socket) return;
       this.socket = null;
       const replaced = event.code === CLOSE_REPLACED;
-      this.setConnected(false, replaced ? "another ton618 desktop app took over the browser" : undefined);
+      this.setConnected(false, replaced ? "another galaxia desktop app took over the browser" : undefined);
       if (replaced) this.log("replaced by another browser host");
       this.scheduleReconnect(replaced ? REPLACED_RETRY_MS : undefined);
     });

@@ -1,6 +1,6 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared"
 import { ArrowUpRight } from "lucide-react"
-import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
+import { GalaxiaMark } from "@galaxia/ui/icons/galaxia-mark"
 
 import { APP_URL, GITHUB_URL } from "./shared"
 
@@ -9,8 +9,8 @@ export function baseOptions(): BaseLayoutProps {
     nav: {
       title: (
         <span className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
-          <Ton618Mark size={20} className="text-fd-foreground" />
-          <span>ton618</span>
+          <GalaxiaMark size={20} className="text-fd-foreground" />
+          <span>galaxia</span>
           <span className="hidden rounded-md px-1.5 py-px text-[11px] font-medium text-fd-muted-foreground shadow-[0_0_0_1px_var(--color-fd-border)] sm:inline">
             Docs
           </span>
@@ -23,7 +23,7 @@ export function baseOptions(): BaseLayoutProps {
           href={APP_URL}
           className="ms-2 me-1 inline-flex h-7 shrink-0 items-center gap-1 self-center rounded-full bg-fd-primary px-2.5 text-[12.5px] font-medium text-fd-primary-foreground transition-opacity hover:opacity-85"
         >
-          Open ton618
+          Open galaxia
           <ArrowUpRight className="size-3.5" />
         </a>
       ),

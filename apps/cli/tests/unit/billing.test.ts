@@ -4,11 +4,11 @@ import type {
   BillingPlan,
   BillingUsageReport,
   LedgerEntry,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { parseUsdToMicros } from '../../src/commands/billing';
 import { formatMicros } from '../../src/ui/format';
-import { apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const plans: BillingPlan[] = [
@@ -140,10 +140,10 @@ describe('money and amounts', () => {
   });
 });
 
-describe('ton billing', () => {
+describe('galaxia billing', () => {
   test('account is the default and shows plan, period, usage, balance', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('billing'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing'), '/repo', runtime)).toBe(0);
     expect(requests.map((r) => r.path)).toEqual(['/api/billing/account']);
     const text = plain(output.stdout);
     expect(text).toContain('Plan:            Pro (pro)  $200.00/mo');
@@ -155,7 +155,7 @@ describe('ton billing', () => {
     expect(text).toContain('Out of credits:  no');
 
     output.stdout = '';
-    expect(await runCli(ton('billing', 'account', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'account', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(account);
   });
 
@@ -163,7 +163,7 @@ describe('ton billing', () => {
     const { runtime, output } = createTestRuntime(() => ({
       body: { ...account, outOfCredits: true, balanceMicros: -1_000_000 },
     }));
-    expect(await runCli(ton('billing'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Out of credits:  yes');
     expect(text).toContain('Balance:         -$1.00');
@@ -172,20 +172,20 @@ describe('ton billing', () => {
 
   test('plans are sorted with the current plan marked', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('billing', 'plans'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'plans'), '/repo', runtime)).toBe(0);
     const lines = plain(output.stdout).split('\n');
     expect(lines[2]).toMatch(/^free\s+Free\s+\$0\.00\s+0\s+\$0\.00\s+4 GB\s+small\s+30$/);
     expect(lines[3]).toMatch(/^pro \*\s+Pro\s+\$200\.00\s+12,000\s+\$100\.00\s+64 GB\s+ultra\s+600$/);
 
     output.stdout = '';
-    expect(await runCli(ton('billing', 'plans', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'plans', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(plans);
   });
 
   test('usage passes from/to/groupBy and validates --group-by', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
-      await runCli(ton('billing', 'usage', '--from', '2026-12-01', '--to', '2026-12-10', '--group-by', 'machine'), '/repo', runtime)
+      await runCli(galaxia('billing', 'usage', '--from', '2026-12-01', '--to', '2026-12-10', '--group-by', 'machine'), '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       path: '/api/billing/usage',
@@ -197,14 +197,14 @@ describe('ton billing', () => {
 
     output.stderr = '';
     const before = requests.length;
-    expect(await runCli(ton('billing', 'usage', '--group-by', 'week'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('billing', 'usage', '--group-by', 'week'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--group-by must be one of day, model, machine, thread, member (got "week")');
     expect(requests.length).toBe(before);
   });
 
   test('ledger passes --limit and colours credits/debits', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('billing', 'ledger', '--limit', '2'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'ledger', '--limit', '2'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ path: '/api/billing/ledger', query: '?limit=2' });
     const text = plain(output.stdout);
     expect(text).toMatch(/42\s+1h ago\s+topup\s+external\s+\$25\.00\s+-\s+-\s+December/);
@@ -213,7 +213,7 @@ describe('ton billing', () => {
 
   test('topup converts dollars to micros; plan validates the id', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('billing', 'topup', '25.50', '--note', 'Dec'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'topup', '25.50', '--note', 'Dec'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
       path: '/api/admin/billing/topup',
@@ -221,28 +221,28 @@ describe('ton billing', () => {
     });
     expect(plain(output.stdout)).toContain('Added $25.50. Balance is now $37.84.');
 
-    expect(await runCli(ton('billing', 'plan', 'free', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('billing', 'plan', 'free', '--json'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/billing/plan', body: { planId: 'free' } });
 
     output.stderr = '';
-    expect(await runCli(ton('billing', 'plan', 'gold'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('billing', 'plan', 'gold'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('planId must be one of free, lite, pro, max, enterprise (got "gold")');
     output.stderr = '';
-    expect(await runCli(ton('billing', 'topup'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton billing topup <usd>');
+    expect(await runCli(galaxia('billing', 'topup'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia billing topup <usd>');
   });
 
   test('403 on admin actions and 402 out_of_credits get hints; missing API is explained', async () => {
     const forbidden = createTestRuntime(() => apiError(403, 'forbidden', 'admin only'));
-    expect(await runCli(ton('billing', 'topup', '5'), '/repo', forbidden.runtime)).toBe(1);
+    expect(await runCli(galaxia('billing', 'topup', '5'), '/repo', forbidden.runtime)).toBe(1);
     expect(forbidden.output.stderr).toContain('Permission denied: admin only.');
 
     const broke = createTestRuntime(() => apiError(402, 'out_of_credits', 'your workspace is out of credits'));
-    expect(await runCli(ton('billing', 'plan', 'pro'), '/repo', broke.runtime)).toBe(1);
-    expect(broke.output.stderr).toContain('an admin can add credits with `ton billing topup <usd>`');
+    expect(await runCli(galaxia('billing', 'plan', 'pro'), '/repo', broke.runtime)).toBe(1);
+    expect(broke.output.stderr).toContain('an admin can add credits with `galaxia billing topup <usd>`');
 
     const missing = createTestRuntime(() => missingEndpoint());
-    expect(await runCli(ton('billing'), '/repo', missing.runtime)).toBe(1);
-    expect(missing.output.stderr).toContain('This ton618-server has no billing API');
+    expect(await runCli(galaxia('billing'), '/repo', missing.runtime)).toBe(1);
+    expect(missing.output.stderr).toContain('This galaxia-server has no billing API');
   });
 });

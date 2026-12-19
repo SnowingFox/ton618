@@ -80,7 +80,7 @@ func (s *Server) checkOutcomeBudgets(ctx context.Context) {
 func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	o := st.Outcome
 	b, _ := s.outcomeBudgetNow(ctx, st, time.Now())
-	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "galaxia"})
 	// An automatic top-up request ("Budget used up") is stale once spend is below the total again
 	// (a link was removed, a new cycle started): withdraw it, keep any request the captain made
 	// (TON-185).
@@ -117,7 +117,7 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 			}
 		}
 		s.wakeCaptainOnBudget(o, fmt.Sprintf("%s paused: the budget is used up ($%.2f of $%.2f). Stop starting crew work for it. "+
-			"If more is worth it, ask once with `ton outcomes budget %s request <usd> --reason '...'`; the owner decides on the card.",
+			"If more is worth it, ask once with `galaxia outcomes budget %s request <usd> --reason '...'`; the owner decides on the card.",
 			o.Code, b.SpentUSD, b.TotalUSD, o.Code))
 		s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
 	case outcomeShouldResume(o.Status, b):

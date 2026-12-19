@@ -1,4 +1,4 @@
-import type { BotStackLayer, CaptainCard, Thread } from '@ton618/core/protocol';
+import type { BotStackLayer, CaptainCard, Thread } from '@galaxia/core/protocol';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 import type { CAC } from 'cac';
@@ -11,7 +11,7 @@ import {
   resolveProjectId,
   resolveTargetId,
   resolveThreadId,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import {
   formatRelativeTime,
@@ -33,7 +33,7 @@ export const formatCaptainListText = (
   const dim = (s: string) => (colorize ? pc.dim(s) : s);
 
   if (captains.length === 0) {
-    return `${bold('Bots (0):')}\n  (no bots yet: ton bots create --name <name>)`;
+    return `${bold('Bots (0):')}\n  (no bots yet: galaxia bots create --name <name>)`;
   }
 
   const rows = captains.map((c) => {
@@ -116,13 +116,13 @@ export const formatCrewListText = (
   const behind = layers.filter((l) => l.needsRestack);
   if (behind.length > 0) {
     lines.push(
-      `${behind.length} layer${behind.length === 1 ? '' : 's'} behind ${behind.length === 1 ? 'its parent' : 'their parents'} (${behind.map((l) => l.branch).join(', ')}): restack with \`ton prs restack\` in that worktree, or \`ton threads tell <id> "restack on <parent>"\`. Shape: \`ton prs stack\`.`
+      `${behind.length} layer${behind.length === 1 ? '' : 's'} behind ${behind.length === 1 ? 'its parent' : 'their parents'} (${behind.map((l) => l.branch).join(', ')}): restack with \`galaxia prs restack\` in that worktree, or \`galaxia threads tell <id> "restack on <parent>"\`. Shape: \`galaxia prs stack\`.`
     );
   }
   return lines.join('\n');
 };
 
-/** Text for `ton bots show`: who the bot is, where its home is, and its crew. */
+/** Text for `galaxia bots show`: who the bot is, where its home is, and its crew. */
 export const formatBotShowText = (
   bot: CaptainCard,
   colorize: boolean,
@@ -145,7 +145,7 @@ export const formatBotShowText = (
 };
 
 /** Read a local text file for a flag like `--soul-file` (`-` reads stdin). */
-export const readTextFile = (path: string, runtime: TonCommandRuntime): string => {
+export const readTextFile = (path: string, runtime: GalaxiaCommandRuntime): string => {
   const resolved = path === '-' ? 0 : isAbsolute(path) ? path : resolvePath(runtime.cwd, path);
   try {
     return readFileSync(resolved, 'utf-8');
@@ -159,7 +159,7 @@ export const readTextFile = (path: string, runtime: TonCommandRuntime): string =
 export const runCaptainsCommand = async (
   args: string[],
   options: CaptainsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -203,7 +203,7 @@ export const runCaptainsCommand = async (
       const name = options.name?.trim() || rest[0]?.trim();
       if (!name) {
         throw new SilentError(
-          'Usage: ton bots create --name <name> [--description <text>] [--soul-file <path>] [--message <text>]'
+          'Usage: galaxia bots create --name <name> [--description <text>] [--soul-file <path>] [--message <text>]'
         );
       }
       const projectId = options.project
@@ -312,7 +312,7 @@ export const runCaptainsCommand = async (
       const rawThreadId = rest[0];
       if (!rawThreadId) {
         throw new SilentError(
-          'Usage: ton bots recruit <threadId> [botId]'
+          'Usage: galaxia bots recruit <threadId> [botId]'
         );
       }
       const captainId = await resolveCaptainRef(
@@ -343,7 +343,7 @@ export const runCaptainsCommand = async (
       const rawThreadId = rest[0];
       if (!rawThreadId) {
         throw new SilentError(
-          'Usage: ton bots release <threadId> [botId]'
+          'Usage: galaxia bots release <threadId> [botId]'
         );
       }
       const captainId = await resolveCaptainRef(
@@ -372,14 +372,14 @@ export const runCaptainsCommand = async (
 
     default:
       throw new SilentError(
-        `Unknown bots subcommand "${subcommand}". Usage: ton bots <list|show|create|update|crew|recruit|release>`
+        `Unknown bots subcommand "${subcommand}". Usage: galaxia bots <list|show|create|update|crew|recruit|release>`
       );
   }
 };
 
 export const registerCaptainsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(
@@ -389,7 +389,7 @@ export const registerCaptainsCommand = (
     .alias('captains')
     .alias('captain')
     .alias('cap')
-    .usage('ton bots <list|show|create|update|crew|recruit|release> [...args]')
+    .usage('galaxia bots <list|show|create|update|crew|recruit|release> [...args]')
     .option('--name <name>', 'Bot display name (create, update)')
     .option('--description <text>', 'What the bot is for (create, update)')
     .option('--soul-file <path>', 'Seed SOUL.md from a local file (create)')

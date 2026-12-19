@@ -42,7 +42,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
-import type { Ton618ApiClient } from "../api/client";
+import type { GalaxiaApiClient } from "../api/client";
 import { createHoverIntent, type HoverIntent } from "./hover-intent";
 import { useAuthMe } from "./github";
 import { threadAccess, type ThreadAccess } from "./thread-access";
@@ -1434,7 +1434,7 @@ export interface RewindTurnVariables {
  * rewind is removed from the transcript by the rewind itself (TON-128).
  */
 export function rewindTurnMutationOptions(
-  api: Pick<Ton618ApiClient, "rewindTurn">,
+  api: Pick<GalaxiaApiClient, "rewindTurn">,
   queryClient: QueryClient,
   getOptions: () => UseRewindTurnOptions | undefined,
 ): MutationOptions<RewindTurnResult, Error, RewindTurnVariables> {

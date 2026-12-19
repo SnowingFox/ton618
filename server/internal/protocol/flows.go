@@ -135,7 +135,7 @@ type FlowStepIdle struct {
 	Released bool `json:"released,omitempty"`
 }
 
-// FlowProgress counts steps by issue status (the Flows tab and `ton flows list` show it).
+// FlowProgress counts steps by issue status (the Flows tab and `galaxia flows list` show it).
 type FlowProgress struct {
 	Total      int `json:"total"`
 	Done       int `json:"done"`
@@ -211,7 +211,7 @@ const (
 	FlowEventDeclined     FlowEventKind = "proposal_declined"
 )
 
-// FlowEventStepIdle: ton618 nudged the captain about an idle step (one per idle window, TON-205).
+// FlowEventStepIdle: galaxia nudged the captain about an idle step (one per idle window, TON-205).
 const FlowEventStepIdle FlowEventKind = "step_idle"
 
 // FlowProposalState is a proposal's lifecycle.

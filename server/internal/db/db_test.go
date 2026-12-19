@@ -98,7 +98,7 @@ func TestSeedLocalDefaultsAndRepositories(t *testing.T) {
 		WorkspaceID:    db.DefaultWorkspaceID,
 		TargetID:       db.DefaultLocalTargetID,
 		Name:           "Test Project",
-		Cwd:            "/tmp/ton618-test-proj",
+		Cwd:            "/tmp/galaxia-test-proj",
 		DefaultBranch:  "main",
 		DefaultHarness: protocol.HarnessClaudeCode,
 	})

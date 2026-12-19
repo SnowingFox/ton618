@@ -1,4 +1,4 @@
-import type { InviteLinkInfo } from "@ton618/core";
+import type { InviteLinkInfo } from "@galaxia/core";
 
 /**
  * /invite#<token> (TON-197): someone opened a workspace invite link. The token lives only in
@@ -7,7 +7,7 @@ import type { InviteLinkInfo } from "@ton618/core";
  * (return=/invite) never carries it and a reload or an OAuth redirect still finds it.
  */
 export const INVITE_LINK_PATH = "/invite";
-export const INVITE_TOKEN_STORAGE_KEY = "ton618.inviteLinkToken";
+export const INVITE_TOKEN_STORAGE_KEY = "galaxia.inviteLinkToken";
 
 const TOKEN_RE = /^inv_[A-Za-z0-9_-]{32}$/;
 

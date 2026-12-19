@@ -364,7 +364,7 @@ func crewStackNote(ev crewWakeEvent) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "[stack] " + strings.Join(parts, "; ") + " (restack: `ton prs restack`)"
+	return "[stack] " + strings.Join(parts, "; ") + " (restack: `galaxia prs restack`)"
 }
 
 // SetCrewWakeDebounce overrides the coalescing debounce window for crew-to-bot auto-wakes.
@@ -819,7 +819,7 @@ func formatIssueCommentWakeMessage(issue protocol.Issue, comment protocol.IssueC
 	}
 	sb.WriteString(" — " + author + " commented:\n")
 	sb.WriteString(body)
-	sb.WriteString("\n\nReply directly on the issue with `ton issues comment ")
+	sb.WriteString("\n\nReply directly on the issue with `galaxia issues comment ")
 	if ref != "" {
 		sb.WriteString(ref)
 	} else {

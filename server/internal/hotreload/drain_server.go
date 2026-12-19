@@ -481,7 +481,7 @@ func writePeerErr(w http.ResponseWriter, status int, code, msg string) {
 }
 
 // PeerSenderHeader carries the sending user's id (turn.SenderFrom) to a draining peer.
-const PeerSenderHeader = "X-Ton618-Peer-Sender"
+const PeerSenderHeader = "X-Galaxia-Peer-Sender"
 
 func writePeerTurnErr(w http.ResponseWriter, err error) {
 	switch {

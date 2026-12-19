@@ -1,4 +1,4 @@
-import type { GitFileStatus, TargetFileEntry } from "@ton618/core";
+import type { GitFileStatus, TargetFileEntry } from "@galaxia/core";
 
 export interface FileTreeNode {
   /** Relative path from workspace root (e.g. `packages/views/thread/turn-view.tsx`). */

@@ -34,7 +34,7 @@ import {
   type Project,
   type ProjectCommit,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Badge,
   Button,
@@ -63,7 +63,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   HARNESS_META,
   HARNESS_ORDER,
@@ -672,7 +672,7 @@ function ProjectSettingsTab({
         <SettingsCard>
           <SettingsRow
             title="Delete project"
-            description="Removes the project registration from Ton618. Local files and git history on disk are never deleted."
+            description="Removes the project registration from Galaxia. Local files and git history on disk are never deleted."
             control={
               <Button
                 type="button"
@@ -694,7 +694,7 @@ function ProjectSettingsTab({
           <DialogHeader>
             <DialogTitle>Delete {project.name}?</DialogTitle>
             <DialogDescription>
-              Removes this project registration from Ton618. Local files, git
+              Removes this project registration from Galaxia. Local files, git
               history, and existing thread records are never deleted.
             </DialogDescription>
           </DialogHeader>

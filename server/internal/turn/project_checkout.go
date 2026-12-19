@@ -213,7 +213,7 @@ func (p checkoutProgress) report(phase, step string, pct *int) {
 // checkoutOptions carry what ensureProjectCheckout needs beyond the project.
 type checkoutOptions struct {
 	// device: a user's own device (paired desktop, SSH devbox, embedded local node). New clones
-	// go to ~/.ton618/workbench/<owner>/<repo>; otherwise (cloud machines) to <root>/<name>.
+	// go to ~/.galaxia/workbench/<owner>/<repo>; otherwise (cloud machines) to <root>/<name>.
 	device bool
 	// recorded is a path recorded for this project on this target earlier ("" if none).
 	recorded string
@@ -236,7 +236,7 @@ type checkoutResult struct {
 
 // ensureProjectCheckoutOnTarget makes sure the project's repository is checked out on a target
 // other than the project's own and returns its path there. On a cloud machine that is
-// /workspace/<name>; on a device a recorded checkout, else ~/.ton618/workbench/<owner>/<repo>
+// /workspace/<name>; on a device a recorded checkout, else ~/.galaxia/workbench/<owner>/<repo>
 // (an existing clone at the old $HOME/<name> location is kept and recorded, never moved).
 // A missing checkout is cloned on the project's default branch (with git's progress); an
 // existing one is verified to be a clone of RepoURL and fetched (best effort).
@@ -374,7 +374,7 @@ func (c *Coordinator) cachedProjectCheckout(tgtCfg protocol.ExecutionTarget, pro
 // <name>-<id prefix> when another repository owns <name>.
 //
 // Device: the recorded path when it still holds the repository; else
-// ~/.ton618/workbench/<owner>/<repo> when it holds it; else an existing clone at the old
+// ~/.galaxia/workbench/<owner>/<repo> when it holds it; else an existing clone at the old
 // location (<root>/<name> or its -<id> variant), kept in place; else a fresh clone into the
 // workbench (its -<id> variant when the workbench path is taken by something else).
 func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project, opts checkoutOptions) (checkoutResult, error) {
@@ -387,8 +387,8 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		}
 		wb := protocol.WorkbenchCheckoutRel(project)
 		cands = append(cands,
-			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb), kind: candWorkbench, contained: true},
-			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb+"-"+checkoutIDSuffix(project)), kind: candWorkbenchAlt, contained: true},
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".galaxia/workbench/"+wb), kind: candWorkbench, contained: true},
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".galaxia/workbench/"+wb+"-"+checkoutIDSuffix(project)), kind: candWorkbenchAlt, contained: true},
 			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(name), kind: candLegacy},
 			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(alt), kind: candLegacy},
 		)
@@ -426,7 +426,7 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		case "occupied":
 			reasons = append(reasons, fmt.Sprintf("%s exists and is not a git repository", pr.dest))
 		case "escaped":
-			reasons = append(reasons, fmt.Sprintf("%s is a symbolic link or resolves outside ~/.ton618/workbench", pr.dest))
+			reasons = append(reasons, fmt.Sprintf("%s is a symbolic link or resolves outside ~/.galaxia/workbench", pr.dest))
 		}
 		if dest != "" {
 			break
@@ -458,7 +458,7 @@ const (
 type checkoutCandidate struct {
 	expr string // shell expression for the path ("$HOME/..." / "$root/..." / a quoted path)
 	kind candidateKind
-	// contained: the path must resolve inside ~/.ton618/workbench (no symlinked destination or
+	// contained: the path must resolve inside ~/.galaxia/workbench (no symlinked destination or
 	// parent pointing elsewhere, e.g. at another member's checkout on a shared device).
 	contained bool
 }
@@ -475,9 +475,9 @@ func probeCheckouts(ctx context.Context, tgt target.ExecutionTarget, cands []che
 	var b strings.Builder
 	b.WriteString(`root="$HOME"
 if [ -d ` + pref + ` ] && [ -w ` + pref + ` ]; then root=` + pref + `; fi
-# The workbench is <physical ~/.ton618>/workbench; a symlinked workbench dir is never followed.
+# The workbench is <physical ~/.galaxia>/workbench; a symlinked workbench dir is never followed.
 wb=""
-if wbase=$(cd -- "$HOME/.ton618" 2>/dev/null && pwd -P) && [ ! -L "$HOME/.ton618/workbench" ]; then wb="$wbase/workbench"; fi
+if wbase=$(cd -- "$HOME/.galaxia" 2>/dev/null && pwd -P) && [ ! -L "$HOME/.galaxia/workbench" ]; then wb="$wbase/workbench"; fi
 inside_wb() {
   r=$(cd -- "$1" 2>/dev/null && pwd -P) || return 1
   case "$r/" in "$wb"/*) return 0 ;; esac

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, ChevronDown, ShieldOff } from "lucide-react";
-import type { PermissionMode } from "@ton618/core";
+import type { PermissionMode } from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useIsMobile } from "./use-is-mobile";
 
 interface PermissionModeOption {

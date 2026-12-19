@@ -1,15 +1,15 @@
 import type { HelpCommand } from './types';
 
 const FLOWS_NOTE =
-  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step. Keep each step true (done/cancelled when finished or dropped, needs_you only while waiting on the owner, todo + note + `ton wake` when waiting on later data); a step idle for 12h gets the captain one `[flow stale]` wake.";
+  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`galaxia flows propose`) and note progress on their own step. Keep each step true (done/cancelled when finished or dropped, needs_you only while waiting on the owner, todo + note + `galaxia wake` when waiting on later data); a step idle for 12h gets the captain one `[flow stale]` wake.";
 
 const FLOWS_WORKFLOW =
-  "Workflow: owner asks for something with several parts -> `ton flows create '<title>' --step ...` (quotes their message) -> `ton issues create` + `ton threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -> crew note progress on their own step and propose plan changes (`ton flows propose`) -> the captain accepts or declines (`ton flows accept|decline`) -> `ton flows note` keeps the one-line summary current -> `ton flows close`.";
+  "Workflow: owner asks for something with several parts -> `galaxia flows create '<title>' --step ...` (quotes their message) -> `galaxia issues create` + `galaxia threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -> crew note progress on their own step and propose plan changes (`galaxia flows propose`) -> the captain accepts or declines (`galaxia flows accept|decline`) -> `galaxia flows note` keeps the one-line summary current -> `galaxia flows close`.";
 
 export const FLOWS_GROUP_COMMAND: HelpCommand = {
   name: 'flows',
   description: `${FLOWS_NOTE}\n${FLOWS_WORKFLOW}`,
-  usageText: 'ton flows <list|show|create|apply|step|note|rename|close|events> [...args] [options]',
+  usageText: 'galaxia flows <list|show|create|apply|step|note|rename|close|events> [...args] [options]',
   subcommands: [
     ['flows list [--all] [--captain <id|me>]', "Active flows with a progress bar (inside a captain or crew: that captain's)"],
     ['flows show <FL-n>', 'Lane graph of a flow: steps, forks and joins, links, notes'],
@@ -50,7 +50,7 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Listing & creating',
       options: [
-        ['--captain <id|me>', 'Captain whose flows to list or draw (default: $TON618_BOT_ID, or the crew thread\'s captain)'],
+        ['--captain <id|me>', 'Captain whose flows to list or draw (default: $GALAXIA_BOT_ID, or the crew thread\'s captain)'],
         ['--all', 'Include finished flows (list)'],
         ['--state <s>', 'active | done | cancelled | finished | all (list)'],
         ["--request '<text>'", "The owner's request to quote (create)"],
@@ -63,22 +63,22 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
       title: 'Draw a plan with a fork and a join',
       examples: [
         [
-          "ton flows create 'Safari login fix' --step repro:'Reproduce in Safari 18' --step 'fix<repro:Restore return URL' --step 'cookies<repro:Compare session cookies' --step 'land<fix,cookies:Review & land'",
+          "galaxia flows create 'Safari login fix' --step repro:'Reproduce in Safari 18' --step 'fix<repro:Restore return URL' --step 'cookies<repro:Compare session cookies' --step 'land<fix,cookies:Review & land'",
           'Four steps: repro first, then fix and cookies in parallel, then land.',
         ],
-        ['ton threads create --crew --issue TON-88 --flow FL-3 --step fix --worktree --message "Fix TON-88"', 'Put a crew thread on the fix step (links TH and TON-88 to it).'],
-        ['ton flows show FL-3', 'See the lane graph with live status.'],
+        ['galaxia threads create --crew --issue TON-88 --flow FL-3 --step fix --worktree --message "Fix TON-88"', 'Put a crew thread on the fix step (links TH and TON-88 to it).'],
+        ['galaxia flows show FL-3', 'See the lane graph with live status.'],
       ],
     },
     {
       title: 'Crew and captain keep it current',
       examples: [
-        ["ton flows step set FL-3 cookies --status needs_you --note 'Waiting on a staging account'", 'Captain: the step needs the owner, with the reason.'],
-        ["ton flows propose FL-3 'Split e2e per browser' --detail 'Firefox needs its own clipboard shim'", 'Crew: ask the captain to change the plan.'],
-        ['ton flows accept FL-3 abcdef12', 'Captain: apply the proposal.'],
-        ["ton flows step add FL-3 private:'Private browsing' --after repro --before land", 'Splice a new parallel step into the plan.'],
-        ["ton flows note FL-3 'Fix merged; cookies still blocked on staging'", 'Update the summary line the owner reads first.'],
-        ['ton flows close FL-3', 'Close it once the work landed.'],
+        ["galaxia flows step set FL-3 cookies --status needs_you --note 'Waiting on a staging account'", 'Captain: the step needs the owner, with the reason.'],
+        ["galaxia flows propose FL-3 'Split e2e per browser' --detail 'Firefox needs its own clipboard shim'", 'Crew: ask the captain to change the plan.'],
+        ['galaxia flows accept FL-3 abcdef12', 'Captain: apply the proposal.'],
+        ["galaxia flows step add FL-3 private:'Private browsing' --after repro --before land", 'Splice a new parallel step into the plan.'],
+        ["galaxia flows note FL-3 'Fix merged; cookies still blocked on staging'", 'Update the summary line the owner reads first.'],
+        ['galaxia flows close FL-3', 'Close it once the work landed.'],
       ],
     },
   ],
@@ -87,9 +87,9 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     'Draw a flow when a request has several steps or parallel crew; one-step asks need no flow.',
     'Flows accept FL-n, their id, or a bare number. Steps are addressed by key.',
     'Status is an issue status, taken from links: the linked issue (done, in_review, …), its crew thread (running -> in_progress; waiting on the owner or crashed -> needs_you), else todo. A todo step shows as waiting until everything before it is done.',
-    'A step that sits in progress or needs_you with nothing moving for 12 hours (TON618_FLOW_STALE_AFTER), or whose crew was released, shows a quiet "idle 14h" and its captain gets one `[flow stale]` wake to settle it. The server never changes the status itself.',
+    'A step that sits in progress or needs_you with nothing moving for 12 hours (GALAXIA_FLOW_STALE_AFTER), or whose crew was released, shows a quiet "idle 14h" and its captain gets one `[flow stale]` wake to settle it. The server never changes the status itself.',
     "Only the captain and the owner change the plan; crew of that captain may propose and note progress on their own step. Agents can close or cancel a flow but not delete it.",
-    'Aliases: "flow", "fl" (e.g. `ton fl show 3`).',
+    'Aliases: "flow", "fl" (e.g. `galaxia fl show 3`).',
   ],
 };
 

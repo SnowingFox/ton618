@@ -1,15 +1,15 @@
 import type { HelpCommand } from './types';
 
 const AUTOMATIONS_NOTE =
-  'An automation is a stored prompt that runs on a schedule (cron in an IANA timezone, at most every 5 minutes, DST-safe) or once at a time, and on demand (Run now). It runs as its owner, with their access and models. A captain automation wakes the captain (one standing thread) or starts a crew thread per run; a project automation starts a project thread per run or reuses one. Runs missed while ton618 was down fold into one run; over --max-per-day a run is recorded as skipped. Every run is a normal thread turn.';
+  'An automation is a stored prompt that runs on a schedule (cron in an IANA timezone, at most every 5 minutes, DST-safe) or once at a time, and on demand (Run now). It runs as its owner, with their access and models. A captain automation wakes the captain (one standing thread) or starts a crew thread per run; a project automation starts a project thread per run or reuses one. Runs missed while galaxia was down fold into one run; over --max-per-day a run is recorded as skipped. Every run is a normal thread turn.';
 
 const AUTOMATIONS_AGENT =
-  'Captains: when your owner wants something done on a schedule, confirm the name, schedule and instructions with them first, then `ton automations create`. Created from a turn, it waits for your owner to approve it in ton618 and stays off until then.';
+  'Captains: when your owner wants something done on a schedule, confirm the name, schedule and instructions with them first, then `galaxia automations create`. Created from a turn, it waits for your owner to approve it in galaxia and stays off until then.';
 
 export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
   name: 'automations',
   description: `${AUTOMATIONS_NOTE}\n${AUTOMATIONS_AGENT}`,
-  usageText: 'ton automations <list|show|create|update|run|test|enable|disable|delete|runs> [...args] [options]',
+  usageText: 'galaxia automations <list|show|create|update|run|test|enable|disable|delete|runs> [...args] [options]',
   subcommands: [
     ['automations list [--captain <id|me>] [--project <id>] [--all] [--mine]', "Automations (inside a captain: that captain's), with schedule, state and next run"],
     ['automations show <id>', 'Settings, instructions and the latest runs'],
@@ -51,18 +51,18 @@ export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Create',
       examples: [
-        ["ton automations create --name 'Daily PR sweep' --instructions 'Sweep open PRs, nudge stale ones, post a summary' --every weekday --at 09:00 --tz Asia/Shanghai --mode single --max-per-day 2", 'Weekdays at 9:00 in the captain\'s own thread.'],
-        ["ton automations create --name 'Weekly dependency audit' --project ton618 --instructions 'Open one issue per risky upgrade' --cron '30 10 * * 1'", 'Mondays 10:30, a new project thread per run.'],
-        ["ton automations create --name 'Check the deploy' --instructions 'Verify prod health' --once 18:00", 'Once today at 18:00 (tomorrow if that passed).'],
+        ["galaxia automations create --name 'Daily PR sweep' --instructions 'Sweep open PRs, nudge stale ones, post a summary' --every weekday --at 09:00 --tz Asia/Shanghai --mode single --max-per-day 2", 'Weekdays at 9:00 in the captain\'s own thread.'],
+        ["galaxia automations create --name 'Weekly dependency audit' --project galaxia --instructions 'Open one issue per risky upgrade' --cron '30 10 * * 1'", 'Mondays 10:30, a new project thread per run.'],
+        ["galaxia automations create --name 'Check the deploy' --instructions 'Verify prod health' --once 18:00", 'Once today at 18:00 (tomorrow if that passed).'],
       ],
     },
     {
       title: 'Operate',
       examples: [
-        ['ton automations list', 'What runs when, and what is next.'],
-        ['ton automations runs aa98cc70', 'Run history, skipped runs with their reason.'],
-        ['ton automations run aa98cc70', 'Run it now.'],
-        ['ton automations disable aa98cc70', 'Pause it.'],
+        ['galaxia automations list', 'What runs when, and what is next.'],
+        ['galaxia automations runs aa98cc70', 'Run history, skipped runs with their reason.'],
+        ['galaxia automations run aa98cc70', 'Run it now.'],
+        ['galaxia automations disable aa98cc70', 'Pause it.'],
       ],
     },
   ],
@@ -78,7 +78,7 @@ export const WAKE_GROUP_COMMAND: HelpCommand = {
   name: 'wake',
   description:
     "Set a reminder for yourself: this thread is woken with your message at that time, as a quiet \"Reminder you set\" row in the transcript. While it waits, the thread's last line says \"Waiting until …\" with a Stop button. At most 7 days out. Use it when you promise to check back later (a deploy, a CI run, an answer you are waiting for), then end your turn.",
-  usageText: 'ton wake <in|at|list|cancel> [...args] [options]',
+  usageText: 'galaxia wake <in|at|list|cancel> [...args] [options]',
   subcommands: [
     ["wake in <2h|30m|1d|1h30m> --message '...'", 'Wake this thread after a duration'],
     ["wake at <HH:MM|RFC3339> [--tz <IANA>] --message '...'", 'Wake this thread at a time (HH:MM = the next such time)'],
@@ -89,9 +89,9 @@ export const WAKE_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Check back later',
       examples: [
-        ["ton wake in 2h --message 'Check the TON-163 deploy: health, smoke, error rate'", 'Wake this thread in two hours.'],
-        ["ton wake at 09:00 --tz Asia/Shanghai --message 'Post the standup summary'", 'Wake it at the next 9:00 in Shanghai.'],
-        ['ton wake list', 'What this thread is waiting for.'],
+        ["galaxia wake in 2h --message 'Check the TON-163 deploy: health, smoke, error rate'", 'Wake this thread in two hours.'],
+        ["galaxia wake at 09:00 --tz Asia/Shanghai --message 'Post the standup summary'", 'Wake it at the next 9:00 in Shanghai.'],
+        ['galaxia wake list', 'What this thread is waiting for.'],
       ],
     },
   ],

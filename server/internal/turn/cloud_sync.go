@@ -28,9 +28,9 @@ type CloudSyncStore interface {
 }
 
 // CloudImportedGitNote replaces CloudPushNote when local work was carried into the sandbox via
-// a git bundle overlay: ton618 saves changes back to the server instead of auto-pushing to the
+// a git bundle overlay: galaxia saves changes back to the server instead of auto-pushing to the
 // user's remote without approval.
-const CloudImportedGitNote = "## Cloud sandbox (carried local work)\nThis thread runs in a disposable cloud sandbox seeded with local commits and edits from the user's device. Changes are saved back to ton618 at the end of each turn and before the sandbox ends; do not push temporary branches to the remote unless the user asks."
+const CloudImportedGitNote = "## Cloud sandbox (carried local work)\nThis thread runs in a disposable cloud sandbox seeded with local commits and edits from the user's device. Changes are saved back to galaxia at the end of each turn and before the sandbox ends; do not push temporary branches to the remote unless the user asks."
 
 func (c *Coordinator) cloudSyncReady() (CloudSyncStore, blobstore.Store, *cloudsync.Uploader, bool) {
 	ss, ok := c.store.(CloudSyncStore)
@@ -83,7 +83,7 @@ func (c *Coordinator) resolveSandboxSyncNode(ctx context.Context, thread protoco
 	}
 	cs, ok := rt.(node.CloudSyncRuntime)
 	if !ok {
-		return nil, errors.New("sandbox daemon does not support cloud folder sync (update ton618-daemon)")
+		return nil, errors.New("sandbox daemon does not support cloud folder sync (update galaxia-daemon)")
 	}
 	return cs, nil
 }
@@ -960,7 +960,7 @@ func buildFolderBrief(sandboxDir, projectName, deviceName string, s cloudsync.Su
 			b.WriteString(fmt.Sprintf(" (uploaded %s ago)", formatAge(time.Since(*uploadedAt))))
 		}
 	}
-	b.WriteString(". The local git repository in this sandbox is a baseline commit used only to track changes and has no remote; do not try to push. Your edits are saved back to ton618 at the end of each turn and before the sandbox ends.")
+	b.WriteString(". The local git repository in this sandbox is a baseline commit used only to track changes and has no remote; do not try to push. Your edits are saved back to galaxia at the end of each turn and before the sandbox ends.")
 	if s.Secrets > 0 {
 		b.WriteString(fmt.Sprintf(" %d %s stayed on the device.", s.Secrets, plural(s.Secrets, "secret file", "secret files")))
 	}

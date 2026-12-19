@@ -40,7 +40,7 @@ export type LarkAccessMode = "members" | "allowlist";
 /** A bot's access policy. The server checks every message against it. */
 export interface LarkAccessPolicy {
   mode: LarkAccessMode;
-  /** ton618 user ids (workspace members) allowed in `allowlist` mode. */
+  /** galaxia user ids (workspace members) allowed in `allowlist` mode. */
   people: string[];
   /** Lark chat ids (oc_…) whose members are allowed in `allowlist` mode. */
   groups: string[];
@@ -51,7 +51,7 @@ export interface LarkAccessPolicy {
 export interface GitHubConnectorConfig {
   /** `owner/repo` entries. */
   repos: string[];
-  /** Word that summons the bot, default `@ton618`. */
+  /** Word that summons the bot, default `@galaxia`. */
   triggerWord: string;
   /** GitHub logins allowed to trigger the bot (defaults to the server's `gh` login). */
   allowedLogins: string[];
@@ -135,7 +135,7 @@ export interface ConversationMessage {
   id: string;
   conversationId: string;
   direction: "in" | "out";
-  /** external (a person in the chat) | bot (the captain) | owner (sent from ton618) | connector (a notice). */
+  /** external (a person in the chat) | bot (the captain) | owner (sent from galaxia) | connector (a notice). */
   senderKind: "external" | "bot" | "owner" | "connector" | string;
   senderId?: string;
   senderName?: string;
@@ -163,7 +163,7 @@ export interface IntegrationConversation extends ExternalConversation {
   issuesToday: number;
   crewThreadIds?: string[];
   issueCodes?: string[];
-  /** DM: the ton618 account the sender linked, a hint next to their Lark name. */
+  /** DM: the galaxia account the sender linked, a hint next to their Lark name. */
   linkedUserName?: string;
   /** AppLink that opens the chat in Feishu/Lark. */
   openUrl?: string;
@@ -249,7 +249,7 @@ export interface ConnectorTestResult {
 /** Body of `POST /api/connectors/lark/register`: start a QR setup of a new Feishu/Lark bot. */
 export interface LarkRegistrationInput {
   region: LarkDomain;
-  /** ton618 bot (Captain thread) that answers the new Feishu bot's messages. */
+  /** galaxia bot (Captain thread) that answers the new Feishu bot's messages. */
   botId: string;
   /** Connector name; defaults to the bot name Feishu reports. */
   name?: string;
@@ -328,7 +328,7 @@ export interface ConnectorReplyFile {
   data: string;
 }
 
-/** A Lark user linked to a ton618 account on one connector. */
+/** A Lark user linked to a galaxia account on one connector. */
 export interface ConnectorIdentity {
   id: string;
   /** Lark open_id (specific to this bot's app). */
@@ -374,7 +374,7 @@ export type LarkBindVerifyStatus =
 /**
  * The Feishu/Lark check behind a binding link (TON-131): the member approves a sign-in for the
  * bot's app on `verifyUrl`, and the account Lark names must be the one the link was sent to.
- * Then ("approved") the member confirms linking that Lark account to their own ton618 account.
+ * Then ("approved") the member confirms linking that Lark account to their own galaxia account.
  * `POST …/bind/{token}/verify` starts it, `POST …/verify/{id}` polls it, `…/confirm` links.
  */
 export interface LarkBindVerify {
@@ -384,7 +384,7 @@ export interface LarkBindVerify {
   userCode?: string;
   expiresAt?: string;
   intervalMs?: number;
-  /** When approved: the Lark name that approved, and the ton618 account it would run as. */
+  /** When approved: the Lark name that approved, and the galaxia account it would run as. */
   larkName?: string;
   account?: string;
   /** When linked. */

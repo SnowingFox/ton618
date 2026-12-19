@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, createDefaultQueryClient, type PlatformAdapter } from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+import { CoreProvider, createDefaultQueryClient, type PlatformAdapter } from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { WorkspacePanel } from "./workspace-panel";
 

@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { ThreadStatus } from "@ton618/core";
-import { DotGridLoader, cn } from "@ton618/ui";
+import type { ThreadStatus } from "@galaxia/core";
+import { DotGridLoader, cn } from "@galaxia/ui";
 import { getThreadStatusMeta } from "../common/format";
 
 export type FleetBucket = "working" | "waiting" | "attention" | "idle";

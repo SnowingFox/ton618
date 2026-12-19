@@ -24,18 +24,18 @@ import (
 //
 //  1. Only people (never other apps), and in groups only messages that @-mention the bot.
 //  2. Commands (/help, /issue) are answered by the connector itself and never reach the bot.
-//  3. The sender must be linked to a ton618 user who is still a member of the connector's
+//  3. The sender must be linked to a galaxia user who is still a member of the connector's
 //     workspace. An unlinked sender gets a one-time link in a direct message; it works only for
-//     them: the person who opens it signs in to ton618, then to Feishu/Lark for this bot's app,
+//     them: the person who opens it signs in to galaxia, then to Feishu/Lark for this bot's app,
 //     and the account Lark confirms must be the sender (TON-131). Then the message that
-//     triggered the link is delivered. A link is never moved to another ton618 account; /unlink
+//     triggered the link is delivered. A link is never moved to another galaxia account; /unlink
 //     removes it. Linked senders who left the workspace get a polite refusal.
 //  4. A direct chat is one conversation, a group chat is one conversation, and a topic inside a
 //     group is a conversation of its own. Each runs in its own integration thread under the
 //     captain (TON-75), never in the captain's main chat. In groups the bot also sees the group's
 //     recent messages as read-only context. A paused conversation is logged but not answered.
 //  5. The bot's turn sees the Lark ids (chat_id, chat_type, message_id, thread_id,
-//     sender_open_id), images as attachments, and files by key (`ton connectors file`).
+//     sender_open_id), images as attachments, and files by key (`galaxia connectors file`).
 //  6. A "Typing" reaction sits on the sender's message until the bot replies.
 
 const (
@@ -60,7 +60,7 @@ const (
 	larkHandleTimeout = 30 * time.Minute
 )
 
-// LarkIdentityStore links Lark senders to ton618 users (satisfied by *db.DB).
+// LarkIdentityStore links Lark senders to galaxia users (satisfied by *db.DB).
 type LarkIdentityStore interface {
 	// LinkedUser returns the user linked to externalID on a connector ("" when none).
 	LinkedUser(ctx context.Context, connectorID, externalID string) (string, error)
@@ -83,13 +83,13 @@ type BindTokenPruner interface {
 	PruneBindTokens(ctx context.Context, maxAge time.Duration) error
 }
 
-// LarkSenderUnlinker removes a sender's link for /unlink, returning the ton618 user it pointed
+// LarkSenderUnlinker removes a sender's link for /unlink, returning the galaxia user it pointed
 // at ("" when the sender was not linked).
 type LarkSenderUnlinker interface {
 	UnlinkSender(ctx context.Context, connectorID, externalID string) (string, error)
 }
 
-// IssueCreator files ton618 issues for /issue (satisfied by the API server).
+// IssueCreator files galaxia issues for /issue (satisfied by the API server).
 type IssueCreator interface {
 	CreateIssueFromChat(ctx context.Context, c protocol.Connector, userID, title, description string) (protocol.Issue, string, error)
 }
@@ -238,7 +238,7 @@ func (r *larkRunner) handle(ctx context.Context, msg LarkMessage) error {
 	return r.m.deliverLark(ctx, r.conn, msg, userID)
 }
 
-// identify returns the ton618 user behind a message. ok=false means the message stops here (a
+// identify returns the galaxia user behind a message. ok=false means the message stops here (a
 // link was sent or the sender was refused). Every message runs the whole check again: the
 // group-chat switch, the account link, workspace membership, and the connector's access policy
 // (TON-90), so a change to any of them applies to the very next message. There is no way
@@ -267,11 +267,11 @@ func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, boo
 		return "", false, err
 	}
 	if !member {
-		r.replyNotice(ctx, msg, "Sorry, your ton618 account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
+		r.replyNotice(ctx, msg, "Sorry, your galaxia account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
 		return "", false, nil
 	}
 	if !LarkAccessAllows(policy, userID, msg) {
-		r.replyNotice(ctx, msg, "Sorry, this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
+		r.replyNotice(ctx, msg, "Sorry, this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in galaxia to add you.")
 		return "", false, nil
 	}
 	return userID, true, nil
@@ -311,12 +311,12 @@ func LarkAccessAllows(p protocol.LarkAccessPolicy, userID string, msg LarkMessag
 	return false
 }
 
-// sendBindLink DMs an unlinked sender a one-time link to connect their ton618 account. The link
+// sendBindLink DMs an unlinked sender a one-time link to connect their galaxia account. The link
 // is never posted in a group: there, the bot only says to check the direct chat.
 func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
 	base := strings.TrimRight(strings.TrimSpace(r.m.deps.PublicURL), "/")
 	if base == "" {
-		r.setNotice(fmt.Sprintf("%s wrote to the bot but is not linked, and this server has no public URL (TON618_PUBLIC_URL) to send them a link.", firstNonEmpty(msg.SenderOpen, "Someone")))
+		r.setNotice(fmt.Sprintf("%s wrote to the bot but is not linked, and this server has no public URL (GALAXIA_PUBLIC_URL) to send them a link.", firstNonEmpty(msg.SenderOpen, "Someone")))
 		return nil
 	}
 	token, hash, err := newBindToken()
@@ -334,7 +334,7 @@ func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
 	}
 	link := base + "/lark/bind?token=" + url.QueryEscape(token)
 	api := r.m.larkAPI(r.conn)
-	text := "Hi! Before I can help, link your ton618 account (one time). Open this link and sign in:\n" + link +
+	text := "Hi! Before I can help, link your galaxia account (one time). Open this link and sign in:\n" + link +
 		"\n\nThe link is only for you: it works once, expires in 15 minutes, and asks you to confirm with " + larkCloud(r.cfg.Domain) + ". I'll pick up your message as soon as you're linked."
 	body, _ := json.Marshal(map[string]string{"text": text})
 	if msg.ChatType == "p2p" {
@@ -343,7 +343,7 @@ func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
 		// A group: send the link privately (a DM by open_id) and keep the group reply generic.
 		_, err = api.Send(ctx, "open_id", msg.SenderOpen, "text", string(body))
 		if err == nil {
-			note, _ := json.Marshal(map[string]string{"text": "I sent you a direct message to link your ton618 account first."})
+			note, _ := json.Marshal(map[string]string{"text": "I sent you a direct message to link your galaxia account first."})
 			_, _ = api.Reply(ctx, msg.MessageID, "text", string(note), msg.ThreadID != "" || msg.RootID != "")
 		}
 	}
@@ -369,8 +369,8 @@ func (r *larkRunner) replyNotice(ctx context.Context, msg LarkMessage, text stri
 	}
 }
 
-// unlink answers /unlink: the sender's link to a ton618 account is removed (their next message
-// gets a new link), and that account is told in ton618.
+// unlink answers /unlink: the sender's link to a galaxia account is removed (their next message
+// gets a new link), and that account is told in galaxia.
 func (r *larkRunner) unlink(ctx context.Context, msg LarkMessage) {
 	u, ok := r.m.deps.Identities.(LarkSenderUnlinker)
 	if !ok || msg.SenderOpen == "" {
@@ -384,7 +384,7 @@ func (r *larkRunner) unlink(ctx context.Context, msg LarkMessage) {
 		return
 	}
 	if userID == "" {
-		r.replyNotice(ctx, msg, "This chat account isn't linked to a ton618 account.")
+		r.replyNotice(ctx, msg, "This chat account isn't linked to a galaxia account.")
 		return
 	}
 	r.replyNotice(ctx, msg, "Unlinked. I won't take requests from you until you link again; your next message gets a new link.")
@@ -395,7 +395,7 @@ func (r *larkRunner) unlink(ctx context.Context, msg LarkMessage) {
 }
 
 // AccountLinkEvent is the notice for userID (only them) that a chat account was linked to or
-// unlinked from their ton618 account (TON-131). via is "chat" or "settings" on unlinks.
+// unlinked from their galaxia account (TON-131). via is "chat" or "settings" on unlinks.
 func AccountLinkEvent(c protocol.Connector, userID, evType, externalName, via string) protocol.WorkspaceEvent {
 	domain, botName := "", ""
 	if c.Lark != nil {
@@ -459,12 +459,12 @@ func ParseLarkCommand(text string) (name, args string, ok bool) {
 
 // larkGenericIssueError is what the chat sees when /issue fails; the error itself goes to the
 // connector notice, never into the chat.
-const larkGenericIssueError = "Couldn't create the issue. Try again, or ask whoever manages this bot in ton618."
+const larkGenericIssueError = "Couldn't create the issue. Try again, or ask whoever manages this bot in galaxia."
 
 const larkHelpText = "Talk to me in plain language and I'll get to work. In groups, @-mention me.\n\n" +
 	"Commands:\n" +
-	"/issue <title>  Create a ton618 issue. Lines after the first become its description.\n" +
-	"/unlink  Unlink your ton618 account from this bot.\n" +
+	"/issue <title>  Create a galaxia issue. Lines after the first become its description.\n" +
+	"/unlink  Unlink your galaxia account from this bot.\n" +
 	"/help  Show this message."
 
 // command answers /help and /issue. handled=false lets other text (including unknown
@@ -615,7 +615,7 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	}
 	// Paused by the owner: log the message and say so once in the chat, without the captain.
 	in.onPaused = func() {
-		body, _ := json.Marshal(map[string]string{"text": "This conversation is paused in ton618, so I'm not answering here for now."})
+		body, _ := json.Marshal(map[string]string{"text": "This conversation is paused in galaxia, so I'm not answering here for now."})
 		if _, err := api.Reply(ctx, msg.MessageID, "text", string(body), msg.ChatType != "p2p" && msg.ThreadID != ""); err != nil {
 			m.log.Printf("connector %s: paused notice: %v", c.ID, err)
 		}
@@ -706,7 +706,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 		switch md.Kind {
 		case "image":
 			if len(images) >= larkMaxInboundImages {
-				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `ton connectors file <conversationId> %s --message %s`]", md.Key, md.Key, msg.MessageID))
+				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `galaxia connectors file <conversationId> %s --message %s`]", md.Key, md.Key, msg.MessageID))
 				continue
 			}
 			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -719,7 +719,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 			}
 			mime := imageMime(res)
 			if mime == "" || len(res.Data) > LarkMaxImageBytes {
-				files = append(files, fmt.Sprintf("[image %s (%s) not attached; fetch with `ton connectors file <conversationId> %s --message %s`]", md.Key, firstNonEmpty(mime, "unsupported type"), md.Key, msg.MessageID))
+				files = append(files, fmt.Sprintf("[image %s (%s) not attached; fetch with `galaxia connectors file <conversationId> %s --message %s`]", md.Key, firstNonEmpty(mime, "unsupported type"), md.Key, msg.MessageID))
 				continue
 			}
 			size := int64(len(res.Data))
@@ -732,7 +732,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 				Size:     &size,
 			})
 		case "file":
-			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s --message %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key, msg.MessageID))
+			files = append(files, fmt.Sprintf("[file %q key=%s: download with `galaxia connectors file <conversationId> %s --message %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key, msg.MessageID))
 		}
 	}
 	return images, files
@@ -785,13 +785,13 @@ func (m *Manager) DeliverLinkedLark(ctx context.Context, connectorID string, p L
 	}
 	// The held message faces the same access policy as any other (TON-90).
 	if !LarkAccessAllows(r.cfg.EffectiveLarkAccess(), userID, msg) {
-		r.replyNotice(ctx, msg, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
+		r.replyNotice(ctx, msg, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in galaxia to add you.")
 		return nil
 	}
 	if msg.ChatType == "p2p" {
 		linked := "You're linked"
-		if name := r.m.ton618UserProfile(ctx, userID).Name; name != "" {
-			linked += " to " + name + "'s ton618 account"
+		if name := r.m.galaxiaUserProfile(ctx, userID).Name; name != "" {
+			linked += " to " + name + "'s galaxia account"
 		}
 		r.replyNotice(ctx, msg, linked+". Working on your message now. Not you? Send /unlink.")
 	} else {
@@ -813,7 +813,7 @@ func (m *Manager) DeliverLinkedLark(ctx context.Context, connectorID string, p L
 }
 
 // NotifyLarkLinked tells a sender in a direct message that their chat account is now linked to
-// userID's ton618 account, for links that deliver no held message (DeliverLinkedLark says it
+// userID's galaxia account, for links that deliver no held message (DeliverLinkedLark says it
 // otherwise). Nothing is sent for a paused connector.
 func (m *Manager) NotifyLarkLinked(ctx context.Context, connectorID, openID, userID string) error {
 	c, err := m.deps.Store.GetConnector(ctx, connectorID)
@@ -824,8 +824,8 @@ func (m *Manager) NotifyLarkLinked(ctx context.Context, connectorID, openID, use
 		return ErrConnectorDisabled
 	}
 	text := "Your chat account is now linked"
-	if name := m.ton618UserProfile(ctx, userID).Name; name != "" {
-		text += " to " + name + "'s ton618 account"
+	if name := m.galaxiaUserProfile(ctx, userID).Name; name != "" {
+		text += " to " + name + "'s galaxia account"
 	}
 	text += ". Not you? Send /unlink."
 	body, _ := json.Marshal(map[string]string{"text": text})

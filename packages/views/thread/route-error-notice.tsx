@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AlertCircle, ArrowUpRight, KeyRound } from "lucide-react";
-import { Button, ModelName, cn, buttonVariants } from "@ton618/ui";
+import { Button, ModelName, cn, buttonVariants } from "@galaxia/ui";
 import { formatModelDisplayName } from "./thread-metrics";
 import { useOptionalNavigation } from "../navigation";
 import { openModelPicker } from "../model-picker/model-picker";
@@ -40,7 +40,7 @@ export interface RouteErrorCopy {
   calm?: boolean;
 }
 
-/** Official is ton618's own gateway: its failures never point at the user's own key. */
+/** Official is galaxia's own gateway: its failures never point at the user's own key. */
 export const OFFICIAL_UNAVAILABLE_BODY = "Official models are temporarily unavailable. Pick another model.";
 
 /** A member's message on a thread whose model is another member's personal key (TON-107). */

@@ -6,8 +6,8 @@
  */
 import * as React from "react";
 import { ArrowLeft, ChevronRight, Monitor, Server, SquareTerminal } from "lucide-react";
-import { useDevices, usePlatform, type PairedDevice } from "@ton618/core";
-import { Pill, Skeleton, cn } from "@ton618/ui";
+import { useDevices, usePlatform, type PairedDevice } from "@galaxia/core";
+import { Pill, Skeleton, cn } from "@galaxia/ui";
 import { CommandBox, usePairCommand } from "../machines/add-device-picker";
 import { DesktopDownloadCard, ThisComputerRow } from "../machines/devices-section";
 import { DeviceIllustration, type DeviceIllustrationKind } from "../machines/device-illustrations";
@@ -67,7 +67,7 @@ export function OnboardingDeviceStep({
           <ExistingDevices devices={existing} loading={devices.isLoading} />
         </>
       ) : (
-        <div key={way} className="ton-step-forward flex min-w-0 flex-col gap-4">
+        <div key={way} className="galaxia-step-forward flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"

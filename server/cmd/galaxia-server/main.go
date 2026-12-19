@@ -54,7 +54,7 @@ import (
 )
 
 func main() {
-	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
+	logger := log.New(os.Stderr, "[galaxia-server] ", log.LstdFlags)
 	execPath := hotreload.ResolveExecutable()
 	cfg := config.Load()
 	if len(os.Args) > 1 && (os.Args[1] == "seal-secrets" || os.Args[1] == "unseal-secrets") {
@@ -63,19 +63,19 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "password-user" {
 		os.Exit(runPasswordUserCommand(os.Args[2:], cfg, os.Stdin, os.Stdout, os.Stderr))
 	}
-	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
+	// Developer mock sign-in (GALAXIA_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
 	if cfg.DevAuth {
 		if err := cfg.DevAuthError(); err != nil {
-			logger.Printf("TON618_DEV_AUTH refused: %v", err)
-			logger.Printf("developer mock sign-in only runs on this computer: TON618_AUTH_MODE=jwt, a loopback TON618_ADDR and TON618_PUBLIC_URL, TON618_ENV other than production, and a database other than %q (make dev-mock)", config.LiveDatabaseName)
+			logger.Printf("GALAXIA_DEV_AUTH refused: %v", err)
+			logger.Printf("developer mock sign-in only runs on this computer: GALAXIA_AUTH_MODE=jwt, a loopback GALAXIA_ADDR and GALAXIA_PUBLIC_URL, GALAXIA_ENV other than production, and a database other than %q (make dev-mock)", config.LiveDatabaseName)
 			os.Exit(2)
 		}
-		// The machine reconciler destroys every ton618 Docker container its own database does
+		// The machine reconciler destroys every galaxia Docker container its own database does
 		// not know; a dev server sharing the Docker daemon would reap the live server's machines.
 		cfg.Machines.Enabled = false
 		cfg.MachineAddr = ""
-		logger.Printf("DEVELOPER MOCK SIGN-IN ENABLED (TON618_DEV_AUTH): /api/dev/auth/* hands out @%s sessions without credentials; machines are off on this server", config.MockEmailDomain)
+		logger.Printf("DEVELOPER MOCK SIGN-IN ENABLED (GALAXIA_DEV_AUTH): /api/dev/auth/* hands out @%s sessions without credentials; machines are off on this server", config.MockEmailDomain)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if created, err := db.CreateDatabaseIfMissing(ctx, cfg.DatabaseURL); err != nil {
 			logger.Printf("warning: could not create the dev database %q: %v", config.DatabaseName(cfg.DatabaseURL), err)
@@ -108,7 +108,7 @@ func main() {
 		if machineLn == nil {
 			ln, bound, err := config.ListenMachine(cfg.MachineAddr, cfg.Addr, cfg.MachineAddrFile)
 			if err != nil {
-				logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
+				logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set GALAXIA_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
 				cfg.MachineAddr = ""
 			} else {
 				machineLn, cfg.MachineAddr = ln, bound
@@ -117,14 +117,14 @@ func main() {
 		}
 	}
 
-	// W12: the local owner secret (~/.ton618/local-secret). With TON618_LOCAL_TRUST=secret
+	// W12: the local owner secret (~/.galaxia/local-secret). With GALAXIA_LOCAL_TRUST=secret
 	// (default when machines are enabled) it is the only tokenless-free way to be the local
 	// owner: containers reach loopback ports but cannot read host files.
 	var store *db.DB
 	localSecret, createdSecret, err := auth.LoadOrCreateLocalSecret(cfg.LocalSecretFile)
 	if err != nil {
 		if cfg.AuthMode == config.DefaultAuthMode && cfg.LocalTrust == config.LocalTrustSecret {
-			logger.Fatalf("local owner secret: %v (set TON618_LOCAL_SECRET_FILE to a writable path, or TON618_LOCAL_TRUST=loopback on a computer without machines)", err)
+			logger.Fatalf("local owner secret: %v (set GALAXIA_LOCAL_SECRET_FILE to a writable path, or GALAXIA_LOCAL_TRUST=loopback on a computer without machines)", err)
 		}
 		logger.Printf("warning: local owner secret unavailable: %v", err)
 	} else if createdSecret {
@@ -329,29 +329,29 @@ func main() {
 		OfficialRoutesOff: cfg.OfficialRoutesOff,
 	})
 	if !cfg.BillingEnforced {
-		logger.Printf("billing: credits not enforced (self-hosted; TON618_BILLING=on to enforce)")
+		logger.Printf("billing: credits not enforced (self-hosted; GALAXIA_BILLING=on to enforce)")
 	}
 	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
 		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
 	}
 	// Self-serve checkout never grants credits or plans without a payment, except on a
-	// developer's own loopback server with TON618_BILLING_INSTANT_TOPUP=1 (fail closed).
+	// developer's own loopback server with GALAXIA_BILLING_INSTANT_TOPUP=1 (fail closed).
 	switch {
 	case cfg.Stripe.Enabled():
 		logger.Printf("billing: Stripe Checkout enabled; credits and plans land via the signed webhook")
 	case cfg.BillingInstantTopUp && cfg.BillingInstantTopUpError() != nil:
-		logger.Printf("WARNING: TON618_BILLING_INSTANT_TOPUP ignored (%v); it only runs on a loopback development server. Billing checkout is unavailable (503) until Stripe is configured", cfg.BillingInstantTopUpError())
+		logger.Printf("WARNING: GALAXIA_BILLING_INSTANT_TOPUP ignored (%v); it only runs on a loopback development server. Billing checkout is unavailable (503) until Stripe is configured", cfg.BillingInstantTopUpError())
 	case cfg.BillingInstantTopUpEnabled():
-		logger.Printf("DEVELOPMENT BILLING (TON618_BILLING_INSTANT_TOPUP): checkout grants credits and plans without payment on this loopback server")
+		logger.Printf("DEVELOPMENT BILLING (GALAXIA_BILLING_INSTANT_TOPUP): checkout grants credits and plans without payment on this loopback server")
 	default:
 		logger.Printf("billing: no payment provider (Stripe) configured; self-serve checkout returns 503 billing_unavailable")
 	}
 	if cfg.AuthMode == "jwt" && cfg.BillingOperatorUserID() == "" {
-		logger.Printf("billing: TON618_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
+		logger.Printf("billing: GALAXIA_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
 	}
 	var secretBox *grants.SecretBox
 	// csrfSecret keys the session-bound CSRF tokens. It is derived from the persistent secret
-	// key (TON618_SECRET_KEY or the generated key file), so a deploy or restart does not
+	// key (GALAXIA_SECRET_KEY or the generated key file), so a deploy or restart does not
 	// invalidate the CSRF token of every open browser tab (TON-118, review A5).
 	var csrfSecret []byte
 	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
@@ -397,18 +397,18 @@ func main() {
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
 	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
-	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL). The
-	// deployment's own app (TON618_GITHUB_APP_*) wins over a manifest-registered one.
+	// gh login. Base URLs are overridable for tests (GALAXIA_GITHUB_API_URL/_WEB_URL). The
+	// deployment's own app (GALAXIA_GITHUB_APP_*) wins over a manifest-registered one.
 	var envGitHubApp *githubapp.StaticApp
 	if gh := cfg.GitHubApp; gh.Configured() {
 		envGitHubApp = &githubapp.StaticApp{AppID: gh.AppID, Slug: gh.Slug, ClientID: gh.ClientID, ClientSecret: gh.ClientSecret,
 			PrivateKeyPEM: gh.PrivateKey, WebhookSecret: gh.WebhookSecret, BaseURL: cfg.PublicURL}
 	} else if gh.Problem != "" {
-		logger.Printf("warning: TON618_GITHUB_APP_* ignored: %s", gh.Problem)
+		logger.Printf("warning: GALAXIA_GITHUB_APP_* ignored: %s", gh.Problem)
 	}
 	githubPlatform := githubapp.New(githubapp.Options{
 		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
-		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
+		APIBaseURL: os.Getenv("GALAXIA_GITHUB_API_URL"), WebBaseURL: os.Getenv("GALAXIA_GITHUB_WEB_URL"),
 		App: envGitHubApp, MultiTenant: cfg.AuthMode == "jwt",
 	})
 	hostGH := grants.HostNodeResolver(nodeHub, "")
@@ -429,7 +429,7 @@ func main() {
 	defer kvStore.Close()
 	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret, CSRFSecret: csrfSecret})
 	// TON-145: a turn still draining in an older generation keeps calling the gateway and the
-	// `ton` CLI here with the token that generation minted (prod has no shared kv).
+	// `galaxia` CLI here with the token that generation minted (prod has no shared kv).
 	authSvc.SetTurnTokenPeers(peerTurnTokens{peerHub})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 
@@ -520,17 +520,17 @@ func main() {
 			},
 		})
 		if modelGateway.RemoteOfficialConfigured() {
-			logger.Printf("official gateway: served by ton618-gateway at %s (operator supply only)", og.GatewayURL)
+			logger.Printf("official gateway: served by galaxia-gateway at %s (operator supply only)", og.GatewayURL)
 		} else {
-			logger.Printf("official gateway: TON618_OFFICIAL_GATEWAY_URL set but the token or principal key is missing; Official is unavailable")
+			logger.Printf("official gateway: GALAXIA_OFFICIAL_GATEWAY_URL set but the token or principal key is missing; Official is unavailable")
 		}
 	}
 	go modelGateway.Warm(context.Background())
 	officialSource.SetStatus(modelGateway.OfficialStatus)
 	if cfg.OfficialRoutesOff {
-		logger.Printf("official gateway: off (TON618_OFFICIAL_ROUTES=off); no Official models, routes or /gateway/official on this server")
+		logger.Printf("official gateway: off (GALAXIA_OFFICIAL_ROUTES=off); no Official models, routes or /gateway/official on this server")
 	} else if !modelGateway.OfficialConfigured() {
-		logger.Printf("official gateway: not configured (set TON618_OFFICIAL_UPSTREAM_URL); Official models are listed disabled")
+		logger.Printf("official gateway: not configured (set GALAXIA_OFFICIAL_UPSTREAM_URL); Official models are listed disabled")
 	}
 	// Web sign-in for subscriptions (Codex device code, Claude setup token), sealed with the
 	// server secret key and injected into harness runs.
@@ -548,14 +548,14 @@ func main() {
 	// Docker machines left from before are reaped once (containers, volumes, rows).
 	machineProviders := machines.NewRegistry()
 	go reapRetiredDockerMachines(cfg, store, nodeHub, logger)
-	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
+	// W10: Cloudflare Containers provider, only when GALAXIA_CF_WORKER_URL and GALAXIA_CF_TOKEN are set.
 	if err := cloudflare.RegisterIfEnabled(machineProviders, cfg); err != nil {
 		logger.Fatalf("failed to configure the Cloudflare machine provider: %v", err)
 	} else if cfg.Cloudflare.Enabled() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
-	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
+	// W3: blob store (portable checkpoints, local FS at GALAXIA_BLOB_DIR), dev environments +
 	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
 	// service. W2's controller consumes both through its deps:
 	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
@@ -623,17 +623,17 @@ func main() {
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
 	coordinator.SetSubscriptionCredentials(subscriptionSvc)
-	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
-	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
+	// W11: machines reach the server through the machine listener (GALAXIA_MACHINE_ADDR) or
+	// GALAXIA_PUBLIC_URL, never the main listener where local callers are the owner.
 	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
-	// Cloud machines run the server's current `ton` CLI: synced at turn start when it changed.
+	// Cloud machines run the server's current `galaxia` CLI: synced at turn start when it changed.
 	if bundle := turn.LocateCLIBundle(execPath); bundle != "" {
 		coordinator.SetCLIBundlePath(bundle)
 		if _, err := os.Stat(bundle); err != nil {
-			logger.Printf("ton CLI bundle %s not built yet (make build-cli); machines keep their image CLI until it is", bundle)
+			logger.Printf("galaxia CLI bundle %s not built yet (make build-cli); machines keep their image CLI until it is", bundle)
 		}
 	} else {
-		logger.Printf("ton CLI bundle not found (set %s); cloud machines keep the CLI baked into their image", turn.CLIBundleEnv)
+		logger.Printf("galaxia CLI bundle not found (set %s); cloud machines keep the CLI baked into their image", turn.CLIBundleEnv)
 	}
 	if machineController != nil {
 		coordinator.SetMachineGate(machineController.Gate()) // W2
@@ -791,7 +791,7 @@ func main() {
 		}
 	}()
 
-	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
+	// Reflect git changes made outside galaxia (agents running git, users in a terminal).
 	gitWatcher = gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
 	if machineController != nil {
 		// W2: never poll (and never wake) a sleeping cloud machine.
@@ -828,7 +828,7 @@ func main() {
 	apiServer.SetAutomations(automationSvc)
 	automationSvc.Start(watchCtx)
 	// TON-205: nudge captains about flow steps that sat idle (the scheduler leader only).
-	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")))
+	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("GALAXIA_FLOW_STALE_AFTER")))
 	apiServer.StartFlowIdleSweep(watchCtx)
 	if cloudSvc != nil {
 		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
@@ -854,7 +854,7 @@ func main() {
 	})
 
 	mainHandler := apiServer.Router()
-	// W12: GET /?ls=<local secret> sets the browser's ton618_ls cookie (main listener only).
+	// W12: GET /?ls=<local secret> sets the browser's galaxia_ls cookie (main listener only).
 	mainEntry := authSvc.LocalLoginHandler(mainHandler)
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
@@ -862,7 +862,7 @@ func main() {
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	// W11: machine-facing listener (TON618_MACHINE_ADDR, default port+10). Same router, but
+	// W11: machine-facing listener (GALAXIA_MACHINE_ADDR, default port+10). Same router, but
 	// only /ws/nodes, /gateway/* and /api/*, and every caller needs a token (no local owner).
 	var machineServer *http.Server
 	if machineLn != nil {
@@ -887,7 +887,7 @@ func main() {
 		logger.Printf("listening on http://%s (pid=%d inherited=%v auth=%s localTrust=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
 			cfg.Addr, os.Getpid(), inherited, cfg.AuthMode, cfg.LocalTrust, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
 		if cfg.AuthMode == config.DefaultAuthMode && localSecret != "" {
-			loginBase := strings.TrimSpace(os.Getenv("TON618_LOGIN_BASE_URL"))
+			loginBase := strings.TrimSpace(os.Getenv("GALAXIA_LOGIN_BASE_URL"))
 			if loginBase == "" {
 				loginBase = serverBaseURL
 			}
@@ -1036,7 +1036,7 @@ func main() {
 			drainCloseCtx, cancelDrainClose := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = telemetryRT.Close(drainCloseCtx)
 			cancelDrainClose()
-			logger.Printf("ton618-server (pid=%d) finished draining and exited cleanly", os.Getpid())
+			logger.Printf("galaxia-server (pid=%d) finished draining and exited cleanly", os.Getpid())
 			return
 
 		case <-sigTermCh:
@@ -1071,14 +1071,14 @@ func main() {
 			if err := telemetryRT.Close(shutCtx); err != nil {
 				logger.Printf("telemetry shutdown error: %v", err)
 			}
-			logger.Printf("ton618-server stopped cleanly")
+			logger.Printf("galaxia-server stopped cleanly")
 			return
 		}
 	}
 }
 
 func resolveServerBaseURL(addr string) string {
-	if pub := strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/"); pub != "" {
+	if pub := strings.TrimRight(strings.TrimSpace(os.Getenv("GALAXIA_PUBLIC_URL")), "/"); pub != "" {
 		return pub
 	}
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
@@ -1099,7 +1099,7 @@ func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
 	return b
 }
 
-// runSecretsCommand runs `ton618-server seal-secrets` or `unseal-secrets` (TON-108) against
+// runSecretsCommand runs `galaxia-server seal-secrets` or `unseal-secrets` (TON-108) against
 // DATABASE_URL with the server's secret key, without starting the server. seal-secrets applies
 // pending migrations and seals plaintext provider/MCP secrets (what a normal start does);
 // unseal-secrets writes sealed values back as plaintext before a rollback to a binary that
@@ -1190,11 +1190,11 @@ func (p peerTurnTokens) LookupTurnToken(ctx context.Context, hash string) (auth.
 
 // defaultDrainTimeout caps how long a draining generation waits for its turns (TON-145).
 // Turns still running then end as cancelled/server_restarted: resumable, and the UI offers
-// Retry. TON618_DRAIN_TIMEOUT overrides it (a Go duration, e.g. 45m).
+// Retry. GALAXIA_DRAIN_TIMEOUT overrides it (a Go duration, e.g. 45m).
 const defaultDrainTimeout = 30 * time.Minute
 
 func drainTimeout() time.Duration {
-	if raw := strings.TrimSpace(os.Getenv("TON618_DRAIN_TIMEOUT")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("GALAXIA_DRAIN_TIMEOUT")); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 			return d
 		}
@@ -1204,7 +1204,7 @@ func drainTimeout() time.Duration {
 
 // modelSources lists the model catalog sources. The built-in Official catalog
 // (official/<maker>/<model>, billed to workspace credits) is left out on a server with
-// TON618_OFFICIAL_ROUTES=off, so no client ever sees an Official provider there (TON-200).
+// GALAXIA_OFFICIAL_ROUTES=off, so no client ever sees an Official provider there (TON-200).
 func modelSources(cfg config.Config, byok provider.ProviderConfigLister, official provider.Source) []provider.Source {
 	sources := []provider.Source{
 		provider.NewMagpieSource(cfg.MagpieURL),

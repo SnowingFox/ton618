@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Archive, ArchiveRestore, Forward, Mail, MailOpen, Pin, PinOff, Trash2 } from "lucide-react";
-import { useSetThreadUnread, useThreadAccess, useUpdateThread, type Thread } from "@ton618/core";
+import { useSetThreadUnread, useThreadAccess, useUpdateThread, type Thread } from "@galaxia/core";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -11,7 +11,7 @@ import {
   copyText,
   toast,
   useMenuShortcuts,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 
 /** `/bots/<id>` for captains, `/threads/<id>` otherwise, on this origin. */

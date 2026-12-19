@@ -12,7 +12,7 @@ import {
   usePlatform,
   useThemeStore,
   useVerifyEmailOtp,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   BayerDitherCanvas,
   Button,
@@ -24,10 +24,10 @@ import {
   Label,
   Pill,
   Skeleton,
-  Ton618Mark,
+  GalaxiaMark,
   buttonVariants,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { signInErrorMessage } from "./github-model";
 import { SIGNIN_DOCS_URL, providerSignInError, signInLayout } from "./signin-model";
 import { MockSignInPanel } from "../devtool/mock-signin-panel";
@@ -40,10 +40,10 @@ function resolveSignInError(code: string | null | undefined): string | null {
 }
 
 /**
- * /signin: two-column TON 618 sign-in surface. GitHub and Google are the two equal choices
+ * /signin: two-column Galaxia sign-in surface. GitHub and Google are the two equal choices
  * (GitHub first); the 6-digit email code form appears only when the server offers it
- * (TON618_EMAIL_SIGNIN, see signInLayout), and the username + password form only with
- * TON618_PASSWORD_SIGNIN (a testing convenience). `desktop_nonce` hands the session to the desktop
+ * (GALAXIA_EMAIL_SIGNIN, see signInLayout), and the username + password form only with
+ * GALAXIA_PASSWORD_SIGNIN (a testing convenience). `desktop_nonce` hands the session to the desktop
  * app through every method.
  */
 export function SignInPage(): React.JSX.Element {
@@ -261,17 +261,17 @@ export function SignInPage(): React.JSX.Element {
           {/* Brand header */}
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
-              <Ton618Mark size={28} className="text-foreground" />
+              <GalaxiaMark size={28} className="text-foreground" />
               {desktopNonce && (
                 <Pill tone="outline">
                   <Monitor />
-                  <span>Signing in to TON 618 Desktop</span>
+                  <span>Signing in to Galaxia Desktop</span>
                 </Pill>
               )}
             </div>
             <div className="flex flex-col gap-1">
               <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                Sign in to TON 618
+                Sign in to Galaxia
               </h1>
               <p className="text-caption text-muted-foreground-2">
                 {desktopHandoffUrl
@@ -291,7 +291,7 @@ export function SignInPage(): React.JSX.Element {
                 </IconTile>
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="text-label font-medium text-foreground">
-                    Ready to open TON 618 Desktop
+                    Ready to open Galaxia Desktop
                   </p>
                   <p className="text-caption text-muted-foreground-2">
                     Your browser should hand off automatically. If the app did not
@@ -308,7 +308,7 @@ export function SignInPage(): React.JSX.Element {
                 })}
               >
                 <ExternalLink className="size-4" />
-                <span>Open TON 618 Desktop</span>
+                <span>Open Galaxia Desktop</span>
               </a>
               <Button
                 type="button"
@@ -389,7 +389,7 @@ export function SignInPage(): React.JSX.Element {
                 </div>
               )}
 
-              {/* Username + password (TON618_PASSWORD_SIGNIN: a testing convenience) */}
+              {/* Username + password (GALAXIA_PASSWORD_SIGNIN: a testing convenience) */}
               {hasPassword && step === "email" && (
                 <form onSubmit={(e) => void handlePasswordSignIn(e)} className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
@@ -616,11 +616,11 @@ export function SignInPage(): React.JSX.Element {
 
         <div className="relative z-10 flex max-w-md flex-col items-center gap-7 text-center">
           <div className="flex size-16 items-center justify-center rounded-2xl bg-card shadow-sheet ring-[0.5px] ring-border-2">
-            <Ton618Mark size={32} className="text-foreground" />
+            <GalaxiaMark size={32} className="text-foreground" />
           </div>
           <div className="flex flex-col items-center gap-3">
             <span className="text-micro font-medium tracking-[0.22em] text-muted-foreground-2 uppercase">
-              TON 618
+              Galaxia
             </span>
             <h2 className="text-display-sm font-semibold tracking-[-0.03em] text-balance text-foreground">
               Supermassive workspace for coding agents

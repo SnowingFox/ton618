@@ -21,11 +21,11 @@ const geistMono = localFont({
 
 export const metadata: Metadata = {
   title: {
-    template: "%s · TON 618 Docs",
-    default: "TON 618 Docs",
+    template: "%s · Galaxia Docs",
+    default: "Galaxia Docs",
   },
   description:
-    "Documentation for TON 618: run and supervise fleets of Claude Code, Codex and OpenCode agents on cloud machines, devboxes or your laptop.",
+    "Documentation for Galaxia: run and supervise fleets of Claude Code, Codex and OpenCode agents on cloud machines, devboxes or your laptop.",
 }
 
 export const viewport: Viewport = {

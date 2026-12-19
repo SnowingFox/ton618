@@ -1,26 +1,26 @@
-// Command ton618-gateway serves Official model calls from operator-owned supply in a
-// self-hosted magpie (TON-66). ton618-server forwards each Official request here with a service
+// Command galaxia-gateway serves Official model calls from operator-owned supply in a
+// self-hosted magpie (TON-66). galaxia-server forwards each Official request here with a service
 // token and a signed principal (workspace, user, tier); the gateway maps the catalog model to
-// the tier's magpie target, reserves and settles credits through ton618-server, meters usage per
+// the tier's magpie target, reserves and settles credits through galaxia-server, meters usage per
 // user, rate-limits per user and classifies errors.
 //
 // Environment:
 //
-//	TON618_GATEWAY_ADDR              listen address (default 127.0.0.1:8100)
-//	TON618_GATEWAY_TOKEN             service token (both directions with ton618-server)
-//	TON618_GATEWAY_PRINCIPAL_KEY     HMAC key of the signed principal
-//	TON618_GATEWAY_MAGPIE_URL        magpie base URL (http://10.86.0.1:3425)
-//	TON618_GATEWAY_MAGPIE_KEY_SHARED / _TEAM / _OWNER / _RO   magpie gateway keys per tier
-//	TON618_GATEWAY_SERVER_URL        ton618-server base URL (http://127.0.0.1:8000)
-//	TON618_GATEWAY_ROUTES            routes.json path
+//	GALAXIA_GATEWAY_ADDR              listen address (default 127.0.0.1:8100)
+//	GALAXIA_GATEWAY_TOKEN             service token (both directions with galaxia-server)
+//	GALAXIA_GATEWAY_PRINCIPAL_KEY     HMAC key of the signed principal
+//	GALAXIA_GATEWAY_MAGPIE_URL        magpie base URL (http://10.86.0.1:3425)
+//	GALAXIA_GATEWAY_MAGPIE_KEY_SHARED / _TEAM / _OWNER / _RO   magpie gateway keys per tier
+//	GALAXIA_GATEWAY_SERVER_URL        galaxia-server base URL (http://127.0.0.1:8000)
+//	GALAXIA_GATEWAY_ROUTES            routes.json path
 //
-// SIGHUP reloads routes.json and re-reads the env file named by TON618_GATEWAY_ENV_FILE
+// SIGHUP reloads routes.json and re-reads the env file named by GALAXIA_GATEWAY_ENV_FILE
 // (default /etc/ton618/gateway.env) for rotated magpie keys.
 //
 // SIGUSR2 is a zero-downtime binary upgrade (TON-145): the gateway starts the binary at its
 // own path (the deploy put the new one there) with the listening socket, the new process
 // takes over new connections and becomes systemd's main process, and this one finishes the
-// model streams it is serving (up to TON618_GATEWAY_DRAIN_TIMEOUT, default 30m), then exits.
+// model streams it is serving (up to GALAXIA_GATEWAY_DRAIN_TIMEOUT, default 30m), then exits.
 package main
 
 import (
@@ -42,14 +42,14 @@ import (
 )
 
 func main() {
-	logger := log.New(os.Stderr, "ton618-gateway ", log.LstdFlags|log.LUTC)
-	addr := envOr("TON618_GATEWAY_ADDR", "127.0.0.1:8100")
-	token := os.Getenv("TON618_GATEWAY_TOKEN")
-	pkey := os.Getenv("TON618_GATEWAY_PRINCIPAL_KEY")
+	logger := log.New(os.Stderr, "galaxia-gateway ", log.LstdFlags|log.LUTC)
+	addr := envOr("GALAXIA_GATEWAY_ADDR", "127.0.0.1:8100")
+	token := os.Getenv("GALAXIA_GATEWAY_TOKEN")
+	pkey := os.Getenv("GALAXIA_GATEWAY_PRINCIPAL_KEY")
 	if len(token) < 32 || len(pkey) < 32 {
-		logger.Fatal("TON618_GATEWAY_TOKEN and TON618_GATEWAY_PRINCIPAL_KEY must be set (32+ chars)")
+		logger.Fatal("GALAXIA_GATEWAY_TOKEN and GALAXIA_GATEWAY_PRINCIPAL_KEY must be set (32+ chars)")
 	}
-	routesPath := envOr("TON618_GATEWAY_ROUTES", "/opt/ton618/current/deploy/lighthouse/gateway/routes.json")
+	routesPath := envOr("GALAXIA_GATEWAY_ROUTES", "/opt/ton618/current/deploy/lighthouse/gateway/routes.json")
 	routes, err := officialgw.LoadRoutes(routesPath)
 	if err != nil {
 		logger.Fatalf("routes: %v", err)
@@ -59,13 +59,13 @@ func main() {
 		ResponseHeaderTimeout: 5 * time.Minute,
 	}}
 	gw := officialgw.New(officialgw.Config{
-		MagpieURL:    envOr("TON618_GATEWAY_MAGPIE_URL", "http://10.86.0.1:3425"),
+		MagpieURL:    envOr("GALAXIA_GATEWAY_MAGPIE_URL", "http://10.86.0.1:3425"),
 		Keys:         keysFromEnv(os.Getenv),
 		ServiceToken: token,
 		PrincipalKey: []byte(pkey),
 		Routes:       routes,
 		Ledger: &officialgw.HTTPLedger{
-			BaseURL: envOr("TON618_GATEWAY_SERVER_URL", "http://127.0.0.1:8000"), Token: token,
+			BaseURL: envOr("GALAXIA_GATEWAY_SERVER_URL", "http://127.0.0.1:8000"), Token: token,
 			Client: &http.Client{Timeout: 15 * time.Second},
 		},
 		Client: client,
@@ -81,7 +81,7 @@ func main() {
 				logger.Printf("reload: routes: %v (kept the old ones)", err)
 				continue
 			}
-			env := readEnvFile(envOr("TON618_GATEWAY_ENV_FILE", "/etc/ton618/gateway.env"))
+			env := readEnvFile(envOr("GALAXIA_GATEWAY_ENV_FILE", "/etc/ton618/gateway.env"))
 			k := keysFromEnv(func(n string) string {
 				if v, ok := env[n]; ok {
 					return v
@@ -130,7 +130,7 @@ func main() {
 				continue
 			}
 			// The successor accepts new connections; finish the streams we already serve.
-			drain := envDuration("TON618_GATEWAY_DRAIN_TIMEOUT", 30*time.Minute)
+			drain := envDuration("GALAXIA_GATEWAY_DRAIN_TIMEOUT", 30*time.Minute)
 			logger.Printf("handed the listener to pid %d; draining in-flight requests (cap %s)", pid, drain)
 			ctx, cancel := context.WithTimeout(context.Background(), drain)
 			go func() {
@@ -159,10 +159,10 @@ func envDuration(k string, def time.Duration) time.Duration {
 
 func keysFromEnv(get func(string) string) officialgw.Keys {
 	return officialgw.Keys{
-		Shared:   get("TON618_GATEWAY_MAGPIE_KEY_SHARED"),
-		Team:     get("TON618_GATEWAY_MAGPIE_KEY_TEAM"),
-		Owner:    get("TON618_GATEWAY_MAGPIE_KEY_OWNER"),
-		ReadOnly: get("TON618_GATEWAY_MAGPIE_KEY_RO"),
+		Shared:   get("GALAXIA_GATEWAY_MAGPIE_KEY_SHARED"),
+		Team:     get("GALAXIA_GATEWAY_MAGPIE_KEY_TEAM"),
+		Owner:    get("GALAXIA_GATEWAY_MAGPIE_KEY_OWNER"),
+		ReadOnly: get("GALAXIA_GATEWAY_MAGPIE_KEY_RO"),
 	}
 }
 

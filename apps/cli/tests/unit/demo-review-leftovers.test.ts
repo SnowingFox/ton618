@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { runCli } from '../../src/cli/app';
 import { keepStringFlagValues } from '../../src/cli/args';
-import { ALL_MACHINES, MACHINE_A, ton } from './cloud-fixtures';
+import { ALL_MACHINES, MACHINE_A, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const THREAD = '5e1f5e1f-0000-4000-8000-000000000001';
@@ -33,7 +33,7 @@ describe('all-digit flag values (TON-23)', () => {
     expect(options).toEqual({ captain: 'abc', '--': ['--thread', '42'] });
   });
 
-  test('ton commands accept an all-digit --captain / --thread / --bot without crashing', async () => {
+  test('galaxia commands accept an all-digit --captain / --thread / --bot without crashing', async () => {
     // Bots whose short ids are all digits; the second one would lose its leading zeros as a number.
     const captains = [
       { id: '54060114-0000-4000-8000-000000000001', name: 'digits' },
@@ -46,10 +46,10 @@ describe('all-digit flag values (TON-23)', () => {
       return { status: 404, body: { code: 'not_found', error: `unexpected ${path}` } };
     });
 
-    expect(await runCli(ton('threads', 'list', '--captain', '00123456', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('threads', 'list', '--captain', '00123456', '--json'), '/repo', runtime)).toBe(0);
     expect(requests.some((r) => r.path === '/api/threads' && r.query.includes(`captainId=${captains[1]!.id}`))).toBe(true);
 
-    expect(await runCli(ton('flows', 'list', '--captain', '54060114', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('flows', 'list', '--captain', '54060114', '--json'), '/repo', runtime)).toBe(0);
     expect(output.stderr).not.toContain('is not a function');
   });
 });
@@ -64,17 +64,17 @@ describe('--json keeps failure exit codes (TON-25)', () => {
         if (req.method === 'POST' && /\/api\/browser\/tabs\/[^/]+\/exec$/.test(req.path)) return { body: nav };
         return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
       },
-      { env: { TON618_THREAD_ID: THREAD } }
+      { env: { GALAXIA_THREAD_ID: THREAD } }
     );
 
   test('browser open and goto exit 1 when the page failed to load', async () => {
     for (const sub of ['open', 'goto']) {
       const failed = browser('net::ERR_NAME_NOT_RESOLVED');
-      expect(await runCli(ton('browser', sub, 'https://nope.test', '--json'), '/repo', failed.runtime)).toBe(1);
+      expect(await runCli(galaxia('browser', sub, 'https://nope.test', '--json'), '/repo', failed.runtime)).toBe(1);
       expect((JSON.parse(failed.output.stdout) as { loadError?: string }).loadError).toBe('net::ERR_NAME_NOT_RESOLVED');
 
       const ok = browser();
-      expect(await runCli(ton('browser', sub, 'https://example.com', '--json'), '/repo', ok.runtime)).toBe(0);
+      expect(await runCli(galaxia('browser', sub, 'https://example.com', '--json'), '/repo', ok.runtime)).toBe(0);
     }
   });
 
@@ -85,7 +85,7 @@ describe('--json keeps failure exit codes (TON-25)', () => {
       if (method === 'POST' && path === `/api/machines/${MACHINE_A}/checkpoint`) return { body: failed };
       return { status: 404, body: { code: 'not_found', error: 'not found' } };
     });
-    expect(await runCli(ton('machines', 'checkpoint', 'api-box', '--json'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('machines', 'checkpoint', 'api-box', '--json'), '/repo', runtime)).toBe(1);
     expect((JSON.parse(output.stdout) as { status: string }).status).toBe('failed');
   });
 
@@ -93,7 +93,7 @@ describe('--json keeps failure exit codes (TON-25)', () => {
     let tick = 0;
     const { runtime, output } = createTestRuntime(
       ({ path }) => {
-        if (path === '/api/auth/providers') return { body: { github: true, appSlug: 'ton618-ab12cd', localMode: true } };
+        if (path === '/api/auth/providers') return { body: { github: true, appSlug: 'galaxia-ab12cd', localMode: true } };
         if (path === '/api/auth/me') return { body: { kind: 'local_owner', workspaceId: 'default', userId: 'local-owner' } };
         return { status: 404, body: {} };
       },
@@ -103,7 +103,7 @@ describe('--json keeps failure exit codes (TON-25)', () => {
         openUrl: async () => false,
       }
     );
-    expect(await runCli(ton('auth', 'login', '--json', '--no-open'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('auth', 'login', '--json', '--no-open'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Open this URL to sign in with GitHub:');
     expect(output.stderr).toContain('/api/auth/github/login');
     expect(output.stdout).toBe('');

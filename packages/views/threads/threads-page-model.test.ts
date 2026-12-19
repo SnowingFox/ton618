@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Thread } from "@ton618/core";
+import type { Thread } from "@galaxia/core";
 import {
   activeFilterKinds,
   parseThreadsQuery,

@@ -8,28 +8,28 @@ icon: Wrench
 
 ### The web app asks me to sign in on my own computer
 
-You are reaching the server through Docker or another non-loopback path. Open the login link built from the local secret once: `http://127.0.0.1:8618/?ls=$(cat ~/.ton618/local-secret)`, or with Docker `http://127.0.0.1:8618/?ls=$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)`. It sets a cookie. The server log shows this command but never prints the secret itself. See [Security](/docs/account/security#local-owner-and-the-local-secret).
+You are reaching the server through Docker or another non-loopback path. Open the login link built from the local secret once: `http://127.0.0.1:8618/?ls=$(cat ~/.galaxia/local-secret)`, or with Docker `http://127.0.0.1:8618/?ls=$(docker compose exec -T galaxia cat /var/lib/ton618/local-secret)`. It sets a cookie. The server log shows this command but never prints the secret itself. See [Security](/docs/account/security#local-owner-and-the-local-secret).
 
-### `ton` says unauthorized
+### `galaxia` says unauthorized
 
-- On the server's computer, check `~/.ton618/local-secret` exists and is readable; `ton` sends it automatically.
-- Against Docker, export `TON618_TOKEN="$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"`.
-- Against a remote server, run `ton login --server https://your-host`, or set `TON618_TOKEN` to an API key.
-- `ton whoami` shows who the server thinks you are.
+- On the server's computer, check `~/.galaxia/local-secret` exists and is readable; `galaxia` sends it automatically.
+- Against Docker, export `GALAXIA_TOKEN="$(docker compose exec -T galaxia cat /var/lib/ton618/local-secret)"`.
+- Against a remote server, run `galaxia login --server https://your-host`, or set `GALAXIA_TOKEN` to an API key.
+- `galaxia whoami` shows who the server thinks you are.
 
 ## Threads
 
 ### A harness is missing on a target
 
-The composer's harness menu shows **Install now** for a CLI the target lacks, and **Settings → Harnesses** lists every target. Installs run as background jobs (`ton jobs --running --logs`). After installing by hand, `ton targets probe <id>` re-checks. The CLI must also be signed in on that target.
+The composer's harness menu shows **Install now** for a CLI the target lacks, and **Settings → Harnesses** lists every target. Installs run as background jobs (`galaxia jobs --running --logs`). After installing by hand, `galaxia targets probe <id>` re-checks. The CLI must also be signed in on that target.
 
 ### A thread says running but nothing happens
 
-`ton fleet --stale` lists threads whose status is `running` without a live turn, for example after the server restarted mid-turn. Send the thread a message or `ton threads cancel <id>` to reset it.
+`galaxia fleet --stale` lists threads whose status is `running` without a live turn, for example after the server restarted mid-turn. Send the thread a message or `galaxia threads cancel <id>` to reset it.
 
 ### A thread is stuck waiting
 
-It is probably on a gate: `awaiting_approval`, `awaiting_question` or `awaiting_plan`. Open it and answer the tray above the composer, or run `ton fleet --attention` and `ton threads show <id> --blocks`. Agents cannot answer gates for you.
+It is probably on a gate: `awaiting_approval`, `awaiting_question` or `awaiting_plan`. Open it and answer the tray above the composer, or run `galaxia fleet --attention` and `galaxia threads show <id> --blocks`. Agents cannot answer gates for you.
 
 ### A message didn't reach the agent
 
@@ -39,40 +39,40 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 ### Cloud machine errors: `machine_asleep` or `out_of_credits`
 
-- `machine_asleep` (409): wake it with `ton devices wake <id> --wait`, or just send its thread a message.
-- `out_of_credits` (402): included minutes and the balance are used up. Check `ton billing` and top up, or switch the out-of-credits policy.
+- `machine_asleep` (409): wake it with `galaxia devices wake <id> --wait`, or just send its thread a message.
+- `out_of_credits` (402): included minutes and the balance are used up. Check `galaxia billing` and top up, or switch the out-of-credits policy.
 
 ### A cloud machine won't start
 
-- Cloud machines are retired: new cloud work runs in [Cloud sandboxes](/docs/cli/cloud) (`ton cloud`). Machines exist only where an operator kept `TON618_MACHINES_ENABLED=true` with the Cloudflare provider.
-- `ton devices events <id>` and the machine's detail sheet show lifecycle errors; `ton admin stability` summarizes failures.
-- A failed prebuild leaves the previous snapshot serving; read `ton env prebuild-log <id>`.
+- Cloud machines are retired: new cloud work runs in [Cloud sandboxes](/docs/cli/cloud) (`galaxia cloud`). Machines exist only where an operator kept `GALAXIA_MACHINES_ENABLED=true` with the Cloudflare provider.
+- `galaxia devices events <id>` and the machine's detail sheet show lifecycle errors; `galaxia admin stability` summarizes failures.
+- A failed prebuild leaves the previous snapshot serving; read `galaxia env prebuild-log <id>`.
 
 ### `git push` fails on a cloud machine
 
-Machines get GitHub credentials from the broker. Check the app can reach the repository (`ton github installations`) and that a grant allows the machine to write: `ton grants check --connector github --principal machine:<id> --resource repo:owner/name --action write`.
+Machines get GitHub credentials from the broker. Check the app can reach the repository (`galaxia github installations`) and that a grant allows the machine to write: `galaxia grants check --connector github --principal machine:<id> --resource repo:owner/name --action write`.
 
 ### An SSH host shows Needs a key, Key not accepted or Host key changed
 
-SSH hosts connect only with the key stored for them. **Needs a key**: the host was added before keys were stored (from `~/.ssh/config`); **Add key** on its row, or `ton devices ssh-key <name> --key <file>`. **Key not accepted**: add the key's public half to `~/.ssh/authorized_keys` on the host, or **Replace key**. **Host key changed**: the host presents a different key than the one you trusted; check it on the host, then **Replace key** and trust the new fingerprint.
+SSH hosts connect only with the key stored for them. **Needs a key**: the host was added before keys were stored (from `~/.ssh/config`); **Add key** on its row, or `galaxia devices ssh-key <name> --key <file>`. **Key not accepted**: add the key's public half to `~/.ssh/authorized_keys` on the host, or **Replace key**. **Host key changed**: the host presents a different key than the one you trusted; check it on the host, then **Replace key** and trust the new fingerprint.
 
 ## Browser and integrations
 
-### `ton browser` fails with `browser_host_unavailable`
+### `galaxia browser` fails with `browser_host_unavailable`
 
-The embedded browser lives in the desktop app. Open the desktop app on the computer running the server (or set `TON618_BROWSER_HOST_ALLOW_REMOTE=1` for a remote one).
+The embedded browser lives in the desktop app. Open the desktop app on the computer running the server (or set `GALAXIA_BROWSER_HOST_ALLOW_REMOTE=1` for a remote one).
 
 ### A Lark bot doesn't answer
 
 - In groups, the Lark bot must be @-mentioned; plain group messages are ignored.
-- A sender who hasn't linked their ton618 account gets a sign-in link first; their message is delivered once they confirm. People outside the workspace are refused.
+- A sender who hasn't linked their galaxia account gets a sign-in link first; their message is delivered once they confirm. People outside the workspace are refused.
 - If the bot's Messaging card stays on **Waiting for first message**, the app's event subscription is not on the long connection, or that version isn't published.
-- `ton connectors list` shows the connector's status and last error. More in [Lark › Troubleshooting](/docs/integrations/lark#troubleshooting).
+- `galaxia connectors list` shows the connector's status and last error. More in [Lark › Troubleshooting](/docs/integrations/lark#troubleshooting).
 
 ## Logs
 
 ### Where are the logs?
 
-- Server: the terminal running `make server`, or `docker compose logs ton618`.
-- Per run: `ton admin runs` and `ton admin trace <turnId>` (span waterfall of wake, restore, setup and harness).
-- Events: `ton admin events --severity error`.
+- Server: the terminal running `make server`, or `docker compose logs galaxia`.
+- Per run: `galaxia admin runs` and `galaxia admin trace <turnId>` (span waterfall of wake, restore, setup and harness).
+- Events: `galaxia admin events --severity error`.

@@ -1,5 +1,5 @@
 /**
- * BrowserManager: the browser that lives in the ton618 desktop app.
+ * BrowserManager: the browser that lives in the galaxia desktop app.
  *
  * Each tab is an Electron WebContentsView in its own session partition
  * (`persist:ton618-browser`), driven over CDP through `webContents.debugger`. Tabs live in a
@@ -8,7 +8,7 @@
  * thread view shows a tab, the renderer reports the placeholder's bounds and the view moves
  * onto the main window at exactly that spot; hiding it moves it back to the parking window.
  *
- * Requests arrive from the server (`ton browser ...` -> /api/browser -> /ws/browser-host,
+ * Requests arrive from the server (`galaxia browser ...` -> /api/browser -> /ws/browser-host,
  * see host-bridge.ts) and from the renderer over IPC (see ipc.ts).
  */
 import { randomBytes } from "node:crypto";
@@ -216,7 +216,7 @@ export class BrowserManager {
   /** The tab shown over each main window's placeholder. */
   private readonly shown = new Map<BaseWindow, Tab>();
   private readonly urlPolicy: UrlPolicy = {
-    allowFile: ["1", "true", "yes"].includes((process.env.TON618_BROWSER_ALLOW_FILE ?? "").toLowerCase()),
+    allowFile: ["1", "true", "yes"].includes((process.env.GALAXIA_BROWSER_ALLOW_FILE ?? "").toLowerCase()),
   };
   private emitTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -266,7 +266,7 @@ export class BrowserManager {
       height: PARKED_HEIGHT,
       focusable: false,
       skipTaskbar: true,
-      title: "ton618 browser host",
+      title: "galaxia browser host",
     });
     this.parking.on("closed", () => {
       this.parking = null;
@@ -304,7 +304,7 @@ export class BrowserManager {
     if (!id) throw new BrowserCommandError("invalid_args", "a tab id is required");
     const tab = this.tabs.get(id);
     if (!tab || tab.destroyed) {
-      throw new BrowserCommandError("tab_not_found", `no browser tab ${id} (run \`ton browser tabs\`)`);
+      throw new BrowserCommandError("tab_not_found", `no browser tab ${id} (run \`galaxia browser tabs\`)`);
     }
     return tab;
   }
@@ -314,7 +314,7 @@ export class BrowserManager {
   async open(input: { threadId?: string; url?: string; wait?: boolean }): Promise<BrowserTabInfo & { loadError?: string }> {
     const url = normalizeBrowserUrl(input.url, this.urlPolicy);
     if (this.tabs.size >= MAX_TABS) {
-      throw new BrowserCommandError("invalid_args", `too many browser tabs (${MAX_TABS}); close some with \`ton browser close <tabId>\``);
+      throw new BrowserCommandError("invalid_args", `too many browser tabs (${MAX_TABS}); close some with \`galaxia browser close <tabId>\``);
     }
     const id = newTabId(new Set(this.tabs.keys()));
     const threadId = input.threadId?.trim() || undefined;

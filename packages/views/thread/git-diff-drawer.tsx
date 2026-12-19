@@ -26,7 +26,7 @@ import {
   type DiffFileSummary,
   type GitFileChange,
   type GitFileStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DiffCodeLine,
@@ -44,7 +44,7 @@ import {
   useHighlightedDiffLines,
   type DiffLine,
   type SideSheetPresentation,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   computeGitChangeStats,
   countPairedModifiedLines,

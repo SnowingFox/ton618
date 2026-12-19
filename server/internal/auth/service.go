@@ -47,7 +47,7 @@ var (
 	ErrRevoked      = fmt.Errorf("%w: token revoked", ErrUnauthorized)
 	ErrExpired      = fmt.Errorf("%w: token expired", ErrUnauthorized)
 	// ErrMockDisabled rejects developer mock sign-in sessions and keys on a server without
-	// TON618_DEV_AUTH (a database that once held mock data never signs anyone in with it).
+	// GALAXIA_DEV_AUTH (a database that once held mock data never signs anyone in with it).
 	ErrMockDisabled = fmt.Errorf("%w: developer mock sign-in is disabled on this server", ErrUnauthorized)
 	// ErrNotMember rejects a user API key whose creator is no longer a member of the key's
 	// workspace (removed, or the account is gone). TON-105.
@@ -81,7 +81,7 @@ type Options struct {
 	// Now overrides the clock (tests).
 	Now func() time.Time
 	// LocalSecret is the local owner secret (LoadOrCreateLocalSecret; "" = none). Presented
-	// as a ton_ls_ bearer token or the ton618_ls cookie it is the local owner in local mode.
+	// as a galaxia_ls_ bearer token or the galaxia_ls cookie it is the local owner in local mode.
 	LocalSecret string
 	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes). The
 	// server passes DeriveCSRFSecret(secret key file) so tokens survive restarts.
@@ -108,7 +108,7 @@ type Service struct {
 	turns  map[string]turnEntry // sha256(token) → principal
 	// turnPeers resolves a turn token minted by a draining older server generation of this
 	// same server (hot reload, TON-145): without a shared kv (Redis) the token lives only in
-	// that process, and its turn keeps calling the gateway and `ton` CLI on this one.
+	// that process, and its turn keeps calling the gateway and `galaxia` CLI on this one.
 	turnPeers TurnTokenPeers
 
 	touchMu   sync.Mutex
@@ -163,7 +163,7 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 	if len(opts.CSRFSecret) >= 16 {
 		s.csrfSecret = append([]byte(nil), opts.CSRFSecret...)
 	} else if strings.TrimSpace(cfg.SecretKey) != "" {
-		sum := sha256.Sum256([]byte("ton618-csrf-secret:" + cfg.SecretKey))
+		sum := sha256.Sum256([]byte("galaxia-csrf-secret:" + cfg.SecretKey))
 		s.csrfSecret = sum[:]
 	} else {
 		buf := make([]byte, 32)
@@ -174,13 +174,13 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 }
 
 // DeriveCSRFSecret derives the CSRF HMAC key from the server's persistent secret key (the
-// TON618_SECRET_KEY_FILE key), so CSRF tokens survive restarts and deploys. The secret key
+// GALAXIA_SECRET_KEY_FILE key), so CSRF tokens survive restarts and deploys. The secret key
 // itself is never used as the HMAC key.
 func DeriveCSRFSecret(secretKey []byte) []byte {
 	if len(secretKey) == 0 {
 		return nil
 	}
-	sum := sha256.Sum256(append([]byte("ton618-csrf-secret-v1:"), secretKey...))
+	sum := sha256.Sum256(append([]byte("galaxia-csrf-secret-v1:"), secretKey...))
 	return sum[:]
 }
 
@@ -188,7 +188,7 @@ func (s *Service) csrfKey() []byte {
 	if len(s.csrfSecret) > 0 {
 		return s.csrfSecret
 	}
-	return []byte("ton618-default-csrf-key")
+	return []byte("galaxia-default-csrf-key")
 }
 
 var _ Authenticator = (*Service)(nil)
@@ -250,7 +250,7 @@ func BearerToken(r *http.Request) string {
 			return strings.TrimSpace(h[7:])
 		}
 		if strings.EqualFold(h, "bearer") {
-			return "" // `Bearer $EMPTY` (curl with an unset TON618_TOKEN): no token
+			return "" // `Bearer $EMPTY` (curl with an unset GALAXIA_TOKEN): no token
 		}
 		return h
 	}
@@ -324,7 +324,7 @@ func ParseNetworks(list string) []*net.IPNet {
 
 type untrustedListenerKey struct{}
 
-// WithUntrustedListener marks ctx as served by the machine listener (TON618_MACHINE_ADDR):
+// WithUntrustedListener marks ctx as served by the machine listener (GALAXIA_MACHINE_ADDR):
 // there the local-owner shortcut is off, so tokenless callers are anonymous whatever their
 // peer address, and tokenless daemons cannot register.
 func WithUntrustedListener(ctx context.Context) context.Context {
@@ -372,13 +372,13 @@ func LocalHost(r *http.Request) bool {
 //   - never on the machine listener (OnUntrustedListener);
 //   - a loopback peer only when its Host header names this computer (LocalHost): containers
 //     reaching the host through host.docker.internal arrive from 127.0.0.1;
-//   - a peer in TON618_AUTH_TRUSTED_NETWORKS (explicit configuration, no Host check).
+//   - a peer in GALAXIA_AUTH_TRUSTED_NETWORKS (explicit configuration, no Host check).
 //
 // The configured public host is deliberately not a local host: a reverse proxy or tunnel on
 // this computer (cloudflared, Caddy) forwards every public caller from loopback with that
 // Host, which would make the internet the local owner.
 //
-// With TON618_LOCAL_TRUST=secret (the default) loopback peers are not
+// With GALAXIA_LOCAL_TRUST=secret (the default) loopback peers are not
 // trusted at all: the local owner must present the local secret (see LocalLoginHandler).
 func (s *Service) TrustedPeer(r *http.Request) bool {
 	if OnUntrustedListener(r) {
@@ -409,8 +409,8 @@ func (s *Service) TrustedPeer(r *http.Request) bool {
 
 // --- Authenticator ---
 
-// Resolve returns the principal for r: a bearer token's (the local secret `ton_ls_…` is the
-// local owner), else the local owner for the ton618_ls cookie or trusted tokenless callers in
+// Resolve returns the principal for r: a bearer token's (the local secret `galaxia_ls_…` is the
+// local owner), else the local owner for the galaxia_ls cookie or trusted tokenless callers in
 // local mode (TrustedPeer: loopback with a local Host in loopback trust mode, or a trusted
 // network; never on the machine listener), else Anonymous. A presented token that fails is
 // an error (callers return 401); it never falls back to the local owner.
@@ -445,7 +445,7 @@ func (s *Service) Resolve(r *http.Request) (Principal, error) {
 	return Principal{Kind: PrincipalAnonymous}, nil
 }
 
-// AmbientLocalOwner reports whether r is the local owner without a bearer token (the ton618_ls
+// AmbientLocalOwner reports whether r is the local owner without a bearer token (the galaxia_ls
 // cookie, a trusted loopback peer or network): credentials a browser attaches on its own,
 // so mutating requests need CSRF checks.
 func AmbientLocalOwner(r *http.Request, p Principal) bool {
@@ -736,7 +736,7 @@ func (s *Service) RevokeTurnToken(ctx context.Context, token string) {
 
 // RevokeUserTurnTokens forgets the live turn tokens this instance minted for userID in
 // workspaceID (they were removed from it). Turns still running on their behalf lose their
-// gateway and `ton` access; new turns mint fresh tokens. Tokens another server instance
+// gateway and `galaxia` access; new turns mint fresh tokens. Tokens another server instance
 // minted live in its memory and expire with their turn (at most MaxTurnTokenTTL).
 func (s *Service) RevokeUserTurnTokens(ctx context.Context, workspaceID, userID string) int {
 	workspaceID, userID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID)

@@ -1,36 +1,36 @@
 ---
 title: GitHub
-description: Sign in with GitHub, give agents repository access through the ton618 GitHub App, and let captains answer @ton618 mentions on issues and pull requests.
+description: Sign in with GitHub, give agents repository access through the galaxia GitHub App, and let captains answer @galaxia mentions on issues and pull requests.
 icon: Github
 ---
 
-GitHub shows up in three places in ton618:
+GitHub shows up in three places in galaxia:
 
 | Piece | What it does | Set up in |
 | --- | --- | --- |
-| **GitHub App** | Sign-in, the repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, all server-side | **Settings → Integrations → GitHub**, `ton github-app` |
+| **GitHub App** | Sign-in, the repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, all server-side | **Settings → Integrations → GitHub**, `galaxia github-app` |
 | **`gh` on a device** (optional) | Fallback for repositories the app doesn't cover | Your `gh auth login` on that device |
-| **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a captain | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
+| **Issue & PR triggers** | Routes `@galaxia` mentions on issues and PRs into a captain | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
 
 ## The GitHub App
 
-The ton618 GitHub App is how a workspace reaches repositories without anyone's personal token on a machine. Agents clone, push and open pull requests through short-lived installation tokens that the server mints per repository.
+The galaxia GitHub App is how a workspace reaches repositories without anyone's personal token on a machine. Agents clone, push and open pull requests through short-lived installation tokens that the server mints per repository.
 
 <Screenshot src="github.webp" alt="Settings › Integrations › GitHub: the GitHub App status and self-hosting options" />
 
 ### Registering the app (self-hosting)
 
-A hosted ton618 ships with its own app. When you self-host, register one through GitHub's manifest flow:
+A hosted galaxia ships with its own app. When you self-host, register one through GitHub's manifest flow:
 
 ```bash
-ton github-app create                 # or: --org acme
+galaxia github-app create                 # or: --org acme
 ```
 
-The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. You can do the same from **Settings → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
+The browser opens GitHub; click **Create GitHub App**, and the callback on your galaxia finishes the setup. You can do the same from **Settings → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
 
 Default permissions: contents, pull requests, issues, statuses and workflows (write); metadata, actions, checks, members and email addresses (read). Locally there is no public webhook URL, so installations are re-listed on demand.
 
-A deployment can instead pin its own app with `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`, `TON618_GITHUB_APP_PRIVATE_KEY` (or `_FILE`) and optionally `TON618_GITHUB_APP_WEBHOOK_SECRET` (webhook URL `/api/webhooks/github`).
+A deployment can instead pin its own app with `GALAXIA_GITHUB_APP_ID`, `GALAXIA_GITHUB_APP_SLUG`, `GALAXIA_GITHUB_APP_CLIENT_ID`, `GALAXIA_GITHUB_APP_CLIENT_SECRET`, `GALAXIA_GITHUB_APP_PRIVATE_KEY` (or `_FILE`) and optionally `GALAXIA_GITHUB_APP_WEBHOOK_SECRET` (webhook URL `/api/webhooks/github`).
 
 ### Connecting your account and repositories
 
@@ -41,33 +41,33 @@ A deployment can instead pin its own app with `TON618_GITHUB_APP_ID`, `TON618_GI
 - **Repositories**: what agents can clone, push to and open pull requests on.
 
 ```bash
-ton github-app show             # the app, its owner, install link and installations
-ton github installations        # accounts and repositories it can reach
-ton auth login                  # sign in with GitHub from the CLI
+galaxia github-app show             # the app, its owner, install link and installations
+galaxia github installations        # accounts and repositories it can reach
+galaxia auth login                  # sign in with GitHub from the CLI
 ```
 
 ### Who may sign in
 
-With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `org:<name>` entries. Empty lets only the first user in, as owner.
+With GitHub sign-in on, `GALAXIA_GITHUB_ALLOWED` lists who may join: logins and `org:<name>` entries. Empty lets only the first user in, as owner.
 
 ### Pull requests and issues without `gh`
 
-ton618 is cloud-first: nobody needs the GitHub CLI.
+galaxia is cloud-first: nobody needs the GitHub CLI.
 
 - **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
-- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
-- **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
+- **Open, merge, retarget**: `galaxia prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
+- **Fallback**: for a repository no installation covers, `galaxia prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
 
 Tokens are minted per request, scoped to one repository, never logged and never stored on a machine. Official model routes never use your GitHub credentials.
 
 ## Issue and PR mentions
 
-A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@galaxia`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
 
 | Setting | Meaning |
 | --- | --- |
 | Repositories | `owner/name` list to watch |
-| Trigger word | Default `@ton618` |
+| Trigger word | Default `@galaxia` |
 | Allowed logins | Only these GitHub users can trigger it (empty: only the account `gh` is signed in as) |
 | Poll interval | Default 45 seconds, minimum 15, backing off to 10 minutes on errors |
 | Bot that answers | The captain that answers |
@@ -75,8 +75,8 @@ A **GitHub trigger** polls repositories through a device's `gh` login (optional;
 The captain sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
 
 ```bash
-ton connectors reply 3f2a… "Fixed in #43, deploying now."
-ton connectors reply 3f2a… --file /tmp/answer.md
+galaxia connectors reply 3f2a… "Fixed in #43, deploying now."
+galaxia connectors reply 3f2a… --file /tmp/answer.md
 ```
 
 Replies carry a hidden marker so a captain never answers itself.
@@ -88,6 +88,6 @@ On cloud machines, `git` and `gh` use a credential helper that asks the server f
 When you add a GitHub project onto a device instead, the server clones it once with a one-shot installation token handed to `git` on stdin through a throwaway credential helper. It never lands in the remote URL, the device's keychain or `.git/config`.
 
 ```bash
-ton grants discover github        # connect the GitHub account from `gh auth`
-ton grants create --connector github --principal machine:3f2a --resource repo:acme/api --actions read,write
+galaxia grants discover github        # connect the GitHub account from `gh auth`
+galaxia grants create --connector github --principal machine:3f2a --resource repo:acme/api --actions read,write
 ```

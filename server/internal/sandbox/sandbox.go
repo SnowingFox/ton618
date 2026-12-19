@@ -68,7 +68,7 @@ const (
 	OnTimeoutKill  TimeoutAction = "kill"
 )
 
-// CallMeta travels with every provider call: the ton618 request id (sent as X-Request-Id).
+// CallMeta travels with every provider call: the galaxia request id (sent as X-Request-Id).
 type CallMeta struct {
 	RequestID string
 }
@@ -325,7 +325,7 @@ func randomID(prefix string, n int) string {
 	return prefix + s
 }
 
-// NewRequestID returns a ton618 request id: "req_" + 24 lowercase base32 chars.
+// NewRequestID returns a galaxia request id: "req_" + 24 lowercase base32 chars.
 func NewRequestID() string { return randomID("req_", 24) }
 
 // NewSandboxID returns a sandbox id: "sbx_" + 24 lowercase base32 chars.

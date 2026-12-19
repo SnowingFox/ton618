@@ -64,7 +64,7 @@ func DiscoveredProviderMeta(raw string) (name, kind string, routeKind protocol.M
 	case "opencode":
 		return "OpenCode", "opencode", protocol.RouteKindBuiltin, "cli"
 	case OfficialRouteID:
-		return "ton618 Official", "official", protocol.RouteKindOfficial, "official"
+		return "galaxia Official", "official", protocol.RouteKindOfficial, "official"
 	default:
 		if key == "" {
 			return "Provider", "custom", protocol.RouteKindSubscription, "cli"

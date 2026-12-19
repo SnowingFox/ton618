@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GitStatusAndDiff, TurnRecord } from "@ton618/core";
+import type { GitStatusAndDiff, TurnRecord } from "@galaxia/core";
 import {
   combineCaptainUsage,
   computeGitChangeStats,

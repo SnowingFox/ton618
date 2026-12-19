@@ -674,9 +674,9 @@ func cloneRepoScript(
 		branchFlag = " --branch " + ShellQuote(branch)
 	}
 	// The helper answers only `get`; the token never leaves this shell process tree.
-	helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TON618_CLONE_TOKEN"; }; f`
-	script := fmt.Sprintf(`IFS= read -r TON618_CLONE_TOKEN || exit 3
-export TON618_CLONE_TOKEN
+	helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GALAXIA_CLONE_TOKEN"; }; f`
+	script := fmt.Sprintf(`IFS= read -r GALAXIA_CLONE_TOKEN || exit 3
+export GALAXIA_CLONE_TOKEN
 dest=%s
 if [ -e "$dest/.git" ]; then
   cd -- "$dest" && pwd -P

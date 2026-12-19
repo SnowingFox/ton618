@@ -8,8 +8,8 @@ import {
   type CaptainCard,
   type PlatformAdapter,
   type Project,
-} from "@ton618/core";
-import { Dialog } from "@ton618/ui";
+} from "@galaxia/core";
+import { Dialog } from "@galaxia/ui";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { CaptainForm, buildCreateCaptainInput, projectPickPatch } from "./captain-dialog";
 
@@ -74,7 +74,7 @@ const sampleCaptain: CaptainCard = {
   captainDescription: "Keep CI green",
   captainAvatar: { kind: "pixel", value: "visor", background: "oklch(30% 0.004 286)" },
   targetId: "tgt_local",
-  cwd: "/workspace/ton618",
+  cwd: "/workspace/galaxia",
   harness: "claude-code",
   modelKey: "claude-opus-4-6",
   routeId: "anthropic",
@@ -89,7 +89,7 @@ const sampleCaptain: CaptainCard = {
   needsYou: false,
   botConfig: {
     maxConcurrentCrew: 4,
-    branchPrefix: "ton618",
+    branchPrefix: "galaxia",
     prDefaultDraft: false,
     autoWakeOnCrewDone: true,
   },
@@ -113,7 +113,7 @@ describe("buildCreateCaptainInput", () => {
       permissionMode: "bypassPermissions",
       botConfig: {
         maxConcurrentCrew: 4,
-        branchPrefix: "ton618",
+        branchPrefix: "galaxia",
         prDefaultDraft: false,
         autoWakeOnCrewDone: true,
       },
@@ -127,7 +127,7 @@ describe("buildCreateCaptainInput", () => {
     expect(input.initialMessage).toBeUndefined();
     expect(input.botConfig).toEqual({
       maxConcurrentCrew: 4,
-      branchPrefix: "ton618",
+      branchPrefix: "galaxia",
       prDefaultDraft: false,
       autoWakeOnCrewDone: true,
     });
@@ -178,7 +178,7 @@ describe("CaptainForm", () => {
     expect(html).toContain('data-slot="crew-environment-section"');
     expect(html).toContain("Crew &amp; Environment");
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('class="ton-collapse-grid" data-open="false"');
+    expect(html).toContain('class="galaxia-collapse-grid" data-open="false"');
     expect(html).toContain("Crew runtime");
     expect(html).toContain("Crew harness");
     expect(html).toContain("Crew model");

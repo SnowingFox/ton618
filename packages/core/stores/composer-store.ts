@@ -321,7 +321,7 @@ export const useComposerStore = create<ComposerStore>()(
       reset: () => set({ ...DEFAULT_COMPOSER_STATE }),
     }),
     {
-      name: "ton618.composer",
+      name: "galaxia.composer",
       version: 4,
       // v4: permission picker removed from the composer toolbar; always default to Skip permissions.
       migrate: (persisted, version) => {

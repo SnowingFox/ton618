@@ -48,11 +48,11 @@ export function TextShimmer({
       data-slot="text-shimmer"
       data-active="true"
       data-tone={tone}
-      className={cn("ton-shimmer", className)}
+      className={cn("galaxia-shimmer", className)}
       {...props}
     >
-      <span className="ton-shimmer-base">{children}</span>
-      <span aria-hidden="true" className="ton-shimmer-sweep">
+      <span className="galaxia-shimmer-base">{children}</span>
+      <span aria-hidden="true" className="galaxia-shimmer-sweep">
         {children}
       </span>
     </span>

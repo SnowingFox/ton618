@@ -39,11 +39,11 @@ export type ToolKind =
   | "todo"
   | "skill"
   | "compaction"
-  /** ton618 carried the conversation into a new native session, or moved the session file (TON-141). */
+  /** galaxia carried the conversation into a new native session, or moved the session file (TON-141). */
   | "carryover"
   | "image_view"
   | "schedule"
-  /** A decision card ton618 adds to a captain's turn (outcome / automation request). */
+  /** A decision card galaxia adds to a captain's turn (outcome / automation request). */
   | "action_card"
   | "other";
 

@@ -8,7 +8,7 @@ import {
   type PlatformAdapter,
   type ThreadStreamState,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { TranscriptList } from "./transcript-list";
 import { TRANSCRIPT_PAGE_TURNS } from "./transcript-paging";

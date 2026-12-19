@@ -1,5 +1,5 @@
 -- 037_lark_names_from_lark.sql (TON-90): a direct message is named after the person in Lark, not
--- after the ton618 account they linked. Before bots could read contacts, the linked account's
+-- after the galaxia account they linked. Before bots could read contacts, the linked account's
 -- name (for example "Local Owner") was cached as the conversation's display name and its latest
 -- sender. Forget those copies so the Integrations view shows the Lark name as soon as the bot
 -- may read it; until then the row reads "Feishu user" / "Lark user" with the linked account as

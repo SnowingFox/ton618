@@ -41,7 +41,7 @@ type relatedOptions struct {
 	Principal auth.Principal
 }
 
-// handleGetRelatedThreads is GET /api/threads/{id}/related (`ton threads related`): the threads
+// handleGetRelatedThreads is GET /api/threads/{id}/related (`galaxia threads related`): the threads
 // that matter to {id} (a thread id or code), running first.
 func (s *Server) handleGetRelatedThreads(w http.ResponseWriter, r *http.Request) {
 	th, ok := s.loadAccessibleThreadRef(w, r, chi.URLParam(r, "id"))

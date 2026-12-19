@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Skeleton, cn } from "@ton618/ui";
+import { Skeleton, cn } from "@galaxia/ui";
 import {
   buildAreaPath,
   buildLinePath,

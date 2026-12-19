@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ToolCallBlock } from "@ton618/core";
+import type { ToolCallBlock } from "@galaxia/core";
 import { presentToolCall } from "./tool-presentation";
 import { partitionTurnBlocks } from "./transcript-model";
 
@@ -42,7 +42,7 @@ describe("presentToolCall", () => {
 
   test("a carried-over conversation is one quiet status line (TON-141)", () => {
     const carry = (input: Record<string, unknown>) =>
-      presentToolCall({ ...tool("ton618_carryover", input), toolKind: "carryover", display: "quiet" } as ToolCallBlock);
+      presentToolCall({ ...tool("galaxia_carryover", input), toolKind: "carryover", display: "quiet" } as ToolCallBlock);
     expect(carry({ mode: "transcript", turns: 42 })).toEqual({ kind: "quiet", action: "Carried over 42 earlier turns" });
     expect(carry({ mode: "transcript", turns: 1 })).toEqual({ kind: "quiet", action: "Carried over 1 earlier turn" });
     expect(carry({ mode: "compacted", turns: 120, summarized: 90 })).toEqual({
@@ -57,7 +57,7 @@ describe("presentToolCall", () => {
     });
     expect(carry({ mode: "session_moved", from: "MacBook" })).toEqual({ kind: "quiet", action: "Moved session", detail: "from MacBook" });
     // Blocks from a server without the stamp still read as the quiet line (name fallback).
-    expect(presentToolCall(tool("ton618_carryover", { mode: "transcript", turns: 3 }))).toEqual({
+    expect(presentToolCall(tool("galaxia_carryover", { mode: "transcript", turns: 3 }))).toEqual({
       kind: "quiet",
       action: "Carried over 3 earlier turns",
     });

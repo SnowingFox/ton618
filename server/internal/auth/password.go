@@ -19,10 +19,10 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 )
 
-// Username + password sign-in (TON-189, TON618_PASSWORD_SIGNIN). A testing convenience for
+// Username + password sign-in (TON-189, GALAXIA_PASSWORD_SIGNIN). A testing convenience for
 // self-hosted servers that have no other way to sign several people in; off by default and
 // never on the public hosted server. Accounts are created on the server host only
-// (`ton618-server password-user`), never by sign-up.
+// (`galaxia-server password-user`), never by sign-up.
 
 const (
 	PasswordMinLength = 10
@@ -106,7 +106,7 @@ func VerifyPassword(hash, password string) (bool, error) {
 // dummyHash is compared against when the login matches no account, so an unknown username
 // costs the same time as a wrong password.
 var dummyHash = func() string {
-	h, _ := HashPassword("ton618-no-such-account-placeholder")
+	h, _ := HashPassword("galaxia-no-such-account-placeholder")
 	return h
 }()
 
@@ -169,7 +169,7 @@ type PasswordService struct {
 	allowlist map[string]bool // lowercased usernames; empty = every enabled account
 }
 
-// NewPasswordService builds the service. allowlist (TON618_PASSWORD_ALLOWLIST) limits sign-in
+// NewPasswordService builds the service. allowlist (GALAXIA_PASSWORD_ALLOWLIST) limits sign-in
 // to those usernames when non-empty. values holds lockouts; counters the per-address limit
 // (either may be nil in tests: no limiting).
 func NewPasswordService(store PasswordStore, values kv.ValueStore, counters kv.Store, allowlist []string) *PasswordService {

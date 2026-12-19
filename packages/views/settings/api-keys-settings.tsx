@@ -9,7 +9,7 @@ import {
   type ApiKey,
   type ApiKeyScope,
   type CreatedApiKey,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -26,7 +26,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { resolveServerUrl } from "../devboxes/devbox-utils";
 import { LineStrut } from "../machines/machine-status";
@@ -44,7 +44,7 @@ import { SettingsPageHeader } from "./settings-page-header";
 export function ApiKeysSettings(): React.JSX.Element {
   const platform = usePlatform();
   const keysQuery = useApiKeys();
-  // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official API section.
+  // No Official provider on this server (GALAXIA_OFFICIAL_ROUTES=off): no Official API section.
   const officialOff = Boolean(useGatewayStatus().data?.officialOff);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedApiKey | null>(null);
@@ -59,8 +59,8 @@ export function ApiKeysSettings(): React.JSX.Element {
         title="API keys"
         description={
           officialOff
-            ? "Keys for scripts, CI and other tools: the Ton618 API. A key is shown once, when you create it."
-            : "Keys for scripts, CI and other tools: the Ton618 API and the official model gateway. A key is shown once, when you create it."
+            ? "Keys for scripts, CI and other tools: the Galaxia API. A key is shown once, when you create it."
+            : "Keys for scripts, CI and other tools: the Galaxia API and the official model gateway. A key is shown once, when you create it."
         }
         actions={
           <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
@@ -95,7 +95,7 @@ export function ApiKeysSettings(): React.JSX.Element {
       {!officialOff && (
         <SettingsSection
           title="Official API"
-          description="Call models through Ton618 with a key that has the gateway scope. Usage is metered to this workspace."
+          description="Call models through Galaxia with a key that has the gateway scope. Usage is metered to this workspace."
         >
           <SettingsCard>
             <div className="flex flex-col gap-3 px-4 py-3">

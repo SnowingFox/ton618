@@ -8,7 +8,7 @@ import {
   type Connector,
   type LarkAccessPolicy,
   type WorkspaceMember,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DropdownMenu,
@@ -22,7 +22,7 @@ import {
   Switch,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { effectiveLarkAccess, larkRegionLabel, parseLarkGroupIds } from "./lark-integration-model";
 
 /**

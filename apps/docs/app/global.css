@@ -6,7 +6,7 @@
 @source "../../../packages/ui/icons";
 
 /*
- * Monochrome palette taken from ton618's own design tokens
+ * Monochrome palette taken from galaxia's own design tokens
  * (packages/ui/styles/tokens.css): "paper & graphite" in light mode, near-black
  * with graphite cards in dark mode. Hue 270 at ~0.002 chroma reads as neutral grey.
  */
@@ -97,16 +97,16 @@ html > body[data-scroll-locked] {
 :root {
   --fd-sidebar-width: 252px;
   --fd-toc-width: 232px;
-  --ton-radius-card: 10px;
-  --ton-ring: 0 0 0 1px var(--color-fd-border);
-  --ton-ring-strong: 0 0 0 1px color-mix(in oklch, var(--color-fd-foreground) 14%, transparent);
-  --ton-panel: oklch(100% 0 0);
-  --ton-section: oklch(0% 0 0 / 0.035);
+  --galaxia-radius-card: 10px;
+  --galaxia-ring: 0 0 0 1px var(--color-fd-border);
+  --galaxia-ring-strong: 0 0 0 1px color-mix(in oklch, var(--color-fd-foreground) 14%, transparent);
+  --galaxia-panel: oklch(100% 0 0);
+  --galaxia-section: oklch(0% 0 0 / 0.035);
 }
 
 .dark {
-  --ton-panel: oklch(16.5% 0.002 270);
-  --ton-section: oklch(100% 0 0 / 0.04);
+  --galaxia-panel: oklch(16.5% 0.002 270);
+  --galaxia-section: oklch(100% 0 0 / 0.04);
 }
 
 /* Sidebar: no card, no border, compact 34px rows. */
@@ -124,13 +124,13 @@ html > body[data-scroll-locked] {
 }
 
 #nd-sidebar a[data-active="true"] {
-  background: var(--ton-section);
+  background: var(--galaxia-section);
   color: var(--color-fd-foreground);
   font-weight: 500;
 }
 
 #nd-sidebar a[data-active="false"]:hover {
-  background: var(--ton-section);
+  background: var(--galaxia-section);
   color: var(--color-fd-foreground);
 }
 
@@ -158,8 +158,8 @@ html > body[data-scroll-locked] {
 
 @media (min-width: 768px) {
   #nd-docs-layout main > #nd-page {
-    background: var(--ton-panel);
-    box-shadow: var(--ton-ring);
+    background: var(--galaxia-panel);
+    box-shadow: var(--galaxia-ring);
     border-radius: 12px;
     max-width: none;
     min-height: calc(100dvh - 16px);
@@ -216,8 +216,8 @@ html > body[data-scroll-locked] {
   border: 0;
   border-radius: 5px;
   padding: 0.12em 0.38em;
-  background: var(--ton-section);
-  box-shadow: var(--ton-ring);
+  background: var(--galaxia-section);
+  box-shadow: var(--galaxia-ring);
   font-size: 0.86em;
   font-weight: 450;
 }
@@ -228,8 +228,8 @@ html > body[data-scroll-locked] {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: var(--ton-radius-card);
-  box-shadow: var(--ton-ring);
+  border-radius: var(--galaxia-radius-card);
+  box-shadow: var(--galaxia-ring);
   overflow: hidden;
   font-size: 13.5px;
   line-height: 1.55;
@@ -237,7 +237,7 @@ html > body[data-scroll-locked] {
 }
 
 #nd-page .prose :where(thead th):not(:where([class~="not-prose"] *)) {
-  background: var(--ton-section);
+  background: var(--galaxia-section);
   font-weight: 500;
   font-size: 13px;
   color: var(--color-fd-foreground);
@@ -257,9 +257,9 @@ html > body[data-scroll-locked] {
 /* Code blocks: the panel tint, a hairline ring, a quieter title bar. */
 #nd-page figure.shiki {
   border: 0;
-  border-radius: var(--ton-radius-card);
-  box-shadow: var(--ton-ring);
-  background: color-mix(in oklch, var(--color-fd-muted) 70%, var(--ton-panel));
+  border-radius: var(--galaxia-radius-card);
+  box-shadow: var(--galaxia-ring);
+  background: color-mix(in oklch, var(--color-fd-muted) 70%, var(--galaxia-panel));
   margin-block: 1.2em;
 }
 
@@ -271,28 +271,28 @@ html > body[data-scroll-locked] {
 #nd-page figure.shiki > div:first-child:not(:only-child) {
   height: 36px;
   font-size: 12.5px;
-  background: var(--ton-section);
+  background: var(--galaxia-section);
 }
 
 /* Cards: compact tiles with an icon chip, hairline ring, lift on hover. */
 #nd-page .grid > [data-card] {
   border: 0;
-  border-radius: var(--ton-radius-card);
-  background: var(--ton-panel);
-  box-shadow: var(--ton-ring);
+  border-radius: var(--galaxia-radius-card);
+  background: var(--galaxia-panel);
+  box-shadow: var(--galaxia-ring);
   padding: 14px 16px;
   transition: box-shadow 150ms, background-color 150ms;
 }
 
 #nd-page .grid > a[data-card]:hover {
-  background: var(--ton-panel);
-  box-shadow: var(--ton-ring-strong), 0 6px 18px -10px oklch(0% 0 0 / 0.18);
+  background: var(--galaxia-panel);
+  box-shadow: var(--galaxia-ring-strong), 0 6px 18px -10px oklch(0% 0 0 / 0.18);
 }
 
 #nd-page .grid > [data-card] > div:first-child:has(svg) {
   box-shadow: none;
   border: 0;
-  background: var(--ton-section);
+  background: var(--galaxia-section);
   color: var(--color-fd-foreground);
   border-radius: 7px;
   padding: 7px;
@@ -318,9 +318,9 @@ html > body[data-scroll-locked] {
 /* Callouts: a flat card with the type's color only on the icon. */
 #nd-page .prose div:has(> div[role="none"]) {
   border: 0;
-  border-radius: var(--ton-radius-card);
-  background: var(--ton-panel);
-  box-shadow: var(--ton-ring);
+  border-radius: var(--galaxia-radius-card);
+  background: var(--galaxia-panel);
+  box-shadow: var(--galaxia-ring);
   padding: 14px 16px;
   gap: 10px;
   font-size: 14px;
@@ -336,8 +336,8 @@ html > body[data-scroll-locked] {
 }
 
 #nd-page .fd-step::before {
-  background: var(--ton-panel);
-  box-shadow: var(--ton-ring-strong);
+  background: var(--galaxia-panel);
+  box-shadow: var(--galaxia-ring-strong);
   color: var(--color-fd-muted-foreground);
   font-size: 12px;
   font-weight: 500;
@@ -347,7 +347,7 @@ html > body[data-scroll-locked] {
 #nd-page figure.not-prose > div:first-child:has(> img) {
   border: 0;
   border-radius: 12px;
-  box-shadow: var(--ton-ring), 0 18px 40px -24px oklch(0% 0 0 / 0.25);
+  box-shadow: var(--galaxia-ring), 0 18px 40px -24px oklch(0% 0 0 / 0.25);
 }
 
 /* Right rail: quiet, small, aligned to the title. */
@@ -356,13 +356,13 @@ html > body[data-scroll-locked] {
   font-size: 13px;
 }
 
-#nd-toc .ton-quiet-action {
+#nd-toc .galaxia-quiet-action {
   color: var(--color-fd-muted-foreground);
   border: 0;
   padding-inline: 0;
   background: transparent;
 }
 
-#nd-toc .ton-quiet-action:hover {
+#nd-toc .galaxia-quiet-action:hover {
   color: var(--color-fd-foreground);
 }

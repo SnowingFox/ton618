@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ton618 portable checkpoint: restore (docs/machines/PLAN.md "Portable checkpoint").
+# galaxia portable checkpoint: restore (docs/machines/PLAN.md "Portable checkpoint").
 #
 # Reads a tar on stdin (built by the server from a checkpoint manifest):
 #   cp/version, cp/repos/<i>/{path,kind,worktree_of,head,branch,remote,upstream,refs,
@@ -13,12 +13,12 @@
 # staged patch to index + worktree and the unstaged patch to the worktree, then writes files.
 set -euo pipefail
 
-WS="${TON618_WORKSPACE:-/workspace}"
+WS="${GALAXIA_WORKSPACE:-/workspace}"
 WS="${WS%/}"
 export GIT_TERMINAL_PROMPT=0
 export LC_ALL=C
 
-stage="$(mktemp -d "${TMPDIR:-/tmp}/ton618-restore.XXXXXX")"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/galaxia-restore.XXXXXX")"
 created=()
 applying=""
 cleanup() {
@@ -72,7 +72,7 @@ check_patches() {
 	rm -f "$idx"
 }
 
-# fetch_bundle <repo> <bundle> <remote>: bring the unpushed commits into refs/ton618/restore/*.
+# fetch_bundle <repo> <bundle> <remote>: bring the unpushed commits into refs/galaxia/restore/*.
 fetch_bundle() {
 	local repo="$1" b="$2" remote="$3" n=0 sha ref
 	if ! git -C "$repo" bundle verify -q "$b" >/dev/null 2>"$stage/verify.err"; then
@@ -85,7 +85,7 @@ fetch_bundle() {
 	local -a specs=()
 	while read -r sha ref; do
 		[ -n "$ref" ] || continue
-		specs+=("+$ref:refs/ton618/restore/$n")
+		specs+=("+$ref:refs/galaxia/restore/$n")
 		n=$((n + 1))
 	done < <(git -C "$repo" bundle list-heads "$b")
 	if [ "${#specs[@]}" -gt 0 ]; then
@@ -170,7 +170,7 @@ for d in "${metas[@]+"${metas[@]}"}"; do
 
 	if [ ! -e "$d/.fresh" ] && [ -e "$p/.git" ] && [ -n "$(git -C "$p" status --porcelain --untracked-files=normal 2>/dev/null)" ]; then
 		log "stashing local changes in $p"
-		git -C "$p" stash push -q -u -m "ton618: before restoring a checkpoint" || fail "stashing local changes in $p failed"
+		git -C "$p" stash push -q -u -m "galaxia: before restoring a checkpoint" || fail "stashing local changes in $p failed"
 	fi
 
 	if [ "$kind" = main ] && [ -s "$d/refs" ]; then
@@ -179,7 +179,7 @@ for d in "${metas[@]+"${metas[@]}"}"; do
 			[ -z "${checked_out[$ref]:-}" ] || continue
 			has_commit "$repo" "$sha" || continue
 			cur="$(git -C "$repo" rev-parse -q --verify "$ref" 2>/dev/null || true)"
-			[ "$cur" = "$sha" ] || git -C "$repo" update-ref -m "ton618: restore checkpoint" "$ref" "$sha"
+			[ "$cur" = "$sha" ] || git -C "$repo" update-ref -m "galaxia: restore checkpoint" "$ref" "$sha"
 		done <"$d/refs"
 	fi
 
@@ -219,7 +219,7 @@ done
 for d in "${metas[@]+"${metas[@]}"}"; do
 	[ "$(field "$d" kind)" = main ] || continue
 	p="$(field "$d" path)"
-	git -C "$p" for-each-ref --format='%(refname)' refs/ton618/restore | while read -r ref; do
+	git -C "$p" for-each-ref --format='%(refname)' refs/galaxia/restore | while read -r ref; do
 		git -C "$p" update-ref -d "$ref"
 	done
 done

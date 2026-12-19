@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Project, Thread } from "@ton618/core";
+import type { Project, Thread } from "@galaxia/core";
 import {
   NO_PROJECT_GROUP_KEY,
   NO_PROJECT_GROUP_LABEL,
@@ -29,7 +29,7 @@ function makeThread(
 ): Thread {
   return {
     targetId: "local",
-    cwd: "/Users/dev/ton618",
+    cwd: "/Users/dev/galaxia",
     harness: "claude-code",
     modelKey: "claude-sonnet-5-5",
     routeId: "default",
@@ -42,7 +42,7 @@ function makeThread(
 }
 
 describe("groupSidebarThreads", () => {
-  const ton618 = makeProject({ id: "proj-ton", name: "ton618" });
+  const galaxia = makeProject({ id: "proj-ton", name: "galaxia" });
   const arch = makeProject({ id: "proj-arch", name: "arch" });
   const archivedProject = makeProject({
     id: "proj-old",
@@ -64,35 +64,35 @@ describe("groupSidebarThreads", () => {
         lastActivityAt: "2026-12-10T11:00:00Z",
       }),
       makeThread({
-        id: "t-ton-older",
-        title: "Older ton618",
-        projectId: ton618.id,
+        id: "t-galaxia-older",
+        title: "Older galaxia",
+        projectId: galaxia.id,
         lastActivityAt: "2026-12-10T10:00:00Z",
       }),
       makeThread({
-        id: "t-ton-newer",
-        title: "Newer ton618",
-        projectId: ton618.id,
+        id: "t-galaxia-newer",
+        title: "Newer galaxia",
+        projectId: galaxia.id,
         lastActivityAt: "2026-12-10T12:00:00Z",
       }),
     ];
 
     const result = groupSidebarThreads(threads, [
       { ...arch, sortOrder: 1 },
-      { ...ton618, sortOrder: 2 },
+      { ...galaxia, sortOrder: 2 },
     ]);
 
     expect(result.pinned).toEqual([]);
     expect(result.totalUnpinned).toBe(4);
-    // ton618 has the most recent thread, but arch is first by sortOrder.
+    // galaxia has the most recent thread, but arch is first by sortOrder.
     expect(result.groups.map((g) => g.label)).toEqual([
       "arch",
-      "ton618",
+      "galaxia",
       NO_PROJECT_GROUP_LABEL,
     ]);
     expect(result.groups[1]?.threads.map((t) => t.id)).toEqual([
-      "t-ton-newer",
-      "t-ton-older",
+      "t-galaxia-newer",
+      "t-galaxia-older",
     ]);
     expect(result.groups[2]?.key).toBe(NO_PROJECT_GROUP_KEY);
     expect(result.groups[2]?.label).toBe("Conversations");
@@ -113,20 +113,20 @@ describe("groupSidebarThreads", () => {
         title: "Atlas crew member",
         captainId: "cap-1",
         crewOfCaptain: true,
-        projectId: ton618.id,
+        projectId: galaxia.id,
         lastActivityAt: "2026-12-10T11:50:00Z",
       }),
       makeThread({
         id: "archived-1",
         title: "Old archived",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         archived: true,
         lastActivityAt: "2026-12-10T11:40:00Z",
       }),
       makeThread({
         id: "pinned-old",
         title: "Pinned old",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         pinned: true,
         lastActivityAt: "2026-12-10T09:00:00Z",
       }),
@@ -139,12 +139,12 @@ describe("groupSidebarThreads", () => {
       makeThread({
         id: "normal-1",
         title: "Normal thread",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         lastActivityAt: "2026-12-10T10:00:00Z",
       }),
     ];
 
-    const result = groupSidebarThreads(threads, [ton618]);
+    const result = groupSidebarThreads(threads, [galaxia]);
 
     expect(result.pinned.map((t) => t.id)).toEqual(["pinned-new", "pinned-old"]);
     expect(result.groups).toHaveLength(1);
@@ -166,7 +166,7 @@ describe("groupSidebarThreads", () => {
         title: "Review: auth",
         captainId: "cap-archived",
         crewOfCaptain: true,
-        projectId: ton618.id,
+        projectId: galaxia.id,
         branch: "main",
         lastActivityAt: "2026-12-10T11:55:00Z",
       }),
@@ -176,7 +176,7 @@ describe("groupSidebarThreads", () => {
         title: "Fix: logo",
         captainId: "cap-gone",
         crewOfCaptain: true,
-        projectId: ton618.id,
+        projectId: galaxia.id,
         branch: "main",
         lastActivityAt: "2026-12-10T11:50:00Z",
       }),
@@ -192,13 +192,13 @@ describe("groupSidebarThreads", () => {
       makeThread({
         id: "mine",
         title: "My own thread",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         branch: "main",
         lastActivityAt: "2026-12-10T10:00:00Z",
       }),
     ];
 
-    const result = groupSidebarThreads(threads, [ton618]);
+    const result = groupSidebarThreads(threads, [galaxia]);
 
     expect(result.pinned).toEqual([]);
     expect(result.totalUnpinned).toBe(1);
@@ -225,7 +225,7 @@ describe("groupSidebarThreads", () => {
       }),
     ];
 
-    const result = groupSidebarThreads(threads, [ton618, archivedProject]);
+    const result = groupSidebarThreads(threads, [galaxia, archivedProject]);
 
     expect(result.groups).toHaveLength(1);
     expect(result.groups[0]?.isNoProject).toBe(true);
@@ -240,37 +240,37 @@ describe("groupSidebarThreads", () => {
       makeThread({
         id: "t-running",
         title: "Running",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         status: "running",
         lastActivityAt: "2026-12-10T12:00:00Z",
       }),
       makeThread({
         id: "t-approval",
         title: "Approval",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         status: "awaiting_approval",
         lastActivityAt: "2026-12-10T11:50:00Z",
       }),
       makeThread({
         id: "t-question",
         title: "Question",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         status: "awaiting_question",
         lastActivityAt: "2026-12-10T11:40:00Z",
       }),
       makeThread({
         id: "t-error",
         title: "Error",
-        projectId: ton618.id,
+        projectId: galaxia.id,
         status: "error",
         lastActivityAt: "2026-12-10T11:30:00Z",
       }),
     ];
 
-    const result = groupSidebarThreads(threads, [ton618, arch]);
+    const result = groupSidebarThreads(threads, [galaxia, arch]);
 
     expect(result.groups).toHaveLength(1);
-    expect(result.groups[0]?.key).toBe(ton618.id);
+    expect(result.groups[0]?.key).toBe(galaxia.id);
     expect(result.groups[0]?.workingCount).toBe(1);
     expect(result.groups[0]?.needsYouCount).toBe(2);
     expect(result.groups[0]?.errorCount).toBe(1);
@@ -331,12 +331,12 @@ describe("groupSidebarThreads", () => {
   test("splits a project into branch groups; branchless threads first, worktree flagged", () => {
     const result = groupSidebarThreads(
       [
-        makeThread({ id: "m1", title: "main old", projectId: ton618.id, branch: "main", lastActivityAt: "2026-12-10T08:00:00Z" }),
-        makeThread({ id: "f1", title: "feat", projectId: ton618.id, branch: "feat/x", worktreePath: "/wt/ton618/feat-x", lastActivityAt: "2026-12-10T12:00:00Z" }),
-        makeThread({ id: "m2", title: "main new", projectId: ton618.id, branch: "main", lastActivityAt: "2026-12-10T10:00:00Z" }),
-        makeThread({ id: "n1", title: "folder", projectId: ton618.id, lastActivityAt: "2026-12-10T09:00:00Z" }),
+        makeThread({ id: "m1", title: "main old", projectId: galaxia.id, branch: "main", lastActivityAt: "2026-12-10T08:00:00Z" }),
+        makeThread({ id: "f1", title: "feat", projectId: galaxia.id, branch: "feat/x", worktreePath: "/wt/galaxia/feat-x", lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "m2", title: "main new", projectId: galaxia.id, branch: "main", lastActivityAt: "2026-12-10T10:00:00Z" }),
+        makeThread({ id: "n1", title: "folder", projectId: galaxia.id, lastActivityAt: "2026-12-10T09:00:00Z" }),
       ],
-      [ton618],
+      [galaxia],
     );
     const branches = result.groups[0]!.branches;
     // main is the default branch: it stays first even though feat/x is more recent.
@@ -348,7 +348,7 @@ describe("groupSidebarThreads", () => {
 
   test("branch groups keep a stable order when a thread becomes active", () => {
     const mk = (id: string, branch: string, created: string, activity: string) =>
-      makeThread({ id, title: id, projectId: ton618.id, branch, createdAt: created, lastActivityAt: activity });
+      makeThread({ id, title: id, projectId: galaxia.id, branch, createdAt: created, lastActivityAt: activity });
     const before = [
       mk("a", "feat/a", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
       mk("b", "feat/b", "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"),
@@ -356,7 +356,7 @@ describe("groupSidebarThreads", () => {
       mk("z", "zzz", "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"),
     ];
     const order = (threads: Thread[]) =>
-      groupSidebarThreads(threads, [ton618]).groups[0]!.branches.map((b) => b.branch);
+      groupSidebarThreads(threads, [galaxia]).groups[0]!.branches.map((b) => b.branch);
     // default first, then by first-thread creation, ties by name.
     expect(order(before)).toEqual(["main", "feat/a", "feat/b", "zzz"]);
     // feat/b becomes active (latest activity by far): order is unchanged.
@@ -405,17 +405,17 @@ describe("groupSidebarThreads", () => {
   test("sorts pinned projects above unpinned projects while keeping No Project last", () => {
     const result = groupSidebarThreads(
       [
-        makeThread({ id: "t-ton", title: "Ton", projectId: ton618.id, lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "t-ton", title: "Ton", projectId: galaxia.id, lastActivityAt: "2026-12-10T12:00:00Z" }),
         makeThread({ id: "t-arch", title: "Arch", projectId: arch.id, lastActivityAt: "2026-12-10T09:00:00Z" }),
         makeThread({ id: "t-none", title: "None", lastActivityAt: "2026-12-10T13:00:00Z" }),
       ],
-      [ton618, arch],
+      [galaxia, arch],
       new Set([arch.id]),
     );
 
     expect(result.groups.map((g) => g.label)).toEqual([
       "arch",
-      "ton618",
+      "galaxia",
       NO_PROJECT_GROUP_LABEL,
     ]);
   });

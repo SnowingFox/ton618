@@ -48,7 +48,7 @@ func TestMigration053GoalKindBackfillAndCheckPrompt(t *testing.T) {
 	exec(`INSERT INTO outcomes (id, code, metric) VALUES ('o1', 'OC-1', 'PR required-CI p90'), ('o2', 'OC-2', 'Flaky tests')`)
 	exec(`INSERT INTO automations (id, outcome_id, instructions) VALUES
 		('a1', 'o1', 'Outcome check for OC-1 (PR required-CI p90): measure it and record the value with ` +
-		"`ton outcomes measure OC-1 <value> --note ''<how>''`" + `. If the target is met, say so; if the plan needs to change, propose it.'),
+		"`galaxia outcomes measure OC-1 <value> --note ''<how>''`" + `. If the target is met, say so; if the plan needs to change, propose it.'),
 		('a2', 'o2', 'Measure flaky tests my way')`)
 
 	sqlBytes, err := os.ReadFile("migrations/053_outcome_goal_kind.sql")
@@ -70,7 +70,7 @@ func TestMigration053GoalKindBackfillAndCheckPrompt(t *testing.T) {
 	if err := conn.QueryRow(ctx, `SELECT instructions FROM automations WHERE id = 'a1'`).Scan(&a1); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Outcome check for OC-1 (PR required-CI p90): record the reading with `ton outcomes measure OC-1 <value> --note '<how>'`, then decide what, if anything, to do next."; a1 != want {
+	if want := "Outcome check for OC-1 (PR required-CI p90): record the reading with `galaxia outcomes measure OC-1 <value> --note '<how>'`, then decide what, if anything, to do next."; a1 != want {
 		t.Fatalf("rewritten prompt = %q\nwant %q", a1, want)
 	}
 	if err := conn.QueryRow(ctx, `SELECT instructions FROM automations WHERE id = 'a2'`).Scan(&a2); err != nil || a2 != "Measure flaky tests my way" {

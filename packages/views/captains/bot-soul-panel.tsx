@@ -6,7 +6,7 @@ import {
   useSetBotSoul,
   useThread,
   type BotMemoryNote,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapsible,
@@ -16,7 +16,7 @@ import {
   Textarea,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 /**
  * A bot's SOUL.md (editable) and MEMORY.md + memory/*.md (read-only), read from its home

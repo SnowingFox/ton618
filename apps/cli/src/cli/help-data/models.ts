@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const MODELS_HELP_COMMAND: HelpCommand = {
   name: 'models',
   description: 'Inspect available models, providers, rate-limit quotas, usage analytics, and MCP servers',
-  usageText: 'ton <models|providers|quotas|usage|mcp> [...args] [options]',
+  usageText: 'galaxia <models|providers|quotas|usage|mcp> [...args] [options]',
   subcommands: [
     ['models [--harness <id>] [--route <kind>]', 'List available models across subscription, Magpie, and BYOK routes'],
     ['providers [list|discover]', 'List configured providers or run live discovery'],
@@ -26,11 +26,11 @@ export const MODELS_HELP_COMMAND: HelpCommand = {
     {
       title: 'Telemetry & configuration',
       examples: [
-        ['ton models --harness claude-code', 'List models compatible with Claude Code.'],
-        ['ton quotas', 'Show remaining 5h/7d rate-limit windows across providers.'],
-        ['ton usage --range 7d', 'Show 7-day token and cost breakdown by harness and model.'],
-        ['ton providers discover', 'Run fresh provider discovery on the active node.'],
-        ['ton mcp', 'List configured MCP servers.'],
+        ['galaxia models --harness claude-code', 'List models compatible with Claude Code.'],
+        ['galaxia quotas', 'Show remaining 5h/7d rate-limit windows across providers.'],
+        ['galaxia usage --range 7d', 'Show 7-day token and cost breakdown by harness and model.'],
+        ['galaxia providers discover', 'Run fresh provider discovery on the active node.'],
+        ['galaxia mcp', 'List configured MCP servers.'],
       ],
     },
   ],

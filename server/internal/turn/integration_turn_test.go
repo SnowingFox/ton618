@@ -10,10 +10,10 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// An integration thread runs as its captain: the `ton` CLI sees the captain as its bot.
+// An integration thread runs as its captain: the `galaxia` CLI sees the captain as its bot.
 func TestAgentEnvIntegrationThreadActsAsCaptain(t *testing.T) {
 	env := AgentEnv(protocol.Thread{ID: "int-1", TargetID: "t", IntegrationBotID: "cap-1"}, "http://x")
-	if env["TON618_BOT_ID"] != "cap-1" || env["TON618_CAPTAIN_ID"] != "cap-1" || env["TON618_THREAD_ID"] != "int-1" {
+	if env["GALAXIA_BOT_ID"] != "cap-1" || env["GALAXIA_CAPTAIN_ID"] != "cap-1" || env["GALAXIA_THREAD_ID"] != "int-1" {
 		t.Fatalf("integration env = %v", env)
 	}
 }
@@ -93,7 +93,7 @@ func TestDeliverCrewWakeToIntegrationThread(t *testing.T) {
 // The integration rules tell the session it answers one conversation, not the owner's chat.
 func TestIntegrationThreadRulesMentionConversation(t *testing.T) {
 	joined := strings.Join(IntegrationThreadRules, "\n")
-	for _, want := range []string{"ONE external conversation", "ton connectors reply", "report back to this session", "Needs you:"} {
+	for _, want := range []string{"ONE external conversation", "galaxia connectors reply", "report back to this session", "Needs you:"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("rules missing %q", want)
 		}

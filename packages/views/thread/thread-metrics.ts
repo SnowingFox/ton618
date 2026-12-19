@@ -4,8 +4,8 @@ import type {
   ThreadUsageSummary,
   TurnRecord,
   TurnUsage,
-} from "@ton618/core";
-import { parseUnifiedDiff } from "@ton618/ui";
+} from "@galaxia/core";
+import { parseUnifiedDiff } from "@galaxia/ui";
 
 export interface ModelUsageBreakdown {
   modelKey: string;

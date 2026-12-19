@@ -1,4 +1,4 @@
-import type { BackgroundJob, ExecutionTarget } from "@ton618/core";
+import type { BackgroundJob, ExecutionTarget } from "@galaxia/core";
 import { compactPath } from "../common/format";
 
 export type DevboxKind = "local" | "ssh" | "docker";
@@ -56,7 +56,7 @@ export function selectRecentJobs(
   });
 }
 
-/** HTTP origin of the server, for pairing (`ton618-daemon pair --server <url>`). */
+/** HTTP origin of the server, for pairing (`galaxia-daemon pair --server <url>`). */
 export function resolveServerUrl(apiBaseUrl?: string): string {
   const base =
     apiBaseUrl ||
@@ -65,7 +65,7 @@ export function resolveServerUrl(apiBaseUrl?: string): string {
 }
 
 /**
- * `ton618-daemon pair --server <url> [--key <setup key>] [--pool]`. A setup key (from the Add
+ * `galaxia-daemon pair --server <url> [--key <setup key>] [--pool]`. A setup key (from the Add
  * a device dialog) connects without an approval code; `--pool` pairs a host for cloud machines.
  */
 export function resolvePairCommand(
@@ -74,5 +74,5 @@ export function resolvePairCommand(
   setupKey?: string,
 ): string {
   const key = setupKey?.trim() ? ` --key ${setupKey.trim()}` : "";
-  return `ton618-daemon pair --server ${resolveServerUrl(apiBaseUrl)}${key}${pool ? " --pool" : ""}`;
+  return `galaxia-daemon pair --server ${resolveServerUrl(apiBaseUrl)}${key}${pool ? " --pool" : ""}`;
 }

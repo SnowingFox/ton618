@@ -1,4 +1,4 @@
-import { formatDuration } from "@ton618/ui";
+import { formatDuration } from "@galaxia/ui";
 /**
  * Pure presentation logic for cloud machines:
  * display status labels and dots, sleep / keep-awake countdowns, the size table with
@@ -15,7 +15,7 @@ import type {
   MachineSize,
   MachineState,
   MachineStatusStage,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 // ---------------------------------------------------------------------------
 // Display status

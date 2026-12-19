@@ -1,8 +1,8 @@
 import * as React from "react";
 import { X } from "lucide-react";
-import type { GatewayRequestLog } from "@ton618/core";
-import { useGatewayRequests } from "@ton618/core";
-import { Button, ModelLogo } from "@ton618/ui";
+import type { GatewayRequestLog } from "@galaxia/core";
+import { useGatewayRequests } from "@galaxia/core";
+import { Button, ModelLogo } from "@galaxia/ui";
 import { formatTokenCount } from "../settings/usage/usage-model";
 import { formatLatency, formatMicros, formatTimestamp } from "./admin-format";
 import {

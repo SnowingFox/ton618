@@ -16,7 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// Flows: a captain's drawn plan for one owner request (`ton flows`). Steps link to issues and
+// Flows: a captain's drawn plan for one owner request (`galaxia flows`). Steps link to issues and
 // crew threads; their status is derived at read time. Workspace-scoped like issues; agents
 // may edit only flows of their own captain (the captain itself, its crew, its integration
 // threads); only people may delete.
@@ -131,7 +131,7 @@ func (s *Server) loadEditableFlow(w http.ResponseWriter, r *http.Request) (proto
 	if !s.mayEditFlow(r, f) {
 		msg := "only " + f.Code + "'s captain or the owner may change the plan"
 		if role, _ := s.flowRoleOf(r, f); role == flowRoleCrew {
-			msg += "; crew propose instead: `ton flows propose " + f.Code + " '<what and why>'`"
+			msg += "; crew propose instead: `galaxia flows propose " + f.Code + " '<what and why>'`"
 		}
 		writeError(w, http.StatusForbidden, "forbidden", msg)
 		return protocol.Flow{}, false
@@ -461,7 +461,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 		if role != flowRoleCrew || !ownStep || !noteOnly {
 			msg := "only " + f.Code + "'s captain or the owner may change the plan"
 			if role == flowRoleCrew {
-				msg += "; crew may `--note` their own step, and propose everything else: `ton flows propose " + f.Code + " '<what and why>'`"
+				msg += "; crew may `--note` their own step, and propose everything else: `galaxia flows propose " + f.Code + " '<what and why>'`"
 			}
 			writeError(w, http.StatusForbidden, "forbidden", msg)
 			return
@@ -526,7 +526,7 @@ func (s *Server) handleDeleteFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, isAgent := s.actingThread(r); isAgent || auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
-		writeError(w, http.StatusForbidden, "forbidden", "agents may close or cancel a flow (`ton flows close`), not delete it")
+		writeError(w, http.StatusForbidden, "forbidden", "agents may close or cancel a flow (`galaxia flows close`), not delete it")
 		return
 	}
 	if err := s.db.DeleteFlow(r.Context(), f.ID); err != nil {
@@ -629,7 +629,7 @@ func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, p prot
 	if p.Detail != "" {
 		msg += "\n" + p.Detail
 	}
-	msg += "\nDecide with `ton flows accept " + f.Code + " " + p.ID[:8] + "` or `ton flows decline " + f.Code + " " + p.ID[:8] + "` (`ton flows show " + f.Code + "` first)."
+	msg += "\nDecide with `galaxia flows accept " + f.Code + " " + p.ID[:8] + "` or `galaxia flows decline " + f.Code + " " + p.ID[:8] + "` (`galaxia flows show " + f.Code + "` first)."
 	_, callerUserID := s.machineWorkspace(r)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

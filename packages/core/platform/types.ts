@@ -175,7 +175,7 @@ export interface PlatformBrowserBounds {
 
 /**
  * The desktop app's built-in browser. Tabs live in the main process (so agents can drive
- * them with `ton browser ...` while no one looks); the renderer positions the live view
+ * them with `galaxia browser ...` while no one looks); the renderer positions the live view
  * over a placeholder element by reporting its bounds.
  */
 export interface PlatformBrowserBridge {

@@ -210,7 +210,7 @@ export const formatMicros = (micros: number | undefined | null): string => {
 
 /**
  * Seconds-inclusive duration (`59s`, `1m 0s`, `1h 0m 5s`, `2d 3h 4m 5s`), floored,
- * never below `1s`. Mirrors `formatDuration` in @ton618/ui so CLI and app agree.
+ * never below `1s`. Mirrors `formatDuration` in @galaxia/ui so CLI and app agree.
  */
 export const formatDuration = (ms: number): string => {
   const total = Number.isFinite(ms) ? Math.max(1, Math.floor(ms / 1000)) : 1;

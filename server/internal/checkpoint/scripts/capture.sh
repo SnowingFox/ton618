@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ton618 portable checkpoint: capture (docs/machines/PLAN.md "Portable checkpoint").
+# galaxia portable checkpoint: capture (docs/machines/PLAN.md "Portable checkpoint").
 #
 # Writes a tar stream to stdout:
 #   cp/version                          format version ("1")
@@ -24,17 +24,17 @@
 # stderr when a limit is exceeded or git fails.
 set -euo pipefail
 
-WS="${TON618_WORKSPACE:-/workspace}"
+WS="${GALAXIA_WORKSPACE:-/workspace}"
 WS="${WS%/}"
-MAX_FILE="${TON618_CP_MAX_FILE:-2097152}"
-MAX_CLAUDE="${TON618_CP_MAX_CLAUDE:-67108864}"
-MAX_TOTAL="${TON618_CP_MAX_TOTAL:-536870912}"
-CLAUDE_DIR="$WS/.ton618/claude"
+MAX_FILE="${GALAXIA_CP_MAX_FILE:-2097152}"
+MAX_CLAUDE="${GALAXIA_CP_MAX_CLAUDE:-67108864}"
+MAX_TOTAL="${GALAXIA_CP_MAX_TOTAL:-536870912}"
+CLAUDE_DIR="$WS/.galaxia/claude"
 
 export GIT_TERMINAL_PROMPT=0
 export LC_ALL=C
 
-stage="$(mktemp -d "${TMPDIR:-/tmp}/ton618-cp.XXXXXX")"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/galaxia-cp.XXXXXX")"
 tmprefs=()
 cleanup() {
 	local r
@@ -75,7 +75,7 @@ declare -A seen=()
 if [ -d "$WS" ]; then
 	while IFS= read -r -d '' dotgit; do
 		repo="$(dirname "$dotgit")"
-		case "$repo" in "$WS/.ton618" | "$WS/.ton618/"*) continue ;; esac
+		case "$repo" in "$WS/.galaxia" | "$WS/.galaxia/"*) continue ;; esac
 		git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
 		top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || continue
 		[ "$top" = "$repo" ] || continue
@@ -89,7 +89,7 @@ if [ -d "$WS" ]; then
 		fi
 		seen[$repo]=1
 		mains+=("$repo")
-	done < <(find "$WS" -maxdepth 3 -name .git \( -type d -o -type f \) -not -path "$WS/.ton618/*" -print0 2>/dev/null | sort -z)
+	done < <(find "$WS" -maxdepth 3 -name .git \( -type d -o -type f \) -not -path "$WS/.galaxia/*" -print0 2>/dev/null | sort -z)
 fi
 
 for repo in "${mains[@]+"${mains[@]}"}"; do
@@ -153,7 +153,7 @@ capture_checkout() { # path kind main
 				git -C "$wt" symbolic-ref -q HEAD >/dev/null 2>&1 && continue
 				wthead="$(git -C "$wt" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 				[ -n "$wthead" ] || continue
-				local ref="refs/ton618/checkpoint/wt$j"
+				local ref="refs/galaxia/checkpoint/wt$j"
 				git -C "$repo" update-ref "$ref" "$wthead"
 				tmprefs+=("$repo|$ref")
 				revs+=("$ref")
@@ -235,7 +235,7 @@ if [ -d "$WS" ]; then
 			continue
 		fi
 		add_file "$f" "$size"
-	done < <(find "$WS" \( "${prune[@]+"${prune[@]}"}" -path "$WS/.ton618" -o -name .git -o -name node_modules \
+	done < <(find "$WS" \( "${prune[@]+"${prune[@]}"}" -path "$WS/.galaxia" -o -name .git -o -name node_modules \
 		-o -name .venv -o -name venv -o -name __pycache__ -o -name .cache -o -name .npm -o -name .pnpm-store \
 		-o -name target -o -name dist -o -name build -o -name .next \) -prune \
 		-o \( -type f -o -type l \) -print0 2>/dev/null | sort -z)

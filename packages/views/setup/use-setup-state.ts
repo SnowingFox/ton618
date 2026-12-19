@@ -16,7 +16,7 @@ import {
   useThreads,
   useUpdatePreferences,
   type DismissibleCard,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { SIDEBAR_MY_THREADS_PARAMS } from "../shell/sidebar-params";
 import {
   hasUsableDevice,
@@ -125,14 +125,14 @@ export function useDismissedCards(): {
 }
 
 /** Opens the Finish setting up steps from anywhere (the avatar menu). */
-export const OPEN_SETUP_CHECKLIST_EVENT = "ton618:open-setup-checklist";
+export const OPEN_SETUP_CHECKLIST_EVENT = "galaxia:open-setup-checklist";
 
 export function openSetupChecklist(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_SETUP_CHECKLIST_EVENT));
 }
 
 /** Opens the Magpie guide sheet from anywhere (onboarding, the checklist, the card). */
-export const OPEN_MAGPIE_GUIDE_EVENT = "ton618:open-magpie-guide";
+export const OPEN_MAGPIE_GUIDE_EVENT = "galaxia:open-magpie-guide";
 
 export function openMagpieGuide(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_MAGPIE_GUIDE_EVENT));

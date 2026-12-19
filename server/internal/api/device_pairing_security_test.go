@@ -22,8 +22,8 @@ import (
 )
 
 // jwtDeviceFixture is a multi-tenant (jwt) server with three people: victim (who runs
-// `ton618-daemon pair` without a key), mallory (any other signed-in user, own workspace) and
-// a teammate of mallory's. Sessions are real ton_ss_ bearers.
+// `galaxia-daemon pair` without a key), mallory (any other signed-in user, own workspace) and
+// a teammate of mallory's. Sessions are real galaxia_ss_ bearers.
 type jwtDeviceFixture struct {
 	store                  *db.DB
 	srv                    *Server
@@ -72,7 +72,7 @@ func newJWTDeviceFixture(t *testing.T) *jwtDeviceFixture {
 
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
-	cfg.PublicURL = "https://ton.example"
+	cfg.PublicURL = "https://galaxia.example"
 	kvMem := kv.NewMemory()
 	f.authSvc = auth.NewService(store, kvMem, cfg, auth.Options{})
 	f.authSvc.SetSessionStore(store)

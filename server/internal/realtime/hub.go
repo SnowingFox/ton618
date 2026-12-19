@@ -87,7 +87,7 @@ type Hub struct {
 	store    EventStore
 	actions  ClientActions
 	upgrader websocket.Upgrader
-	// publicURL (string) is TON618_PUBLIC_URL, an allowed browser origin (SetPublicURL).
+	// publicURL (string) is GALAXIA_PUBLIC_URL, an allowed browser origin (SetPublicURL).
 	publicURL atomic.Value
 
 	mu               sync.RWMutex
@@ -122,7 +122,7 @@ func NewHub(store EventStore) *Hub {
 	return h
 }
 
-// SetPublicURL adds TON618_PUBLIC_URL's origin to the browser origins allowed to open
+// SetPublicURL adds GALAXIA_PUBLIC_URL's origin to the browser origins allowed to open
 // sockets (besides localhost/127.0.0.1 on any port, app:// and file://; an empty Origin,
 // i.e. a non-browser client, always passes).
 func (h *Hub) SetPublicURL(publicURL string) { h.publicURL.Store(strings.TrimSpace(publicURL)) }

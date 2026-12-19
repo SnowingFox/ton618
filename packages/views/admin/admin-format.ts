@@ -6,8 +6,8 @@ import type {
   MachineDisplayStatus,
   MachineMetricsRange,
   Percentiles,
-} from "@ton618/core";
-import { formatDuration } from "@ton618/ui";
+} from "@galaxia/core";
+import { formatDuration } from "@galaxia/ui";
 
 // ---------------------------------------------------------------------------
 // Money (integer micro-USD)

@@ -21,7 +21,7 @@ import (
 
 // Options configure the fake provider.
 type Options struct {
-	Root string // default ~/.ton618/fake-sandboxes
+	Root string // default ~/.galaxia/fake-sandboxes
 	// Record (tests): never spawn; record commands and report exit 0.
 	Record bool
 	// Clock overrides time.Now.
@@ -30,7 +30,7 @@ type Options struct {
 	TickEvery time.Duration
 	// MemoryPause: pretend pause keeps memory (default false: filesystem-only like a stop).
 	MemoryPause bool
-	// Path is the only PATH sandbox processes see (TON618_FAKE_SANDBOX_PATH; "" = the server's).
+	// Path is the only PATH sandbox processes see (GALAXIA_FAKE_SANDBOX_PATH; "" = the server's).
 	// The fake runs harnesses on this host: point it at stub CLIs so no real claude/codex/opencode
 	// (and no login of yours) is reachable. See docs/cloud/LOCAL.md.
 	Path string
@@ -68,7 +68,7 @@ type Driver struct {
 func New(opts Options) *Driver {
 	if opts.Root == "" {
 		home, _ := os.UserHomeDir()
-		opts.Root = filepath.Join(home, ".ton618", "fake-sandboxes")
+		opts.Root = filepath.Join(home, ".galaxia", "fake-sandboxes")
 	}
 	if opts.Clock == nil {
 		opts.Clock = time.Now
@@ -132,7 +132,7 @@ func (d *Driver) Forget(ref string) {
 	}
 }
 
-// Inject adds a sandbox ton618 did not create (orphan tests).
+// Inject adds a sandbox galaxia did not create (orphan tests).
 func (d *Driver) Inject(ref string, meta map[string]string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -495,11 +495,11 @@ func sandboxEnv(dir, path string) []string {
 			env = append(env, kv)
 		}
 	}
-	env = append(env, "HOME="+home, "TON618_SANDBOX_ROOT="+dir,
+	env = append(env, "HOME="+home, "GALAXIA_SANDBOX_ROOT="+dir,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CODEX_HOME="+filepath.Join(home, ".codex"),
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_DATA_HOME="+filepath.Join(home, ".local", "share"))
 	if path != "" {
-		env = append(env, "PATH="+path, "TON618_FAKE_SANDBOX_PATH_PINNED=1")
+		env = append(env, "PATH="+path, "GALAXIA_FAKE_SANDBOX_PATH_PINNED=1")
 	}
 	return env
 }

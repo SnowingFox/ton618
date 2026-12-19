@@ -4,7 +4,7 @@ description: Add your own computer in one step or an SSH host with its key, choo
 icon: Laptop
 ---
 
-A **device** is your own computer connected to ton618, or an **SSH host** the server reaches with a key you give it. Threads on a computer use its folders, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Your devices** on the Devices page and in the new-thread machine picker.
+A **device** is your own computer connected to galaxia, or an **SSH host** the server reaches with a key you give it. Threads on a computer use its folders, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Your devices** on the Devices page and in the new-thread machine picker.
 
 ## Add a device
 
@@ -17,56 +17,56 @@ Open **Devices → Add a device** (or **Add a device** in the new-thread machine
    curl -fsSL https://<your server>/install.sh | sh -s -- --server https://<your server> --key ton_dk_…
    ```
 
-   It installs `ton618-daemon` from this server, pairs with the code (no approval step) and installs the background service. The code expires after 15 minutes; the dialog makes a new one.
+   It installs `galaxia-daemon` from this server, pairs with the code (no approval step) and installs the background service. The code expires after 15 minutes; the dialog makes a new one.
 3. **SSH host.** A short form: host, port, user and a private key (paste it or choose the file). See [SSH hosts](#ssh-hosts). When you'd rather not give the server a key, **Run the pair command on the host instead** shows the same command wrapped in `ssh <user>@<host> '…'`: the host then connects by itself like any computer.
 
 The device appears in the list as soon as it connects. What the desktop app finds on the computer is shown, not used: a Claude Code or Codex login there appears under **Settings → Models** as **Found on &lt;device&gt;**, and serves your threads only after you click **Connect** (see [Models](/docs/get-started/models)). Only a Magpie gateway on your own computer is used automatically.
 
 ### From a terminal (headless servers)
 
-For a computer without a desktop session, such as a server, use **Add a device → Command line**, or on a computer where `ton` is signed in, `ton devices setup-key` (add `--shared` to share it). It prints the one-line command and the same in two steps, with a fresh setup key:
+For a computer without a desktop session, such as a server, use **Add a device → Command line**, or on a computer where `galaxia` is signed in, `galaxia devices setup-key` (add `--shared` to share it). It prints the one-line command and the same in two steps, with a fresh setup key:
 
 ```bash
 curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
-ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
+galaxia-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
 ```
 
 The `--key` is a single-use setup key (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code.
 
-`pair` installs a background service and returns as soon as the computer is connected: a LaunchAgent on macOS (`~/Library/LaunchAgents/ai.ton618.daemon.plist`, log in `~/Library/Logs/ton618/daemon.log`) or a systemd user unit on Linux (`ton618-daemon.service`, log in `~/.local/state/ton618/daemon.log`). It keeps running after you close the terminal, restarts if it crashes, and starts again after a reboot. On Linux it turns on lingering so the unit also runs while you're logged out; when that isn't allowed, `pair` prints the `sudo loginctl enable-linger` line an admin can run. Running `pair` again on a paired computer only makes sure the service is installed and running; `--force` pairs it again.
+`pair` installs a background service and returns as soon as the computer is connected: a LaunchAgent on macOS (`~/Library/LaunchAgents/ai.galaxia.daemon.plist`, log in `~/Library/Logs/galaxia/daemon.log`) or a systemd user unit on Linux (`galaxia-daemon.service`, log in `~/.local/state/galaxia/daemon.log`). It keeps running after you close the terminal, restarts if it crashes, and starts again after a reboot. On Linux it turns on lingering so the unit also runs while you're logged out; when that isn't allowed, `pair` prints the `sudo loginctl enable-linger` line an admin can run. Running `pair` again on a paired computer only makes sure the service is installed and running; `--force` pairs it again.
 
 | Command | What it does |
 | --- | --- |
-| `ton618-daemon status` | Pairing, service, connection, version and the last update check |
-| `ton618-daemon update [--check]` | Check for a new version and install it (`--check` only checks, `--rollback` goes back one version) |
-| `ton618-daemon stop` / `start` | Take the computer offline (it stays off after a reboot) / bring it back |
-| `ton618-daemon restart` | Restart the service |
-| `ton618-daemon logs [-f]` | The daemon's log |
-| `ton618-daemon uninstall` | Remove the service and the saved pairing (revoke the device in **Devices** to remove it from your account too) |
+| `galaxia-daemon status` | Pairing, service, connection, version and the last update check |
+| `galaxia-daemon update [--check]` | Check for a new version and install it (`--check` only checks, `--rollback` goes back one version) |
+| `galaxia-daemon stop` / `start` | Take the computer offline (it stays off after a reboot) / bring it back |
+| `galaxia-daemon restart` | Restart the service |
+| `galaxia-daemon logs [-f]` | The daemon's log |
+| `galaxia-daemon uninstall` | Remove the service and the saved pairing (revoke the device in **Devices** to remove it from your account too) |
 
-The service keeps itself up to date: it checks for a new release every 6 hours and restarts on it once no agent is running on the computer (see [Updates](/docs/get-started/install#updates)). When install.sh or anything else puts a new `ton618-daemon` in place, it restarts on that the same way. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
+The service keeps itself up to date: it checks for a new release every 6 hours and restarts on it once no agent is running on the computer (see [Updates](/docs/get-started/install#updates)). When install.sh or anything else puts a new `galaxia-daemon` in place, it restarts on that the same way. The desktop app uses the same service: if `pair` already connected the computer to the same server, the app adopts it instead of adding a second device.
 
-The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), or from the server itself when it hosts its own builds (`TON618_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
+The install script downloads `galaxia-daemon` for macOS or Linux (arm64 or x64), checks its sha256 and puts it on your `PATH` (no sudo). Every server serves it at `/install.sh` with its own address filled in; it downloads from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), or from the server itself when it hosts its own builds (`GALAXIA_DOWNLOADS_DIR/daemon`). The same script is on the release itself:
 
 ```bash
 curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install.sh | sh
 ```
 
-Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
+Set `GALAXIA_VERSION=v0.2.1` to pin a release or `GALAXIA_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/galaxia-daemon` builds it instead.
 
 ## SSH hosts
 
 An SSH host is a server you already reach over SSH, added with its own key. In **Add a device → SSH host**, or from a terminal:
 
 ```bash
-ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519 [--port 22] [--name gpu-box] [--shared]
+galaxia devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519 [--port 22] [--name gpu-box] [--shared]
 ```
 
 1. **Test connection.** The server connects once with that key and shows the host key fingerprint (`ED25519 SHA256:…`).
 2. **Trust it.** Check the fingerprint against the host (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it), then **Add**. The CLI asks too; `--yes` trusts it in scripts.
 3. The host is a row of **Your devices** (runs as **SSH**). Threads on it run over SSH from the server.
 
-What ton618 uses, and nothing else:
+What galaxia uses, and nothing else:
 
 - **Only the key you give it.** It never reads `~/.ssh/config`, never asks an `ssh-agent`, never uses key files of the computer it runs on. The CLI reads the one file you name with `--key` and sends it once.
 - **Stored encrypted, write-only.** The key is sealed with the server's secret key and never shown again, not even to you. **Replace key** swaps it. A key with a passphrase is unlocked once when you add it and stored without it.
@@ -76,38 +76,38 @@ What ton618 uses, and nothing else:
 Hosts added before this change (from `~/.ssh/config` or with an identity file on the server) are kept with their threads and projects, shared with the workspace as before, and show **Needs a key** until someone adds one: **Add key** on the row, or
 
 ```bash
-ton devices ssh-key cn-devbox --key ./cn_ed25519
+galaxia devices ssh-key cn-devbox --key ./cn_ed25519
 ```
 
 A host that was only a `~/.ssh/config` alias, with no real address or login, has to be removed and added again.
 
 ### Without a setup key: type the code
 
-`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open the link the daemon prints (**Devices**, with the code dialog open), type the code, then choose a name and the scope. From a terminal:
+`galaxia-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and waits. On the computer you're signed in to, open the link the daemon prints (**Devices**, with the code dialog open), type the code, then choose a name and the scope. From a terminal:
 
 ```bash
-ton devices approve K7QX-2M9P --name gpu-box
+galaxia devices approve K7QX-2M9P --name gpu-box
 ```
 
 The code is the proof that you're at that computer: whoever types it adds the computer to their own workspace, so only type a code you see on a screen in front of you and never share it. Pending codes aren't listed for anyone to pick, a code works once and expires after 5 minutes, and repeated wrong codes are paused for a minute. When the device connects, the daemon prints who approved it; if that isn't you, stop the command and revoke the device.
 
-`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--config` (default `~/.ton618/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
+`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--config` (default `~/.galaxia/daemon.json`), `--force` to pair again, `--foreground` to run in the terminal instead of installing the service, and `--no-run` to pair without starting.
 
-An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
+An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Galaxia** on that computer for one the desktop app added, `galaxia-daemon start` for one paired from a terminal.
 
 Pool nodes (servers that hosted the retired docker cloud machines) are no longer added. An existing one shows as a shared device.
 
-The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
+The computer running the server is already connected as the **embedded local node** (`GALAXIA_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
 
 ## Files on a device
 
-ton618 keeps everything it creates on a device under `~/.ton618` (the device's own home directory):
+galaxia keeps everything it creates on a device under `~/.galaxia` (the device's own home directory):
 
 | Path | What |
 | --- | --- |
-| `~/.ton618/daemon.json` | The daemon's node token (mode `0600`) |
-| `~/.ton618/workbench/<owner>/<repo>` | Repositories ton618 cloned for projects ([details](/docs/workspace/projects#where-repositories-are-cloned)) |
-| `~/.ton618/worktrees/` | One git worktree per thread branch |
+| `~/.galaxia/daemon.json` | The daemon's node token (mode `0600`) |
+| `~/.galaxia/workbench/<owner>/<repo>` | Repositories galaxia cloned for projects ([details](/docs/workspace/projects#where-repositories-are-cloned)) |
+| `~/.galaxia/worktrees/` | One git worktree per thread branch |
 
 Folders you chose for a project stay where they are, and a project already checked out at its old location (`~/<name>`) keeps using it.
 
@@ -117,13 +117,13 @@ Folders you chose for a project stay where they are, and a project already check
 - **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
 - Removing someone from the workspace revokes the devices they added there.
 
-Paired devices don't receive GitHub tokens from ton618: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
+Paired devices don't receive GitHub tokens from galaxia: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
 
-The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it. Its Claude Code and Codex logins are found, not used, until you connect them.
+The desktop app adds its own computer when you sign in to a remote galaxia (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it. Its Claude Code and Codex logins are found, not used, until you connect them.
 
 ## Device isolation model
 
-A device has **one isolation boundary: the operating-system user that runs `ton618-daemon`**. Every thread on the device runs agents, git and shell commands as that user, with that user's home directory. ton618 decides *who may start work* on a device; once a turn runs there, the device's file permissions decide *what it can read*.
+A device has **one isolation boundary: the operating-system user that runs `galaxia-daemon`**. Every thread on the device runs agents, git and shell commands as that user, with that user's home directory. galaxia decides *who may start work* on a device; once a turn runs there, the device's file permissions decide *what it can read*.
 
 ### What a turn can read
 
@@ -131,32 +131,32 @@ A device has **one isolation boundary: the operating-system user that runs `ton6
 | --- | --- | --- |
 | Who can start threads, read project files, browse folders, run git | Only the person who added it | Every member of the workspace |
 | What a running turn can read | Everything the daemon's user can read | Everything the daemon's user can read, **including other members' threads** |
-| Other members' worktrees (`~/.ton618/worktrees`) and clones (`~/.ton618/workbench`) | Only yours exist | Readable and writable by every turn |
-| `~/.ton618/daemon.json` (node token) | Readable by your own turns | Readable by every member's turns |
+| Other members' worktrees (`~/.galaxia/worktrees`) and clones (`~/.galaxia/workbench`) | Only yours exist | Readable and writable by every turn |
+| `~/.galaxia/daemon.json` (node token) | Readable by your own turns | Readable by every member's turns |
 | `~/.ssh` keys, `~/.ssh/config`, cloud CLI logins, `gh` / git credentials, browser profiles | Readable by your own turns | Readable by every member's turns |
 
 That means a **Shared** device is a computer you hand to everyone in the workspace with your login on it. Share only machines that are dedicated to the team: a build box or devbox whose user has no personal keys, with credentials scoped to the work you want shared (a deploy key, a bot account). Keep personal laptops **Personal**.
 
-### Guards ton618 enforces
+### Guards galaxia enforces
 
 - **Who may use a device.** Only its owner can see a personal device's target, start or steer threads on it, browse its folders or run git there. Admins can't either. Teammates get *not found* or "runs on a teammate's personal device". A project on someone else's personal device is previewed through the GitHub App, never by reading files on their device.
 - **No command injection from settings.** Repository URLs must be `https://`, `ssh://` or `git@host:owner/repo`, with no credentials in the URL. `ext::`, `fd::`, `file://`, local paths and values starting with `-` are refused. Branch names follow `git check-ref-format` rules. SSH host, user and port, Docker container, user and workdir, and environment variable names are allowlisted. Values are checked when you save them and again right before they reach `git`, ssh or `docker`. Commands put `--` before every value, and clones pin `GIT_ALLOW_PROTOCOL` so git refuses remote helpers even for a URL stored earlier.
-- **Paths stay where they belong.** New clones go under `~/.ton618/workbench/<owner>/<repo>` and new worktrees under `~/.ton618/worktrees`. A symlinked workbench, destination or repository folder that leads outside those roots is refused, not followed. Reading a project file never follows a symlink out of the project folder.
-- **Server secrets stay on the server.** Commands on a device never inherit the server's or daemon's own secrets: database URLs, `TON618_*` keys, tokens and passwords, Stripe keys, the node token. A turn gets only its own short-lived `TON618_TOKEN`, which can read the workspace but change only its own thread. Docker targets pass secret environment values by name, so they don't show in the host's process list.
-- **The daemon's own files.** `~/.ton618/daemon.json` and the daemon socket are mode `0600`. The server can read only non-secret Magpie settings through the daemon's file API: nothing under `~/.ssh`.
+- **Paths stay where they belong.** New clones go under `~/.galaxia/workbench/<owner>/<repo>` and new worktrees under `~/.galaxia/worktrees`. A symlinked workbench, destination or repository folder that leads outside those roots is refused, not followed. Reading a project file never follows a symlink out of the project folder.
+- **Server secrets stay on the server.** Commands on a device never inherit the server's or daemon's own secrets: database URLs, `GALAXIA_*` keys, tokens and passwords, Stripe keys, the node token. A turn gets only its own short-lived `GALAXIA_TOKEN`, which can read the workspace but change only its own thread. Docker targets pass secret environment values by name, so they don't show in the host's process list.
+- **The daemon's own files.** `~/.galaxia/daemon.json` and the daemon socket are mode `0600`. The server can read only non-secret Magpie settings through the daemon's file API: nothing under `~/.ssh`.
 - **SSH connections stay separate.** Two SSH hosts that reach the same `user@host` with different keys never share a connection.
 
-### What ton618 does not isolate
+### What galaxia does not isolate
 
-It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or a [cloud machine](/docs/workspace/machines) (one container per machine), or run a separate `ton618-daemon` under a separate OS user per person.
+It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or a [cloud machine](/docs/workspace/machines) (one container per machine), or run a separate `galaxia-daemon` under a separate OS user per person.
 
 ## Revoke
 
-**Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect. **Remove** on an SSH host (or `ton devices rm <name> --yes`) deletes it and its stored key; its threads move to your default device.
+**Revoke** on a device (or `galaxia devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect. **Remove** on an SSH host (or `galaxia devices rm <name> --yes`) deletes it and its stored key; its threads move to your default device.
 
 ```bash
-ton devices list        # cloud machines, devices and SSH hosts: Online, Offline, Needs a key
-ton nodes               # every connected node, embedded included
+galaxia devices list        # cloud machines, devices and SSH hosts: Online, Offline, Needs a key
+galaxia nodes               # every connected node, embedded included
 ```
 
-Full reference: [`ton devices`](/docs/cli/devices).
+Full reference: [`galaxia devices`](/docs/cli/devices).

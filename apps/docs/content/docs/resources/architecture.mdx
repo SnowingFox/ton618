@@ -4,16 +4,16 @@ description: How the server, nodes, targets and harnesses fit together, and wher
 icon: Network
 ---
 
-ton618 is one Go server with one PostgreSQL database, a few clients, and edge nodes that run agents wherever your code is.
+galaxia is one Go server with one PostgreSQL database, a few clients, and edge nodes that run agents wherever your code is.
 
 ```text
  Clients                     Control plane                    Nodes and targets
  ───────                     ─────────────                    ─────────────────
  Web app      ─┐                                          ┌─ Embedded local node ─┬─ local folders, worktrees
- Desktop app  ─┼──► ton618-server (Go) ◄──► PostgreSQL     │                       ├─ SSH hosts
+ Desktop app  ─┼──► galaxia-server (Go) ◄──► PostgreSQL     │                       ├─ SSH hosts
  ton CLI      ─┘    REST · WebSocket · turns · bots       │                       └─ Docker containers
                     issues/PRs · machines · connectors  ──┤
-                    auth · billing · gateway · browser    └─ ton618-daemon (/ws/nodes)
+                    auth · billing · gateway · browser    └─ galaxia-daemon (/ws/nodes)
                                                               paired devices, pool hosts, cloud machines
                                                                       │
                                                                       ▼
@@ -22,19 +22,19 @@ ton618 is one Go server with one PostgreSQL database, a few clients, and edge no
 
 ## The server
 
-`ton618-server` is the control plane. It serves the REST API, the replaying WebSocket stream the apps subscribe to, and the built web app. It coordinates turns (starting harnesses, streaming their output, steering, gates), runs captains and their crew, tracks issues, pull requests and machines, holds connectors, auth, billing and the model gateway, and bridges the desktop browser. All durable state lives in PostgreSQL; an optional Redis (`TON618_REDIS_URL`) holds rate limits and caches.
+`galaxia-server` is the control plane. It serves the REST API, the replaying WebSocket stream the apps subscribe to, and the built web app. It coordinates turns (starting harnesses, streaming their output, steering, gates), runs captains and their crew, tracks issues, pull requests and machines, holds connectors, auth, billing and the model gateway, and bridges the desktop browser. All durable state lives in PostgreSQL; an optional Redis (`GALAXIA_REDIS_URL`) holds rate limits and caches.
 
 It hot-reloads without dropping running turns (`make reload`).
 
 ## Nodes and targets
 
-A **node** is a process that can run commands: the **embedded local node** inside the server, or a `ton618-daemon` connected over `/ws/nodes` from a paired device, a Docker pool host or a cloud machine.
+A **node** is a process that can run commands: the **embedded local node** inside the server, or a `galaxia-daemon` connected over `/ws/nodes` from a paired device, a Docker pool host or a cloud machine.
 
 A **target** is where a thread runs. Every target, local folder, SSH host, Docker container or cloud machine, implements the same interface: run a process with streaming I/O, read and write files, git and worktree operations, skill discovery. That is why threads behave the same everywhere.
 
 ## Harnesses
 
-ton618 does not reimplement the agent loop. It runs the harness CLIs over their native protocols:
+galaxia does not reimplement the agent loop. It runs the harness CLIs over their native protocols:
 
 | Harness | Protocol |
 | --- | --- |
@@ -66,7 +66,7 @@ packages/
   views/      shared screens
   ui/         design system and tokens
 server/
-  cmd/ton618-server, cmd/ton618-daemon
+  cmd/galaxia-server, cmd/galaxia-daemon
   internal/   api, turn, harness, target, machines, envs, checkpoint, gateway,
               grants, connectors, githubapp, auth, billing, telemetry, …
 deploy/

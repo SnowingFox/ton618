@@ -4,8 +4,8 @@
 export const APP_BOOT_SCRIPT = `(function () {
         try {
           var root = document.documentElement;
-          var themeRaw = localStorage.getItem("ton618.theme");
-          var shellRaw = localStorage.getItem("ton618.shell");
+          var themeRaw = localStorage.getItem("galaxia.theme");
+          var shellRaw = localStorage.getItem("galaxia.shell");
           var mode = "system";
           var diffColors = "red-green";
           var codeFontSize = 13;

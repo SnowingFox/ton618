@@ -68,7 +68,7 @@ func (f *fakeMachineTarget) ExecOnce(ctx context.Context, req target.ExecRequest
 	case req.Command == "git":
 		cmd = exec.CommandContext(ctx, req.Command, req.Args...)
 	default:
-		// Never run host tools (claude, ton618-daemon) from a test.
+		// Never run host tools (claude, galaxia-daemon) from a test.
 		return &target.ExecResult{ExitCode: 127, Stderr: req.Command + ": not available in tests"}, nil
 	}
 	cmd.Dir = f.home
@@ -127,8 +127,8 @@ func writeBundle(t *testing.T, path, body string) {
 	_ = os.Chtimes(path, future, future)
 }
 
-const testBundleV1 = "#!/usr/bin/env node\nconsole.log('ton v1');\n"
-const testBundleV2 = "#!/usr/bin/env node\nconsole.log('ton v2');\n"
+const testBundleV1 = "#!/usr/bin/env node\nconsole.log('galaxia v1');\n"
+const testBundleV2 = "#!/usr/bin/env node\nconsole.log('galaxia v2');\n"
 
 func requireNode(t *testing.T) {
 	t.Helper()
@@ -148,8 +148,8 @@ func TestSyncCLIToMachineUploadsOnceSkipsWhenHashMatchesAndReuploadsOnChange(t *
 	m := newFakeMachineTarget(t)
 	cfg := protocol.ExecutionTarget{ID: "mt", NodeID: "machine-m1", MachineID: "m1"}
 
-	// The ton probe cached "no ton" before the sync; an upload must drop that.
-	c.tonProbe.cache = map[string]tonProbeEntry{"mt": {ok: false, at: time.Now()}}
+	// The galaxia probe cached "no ton" before the sync; an upload must drop that.
+	c.galaxiaProbe.cache = map[string]galaxiaProbeEntry{"mt": {ok: false, at: time.Now()}}
 
 	p1, err := c.syncCLIToMachine(ctx, m, cfg, "epoch-1")
 	if err != nil {
@@ -158,23 +158,23 @@ func TestSyncCLIToMachineUploadsOnceSkipsWhenHashMatchesAndReuploadsOnChange(t *
 	if m.uploads() != 1 {
 		t.Fatalf("uploads after first sync = %d, want 1", m.uploads())
 	}
-	if _, ok := c.tonProbe.cache["mt"]; ok {
-		t.Fatal("ton probe cache not invalidated after upload")
+	if _, ok := c.galaxiaProbe.cache["mt"]; ok {
+		t.Fatal("galaxia probe cache not invalidated after upload")
 	}
 	if p1.home != m.home {
 		t.Fatalf("cli path home = %q, want %q", p1.home, m.home)
 	}
-	out, err := exec.Command(filepath.Join(m.home, ".ton618", "bin", "ton")).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "ton v1" {
-		t.Fatalf("wrapper run = %q, %v; want ton v1", out, err)
+	out, err := exec.Command(filepath.Join(m.home, ".galaxia", "bin", "galaxia")).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "galaxia v1" {
+		t.Fatalf("wrapper run = %q, %v; want galaxia v1", out, err)
 	}
-	sha, _ := os.ReadFile(filepath.Join(m.home, ".ton618", "cli", ".sha256"))
+	sha, _ := os.ReadFile(filepath.Join(m.home, ".galaxia", "cli", ".sha256"))
 	b1, _ := c.cliBundle.current()
 	if strings.TrimSpace(string(sha)) != b1.sha {
 		t.Fatalf("marker = %q, want %q", sha, b1.sha)
 	}
-	if link, err := os.Readlink(filepath.Join(m.home, ".local", "bin", "ton")); err != nil || link != filepath.Join(m.home, ".ton618", "bin", "ton") {
-		t.Fatalf("~/.local/bin/ton -> %q (%v), want the wrapper", link, err)
+	if link, err := os.Readlink(filepath.Join(m.home, ".local", "bin", "galaxia")); err != nil || link != filepath.Join(m.home, ".galaxia", "bin", "galaxia") {
+		t.Fatalf("~/.local/bin/galaxia -> %q (%v), want the wrapper", link, err)
 	}
 
 	// Same bundle: no remote exec at all.
@@ -203,9 +203,9 @@ func TestSyncCLIToMachineUploadsOnceSkipsWhenHashMatchesAndReuploadsOnChange(t *
 	if m.uploads() != 2 {
 		t.Fatalf("uploads after rebuild = %d, want 2", m.uploads())
 	}
-	out, err = exec.Command(filepath.Join(m.home, ".ton618", "bin", "ton")).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "ton v2" {
-		t.Fatalf("wrapper after rebuild = %q, %v; want ton v2", out, err)
+	out, err = exec.Command(filepath.Join(m.home, ".galaxia", "bin", "galaxia")).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "galaxia v2" {
+		t.Fatalf("wrapper after rebuild = %q, %v; want galaxia v2", out, err)
 	}
 
 	// The bundle is deleted mid-rebuild: the last good one stays current (no churn).
@@ -240,9 +240,9 @@ func TestSyncCLIToMachineRefusesABundleThatDoesNotStart(t *testing.T) {
 	if p.home != m.home {
 		t.Fatal("a failed upgrade must keep the working wrapper on PATH")
 	}
-	out, runErr := exec.Command(filepath.Join(m.home, ".ton618", "bin", "ton")).CombinedOutput()
-	if runErr != nil || strings.TrimSpace(string(out)) != "ton v1" {
-		t.Fatalf("wrapper after refused upgrade = %q, %v; want the old ton v1", out, runErr)
+	out, runErr := exec.Command(filepath.Join(m.home, ".galaxia", "bin", "galaxia")).CombinedOutput()
+	if runErr != nil || strings.TrimSpace(string(out)) != "galaxia v1" {
+		t.Fatalf("wrapper after refused upgrade = %q, %v; want the old galaxia v1", out, runErr)
 	}
 	// Not retried on every turn.
 	before := m.callCount()
@@ -271,7 +271,7 @@ func TestMachineCLIWrapperContent(t *testing.T) {
 	w := machineCLIWrapper("/home/user/")
 	for _, want := range []string{
 		"#!/bin/sh\n",
-		"cli='/home/user/.ton618/cli/cli.js'\n",
+		"cli='/home/user/.galaxia/cli/cli.js'\n",
 		`[ -f "$cli" ] || cli=/opt/ton618/cli/cli.js` + "\n",
 		`exec node "$cli" "$@"` + "\n",
 	} {
@@ -292,8 +292,8 @@ func TestMachineCLIWrapperContent(t *testing.T) {
 }
 
 func TestMachineAgentPathPrependsWrapperDirOnce(t *testing.T) {
-	got := machineAgentPath("/home/user", "/opt/ton618/bin:/home/user/.ton618/bin:/usr/bin")
-	if got != "/home/user/.ton618/bin:/opt/ton618/bin:/usr/bin" {
+	got := machineAgentPath("/home/user", "/opt/ton618/bin:/home/user/.galaxia/bin:/usr/bin")
+	if got != "/home/user/.galaxia/bin:/opt/ton618/bin:/usr/bin" {
 		t.Fatalf("agent PATH = %q", got)
 	}
 	if machineAgentPath("", "/usr/bin") != "" || machineAgentPath("/h", "") != "" {
@@ -302,12 +302,12 @@ func TestMachineAgentPathPrependsWrapperDirOnce(t *testing.T) {
 
 	env := map[string]string{}
 	machineCLIPath{home: "/home/user", path: "/opt/ton618/bin:/usr/bin"}.apply(env)
-	if env["PATH"] != "/home/user/.ton618/bin:/opt/ton618/bin:/usr/bin" {
+	if env["PATH"] != "/home/user/.galaxia/bin:/opt/ton618/bin:/usr/bin" {
 		t.Fatalf("apply without PATH = %q", env["PATH"])
 	}
 	env = map[string]string{"PATH": "/custom/bin:/usr/bin"}
 	machineCLIPath{home: "/home/user", path: "/opt/ton618/bin"}.apply(env)
-	if env["PATH"] != "/home/user/.ton618/bin:/custom/bin:/usr/bin" {
+	if env["PATH"] != "/home/user/.galaxia/bin:/custom/bin:/usr/bin" {
 		t.Fatalf("apply over an explicit PATH = %q", env["PATH"])
 	}
 	env = map[string]string{}
@@ -320,7 +320,7 @@ func TestMachineAgentPathPrependsWrapperDirOnce(t *testing.T) {
 func TestLocateCLIBundle(t *testing.T) {
 	t.Setenv(CLIBundleEnv, "")
 	repo := t.TempDir()
-	exe := filepath.Join(repo, "server", "bin", "ton618-server")
+	exe := filepath.Join(repo, "server", "bin", "galaxia-server")
 	if got := LocateCLIBundle(exe); got != "" {
 		t.Fatalf("no apps/cli: got %q, want empty", got)
 	}

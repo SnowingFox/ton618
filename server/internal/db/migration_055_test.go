@@ -47,7 +47,7 @@ func TestMigration055CheckPromptSameMethod(t *testing.T) {
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
 	exec(`INSERT INTO outcomes (id, code, metric) VALUES ('o1', 'OC-1', 'MR CI push→green p90'), ('o2', 'OC-2', 'Flaky tests')`)
 	exec(`INSERT INTO automations (id, outcome_id, instructions) VALUES
-		('a1', 'o1', 'Outcome check for OC-1 (MR CI push→green p90): record the reading with ` + "`ton outcomes measure OC-1 <value> --note ''<how>''`" + `, then decide what, if anything, to do next.'),
+		('a1', 'o1', 'Outcome check for OC-1 (MR CI push→green p90): record the reading with ` + "`galaxia outcomes measure OC-1 <value> --note ''<how>''`" + `, then decide what, if anything, to do next.'),
 		('a2', 'o2', 'Measure flaky tests my way')`)
 
 	sqlBytes, err := os.ReadFile("migrations/055_outcome_check_same_method.sql")
@@ -60,7 +60,7 @@ func TestMigration055CheckPromptSameMethod(t *testing.T) {
 	_ = conn.QueryRow(ctx, `SELECT instructions FROM automations WHERE id = 'a1'`).Scan(&a1)
 	_ = conn.QueryRow(ctx, `SELECT instructions FROM automations WHERE id = 'a2'`).Scan(&a2)
 	want := "Outcome check for OC-1 (MR CI push→green p90): measure it the same way as the previous readings (same window and statistic) " +
-		"and note the window and sample size: `ton outcomes measure OC-1 <value> --note '<how; window; sample size>'`. " +
+		"and note the window and sample size: `galaxia outcomes measure OC-1 <value> --note '<how; window; sample size>'`. " +
 		"Then decide what, if anything, to do next."
 	if a1 != want {
 		t.Fatalf("rewritten prompt = %q\nwant %q", a1, want)

@@ -101,7 +101,7 @@ func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protoco
 }
 
 // noteOwnerEdit tells the coordinator the bot's files changed from outside its own session, so its
-// next turn carries the new text. by is the thread id the caller says it runs in ($TON618_THREAD_ID).
+// next turn carries the new text. by is the thread id the caller says it runs in ($GALAXIA_THREAD_ID).
 func (s *Server) noteOwnerEdit(botID, by string) {
 	if s.coordinator == nil || strings.TrimSpace(by) == botID {
 		return

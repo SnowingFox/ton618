@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { runCli } from '../../src/cli/app';
 import { createTestRuntime } from './helpers';
 
-describe('ton update', () => {
+describe('galaxia update', () => {
   it('prints available update details from GET /api/updates', async () => {
     const { runtime, output, requests } = createTestRuntime((req) => {
       if (req.method === 'GET' && req.path === '/api/updates') {
@@ -20,7 +20,7 @@ describe('ton update', () => {
       return { status: 404, body: { error: 'not found' } };
     });
 
-    const code = await runCli(['node', 'ton', 'update'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'update'], '/repo', runtime);
     expect(code).toBe(0);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.method).toBe('GET');
@@ -47,7 +47,7 @@ describe('ton update', () => {
     });
 
     const code = await runCli(
-      ['node', 'ton', 'update', '--refresh', '--json'],
+      ['node', 'galaxia', 'update', '--refresh', '--json'],
       '/repo',
       runtime
     );

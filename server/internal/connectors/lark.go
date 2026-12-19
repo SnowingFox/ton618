@@ -681,7 +681,7 @@ type ReplyFile struct {
 type ReplyInput struct {
 	Text  string
 	Files []ReplyFile
-	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
+	// FromOwner marks a reply typed by a person in galaxia (the Integrations view) rather than the
 	// captain's turn; SenderID / SenderName say who, for the conversation log.
 	FromOwner  bool
 	SenderID   string
@@ -769,7 +769,7 @@ func (m *Manager) clearLarkTyping(ctx context.Context, api LarkAPI, conv protoco
 	}
 }
 
-// LarkFile downloads an image or file of a message in a Lark conversation, for `ton connectors
+// LarkFile downloads an image or file of a message in a Lark conversation, for `galaxia connectors
 // file`. key is the image_key or file_key from the turn; messageID defaults to the conversation's
 // latest inbound message.
 func (m *Manager) LarkFile(ctx context.Context, conversationID, key, messageID string) (LarkResource, error) {

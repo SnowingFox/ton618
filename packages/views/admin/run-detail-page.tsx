@@ -1,9 +1,9 @@
 import * as React from "react";
 import { useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import type { TelemetryEvent, TraceSpan } from "@ton618/core";
-import { useAdminTrace } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+import type { TelemetryEvent, TraceSpan } from "@galaxia/core";
+import { useAdminTrace } from "@galaxia/core";
+import { Skeleton, cn } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 import { formatLatency, formatTimestamp } from "./admin-format";
 import {

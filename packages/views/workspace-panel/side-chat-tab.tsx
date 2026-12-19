@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useApi, usePlatform, type TurnAttachment } from "@ton618/core";
+import { useApi, usePlatform, type TurnAttachment } from "@galaxia/core";
 import {
   DotGridLoader,
   Markdown,
@@ -19,7 +19,7 @@ import {
   formatDuration,
   toast,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import type { ComposerAttachmentItem } from "../composer/attachments";
 import { useAttachmentIntake } from "../composer/attachment-intake";
 import {
@@ -83,7 +83,7 @@ export function SideMessageItem({
     return (
       <div
         data-slot="side-chat-user-msg"
-        className="ton-row-enter flex flex-col items-end"
+        className="galaxia-row-enter flex flex-col items-end"
       >
         {attachments.length > 0 && (
           <div data-slot="side-chat-user-attachments" className="flex max-w-[88%] justify-end">
@@ -106,7 +106,7 @@ export function SideMessageItem({
   return (
     <div
       data-slot="side-chat-assistant-msg"
-      className="group/smsg ton-row-enter flex flex-col gap-1 pr-1"
+      className="group/smsg galaxia-row-enter flex flex-col gap-1 pr-1"
     >
       {isPending ? (
         <div className="flex items-center gap-2 py-1 text-caption text-muted-foreground-2">
@@ -252,7 +252,7 @@ export function SideChatTab({
     <div
       data-slot="side-chat-tab"
       data-side-id={sideId}
-      className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
+      className={cn("galaxia-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       {...intake.dropZoneProps}
     >
       {intake.isDraggingFiles && (

@@ -4,7 +4,7 @@ import type {
   EffortLevel,
   ModelCatalogEntry,
   QuotaStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   BayerDitherCanvas,
   EffortSlider,
@@ -16,7 +16,7 @@ import {
   TooltipTrigger,
   cn,
   formatResetTime,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   formatContextCompact,
   formatUsdPer1M,

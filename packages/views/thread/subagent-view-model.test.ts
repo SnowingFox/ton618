@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundTask, ChatBlock, SubagentMessage, ThreadStreamState } from "@ton618/core";
+import type { BackgroundTask, ChatBlock, SubagentMessage, ThreadStreamState } from "@galaxia/core";
 import {
   buildSubagentTimeline,
   collapseSubagentLineages,

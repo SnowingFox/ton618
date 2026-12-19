@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUpRight, Info } from "lucide-react";
-import { useBillingAccount } from "@ton618/core";
-import { Button, cn } from "@ton618/ui";
+import { useBillingAccount } from "@galaxia/core";
+import { Button, cn } from "@galaxia/ui";
 import { openModelPicker } from "../model-picker/model-picker";
 import { AppLink } from "../navigation";
 import {
@@ -14,7 +14,7 @@ import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 
 /**
  * A calm line above the composer, shown only when the chosen model or machine is billed by
- * ton618 and the workspace can't pay for it (TON-92). Nothing for subscriptions, own keys,
+ * galaxia and the workspace can't pay for it (TON-92). Nothing for subscriptions, own keys,
  * own devices, or local and self-hosted servers. One action: add credits (or pick a plan).
  */
 export function ComposerCreditsNotice({

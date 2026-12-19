@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AlertCircle, ArrowRight, Info } from "lucide-react";
-import type { TurnRecord } from "@ton618/core";
+import type { TurnRecord } from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -8,7 +8,7 @@ import {
   cn,
   durationSlotWidthCh,
   formatDuration,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { FundingSheet, type FundingNeed } from "../billing/funding-sheet";
 import { machineFailureCopy, machineStageCopy } from "../machines/machine-model";
 import { AppLink } from "../navigation";

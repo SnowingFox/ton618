@@ -1,4 +1,4 @@
-import type { ToolCallBlock, ToolDisplay, ToolKind } from "@ton618/core";
+import type { ToolCallBlock, ToolDisplay, ToolKind } from "@galaxia/core";
 
 /**
  * How a harness tool call shows in the transcript. The server's tool table (protocol
@@ -40,7 +40,7 @@ const FALLBACK: Record<string, { kind: ToolKind; display: ToolDisplay }> = {
   enterplanmode: { kind: "plan_enter", display: "quiet" },
   skill: { kind: "skill", display: "quiet" },
   contextcompaction: { kind: "compaction", display: "quiet" },
-  ton618carryover: { kind: "carryover", display: "quiet" },
+  galaxiacarryover: { kind: "carryover", display: "quiet" },
   imageview: { kind: "image_view", display: "quiet" },
   schedulewakeup: { kind: "schedule", display: "quiet" },
 };
@@ -91,7 +91,7 @@ function turnsLabel(n: number): string {
 }
 
 /**
- * The quiet line ton618 writes when a turn starts a new native session and the conversation
+ * The quiet line galaxia writes when a turn starts a new native session and the conversation
  * comes along (TON-141): "Carried over 42 earlier turns · 30 summarized", or "Moved session
  * from MacBook" when the harness's own session file moved with the thread.
  */

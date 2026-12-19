@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 /**
  * Guard for TON-175: secure-context-only APIs are undefined on plain HTTP origins (a phone on the
  * LAN, a self-host without TLS), so a bare call crashes the view or a Copy button silently fails.
- * - `crypto.randomUUID`: use `newId()` from `@ton618/core`.
- * - `navigator.clipboard`: use `copyText()` from `@ton618/ui` (falls back to execCommand).
+ * - `crypto.randomUUID`: use `newId()` from `@galaxia/core`.
+ * - `navigator.clipboard`: use `copyText()` from `@galaxia/ui` (falls back to execCommand).
  * This scans every client source tree and fails on any direct use outside the two helpers.
  */
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -54,13 +54,13 @@ function offendersFor(rule: (typeof RULES)[number]): { scanned: number; offender
 }
 
 describe("secure-context guard", () => {
-  it("client code never calls crypto.randomUUID directly (use newId from @ton618/core)", () => {
+  it("client code never calls crypto.randomUUID directly (use newId from @galaxia/core)", () => {
     const { scanned, offenders } = offendersFor(RULES[0]!);
     assert.ok(scanned > 100, `scanned only ${scanned} files`);
     assert.deepEqual(offenders, []);
   });
 
-  it("client code never uses navigator.clipboard directly (use copyText from @ton618/ui)", () => {
+  it("client code never uses navigator.clipboard directly (use copyText from @galaxia/ui)", () => {
     const { scanned, offenders } = offendersFor(RULES[1]!);
     assert.ok(scanned > 100, `scanned only ${scanned} files`);
     assert.deepEqual(offenders, []);

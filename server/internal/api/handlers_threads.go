@@ -518,7 +518,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 		worktreePath = wt.Path
 		if baseBranch != "" {
-			// Record the stacked-diff parent so `ton prs stack|restack|land` know this layer
+			// Record the stacked-diff parent so `galaxia prs stack|restack|land` know this layer
 			// even before (or without) a pull request. Best effort: a sha base is no branch.
 			recordStackParent(ctx, target.Git(execTarget), wt.Path, branch, baseBranch)
 		}
@@ -568,7 +568,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isCloudTargetID(targetID) {
-		// A cloud sandbox is disposable: its work survives only when pushed, and ton618 never
+		// A cloud sandbox is disposable: its work survives only when pushed, and galaxia never
 		// pushes the default branch. A cloud thread gets its own branch.
 		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), branch, title)
 	}
@@ -620,7 +620,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// The patch is applied onto the locked issue row (a concurrent edit of other fields
 	// survives); it upserts the assignee's thread link and records one assignee_changed event
 	// (no separate linked event); the explicit link is only a fallback. A crew's issue without a
-	// captain becomes the bot's, so the bot sees it in its panel and `ton issues list`.
+	// captain becomes the bot's, so the bot sees it in its panel and `galaxia issues list`.
 	if linkedIssue != nil {
 		issueCtx := s.issueActorContext(r)
 		crewID, botID := created.ID, ""
@@ -719,7 +719,7 @@ func slugifyBranchSegment(raw string, maxLen int) string {
 func deriveIssueBranchName(prefix, code, title string) string {
 	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
 	if prefix == "" {
-		prefix = "ton618"
+		prefix = "galaxia"
 	}
 	codeSlug := slugifyBranchSegment(code, 20)
 	titleSlug := slugifyBranchSegment(title, 40)
@@ -1645,7 +1645,7 @@ func threadMessageHeader(sender protocol.Thread) string {
 	return fmt.Sprintf("[message from %s %q]", ref, title)
 }
 
-// handleSendThreadMessage is `ton threads tell`: an agent thread messages another thread as
+// handleSendThreadMessage is `galaxia threads tell`: an agent thread messages another thread as
 // itself. It steers the target's live turn or starts one, like POST /turns, but the turn or
 // steer records the sender so the UI does not draw it as the owner's own message.
 func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request) {
@@ -1657,7 +1657,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	sender, isAgent := s.agentSenderThread(r)
 	if !isAgent {
 		writeError(w, http.StatusBadRequest, "no_sender",
-			"only an agent thread can send a thread message; use POST /turns (ton threads send) as the owner")
+			"only an agent thread can send a thread message; use POST /turns (galaxia threads send) as the owner")
 		return
 	}
 	if sender.ID == target.ID {
@@ -2288,7 +2288,7 @@ const (
 var crewCreateLocks sync.Map // bot id -> *sync.Mutex
 
 // crewLimitAllows enforces BotConfig.MaxConcurrentCrew (> 0) on a new crew thread of bot when
-// an agent asks for it: a turn token, or the local `ton` CLI acting as the bot or one of its
+// an agent asks for it: a turn token, or the local `galaxia` CLI acting as the bot or one of its
 // crew (ActingThreadHeader). The owner's own requests are never limited. Running and awaiting_*
 // crew count; idle, error and archived ones do not. On refusal it writes 429 and returns false;
 // otherwise the returned unlock must be called once the thread (and its first turn) is started.
@@ -2420,7 +2420,7 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 	case c == "":
 		*captainID = own.ID // recorded as its crew, so the agent may drive it
 	case c == own.ID || (own.CaptainID != "" && c == own.CaptainID):
-		// Its own crew, or (`ton threads create --crew` from a crew thread) its captain's.
+		// Its own crew, or (`galaxia threads create --crew` from a crew thread) its captain's.
 	default:
 		s.auditDenied(r, p, "turn token crew for another captain")
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own crew")

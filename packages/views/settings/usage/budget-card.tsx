@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Pencil } from "lucide-react";
-import { useUsage } from "@ton618/core";
-import { Button, Input, Skeleton, cn, fieldFocusWithin } from "@ton618/ui";
+import { useUsage } from "@galaxia/core";
+import { Button, Input, Skeleton, cn, fieldFocusWithin } from "@galaxia/ui";
 import { useMonthlyBudget } from "./budget-store";
 import { budgetStatus, formatUsd, monthBounds, parseBudgetInput } from "./usage-model";
 import { UsageCard } from "./usage-sections";

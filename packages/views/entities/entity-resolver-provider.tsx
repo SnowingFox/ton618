@@ -14,12 +14,12 @@ import {
   type Project,
   type PullRequestInfo,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   MarkdownEntityResolverProvider,
   type MarkdownEntityResolver,
   type ParsedEntityRef,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 import {
   IssueEntityChip,

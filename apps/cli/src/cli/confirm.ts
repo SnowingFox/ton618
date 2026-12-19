@@ -1,6 +1,6 @@
 import * as p from '@clack/prompts';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import { canPrompt } from './ai-mode';
 
 /** Default `runtime.confirm`: a Clack yes/no prompt that defaults to "no". */
@@ -14,7 +14,7 @@ export const defaultConfirm = async (message: string): Promise<boolean> => {
  * `--ai`, `--json`, captain sessions and non-TTY callers never prompt and must pass `--yes`.
  */
 export const confirmDestructive = async (
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   options: GlobalCliOptions & { yes?: boolean },
   question: string,
   what: string

@@ -15,20 +15,20 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): preset personas and custom mock
+// Developer mock sign-in (GALAXIA_DEV_AUTH=1, `make dev-mock`): preset personas and custom mock
 // users that sign in without any provider, so the sign-in → invitations → onboarding flows can
 // be exercised locally. Strictly separated from real auth:
 //   - mounted only when config.DevAuthEnabled (jwt mode, loopback address and public URL, not
 //     production, not the live `ton618` database); every /api/dev/* path is 404 otherwise and
 //     on the machine listener;
-//   - mock users live in the reserved @mock.ton618.test domain with mock_* identities
+//   - mock users live in the reserved @mock.galaxia.test domain with mock_* identities
 //     (migration 020 enforces both), and real provider flows refuse that domain;
 //   - mock sessions use their own cookie (MockSessionCookie) and are rejected by the auth
 //     resolver whenever dev auth is off (auth.ErrMockDisabled);
-//   - responses to mock principals carry X-Ton618-Mock-Session: 1, and /api/auth/me isMock.
+//   - responses to mock principals carry X-Galaxia-Mock-Session: 1, and /api/auth/me isMock.
 
 // MockSessionHeader marks responses served to a developer mock sign-in principal.
-const MockSessionHeader = "X-Ton618-Mock-Session"
+const MockSessionHeader = "X-Galaxia-Mock-Session"
 
 // Mock team workspace shared by the team-* and invited personas.
 const (
@@ -164,7 +164,7 @@ var mockLocalPartRe = regexp.MustCompile(`[^a-z0-9._+-]+`)
 
 // ForceMockEmail maps any requested address or name to the reserved mock domain: the local part
 // (before any @) is kept, lowercased and stripped to [a-z0-9._+-]; the domain is always
-// @mock.ton618.test.
+// @mock.galaxia.test.
 func ForceMockEmail(raw, fallback string) string {
 	local := strings.ToLower(strings.TrimSpace(raw))
 	if i := strings.IndexByte(local, '@'); i >= 0 {

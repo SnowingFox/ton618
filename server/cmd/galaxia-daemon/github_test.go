@@ -50,11 +50,11 @@ func TestApplyGitIdentity(t *testing.T) {
 	if err != nil || g.vals["user.name"] != "SnowingFox" || g.vals["user.email"] != ident.Email || g.vals[identitySourceKey] != "github:SnowingFox" {
 		t.Fatalf("set: %q %v %v", msg, err, g.vals)
 	}
-	// Re-applying a different account replaces ton618's own values.
+	// Re-applying a different account replaces galaxia's own values.
 	if _, err := applyGitIdentity(ctx, g.run, node.GitIdentityPayload{Name: "octo", Email: "42+octo@users.noreply.github.com", Login: "octo"}); err != nil || g.vals["user.name"] != "octo" {
 		t.Fatalf("replace: %v %v", err, g.vals)
 	}
-	// No identity: ton618's values are removed, nothing else.
+	// No identity: galaxia's values are removed, nothing else.
 	g.vals["core.editor"] = "vim"
 	msg, err = applyGitIdentity(ctx, g.run, node.GitIdentityPayload{Reason: "no connected account"})
 	if err != nil || len(g.vals) != 1 || g.vals["core.editor"] != "vim" || !strings.Contains(msg, "removed") {
@@ -130,7 +130,7 @@ func TestGitOperationAction(t *testing.T) {
 	// helper(30) ← git-remote-https(20) ← git push(10)
 	proc(10, 1, "git", "-c", "x=y", "push", "-u", "origin", "b")
 	proc(20, 10, "/usr/lib/git-core/git-remote-https", "origin", "https://github.com/a/b")
-	proc(30, 20, "/bin/sh", "-c", "ton618-daemon credential get")
+	proc(30, 20, "/bin/sh", "-c", "galaxia-daemon credential get")
 	if got := gitOperationAction(root, 30); got != "write" {
 		t.Fatalf("push = %q", got)
 	}

@@ -83,7 +83,7 @@ func sameServiceConfig(a, b db.CloudServiceRow) bool {
 }
 
 // seedEnvService upserts the read-only "default" service from E2B_* env, or the fake service
-// when TON618_CLOUD_PROVIDER=fake.
+// when GALAXIA_CLOUD_PROVIDER=fake.
 func (s *Service) seedEnvService(ctx context.Context) error {
 	switch {
 	case s.cfg.Provider == string(ProviderFake):
@@ -310,7 +310,7 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 		out.Steps = append(out.Steps, protocol.CloudServiceTestStep{Name: st.Name, OK: st.OK, Error: st.Error, MS: st.MS})
 	}
 	if res.OK {
-		// Can a sandbox on this service reach this server (TON618_CLOUD_SERVER_URL)?
+		// Can a sandbox on this service reach this server (GALAXIA_CLOUD_SERVER_URL)?
 		step := s.testServerReachable(ctx, e, reqID)
 		out.Steps = append(out.Steps, step)
 		if !step.OK {

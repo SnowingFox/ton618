@@ -1,4 +1,4 @@
--- 001_initial.sql: Initial normalized schema for ton618 (PostgreSQL 16/17)
+-- 001_initial.sql: Initial normalized schema for galaxia (PostgreSQL 16/17)
 
 CREATE TABLE IF NOT EXISTS workspaces (
     id          TEXT PRIMARY KEY,

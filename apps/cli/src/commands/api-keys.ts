@@ -1,4 +1,4 @@
-import type { ApiKey, ApiKeyScope, CreatedApiKey, WhoAmI } from '@ton618/core/protocol';
+import type { ApiKey, ApiKeyScope, CreatedApiKey, WhoAmI } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -8,7 +8,7 @@ import { optInt, optList } from '../cli/args';
 import { confirmDestructive } from '../cli/confirm';
 import { resolveApiKeyId } from '../cli/resolve';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import { paint } from '../ui/cloud';
 import {
   formatCount,
@@ -26,7 +26,7 @@ export type ApiKeysCommandOptions = GlobalCliOptions & {
   yes?: boolean;
 };
 
-const USAGE = 'ton api-keys <list|create|revoke> [...args]';
+const USAGE = 'galaxia api-keys <list|create|revoke> [...args]';
 
 export const API_KEY_SCOPES: readonly ApiKeyScope[] = [
   '*',
@@ -50,7 +50,7 @@ export const formatApiKeyListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (keys.length === 0) {
-    return `${bold('API keys (0):')}\n  (none; create one with \`ton api-keys create <name>\`)`;
+    return `${bold('API keys (0):')}\n  (none; create one with \`galaxia api-keys create <name>\`)`;
   }
   return [
     bold(`API keys (${keys.length}):`),
@@ -83,7 +83,7 @@ export const formatCreatedApiKeyText = (created: CreatedApiKey, colorize: boolea
   return [
     `Created API key "${k.name}" (${k.id})  scopes=${k.scopes.join(',') || '-'}  expires=${k.expiresAt ? `${k.expiresAt.slice(0, 10)} (${formatUntil(k.expiresAt, now)})` : 'never'}`,
     colorize ? pc.yellow(pc.bold(warn)) : warn,
-    'Use it as `--token <secret>`, `$TON618_TOKEN`, or `Authorization: Bearer <secret>`.',
+    'Use it as `--token <secret>`, `$GALAXIA_TOKEN`, or `Authorization: Bearer <secret>`.',
     '',
     colorize ? pc.bold(created.secret) : created.secret,
   ].join('\n');
@@ -109,7 +109,7 @@ export const formatWhoAmIText = (w: WhoAmI, colorize: boolean): string => {
 export const runApiKeysCommand = async (
   args: string[],
   options: ApiKeysCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -119,7 +119,7 @@ export const runApiKeysCommand = async (
   const ref = rest[0];
 
   return withApiHints(
-    { feature: 'API keys', noun: 'API key', ref, listCommand: 'ton api-keys list' },
+    { feature: 'API keys', noun: 'API key', ref, listCommand: 'galaxia api-keys list' },
     async () => {
       switch (subcommand) {
         case undefined:
@@ -139,7 +139,7 @@ export const runApiKeysCommand = async (
           const name = rest.join(' ').trim();
           if (!name) {
             throw new SilentError(
-              'Usage: ton api-keys create <name> [--scope gateway,threads,...] [--expires-days N]'
+              'Usage: galaxia api-keys create <name> [--scope gateway,threads,...] [--expires-days N]'
             );
           }
           const scopes = optList(options.scope);
@@ -166,7 +166,7 @@ export const runApiKeysCommand = async (
         case 'revoke':
         case 'delete':
         case 'rm': {
-          if (!ref) throw new SilentError('Usage: ton api-keys revoke <id> [--yes]');
+          if (!ref) throw new SilentError('Usage: galaxia api-keys revoke <id> [--yes]');
           const id = await resolveApiKeyId(client, ref);
           await confirmDestructive(
             runtime,
@@ -192,7 +192,7 @@ export const runApiKeysCommand = async (
 
 export const runWhoAmICommand = async (
   options: GlobalCliOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   return withApiHints({ feature: 'auth' }, async () => {
@@ -211,7 +211,7 @@ export const runWhoAmICommand = async (
   });
 };
 
-export const registerApiKeysCommands = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerApiKeysCommands = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('api-keys [...args]', 'Create, list, and revoke workspace API keys')
     .alias('api-key')

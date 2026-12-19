@@ -356,7 +356,7 @@ func TestOfficialStreamsIncrementallyAndMeters(t *testing.T) {
 	f := newFixture(t)
 	resp := f.do(t, http.MethodPost, "/gateway/official/v1/messages", "ton_sk_good",
 		`{"model":"auto/claude-sonnet-5-5","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
-	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") || resp.Header.Get("X-Ton618-Request-Id") == "" {
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") || resp.Header.Get("X-Galaxia-Request-Id") == "" {
 		t.Fatalf("status %d headers %v", resp.StatusCode, resp.Header)
 	}
 	// The first event arrives while the upstream is still holding the stream open.
@@ -373,7 +373,7 @@ func TestOfficialStreamsIncrementallyAndMeters(t *testing.T) {
 	}
 
 	upReq, _ := f.up.last()
-	if upReq.Header.Get("Authorization") != "Bearer magpie-upstream" || upReq.Header.Get("X-Ton618-Request-Id") == "" || upReq.Header.Get("Traceparent") == "" {
+	if upReq.Header.Get("Authorization") != "Bearer magpie-upstream" || upReq.Header.Get("X-Galaxia-Request-Id") == "" || upReq.Header.Get("Traceparent") == "" {
 		t.Fatalf("upstream headers %v", upReq.Header)
 	}
 	waitFor(t, func() bool { return len(f.sink.requests()) == 1 })
@@ -530,7 +530,7 @@ func TestGatewayRateLimit(t *testing.T) {
 	}
 	resp := f.do(t, "GET", "/gateway/official/v1/models", "ton_sk_limited", "")
 	body := readAll(t, resp)
-	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" || !strings.Contains(body, "ton618/RateLimited") {
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" || !strings.Contains(body, "galaxia/RateLimited") {
 		t.Fatalf("429: %d %v %s", resp.StatusCode, resp.Header, body)
 	}
 }

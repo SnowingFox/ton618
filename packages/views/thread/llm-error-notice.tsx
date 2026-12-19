@@ -49,7 +49,7 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
 ]);
 
 /**
- * Matches Ton618 internal managed-gateway auth / relay strings that may exist in
+ * Matches Galaxia internal managed-gateway auth / relay strings that may exist in
  * older persisted turns before server-side sanitization was introduced.
  */
 const INTERNAL_GATEWAY_LEAK_RE =
@@ -110,7 +110,7 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
 
 /**
  * Reports whether an error block or failed turn represents an LLM / gateway error
- * handled by `LlmErrorNotice` (either Ton618's managed gateway or the user's own
+ * handled by `LlmErrorNotice` (either Galaxia's managed gateway or the user's own
  * gateway / Magpie / subscription / BYOK provider).
  */
 export function isLlmGatewayError(code?: string, message?: string): boolean {

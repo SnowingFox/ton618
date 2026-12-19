@@ -3,7 +3,7 @@ import type {
   ConnectorInfo,
   GrantAction,
   PermissionGrant,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -17,7 +17,7 @@ import {
   resolveProjectId,
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { paint } from '../ui/cloud';
 import {
@@ -39,15 +39,15 @@ export type GrantsCommandOptions = GlobalCliOptions & {
   yes?: boolean;
 };
 
-type Client = ReturnType<TonCommandRuntime['createClient']>;
+type Client = ReturnType<GalaxiaCommandRuntime['createClient']>;
 type PrincipalType = PermissionGrant['principalType'];
 
-const GRANTS_USAGE = 'ton grants <list|create|delete|check|connectors|discover> [...args]';
-const DISCOVER_USAGE = 'ton grants discover <connectorId>   (e.g. github)';
+const GRANTS_USAGE = 'galaxia grants <list|create|delete|check|connectors|discover> [...args]';
+const DISCOVER_USAGE = 'galaxia grants discover <connectorId>   (e.g. github)';
 const CREATE_USAGE =
-  'ton grants create --connector github --principal machine:<id>|thread:<id>|project:<id>|user:<id>|api_key:<id>|workspace --resource repo:owner/name --actions read,write [--expires-days N]';
+  'galaxia grants create --connector github --principal machine:<id>|thread:<id>|project:<id>|user:<id>|api_key:<id>|workspace --resource repo:owner/name --actions read,write [--expires-days N]';
 const CHECK_USAGE =
-  'ton grants check --connector <id> --principal <type:id|workspace> --resource <resource> --action <read|write|admin>';
+  'galaxia grants check --connector <id> --principal <type:id|workspace> --resource <resource> --action <read|write|admin>';
 
 const GRANT_ACTIONS: readonly GrantAction[] = ['read', 'write', 'admin'];
 const PRINCIPAL_TYPES: readonly PrincipalType[] = [
@@ -67,7 +67,7 @@ const PRINCIPAL_TYPES: readonly PrincipalType[] = [
 export const resolvePrincipal = async (
   client: Client,
   raw: string | undefined,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   options: GlobalCliOptions
 ): Promise<{ principalType: PrincipalType; principalId?: string }> => {
   if (!raw) {
@@ -163,7 +163,7 @@ export const formatConnectorInfoText = (
     '',
   ];
   if (accounts.length === 0) {
-    lines.push(`${bold('Accounts (0):')}\n  (none connected; run \`ton grants discover <id>\` to pick up local credentials)`);
+    lines.push(`${bold('Accounts (0):')}\n  (none connected; run \`galaxia grants discover <id>\` to pick up local credentials)`);
   } else {
     lines.push(bold(`Accounts (${accounts.length}):`));
     lines.push(renderTable(ACCOUNT_HEADERS, accountRows(accounts, colorize, now), colorize));
@@ -199,7 +199,7 @@ const parseActions = (value: unknown, flag: string): GrantAction[] => {
 export const runGrantsCommand = async (
   args: string[],
   options: GrantsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -209,7 +209,7 @@ export const runGrantsCommand = async (
   const ref = rest[0];
 
   return withApiHints(
-    { feature: 'permission grants', noun: 'grant', ref, listCommand: 'ton grants list' },
+    { feature: 'permission grants', noun: 'grant', ref, listCommand: 'galaxia grants list' },
     async () => {
       switch (subcommand) {
         case undefined:
@@ -256,7 +256,7 @@ export const runGrantsCommand = async (
         case 'delete':
         case 'revoke':
         case 'rm': {
-          if (!ref) throw new SilentError('Usage: ton grants delete <id> [--yes]');
+          if (!ref) throw new SilentError('Usage: galaxia grants delete <id> [--yes]');
           const id = await resolveGrantId(client, ref);
           await confirmDestructive(
             runtime,
@@ -307,7 +307,7 @@ export const runGrantsCommand = async (
         case 'discover': {
           if (!ref) throw new SilentError(`Usage: ${DISCOVER_USAGE}`);
           const accounts = await withApiHints(
-            { feature: 'permission connectors', noun: 'connector', ref, listCommand: 'ton grants connectors' },
+            { feature: 'permission connectors', noun: 'connector', ref, listCommand: 'galaxia grants connectors' },
             () => client.discoverPermissionConnector(ref)
           );
           if (json) {
@@ -325,7 +325,7 @@ export const runGrantsCommand = async (
   );
 };
 
-export const registerGrantsCommands = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerGrantsCommands = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('grants [...args]', 'Connector permission grants for machines, threads, projects')
     .alias('grant')

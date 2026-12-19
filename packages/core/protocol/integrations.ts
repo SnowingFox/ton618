@@ -40,7 +40,7 @@ export interface GitHubIntegrationInstallation {
 
 export interface GitHubIntegration {
   appConfigured: boolean;
-  /** env: the deployment's own app; manifest: registered from TON 618 (self-hosting). */
+  /** env: the deployment's own app; manifest: registered from Galaxia (self-hosting). */
   appSource?: "env" | "manifest" | (string & {});
   appSlug?: string;
   appName?: string;

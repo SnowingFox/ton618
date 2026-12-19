@@ -17,7 +17,7 @@ import (
 
 // realGHEnv names the real gh binary for the shim (default: the first `gh` on PATH that is
 // not the shim itself).
-const realGHEnv = "TON618_REAL_GH"
+const realGHEnv = "GALAXIA_REAL_GH"
 
 func init() {
 	registerCommand("gh-token", "Print a short-lived GitHub token for one repo (--repo owner/name [--write]); used by the gh shim", runGHToken)
@@ -46,12 +46,12 @@ func runGHToken(args []string) int {
 	}
 	ownerRepo := normalizeRepoArg(repo)
 	if ownerRepo == "" {
-		fmt.Fprintln(os.Stderr, "usage: ton618-daemon gh-token --repo owner/name [--write]   (or run inside a github.com checkout)")
+		fmt.Fprintln(os.Stderr, "usage: galaxia-daemon gh-token --repo owner/name [--write]   (or run inside a github.com checkout)")
 		return 2
 	}
 	cred, err := brokerGitHubToken(ownerRepo, write)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ton618: no GitHub token for %s: %v\n", ownerRepo, err)
+		fmt.Fprintf(os.Stderr, "galaxia: no GitHub token for %s: %v\n", ownerRepo, err)
 		return 1
 	}
 	fmt.Fprintln(os.Stdout, cred.Password)
@@ -67,18 +67,18 @@ func brokerGitHubToken(ownerRepo string, write bool) (node.CredentialResultPaylo
 	}
 	return node.RequestCredentialViaSocket(ctx, node.DaemonSocketPath(), node.CredentialRequestPayload{
 		Protocol: "https", Host: "github.com", Path: ownerRepo, Purpose: "gh-api",
-		ThreadID: strings.TrimSpace(os.Getenv("TON618_THREAD_ID")), Action: action,
+		ThreadID: strings.TrimSpace(os.Getenv("GALAXIA_THREAD_ID")), Action: action,
 	})
 }
 
 // runGHShim execs the real gh with GH_TOKEN for the repository the command is about: -R/--repo
 // when given, else the github.com `origin` of the current checkout. The token lives only in
 // the exec'd process's environment. With no repository (e.g. `gh api user` outside a
-// checkout) the shim uses $TON618_GH_DEFAULT_REPO, else runs gh without a token.
+// checkout) the shim uses $GALAXIA_GH_DEFAULT_REPO, else runs gh without a token.
 func runGHShim(args []string) int {
 	real, err := findRealGH()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ton618 gh shim: %v\n", err)
+		fmt.Fprintf(os.Stderr, "galaxia gh shim: %v\n", err)
 		return 127
 	}
 	env := os.Environ()
@@ -88,19 +88,19 @@ func runGHShim(args []string) int {
 			repo = repoFromGitRemote("")
 		}
 		if repo == "" {
-			repo = normalizeRepoArg(os.Getenv("TON618_GH_DEFAULT_REPO"))
+			repo = normalizeRepoArg(os.Getenv("GALAXIA_GH_DEFAULT_REPO"))
 		}
 		if repo != "" {
 			cred, err := brokerGitHubToken(repo, ghWrites(args))
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "ton618: no GitHub token for %s: %v\n", repo, err)
+				fmt.Fprintf(os.Stderr, "galaxia: no GitHub token for %s: %v\n", repo, err)
 			} else {
 				env = append(env, "GH_TOKEN="+cred.Password, "GH_PROMPT_DISABLED=1")
 			}
 		}
 	}
 	if err := syscall.Exec(real, append([]string{"gh"}, args...), env); err != nil {
-		fmt.Fprintf(os.Stderr, "ton618 gh shim: exec %s: %v\n", real, err)
+		fmt.Fprintf(os.Stderr, "galaxia gh shim: exec %s: %v\n", real, err)
 		return 126
 	}
 	return 0
@@ -217,7 +217,7 @@ func repoFromGitRemote(dir string) string {
 	return node.RepoFromRemoteURL(strings.TrimSpace(string(out)))
 }
 
-// findRealGH locates the real gh: $TON618_REAL_GH, else the first gh on PATH that isn't this
+// findRealGH locates the real gh: $GALAXIA_REAL_GH, else the first gh on PATH that isn't this
 // shim (or a symlink to it).
 func findRealGH() (string, error) {
 	if p := strings.TrimSpace(os.Getenv(realGHEnv)); p != "" {
@@ -309,7 +309,7 @@ func gitSubcommandAction(args []string) string {
 	return ""
 }
 
-// isGHShim reports whether path is the shim script (it execs `ton618-daemon gh`).
+// isGHShim reports whether path is the shim script (it execs `galaxia-daemon gh`).
 func isGHShim(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -318,5 +318,5 @@ func isGHShim(path string) bool {
 	defer f.Close()
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
-	return strings.HasPrefix(string(head[:n]), "#!") && strings.Contains(string(head[:n]), "ton618-daemon gh")
+	return strings.HasPrefix(string(head[:n]), "#!") && strings.Contains(string(head[:n]), "galaxia-daemon gh")
 }

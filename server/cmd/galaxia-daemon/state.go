@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// daemonState is <config>.state.json (~/.ton618/daemon.state.json), written by the running
+// daemonState is <config>.state.json (~/.galaxia/daemon.state.json), written by the running
 // daemon so `pair`, `status` and the desktop app can tell whether it is up and connected
 // without talking to it. It holds no secrets.
 type daemonState struct {
@@ -177,7 +177,7 @@ func (b binaryWatcher) run(ctx context.Context) {
 			}
 			pending = true
 			if b.logf != nil {
-				b.logf("a new ton618-daemon is installed at %s; restarting on it once no work is running", b.path)
+				b.logf("a new galaxia-daemon is installed at %s; restarting on it once no work is running", b.path)
 			}
 			if b.onPending != nil {
 				b.onPending()

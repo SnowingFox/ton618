@@ -45,7 +45,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Color           string             `json:"color"`
 		IssuePrefix     string             `json:"issuePrefix"`
 		// Empty (TON-161): a new, empty folder on one of the caller's devices (git-initialized),
-		// at ~/.ton618/workbench/<name> unless cwd says otherwise.
+		// at ~/.galaxia/workbench/<name> unless cwd says otherwise.
 		Empty bool `json:"empty"`
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
@@ -188,13 +188,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if s.github != nil && s.github.Configured(ctx) {
 			writeError(w, http.StatusConflict, "github_app_missing",
-				"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
+				"The galaxia GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
 			return
 		}
 		cwd = ""
 	} else {
 		if cwd == "" && repoURL != "" {
-			// TON-77: ton618's own clones on a device live under ~/.ton618/workbench/<owner>/<repo>.
+			// TON-77: galaxia's own clones on a device live under ~/.galaxia/workbench/<owner>/<repo>.
 			cwd = protocol.WorkbenchPathForRepo(repoURL, name)
 		}
 		if cwd == "" {

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageSquare, UserRound } from "lucide-react";
-import { usePlatform, type TurnAttachment } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { usePlatform, type TurnAttachment } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import { ThreadPreview } from "../entities/entity-chips";
 import { useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";

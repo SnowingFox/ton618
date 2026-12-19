@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { DevicePairing, PairedDevice } from '@ton618/core/protocol';
+import type { DevicePairing, PairedDevice } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import {
   ALL_MACHINES,
@@ -9,7 +9,7 @@ import {
   apiError,
   missingEndpoint,
   plain,
-  ton,
+  galaxia,
 } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
@@ -89,10 +89,10 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
 };
 
-describe('ton devices', () => {
+describe('galaxia devices', () => {
   test('list and pairings render tables; --json is the raw payload', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', '--paired'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', '--paired'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Paired devices (2):');
     expect(text).not.toContain('Cloud machines');
@@ -101,20 +101,20 @@ describe('ton devices', () => {
     expect(text).toMatch(/node-mac-02\s+laptop\s+Offline\s+device\s+personal\s+darwin\/arm64/);
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'pairings'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'pairings'), '/repo', runtime)).toBe(0);
     const p = plain(output.stdout);
     expect(p).toMatch(/K7QX-2M9P\s+pair-7f3e9a10\s+devbox\s+devbox-3\s+linux\/arm64\s+device\s+pending\s+in 10m 0s/);
-    expect(p).toContain('ton devices approve <code>');
+    expect(p).toContain('galaxia devices approve <code>');
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'list', '--paired', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'list', '--paired', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(devices);
   });
 
   test('approve by code (any case, no dash) sends {name, access}', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
-      await runCli(ton('devices', 'approve', 'k7qx2m9p', '--name', 'builder', '--shared'), '/repo', runtime)
+      await runCli(galaxia('devices', 'approve', 'k7qx2m9p', '--name', 'builder', '--shared'), '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
@@ -126,24 +126,24 @@ describe('ton devices', () => {
 
   test('approve by id prefix defaults the name and access', async () => {
     const { runtime, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'approve', 'pair-7f3eff'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'approve', 'pair-7f3eff'), '/repo', runtime)).toBe(0);
     // No requested name: falls back to the hostname.
     expect(requests.at(-1)?.body).toEqual({ name: 'ci-runner', access: 'personal' });
   });
 
   test('approve with an ambiguous prefix or unknown code fails clearly', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'approve', 'pair-7f3e'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('devices', 'approve', 'pair-7f3e'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Ambiguous pending pairing "pair-7f3e" matches 2');
     output.stderr = '';
-    expect(await runCli(ton('devices', 'approve', 'NOPE-0000'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('No pending pairing matches "NOPE-0000". Run `ton devices pairings`');
+    expect(await runCli(galaxia('devices', 'approve', 'NOPE-0000'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('No pending pairing matches "NOPE-0000". Run `galaxia devices pairings`');
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
   });
 
   test('approve an unlisted code sends the code itself (multi-tenant servers list no keyless pairings)', async () => {
     const { runtime, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'approve', 'wxyz2345', '--name', 'laptop'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'approve', 'wxyz2345', '--name', 'laptop'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
       path: '/api/devices/pairings/WXYZ-2345/approve',
@@ -153,57 +153,57 @@ describe('ton devices', () => {
 
   test('reject hits the reject route', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'reject', 'ZZ11-AA22'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'reject', 'ZZ11-AA22'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/devices/pairings/pair-7f3eff00/reject' });
     expect(plain(output.stdout)).toContain('Rejected pairing ZZ11-AA22 from ci-runner.');
   });
 
   test('revoke resolves by name, needs --yes without a TTY, and prompts in a TTY', async () => {
     const ai = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'revoke', 'gpu-box'), '/repo', ai.runtime)).toBe(1);
+    expect(await runCli(galaxia('devices', 'revoke', 'gpu-box'), '/repo', ai.runtime)).toBe(1);
     expect(ai.output.stderr).toContain('Refusing to revoke device node-gpu-01 without --yes');
     expect(ai.requests.some((r) => r.method === 'DELETE')).toBe(false);
 
     const tty = createTestRuntime(handler, { isTTY: true, confirm: async () => true });
-    expect(await runCli(ton('devices', 'revoke', 'gpu01.lan'), '/repo', tty.runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'revoke', 'gpu01.lan'), '/repo', tty.runtime)).toBe(0);
     expect(tty.requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/devices/node-gpu-01' });
 
     const yes = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'revoke', 'node-mac', '--yes', '--json'), '/repo', yes.runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'revoke', 'node-mac', '--yes', '--json'), '/repo', yes.runtime)).toBe(0);
     expect(JSON.parse(yes.output.stdout)).toEqual({ ok: true, nodeId: 'node-mac-02', action: 'revoke' });
   });
 
   test('missing API and permission errors explain themselves', async () => {
     const missing = createTestRuntime(() => missingEndpoint());
-    expect(await runCli(ton('devices'), '/repo', missing.runtime)).toBe(1);
-    expect(missing.output.stderr).toContain('This ton618-server has no device pairing API');
+    expect(await runCli(galaxia('devices'), '/repo', missing.runtime)).toBe(1);
+    expect(missing.output.stderr).toContain('This galaxia-server has no device pairing API');
 
     const forbidden = createTestRuntime(() => apiError(403, 'forbidden', 'admin role required'));
-    expect(await runCli(ton('devices', 'pairings'), '/repo', forbidden.runtime)).toBe(1);
-    expect(forbidden.output.stderr).toContain('Permission denied: admin role required. Check your role and scopes with `ton whoami`');
+    expect(await runCli(galaxia('devices', 'pairings'), '/repo', forbidden.runtime)).toBe(1);
+    expect(forbidden.output.stderr).toContain('Permission denied: admin role required. Check your role and scopes with `galaxia whoami`');
   });
 });
 
-describe('ton devices: one noun for cloud machines and paired devices', () => {
+describe('galaxia devices: one noun for cloud machines and paired devices', () => {
   test('list shows paired devices only (cloud machines are no longer devices); --machines lists machines', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', '--ai'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', '--ai'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Paired devices (2):');
     expect(text).not.toContain('Cloud machines');
     expect(requests.map((r) => r.path)).toEqual(['/api/devices']);
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'list', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(devices);
 
     output.stdout = '';
     requests.length = 0;
-    expect(await runCli(ton('devices', 'list', '--machines'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'list', '--machines'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Machines (3):');
     expect(requests.map((r) => r.path)).toEqual(['/api/machines']);
 
-    expect(await runCli(ton('devices', 'list', '--machines', '--paired'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('devices', 'list', '--machines', '--paired'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Pass at most one of --machines and --paired.');
   });
 
@@ -211,55 +211,55 @@ describe('ton devices: one noun for cloud machines and paired devices', () => {
     const { runtime, output, requests } = createTestRuntime((req) =>
       req.path === '/api/machines' ? apiError(403, 'forbidden', 'scope machines required') : handler(req)
     );
-    expect(await runCli(ton('devices'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Paired devices (2):');
     expect(requests.some((r) => r.path === '/api/machines')).toBe(false);
   });
 
   test('show resolves machines and paired devices by name, id prefix or hostname', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'show', 'api-box'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'show', 'api-box'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Machine api-box');
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'show', 'gpu01.lan'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'show', 'gpu01.lan'), '/repo', runtime)).toBe(0);
     const paired = plain(output.stdout);
     expect(paired).toContain('Device gpu-box (paired pool node, always on)');
     expect(paired).toContain('node:      node-gpu-01');
     expect(paired).toContain('Paired devices have no sleep, wake or keep-awake');
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'show', 'node-mac', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'show', 'node-mac', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).nodeId).toBe('node-mac-02');
 
-    expect(await runCli(ton('devices', 'show', 'nothing-here'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('No device matches "nothing-here". Run `ton devices list`');
+    expect(await runCli(galaxia('devices', 'show', 'nothing-here'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('No device matches "nothing-here". Run `galaxia devices list`');
   });
 
   test('lifecycle subcommands go to cloud machines; rm deletes a machine or revokes a paired device', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('devices', 'keep-awake', 'api-box', '--hours', '2'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'keep-awake', 'api-box', '--hours', '2'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/machines/${MACHINE_A}/keep-awake`, body: { hours: 2 } });
-    expect(plain(output.stdout)).toContain('Cancel with `ton devices cancel-keep-awake');
+    expect(plain(output.stdout)).toContain('Cancel with `galaxia devices cancel-keep-awake');
 
-    expect(await runCli(ton('devices', 'rm', 'batch', '--yes'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'rm', 'batch', '--yes'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: `/api/machines/${MACHINE_C}` });
-    expect(await runCli(ton('devices', 'rm', 'laptop', '--yes'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', 'rm', 'laptop', '--yes'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/devices/node-mac-02' });
   });
 
-  test('`ton machines` stays an alias: list and show cover cloud machines only', async () => {
+  test('`galaxia machines` stays an alias: list and show cover cloud machines only', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('machines'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('machines'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Machines (3):');
     expect(plain(output.stdout)).not.toContain('Paired devices');
     expect(requests.map((r) => r.path)).toEqual(['/api/machines']);
 
     output.stdout = '';
-    expect(await runCli(ton('m', 'pairings'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('m', 'pairings'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Pending pairings (2):');
 
-    expect(await runCli(ton('machines', 'show', 'gpu-box'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('machines', 'show', 'gpu-box'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('No machine matches "gpu-box"');
   });
 });

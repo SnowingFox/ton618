@@ -16,12 +16,12 @@ import (
 )
 
 // DefaultDaemonSocket is where a machine daemon listens for local helper requests
-// (`ton618-daemon credential`). Override with $TON618_DAEMON_SOCK.
+// (`galaxia-daemon credential`). Override with $GALAXIA_DAEMON_SOCK.
 const DefaultDaemonSocket = "/var/lib/ton618/daemon.sock"
 
-// DaemonSocketPath returns $TON618_DAEMON_SOCK or DefaultDaemonSocket.
+// DaemonSocketPath returns $GALAXIA_DAEMON_SOCK or DefaultDaemonSocket.
 func DaemonSocketPath() string {
-	if p := strings.TrimSpace(os.Getenv("TON618_DAEMON_SOCK")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("GALAXIA_DAEMON_SOCK")); p != "" {
 		return p
 	}
 	return DefaultDaemonSocket
@@ -232,7 +232,7 @@ func socketRoundTrip(ctx context.Context, path string, req socketRequest, resp *
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
-		return fmt.Errorf("ton618 daemon is not reachable at %s: %w", path, err)
+		return fmt.Errorf("galaxia daemon is not reachable at %s: %w", path, err)
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {

@@ -78,7 +78,7 @@ func TestValidate(t *testing.T) {
 			s.Repositories = append(s.Repositories, machines.EnvironmentRepo{URL: "git@github.com:acme/app.git", Path: "other"})
 		},
 		"path escape":          func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = "../etc" },
-		"path in .ton618":      func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = ".ton618/x" },
+		"path in .galaxia":      func(s *machines.EnvironmentSpec) { s.Repositories[0].Path = ".galaxia/x" },
 		"branch":               func(s *machines.EnvironmentSpec) { s.Repositories[0].Branch = "-x" },
 		"initialize too short": func(s *machines.EnvironmentSpec) { s.Repositories[0].Timeouts.Initialize = 59 },
 		"initialize too long":  func(s *machines.EnvironmentSpec) { s.Repositories[0].Timeouts.Initialize = 3601 },
@@ -91,7 +91,7 @@ func TestValidate(t *testing.T) {
 		"startup cwd":          func(s *machines.EnvironmentSpec) { s.Startup[0].Cwd = "/etc" },
 		"command dup":          func(s *machines.EnvironmentSpec) { s.Commands = append(s.Commands, s.Commands[0]) },
 		"env key":              func(s *machines.EnvironmentSpec) { s.EnvVars["1BAD"] = "x" },
-		"env reserved":         func(s *machines.EnvironmentSpec) { s.EnvVars["TON618_NODE_TOKEN"] = "x" },
+		"env reserved":         func(s *machines.EnvironmentSpec) { s.EnvVars["GALAXIA_NODE_TOKEN"] = "x" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestApplyAndEnforceRepoOwnedSetup(t *testing.T) {
 
 func TestBuildKeyStability(t *testing.T) {
 	in := machines.PrebuildInputs{
-		BaseImage: "ton618/machine:latest", BaseImageID: "sha256:aaa",
+		BaseImage: "galaxia/machine:latest", BaseImageID: "sha256:aaa",
 		Repos:      []machines.PrebuildRepoInput{{URL: "https://github.com/acme/app", Branch: "main", Commit: "c1", Path: "/workspace/app"}},
 		EnvVersion: 3, DiskTier: "64", Size: "small", Provider: machines.ProviderDocker,
 	}

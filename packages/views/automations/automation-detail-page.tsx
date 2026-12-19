@@ -35,7 +35,7 @@ import {
   type AutomationRun,
   type AutomationTriggerInput,
   type AutomationUsageDay,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   CardEmpty,
@@ -62,7 +62,7 @@ import {
   Switch,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { PersonAvatar } from "./person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";

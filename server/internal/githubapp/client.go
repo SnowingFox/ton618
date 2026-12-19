@@ -1,4 +1,4 @@
-// Package githubapp is the ton618 platform GitHub App: its registration through the manifest
+// Package githubapp is the galaxia platform GitHub App: its registration through the manifest
 // flow, app JWTs, installation access tokens (cached, scoped per repository), GitHub sign-in
 // (OAuth web flow with PKCE) and the signed-in users' expiring user-to-server tokens, which are
 // refreshed on demand. Secrets are sealed at rest with a Sealer (grants.SecretBox) and never
@@ -23,12 +23,12 @@ const (
 	// DefaultWebBaseURL hosts the manifest flow and OAuth endpoints.
 	DefaultWebBaseURL = "https://github.com"
 	apiVersion        = "2022-11-28"
-	userAgent         = "ton618"
+	userAgent         = "galaxia"
 )
 
 var (
 	// ErrNotConfigured means no platform app is registered yet.
-	ErrNotConfigured = errors.New("the ton618 GitHub App is not set up yet (run `ton github-app create`)")
+	ErrNotConfigured = errors.New("the galaxia GitHub App is not set up yet (run `galaxia github-app create`)")
 	// ErrNoUserToken means the user hasn't signed in with GitHub (or signed out).
 	ErrNoUserToken = errors.New("no GitHub sign-in for this user")
 	// ErrReauthorize means the user's refresh token is gone or rejected; they must sign in again.

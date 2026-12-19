@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
-import { useSetCloudDefaultSize, type CloudConfig } from "@ton618/core";
+import { useSetCloudDefaultSize, type CloudConfig } from "@galaxia/core";
 import {
   DotGridLoader,
   DropdownMenu,
@@ -9,7 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { cloudSizeLabel, formatCloudSizeSpec } from "./cloud-model";
 
 /** Devices › Cloud. The API supplies the workspace permission and effective default. */

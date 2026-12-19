@@ -164,7 +164,7 @@ export type FlowEventKind =
   | "step_note"
   | "step_linked"
   | "step_deps"
-  /** ton618 nudged the captain about an idle step (TON-205). */
+  /** galaxia nudged the captain about an idle step (TON-205). */
   | "step_idle"
   | "proposal_created"
   | "proposal_accepted"

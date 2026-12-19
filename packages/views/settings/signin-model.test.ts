@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AuthProviders } from "@ton618/core";
+import type { AuthProviders } from "@galaxia/core";
 import { providerSignInError, signInLayout } from "./signin-model";
 
 const p = (over: Partial<AuthProviders>): AuthProviders => ({ github: false, localMode: false, ...over });

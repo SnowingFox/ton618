@@ -3,7 +3,7 @@ import type {
   UsageSummaryBucket,
   UsageSummarySeries,
   UsageSummarySource,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 // ---------------------------------------------------------------------------
 // Spend and tokens: period, source, metric and split selection
@@ -21,7 +21,7 @@ export const SPEND_PERIODS: readonly { id: SpendPeriod; label: string }[] = [
 
 export const SPEND_SOURCES: readonly { id: UsageSummarySource; label: string }[] = [
   { id: "all", label: "All sources" },
-  { id: "ton618", label: "Billed by ton618" },
+  { id: "galaxia", label: "Billed by galaxia" },
   { id: "own", label: "Own plans & keys" },
 ];
 
@@ -209,14 +209,14 @@ export function buildSpendChart(
   return { series, buckets: base, empty: false };
 }
 
-/** Title above the chart: `Billed by ton618 per hour, by model`. */
+/** Title above the chart: `Billed by galaxia per hour, by model`. */
 export function chartCaption(
   metric: SpendMetric,
   split: SpendSplit,
   bucket: UsageSummaryBucket,
 ): string {
   const what =
-    metric === "billed" ? "Billed by ton618" : metric === "estApi" ? "Est. API value" : "Tokens";
+    metric === "billed" ? "Billed by galaxia" : metric === "estApi" ? "Est. API value" : "Tokens";
   const per = bucket === "hour" ? "per hour" : "per day";
   const by =
     split === "total"

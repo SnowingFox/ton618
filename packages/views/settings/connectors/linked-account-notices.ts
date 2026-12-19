@@ -1,7 +1,7 @@
-import type { ConnectorLinkedAccount } from "@ton618/core";
+import type { ConnectorLinkedAccount } from "@galaxia/core";
 
 /**
- * The toast a member gets when a chat account is linked to, or unlinked from, their ton618
+ * The toast a member gets when a chat account is linked to, or unlinked from, their galaxia
  * account (TON-131): short, names the bot and the Lark person when known.
  */
 export function linkedAccountNotice(

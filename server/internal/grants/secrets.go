@@ -69,7 +69,7 @@ func (b *SecretBox) Open(sealed, aad []byte) ([]byte, error) {
 	return plain, nil
 }
 
-// ParseSecretKey turns TON618_SECRET_KEY into a 32-byte key: 64 hex characters or base64 of
+// ParseSecretKey turns GALAXIA_SECRET_KEY into a 32-byte key: 64 hex characters or base64 of
 // 32 bytes are used as is; any other string is hashed with SHA-256.
 func ParseSecretKey(material string) []byte {
 	material = strings.TrimSpace(material)
@@ -87,7 +87,7 @@ func ParseSecretKey(material string) []byte {
 	return sum[:]
 }
 
-// LoadOrCreateSecretKey returns the key from material (TON618_SECRET_KEY) when set; otherwise
+// LoadOrCreateSecretKey returns the key from material (GALAXIA_SECRET_KEY) when set; otherwise
 // it reads the base64 key at path, creating it (random 32 bytes, mode 0600, parent 0700) on
 // first use.
 func LoadOrCreateSecretKey(material, path string) ([]byte, error) {

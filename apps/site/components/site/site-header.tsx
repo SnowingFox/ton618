@@ -5,8 +5,8 @@ import Link from "next/link"
 import { NavigationMenu } from "@base-ui/react/navigation-menu"
 import { ArrowRight, ChevronDown, Menu } from "lucide-react"
 import { cn } from "cn"
-import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
-import { GitHubLogo } from "@ton618/ui/icons/logos"
+import { GalaxiaMark } from "@galaxia/ui/icons/galaxia-mark"
+import { GitHubLogo } from "@galaxia/ui/icons/logos"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -47,11 +47,11 @@ export function SiteHeader() {
         <Link
           href="/"
           className="flex items-center gap-2.5 rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          aria-label="TON 618 home"
+          aria-label="Galaxia home"
         >
-          <Ton618Mark size={20} />
+          <GalaxiaMark size={20} />
           <span className="text-[14px] font-semibold tracking-[-0.02em]">
-            TON 618
+            Galaxia
           </span>
         </Link>
 
@@ -102,7 +102,7 @@ export function SiteHeader() {
                       render={<Link href="/features" />}
                       className="group mt-auto flex items-center gap-2 rounded-lg px-3 py-2 text-[13.5px] font-medium outline-none hover:bg-accent focus-visible:bg-accent"
                     >
-                      <Ton618Mark size={16} />
+                      <GalaxiaMark size={16} />
                       All features
                       <ArrowRight
                         aria-hidden
@@ -156,7 +156,7 @@ export function SiteHeader() {
           <ThemeToggle />
           <a
             href={GITHUB_URL}
-            aria-label="TON 618 on GitHub"
+            aria-label="Galaxia on GitHub"
             className="hidden size-8 place-items-center rounded-[4px] text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground sm:grid md:hidden"
           >
             <GitHubLogo size={15} />
@@ -180,8 +180,8 @@ export function SiteHeader() {
               className="w-[86%] overflow-y-auto bg-background p-6"
             >
               <SheetTitle className="flex items-center gap-2.5 text-base">
-                <Ton618Mark size={20} />
-                TON 618
+                <GalaxiaMark size={20} />
+                Galaxia
               </SheetTitle>
               <nav className="mt-2 flex flex-col" aria-label="Mobile">
                 <p className="pt-4 pb-2 font-mono text-[11.5px] tracking-[0.08em] text-faint uppercase">

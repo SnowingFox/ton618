@@ -64,14 +64,14 @@ function num(args: Args, key: string): number | undefined {
 function requireRef(tab: CdpTab, args: Args): { ref: string; target: SnapshotRef } {
   const ref = normalizeRef(args.ref);
   if (!ref) {
-    throw new BrowserCommandError("invalid_args", "a ref like e3 is required (run `ton browser snapshot` to get refs)");
+    throw new BrowserCommandError("invalid_args", "a ref like e3 is required (run `galaxia browser snapshot` to get refs)");
   }
   const target = tab.refs.get(ref);
   if (!target) {
     throw new BrowserCommandError(
       "ref_not_found",
       tab.refs.size === 0
-        ? `unknown ref ${ref}: take a snapshot first (\`ton browser snapshot\`)`
+        ? `unknown ref ${ref}: take a snapshot first (\`galaxia browser snapshot\`)`
         : `unknown ref ${ref}: the last snapshot has e1..e${tab.refs.size}; refs reset on every snapshot`,
     );
   }
@@ -81,7 +81,7 @@ function requireRef(tab: CdpTab, args: Args): { ref: string; target: SnapshotRef
 function staleRef(ref: string, err: unknown): BrowserCommandError {
   const message = err instanceof Error ? err.message : String(err);
   if (/no node|could not find node|node with given id|does not belong to the document/i.test(message)) {
-    return new BrowserCommandError("ref_not_found", `ref ${ref} is stale (the page changed); run \`ton browser snapshot\` again`);
+    return new BrowserCommandError("ref_not_found", `ref ${ref} is stale (the page changed); run \`galaxia browser snapshot\` again`);
   }
   return new BrowserCommandError("browser_error", `${ref}: ${message}`);
 }

@@ -93,7 +93,7 @@ func (f *fakeIssues) CreateIssueFromChat(_ context.Context, c protocol.Connector
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, userID+"|"+title+"|"+desc)
-	return protocol.Issue{Code: "TON-9", Title: title}, "https://ton.example/bots/" + c.BotID + "?issue=TON-9", nil
+	return protocol.Issue{Code: "TON-9", Title: title}, "https://galaxia.example/bots/" + c.BotID + "?issue=TON-9", nil
 }
 
 func bindingHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarness, protocol.Connector, *memIdentities, *fakeIssues) {
@@ -103,7 +103,7 @@ func bindingHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarnes
 	h, c := newLarkHarnessWith(t, cfg, func(d *Deps) {
 		d.Identities = ids
 		d.Issues = issues
-		d.PublicURL = "https://ton.example/"
+		d.PublicURL = "https://galaxia.example/"
 	})
 	return h, c, ids, issues
 }
@@ -166,7 +166,7 @@ func TestLarkUnlinkedSenderGetsOneBindingLinkAndNothingReachesTheBot(t *testing.
 	stream.push(t, larkEvent("e1", "om_1", "oc_dm", "p2p", "ou_new", "text", `{"text":"hello"}`, ""))
 	r := h.api.lastReply(t)
 	text := replyText(t, r)
-	if r.messageID != "om_1" || !strings.Contains(text, "https://ton.example/lark/bind?token=") {
+	if r.messageID != "om_1" || !strings.Contains(text, "https://galaxia.example/lark/bind?token=") {
 		t.Fatalf("expected a binding link reply, got %+v (%q)", r, text)
 	}
 	// A second message within the resend window refreshes the held message, no second link.
@@ -253,7 +253,7 @@ func TestLarkLegacyAllowListNoLongerBypassesLinking(t *testing.T) {
 	ids := newMemIdentities()
 	h, _ := newLarkHarnessWith(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s"}, func(d *Deps) {
 		d.Identities = ids
-		d.PublicURL = "https://ton.example/"
+		d.PublicURL = "https://galaxia.example/"
 	})
 	// A connector saved before TON-133 still carries the old list.
 	c := h.store.connectors["conn-lark"]
@@ -362,7 +362,7 @@ func TestLarkImagesAndFilesInboundAndTypingReaction(t *testing.T) {
 	stream.push(t, larkEvent("e2", "om_2", "oc_dm", "p2p", "ou_ada", "file", `{"file_key":"file_v3_x","file_name":"spec.pdf"}`, ""))
 	got = h.sender.wait(t)
 	conv, _ := h.store.convByKey("lark:oc_dm")
-	want := fmt.Sprintf("`ton connectors file %s file_v3_x --message om_2`", conv.ID) // the file stays fetchable after later messages
+	want := fmt.Sprintf("`galaxia connectors file %s file_v3_x --message om_2`", conv.ID) // the file stays fetchable after later messages
 	if !strings.Contains(got.message, `[file "spec.pdf" key=file_v3_x`) || !strings.Contains(got.message, want) {
 		t.Fatalf("file line missing in %q (want %s)", got.message, want)
 	}

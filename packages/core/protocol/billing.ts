@@ -29,7 +29,7 @@ export interface BillingAccount {
   hasStripeCustomer?: boolean;
   /**
    * How self-serve checkout works on this server: "stripe" (Stripe Checkout), "instant"
-   * (loopback dev server with TON618_BILLING_INSTANT_TOPUP; grants without payment) or
+   * (loopback dev server with GALAXIA_BILLING_INSTANT_TOPUP; grants without payment) or
    * "unavailable" (no payment provider: checkout returns 503 billing_unavailable).
    */
   checkout?: BillingCheckoutMode;
@@ -38,7 +38,7 @@ export interface BillingAccount {
   /** Awake machine memory right now vs plan cap. */
   awakeMemoryGb: number;
   /**
-   * Whether this server charges credits (hosted ton618). False on a local or self-hosted
+   * Whether this server charges credits (hosted galaxia). False on a local or self-hosted
    * server: nothing is gated and `outOfCredits` is always false. Older servers omit it.
    */
   billingEnforced?: boolean;
@@ -104,7 +104,7 @@ export interface BillingUsageReport {
 }
 
 /** GET /api/usage/summary: what's left this period, plus spend and tokens over a range. */
-export type UsageSummarySource = "all" | "ton618" | "own";
+export type UsageSummarySource = "all" | "galaxia" | "own";
 export type UsageSummaryBucket = "hour" | "day";
 
 export interface UsageSummaryMetrics {

@@ -12,7 +12,7 @@ import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
   PlatformDesktopConnection,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   IPC_CHANNELS,
   normalizePlatformOS,
@@ -77,7 +77,7 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 
 export async function openExternalSafely(rawUrl: string): Promise<void> {
   if (typeof rawUrl !== "string" || !isSafeExternalUrl(rawUrl)) {
-    console.warn(`[ton618:security] blocked openExternal for disallowed URL`);
+    console.warn(`[galaxia:security] blocked openExternal for disallowed URL`);
     return;
   }
   await shell.openExternal(rawUrl);
@@ -208,7 +208,7 @@ export function registerIpcHandlers({
       // Electron 42+ uses UNNotification on macOS, which needs a properly signed app; ad-hoc
       // builds may get a "failed" event instead of a banner.
       notification.on("failed", (_e, error) => {
-        console.warn(`[ton618:notify] notification failed: ${error}`);
+        console.warn(`[galaxia:notify] notification failed: ${error}`);
       });
       notification.on("click", () => {
         if (senderWindow && !senderWindow.isDestroyed()) {

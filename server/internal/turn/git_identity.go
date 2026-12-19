@@ -14,9 +14,9 @@ import (
 const GitIdentityTimeout = 5 * time.Second
 
 // machineDaemonBin is the daemon inside the machine image (deploy/machines/Dockerfile).
-const machineDaemonBin = "/opt/ton618/bin/ton618-daemon"
+const machineDaemonBin = "/opt/ton618/bin/galaxia-daemon"
 
-// refreshMachineGitIdentity runs `ton618-daemon git-identity --thread <id>` on a machine at
+// refreshMachineGitIdentity runs `galaxia-daemon git-identity --thread <id>` on a machine at
 // turn start, so commits are attributed to the thread creator's GitHub account (or the
 // workspace account the broker pushes with). Best effort: it never fails the turn and only
 // reports what happened.

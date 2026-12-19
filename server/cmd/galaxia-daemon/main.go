@@ -1,12 +1,12 @@
-// Command ton618-daemon is the ton618 edge node: it dials a ton618-server's /ws/nodes and
+// Command galaxia-daemon is the galaxia edge node: it dials a galaxia-server's /ws/nodes and
 // runs commands, streams and git operations there on the server's behalf.
 //
-//	ton618-daemon [flags]          desktop app edge node (daemon mode)
-//	ton618-daemon machine          inside a cloud machine container (env-driven)
-//	ton618-daemon pair --server …  pair a computer or pool host, install the background service
-//	ton618-daemon status|start|stop|restart|uninstall|logs   manage that service
-//	ton618-daemon run              run with the saved pairing in this terminal
-//	ton618-daemon credential get   git credential helper (machine mode)
+//	galaxia-daemon [flags]          desktop app edge node (daemon mode)
+//	galaxia-daemon machine          inside a cloud machine container (env-driven)
+//	galaxia-daemon pair --server …  pair a computer or pool host, install the background service
+//	galaxia-daemon status|start|stop|restart|uninstall|logs   manage that service
+//	galaxia-daemon run              run with the saved pairing in this terminal
+//	galaxia-daemon credential get   git credential helper (machine mode)
 package main
 
 import (
@@ -35,7 +35,7 @@ func main() {
 }
 
 func newLogger() *log.Logger {
-	return log.New(os.Stderr, "[ton618-daemon] ", log.LstdFlags)
+	return log.New(os.Stderr, "[galaxia-daemon] ", log.LstdFlags)
 }
 
 func signalContext() (context.Context, context.CancelFunc) {
@@ -49,24 +49,24 @@ func runDaemonMode(args []string) int {
 		hostname = "localhost"
 	}
 
-	defaultServer := os.Getenv("TON618_SERVER_WS")
+	defaultServer := os.Getenv("GALAXIA_SERVER_WS")
 	if defaultServer == "" {
 		defaultServer = "ws://127.0.0.1:8618/ws/nodes"
 	}
-	defaultName := os.Getenv("TON618_NODE_NAME")
+	defaultName := os.Getenv("GALAXIA_NODE_NAME")
 	if defaultName == "" {
 		defaultName = hostname
 	}
 
-	fs := flag.NewFlagSet("ton618-daemon", flag.ContinueOnError)
-	serverURL := fs.String("server", defaultServer, "WebSocket endpoint of ton618-server (/ws/nodes)")
+	fs := flag.NewFlagSet("galaxia-daemon", flag.ContinueOnError)
+	serverURL := fs.String("server", defaultServer, "WebSocket endpoint of galaxia-server (/ws/nodes)")
 	name := fs.String("name", defaultName, "Display name for this edge node")
-	nodeID := fs.String("id", os.Getenv("TON618_NODE_ID"), "Stable node identifier (defaults to hostname-derived ID)")
-	workspaceID := fs.String("workspace", envOrDefault("TON618_WORKSPACE_ID", "default"), "Workspace ID to register under")
-	token := fs.String("token", os.Getenv("TON618_NODE_TOKEN"), "Node token (also TON618_NODE_TOKEN)")
-	kindFlag := fs.String("kind", envOrDefault("TON618_NODE_KIND", "daemon"), "Node kind (daemon|device)")
+	nodeID := fs.String("id", os.Getenv("GALAXIA_NODE_ID"), "Stable node identifier (defaults to hostname-derived ID)")
+	workspaceID := fs.String("workspace", envOrDefault("GALAXIA_WORKSPACE_ID", "default"), "Workspace ID to register under")
+	token := fs.String("token", os.Getenv("GALAXIA_NODE_TOKEN"), "Node token (also GALAXIA_NODE_TOKEN)")
+	kindFlag := fs.String("kind", envOrDefault("GALAXIA_NODE_KIND", "daemon"), "Node kind (daemon|device)")
 	sshControlDir := fs.String("ssh-control-dir", config.DefaultSSHControlDir(), "Short directory for OpenSSH ControlMaster sockets")
-	worktreeRoot := fs.String("worktree-root", config.ExpandHome("~/.ton618/worktrees"), "Root directory for git worktrees")
+	worktreeRoot := fs.String("worktree-root", config.ExpandHome("~/.galaxia/worktrees"), "Root directory for git worktrees")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -91,7 +91,7 @@ func runDaemonMode(args []string) int {
 		Token:         daemonToken(*token, *serverURL),
 		Kind:          *kindFlag,
 		Version:       version,
-		RunsAs:        envOrDefault("TON618_RUNS_AS", "desktop"),
+		RunsAs:        envOrDefault("GALAXIA_RUNS_AS", "desktop"),
 		UpdateMode:    string(modeDesktop), // the desktop app ships and updates this binary
 		Metrics:       node.NewHostMetrics("", ""),
 	})
@@ -116,8 +116,8 @@ func envOrDefault(k, fallback string) string {
 }
 
 // daemonToken is the node token, else (the desktop app's daemon dialing a server on this
-// computer) the local owner secret from TON618_LOCAL_SECRET_FILE / ~/.ton618/local-secret, so it
-// registers when the server only trusts that secret (TON618_LOCAL_TRUST=secret).
+// computer) the local owner secret from GALAXIA_LOCAL_SECRET_FILE / ~/.galaxia/local-secret, so it
+// registers when the server only trusts that secret (GALAXIA_LOCAL_TRUST=secret).
 func daemonToken(flagToken, serverURL string) string {
 	if tok := strings.TrimSpace(flagToken); tok != "" {
 		return tok
@@ -134,7 +134,7 @@ func daemonToken(flagToken, serverURL string) string {
 	if err != nil {
 		return ""
 	}
-	if s := strings.TrimSpace(string(raw)); strings.HasPrefix(s, "ton_ls_") {
+	if s := strings.TrimSpace(string(raw)); strings.HasPrefix(s, "galaxia_ls_") {
 		return s
 	}
 	return ""

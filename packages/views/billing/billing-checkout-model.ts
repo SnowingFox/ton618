@@ -1,4 +1,4 @@
-import type { AuthProviders, BillingAccount } from "@ton618/core";
+import type { AuthProviders, BillingAccount } from "@galaxia/core";
 
 /**
  * A non-Free default is bundled only on servers that turn off credit enforcement and have no

@@ -5,7 +5,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 /** Quiet collapsed section ("Other ways", "Other ways to connect", "More options"). */
 export function Disclosure({

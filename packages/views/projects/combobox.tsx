@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Popover, PopoverContent, cn, fieldFocusWithin } from "@ton618/ui";
+import { Popover, PopoverContent, cn, fieldFocusWithin } from "@galaxia/ui";
 import { PhoneSheet, useIsPhone } from "../settings/responsive";
 
 /**

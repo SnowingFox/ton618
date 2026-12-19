@@ -64,7 +64,7 @@ func GenerateOTPCode() (string, error) {
 // HashOTPCode computes a purpose- and email-scoped HMAC-SHA256 digest of a 6-digit code.
 func (s *Service) HashOTPCode(email, purpose, code string) string {
 	mac := hmac.New(sha256.New, s.csrfKey())
-	mac.Write([]byte("ton618-otp-v1:"))
+	mac.Write([]byte("galaxia-otp-v1:"))
 	mac.Write([]byte(strings.ToLower(strings.TrimSpace(email))))
 	mac.Write([]byte{0})
 	mac.Write([]byte(purpose))

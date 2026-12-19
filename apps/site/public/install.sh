@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install ton618-daemon, the program that connects a computer to ton618.
+# Install galaxia-daemon, the program that connects a computer to galaxia.
 #
 #   curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 #   curl -fsSL <server>/install.sh | sh -s -- --server <server> --key <setup key>
@@ -7,7 +7,7 @@
 # It downloads the binary for this OS and CPU (from the latest GitHub release, or from the
 # server that served this script when it hosts its own), checks its sha256, and puts it in a
 # directory on your PATH (no sudo). With --server and --key (the command the app's Add a device
-# dialog copies) it then pairs this computer in one go (`ton618-daemon pair`), which installs a
+# dialog copies) it then pairs this computer in one go (`galaxia-daemon pair`), which installs a
 # background service, so the computer stays online after the terminal closes and after a
 # restart. Without them it does not pair or start anything. If that service is already
 # installed, it restarts on the new binary by itself once no agent is running.
@@ -18,25 +18,25 @@
 #   --name <name>       display name for this computer (default: its hostname)
 #
 # Environment:
-#   TON618_VERSION      release tag to install (default: latest), e.g. v0.2.1
-#   TON618_INSTALL_DIR  where to put the binary (default: first writable of
+#   GALAXIA_VERSION      release tag to install (default: latest), e.g. v0.2.1
+#   GALAXIA_INSTALL_DIR  where to put the binary (default: first writable of
 #                       /opt/homebrew/bin, /usr/local/bin, ~/.local/bin)
-#   TON618_RELEASES     base URL of the releases (default: GitHub SnowingFox/ton618)
-#   TON618_DOWNLOAD_BASE  a folder URL with ton618-daemon-<os>-<arch> and
-#                       ton618-daemon-checksums.txt (a server that hosts its own builds)
+#   GALAXIA_RELEASES     base URL of the releases (default: GitHub SnowingFox/ton618)
+#   GALAXIA_DOWNLOAD_BASE  a folder URL with galaxia-daemon-<os>-<arch> and
+#                       galaxia-daemon-checksums.txt (a server that hosts its own builds)
 set -eu
 
 # @server-defaults@ (a server that serves this script sets its own defaults on this line)
-REPO_RELEASES="${TON618_RELEASES:-https://github.com/SnowingFox/ton618/releases}"
-VERSION="${TON618_VERSION:-latest}"
-DOWNLOAD_BASE="${TON618_DOWNLOAD_BASE:-}"
-PAIR_SERVER="${TON618_PAIR_SERVER:-}"
-SETUP_KEY="${TON618_SETUP_KEY:-}"
+REPO_RELEASES="${GALAXIA_RELEASES:-https://github.com/SnowingFox/ton618/releases}"
+VERSION="${GALAXIA_VERSION:-latest}"
+DOWNLOAD_BASE="${GALAXIA_DOWNLOAD_BASE:-}"
+PAIR_SERVER="${GALAXIA_PAIR_SERVER:-}"
+SETUP_KEY="${GALAXIA_SETUP_KEY:-}"
 PAIR_NAME=""
-BIN=ton618-daemon
+BIN=galaxia-daemon
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'ton618: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'galaxia: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -56,12 +56,12 @@ fi
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  *) fail "unsupported OS $(uname -s); ton618-daemon runs on macOS and Linux" ;;
+  *) fail "unsupported OS $(uname -s); galaxia-daemon runs on macOS and Linux" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;
   x86_64 | amd64) arch=amd64 ;;
-  *) fail "unsupported CPU $(uname -m); ton618-daemon is built for arm64 and amd64" ;;
+  *) fail "unsupported CPU $(uname -m); galaxia-daemon is built for arm64 and amd64" ;;
 esac
 
 if [ -n "$DOWNLOAD_BASE" ]; then
@@ -81,7 +81,7 @@ else
   fail "needs curl or wget"
 fi
 
-tmp="$(mktemp -d 2>/dev/null || mktemp -d -t ton618)"
+tmp="$(mktemp -d 2>/dev/null || mktemp -d -t galaxia)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "Downloading ${asset}..."
@@ -102,7 +102,7 @@ on_path() {
   case ":$PATH:" in *":$1:"*) return 0 ;; esac
   return 1
 }
-dir="${TON618_INSTALL_DIR:-}"
+dir="${GALAXIA_INSTALL_DIR:-}"
 if [ -z "$dir" ]; then
   for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
     if on_path "$d" && [ -d "$d" ] && [ -w "$d" ]; then
@@ -131,6 +131,6 @@ if [ -n "$PAIR_SERVER" ]; then
   set -- pair --server "$PAIR_SERVER"
   [ -n "$PAIR_NAME" ] && set -- "$@" --name "$PAIR_NAME"
   # The key goes through the environment, not argv (other users can read process lists).
-  TON618_SETUP_KEY="$SETUP_KEY" exec "$dir/$BIN" "$@" </dev/null
+  GALAXIA_SETUP_KEY="$SETUP_KEY" exec "$dir/$BIN" "$@" </dev/null
 fi
-say "To connect this computer, run: ton618-daemon pair --server ${TON618_SERVER_DEFAULT:-https://ton618.ai-skills.sh}"
+say "To connect this computer, run: galaxia-daemon pair --server ${GALAXIA_SERVER_DEFAULT:-https://ton618.ai-skills.sh}"

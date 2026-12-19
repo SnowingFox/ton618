@@ -41,7 +41,7 @@ type peerConn struct {
 	threads  map[string]string // threadID -> turnID
 }
 
-// PeerHub discovers draining older ton618-server generations in dir, streams their live
+// PeerHub discovers draining older galaxia-server generations in dir, streams their live
 // ThreadEventRecords and WorkspaceEvents into the active server's Broadcaster, and implements
 // turn.PeerProxy so steer/cancel/approval/question/context requests transparently reach them.
 type PeerHub struct {

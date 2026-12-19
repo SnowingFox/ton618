@@ -1,4 +1,4 @@
-import type { GitHeadInfo, ThreadGitInfo } from '@ton618/core/protocol';
+import type { GitHeadInfo, ThreadGitInfo } from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { visibleLength } from './format';
 
@@ -77,7 +77,7 @@ export const formatBranch = (head?: GitHeadInfo, fallback?: string): string => {
   return fallback || '-';
 };
 
-/** Human summary of a cwd's git position (`ton worktree current` outside a thread). */
+/** Human summary of a cwd's git position (`galaxia worktree current` outside a thread). */
 export const formatHeadText = (
   head: GitHeadInfo,
   colorize: boolean,
@@ -100,7 +100,7 @@ export const formatHeadText = (
   return lines.join('\n');
 };
 
-/** Human summary of a thread's git state (`ton worktree current`, `ton threads git`). */
+/** Human summary of a thread's git state (`galaxia worktree current`, `galaxia threads git`). */
 export const formatThreadGitText = (
   git: ThreadGitInfo,
   colorize: boolean,

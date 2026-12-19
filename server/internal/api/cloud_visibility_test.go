@@ -53,7 +53,7 @@ func TestCloudThreadBackToDeviceRunsInItsFolder(t *testing.T) {
 	f := newSharingFixture(t)
 	ctx := context.Background()
 	cloudOn(t, f)
-	proj, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "ton618-folder", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/Users/someone/ton618"})
+	proj, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "galaxia-folder", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/Users/someone/galaxia"})
 	if err != nil {
 		t.Fatal(err)
 	}

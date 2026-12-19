@@ -3,7 +3,7 @@ import type {
   HarnessId,
   PermissionMode,
   ThreadStatus,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { GlobalCliOptions } from '../../runtime';
 
 export type ThreadsListOptions = GlobalCliOptions & {

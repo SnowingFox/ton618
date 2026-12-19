@@ -4,7 +4,7 @@ import {
   fixtureCheckoutFromSnapshot,
   fixtureCheckoutResumedFsOnly,
   fixtureCheckoutSnapshotUnavailable,
-} from "@ton618/core/fixtures/cloud";
+} from "@galaxia/core/fixtures/cloud";
 import { sandboxSetupNote, setupEnvironmentView, setupStepPhrase } from "./setup-environment-model";
 
 const NOW = Date.parse("2026-12-18T14:20:00Z");

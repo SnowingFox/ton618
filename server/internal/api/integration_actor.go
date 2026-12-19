@@ -10,7 +10,7 @@ import (
 
 // integrationActor returns the integration thread (TON-75) making this request, or a zero thread:
 // a turn token issued to an integration thread, or (agents on the server's own computer
-// authenticate as the local owner) the `ton` CLI's acting-thread header naming one.
+// authenticate as the local owner) the `galaxia` CLI's acting-thread header naming one.
 func (s *Server) integrationActor(r *http.Request) protocol.Thread {
 	if s.db == nil {
 		return protocol.Thread{}

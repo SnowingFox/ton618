@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
 )
 
-// HTTPLedger calls ton618-server's /internal/gateway/* endpoints with the service token.
+// HTTPLedger calls galaxia-server's /internal/gateway/* endpoints with the service token.
 type HTTPLedger struct {
 	BaseURL string
 	Token   string

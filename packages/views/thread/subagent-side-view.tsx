@@ -26,7 +26,7 @@ import {
   type SubagentMessage,
   type TaskBlock,
   type ThreadStreamState,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,7 +57,7 @@ import {
   type SideSheetPresentation,
   type SubagentTaskStatus,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { getHarnessLabel } from "../common/format";
 import { PullRequestBadge } from "../git/pr-badge";
 import {

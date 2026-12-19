@@ -43,7 +43,7 @@ type NodeHub struct {
 	embeddedID   string
 	nodes        map[string]NodeRuntime
 	upgrader     websocket.Upgrader
-	publicURL    atomic.Value // string: TON618_PUBLIC_URL (SetPublicURL)
+	publicURL    atomic.Value // string: GALAXIA_PUBLIC_URL (SetPublicURL)
 	defaultWSID  string
 	onNodeChange func(info protocol.NodeInfo)
 	authn        NodeAuthenticator
@@ -148,7 +148,7 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 	return h
 }
 
-// SetPublicURL adds TON618_PUBLIC_URL's origin to the browser origins allowed to open
+// SetPublicURL adds GALAXIA_PUBLIC_URL's origin to the browser origins allowed to open
 // sockets (besides localhost/127.0.0.1 on any port, app:// and file://; an empty Origin,
 // i.e. a non-browser client, always passes).
 func (h *NodeHub) SetPublicURL(publicURL string) { h.publicURL.Store(strings.TrimSpace(publicURL)) }
@@ -251,7 +251,7 @@ func (h *NodeHub) ListNodes() []protocol.NodeInfo {
 	return out
 }
 
-// HandleNodeWS upgrades `/ws/nodes` connections from ton618-daemon clients and registers them.
+// HandleNodeWS upgrades `/ws/nodes` connections from galaxia-daemon clients and registers them.
 func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {

@@ -21,7 +21,7 @@ import {
   type Issue,
   type IssuePriority,
   type IssueStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Popover,
@@ -33,7 +33,7 @@ import {
   cn,
   fieldFocus,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ThreadEntityResolverProvider } from "../entities";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
@@ -673,7 +673,7 @@ export function IssuesPage(): React.JSX.Element {
           aria-label="Issue detail"
           data-slot="issues-detail-pane"
           className={cn(
-            "ton-pane-enter flex min-h-0 flex-col border-l-[0.5px] border-border-1 bg-panel",
+            "galaxia-pane-enter flex min-h-0 flex-col border-l-[0.5px] border-border-1 bg-panel",
             "fixed inset-0 z-30 md:static md:inset-auto md:z-auto",
             paneExpanded
               ? "md:w-[64%] md:min-w-[480px] md:max-w-[920px]"

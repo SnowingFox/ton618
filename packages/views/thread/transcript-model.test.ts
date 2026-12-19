@@ -5,8 +5,8 @@ import type {
   TaskBlock,
   ThreadStreamState,
   ToolCallBlock,
-} from "@ton618/core";
-import { createEmptyThreadStreamState } from "@ton618/core";
+} from "@galaxia/core";
+import { createEmptyThreadStreamState } from "@galaxia/core";
 import {
   collectThreadTasks,
   computeTurnLineStats,

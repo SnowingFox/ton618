@@ -451,7 +451,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 		if spec.PausedRetention > 0 {
 			body.PausedRetentionSeconds = int64(spec.PausedRetention / time.Second)
 			if body.PausedRetentionSeconds < 3600 {
-				body.PausedRetentionSeconds = 3600 // E2B minimum; ton618 enforces shorter itself
+				body.PausedRetentionSeconds = 3600 // E2B minimum; galaxia enforces shorter itself
 			}
 		}
 	}

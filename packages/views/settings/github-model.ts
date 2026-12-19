@@ -1,9 +1,9 @@
-import type { GitHubAppManifestForm, GitHubInstallation } from "@ton618/core";
+import type { GitHubAppManifestForm, GitHubInstallation } from "@galaxia/core";
 
 /**
  * GitHub's manifest flow is a browser form POST to github.com with a `manifest` field
  * (docs: registering-a-github-app-from-a-manifest). Build that form in the page and submit
- * it; nothing is sent from ton618's server.
+ * it; nothing is sent from galaxia's server.
  */
 export function submitManifestForm(form: GitHubAppManifestForm, doc: Document = document): HTMLFormElement {
   const el = doc.createElement("form");
@@ -39,7 +39,7 @@ export function signInErrorMessage(code: string | null | undefined): string | nu
     case "":
       return null;
     case "not_invited":
-      return "Your GitHub account isn't invited to this workspace. Ask the owner to add you to TON618_GITHUB_ALLOWED.";
+      return "Your GitHub account isn't invited to this workspace. Ask the owner to add you to GALAXIA_GITHUB_ALLOWED.";
     case "invalid_state":
       return "The sign-in link expired. Try again.";
     case "github_access_denied":

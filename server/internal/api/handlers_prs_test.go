@@ -15,8 +15,8 @@ func TestParseGitHubRepoFromURL(t *testing.T) {
 		wantFull  string
 		wantShort string
 	}{
-		{"https://github.com/SnowingFox/ton618/pull/137", "SnowingFox/ton618", "ton618"},
-		{"git@github.com:SnowingFox/ton618.git", "SnowingFox/ton618", "ton618"},
+		{"https://github.com/SnowingFox/ton618/pull/137", "SnowingFox/ton618", "galaxia"},
+		{"git@github.com:SnowingFox/ton618.git", "SnowingFox/ton618", "galaxia"},
 		{"https://github.com/example-org/demo.git", "example-org/demo", "demo"},
 		{"https://gitlab.example.com/team/repo.git", "", ""},
 	}
@@ -43,7 +43,7 @@ func TestParseGHPRListAndBranchMatching(t *testing.T) {
 		t.Fatalf("expected 4 PRs, got %d", len(prs))
 	}
 	// Sorted: open (25), draft (24), merged (21), closed (20)
-	if prs[0].Number != 25 || prs[0].State != protocol.PullRequestOpen || prs[0].Repo != "ton618" {
+	if prs[0].Number != 25 || prs[0].State != protocol.PullRequestOpen || prs[0].Repo != "galaxia" {
 		t.Fatalf("unexpected first PR: %+v", prs[0])
 	}
 	if prs[1].Number != 24 || prs[1].State != protocol.PullRequestDraft {

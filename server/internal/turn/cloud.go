@@ -982,7 +982,7 @@ func validEnvName(k string) bool {
 
 // CloudEnvFile is where injected project variables live inside a sandbox (outside every repo,
 // 0600, sourced by login and interactive shells). Scrubbed before every snapshot.
-const CloudEnvFile = "/home/user/.ton618/env"
+const CloudEnvFile = "/home/user/.galaxia/env"
 
 // writeCloudEnvFile writes vars to CloudEnvFile; the values travel on stdin, never argv.
 func writeCloudEnvFile(ctx context.Context, tgt target.ExecutionTarget, vars map[string]string) error {
@@ -991,12 +991,12 @@ func writeCloudEnvFile(ctx context.Context, tgt target.ExecutionTarget, vars map
 		b.WriteString("export " + k + "=" + target.ShellQuote(v) + "\n")
 	}
 	script := `set -eu
-f="$HOME/.ton618/env"
-mkdir -p "$HOME/.ton618" && chmod 700 "$HOME/.ton618"
+f="$HOME/.galaxia/env"
+mkdir -p "$HOME/.galaxia" && chmod 700 "$HOME/.galaxia"
 umask 077
 cat > "$f.tmp" && mv "$f.tmp" "$f" && chmod 600 "$f"
 for rc in "$HOME/.bashrc" "$HOME/.profile"; do
-  grep -qs 'ton618/env' "$rc" || printf '\n[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"\n' >> "$rc"
+  grep -qs 'galaxia/env' "$rc" || printf '\n[ -f "$HOME/.galaxia/env" ] && . "$HOME/.galaxia/env"\n' >> "$rc"
 done`
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Stdin: []byte(b.String()), Timeout: 30 * time.Second})
 	if err != nil {
@@ -1041,7 +1041,7 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 	}
 	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", scriptHead(script), label)
 	timeout := 15 * time.Minute
-	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
+	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.galaxia/env" ] && . "$HOME/.galaxia/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
 	switch {
 	case err != nil:
 		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, err.Error(), "", "")
@@ -1080,7 +1080,7 @@ func (c *Coordinator) cloudStartup(ctx context.Context, cl *cloudLaunch) error {
 		}
 		id := protocol.CheckoutStepStartup + ":" + name
 		cl.rep.cloudStep(id, "Start "+name, protocol.CheckoutStepRunning, "", t.Command, "Starting "+name)
-		launch := fmt.Sprintf(`mkdir -p /workspace/.ton618/logs; cd %s 2>/dev/null || cd /workspace; [ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; setsid nohup bash -c %s > /workspace/.ton618/logs/%s.log 2>&1 < /dev/null & echo started`,
+		launch := fmt.Sprintf(`mkdir -p /workspace/.ton618/logs; cd %s 2>/dev/null || cd /workspace; [ -f "$HOME/.galaxia/env" ] && . "$HOME/.galaxia/env"; setsid nohup bash -c %s > /workspace/.ton618/logs/%s.log 2>&1 < /dev/null & echo started`,
 			target.ShellQuote(firstNonEmptyStr(strings.TrimSpace(t.Cwd), "/workspace")), target.ShellQuote(t.Command), target.ShellQuote(safePathSegment(name)))
 		res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: launch, Shell: true, Timeout: 30 * time.Second})
 		if err != nil || res.ExitCode != 0 {
@@ -1315,16 +1315,16 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 // CloudScrubScript removes injected secrets, sign-ins and session state from a prebuild sandbox
 // and fails (exit 1) when any credential file is still there. Prebuilds never carry a
 // subscription sign-in (no turn runs there), but the check covers every place a harness keeps
-// one (TON-209): the Codex sign-ins ton618 places, Claude's and Codex's own credential files,
+// one (TON-209): the Codex sign-ins galaxia places, Claude's and Codex's own credential files,
 // opencode's auth store.
 const CloudScrubScript = `set -u
-creds="$HOME/.ton618/env $HOME/.ton618/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
+creds="$HOME/.galaxia/env $HOME/.galaxia/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
 for f in $creds; do rm -f "$f" 2>/dev/null; done
-rm -rf "$HOME/.ton618/codex-subscriptions" "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
+rm -rf "$HOME/.galaxia/codex-subscriptions" "$HOME/.galaxia/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
 find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
 left=""
 for f in $creds; do [ -e "$f" ] && left="$left $f"; done
-[ -e "$HOME/.ton618/codex-subscriptions" ] && left="$left $HOME/.ton618/codex-subscriptions"
+[ -e "$HOME/.galaxia/codex-subscriptions" ] && left="$left $HOME/.galaxia/codex-subscriptions"
 if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
 echo scrubbed`
 

@@ -41,7 +41,7 @@ func Open(ctx context.Context, url string) (Store, string) {
 	return r, ""
 }
 
-const prefix = "ton618:"
+const prefix = "galaxia:"
 
 var unlockScript = redis.NewScript(`if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`)
 var extendScript = redis.NewScript(`if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`)

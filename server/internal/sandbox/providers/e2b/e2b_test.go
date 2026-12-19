@@ -131,7 +131,7 @@ func TestE2BTimeoutPausesOnItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Expire(conn.Ref) // the heartbeat stopped (ton618 died)
+	srv.Expire(conn.Ref) // the heartbeat stopped (galaxia died)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if sb := srv.Sandbox(conn.Ref); sb != nil && sb.State == "paused" {
@@ -179,7 +179,7 @@ func TestE2BSnapshotsAndFilesystemOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{RequestID: "req_s"}, conn, sandbox.SnapshotSpec{Name: "ton618-prj-x"})
+	snap, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{RequestID: "req_s"}, conn, sandbox.SnapshotSpec{Name: "galaxia-prj-x"})
 	if err != nil || snap.Ref == "" {
 		t.Fatalf("CreateSnapshot: %+v %v", snap, err)
 	}
@@ -248,15 +248,15 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	main, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:main"})
-	if err != nil || main.Ref != e2btest.SnapshotNamespace+"/ton618-web-abc123:main" {
+	main, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "galaxia-web-abc123:main"})
+	if err != nil || main.Ref != e2btest.SnapshotNamespace+"/galaxia-web-abc123:main" {
 		t.Fatalf("snapshot id: %q %v", main.Ref, err)
 	}
-	again, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:main"})
+	again, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "galaxia-web-abc123:main"})
 	if err != nil || again.Ref != main.Ref {
 		t.Fatalf("rebuild keeps the id: %q vs %q %v", again.Ref, main.Ref, err)
 	}
-	feat, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "ton618-web-abc123:feat-x"})
+	feat, _, err := d.CreateSnapshot(ctx, sandbox.CallMeta{}, conn, sandbox.SnapshotSpec{Name: "galaxia-web-abc123:feat-x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	var sawTagDelete bool
 	for _, r := range srv.Requests() {
 		if r.Method == http.MethodDelete && r.Path == "/templates/tags" {
-			sawTagDelete = strings.Contains(r.Body, `"name":"sandbox/ton618-web-abc123"`) && strings.Contains(r.Body, `"tags":["feat-x"]`)
+			sawTagDelete = strings.Contains(r.Body, `"name":"sandbox/galaxia-web-abc123"`) && strings.Contains(r.Body, `"tags":["feat-x"]`)
 		}
 		if r.Method == http.MethodDelete && strings.HasPrefix(r.Path, "/templates/sandbox") {
 			t.Fatalf("a tagged ref must not delete the whole template: %s", r.Path)
@@ -292,7 +292,7 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	defer srv2.Close()
 	d2 := newDriver(t, srv2, "false")
 	c2, _, _, _ := d2.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "o", Timeout: time.Minute})
-	s2, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-def456:main"})
+	s2, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "galaxia-api-def456:main"})
 	if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, s2.Ref, true); err == nil || len(srv2.Snapshots()) != 1 {
 		t.Fatalf("an unavailable tags route must not delete a shared template: %v %v", err, srv2.Snapshots())
 	}
@@ -311,7 +311,7 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	if !sawBareTemplateDelete {
 		t.Fatal("expected DELETE /templates/{name} without :tag")
 	}
-	s3, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-ghi789:main"})
+	s3, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "galaxia-api-ghi789:main"})
 	if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, s3.Ref); err != nil || len(srv2.Snapshots()) != 0 {
 		t.Fatalf("fallback delete: %v %v", err, srv2.Snapshots())
 	}

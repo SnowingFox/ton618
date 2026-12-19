@@ -376,7 +376,7 @@ func TestClaudeContextFromMessageDeltaWhenStartIsZero(t *testing.T) {
 	}
 }
 
-// Several results in one ton618 turn (steers, background wake-ups) all measure against the
+// Several results in one galaxia turn (steers, background wake-ups) all measure against the
 // turn-start baseline, so the upserted row ends at the turn's full usage.
 func TestClaudeResultUsageMultipleResultsKeepTurnStartBaseline(t *testing.T) {
 	base := snap("sess-a", map[string]protocol.UsageCounters{opus: {Input: 100, Output: 10, CacheRead: 1000, CacheWrite: 100, CostUSD: 0.01}})

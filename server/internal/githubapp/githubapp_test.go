@@ -91,7 +91,7 @@ func TestBuildManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"name": "ton618-a1b2c3", "url": "http://localhost:5178",
+		"name": "galaxia-a1b2c3", "url": "http://localhost:5178",
 		"redirect_url": "http://localhost:5178/settings/github-app/callback",
 		"setup_url":    "http://localhost:5178/api/integrations/github/callback",
 		"public":       true, "setup_on_update": true, "request_oauth_on_install": false,
@@ -152,8 +152,8 @@ func (f *fakeGitHub) handler() http.Handler {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": 123, "slug": "ton618-abc", "name": "ton618-abc", "owner": map[string]any{"login": "SnowingFox", "type": "User"},
-			"html_url": "https://github.com/apps/ton618-abc", "client_id": "Iv1.client", "client_secret": "CLIENT-SECRET-PLAINTEXT",
+			"id": 123, "slug": "galaxia-abc", "name": "galaxia-abc", "owner": map[string]any{"login": "SnowingFox", "type": "User"},
+			"html_url": "https://github.com/apps/galaxia-abc", "client_id": "Iv1.client", "client_secret": "CLIENT-SECRET-PLAINTEXT",
 			"webhook_secret": "WEBHOOK-SECRET-PLAINTEXT", "pem": f.pem,
 			"permissions": map[string]string{"contents": "write", "metadata": "read", "workflows": "write"},
 		})
@@ -255,7 +255,7 @@ func TestCompleteManifestStoresSealedSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.AppID != 123 || info.Slug != "ton618-abc" || info.Owner != "SnowingFox" || info.InstallURL != f.p.WebBaseURL()+"/apps/ton618-abc/installations/new" {
+	if info.AppID != 123 || info.Slug != "galaxia-abc" || info.Owner != "SnowingFox" || info.InstallURL != f.p.WebBaseURL()+"/apps/galaxia-abc/installations/new" {
 		t.Fatalf("info = %+v", info)
 	}
 	raw, _ := json.Marshal(info)

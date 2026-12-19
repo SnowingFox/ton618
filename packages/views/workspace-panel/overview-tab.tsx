@@ -9,7 +9,7 @@ import {
   type PullRequestInfo,
   type Thread,
   type ThreadStreamState,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   SubagentStatusIndicator,
@@ -18,7 +18,7 @@ import {
   formatDuration,
   getSubagentStatusText,
   type SubagentTaskStatus,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { extractCreatedPullRequestRefsFromBlocks } from "../git/pr-refs";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {

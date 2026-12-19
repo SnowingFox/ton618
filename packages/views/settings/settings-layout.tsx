@@ -21,8 +21,8 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { usePlatform, useUpdaterStore } from "@ton618/core";
-import { PageTopBar, cn, fieldFocusWithin, type PageCrumb } from "@ton618/ui";
+import { usePlatform, useUpdaterStore } from "@galaxia/core";
+import { PageTopBar, cn, fieldFocusWithin, type PageCrumb } from "@galaxia/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";

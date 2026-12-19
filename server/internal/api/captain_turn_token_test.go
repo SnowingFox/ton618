@@ -70,7 +70,7 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 		}
 		return created
 	}
-	captain := mk(protocol.Thread{Title: "ton618", IsCaptain: true})
+	captain := mk(protocol.Thread{Title: "galaxia", IsCaptain: true})
 	otherCaptain := mk(protocol.Thread{Title: "other bot", IsCaptain: true})
 	crew := mk(protocol.Thread{Title: "crew", CaptainID: captain.ID})
 	sibling := mk(protocol.Thread{Title: "sibling", CaptainID: captain.ID})
@@ -103,7 +103,7 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 		req := httptest.NewRequest(method, path, &buf)
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Content-Type", "application/json")
-		// What the `ton` CLI sends inside a turn ($TON618_THREAD_ID).
+		// What the `galaxia` CLI sends inside a turn ($GALAXIA_THREAD_ID).
 		req.Header.Set(ActingThreadHeader, map[string]string{capTok: captain.ID, crewTok: crew.ID}[tok])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -111,14 +111,14 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 	}
 	ok := func(code int) bool { return code >= 200 && code < 300 }
 
-	// Reads the preamble uses (`ton fleet`, `ton issues list`, `ton bots crew`, `ton threads whoami`).
+	// Reads the preamble uses (`galaxia fleet`, `galaxia issues list`, `galaxia bots crew`, `galaxia threads whoami`).
 	for _, path := range []string{"/api/fleet/summary", "/api/issues", "/api/captains/" + captain.ID + "/crew", "/api/bots/" + captain.ID, "/api/threads/" + captain.ID, "/api/auth/whoami"} {
 		if rec := do(capTok, "GET", path, nil); !ok(rec.Code) {
 			t.Fatalf("captain GET %s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
 
-	// `ton issues create|update|comment|link|unlink|delete` on its own issue.
+	// `galaxia issues create|update|comment|link|unlink|delete` on its own issue.
 	rec := do(capTok, "POST", "/api/issues", map[string]any{"title": "Track it", "captainId": captain.ID})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("issue create: %d %s", rec.Code, rec.Body)
@@ -144,7 +144,7 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 		t.Fatalf("issue unlink: %d %s", rec.Code, rec.Body)
 	}
 
-	// `ton threads tell` (its crew) passes the allowlist; the handler needs a coordinator, which
+	// `galaxia threads tell` (its crew) passes the allowlist; the handler needs a coordinator, which
 	// this server has none of, so only the route decision is checked here.
 	if !TurnTokenMayCall(http.MethodPost, "/api/threads/"+crew.ID+"/messages", TurnScope{ThreadID: captain.ID, Controls: func(id string) bool { return id == crew.ID }}) {
 		t.Fatal("tell crew refused")
@@ -152,7 +152,7 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 	if TurnTokenMayCall(http.MethodPost, "/api/threads/"+foreign.ID+"/messages", TurnScope{ThreadID: captain.ID, Controls: func(id string) bool { return id == crew.ID }}) {
 		t.Fatal("a captain may not tell a thread outside its crew")
 	}
-	// `ton bots recruit|release`, `ton bots update` (presentation).
+	// `galaxia bots recruit|release`, `galaxia bots update` (presentation).
 	if rec := do(capTok, "DELETE", "/api/bots/"+captain.ID+"/crew/"+sibling.ID, nil); !ok(rec.Code) {
 		t.Fatalf("release crew: %d %s", rec.Code, rec.Body)
 	}
@@ -162,7 +162,7 @@ func TestCaptainTurnTokenRunsItsPreambleOnJWT(t *testing.T) {
 	if rec := do(capTok, "POST", "/api/bots/"+captain.ID+"/crew", map[string]any{"threadId": sibling.ID}); !ok(rec.Code) {
 		t.Fatalf("recruit own crew back: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(capTok, "PATCH", "/api/bots/"+captain.ID, map[string]any{"description": "Runs ton618"}); !ok(rec.Code) {
+	if rec := do(capTok, "PATCH", "/api/bots/"+captain.ID, map[string]any{"description": "Runs galaxia"}); !ok(rec.Code) {
 		t.Fatalf("update own description: %d %s", rec.Code, rec.Body)
 	}
 

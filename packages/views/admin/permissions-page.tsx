@@ -7,7 +7,7 @@ import type {
   CreateGrantInput,
   GrantAction,
   PermissionGrant,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   useAuditLog,
   useCheckGrant,
@@ -17,7 +17,7 @@ import {
   useGrants,
   usePermissionConnectors,
   type CheckGrantResult,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -39,7 +39,7 @@ import {
   TextShimmer,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { formatDate, formatTimestamp } from "./admin-format";
 import {

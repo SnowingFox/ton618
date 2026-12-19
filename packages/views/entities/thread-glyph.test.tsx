@@ -11,8 +11,8 @@ import {
   type PlatformAdapter,
   type Thread,
   type ThreadDetail,
-} from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+} from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { ThreadEntityChip } from "./entity-chips";

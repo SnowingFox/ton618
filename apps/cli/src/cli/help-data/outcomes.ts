@@ -4,12 +4,12 @@ const OUTCOMES_NOTE =
   "An outcome is one measurable goal a captain owns: a metric with a baseline and a target, readings the captain records on its own cadence, a USD budget (the estimated cost of turns in the threads working for it) and a task plan (a flow). It is one-time (reach the target, then complete it: at the target a completion card waits for the captain's report) or ongoing (reach the target, then hold it: checks continue and the captain acts when it drifts). A captain has one open outcome at a time. The owner decides on cards in the captain's chat; nothing is tracked or spent before those clicks.";
 
 const OUTCOMES_WORKFLOW =
-  "Workflow: the owner states a measurable goal -> the captain measures the current value -> `ton outcomes propose --kind one-time|ongoing` (Track goal / Dismiss card) -> owner clicks Track goal -> `ton outcomes set-goal`, `ton outcomes set-tasks`, `ton outcomes propose-budget` (Goal and budget card) -> owner approves -> crew per task with `ton threads create --crew --flow <FL-n> --step <key>` -> `ton outcomes measure` on every check -> `ton outcomes complete --report ...` (the owner confirms).";
+  "Workflow: the owner states a measurable goal -> the captain measures the current value -> `galaxia outcomes propose --kind one-time|ongoing` (Track goal / Dismiss card) -> owner clicks Track goal -> `galaxia outcomes set-goal`, `galaxia outcomes set-tasks`, `galaxia outcomes propose-budget` (Goal and budget card) -> owner approves -> crew per task with `galaxia threads create --crew --flow <FL-n> --step <key>` -> `galaxia outcomes measure` on every check -> `galaxia outcomes complete --report ...` (the owner confirms).";
 
 export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   name: 'outcomes',
   description: `${OUTCOMES_NOTE}\n${OUTCOMES_WORKFLOW}`,
-  usageText: 'ton outcomes <list|show|propose|measure|set-goal|set-tasks|propose-budget|complete|readings|link|update> [...args] [options]',
+  usageText: 'galaxia outcomes <list|show|propose|measure|set-goal|set-tasks|propose-budget|complete|readings|link|update> [...args] [options]',
   subcommands: [
     ['outcomes list [--captain <id|me>] [--status <s>] [--mine|--others]', 'Outcomes with value, weekly change, status and budget left'],
     ['outcomes show <OC-n> [--range 7d|30d|90d|all]', 'Metric history (sparkline), budget, plan, work and activity'],
@@ -53,26 +53,26 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Propose, plan, ask for budget',
       examples: [
-        ["ton outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --budget 240+8/mo", 'Card with Track goal / Dismiss in your chat ("keep it under 5 minutes" is ongoing).'],
-        ["ton outcomes set-tasks OC-1 --task 'cache-deps:Cache dependencies:-1.5 min:60' --task 'drop-checks:Drop redundant required checks:-0.8 min:40'", 'The plan (a flow).'],
-        ["ton outcomes propose-budget OC-1 --one-time 240 --recurring 8 --period monthly --reason 'two plan tasks'", 'Goal and budget card.'],
+        ["galaxia outcomes propose --metric 'PR required-CI p90' --unit min --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily --budget 240+8/mo", 'Card with Track goal / Dismiss in your chat ("keep it under 5 minutes" is ongoing).'],
+        ["galaxia outcomes set-tasks OC-1 --task 'cache-deps:Cache dependencies:-1.5 min:60' --task 'drop-checks:Drop redundant required checks:-0.8 min:40'", 'The plan (a flow).'],
+        ["galaxia outcomes propose-budget OC-1 --one-time 240 --recurring 8 --period monthly --reason 'two plan tasks'", 'Goal and budget card.'],
       ],
     },
     {
       title: 'Run it',
       examples: [
-        ['ton threads create --crew --flow FL-12 --step cache-deps --worktree --message "Cache CI deps"', 'Crew on a plan task (only after the budget is approved).'],
-        ["ton outcomes measure OC-1 6.4 --note 'gh run list, last 50 required runs'", 'Record a reading on every check.'],
-        ["ton outcomes complete OC-1 --report 'p90 4.8 min for 7 days' --evidence https://ci.example/run/123", 'The acceptance report; the owner confirms.'],
+        ['galaxia threads create --crew --flow FL-12 --step cache-deps --worktree --message "Cache CI deps"', 'Crew on a plan task (only after the budget is approved).'],
+        ["galaxia outcomes measure OC-1 6.4 --note 'gh run list, last 50 required runs'", 'Record a reading on every check.'],
+        ["galaxia outcomes complete OC-1 --report 'p90 4.8 min for 7 days' --evidence https://ci.example/run/123", 'The acceptance report; the owner confirms.'],
       ],
     },
   ],
   options: [],
   notes: [
     'Outcomes accept OC-n, their id, or a bare number.',
-    'Track goal and budget approval are two separate owner decisions. Before the budget is approved the captain only measures and plans: `ton threads create` refuses crew on the plan.',
+    'Track goal and budget approval are two separate owner decisions. Before the budget is approved the captain only measures and plans: `galaxia threads create` refuses crew on the plan.',
     'Spend is the estimated cost of the turns in the threads working for it (subscription turns at their estimated list price). At 100% it pauses and asks for more; at 80% a quiet heads-up.',
-    'Aliases: "outcome", "oc" (e.g. `ton oc show 1`).',
+    'Aliases: "outcome", "oc" (e.g. `galaxia oc show 1`).',
   ],
 };
 

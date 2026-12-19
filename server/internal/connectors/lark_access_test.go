@@ -214,12 +214,12 @@ type linkedProfiles struct {
 
 func (l linkedProfiles) UserProfile(_ context.Context, userID string) (LarkProfile, error) {
 	if n, ok := l.names[userID]; ok {
-		return LarkProfile{Name: n, AvatarURL: "https://ton.example/" + userID + ".png"}, nil
+		return LarkProfile{Name: n, AvatarURL: "https://galaxia.example/" + userID + ".png"}, nil
 	}
 	return LarkProfile{}, errors.New("no such user")
 }
 
-// Without a contact scope the conversation is not named after the linked ton618 account: it
+// Without a contact scope the conversation is not named after the linked galaxia account: it
 // stays unnamed (the UI shows "Feishu user" plus the linked account as a hint), the account's
 // name only labels the message log and the turn, and the connector is flagged as missing scopes.
 func TestLarkDMWithoutContactScopeIsNotNamedAfterTheLinkedAccount(t *testing.T) {
@@ -229,7 +229,7 @@ func TestLarkDMWithoutContactScopeIsNotNamedAfterTheLinkedAccount(t *testing.T) 
 	api := scopeLessLark{&fakeLarkAPI{bot: LarkBot{OpenID: "ou_bot", Name: "Ton Bot"}}}
 	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s"}, func(d *Deps) {
 		d.Identities = linkedProfiles{memIdentities: ids, names: map[string]string{"user-ada": "Local Owner"}}
-		d.PublicURL = "https://ton.example/"
+		d.PublicURL = "https://galaxia.example/"
 		d.NewLarkAPI = func(protocol.LarkConnectorConfig) LarkAPI { return api }
 	})
 	stream := h.start(t)
@@ -261,7 +261,7 @@ func TestLarkDMPrefersTheLarkNameOverTheLinkedAccount(t *testing.T) {
 	}
 	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{AppID: "cli", AppSecret: "s"}, func(d *Deps) {
 		d.Identities = linkedProfiles{memIdentities: ids, names: map[string]string{"user-ada": "Local Owner"}}
-		d.PublicURL = "https://ton.example/"
+		d.PublicURL = "https://galaxia.example/"
 		d.NewLarkAPI = func(protocol.LarkConnectorConfig) LarkAPI { return api }
 	})
 	h.m.scopes.set(c.ID, true)

@@ -6,8 +6,8 @@ import {
   useThread,
   type Issue,
   type Thread,
-} from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Skeleton, cn } from "@galaxia/ui";
 import { AppLink } from "../navigation";
 import { ISSUE_STATUS_LABEL, issueNeedsYou, isIssueClosed } from "./issue-model";
 import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives";

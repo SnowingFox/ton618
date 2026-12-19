@@ -1,6 +1,6 @@
 # Cloud sandboxes: shared contract (TON-201 / TON-203 server, TON-204 UI)
 
-Read this before touching cloud code. Types live in `server/internal/protocol/cloud.go` and `packages/core/protocol/cloud.ts`, which are exact mirrors. API client methods are in `packages/core/api/client.ts` (`// Cloud sandboxes`), hooks in `packages/core/queries/cloud.ts`, and fixtures in every state in `packages/core/fixtures/cloud.ts` (`@ton618/core/fixtures/cloud`).
+Read this before touching cloud code. Types live in `server/internal/protocol/cloud.go` and `packages/core/protocol/cloud.ts`, which are exact mirrors. API client methods are in `packages/core/api/client.ts` (`// Cloud sandboxes`), hooks in `packages/core/queries/cloud.ts`, and fixtures in every state in `packages/core/fixtures/cloud.ts` (`@galaxia/core/fixtures/cloud`).
 
 ## Model
 
@@ -14,7 +14,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
   - Affinity: the service that holds the project snapshot is preferred when it is healthy. Any other service starts the sandbox from the template.
 - **Pinned**: every later call for a sandbox (connect/resume, timeout, pause, kill, exec, snapshot) goes to the service it lives on. If that service is down, the sandbox is `unavailable` (display `"unavailable"`, never failed), and the thread's next turn starts a fresh sandbox elsewhere.
 - **Request id**:
-  - Every sandbox gets a ton618 request id at create time: `req_` followed by 24 lowercase base32 characters, unique, stored on the row.
+  - Every sandbox gets a galaxia request id at create time: `req_` followed by 24 lowercase base32 characters, unique, stored on the row.
   - Every provider call for that sandbox sends it as `X-Request-Id`, alongside `Idempotency-Key` on create.
   - Every event stores the request id of the call that caused it. A user or admin action gets its own per-call id.
   - The provider's own request or trace id, when its response carries one, is stored as `providerRequestId`.
@@ -28,7 +28,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
   - **Prebuilds**:
     - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
     - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
-  - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
+  - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
   - **Released with the last project** (TON-212): when the workspace's last project on a repo is deleted, or moves to another repo (its repo URL changes, or another folder becomes its primary), the repo's snapshot rows are removed in the same transaction. Their refs (current and still-pending) go to `cloud_snapshot_deletes`. Project deletion and primary-folder changes trigger an immediate attempt. The reconciler drains the queue in batches, retrying failures until the service confirms. While another project still uses the repo, its snapshots stay. A build that finishes after its row went queues its new snapshot for deletion too. A queued ref that a rebuilt row holds again (the project was added back) is dropped from the queue, not deleted.
   - **E2B named snapshots**: the stable display name is `ton618-<repo-slug>-<hash>:<branch-slug>`. Each build gets a distinct provider template (`ton618-<repo-slug>-<generation>:<branch-slug>`) so a late build or delayed delete cannot overwrite or delete a replacement.
     - Create with `POST /sandboxes/{id}/snapshots {name}`.
@@ -38,7 +38,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
 
 ## The sandbox is stateless
 
-Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sandbox at its timeout: 5 minutes after the last turn, with a heartbeat keeping it alive while a turn runs. `TON618_CLOUD_IDLE_ACTION=pause` keeps it instead, and the paused retention then applies.
+Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sandbox at its timeout: 5 minutes after the last turn, with a heartbeat keeping it alive while a turn runs. `GALAXIA_CLOUD_IDLE_ACTION=pause` keeps it instead, and the paused retention then applies.
 
 - At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
 - Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
@@ -52,7 +52,7 @@ A sandbox uses only a gateway route selected for the turn (Magpie, BYOK, or Offi
 
 ## Injection (after every create or resume, in this order)
 
-Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every step is listed on every start** (TON-209): a step with nothing to do has status `skipped` and its reason in `detail` ("skipped: ton618 has no git remote (its folder is on MacBook)", "skipped: inputs unchanged", "skipped: no startup entries"). The block is also kept on the turn (`TurnRecord.setupStatus`), so every turn shows its own steps after a reload. A cloud turn never runs in a device path: its cwd is the sandbox worktree, else the project checkout, else `/workspace`. When the sandbox has no project code (no project, no git remote, an empty project), `sandbox.noCode`/`noCodeReason` say why and the agent brief says it in one line.
+Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every step is listed on every start** (TON-209): a step with nothing to do has status `skipped` and its reason in `detail` ("skipped: galaxia has no git remote (its folder is on MacBook)", "skipped: inputs unchanged", "skipped: no startup entries"). The block is also kept on the turn (`TurnRecord.setupStatus`), so every turn shows its own steps after a reload. A cloud turn never runs in a device path: its cwd is the sandbox worktree, else the project checkout, else `/workspace`. When the sandbox has no project code (no project, no git remote, an empty project), `sandbox.noCode`/`noCodeReason` say why and the agent brief says it in one line.
 
 | # | Step id | Label | What happens |
 |---|---|---|---|
@@ -70,7 +70,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 
 **Snapshot builds** record their steps on the snapshot (`CloudSnapshot.buildSteps`, `buildRequestId`): `start_sandbox`, `clone` (detail `main @ a1b2c3d`), `initialize` (skipped without a script), `scrub`, `snapshot`, `saved` (detail `<name> · 1.2 GB`), live while building. A failed step keeps the last lines of the build log in `output`; later steps are dropped. A prebuild sandbox's detail returns the same steps as `CloudSandbox.setupSteps`. The thread that queued a build carries `sandbox.snapshotBuildId`/`snapshotBuildBranch` for its "Building a snapshot for main in the background · View" line.
 
-**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Devices › Cloud) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
+**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Devices › Cloud) > `GALAXIA_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `GALAXIA_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
 
 ## States
 
@@ -99,7 +99,7 @@ Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `
 
 ## Routes (all under `/api`, JSON, errors `{code, error, message}`)
 
-Members see their own sandboxes. Workspace owners and admins see every sandbox in the workspace. Operator routes (`/api/admin/cloud/*`) follow the billing-operator rule (`TON618_OFFICIAL_OWNER_USER_ID`, or the local owner in local auth mode) and are never open to workspace admins or turn tokens.
+Members see their own sandboxes. Workspace owners and admins see every sandbox in the workspace. Operator routes (`/api/admin/cloud/*`) follow the billing-operator rule (`GALAXIA_OFFICIAL_OWNER_USER_ID`, or the local owner in local auth mode) and are never open to workspace admins or turn tokens.
 
 | Route | Who | Turn token | Returns |
 |---|---|---|---|
@@ -176,45 +176,45 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `E2B_API_URL` | `https://api.<E2B_DOMAIN>` | Control-plane base; `http://` is allowed |
 | `E2B_SANDBOX_URL` | unset | One sandbox endpoint for all envd and port traffic, routed by the `E2b-Sandbox-Id` and `E2b-Sandbox-Port` headers; `http://` is allowed |
 | `E2B_MEMORY_SNAPSHOTS` | `auto` | `false` for filesystem-only endpoints (stop/start pause, filesystem snapshots) |
-| `TON618_E2B_CA_FILE` | unset | Extra PEM CA |
-| `TON618_E2B_TEMPLATE` | `ton618-agent` | Base template. A bare template works: bootstrap creates `/workspace`, puts the agent in (uploaded from `TON618_DOWNLOADS_DIR/daemon`, else downloaded) and installs the thread's harness CLI with npm when it isn't on PATH |
+| `GALAXIA_E2B_CA_FILE` | unset | Extra PEM CA |
+| `GALAXIA_E2B_TEMPLATE` | `ton618-agent` | Base template. A bare template works: bootstrap creates `/workspace`, puts the agent in (uploaded from `GALAXIA_DOWNLOADS_DIR/daemon`, else downloaded) and installs the thread's harness CLI with npm when it isn't on PATH |
 
 **Policy**:
 
 | Env | Default |
 |---|---|
-| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
-| `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
-| `TON618_CLOUD_DEFAULT_SIZE` | `large` |
-| `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
-| `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
-| `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
-| `TON618_CLOUD_PAUSED_RETENTION` | `168h` (only with `IDLE_ACTION=pause`) |
-| `TON618_CLOUD_MAX_RUN` | `24h` |
-| `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
-| `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
-| `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
-| `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
-| `TON618_CLOUD_FOLDER_MAX_FILE_BYTES` | `26214400` (25 MB per file; larger files skipped and listed) |
-| `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
-| `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
+| `GALAXIA_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
+| `GALAXIA_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
+| `GALAXIA_CLOUD_DEFAULT_SIZE` | `large` |
+| `GALAXIA_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
+| `GALAXIA_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
+| `GALAXIA_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
+| `GALAXIA_CLOUD_PAUSED_RETENTION` | `168h` (only with `IDLE_ACTION=pause`) |
+| `GALAXIA_CLOUD_MAX_RUN` | `24h` |
+| `GALAXIA_CLOUD_MAX_RUNNING` | `5` per workspace |
+| `GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
+| `GALAXIA_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
+| `GALAXIA_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
+| `GALAXIA_CLOUD_FOLDER_MAX_FILE_BYTES` | `26214400` (25 MB per file; larger files skipped and listed) |
+| `GALAXIA_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
+| `GALAXIA_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 
 **Server address seen from sandboxes**:
 
 | Env | Default | Meaning |
 |---|---|---|
-| `TON618_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`TON618_DOWNLOADS_DIR/daemon`) and the template has none |
-| `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
+| `GALAXIA_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`GALAXIA_DOWNLOADS_DIR/daemon`) and the template has none |
+| `GALAXIA_CLOUD_SERVER_URL` | `GALAXIA_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `GALAXIA_API_URL` (the `galaxia` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
 
 ## Network: what a sandbox must reach
 
-Sandboxes need only these paths on `TON618_CLOUD_SERVER_URL`, all authenticated except the agent download. A relay in front of the server can be restricted to exactly this list; nothing browser-facing (the web app, `/ws/threads`, `/ws/events`, sign-in, OAuth callbacks, webhooks) is needed.
+Sandboxes need only these paths on `GALAXIA_CLOUD_SERVER_URL`, all authenticated except the agent download. A relay in front of the server can be restricted to exactly this list; nothing browser-facing (the web app, `/ws/threads`, `/ws/events`, sign-in, OAuth callbacks, webhooks) is needed.
 
 | Path | Who calls it | Auth |
 |---|---|---|
 | `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` |
 | `GET /api/cloud/agent/ton618-daemon?arch=` | bootstrap, only when the template has no agent; may answer `302` to the release download (`github.com`, `objects.githubusercontent.com`) | public (a release binary) |
-| `/api/*` | the `ton` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
+| `/api/*` | the `galaxia` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
 | `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox) | bearer turn token of that route |
 
 Outbound from the sandbox, besides the server: the git host of the project's repository (cloning and pushing use the agent's credential helper), and the package registries its setup scripts use.

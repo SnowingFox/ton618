@@ -7,7 +7,7 @@ import type {
   LocalDiscoveryResult,
   LocalMCPCandidate,
   LocalSkillCandidate,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 const DEFAULT_MAGPIE_URL = "http://127.0.0.1:3425";
 const MAGPIE_TIMEOUT_MS = 2_000;

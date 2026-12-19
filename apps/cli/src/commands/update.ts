@@ -1,11 +1,11 @@
-import type { UpdateCheckResponse } from '@ton618/core/api';
-import { isNewerVersion } from '@ton618/core/platform/version';
+import type { UpdateCheckResponse } from '@galaxia/core/api';
+import { isNewerVersion } from '@galaxia/core/platform/version';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { getCliVersion } from '../cli/help-data/root';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 
 export type UpdateCommandOptions = GlobalCliOptions & {
   refresh?: boolean;
@@ -61,7 +61,7 @@ export const formatUpdateReport = (
 
 export const runUpdateCommand = async (
   options: UpdateCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
   const cliVersion = getCliVersion();
@@ -98,10 +98,10 @@ export const runUpdateCommand = async (
 
 export const registerUpdateCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): void => {
   cli
-    .command('update', 'Check for newer TON 618 releases')
+    .command('update', 'Check for newer Galaxia releases')
     .alias('check-update')
     .option('--refresh', 'Bypass server cache and query GitHub Releases directly')
     .action((options: UpdateCommandOptions) => runUpdateCommand(options, runtime));

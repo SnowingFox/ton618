@@ -3,8 +3,8 @@ import type {
   HarnessId,
   ModelCatalogEntry,
   ThreadStatus,
-} from "@ton618/core";
-import { formatDuration } from "@ton618/ui";
+} from "@galaxia/core";
+import { formatDuration } from "@galaxia/ui";
 
 export const HARNESS_META: Record<
   HarnessId,

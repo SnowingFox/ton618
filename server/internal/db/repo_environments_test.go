@@ -103,8 +103,8 @@ func TestEnvironmentsVersionsAndPrebuilds(t *testing.T) {
 	if err := store.UpdatePrebuildLog(ctx, p1.ID, "line 1\n"); err != nil {
 		t.Fatal(err)
 	}
-	p1, err = store.FinishPrebuild(ctx, p1.ID, machines.PrebuildReady, "ton618/prebuild:a", "line 1\nline 2\n", "", 1234, true)
-	if err != nil || !p1.IsCurrent || p1.NativeRef != "ton618/prebuild:a" || p1.Log != "line 1\nline 2\n" || p1.DurationMS != 1234 || p1.StartedAt == nil || p1.CompletedAt == nil {
+	p1, err = store.FinishPrebuild(ctx, p1.ID, machines.PrebuildReady, "galaxia/prebuild:a", "line 1\nline 2\n", "", 1234, true)
+	if err != nil || !p1.IsCurrent || p1.NativeRef != "galaxia/prebuild:a" || p1.Log != "line 1\nline 2\n" || p1.DurationMS != 1234 || p1.StartedAt == nil || p1.CompletedAt == nil {
 		t.Fatalf("finish p1: %+v %v", p1, err)
 	}
 
@@ -115,7 +115,7 @@ func TestEnvironmentsVersionsAndPrebuilds(t *testing.T) {
 	}
 	in.Test = true
 	pt, _ := store.InsertPrebuild(ctx, machines.Prebuild{EnvironmentID: env.ID, EnvVersion: 2, BuildKey: "k3", Provider: "docker", SizeTier: "64", Inputs: in})
-	pt, err = store.FinishPrebuild(ctx, pt.ID, machines.PrebuildTest, "ton618/prebuild:t", "", "", 10, false)
+	pt, err = store.FinishPrebuild(ctx, pt.ID, machines.PrebuildTest, "galaxia/prebuild:t", "", "", 10, false)
 	if err != nil || pt.IsCurrent || !pt.Inputs.Test {
 		t.Fatalf("test lane: %+v %v", pt, err)
 	}
@@ -129,7 +129,7 @@ func TestEnvironmentsVersionsAndPrebuilds(t *testing.T) {
 
 	in.Test = false
 	p3, _ := store.InsertPrebuild(ctx, machines.Prebuild{EnvironmentID: env.ID, EnvVersion: 2, BuildKey: "k4", Provider: "docker", SizeTier: "64", Inputs: in})
-	if _, err := store.FinishPrebuild(ctx, p3.ID, machines.PrebuildReady, "ton618/prebuild:b", "", "", 10, true); err != nil {
+	if _, err := store.FinishPrebuild(ctx, p3.ID, machines.PrebuildReady, "galaxia/prebuild:b", "", "", 10, true); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ = store.ListCurrentPrebuilds(ctx, env.ID)
@@ -141,7 +141,7 @@ func TestEnvironmentsVersionsAndPrebuilds(t *testing.T) {
 	}
 	// Another tier is independent.
 	p4, _ := store.InsertPrebuild(ctx, machines.Prebuild{EnvironmentID: env.ID, EnvVersion: 2, BuildKey: "k5", Provider: "docker", SizeTier: "128", Inputs: in})
-	_, _ = store.FinishPrebuild(ctx, p4.ID, machines.PrebuildReady, "ton618/prebuild:c", "", "", 10, true)
+	_, _ = store.FinishPrebuild(ctx, p4.ID, machines.PrebuildReady, "galaxia/prebuild:c", "", "", 10, true)
 	if cur, _ = store.ListCurrentPrebuilds(ctx, env.ID); len(cur) != 2 {
 		t.Fatalf("two tiers current: %+v", cur)
 	}

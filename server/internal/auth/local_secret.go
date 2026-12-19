@@ -16,16 +16,16 @@ import (
 // Local owner secret. In local auth mode the person at this computer is the owner; a loopback
 // peer is not proof of that (Docker Desktop and Colima deliver container traffic from
 // 127.0.0.1, and containers can send any Host header). The secret lives in a host file
-// (~/.ton618/local-secret, 0600) that containers cannot read:
+// (~/.galaxia/local-secret, 0600) that containers cannot read:
 //   - the ton CLI, the desktop app (renderer requests and its daemon) send it as
-//     `Authorization: Bearer ton_ls_…`;
-//   - browsers hold it in the HttpOnly, SameSite=Strict cookie ton618_ls, set by the login URL
+//     `Authorization: Bearer galaxia_ls_…`;
+//   - browsers hold it in the HttpOnly, SameSite=Strict cookie galaxia_ls, set by the login URL
 //     `<server>/?ls=<secret>` (built from the file; the startup log shows how but never prints
 //     the secret; cookies are per host, not per port, so the Vite dev server on 127.0.0.1:5178
 //     sends the same cookie through its proxy).
 const (
-	LocalSecretPrefix = "ton_ls_"
-	LocalSecretCookie = "ton618_ls"
+	LocalSecretPrefix = "galaxia_ls_"
+	LocalSecretCookie = "galaxia_ls"
 	// LocalLoginParam is the query parameter of the login URL.
 	LocalLoginParam = "ls"
 	// localCookieMaxAge: the secret survives restarts, so the cookie can too (browsers cap at
@@ -34,7 +34,7 @@ const (
 )
 
 // LoadOrCreateLocalSecret reads the local owner secret from path, creating it (0600, parent
-// 0700) with a fresh ton_ls_ secret when missing. created reports a new file.
+// 0700) with a fresh galaxia_ls_ secret when missing. created reports a new file.
 func LoadOrCreateLocalSecret(path string) (secret string, created bool, err error) {
 	if strings.TrimSpace(path) == "" {
 		return "", false, errors.New("local secret: no file configured")
@@ -105,7 +105,7 @@ func (s *Service) validLocalSecret(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.localSecret)) == 1
 }
 
-// localSecretCookie reports whether r presents the local secret through the ton618_ls cookie
+// localSecretCookie reports whether r presents the local secret through the galaxia_ls cookie
 // (browsers). Bearer secrets are resolved by Resolve.
 func (s *Service) localSecretCookie(r *http.Request) bool {
 	c, err := r.Cookie(LocalSecretCookie)
@@ -113,7 +113,7 @@ func (s *Service) localSecretCookie(r *http.Request) bool {
 }
 
 // LocalLoginHandler serves the login URL on the main listener: GET <any path>?ls=<secret>
-// sets the ton618_ls cookie and redirects to the same path without the parameter. A wrong
+// sets the galaxia_ls cookie and redirects to the same path without the parameter. A wrong
 // secret is 401. Requests without the parameter pass through. Never mount it on the machine
 // listener (it refuses there anyway).
 func (s *Service) LocalLoginHandler(next http.Handler) http.Handler {
@@ -124,7 +124,7 @@ func (s *Service) LocalLoginHandler(next http.Handler) http.Handler {
 			return
 		}
 		if OnUntrustedListener(r) || !s.LocalMode() || !s.validLocalSecret(strings.TrimSpace(q.Get(LocalLoginParam))) {
-			http.Error(w, "invalid ton618 login link: build it from the local secret file, as the ton618-server startup log shows", http.StatusUnauthorized)
+			http.Error(w, "invalid galaxia login link: build it from the local secret file, as the galaxia-server startup log shows", http.StatusUnauthorized)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{
