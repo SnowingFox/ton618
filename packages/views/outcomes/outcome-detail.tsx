@@ -396,7 +396,7 @@ export function OutcomeDetailView({
               </div>
             ))}
             {issues.map((iss) => (
-              <button
+              <Button variant="ghost"
                 key={iss.id}
                 type="button"
                 data-slot="outcome-issue-row"
@@ -406,7 +406,7 @@ export function OutcomeDetailView({
                 <IssueStatusIcon status={iss.status} size={13} />
                 <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{iss.code}</span>
                 <span className="min-w-0 flex-1 truncate text-label text-foreground">{iss.title}</span>
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -436,9 +436,9 @@ export function OutcomeDetailView({
         <SectionLabel
           action={
             onViewThreads && threads.length > 0 ? (
-              <button type="button" onClick={onViewThreads}>
+              <Button variant="ghost" type="button" onClick={onViewThreads}>
                 View threads
-              </button>
+              </Button>
             ) : undefined
           }
         >
@@ -946,14 +946,14 @@ function OutcomeActivity({
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
             {row.turn && nav ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
-                <button
+                <Button variant="ghost"
                   type="button"
                   data-slot="outcome-activity-turn"
                   onClick={() => row.turn && openTurn(row.turn)}
                   className="cursor-pointer rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   {row.text}
-                </button>
+                </Button>
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>
@@ -971,13 +971,13 @@ function OutcomeActivity({
         );
       })}
       {rows.length > shown.length && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => setAll(true)}
           className="px-3.5 py-2 text-left text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground"
         >
           {rows.length - shown.length} more
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -2,6 +2,8 @@ import * as React from "react";
 import { CircleDollarSign, MoreHorizontal, Repeat, Target } from "lucide-react";
 import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@ton618/core";
 import {
+  Input,
+  Textarea,
   Button,
   DotGridLoader,
   DropdownMenu,
@@ -104,7 +106,7 @@ function MoneyFigure({
   return (
     <>
       <span className={cn(NUMBER, "text-muted-foreground-2")}>$</span>
-      <input
+      <Input
         data-slot="budget-inline-input"
         aria-label={label}
         inputMode="decimal"
@@ -184,17 +186,17 @@ export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholde
   if (d.mode === "idle") return null;
   if (!d.noteOpen) {
     return (
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={() => d.setNoteOpen(true)}
         className="w-fit cursor-pointer text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:text-foreground"
       >
         Add a note
-      </button>
+      </Button>
     );
   }
   return (
-    <textarea
+    <Textarea
       data-slot="budget-note"
       autoFocus
       rows={1}
