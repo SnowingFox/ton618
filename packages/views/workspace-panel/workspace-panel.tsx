@@ -56,6 +56,8 @@ import {
 } from "@ton618/core";
 import {
   SlideIndicator,
+  Button,
+  IconButton,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -692,14 +694,9 @@ export function WorkspacePanel({
         className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
       >
         {isFullscreen && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Back to thread"
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-          >
+          <IconButton type="button" label="Back to thread" size="icon-sm" onClick={onClose} className="rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground">
             <ChevronLeft className="size-4" />
-          </button>
+          </IconButton>
         )}
 
         <div ref={stripWrapRef} className="flex min-w-0 flex-1 items-center gap-1">
@@ -759,8 +756,8 @@ export function WorkspacePanel({
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" size="sm"
                   role="tab"
                   aria-selected={selected}
                   tabIndex={tab === rovingTab ? 0 : -1}
@@ -799,11 +796,10 @@ export function WorkspacePanel({
                       {integrationAttention}
                     </span>
                   )}
-                </button>
+                </Button>
                 {closeable && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${label} tab`}
+                  <IconButton
+                    type="button" label={`Close ${label} tab`} size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
@@ -837,7 +833,7 @@ export function WorkspacePanel({
                     )}
                   >
                     <X className="size-2.5" />
-                  </button>
+                  </IconButton>
                 )}
               </div>
             );
@@ -849,12 +845,10 @@ export function WorkspacePanel({
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
               render={
-                <button
-                  type="button"
-                  aria-label="Open panel view"
-                  title="Open view"
+                <IconButton
+                  type="button" label="Open panel view" tooltip="Open view" size="icon-sm"
                   data-slot="workspace-panel-add"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
+                  className="rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
                 />
               }
             >
@@ -905,8 +899,8 @@ export function WorkspacePanel({
                     <Cloud aria-hidden />
                     <span className="min-w-0 flex-1 truncate">{boundMachine.name}</span>
                     {(isMachineAsleep(boundMachineStatus) || boundMachineStatus === "error") ? (
-                      <button
-                        type="button"
+                      <Button
+                        type="button" variant="ghost" size="xs"
                         disabled={wakeMachine.isPending}
                         onClick={() => {
                           wakeMachine.mutate(boundMachine.id, {
@@ -918,7 +912,7 @@ export function WorkspacePanel({
                       >
                         <Play className="size-2.5 fill-current" />
                         Wake
-                      </button>
+                      </Button>
                     ) : (
                       <DropdownMenuHint className="flex items-center gap-1.5">
                         {boundMachineStatus === "waking" || boundMachineStatus === "starting" ? (
@@ -941,12 +935,11 @@ export function WorkspacePanel({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
-                  onClick={() => setDesktopExpanded((v) => !v)}
-                  aria-label={desktopExpanded ? "Restore panel width" : "Expand desktop"}
+                <IconButton
+                  type="button" label={desktopExpanded ? "Restore panel width" : "Expand desktop"} size="icon-sm"
                   data-slot="workspace-panel-expand"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
+                  onClick={() => setDesktopExpanded((v) => !v)}
+                  className="rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 />
               }
             >
@@ -960,12 +953,11 @@ export function WorkspacePanel({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Hide workspace panel"
+              <IconButton
+                type="button" label="Hide workspace panel" size="icon-sm"
                 data-slot="workspace-panel-collapse"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
+                onClick={onClose}
+                className="rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
               />
             }
           >
