@@ -1018,7 +1018,7 @@ export function AddConnectionSheet({
                         renderCliCheckButton(!activeSubConnected)
                       ) : (
                         <Button
-                          type="button" variant="primary"
+                          type="button" variant="outline"
                           onClick={switchSubscriptionToApiKey}
                           className={cn(PRIMARY_BUTTON, "w-fit")}
                         >
@@ -1855,7 +1855,7 @@ export function AddConnectionSheet({
                   Cancel
                 </Button>
                 <Button
-                  type="submit" variant="primary"
+                  type="submit" variant="secondary"
                   disabled={!canStart}
                 >
                   {(isSubmitting || isChecking) && <DotGridLoader size={11} />}

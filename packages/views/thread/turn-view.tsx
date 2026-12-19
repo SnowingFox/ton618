@@ -1206,7 +1206,7 @@ export const TurnView = React.memo(function TurnView({
                     <span className="text-[10.5px] text-muted-foreground-3">Esc</span>
                   </Button>
                   <Button
-                    type="button" variant="primary" size="xs"
+                    type="button" variant="ghost" size="xs"
                     disabled={
                       (!editDraft.trim() &&
                         editAttachments.every((a) => a.kind === "skill")) ||
