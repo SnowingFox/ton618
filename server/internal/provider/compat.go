@@ -25,6 +25,14 @@ const (
 	UnavailableOfficial = "official_unavailable"
 )
 
+// IsSubscriptionRouteID reports whether routeID names a subscription route (including
+// disconnected, unknown, or legacy CLI subscription IDs): a reserved subscription id must not
+// be reinterpreted as a gateway route during discovery.
+func IsSubscriptionRouteID(routeID string) bool {
+	r := strings.ToLower(strings.TrimSpace(routeID))
+	return strings.HasPrefix(r, "subscription:") || r == "claude" || r == "codex"
+}
+
 // SubscriptionRouteProvider returns "claude" or "codex" for a subscription route id, else "".
 func SubscriptionRouteProvider(routeID string) string {
 	switch strings.ToLower(strings.TrimSpace(routeID)) {

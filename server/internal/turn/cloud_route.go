@@ -5,34 +5,36 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 // ErrorCodeCloudNoRoute: a cloud turn whose thread has no ton618 model route the sandbox can use
 // (TON-209). The user picks a model; the harness never falls back to its own provider.
 const ErrorCodeCloudNoRoute = "cloud_no_route"
 
-// ErrorCodeCloudSubscription: a subscription route (Claude / Codex sign-in) in a cloud sandbox.
-// Its credential would have to sit in the sandbox where the agent can read it, so it is refused
-// until TON-210 proxies subscriptions through the gateway.
+// ErrorCodeCloudSubscription is a route restriction, not a missing or expired login.
 const ErrorCodeCloudSubscription = "cloud_subscription"
 
-// cloudRouteError is the failure for a cloud turn without a route the sandbox may use. A sandbox
-// reaches its model only through the ton618 gateway (BYOK, Magpie, Official: viaGateway = a
-// gateway token can be issued). Anything else would run on whatever the template's CLI has:
-// nothing (codex hangs on a login prompt), a built-in free provider (opencode), or a
-// subscription sign-in we'd have to place in the sandbox.
-func cloudRouteError(h protocol.HarnessID, route RouteInfo, viaGateway bool) *RouteError {
+func cloudSubscriptionError() *RouteError {
+	return &RouteError{Code: ErrorCodeCloudSubscription,
+		Message: "Subscription sign-ins aren't supported in cloud sandboxes. Run on a device to use your subscription, or pick a Magpie or API key model for Cloud."}
+}
+
+// Check the requested id as well as discovery: a disconnected subscription can resolve
+// to an empty route, and another member's personal route must fail before a sandbox starts.
+// Unknown or deleted non-subscription route IDs fall through to cloud_no_route rather than
+// misreporting as a personal subscription. Never substitute another route or a sandbox CLI login.
+func cloudRouteError(h protocol.HarnessID, routeID string, route RouteInfo, viaGateway bool) *RouteError {
+	if provider.IsSubscriptionRouteID(routeID) || provider.IsSubscriptionRouteID(route.Meta.RouteID) {
+		return cloudSubscriptionError()
+	}
+	if route.ForeignPersonal {
+		return PersonalRouteNotYours()
+	}
 	switch route.RouteKind {
 	case protocol.RouteKindBYOK, protocol.RouteKindMagpie, protocol.RouteKindOfficial:
 		if viaGateway {
 			return nil
-		}
-	case protocol.RouteKindSubscription:
-		// A named subscription route (a Claude / Codex sign-in). The bare fallback (no route
-		// picked, RouteID "") is "no route" below.
-		if strings.TrimSpace(route.Meta.RouteID) != "" {
-			return &RouteError{Code: ErrorCodeCloudSubscription,
-				Message: "Subscription sign-ins don't run in cloud sandboxes yet · pick a Magpie or API key model"}
 		}
 	}
 	return &RouteError{Code: ErrorCodeCloudNoRoute, Message: "Pick a model for this thread: cloud sandboxes run only on a model route of yours (" +

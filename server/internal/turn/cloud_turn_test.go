@@ -111,7 +111,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 	svcID := fmt.Sprintf("svc_turn_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
 	t.Cleanup(drv.Close)
-	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
+	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -455,43 +455,276 @@ func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
 	}
 }
 
-// TON-209 guard (TON-210 proxies them later): a subscription route never runs in a sandbox. The
-// turn fails before a sandbox starts, and no OAuth token or auth.json reaches it.
+// A device sign-in source is available; a cloud turn must not even ask it for credentials.
 type subscriptionCreds struct{ asked int }
 
 func (s *subscriptionCreds) CredentialFor(context.Context, string, protocol.HarnessID, string) (*subscriptions.Credential, error) {
 	s.asked++
-	return &subscriptions.Credential{Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-secret"}, CodexAuth: []byte(`{"tokens":{"refresh_token":"rt"}}`)}, nil
+	return nil, errors.New("unexpected subscription lookup")
 }
 
 func TestCloudSubscriptionRouteIsRefusedAndNeverPlaced(t *testing.T) {
 	ctx := context.Background()
-	sub := turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:claude", ProviderModelID: "claude-opus-5-5"}}
-	e := newCloudTurnEnvRoute(t, "", func(p *protocol.Project) { p.Name, p.Cwd = "scratch", "" }, &sub)
-	creds := &subscriptionCreds{}
-	e.coord.SetSubscriptionCredentials(creds)
-	th := e.f.store.threads["th-cloud"]
-	th.RouteID, th.CreatedByUserID = "subscription:claude", "u-owner"
-	e.f.store.threads["th-cloud"] = th
-	rec, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "hello", UserID: "u-owner"})
+	for _, tc := range []struct {
+		name, routeID, owner, sender string
+		harness                      protocol.HarnessID
+		resolved                     protocol.ModelRouteKind
+	}{
+		{"Claude owner", "subscription:claude", "owner", "owner", protocol.HarnessClaudeCode, protocol.RouteKindSubscription},
+		{"Codex owner", "subscription:codex", "owner", "owner", protocol.HarnessCodex, protocol.RouteKindSubscription},
+		{"editor", "subscription:codex", "owner", "editor", protocol.HarnessCodex, protocol.RouteKindSubscription},
+		{"wake", "subscription:claude", "owner", "", protocol.HarnessOpenCode, protocol.RouteKindSubscription},
+		{"disconnected", "subscription:claude", "owner", "owner", protocol.HarnessClaudeCode, ""},
+		{"no creator and stale Official resolution", "subscription:codex", "", "sender", protocol.HarnessCodex, protocol.RouteKindOfficial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			route := turn.RouteInfo{RouteKind: tc.resolved}
+			switch tc.resolved {
+			case protocol.RouteKindSubscription:
+				route.Meta.RouteID = tc.routeID
+			case protocol.RouteKindOfficial:
+				route.Meta.RouteID = "official"
+			}
+			e := newCloudTurnEnvRoute(t, "", nil, &route)
+			creds := &subscriptionCreds{}
+			e.coord.SetSubscriptionCredentials(creds)
+			issuer := &senderIssuer{}
+			e.coord.SetTurnTokenIssuer(issuer)
+			th := e.f.store.threads["th-cloud"]
+			th.Harness, th.RouteID, th.CreatedByUserID = tc.harness, tc.routeID, tc.owner
+			e.f.store.threads[th.ID] = th
+			rec, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "hello", UserID: tc.sender})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.coord.WaitThreadIdle(ctx, th.ID); err != nil {
+				t.Fatal(err)
+			}
+			got := e.f.store.turns[rec.ID]
+			if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodeCloudSubscription || !strings.Contains(got.ErrorMessage, "Run on a device") {
+				t.Fatalf("turn = %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+			}
+			if rows, _, err := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: th.ID, Limit: 5}); err != nil || len(rows) != 0 {
+				t.Fatalf("sandboxes = %d, error = %v", len(rows), err)
+			}
+			if len(*e.reqs) != 0 || creds.asked != 0 || len(issuer.users) != 0 || e.f.mach.count(func(target.ExecRequest) bool { return true }) != 0 {
+				t.Fatal("refusal must precede all credential lookups, token issuance and sandbox commands")
+			}
+		})
+	}
+}
+
+func TestCloudSubscriptionCannotUseRunningSandboxForAuxWork(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudTurnEnv(t, "", nil)
+	if _, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "start on BYOK"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.GetLiveThreadSandbox(ctx, "th-cloud"); err != nil || len(*e.reqs) != 1 {
+		t.Fatalf("expected a running sandbox after a BYOK turn: %v", err)
+	}
+	th, err := e.f.store.GetThread(ctx, "th-cloud")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = e.coord.WaitThreadIdle(ctx, "th-cloud")
-	got := e.f.store.turns[rec.ID]
-	if got.ErrorCode != turn.ErrorCodeCloudSubscription || got.ErrorMessage != "Subscription sign-ins don't run in cloud sandboxes yet · pick a Magpie or API key model" {
-		t.Fatalf("turn = %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
+	// Baseline: while on BYOK, aux work can target the running sandbox through the gateway.
+	if tgt, _, auxReq := e.coord.BuildAuxTurnRequest(ctx, th); tgt == nil || !strings.Contains(auxReq.RouteMeta.BaseURL, "/gateway/r/") {
+		t.Fatalf("expected aux request on BYOK cloud thread, got tgt=%v base=%q", tgt != nil, auxReq.RouteMeta.BaseURL)
 	}
-	if len(*e.reqs) != 0 || creds.asked != 0 {
-		t.Fatalf("harness runs %d, credential lookups %d: nothing may reach the sandbox", len(*e.reqs), creds.asked)
+	// Explicit subscription route ID: aux work and side questions fail closed.
+	th.RouteID = "subscription:claude"
+	if _, err := e.f.store.UpdateThread(ctx, th); err != nil {
+		t.Fatal(err)
 	}
-	// No sandbox was started for it, and nothing wrote a sign-in anywhere.
-	if rows, _, _ := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: "th-cloud", Limit: 5}); len(rows) != 0 {
-		t.Fatalf("a sandbox started for a refused route: %d", len(rows))
+	if tgt, _, _ := e.coord.BuildAuxTurnRequest(ctx, th); tgt != nil {
+		t.Fatal("a subscription route must not run an auxiliary CLI in an existing sandbox")
 	}
-	if e.f.mach.count(func(r target.ExecRequest) bool {
-		return strings.Contains(r.Command, "codex-subscriptions") || strings.Contains(string(r.Stdin), "refresh_token") || r.Env["CLAUDE_CODE_OAUTH_TOKEN"] != ""
-	}) != 0 {
-		t.Fatal("a subscription credential reached the sandbox")
+	_, err = e.coord.AskBtw(ctx, th.ID, "question", nil)
+	var routeErr *turn.RouteError
+	if !errors.As(err, &routeErr) || routeErr.Code != turn.ErrorCodeCloudSubscription {
+		t.Fatalf("side question: %v", err)
 	}
+	// Empty routeId whose model resolves to a subscription: still fails closed with cloud_subscription.
+	e.coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo {
+		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:claude"}}
+	})
+	th.RouteID = ""
+	if _, err := e.f.store.UpdateThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	if tgt, _, _ := e.coord.BuildAuxTurnRequest(ctx, th); tgt != nil {
+		t.Fatal("a resolved subscription route must not run an auxiliary CLI in an existing sandbox")
+	}
+	_, err = e.coord.AskBtw(ctx, th.ID, "question", nil)
+	routeErr = nil
+	if !errors.As(err, &routeErr) || routeErr.Code != turn.ErrorCodeCloudSubscription {
+		t.Fatalf("resolved subscription side question: %v", err)
+	}
+}
+
+func TestCloudSubscriptionRewindClearsUnrewoundCodexSession(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudTurnEnv(t, "", nil)
+	th := e.f.store.threads["th-cloud"]
+	th.Harness = protocol.HarnessCodex
+	e.f.store.threads[th.ID] = th
+	if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "turn 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, th.ID); err != nil {
+		t.Fatal(err)
+	}
+	t2, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "turn 2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, th.ID); err != nil {
+		t.Fatal(err)
+	}
+	th, err = e.f.store.GetThread(ctx, th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th.HarnessSessionID = "sess-codex-1"
+	th.RouteID = "subscription:codex"
+	if _, err := e.f.store.UpdateThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	beforeExecs := e.f.mach.count(func(target.ExecRequest) bool { return true })
+	if _, err := e.coord.RewindTurn(ctx, th.ID, t2.ID, false); err != nil {
+		t.Fatalf("RewindTurn: %v", err)
+	}
+	afterExecs := e.f.mach.count(func(target.ExecRequest) bool { return true })
+	if afterExecs != beforeExecs {
+		t.Fatalf("expected no sandbox exec during refused subscription rewind, got %d new execs", afterExecs-beforeExecs)
+	}
+	rewound, err := e.f.store.GetThread(ctx, th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rewound.HarnessSessionID != "" {
+		t.Fatalf("expected Codex session ID cleared when native rollback cannot run, got %q", rewound.HarnessSessionID)
+	}
+}
+
+func TestCloudRouteGuardDeletedBYOKForeignPersonalAndOpenCodeAuxLock(t *testing.T) {
+	ctx := context.Background()
+	// 1. Deleted/disabled BYOK provider resolves to RouteKindSubscription fallback with a non-subscription
+	// routeId -> must report cloud_no_route, NOT cloud_subscription.
+	t.Run("deleted BYOK reports cloud_no_route", func(t *testing.T) {
+		deleted := turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "prov_deleted_123"}}
+		e := newCloudTurnEnvRoute(t, "", nil, &deleted)
+		th := e.f.store.threads["th-cloud"]
+		th.RouteID = "prov_deleted_123"
+		e.f.store.threads[th.ID] = th
+		rec, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = e.coord.WaitThreadIdle(ctx, th.ID)
+		got := e.f.store.turns[rec.ID]
+		if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodeCloudNoRoute {
+			t.Fatalf("turn = %s %s %q, want %s", got.Status, got.ErrorCode, got.ErrorMessage, turn.ErrorCodeCloudNoRoute)
+		}
+		if rows, _, err := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: th.ID, Limit: 5}); err != nil || len(rows) != 0 {
+			t.Fatalf("sandboxes = %d, err = %v", len(rows), err)
+		}
+	})
+	// 2. Foreign personal BYOK key must fail BEFORE a sandbox starts (never bill a sandbox).
+	t.Run("foreign personal BYOK fails before sandbox start", func(t *testing.T) {
+		foreign := turn.ForeignPersonalRoute("prov-alice")
+		e := newCloudTurnEnvRoute(t, "", nil, &foreign)
+		th := e.f.store.threads["th-cloud"]
+		th.RouteID, th.CreatedByUserID = "prov-alice", "alice"
+		e.f.store.threads[th.ID] = th
+		rec, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "hello", UserID: "bob"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = e.coord.WaitThreadIdle(ctx, th.ID)
+		got := e.f.store.turns[rec.ID]
+		if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodePersonalRouteNotYours {
+			t.Fatalf("turn = %s %s %q, want %s", got.Status, got.ErrorCode, got.ErrorMessage, turn.ErrorCodePersonalRouteNotYours)
+		}
+		if rows, _, err := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: th.ID, Limit: 5}); err != nil || len(rows) != 0 {
+			t.Fatalf("a sandbox started for a foreign personal route: %d, err = %v", len(rows), err)
+		}
+	})
+	// 3. Cloud OpenCode aux request (for /btw or carry-over summary) stays locked to the gateway provider.
+	t.Run("cloud opencode aux request carries harness lock", func(t *testing.T) {
+		e := newCloudTurnEnv(t, "", nil)
+		th := e.f.store.threads["th-cloud"]
+		th.Harness = protocol.HarnessOpenCode
+		e.f.store.threads[th.ID] = th
+		if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = e.coord.WaitThreadIdle(ctx, th.ID)
+		th, _ = e.f.store.GetThread(ctx, th.ID)
+		tgt, _, auxReq := e.coord.BuildAuxTurnRequest(ctx, th)
+		if tgt == nil || auxReq.ExtraEnv["OPENCODE_CONFIG_CONTENT"] == "" || auxReq.RouteMeta.ProviderModelID != "openai/deepseek-flash" {
+			t.Fatalf("opencode aux request missing cloud harness lock: tgt=%v cfg=%q model=%q", tgt != nil, auxReq.ExtraEnv["OPENCODE_CONFIG_CONTENT"], auxReq.RouteMeta.ProviderModelID)
+		}
+	})
+	// 4. Carry-over summarization during an editor's turn runs with the editor's sender context
+	// so buildAuxTurnRequest resolves the editor's routes/token, never the thread creator's.
+	t.Run("carryover summarizer carries editor sender", func(t *testing.T) {
+		e := newCloudTurnEnv(t, "", nil)
+		th := e.f.store.threads["th-cloud"]
+		th.CreatedByUserID = "alice"
+		th.MessageCount = 85
+		e.f.store.threads[th.ID] = th
+		big := strings.Repeat("word ", 700)
+		for i := 1; i <= 80; i++ {
+			id := fmt.Sprintf("old-%d", i)
+			e.f.store.turns[id] = protocol.TurnRecord{
+				ID: id, ThreadID: th.ID, TurnIndex: i, UserMessage: big, Status: protocol.TurnStatusCompleted,
+			}
+		}
+		var summaries int
+		var gotSender string
+		e.coord.SetContextSummarizer(func(sumCtx context.Context, _ protocol.Thread, _ string) (string, error) {
+			summaries++
+			gotSender = turn.SenderFrom(sumCtx)
+			return "summary", nil
+		})
+		if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "editor follow-up", UserID: "bob"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = e.coord.WaitThreadIdle(ctx, th.ID)
+		if summaries != 1 || gotSender != "bob" {
+			t.Fatalf("summaries=%d sender=%q, want 1 and %q", summaries, gotSender, "bob")
+		}
+	})
+	// 5. On a local/device thread owned by Alice, editor Bob's aux request on Bob's personal BYOK
+	// key must proxy through the gateway (never placing Bob's raw key on Alice's machine).
+	t.Run("editor aux request on owner device proxies through gateway", func(t *testing.T) {
+		store := newMemStore()
+		th := protocol.Thread{
+			ID: "th-local", WorkspaceID: "default", TargetID: "local-target",
+			CreatedByUserID: "alice", Harness: protocol.HarnessClaudeCode, RouteID: "prov-bob",
+			Status: protocol.ThreadStatusIdle,
+		}
+		store.threads[th.ID] = th
+		coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, harness.NewRegistry(nil), nil, nil)
+		coord.SetUserRouteResolver(func(_ context.Context, _, userID, _, _ string) turn.RouteInfo {
+			if userID == "bob" {
+				return turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "prov-bob", BaseURL: "https://llm.example/v1", APIKey: "sk-bob-secret"}}
+			}
+			return turn.ForeignPersonalRoute("prov-bob")
+		})
+		// Without a turn token issuer, fail closed so Bob's raw key never lands on Alice's machine.
+		if tgt, _, _ := coord.BuildAuxTurnRequest(turn.WithSender(ctx, "bob"), th); tgt != nil {
+			t.Fatal("expected fail-closed aux request without turn token issuer for editor personal key")
+		}
+		// With a turn token issuer, proxy through the gateway with a turn token, never the raw key.
+		coord.SetTurnTokenIssuer(&senderIssuer{})
+		tgt, _, req := coord.BuildAuxTurnRequest(turn.WithSender(ctx, "bob"), th)
+		if tgt == nil || !strings.Contains(req.RouteMeta.BaseURL, "/gateway/r/prov-bob") || req.RouteMeta.APIKey == "sk-bob-secret" {
+			t.Fatalf("editor aux request leaked raw key or skipped gateway: tgt=%v base=%q key=%q", tgt != nil, req.RouteMeta.BaseURL, req.RouteMeta.APIKey)
+		}
+	})
 }

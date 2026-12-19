@@ -44,6 +44,12 @@ Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sa
 - Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
 - The next sandbox gets everything back through injection.
 
+## Model routes
+
+A sandbox uses only a gateway route selected for the turn (Magpie, BYOK, or Official where enabled). No route is `cloud_no_route`. A personal subscription route is `cloud_subscription`, including for the owner with a web sign-in. Refuse it before sandbox creation or reuse, including for side questions. Never put a provider login in a sandbox, proxy a stored subscription, or switch to another route automatically.
+
+[Anthropic](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) rules out third-party intermediation of Claude subscription credentials. [OpenAI's Codex gateway flow](https://developers.openai.com/codex/enterprise/connect-to-a-gateway#sign-in-with-chatgpt-through-a-gateway) requires a signed-in client to supply its ChatGPT credential. It does not document a third-party cloud service substituting a stored personal sign-in for a turn token.
+
 ## Injection (after every create or resume, in this order)
 
 Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every step is listed on every start** (TON-209): a step with nothing to do has status `skipped` and its reason in `detail` ("skipped: ton618 has no git remote (its folder is on MacBook)", "skipped: inputs unchanged", "skipped: no startup entries"). The block is also kept on the turn (`TurnRecord.setupStatus`), so every turn shows its own steps after a reload. A cloud turn never runs in a device path: its cwd is the sandbox worktree, else the project checkout, else `/workspace`. When the sandbox has no project code (no project, no git remote, an empty project), `sandbox.noCode`/`noCodeReason` say why and the agent brief says it in one line.

@@ -592,6 +592,40 @@ func TestRouteProxy(t *testing.T) {
 	}
 }
 
+// Subscription routes are never served by the gateway, even with a matching owner turn
+// token. Neither a stale route kind nor a colliding route id can select a different upstream.
+func TestRouteProxyRefusesSubscriptionsBeforeResolution(t *testing.T) {
+	for _, tc := range []struct{ routeID, kind, endpoint string }{
+		{"subscription:claude", "subscription", "messages"},
+		{"subscription:codex", "subscription", "responses"},
+		{"subscription:codex", "byok", "responses"},
+		{"claude", "byok", "messages"},
+		{"codex", "byok", "responses"},
+		{"custom", "subscription", "messages"},
+		{"custom", " Subscription ", "messages"},
+	} {
+		t.Run(tc.routeID+"/"+tc.kind, func(t *testing.T) {
+			p := auth.Principal{Kind: auth.PrincipalTurn, UserID: "owner", ThreadID: "thread", TurnID: "turn", RouteID: tc.routeID, RouteKind: tc.kind}
+			g := gateway.NewModelGateway(gateway.ModelGatewayConfig{
+				Auth: fakeAuth{"fixture": p},
+				Routes: func(context.Context, string, string, string) (gateway.RouteTarget, error) {
+					t.Fatal("subscription reached upstream resolution")
+					return gateway.RouteTarget{}, nil
+				},
+			})
+			r := chi.NewRouter()
+			g.Mount(r)
+			req := httptest.NewRequest(http.MethodPost, "/gateway/r/"+tc.routeID+"/v1/"+tc.endpoint, strings.NewReader(`{"model":"test"}`))
+			req.Header.Set("Authorization", "Bearer fixture")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"route_unsupported"`) {
+				t.Fatalf("expected unsupported route, got %d", rec.Code)
+			}
+		})
+	}
+}
+
 func TestOfficialAvailable(t *testing.T) {
 	f := newFixture(t)
 	f.gw.Warm(context.Background())
