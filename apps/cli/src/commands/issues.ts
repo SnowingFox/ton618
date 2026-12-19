@@ -16,7 +16,7 @@ import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { oneOf, optInt, optList, optString } from '../cli/args';
-import { isFullId, resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
+import { resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
@@ -594,32 +594,6 @@ const currentBotId = (runtime: TonCommandRuntime): string | undefined => {
   return captainId && captainId === threadId ? captainId : undefined;
 };
 
-const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
-
-/**
- * Resolve a thread filter (`--assignee`, `--mentions`): `me` is the calling thread (a bot's own
- * id inside a bot); full ids pass through; short id prefixes and titles resolve via the thread
- * list. Thread codes (`TH-12`) pass through when the server accepts them (`assignee`), else
- * they resolve to the thread's id (`mentions` takes an id).
- */
-const resolveThreadFilter = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
-  raw: string,
-  runtime: TonCommandRuntime,
-  options: IssuesCommandOptions,
-  codes: 'pass' | 'resolve'
-): Promise<string> => {
-  const trimmed = raw.trim();
-  if (isFullId(trimmed)) return trimmed;
-  if (THREAD_CODE_RE.test(trimmed)) {
-    const code = trimmed.toUpperCase();
-    if (codes === 'pass') return code;
-    const threads = await client.listThreads({ archived: true, limit: 500 });
-    return threads.find((t) => t.code?.toUpperCase() === code)?.id ?? code;
-  }
-  return resolveThreadId(client, trimmed, runtime, options);
-};
-
 /** One-line result of an issue write: code, status, priority, assignee, title. */
 const formatIssueWriteLine = (verb: string, issue: Issue, colorize: boolean): string => {
   const assignee = issue.assignedThreadId ? formatIssueThreadCell(issue) : undefined;
@@ -744,13 +718,27 @@ export const runIssuesCommand = async (
 
       const assigneeRaw = optString(options.assignee);
       const assignee = assigneeRaw
-        ? await resolveThreadFilter(client, assigneeRaw, runtime, options, 'pass')
+        ? await resolveThreadRef(client, assigneeRaw, runtime, options)
         : undefined;
 
       const mentionsRaw = optString(options.mentions);
-      const mentions = mentionsRaw
-        ? await resolveThreadFilter(client, mentionsRaw, runtime, options, 'resolve')
-        : undefined;
+      let mentions: string | undefined;
+      if (mentionsRaw) {
+        if (mentionsRaw.trim() === 'me') {
+          mentions = await resolveThreadId(client, 'me', runtime, options);
+        } else {
+          try {
+            mentions = await resolveThreadId(client, mentionsRaw, runtime, options);
+          } catch (error) {
+            if (error instanceof SilentError && /not found/i.test(error.message)) {
+              // GET /api/issues?mentions= also matches arbitrary @<value> tokens and deleted thread codes.
+              mentions = isThreadCode(mentionsRaw) ? mentionsRaw.trim().toUpperCase() : mentionsRaw.trim();
+            } else {
+              throw error;
+            }
+          }
+        }
+      }
 
       const issues = await client.listIssues({
         projectId,

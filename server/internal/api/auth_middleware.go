@@ -97,8 +97,22 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
-		if p, ok = s.authorizeAPI(w, r, p); !ok {
-			return
+		if p.Kind == auth.PrincipalTurn {
+			// Reject unconditionally forbidden route shapes before DB lookup so auditDenied runs
+			// and callers get 403 instead of 404. Otherwise resolve codes first so TurnTokenMayCall
+			// checks the canonical UUID against TurnScope.
+			if s.turnRouteShapeMayMatch(r.Context(), r.Method, r.URL.EscapedPath(), p) {
+				if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+					return
+				}
+			}
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
+		} else {
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
 		}
 		if !s.checkCSRF(w, r, p) {
 			return
@@ -107,6 +121,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
+		}
+		if p.Kind != auth.PrincipalTurn {
+			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})
@@ -208,7 +227,7 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	case auth.PrincipalLocalOwner:
 		return p, true
 	case auth.PrincipalTurn:
-		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnScope(r.Context(), p)) {
+		if TurnTokenMayCall(r.Method, r.URL.EscapedPath(), s.turnScope(r.Context(), p)) {
 			return p, true
 		}
 		s.auditDenied(r, p, "turn token outside its API allowlist")

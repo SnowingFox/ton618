@@ -229,4 +229,4 @@ Outbound from the sandbox, besides the server: the git host of the project's rep
 
 The `providers/e2b/e2btest` package is a fake server that doubles as the contract suite.
 
-Local development against a remote endpoint (path-restricted `/ws/nodes` tunnel) and the 5-minute smoke: [LOCAL.md](./LOCAL.md).
+Checking Cloud from your own computer (the 5-minute provider smoke, the fake provider; no tunnels, a local server can't receive sandbox connections): [LOCAL.md](./LOCAL.md).
