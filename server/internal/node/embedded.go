@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -24,6 +25,7 @@ type EmbeddedLocalNode struct {
 	proxyClient     *http.Client
 	homeDirOverride string
 	allowDockerHost bool
+	cloudSync       cloudsync.Endpoint
 }
 
 // NewEmbeddedLocalNode constructs an EmbeddedLocalNode backed by the local host OS.
@@ -77,6 +79,11 @@ func (e *EmbeddedLocalNode) Info() protocol.NodeInfo {
 
 func (e *EmbeddedLocalNode) Target(cfg protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return e.factory.Build(cfg)
+}
+
+// CloudSync handles TON-213 device-side folder/git handoff locally (never in sandbox mode).
+func (e *EmbeddedLocalNode) CloudSync(ctx context.Context, req cloudsync.Request) (cloudsync.Response, error) {
+	return e.cloudSync.Handle(ctx, req, false)
 }
 
 func (e *EmbeddedLocalNode) ReadFile(ctx context.Context, rawPath string) ([]byte, error) {

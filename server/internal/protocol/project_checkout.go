@@ -265,6 +265,9 @@ const (
 	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
 	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
 	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepFolderSync     = "folder_sync"     // "Upload folder" (non-git folder copy into /workspace/<folder>)
+	CheckoutStepLocalChanges   = "local_changes"   // "Apply local changes" (git bundle overlay from device)
+	CheckoutStepApplyBack      = "cloud_changes_applied" // "Cloud changes applied" (on Continue on device)
 	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
 	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
 	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
