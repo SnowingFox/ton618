@@ -40,8 +40,7 @@ import {
   type DriveEntry,
   type DriveEntryVersion,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   CodeViewer,
   Dialog,
   DialogContent,
@@ -439,16 +438,16 @@ function DriveFilePreviewPane({
     <div data-slot="drive-preview-pane" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Preview header bar */}
       <div className="flex h-10 shrink-0 items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="Back to Drive"
+          label="Back to Drive"
           onClick={onBack}
           className="size-7 shrink-0"
         >
           <ArrowLeft className="size-3.5" />
-        </Button>
+        </IconButton>
 
         <div className="min-w-0 flex-1">
           <div className="truncate text-label font-medium text-foreground" title={path}>
@@ -469,17 +468,17 @@ function DriveFilePreviewPane({
           />
         )}
 
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="Copy link"
+          label="Copy link"
           title="Copy Drive link"
           onClick={() => void handleCopyLink()}
           className="size-7 shrink-0"
         >
           {copiedLink ? <Check className="size-3.5 text-success" /> : <Link2 className="size-3.5" />}
-        </Button>
+        </IconButton>
 
         <a
           href={downloadUrl}
@@ -495,11 +494,11 @@ function DriveFilePreviewPane({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="More file actions"
+                  label="More file actions"
                   className="size-7 shrink-0"
                 />
               }
@@ -1153,11 +1152,11 @@ export function CaptainDriveTab({
             </nav>
 
             <div className="flex shrink-0 items-center gap-1">
-              <Button
+              <IconButton
                 type="button"
                 variant={searchOpen ? "secondary" : "ghost"}
                 size="icon-sm"
-                aria-label="Search Drive"
+                label="Search Drive"
                 title="Search Drive"
                 onClick={() => {
                   setSearchOpen((v) => {
@@ -1168,7 +1167,7 @@ export function CaptainDriveTab({
                 className="size-7"
               >
                 <Search className="size-3.5" />
-              </Button>
+              </IconButton>
 
               {/* Grid / List toggle */}
               <div
@@ -1212,11 +1211,11 @@ export function CaptainDriveTab({
                   <Popover open={newFolderOpen} onOpenChange={setNewFolderOpen}>
                     <PopoverTrigger
                       render={
-                        <Button
+                        <IconButton
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          aria-label="New folder"
+                          label="New folder"
                           title="New folder"
                           className="size-7"
                         />

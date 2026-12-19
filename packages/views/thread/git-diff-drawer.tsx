@@ -827,12 +827,12 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={toggleDiffMode}
-                  aria-label="Toggle unified or split diff"
+                  label="Toggle unified or split diff"
                 />
               }
             >
@@ -850,13 +850,13 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={() => setWrap((w) => !w)}
                   aria-pressed={wrap}
-                  aria-label="Toggle word wrap"
+                  label="Toggle word wrap"
                   className={wrap ? "bg-secondary/70 text-foreground" : undefined}
                 />
               }
@@ -872,12 +872,12 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     onClick={toggleAllCollapsed}
-                    aria-label={
+                    label={
                       allCollapsed ? "Expand all files" : "Collapse all files"
                     }
                   />
@@ -898,12 +898,12 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={() => void gitQuery.refetch()}
-                  aria-label="Refresh git diff"
+                  label="Refresh git diff"
                 />
               }
             >
@@ -921,12 +921,12 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     onClick={onToggleExpanded}
-                    aria-label={
+                    label={
                       expanded
                         ? "Dock changes beside thread"
                         : "Expand changes full width"
@@ -946,18 +946,18 @@ export function GitDiffDrawer({
             </Tooltip>
           )}
 
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
             onClick={onClose}
-            aria-label="Close changes review"
+            label="Close changes review"
             className={
               !expanded && presentation === "fullscreen" ? "hidden" : undefined
             }
           >
             <X className="size-3.5" />
-          </Button>
+          </IconButton>
         </div>
       </div>
 

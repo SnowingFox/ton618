@@ -28,8 +28,7 @@ import {
   type Issue,
   type Thread,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DotGridLoader,
   RowButton,
   DropdownMenu,
@@ -139,25 +138,25 @@ export function IntegrationsTab(props: IntegrationsTabProps): React.JSX.Element 
                     ? "Connection problem"
                     : "Connecting…"}
             </span>
-            <Button
+            <IconButton
               size="icon-sm"
               variant="ghost"
               className="ml-auto"
-              aria-label="Integration settings"
+              label="Integration settings"
               title="Integration settings"
               onClick={() => openCaptainSettings(botId, "integrations")}
             >
               <Settings2 className="size-3.5" />
-            </Button>
-            <Button
+            </IconButton>
+            <IconButton
               size="icon-sm"
               variant="ghost"
-              aria-label="Add integration"
+              label="Add integration"
               title="Add integration"
               onClick={() => setConnecting(true)}
             >
               <Plus className="size-4" />
-            </Button>
+            </IconButton>
           </div>
           <ScopeHint provider={provider} />
           <Connection key={provider.connectorId} {...props} data={query.data} provider={provider} />

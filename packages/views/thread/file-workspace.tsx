@@ -651,10 +651,10 @@ export function WorkspaceTreeList({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button" variant="ghost" size="icon-xs"
                   onClick={() => setExpandedDirs(new Set())}
-                  aria-label="Collapse all folders"
+                  label="Collapse all folders"
                 />
               }
             >
@@ -666,10 +666,10 @@ export function WorkspaceTreeList({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button" variant="ghost" size="icon-xs"
                   onClick={() => void filesQuery.refetch()}
-                  aria-label="Refresh files"
+                  label="Refresh files"
                 />
               }
             >
@@ -995,11 +995,11 @@ export function WorkspaceFilesBrowser({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button" variant="ghost" size="icon-xs"
                     onClick={() => setTreeRailOpen((v) => !v)}
                     aria-pressed={treeRailOpen}
-                    aria-label="Toggle file tree sidebar"
+                    label="Toggle file tree sidebar"
                     className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
                   />
                 }
@@ -1373,7 +1373,7 @@ function FileViewerColumn({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button
+                    <IconButton
                       type="button" variant="ghost" size="icon-xs"
                       onClick={() => {
                         setFindOpen((v) => {
@@ -1389,7 +1389,7 @@ function FileViewerColumn({
                         });
                       }}
                       aria-pressed={findOpen}
-                      aria-label="Find in file"
+                      label="Find in file"
                       className={findOpen ? "bg-secondary text-foreground" : undefined}
                     />
                   }
@@ -1415,11 +1415,11 @@ function FileViewerColumn({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button
+                    <IconButton
                       type="button" variant="ghost" size="icon-xs"
                       onClick={() => setWrap((w) => !w)}
                       aria-pressed={wrap}
-                      aria-label="Toggle word wrap"
+                      label="Toggle word wrap"
                       className={wrap ? "bg-secondary text-foreground" : undefined}
                     />
                   }
@@ -1435,10 +1435,10 @@ function FileViewerColumn({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button" variant="ghost" size="icon-xs"
                     onClick={handleCopyPath}
-                    aria-label="Copy path"
+                    label="Copy path"
                   />
                 }
               >
@@ -1470,10 +1470,10 @@ function FileViewerColumn({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button" variant="ghost" size="icon-xs"
                     onClick={() => void fileQuery.refetch()}
-                    aria-label="Reload file"
+                    label="Reload file"
                   />
                 }
               >
@@ -1491,10 +1491,10 @@ function FileViewerColumn({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button
+                    <IconButton
                       type="button" variant="ghost" size="icon-xs"
                       onClick={onOpenInTab}
-                      aria-label="Open in tab"
+                      label="Open in tab"
                     />
                   }
                 >
@@ -1507,11 +1507,11 @@ function FileViewerColumn({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button" variant="ghost" size="icon-xs"
                     onClick={onToggleTreeRail}
                     aria-pressed={treeRailOpen}
-                    aria-label="Toggle file tree sidebar"
+                    label="Toggle file tree sidebar"
                     className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
                   />
                 }
