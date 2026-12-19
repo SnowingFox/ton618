@@ -297,3 +297,139 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 		t.Fatalf("fallback delete: %v %v", err, srv2.Snapshots())
 	}
 }
+
+func TestE2BTemplateCapabilitiesAutoAndOverrides(t *testing.T) {
+	srv := e2btest.New(e2btest.Options{
+		APIKey: "k",
+		Templates: map[string]e2btest.TemplateMeta{
+			"ton618-agent": {
+				OS: "ubuntu-24.04",
+				Capabilities: &e2btest.TemplateCapabilities{
+					PTY:         true,
+					Desktop:     true,
+					Ports:       true,
+					DesktopPort: 6080,
+				},
+			},
+			"debian-12": {
+				OS: "debian-12",
+				Capabilities: &e2btest.TemplateCapabilities{
+					PTY:     true,
+					Desktop: false,
+					Ports:   true,
+				},
+			},
+		},
+	})
+	defer srv.Close()
+
+	// Default auto mode: PTY + Ports on immediately, Desktop off until Check probes the template alias.
+	d, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL, Template: "ton618-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := d.Capabilities()
+	if !before.PTY || !before.Ports || before.Desktop || before.DesktopPort != 0 || before.Template != "ton618-agent" {
+		t.Fatalf("caps before Check: %+v", before)
+	}
+
+	chk := d.Check(context.Background(), sandbox.CallMeta{RequestID: "req_caps"})
+	if !chk.OK || chk.Caps == nil {
+		t.Fatalf("Check failed: %+v", chk)
+	}
+	var sawTemplateStep bool
+	for _, st := range chk.Steps {
+		if st.Name == "template" && st.OK {
+			sawTemplateStep = true
+		}
+	}
+	if !sawTemplateStep {
+		t.Fatalf("expected template check step, got %+v", chk.Steps)
+	}
+	after := d.Capabilities()
+	if !after.PTY || !after.Ports || !after.Desktop || after.DesktopPort != 6080 || after.OS != "ubuntu-24.04" {
+		t.Fatalf("caps after Check: %+v", after)
+	}
+
+	// Repointing the alias to metadata without desktop/os clears previously cached fields on next Check.
+	srv.SetTemplate("ton618-agent", &e2btest.TemplateMeta{})
+	if chk2 := d.Check(context.Background(), sandbox.CallMeta{}); !chk2.OK {
+		t.Fatalf("Check #2 failed: %+v", chk2)
+	}
+	cleared := d.Capabilities()
+	if cleared.Desktop || cleared.DesktopPort != 0 || cleared.OS != "" || !cleared.PTY || !cleared.Ports {
+		t.Fatalf("stale template metadata must clear on next Check: %+v", cleared)
+	}
+	// Restore for subsequent checks in this test, then verify deleting the alias (404) clears cached metadata too.
+	srv.SetTemplate("ton618-agent", &e2btest.TemplateMeta{
+		OS:           "ubuntu-24.04",
+		Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: true, Ports: true, DesktopPort: 6080},
+	})
+	_ = d.Check(context.Background(), sandbox.CallMeta{})
+	if !d.Capabilities().Desktop {
+		t.Fatal("expected desktop=true after restoring template alias")
+	}
+	srv.SetTemplate("ton618-agent", nil)
+	if chk3 := d.Check(context.Background(), sandbox.CallMeta{}); !chk3.OK {
+		t.Fatalf("Check #3 after alias delete failed: %+v", chk3)
+	}
+	if c3 := d.Capabilities(); c3.Desktop || c3.DesktopPort != 0 || c3.OS != "" {
+		t.Fatalf("deleting template alias (404) must clear cached metadata: %+v", c3)
+	}
+	srv.SetTemplate("ton618-agent", &e2btest.TemplateMeta{
+		OS:           "ubuntu-24.04",
+		Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: true, Ports: true, DesktopPort: 6080},
+	})
+
+	// Explicit desktop=false overrides template metadata desktop=true.
+	off, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL, Template: "ton618-agent", Desktop: "false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = off.Check(context.Background(), sandbox.CallMeta{})
+	if caps := off.Capabilities(); caps.Desktop || caps.DesktopPort != 0 || caps.OS != "ubuntu-24.04" {
+		t.Fatalf("desktop=false must override template: %+v", caps)
+	}
+
+	// Explicit desktop=true + custom desktopPort overrides debian-12 desktop=false.
+	on, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL, Template: "debian-12", Desktop: "true", DesktopPort: 6090})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = on.Check(context.Background(), sandbox.CallMeta{})
+	if caps := on.Capabilities(); !caps.Desktop || caps.DesktopPort != 6090 {
+		t.Fatalf("desktop=true + custom port: %+v", caps)
+	}
+
+	// Missing template alias metadata does not break Check health.
+	bare, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL, Template: "unknown-alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chk := bare.Check(context.Background(), sandbox.CallMeta{}); !chk.OK || chk.Caps.Desktop || !chk.Caps.PTY || !chk.Caps.Ports {
+		t.Fatalf("bare endpoint check: %+v %+v", chk, chk.Caps)
+	}
+
+	// Invalid desktop config rejected.
+	if _, err := e2b.New(e2b.Config{APIKey: "k", Desktop: "maybe"}); err == nil {
+		t.Fatal("invalid desktop mode must be refused")
+	}
+	if _, err := e2b.New(e2b.Config{APIKey: "k", DesktopPort: 70000}); err == nil {
+		t.Fatal("out-of-range desktopPort must be refused")
+	}
+
+	// SeedCapabilities preserves previously detected hints across restarts when template matches,
+	// and ignores hints from a different template.
+	seeded, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL, Template: "ton618-agent", MemorySnapshots: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded.SeedCapabilities("debian-12", "debian-12", true, false, 6090)
+	if c := seeded.Capabilities(); c.Desktop || c.OS != "" || !c.MemoryPause {
+		t.Fatalf("mismatched template seed must be ignored: %+v", c)
+	}
+	seeded.SeedCapabilities("ton618-agent", "ubuntu-24.04", true, false, 6080)
+	if c := seeded.Capabilities(); !c.Desktop || c.DesktopPort != 6080 || c.OS != "ubuntu-24.04" || c.MemoryPause {
+		t.Fatalf("matching template seed must restore hints: %+v", c)
+	}
+}

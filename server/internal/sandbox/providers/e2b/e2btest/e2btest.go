@@ -39,6 +39,20 @@ const (
 	ExecSpawn
 )
 
+// TemplateCapabilities mirrors e2bd's optional template alias capability payload.
+type TemplateCapabilities struct {
+	PTY         bool `json:"pty"`
+	Desktop     bool `json:"desktop"`
+	Ports       bool `json:"ports"`
+	DesktopPort int  `json:"desktopPort,omitempty"`
+}
+
+// TemplateMeta configures one template alias served by GET /templates/aliases/{alias}.
+type TemplateMeta struct {
+	OS           string                `json:"os,omitempty"`
+	Capabilities *TemplateCapabilities `json:"capabilities,omitempty"`
+}
+
 // Options configure a Server.
 type Options struct {
 	APIKey string
@@ -51,6 +65,8 @@ type Options struct {
 	NoSnapshots bool
 	// NoTagDelete: no DELETE /templates/tags route (only whole-template deletes).
 	NoTagDelete bool
+	// Templates maps alias name -> optional OS and capability metadata (GET /templates/aliases/{alias}).
+	Templates map[string]TemplateMeta
 	// TickEvery is how often the fake enforces timeouts and retention (default 50ms).
 	TickEvery time.Duration
 	// Root is where ExecSpawn sandboxes live (default a temp dir).
@@ -118,6 +134,11 @@ func New(opts Options) *Server {
 	if opts.Exec == ExecSpawn && opts.Root == "" {
 		opts.Root, _ = os.MkdirTemp("", "e2btest-")
 	}
+	tmpls := map[string]TemplateMeta{}
+	for k, v := range opts.Templates {
+		tmpls[strings.ToLower(strings.TrimSpace(k))] = v
+	}
+	opts.Templates = tmpls
 	s := &Server{opts: opts, sandboxes: map[string]*Sandbox{}, idem: map[string]string{}, snapshots: map[string]string{},
 		builds: map[string]int{}, failNext: map[string][]int{}, stop: make(chan struct{})}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
@@ -369,6 +390,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.snapshot(w, parts[1], body)
 	case r.Method == http.MethodGet && r.URL.Path == "/snapshots":
 		s.listSnapshots(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/templates/aliases/") && len(r.URL.Path) > len("/templates/aliases/"):
+		s.templateAlias(w, strings.TrimPrefix(r.URL.Path, "/templates/aliases/"))
 	case r.Method == http.MethodDelete && r.URL.Path == "/templates/tags":
 		s.deleteTags(w, body)
 	case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "templates" && r.Method == http.MethodDelete:
@@ -641,6 +664,40 @@ func (s *Server) snapshot(w http.ResponseWriter, id string, body []byte) {
 	}
 	s.snapshots[snapshotKey(snapID)] = sb.TemplateID
 	writeJSON(w, http.StatusCreated, map[string]any{"snapshotID": snapID, "names": names})
+}
+
+// SetTemplate updates or removes a template alias served by GET /templates/aliases/{alias} (tests).
+func (s *Server) SetTemplate(alias string, meta *TemplateMeta) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.ToLower(strings.TrimSpace(alias))
+	if meta == nil {
+		delete(s.opts.Templates, key)
+		return
+	}
+	if s.opts.Templates == nil {
+		s.opts.Templates = map[string]TemplateMeta{}
+	}
+	s.opts.Templates[key] = *meta
+}
+
+func (s *Server) templateAlias(w http.ResponseWriter, alias string) {
+	key := strings.ToLower(strings.TrimSpace(alias))
+	s.mu.Lock()
+	meta, ok := s.opts.Templates[key]
+	s.mu.Unlock()
+	if ok {
+		out := map[string]any{"templateID": key, "public": false}
+		if meta.OS != "" {
+			out["os"] = meta.OS
+		}
+		if meta.Capabilities != nil {
+			out["capabilities"] = meta.Capabilities
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	apiErr(w, http.StatusNotFound, "template alias '"+alias+"' not found")
 }
 
 func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {

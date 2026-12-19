@@ -46,7 +46,14 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// Capabilities tell the service which lifecycle strategy to use.
+// DefaultDesktopPort is the WebSocket VNC port (websockify/noVNC) inside desktop-capable templates.
+const DefaultDesktopPort = 6080
+
+// DesktopCommand is the on-demand desktop launcher inside desktop-capable templates
+// (subcommands: start, status, stop, resize).
+const DesktopCommand = "/usr/local/bin/ton618-desktop"
+
+// Capabilities tell the service which lifecycle strategy and interactive features to use.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -58,6 +65,16 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
+	// Interactive & template capabilities (TON-223):
+	// PTY: interactive terminal sessions via envd (gates the Shell tab).
+	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).
+	// Ports: provider routes HTTP/WebSocket traffic to exposed sandbox ports (<port>-<id>.<domain> or E2b-Sandbox-Port).
+	PTY         bool
+	Desktop     bool
+	Ports       bool
+	DesktopPort int    // WebSocket VNC port inside the sandbox when Desktop is true (default DefaultDesktopPort)
+	Template    string // base template alias/id when known
+	OS          string // base template OS slug when reported (e.g. "ubuntu-24.04")
 }
 
 // TimeoutAction is what the provider does at a sandbox's TTL.

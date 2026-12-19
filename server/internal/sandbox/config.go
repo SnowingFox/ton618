@@ -66,6 +66,8 @@ type EnvE2B struct {
 	SandboxURL      string
 	Domain          string
 	MemorySnapshots string // auto | true | false
+	Desktop         string // auto | true | false
+	DesktopPort     int    // 0 = DefaultDesktopPort (6080)
 	CAFile          string
 }
 
@@ -158,6 +160,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			SandboxURL:      get("E2B_SANDBOX_URL"),
 			Domain:          get("E2B_DOMAIN"),
 			MemorySnapshots: strings.ToLower(firstNonEmpty(get("E2B_MEMORY_SNAPSHOTS"), "auto")),
+			Desktop:         strings.ToLower(firstNonEmpty(get("TON618_E2B_DESKTOP"), "auto")),
 			CAFile:          get("TON618_E2B_CA_FILE"),
 		},
 	}
@@ -190,10 +193,17 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		var sizes []Size
 		if err := json.Unmarshal([]byte(raw), &sizes); err != nil {
 			errs = append(errs, "TON618_CLOUD_SIZES is not a JSON array of sizes: "+err.Error())
-		} else if err := ValidateSizes(sizes); err != nil {
-			errs = append(errs, "TON618_CLOUD_SIZES: "+err.Error())
 		} else {
-			c.Sizes = sizes
+			for i := range sizes {
+				sizes[i].ID = strings.TrimSpace(sizes[i].ID)
+				sizes[i].Label = strings.TrimSpace(sizes[i].Label)
+				sizes[i].Template = strings.TrimSpace(sizes[i].Template)
+			}
+			if err := ValidateSizes(sizes); err != nil {
+				errs = append(errs, "TON618_CLOUD_SIZES: "+err.Error())
+			} else {
+				c.Sizes = sizes
+			}
 		}
 	}
 	if len(c.Sizes) == 0 {
@@ -208,6 +218,20 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	default:
 		errs = append(errs, "E2B_MEMORY_SNAPSHOTS must be auto, true or false")
 		c.EnvE2B.MemorySnapshots = "auto"
+	}
+	switch c.EnvE2B.Desktop {
+	case "auto", "true", "false":
+	default:
+		errs = append(errs, "TON618_E2B_DESKTOP must be auto, true or false")
+		c.EnvE2B.Desktop = "auto"
+	}
+	if raw := get("TON618_E2B_DESKTOP_PORT"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 65535 {
+			errs = append(errs, "TON618_E2B_DESKTOP_PORT must be between 1 and 65535")
+		} else {
+			c.EnvE2B.DesktopPort = n
+		}
 	}
 	if len(errs) > 0 {
 		return c, fmt.Errorf("cloud config: %s", strings.Join(errs, "; "))
@@ -229,6 +253,9 @@ func ValidateSizes(sizes []Size) error {
 		seen[id] = true
 		if s.VCPU < 1 || s.MemoryMB < 128 {
 			return fmt.Errorf("size %q needs vcpu >= 1 and memoryMb >= 128", id)
+		}
+		if s.DiskMB < 0 {
+			return fmt.Errorf("size %q diskMb must be non-negative", id)
 		}
 	}
 	return nil

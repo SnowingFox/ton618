@@ -357,12 +357,13 @@ func firstPositive(v ...int) int {
 }
 
 func (s *Service) serviceTemplate(e *svcEntry) string {
-	if e != nil && e.row.Provider == string(ProviderE2B) {
-		var c protocol.CloudServiceE2BConfig
-		_ = jsonUnmarshal(e.row.Config, &c)
-		if c.Template != "" {
-			return c.Template
-		}
+	if e == nil || e.row.Provider != string(ProviderE2B) {
+		return ""
+	}
+	var c protocol.CloudServiceE2BConfig
+	_ = jsonUnmarshal(e.row.Config, &c)
+	if c.Template != "" {
+		return c.Template
 	}
 	return s.cfg.Template
 }
