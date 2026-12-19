@@ -89,6 +89,7 @@ type Request struct {
 type Sandbox struct {
 	ID          string
 	TemplateID  string
+	Hostname    string
 	State       string // running | paused
 	StartedAt   time.Time
 	EndAt       time.Time
@@ -458,7 +459,11 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, body []byte) {
 	if req.AutoPauseMemory != nil {
 		mem = *req.AutoPauseMemory
 	}
-	sb := &Sandbox{ID: id, TemplateID: req.TemplateID, State: "running", StartedAt: now,
+	hostname := strings.ToLower(strings.TrimSpace(req.Metadata["ton618.hostname"]))
+	if hostname == "" {
+		hostname = "cloud"
+	}
+	sb := &Sandbox{ID: id, TemplateID: req.TemplateID, Hostname: hostname, State: "running", StartedAt: now,
 		EndAt: now.Add(time.Duration(maxInt(req.Timeout, 1)) * time.Second), CPU: maxInt(req.CPUCount, 2), MemoryMB: maxInt(req.MemoryMB, 512),
 		Metadata: req.Metadata, AutoPause: req.AutoPause, AutoMemory: mem, Retention: time.Duration(req.PausedRetentionSeconds) * time.Second,
 		AccessToken: "envd-" + id}

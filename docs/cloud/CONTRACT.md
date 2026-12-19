@@ -193,6 +193,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
+| `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
 | `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |

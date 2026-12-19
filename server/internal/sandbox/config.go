@@ -49,6 +49,8 @@ type Config struct {
 
 	// Template is the base template name when a size names none.
 	Template string
+	// Hostname is the neutral machine hostname set at create time (TON618_CLOUD_HOSTNAME, default "cloud").
+	Hostname string
 
 	// AgentURL (TON618_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
 	// the linux ton618-daemon ("{arch}" = amd64|arm64). Default: this server's
@@ -153,6 +155,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		RateVCPUSecondNanos: nanos("TON618_CLOUD_RATE_VCPU_SECOND_MICROS", defaultRateVCPUSecondNanos),
 		RateGiBSecondNanos:  nanos("TON618_CLOUD_RATE_GIB_SECOND_MICROS", defaultRateGiBSecondNanos),
 		Template:            firstNonEmpty(get("TON618_E2B_TEMPLATE"), "ton618-agent"),
+		Hostname:            strings.ToLower(firstNonEmpty(get("TON618_CLOUD_HOSTNAME"), DefaultSandboxHostname)),
 		AgentURL:            get("TON618_CLOUD_AGENT_URL"),
 		EnvE2B: EnvE2B{
 			APIKey:          get("E2B_API_KEY"),
@@ -232,6 +235,10 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		} else {
 			c.EnvE2B.DesktopPort = n
 		}
+	}
+	if !ValidHostname(c.Hostname) {
+		errs = append(errs, fmt.Sprintf("TON618_CLOUD_HOSTNAME=%q must be a lowercase hostname label (a-z, 0-9, '-')", c.Hostname))
+		c.Hostname = DefaultSandboxHostname
 	}
 	if len(errs) > 0 {
 		return c, fmt.Errorf("cloud config: %s", strings.Join(errs, "; "))

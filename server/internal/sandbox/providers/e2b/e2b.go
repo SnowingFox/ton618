@@ -561,10 +561,19 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 		tpl = d.cfg.Template
 	}
 	caps := d.Capabilities()
+	md := make(map[string]string, len(spec.Metadata)+1)
+	for k, v := range spec.Metadata {
+		md[k] = v
+	}
+	hostname := strings.ToLower(strings.TrimSpace(spec.Hostname))
+	if !sandbox.ValidHostname(hostname) {
+		hostname = sandbox.DefaultSandboxHostname
+	}
+	md["ton618.hostname"] = hostname
 	body := newSandboxReq{
 		TemplateID: tpl,
 		Timeout:    secondsCeil(spec.Timeout),
-		Metadata:   spec.Metadata,
+		Metadata:   md,
 		EnvVars:    spec.Env,
 	}
 	if spec.Size.Template == "" && spec.FromSnapshot == "" {

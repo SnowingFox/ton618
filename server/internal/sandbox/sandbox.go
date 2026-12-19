@@ -53,6 +53,26 @@ const DefaultDesktopPort = 6080
 // (subcommands: start, status, stop, resize).
 const DesktopCommand = "/usr/local/bin/ton618-desktop"
 
+// DefaultSandboxHostname is the neutral container/VM hostname set on cloud machines at create
+// time so interactive prompts (user@cloud) never leak the underlying provider name.
+const DefaultSandboxHostname = "cloud"
+
+// ValidHostname reports whether s is a single lowercase RFC 1123 hostname label (1..63 chars,
+// [a-z0-9-], starting and ending with an ASCII letter or digit).
+func ValidHostname(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && i > 0 && i < len(s)-1)
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // Capabilities tell the service which lifecycle strategy and interactive features to use.
 type Capabilities struct {
 	Pause           bool
@@ -101,6 +121,7 @@ type CreateSpec struct {
 	Key             string // cloud_sandboxes.id
 	Template        string
 	FromSnapshot    string // start from this snapshot instead of Template ("" = template)
+	Hostname        string // neutral hostname set at create time ("" = DefaultSandboxHostname)
 	Size            Size
 	Timeout         time.Duration
 	OnTimeout       TimeoutAction

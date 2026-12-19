@@ -51,10 +51,24 @@ func TestE2BCreateSendsRequestIDAndIdempotencyKey(t *testing.T) {
 			if r.IdempotencyKey != "sbx_1" {
 				t.Fatalf("Idempotency-Key = %q", r.IdempotencyKey)
 			}
-			if !strings.Contains(r.Body, `"autoPause":true`) || !strings.Contains(r.Body, `"allowPublicTraffic":false`) {
+			if !strings.Contains(r.Body, `"autoPause":true`) || !strings.Contains(r.Body, `"allowPublicTraffic":false`) || !strings.Contains(r.Body, `"ton618.hostname":"cloud"`) {
 				t.Fatalf("create body: %s", r.Body)
 			}
 		}
+	}
+	// Caller's Metadata map must not be mutated and custom Hostname is propagated.
+	if _, mutated := spec.Metadata["ton618.hostname"]; mutated {
+		t.Fatal("Create must not mutate spec.Metadata")
+	}
+	cCustom, _, _, err := d.Create(ctx, meta, sandbox.CreateSpec{
+		Key: "sbx_host", Template: "ton618-agent", Hostname: "WorkBox",
+		Size: sandbox.Size{ID: "large", VCPU: 4, MemoryMB: 8192}, Timeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("Create with custom hostname: %v", err)
+	}
+	if sb := srv.Sandbox(cCustom.Ref); sb == nil || sb.Hostname != "workbox" {
+		t.Fatalf("custom hostname not propagated: %+v", sb)
 	}
 }
 

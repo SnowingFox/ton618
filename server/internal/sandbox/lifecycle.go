@@ -248,7 +248,8 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
 		}
 		spec := CreateSpec{
-			Key: row.ID + fmt.Sprintf("-%d", attempt), Template: firstNonEmpty(size.Template, s.serviceTemplate(e)), Size: size,
+			Key: row.ID + fmt.Sprintf("-%d", attempt), Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
+			Hostname: s.sandboxHostname(), Size: size,
 			Timeout: s.cfg.TurnLeaseTTL, OnTimeout: s.timeoutAction(e), PausedRetention: s.cfg.PausedRetention,
 			Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,
 				"ton618.thread": row.ThreadID, "ton618.request": row.RequestID},
@@ -354,6 +355,14 @@ func firstPositive(v ...int) int {
 		}
 	}
 	return 0
+}
+
+func (s *Service) sandboxHostname() string {
+	h := strings.ToLower(strings.TrimSpace(s.cfg.Hostname))
+	if ValidHostname(h) {
+		return h
+	}
+	return DefaultSandboxHostname
 }
 
 func (s *Service) serviceTemplate(e *svcEntry) string {

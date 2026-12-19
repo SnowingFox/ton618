@@ -15,15 +15,26 @@ import (
 const AgentDownloadPath = "/api/cloud/agent/ton618-daemon"
 
 // prepareScript runs as root before the agent starts (injection step 1, "Bootstrap agent"):
+//   - sets a neutral hostname (e.g. "cloud") on microVM providers that boot with their own;
 //   - /workspace exists and belongs to the sandbox user (E2B's base template has none);
 //   - the agent is on PATH: kept when the template has it, else downloaded from this server
 //     (checksum verified when the server sends one);
 //   - git asks the agent for credentials (the server's grant broker), never a token on disk.
 //
 // It is idempotent: a resumed sandbox runs it again cheaply.
-func prepareScript(agentURL string) string {
+func prepareScript(agentURL, hostname string) string {
 	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }
+	host := strings.ToLower(strings.TrimSpace(hostname))
+	if !ValidHostname(host) {
+		host = DefaultSandboxHostname
+	}
 	return `set -eu
+h=` + q(host) + `
+if [ "$(hostname 2>/dev/null || true)" != "$h" ]; then
+  hostname "$h" 2>/dev/null || true
+  printf '%s\n' "$h" > /etc/hostname 2>/dev/null || true
+  grep -Eq "(^|[[:space:]])${h}([[:space:]]|\$)" /etc/hosts 2>/dev/null || printf '127.0.0.1 %s\n' "$h" >> /etc/hosts 2>/dev/null || true
+fi
 u=$(getent passwd 1000 | cut -d: -f1 || true); [ -n "$u" ] || u=user
 mkdir -p /workspace /var/lib/ton618 /opt/ton618/bin
 chown "$u:$u" /workspace /var/lib/ton618 2>/dev/null || true
@@ -138,7 +149,7 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 		}
 	}
 	res, err := e.driver.Exec(cctx, meta, st.Conn,
-		ExecSpec{Cmd: []string{"/bin/bash", "-c", prepareScript(s.agentURL())}, User: "root", Cwd: "/", Timeout: 3 * time.Minute})
+		ExecSpec{Cmd: []string{"/bin/bash", "-c", prepareScript(s.agentURL(), s.sandboxHostname())}, User: "root", Cwd: "/", Timeout: 3 * time.Minute})
 	if err != nil {
 		return err
 	}
@@ -189,7 +200,7 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	conn, _, _, err := e.driver.Create(cctx, CallMeta{RequestID: reqID}, CreateSpec{Key: "test-" + reqID, Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
-		Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test"}})
+		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test"}})
 	if err != nil {
 		step.Error = "start a test sandbox: " + err.Error()
 		return step
