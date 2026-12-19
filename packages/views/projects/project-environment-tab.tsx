@@ -638,7 +638,7 @@ function ScriptField({
           <span className="ml-1.5 font-normal text-muted-foreground-3">{hint}</span>
         </Label>
         <span className="inline-flex items-center gap-1 text-micro text-muted-foreground-2">
-          <input
+          <Input
             aria-label={`${label} timeout in seconds`}
             inputMode="numeric"
             value={timeout}

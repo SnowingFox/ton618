@@ -11,7 +11,8 @@ import {
   type GitHubIntegrationRepo,
   type GitHubRepo,
 } from "@ton618/core";
-import { Button, GitHubLogo, Skeleton, cn, toast } from "@ton618/ui";
+import {
+  Input, Button, GitHubLogo, Skeleton, cn, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useListCursor } from "./combobox";
@@ -262,7 +263,7 @@ export function GitHubRepoPicker({
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border-1 px-2.5">
         <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-        <input
+        <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -342,14 +343,14 @@ export function GitHubRepoPicker({
 
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border-1 px-2.5 text-micro text-muted-foreground-2">
         <span className="truncate">Repository missing?</span>
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={addRepos}
           className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline"
         >
           Add repositories on GitHub
           <ExternalLink className="size-3" />
-        </button>
+        </Button>
       </div>
     </div>
   );
