@@ -62,7 +62,8 @@ type MessageSource struct {
 	AuthorKind  string `json:"authorKind,omitempty"`
 
 	// connector
-	Via string `json:"via,omitempty"`
+	Via            string `json:"via,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
 
 	// crew_update
 	Items []MessageSourceItem `json:"items,omitempty"`

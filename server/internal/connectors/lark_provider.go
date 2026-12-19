@@ -29,6 +29,7 @@ var (
 	_ ChatInstallerResolver    = (*larkProvider)(nil)
 	_ ChatMediaKindInferrer    = (*larkProvider)(nil)
 	_ ChatGroupLister          = (*larkProvider)(nil)
+	_ ChatBoundGroupProvider   = (*larkProvider)(nil)
 )
 
 func (p *larkProvider) Kind() protocol.ConnectorKind { return protocol.ConnectorKindLark }
@@ -280,7 +281,20 @@ func (p *larkProvider) ResolveChatProfile(ctx context.Context, c protocol.Connec
 	return ChatProfile{}, nil
 }
 
+func (p *larkProvider) BoundGroup(ctx context.Context, c protocol.Connector) (string, string) {
+	if fresh, err := p.m.deps.Store.GetConnector(ctx, c.ID); err == nil && fresh.Lark != nil {
+		return strings.TrimSpace(fresh.Lark.BoundGroupID), strings.TrimSpace(fresh.Lark.BoundGroupName)
+	}
+	if c.Lark != nil {
+		return strings.TrimSpace(c.Lark.BoundGroupID), strings.TrimSpace(c.Lark.BoundGroupName)
+	}
+	return "", ""
+}
+
 func (p *larkProvider) AllowGroupChats(ctx context.Context, c protocol.Connector) (bool, string) {
+	if boundID, _ := p.BoundGroup(ctx, c); boundID != "" {
+		return true, ""
+	}
 	cfg := protocol.LarkConnectorConfig{}
 	if c.Lark != nil {
 		cfg = *c.Lark
@@ -293,6 +307,12 @@ func (p *larkProvider) AllowGroupChats(ctx context.Context, c protocol.Connector
 }
 
 func (p *larkProvider) CheckAccess(ctx context.Context, c protocol.Connector, userID string, msg ChatMessage) (bool, string) {
+	if boundID, _ := p.BoundGroup(ctx, c); boundID != "" {
+		if msg.ChatKind == ChatKindDM || msg.ChatID != boundID {
+			return false, "This bot is bound to a single group and only answers @-mentions there."
+		}
+		return true, ""
+	}
 	cfg := protocol.LarkConnectorConfig{}
 	if c.Lark != nil {
 		cfg = *c.Lark

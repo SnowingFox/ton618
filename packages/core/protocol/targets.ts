@@ -809,6 +809,8 @@ export interface MessageSource {
   authorKind?: string;
   /** connector: lark | github */
   via?: string;
+  /** connector: external conversation id that originated this message (TON-229). */
+  conversationId?: string;
   /** crew_update: one per crew thread. */
   items?: MessageSourceItem[];
   /** automation / outcome: the automation that fired (outcome checks run through one too). */

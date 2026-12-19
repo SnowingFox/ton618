@@ -539,26 +539,46 @@ type ConversationByThread interface {
 // larkTurnFailedText is kept for backward compatibility with existing tests.
 const larkTurnFailedText = chatTurnFailedText
 
-// NotifyTurnLaunchFailed tells the chat behind an integration thread that the turn its message
-// started failed before it ran, and records the reason in the connector notice. Wire it to
-// turn.Coordinator.SetOnLaunchFailed. Other threads, and turns no person started, are ignored.
+// NotifyTurnLaunchFailed tells the chat behind an integration thread or a bound-group workstream
+// thread that the turn its message started failed before it ran, and records the reason in the
+// connector notice. Wire it to turn.Coordinator.SetOnLaunchFailed. Other threads, and turns no
+// person started from chat, are ignored.
 func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRecord, code string, launchErr error) {
-	if th.IntegrationBotID == "" || th.IsCaptain || tr.Source == nil || tr.Source.Kind != protocol.MessageSourceConnector {
-		return
-	}
-	finder, ok := m.deps.Store.(ConversationByThread)
-	if !ok {
+	if tr.Source == nil || tr.Source.Kind != protocol.MessageSourceConnector {
 		return
 	}
 	ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
 	defer cancel()
-	conv, err := finder.GetConversationByThread(ctx, th.ID)
+
+	var (
+		conv protocol.ExternalConversation
+		err  error
+	)
+	switch {
+	case th.IntegrationBotID != "" && !th.IsCaptain:
+		finder, ok := m.deps.Store.(ConversationByThread)
+		if !ok {
+			return
+		}
+		conv, err = finder.GetConversationByThread(ctx, th.ID)
+	case th.IsCaptain && strings.TrimSpace(tr.Source.ConversationID) != "":
+		conv, err = m.deps.Store.GetExternalConversation(ctx, strings.TrimSpace(tr.Source.ConversationID))
+	default:
+		return
+	}
 	if err != nil {
 		return
 	}
 	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
 	if err != nil || !c.Enabled {
 		return
+	}
+	// On a captain's own thread, only notify for bound-group connectors (Workstreams), never a
+	// personal captain's main thread.
+	if th.IsCaptain {
+		if boundID, _ := m.boundGroup(ctx, c); boundID == "" || conv.ThreadID != th.ID {
+			return
+		}
 	}
 	p, ok := m.provider(c.Kind)
 	if !ok {
@@ -574,6 +594,7 @@ func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRec
 		m.log.Printf("connector %s: tell chat its turn failed: %v", c.ID, err)
 		return
 	}
+	m.markConversationReplied(conv.ID, conv.Meta.ReplyToMessageID)
 	m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: chatTurnFailedText})
 	m.broadcast(c.ID, "")
 }

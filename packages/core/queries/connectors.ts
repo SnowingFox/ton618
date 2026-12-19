@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type {
+  ChatGroup,
   ConnectorIdentity,
   LarkBindInfo,
   LarkBindVerify,
@@ -92,10 +93,22 @@ export function useCancelLarkRegistration() {
 
 export const connectorIdentityKeys = {
   list: (connectorId: string) => ["connectors", "identities", connectorId] as const,
+  groups: (connectorId: string) => ["connectors", "groups", connectorId] as const,
   bind: (token: string) => ["connectors", "lark-bind", token] as const,
   /** Under "connectors" so connectors.updated refreshes it too. */
   mine: ["connectors", "linked-accounts"] as const,
 };
+
+/** External group chats / channels that a connector's bot belongs to. */
+export function useConnectorGroups(connectorId: string | undefined, enabled = true) {
+  const api = useApi();
+  return useQuery<ChatGroup[]>({
+    queryKey: connectorIdentityKeys.groups(connectorId ?? ""),
+    queryFn: ({ signal }) => api.listConnectorGroups(connectorId ?? "", signal),
+    enabled: Boolean(connectorId) && enabled,
+    retry: false,
+  });
+}
 
 /** Lark users linked to ton618 accounts on a connector. */
 export function useConnectorIdentities(connectorId: string | undefined) {

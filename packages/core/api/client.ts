@@ -42,6 +42,7 @@ import type {
   QuestionAnswers,
 } from "../protocol/blocks";
 import type {
+  ChatGroup,
   Connector,
   ConnectorIdentity,
   ConnectorReplyFile,
@@ -4414,6 +4415,12 @@ export class Ton618ApiClient {
   async listConnectorIdentities(connectorId: string, signal?: AbortSignal): Promise<ConnectorIdentity[]> {
     const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/identities`, { signal });
     return asArray<ConnectorIdentity>(data);
+  }
+
+  /** External group chats / channels a connector's bot belongs to (for Workstream group binding). */
+  async listConnectorGroups(connectorId: string, signal?: AbortSignal): Promise<ChatGroup[]> {
+    const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/groups`, { signal });
+    return asArray<ChatGroup>(data);
   }
 
   unlinkConnectorIdentity(connectorId: string, identityId: string): Promise<void> {

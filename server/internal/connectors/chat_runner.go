@@ -161,6 +161,18 @@ func (r *chatRunner) handle(ctx context.Context, msg ChatMessage) error {
 // identify maps msg's external sender to a ton618 workspace member and enforces access policy.
 // ok=false means processing stops here (a bind link or refusal was sent).
 func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, bool, error) {
+	// Single bound group (Workstreams): enforce before linking so DMs and other groups never
+	// receive bind links or wake the workstream.
+	if boundID, _ := r.m.boundGroup(ctx, r.conn); boundID != "" {
+		if msg.ChatKind == ChatKindDM {
+			r.replyNotice(ctx, msg, "This bot is bound to a single group and only answers @-mentions there.")
+			return "", false, nil
+		}
+		if msg.ChatID != boundID {
+			r.replyNotice(ctx, msg, "This bot is bound to a different group and only answers @-mentions there.")
+			return "", false, nil
+		}
+	}
 	if checker, ok := r.provider.(ChatAccessChecker); ok && msg.ChatKind != ChatKindDM {
 		if allowed, refusal := checker.AllowGroupChats(ctx, r.conn); !allowed {
 			r.replyNotice(ctx, msg, firstNonEmpty(refusal, "I only answer direct messages here. Message me directly instead."))
@@ -447,7 +459,7 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 			body = append(body, ids)
 		}
 	}
-	images, files := m.chatInboundMedia(ctx, p, c, msg)
+	images, files := m.chatInboundMedia(ctx, p, c, msg, userID)
 	in.attachments = images
 	text := msg.Text
 	if len(files) > 0 {
@@ -512,8 +524,9 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 	return nil
 }
 
-// chatInboundMedia downloads inbound images as turn attachments and describes files by key.
-func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protocol.Connector, msg ChatMessage) ([]protocol.TurnAttachment, []string) {
+// chatInboundMedia downloads inbound images (and files when an AttachmentSaver is configured) as
+// turn attachments and describes files by key so agents can also fetch them with `ton connectors file`.
+func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protocol.Connector, msg ChatMessage, userID string) ([]protocol.TurnAttachment, []string) {
 	if len(msg.Media) == 0 {
 		return nil, nil
 	}
@@ -521,12 +534,13 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 	if maxImageBytes <= 0 {
 		maxImageBytes = LarkMaxImageBytes
 	}
-	var images []protocol.TurnAttachment
+	var attachments []protocol.TurnAttachment
 	var files []string
+	imageCount := 0
 	for i, md := range msg.Media {
 		switch md.Kind {
 		case ChatMediaImage:
-			if len(images) >= chatMaxInboundImages {
+			if imageCount >= chatMaxInboundImages {
 				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `ton connectors file <conversationId> %s --message %s`]", md.Key, md.Key, msg.MessageID))
 				continue
 			}
@@ -544,19 +558,60 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 				continue
 			}
 			size := int64(len(res.Data))
-			images = append(images, protocol.TurnAttachment{
+			name := firstNonEmpty(res.FileName, md.Name, md.Key+imageExt(mime))
+			att := protocol.TurnAttachment{
 				ID:       fmt.Sprintf("%s-%s-%d", p.Kind(), msg.MessageID, i),
 				Kind:     "image",
-				Name:     firstNonEmpty(res.FileName, md.Name, md.Key+imageExt(mime)),
+				Name:     name,
 				MimeType: mime,
-				DataURL:  "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data),
 				Size:     &size,
-			})
+			}
+			if m.deps.Attachments != nil {
+				if row, serr := m.deps.Attachments.SaveAttachment(ctx, c.WorkspaceID, userID, name, mime, res.Data); serr == nil {
+					att.BlobID = row.ID
+					att.DataURL = "/api/attachments/" + url.PathEscape(row.ID)
+				} else {
+					m.log.Printf("connector %s: save image attachment %s: %v (falling back to inline)", c.ID, md.Key, serr)
+					att.DataURL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data)
+				}
+			} else {
+				att.DataURL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data)
+			}
+			attachments = append(attachments, att)
+			imageCount++
 		case ChatMediaFile:
-			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s --message %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key, msg.MessageID))
+			fileName := firstNonEmpty(md.Name, "file")
+			if m.deps.Attachments != nil {
+				rctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				res, err := p.DownloadMedia(rctx, c, msg.MessageID, md.Key, ChatMediaFile)
+				cancel()
+				if err != nil {
+					m.log.Printf("connector %s: download file %s: %v", c.ID, md.Key, err)
+				} else if len(res.Data) > 0 && len(res.Data) <= LarkMaxResourceBytes {
+					resolvedName := firstNonEmpty(res.FileName, fileName)
+					mime := strings.TrimSpace(res.MimeType)
+					if mime == "" {
+						mime = http.DetectContentType(res.Data)
+					}
+					if row, serr := m.deps.Attachments.SaveAttachment(ctx, c.WorkspaceID, userID, resolvedName, mime, res.Data); serr == nil {
+						sz := row.SizeBytes
+						attachments = append(attachments, protocol.TurnAttachment{
+							ID:       fmt.Sprintf("%s-%s-%d", p.Kind(), msg.MessageID, i),
+							Kind:     "file",
+							Name:     row.Filename,
+							MimeType: row.MimeType,
+							BlobID:   row.ID,
+							Size:     &sz,
+						})
+					} else {
+						m.log.Printf("connector %s: save file attachment %s: %v", c.ID, md.Key, serr)
+					}
+				}
+			}
+			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s --message %s`]", fileName, md.Key, md.Key, msg.MessageID))
 		}
 	}
-	return images, files
+	return attachments, files
 }
 
 func (m *Manager) clearChatTyping(ctx context.Context, p ChatProvider, c protocol.Connector, conv protocol.ExternalConversation) {
@@ -671,6 +726,10 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		msg.Provider = p.Kind()
 	}
 	r := &chatRunner{m: m, provider: p, conn: c, rep: &reporter{m: m, id: c.ID}}
+	if boundID, _ := m.boundGroup(ctx, c); boundID != "" && (msg.ChatKind == ChatKindDM || msg.ChatID != boundID) {
+		r.replyNotice(ctx, msg, "You're linked, but this bot is bound to a single group and only answers @-mentions there.")
+		return nil
+	}
 	if checker, ok := p.(ChatAccessChecker); ok {
 		if allowed, _ := checker.CheckAccess(ctx, c, userID, msg); !allowed {
 			r.replyNotice(ctx, msg, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
@@ -769,4 +828,128 @@ func (m *Manager) ListGroups(ctx context.Context, connectorID string) ([]ChatGro
 		return nil, fmt.Errorf("%s provider does not support listing groups", p.Label(c))
 	}
 	return lister.ListGroups(ctx, c)
+}
+
+func (m *Manager) boundGroup(ctx context.Context, c protocol.Connector) (chatID, groupName string) {
+	p, ok := m.provider(c.Kind)
+	if !ok {
+		return "", ""
+	}
+	bp, ok := p.(ChatBoundGroupProvider)
+	if !ok {
+		return "", ""
+	}
+	return bp.BoundGroup(ctx, c)
+}
+
+func (m *Manager) markConversationReplied(convID, replyToMsgID string) {
+	if convID == "" || replyToMsgID == "" {
+		return
+	}
+	m.mu.Lock()
+	if len(m.repliedMsg) >= 4096 {
+		for k := range m.repliedMsg {
+			delete(m.repliedMsg, k)
+			break
+		}
+	}
+	m.repliedMsg[convID] = replyToMsgID
+	m.mu.Unlock()
+}
+
+func (m *Manager) isConversationReplied(convID, replyToMsgID string) bool {
+	if convID == "" || replyToMsgID == "" {
+		return false
+	}
+	m.mu.Lock()
+	got := m.repliedMsg[convID]
+	m.mu.Unlock()
+	return got == replyToMsgID
+}
+
+// ConversationMessageLister reads a conversation's logged messages (satisfied by *db.DB).
+type ConversationMessageLister interface {
+	ListConversationMessages(ctx context.Context, conversationID string, limit int) ([]protocol.ConversationMessage, error)
+}
+
+func (m *Manager) hasOutboundReplySince(ctx context.Context, conversationID, startedAt string) bool {
+	lister, ok := m.deps.Store.(ConversationMessageLister)
+	if !ok || strings.TrimSpace(startedAt) == "" {
+		return false
+	}
+	startTime, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(startedAt))
+	if err != nil {
+		return false
+	}
+	msgs, err := lister.ListConversationMessages(ctx, conversationID, 10)
+	if err != nil {
+		return false
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Direction != "out" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(msgs[i].CreatedAt)); err == nil && !t.Before(startTime) {
+			return true
+		}
+	}
+	return false
+}
+
+// NotifyTurnCompleted mirrors the final assistant answer of a connector-originated turn on a
+// bound-group / Workstream thread back to the bound external group, unless the agent already
+// replied explicitly via `ton connectors reply` (ReplyWith). Wire it to
+// turn.Coordinator.SetOnTurnCompleted.
+//
+// Personal-captain integration threads are skipped (they explicitly call `ton connectors reply`).
+func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string) {
+	if tr.Source == nil || tr.Source.Kind != protocol.MessageSourceConnector {
+		return
+	}
+	convID := strings.TrimSpace(tr.Source.ConversationID)
+	if convID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.baseCtx, 2*time.Minute)
+	defer cancel()
+	conv, err := m.deps.Store.GetExternalConversation(ctx, convID)
+	if err != nil {
+		return
+	}
+	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+	if err != nil || !c.Enabled {
+		return
+	}
+	p, ok := m.provider(c.Kind)
+	if !ok {
+		return
+	}
+	// Only bound-group / Workstream threads auto-mirror replies to the group; personal captains
+	// running integration threads keep explicit `ton connectors reply`.
+	if boundID, _ := m.boundGroup(ctx, c); boundID == "" || conv.ThreadID != c.BotID || th.ID != c.BotID {
+		return
+	}
+	if m.isConversationReplied(conv.ID, conv.Meta.ReplyToMessageID) || m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
+		return
+	}
+	switch status {
+	case protocol.TurnStatusCompleted:
+		reply := strings.TrimSpace(finalText)
+		if reply == "" {
+			m.clearChatTyping(ctx, p, c, conv)
+			return
+		}
+		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: reply}); err != nil {
+			m.log.Printf("connector %s: mirror workstream reply to %s: %v", c.ID, conv.ID, err)
+		}
+	case protocol.TurnStatusFailed:
+		reason := firstNonEmpty(tr.ErrorMessage, tr.ErrorCode, "turn failed")
+		author := cleanProviderName(p, tr.Source.Author)
+		m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" failed: "+reason)
+		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: chatTurnFailedText}); err != nil {
+			m.log.Printf("connector %s: send failure notice to %s: %v", c.ID, conv.ID, err)
+		}
+	case protocol.TurnStatusCancelled:
+		m.clearChatTyping(ctx, p, c, conv)
+	}
 }

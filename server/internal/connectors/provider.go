@@ -161,12 +161,7 @@ type ChatProfile struct {
 }
 
 // ChatGroup is one group chat or channel that a bot belongs to.
-type ChatGroup struct {
-	ChatID      string `json:"chatId"`
-	Name        string `json:"name"`
-	AvatarURL   string `json:"avatarUrl,omitempty"`
-	Description string `json:"description,omitempty"`
-}
+type ChatGroup = protocol.ChatGroup
 
 // ChatBotIdentity identifies the connector's bot on its external chat platform.
 type ChatBotIdentity struct {
@@ -332,6 +327,20 @@ type ChatMediaKindInferrer interface {
 // workstream to a group chat).
 type ChatGroupLister interface {
 	ListGroups(ctx context.Context, c protocol.Connector) ([]ChatGroup, error)
+}
+
+// ChatBoundGroupProvider reports whether connector c is bound to a single external group/channel.
+// When chatID is non-empty, only @-mentions in that group are accepted, messages land directly in
+// the bot/workstream's main chat thread (c.BotID), and replies go back to the group.
+type ChatBoundGroupProvider interface {
+	BoundGroup(ctx context.Context, c protocol.Connector) (chatID, groupName string)
+}
+
+// AttachmentSaver persists inbound chat media (images and files) into blobstore and
+// uploaded_attachments so they render as attachments in chat and materialize onto targets.
+type AttachmentSaver interface {
+	SaveAttachment(ctx context.Context, workspaceID, userID, filename, mimeType string, data []byte) (protocol.UploadedAttachment, error)
+	BindAttachmentToThread(ctx context.Context, blobID, threadID string) error
 }
 
 // --- Identity mapping store interfaces (provider-agnostic) ---

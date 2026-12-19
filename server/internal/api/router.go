@@ -983,6 +983,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
 		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
 		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)
+		api.Get("/connectors/{id}/groups", s.handleListConnectorGroups)
 		api.Get("/connectors/{id}", s.handleGetConnector)
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)

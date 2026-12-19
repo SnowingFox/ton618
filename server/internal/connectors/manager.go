@@ -132,6 +132,9 @@ type Deps struct {
 	Identities IdentityStore
 	// Issues files ton618 issues for the /issue chat command (nil: /issue is unavailable).
 	Issues IssueCreator
+	// Attachments persists inbound chat media (images and files) into blobstore so they appear as
+	// real attachments in chat and materialize onto targets. Optional (nil keeps inline images).
+	Attachments AttachmentSaver
 	// PublicURL is the browser-facing base URL used in account binding links.
 	PublicURL string
 
@@ -173,6 +176,9 @@ type Manager struct {
 	profiles larkProfileCache
 	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
 	scopes scopeFlags
+	// repliedMsg remembers the latest inbound message id that ReplyWith already answered per
+	// conversation, so NotifyTurnCompleted never double-posts when the agent called ReplyWith.
+	repliedMsg map[string]string
 }
 
 type runnerHandle struct {
@@ -229,6 +235,7 @@ func NewManager(deps Deps) *Manager {
 		workspaces: make(map[string]string),
 		providers:  make(map[protocol.ConnectorKind]ChatProvider),
 		larkAPIs:   make(map[string]cachedLarkAPI),
+		repliedMsg: make(map[string]string),
 	}
 	m.providers[protocol.ConnectorKindLark] = &larkProvider{m: m}
 	for _, p := range deps.Providers {
@@ -597,17 +604,23 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageID = in.externalID
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
-	integration := m.integrationsEnabled(c)
+	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
+	directToBot := boundGroupID != ""
+	integration := !directToBot && m.integrationsEnabled(c)
 	threadID := c.BotID
 	if integration {
 		threadID = "" // linked to the conversation's integration thread below
+	}
+	convDisplayName := in.displayName
+	if convDisplayName == "" && boundGroupName != "" {
+		convDisplayName = boundGroupName
 	}
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
 		ConnectorID: c.ID,
 		ExternalKey: in.externalKey,
 		ThreadID:    threadID,
 		Meta:        meta,
-		DisplayName: m.cleanName(c.Kind, in.displayName),
+		DisplayName: m.cleanName(c.Kind, convDisplayName),
 		AvatarURL:   strings.TrimSpace(in.avatarURL),
 	})
 	if err != nil {
@@ -646,12 +659,25 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			text = note + "\n\n" + text
 		}
 	}
+	if m.deps.Attachments != nil && len(in.attachments) > 0 && threadID != "" {
+		for _, att := range in.attachments {
+			if strings.TrimSpace(att.BlobID) != "" {
+				if berr := m.deps.Attachments.BindAttachmentToThread(ctx, att.BlobID, threadID); berr != nil {
+					m.log.Printf("connector %s: bind attachment %s to thread %s: %v", c.ID, att.BlobID, threadID, berr)
+				}
+			}
+		}
+	}
 	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, text)
 	userID := in.userID
 	if userID == "" {
 		userID = m.connectorOwner(ctx, c)
 	}
 	defer m.broadcast(c.ID, "")
+	sourceTitle := oneLine(in.where, "")
+	if directToBot {
+		sourceTitle = oneLine(firstNonEmpty(convDisplayName, in.where), "")
+	}
 	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
@@ -659,10 +685,11 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			Attachments: in.attachments,
 			UserID:      userID,
 			Source: &protocol.MessageSource{
-				Kind:   protocol.MessageSourceConnector,
-				Via:    string(c.Kind),
-				Author: oneLine(firstNonEmpty(in.senderName, in.sender), ""),
-				Title:  oneLine(in.where, ""),
+				Kind:           protocol.MessageSourceConnector,
+				Via:            string(c.Kind),
+				ConversationID: conv.ID,
+				Author:         oneLine(firstNonEmpty(in.senderName, in.sender), ""),
+				Title:          sourceTitle,
 			},
 		})
 		if err == nil {
@@ -760,6 +787,7 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
 	}
+	m.markConversationReplied(conv.ID, conv.Meta.ReplyToMessageID)
 	res.OK = true
 	res.ConversationID = conv.ID
 	logged := text

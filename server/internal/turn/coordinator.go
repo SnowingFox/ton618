@@ -368,6 +368,7 @@ type Coordinator struct {
 	relayResolver       GatewayRelayURLResolver
 	onTurnStarted       func(threadID, turnID string)
 	onTurnFinished      func(threadID string)
+	onTurnCompleted     func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers               PeerProxy
 	tonProbe            tonCLIProbe
@@ -675,6 +676,15 @@ func (c *Coordinator) SetOnLaunchFailed(fn func(thread protocol.Thread, turn pro
 func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Lock()
 	c.onTurnFinished = fn
+	c.cfgMu.Unlock()
+}
+
+// SetOnTurnCompleted registers a callback invoked after a turn ends (completed, failed, or
+// cancelled, excluding graceful server shutdown), receiving the thread, turn record, final status,
+// and assistant text (used by chat connectors to mirror replies to bound Workstream groups).
+func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string)) {
+	c.cfgMu.Lock()
+	c.onTurnCompleted = fn
 	c.cfgMu.Unlock()
 }
 
@@ -2319,6 +2329,8 @@ func (c *Coordinator) finishTurn(
 ) {
 	finalStatus, finalErr := "completed", ""
 	wakeStatus, wakeSummary := "", ""
+	completedStatus := protocol.TurnStatusCompleted
+	completedText := ""
 	defer func() {
 		if m.beforeRelease != nil {
 			m.beforeRelease()
@@ -2342,9 +2354,17 @@ func (c *Coordinator) finishTurn(
 		close(m.done)
 		c.cfgMu.RLock()
 		onFin := c.onTurnFinished
+		onComp := c.onTurnCompleted
 		c.cfgMu.RUnlock()
 		if onFin != nil {
 			onFin(thread.ID)
+		}
+		if onComp != nil && !m.shutdown.Load() {
+			tr := turnRecord
+			if tr.ErrorMessage == "" && finalErr != "" {
+				tr.ErrorMessage = finalErr
+			}
+			onComp(thread, tr, completedStatus, completedText)
 		}
 		// Members who wrote while this turn ran are next (TON-228).
 		if !m.shutdown.Load() {
@@ -2461,6 +2481,7 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.Cancelled:
 		finalStatus = "cancelled"
+		completedStatus = protocol.TurnStatusCancelled
 		code, msg, reason := "", "", "cancelled"
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
@@ -2483,6 +2504,7 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.ErrorMessage != "":
 		finalStatus, finalErr = "failed", outcome.ErrorMessage
+		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
 			wakeStatus = "failed"
 			wakeSummary = outcome.ErrorMessage
@@ -2553,6 +2575,7 @@ func (c *Coordinator) finishTurn(
 			if wakeSummary == "" {
 				wakeSummary = strings.TrimSpace(m.normalizer.AccumulatedText())
 			}
+			completedText = wakeSummary
 			if hasProposedPlan {
 				wakeStatus = "plan_proposed"
 			} else {

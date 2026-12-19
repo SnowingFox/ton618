@@ -716,7 +716,8 @@ func main() {
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.
-		Identities: api.NewLarkIdentityStore(store),
+		Identities:  api.NewLarkIdentityStore(store),
+		Attachments: api.NewConnectorAttachmentSaver(store, blobStore),
 		Issues: api.NewChatIssueCreator(store, cfg.PublicURL, func(evType, issueID string, iss *protocol.Issue) {
 			ev := protocol.WorkspaceEvent{Type: evType, IssueID: issueID, Issue: iss}
 			if iss != nil {
@@ -773,6 +774,11 @@ func main() {
 	// gets a short reply in the chat; the reason goes to the connector notice (TON-133 L10).
 	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
 		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
+	})
+	// Bound-group Workstream turns started from chat mirror their final reply back to the group
+	// unless the captain already answered explicitly via `ton connectors reply` (TON-229).
+	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string) {
+		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText)
 	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).

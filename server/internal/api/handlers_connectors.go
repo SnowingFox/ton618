@@ -35,11 +35,13 @@ type connectorInput struct {
 
 // larkConnectorInput is the lark part of connectorInput.
 type larkConnectorInput struct {
-	AppID        *string                    `json:"appId"`
-	AppSecret    *string                    `json:"appSecret"`
-	Domain       *string                    `json:"domain"`
-	AllowedUsers *[]string                  `json:"allowedUsers"`
-	Access       *protocol.LarkAccessPolicy `json:"access"`
+	AppID          *string                    `json:"appId"`
+	AppSecret      *string                    `json:"appSecret"`
+	Domain         *string                    `json:"domain"`
+	AllowedUsers   *[]string                  `json:"allowedUsers"`
+	Access         *protocol.LarkAccessPolicy `json:"access"`
+	BoundGroupID   *string                    `json:"boundGroupId"`
+	BoundGroupName *string                    `json:"boundGroupName"`
 }
 
 func trimList(in []string) []string {
@@ -91,6 +93,23 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 					return err
 				}
 				c.Lark.Access = &access
+			}
+			if l.BoundGroupID != nil {
+				gid := strings.TrimSpace(*l.BoundGroupID)
+				if gid != "" && (!strings.HasPrefix(gid, "oc_") || strings.ContainsAny(gid, " \t\r\n")) {
+					return errors.New("lark.boundGroupId must be a Lark group chat id (oc_…)")
+				}
+				c.Lark.BoundGroupID = gid
+				if gid == "" {
+					c.Lark.BoundGroupName = ""
+				}
+			}
+			if l.BoundGroupName != nil {
+				if c.Lark.BoundGroupID == "" {
+					c.Lark.BoundGroupName = ""
+				} else {
+					c.Lark.BoundGroupName = strings.TrimSpace(*l.BoundGroupName)
+				}
 			}
 		}
 		if c.Lark.Domain == "" {
@@ -449,6 +468,50 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// GET /api/connectors/{id}/groups: lists the external group chats / channels this connector's bot
+// belongs to (used when binding a Workstream to one Lark group).
+func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Request) {
+	if s.connectors == nil {
+		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	cur, err := s.db.GetConnector(r.Context(), id)
+	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+		return
+	}
+	if !s.requireConnectorManager(w, r, cur.BotID) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	groups, err := s.connectors.ListGroups(ctx, cur.ID)
+	if err != nil {
+		if errors.Is(err, connectors.ErrLarkChatScope) {
+			detail := "Grant im:chat:readonly to list the bot's Lark groups, or paste a group chat ID (oc_…) directly."
+			if cur.Lark != nil && cur.Lark.AppID != "" {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error": map[string]any{
+						"code":      "missing_scope",
+						"message":   detail,
+						"scopesUrl": connectors.LarkScopeGrantURL(cur.Lark.Domain, cur.Lark.AppID, connectors.LarkProfileScopes),
+					},
+				})
+				return
+			}
+			writeError(w, http.StatusConflict, "missing_scope", detail)
+			return
+		}
+		writeError(w, http.StatusBadGateway, "list_groups_failed", err.Error())
+		return
+	}
+	if groups == nil {
+		groups = []protocol.ChatGroup{}
+	}
+	writeJSON(w, http.StatusOK, groups)
 }
 
 // GET /api/connectors/conversations: the chat conversations the caller may see (TON-133). A
