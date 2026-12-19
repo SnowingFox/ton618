@@ -130,6 +130,10 @@ type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captai
 // OutcomesProvider returns a captain's open (or proposed) outcomes with live numbers (TON-169).
 type OutcomesProvider func(ctx context.Context, captainID string) ([]protocol.Outcome, error)
 
+// ActiveFlowsProvider returns a captain's active flows (and exact total count when capped) for
+// preamble injection (TON-218).
+type ActiveFlowsProvider func(ctx context.Context, workspaceID, captainID string) ([]protocol.Flow, int, error)
+
 // RelatedThreadsProvider returns up to limit threads related to a thread (its captain, fellow
 // crew, threads on the same/parent/child issues and branch), running first, for the crew turn
 // brief.
@@ -348,40 +352,41 @@ type Coordinator struct {
 	routeResolver RouteResolver
 	interactions  *InteractionBroker
 
-	cfgMu              sync.RWMutex
-	strictNodeTenancy  bool // SetStrictNodeTenancy (jwt mode)
-	serverAPIURL       string
-	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
-	fleetProvider      FleetSnapshotProvider
-	openIssuesProvider OpenIssuesProvider
-	outcomesProvider   OutcomesProvider
-	relatedProvider    RelatedThreadsProvider
-	relayResolver      GatewayRelayURLResolver
-	onTurnStarted      func(threadID, turnID string)
-	onTurnFinished     func(threadID string)
-	onLaunchFailed     func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
-	peers              PeerProxy
-	tonProbe           tonCLIProbe
-	cliBundle          cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
-	cliSync            cliSyncer        // per machine: which CLI bundle is installed
-	checkouts          projectCheckouts // per foreign target: where a project's repo is checked out
-	cloneTokens        CloneTokenSource // GitHub App tokens for device/machine clones (optional)
-	botFiles           botFileTracker
-	crewWaker          *crewWakeCoalescer
-	crewWakeForward    func(botID, message string, source *protocol.MessageSource)
-	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
-	machineGate        machines.Gate
-	cloud              *sandbox.Service  // SetCloud: cloud sandboxes (nil = Cloud off)
-	cloudRepoInfo      CloudRepoInfoFunc // SetCloud: a project's repo for snapshot decisions
-	turnTokens         TurnTokenIssuer
-	subscriptionCreds  SubscriptionCredentials
-	turnTracer         TurnTracer
-	userRouteFn        UserRouteResolver
-	routeAvailability  RouteAvailability
-	senderDeviceCheck  SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
-	skillsStore        SkillsStore
-	blobs              blobstore.Store
-	contextSummarizer  ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
+	cfgMu               sync.RWMutex
+	strictNodeTenancy   bool // SetStrictNodeTenancy (jwt mode)
+	serverAPIURL        string
+	machineURL          string // SetMachineServerURL: the machine listener as machines reach it
+	fleetProvider       FleetSnapshotProvider
+	openIssuesProvider  OpenIssuesProvider
+	outcomesProvider    OutcomesProvider
+	activeFlowsProvider ActiveFlowsProvider
+	relatedProvider     RelatedThreadsProvider
+	relayResolver       GatewayRelayURLResolver
+	onTurnStarted       func(threadID, turnID string)
+	onTurnFinished      func(threadID string)
+	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
+	peers               PeerProxy
+	tonProbe            tonCLIProbe
+	cliBundle           cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	cliSync             cliSyncer        // per machine: which CLI bundle is installed
+	checkouts           projectCheckouts // per foreign target: where a project's repo is checked out
+	cloneTokens         CloneTokenSource // GitHub App tokens for device/machine clones (optional)
+	botFiles            botFileTracker
+	crewWaker           *crewWakeCoalescer
+	crewWakeForward     func(botID, message string, source *protocol.MessageSource)
+	titleGenFn          func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
+	machineGate         machines.Gate
+	cloud               *sandbox.Service  // SetCloud: cloud sandboxes (nil = Cloud off)
+	cloudRepoInfo       CloudRepoInfoFunc // SetCloud: a project's repo for snapshot decisions
+	turnTokens          TurnTokenIssuer
+	subscriptionCreds   SubscriptionCredentials
+	turnTracer          TurnTracer
+	userRouteFn         UserRouteResolver
+	routeAvailability   RouteAvailability
+	senderDeviceCheck   SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
+	skillsStore         SkillsStore
+	blobs               blobstore.Store
+	contextSummarizer   ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
@@ -601,6 +606,13 @@ func (c *Coordinator) SetOutcomesProvider(fn OutcomesProvider) {
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
 	c.outcomesProvider = fn
+}
+
+// SetActiveFlowsProvider wires the captain preamble's "Active flows" section (TON-218).
+func (c *Coordinator) SetActiveFlowsProvider(fn ActiveFlowsProvider) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	c.activeFlowsProvider = fn
 }
 
 // SetRelatedThreadsProvider configures the provider of related threads injected into crew turn

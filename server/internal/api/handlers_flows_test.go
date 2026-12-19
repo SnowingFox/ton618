@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -200,5 +201,112 @@ func TestRequestQuote(t *testing.T) {
 	in := "[via lark · conversation c1 · from Mina · DM]\n  修复 Safari\n登录后  丢失回跳地址  "
 	if got := requestQuote(in); got != "修复 Safari 登录后 丢失回跳地址" {
 		t.Fatalf("requestQuote = %q", got)
+	}
+}
+
+func TestListActiveFlowsForBot(t *testing.T) {
+	store := openAPITestDB(t)
+	cfg := config.Load()
+	cfg.AuthMode = "local"
+	srv := NewServer(Dependencies{Config: cfg, DB: store})
+	ctx := context.Background()
+	suffix := uuid.NewString()[:6]
+
+	mkCap := func(title string) protocol.Thread {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: title,
+			Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		})
+		if err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th
+	}
+	cap1 := mkCap("Cap1 " + suffix)
+	cap2 := mkCap("Cap2 " + suffix)
+
+	// Another captain's active flow must not leak into cap1.
+	otherFlow, err := store.CreateFlow(ctx, db.NewFlow{
+		WorkspaceID: db.DefaultWorkspaceID, CaptainID: cap2.ID, Title: "Other captain flow",
+		Steps: []db.FlowStepInput{{Key: "a", Title: "A"}},
+	})
+	if err != nil {
+		t.Fatalf("CreateFlow other: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteFlow(context.Background(), otherFlow.ID) })
+
+	// A closed flow on cap1 must not appear.
+	closedFlow, err := store.CreateFlow(ctx, db.NewFlow{
+		WorkspaceID: db.DefaultWorkspaceID, CaptainID: cap1.ID, Title: "Closed flow",
+		Steps: []db.FlowStepInput{{Key: "a", Title: "A", Status: string(protocol.IssueStatusDone)}},
+	})
+	if err != nil {
+		t.Fatalf("CreateFlow closed: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteFlow(context.Background(), closedFlow.ID) })
+	doneState := string(protocol.FlowStateDone)
+	if err := store.UpdateFlow(ctx, closedFlow.ID, nil, nil, &doneState); err != nil {
+		t.Fatalf("close flow: %v", err)
+	}
+
+	// Create 12 active flows on cap1 so we verify limit=10, exact total=12, and activity ordering
+	// (an older flow whose linked crew thread just moved stays ahead of newer idle flows).
+	crewTh, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Crew " + suffix,
+		Harness: protocol.HarnessClaudeCode, CaptainID: cap1.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread crew: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crewTh.ID) })
+
+	var oldestFlow protocol.Flow
+	for i := 1; i <= 12; i++ {
+		step := db.FlowStepInput{Key: "s1", Title: "Step 1", Status: string(protocol.IssueStatusInProgress)}
+		if i == 1 {
+			step.ThreadID = crewTh.ID
+		}
+		fl, err := store.CreateFlow(ctx, db.NewFlow{
+			WorkspaceID: db.DefaultWorkspaceID,
+			CaptainID:   cap1.ID,
+			Title:       fmt.Sprintf("Active %02d", i),
+			Summary:     fmt.Sprintf("Summary %02d", i),
+			Steps:       []db.FlowStepInput{step},
+		})
+		if err != nil {
+			t.Fatalf("CreateFlow %d: %v", i, err)
+		}
+		if i == 1 {
+			oldestFlow = fl
+		}
+		t.Cleanup(func() { _ = store.DeleteFlow(context.Background(), fl.ID) })
+	}
+	// Bump linked crew thread's last_activity_at so oldestFlow has the newest activity.
+	if err := store.UpdateThreadStatus(ctx, crewTh.ID, protocol.ThreadStatusRunning); err != nil {
+		t.Fatalf("UpdateThreadStatus crew: %v", err)
+	}
+
+	got, total, err := srv.listActiveFlowsForBot(ctx, db.DefaultWorkspaceID, cap1.ID)
+	if err != nil {
+		t.Fatalf("listActiveFlowsForBot: %v", err)
+	}
+	if len(got) != 10 || total != 12 {
+		t.Fatalf("len(got)=%d total=%d, want 10 and 12", len(got), total)
+	}
+	if got[0].ID != oldestFlow.ID {
+		t.Errorf("got[0].ID = %s (%s), want oldest flow with latest crew activity %s", got[0].ID, got[0].Title, oldestFlow.ID)
+	}
+	for _, fl := range got {
+		if fl.CaptainID != cap1.ID || fl.State != protocol.FlowStateActive {
+			t.Errorf("unexpected flow in result: id=%s captain=%s state=%s", fl.ID, fl.CaptainID, fl.State)
+		}
+		if fl.ID == closedFlow.ID || fl.ID == otherFlow.ID {
+			t.Errorf("closed or other-captain flow leaked: %s", fl.ID)
+		}
+		if fl.Progress.Total != 1 || fl.Progress.InProgress != 1 {
+			t.Errorf("flow %s not hydrated: progress=%+v", fl.Code, fl.Progress)
+		}
 	}
 }

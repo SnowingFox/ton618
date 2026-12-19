@@ -675,3 +675,30 @@ func (s *Server) broadcastFlowChanged(r *http.Request, flowID string) {
 		s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.ID, &f)
 	}
 }
+
+// listActiveFlowsForBot feeds the captain preamble's "## Active flows" section (TON-218).
+func (s *Server) listActiveFlowsForBot(ctx context.Context, workspaceID, captainID string) ([]protocol.Flow, int, error) {
+	if s.db == nil || strings.TrimSpace(captainID) == "" {
+		return nil, 0, nil
+	}
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	const activeFlowsLimit = 10
+	flows, err := s.db.ListFlows(ctx, db.FlowFilter{
+		WorkspaceID: workspaceID,
+		CaptainID:   captainID,
+		State:       string(protocol.FlowStateActive),
+		Limit:       activeFlowsLimit,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(flows)
+	if len(flows) == activeFlowsLimit {
+		if n, err := s.db.CountFlows(ctx, workspaceID, captainID, string(protocol.FlowStateActive)); err == nil && n > total {
+			total = n
+		}
+	}
+	return flows, total, nil
+}

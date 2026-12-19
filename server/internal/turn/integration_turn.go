@@ -2,7 +2,9 @@ package turn
 
 import (
 	"context"
+	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
@@ -62,13 +64,54 @@ func (c *Coordinator) prepareIntegrationTurn(
 
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider
+	flowsFn := c.activeFlowsProvider
 	c.cfgMu.RUnlock()
+
+	var (
+		wg          sync.WaitGroup
+		openIssues  []protocol.Issue
+		activeFlows []protocol.Flow
+	)
 	if issuesFn != nil {
-		issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
-		if openIssues, err := issuesFn(issCtx, persona.WorkspaceID, persona.ProjectID, persona.ID); err == nil && len(openIssues) > 0 {
-			in.OpenIssues = openIssues
-		}
-		cancelIss()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
+			defer cancelIss()
+			list, err := issuesFn(issCtx, persona.WorkspaceID, persona.ProjectID, persona.ID)
+			if err != nil {
+				log.Printf("integration preamble: load open issues for %s: %v", thread.ID, err)
+				return
+			}
+			openIssues = list
+		}()
+	}
+	if flowsFn != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			flCtx, cancelFl := context.WithTimeout(ctx, 3*time.Second)
+			defer cancelFl()
+			list, _, err := flowsFn(flCtx, persona.WorkspaceID, persona.ID)
+			if err != nil {
+				log.Printf("integration preamble: load active flows for %s: %v", thread.ID, err)
+				return
+			}
+			// Scope to flows created in this external conversation and never expose outcome plan
+			// flows here (integration turns omit OutcomeOwnership and run for external senders).
+			for _, fl := range list {
+				if fl.Request.ThreadID == thread.ID && strings.TrimSpace(fl.OutcomeCode) == "" {
+					activeFlows = append(activeFlows, fl)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if len(openIssues) > 0 {
+		in.OpenIssues = openIssues
+	}
+	if len(activeFlows) > 0 {
+		in.ActiveFlows = activeFlows
 	}
 
 	rules := "## This conversation\n\n- " + strings.Join(IntegrationThreadRules, "\n- ")

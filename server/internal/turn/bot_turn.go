@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -195,20 +196,69 @@ func (c *Coordinator) prepareBotTurn(
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider
 	outcomesFn := c.outcomesProvider
+	flowsFn := c.activeFlowsProvider
 	c.cfgMu.RUnlock()
+
+	var (
+		wg          sync.WaitGroup
+		outcomes    []protocol.Outcome
+		openIssues  []protocol.Issue
+		activeFlows []protocol.Flow
+		flowsTotal  int
+	)
 	if outcomesFn != nil {
-		ocCtx, cancelOc := context.WithTimeout(ctx, 3*time.Second)
-		if list, err := outcomesFn(ocCtx, thread.ID); err == nil && len(list) > 0 {
-			in.Outcomes = list
-		}
-		cancelOc()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ocCtx, cancelOc := context.WithTimeout(ctx, 3*time.Second)
+			defer cancelOc()
+			list, err := outcomesFn(ocCtx, thread.ID)
+			if err != nil {
+				log.Printf("bot preamble: load outcomes for %s: %v", thread.ID, err)
+				return
+			}
+			outcomes = list
+		}()
 	}
 	if issuesFn != nil {
-		issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
-		if openIssues, err := issuesFn(issCtx, thread.WorkspaceID, thread.ProjectID, thread.ID); err == nil && len(openIssues) > 0 {
-			in.OpenIssues = openIssues
-		}
-		cancelIss()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
+			defer cancelIss()
+			list, err := issuesFn(issCtx, thread.WorkspaceID, thread.ProjectID, thread.ID)
+			if err != nil {
+				log.Printf("bot preamble: load open issues for %s: %v", thread.ID, err)
+				return
+			}
+			openIssues = list
+		}()
+	}
+	if flowsFn != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			flCtx, cancelFl := context.WithTimeout(ctx, 3*time.Second)
+			defer cancelFl()
+			list, total, err := flowsFn(flCtx, thread.WorkspaceID, thread.ID)
+			if err != nil {
+				log.Printf("bot preamble: load active flows for %s: %v", thread.ID, err)
+				return
+			}
+			activeFlows = list
+			flowsTotal = total
+		}()
+	}
+	wg.Wait()
+	if len(outcomes) > 0 {
+		in.Outcomes = outcomes
+	}
+	if len(openIssues) > 0 {
+		in.OpenIssues = openIssues
+	}
+	if len(activeFlows) > 0 {
+		in.ActiveFlows = activeFlows
+		in.ActiveFlowsTotal = flowsTotal
 	}
 
 	homeCtx, cancel := context.WithTimeout(ctx, botHomeTimeout)

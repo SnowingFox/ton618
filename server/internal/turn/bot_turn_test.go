@@ -646,3 +646,120 @@ func TestCoordinatorCrewTurnGetsRelatedThreads(t *testing.T) {
 		t.Fatalf("provider asked for %v, want only crew-r", asked)
 	}
 }
+
+func TestCoordinatorBotTurnInjectsActiveFlowsAndSurvivesError(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	store.threads["bot-fl"] = protocol.Thread{
+		ID: "bot-fl", WorkspaceID: "ws-1", TargetID: "local-target", Cwd: "/tmp", Title: "Lead",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true,
+	}
+	store.threads["int-fl"] = protocol.Thread{
+		ID: "int-fl", WorkspaceID: "ws-1", TargetID: "local-target", Cwd: "/tmp", Title: "Lark DM",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IntegrationBotID: "bot-fl",
+	}
+
+	var (
+		mu    sync.Mutex
+		reqs  = make(map[string]harness.TurnRequest)
+		calls []string
+		fail  bool
+	)
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		mu.Lock()
+		reqs[req.ThreadID] = req
+		mu.Unlock()
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	coord.SetActiveFlowsProvider(func(_ context.Context, wsID, captainID string) ([]protocol.Flow, int, error) {
+		mu.Lock()
+		calls = append(calls, wsID+":"+captainID)
+		shouldFail := fail
+		mu.Unlock()
+		if shouldFail {
+			return nil, 0, errors.New("db unavailable")
+		}
+		flows := []protocol.Flow{
+			{
+				Code:    "FL-17",
+				Title:   "Ship active flows",
+				Summary: "Waiting on review",
+				Request: protocol.FlowRequest{ThreadID: "bot-fl"},
+				Progress: protocol.FlowProgress{
+					Total:      3,
+					Done:       1,
+					InProgress: 1,
+					NeedsYou:   1,
+				},
+				Proposals: []protocol.FlowProposal{{ID: "p-1", State: protocol.FlowProposalPending}},
+			},
+			{
+				Code:        "FL-18",
+				Title:       "Outcome plan flow",
+				OutcomeCode: "OC-1",
+				Request:     protocol.FlowRequest{ThreadID: "int-fl"},
+				Progress:    protocol.FlowProgress{Total: 2, Done: 1},
+			},
+			{
+				Code:     "FL-19",
+				Title:    "Lark DM task",
+				Summary:  "Checking metrics",
+				Request:  protocol.FlowRequest{ThreadID: "int-fl"},
+				Progress: protocol.FlowProgress{Total: 2, InProgress: 1},
+			},
+		}
+		return flows, len(flows), nil
+	})
+
+	for _, id := range []string{"bot-fl", "int-fl"} {
+		if _, err := coord.StartTurn(ctx, id, turn.StartTurnInput{Message: "status?"}); err != nil {
+			t.Fatalf("StartTurn %s: %v", id, err)
+		}
+		if err := coord.WaitThreadIdle(ctx, id); err != nil {
+			t.Fatalf("WaitThreadIdle %s: %v", id, err)
+		}
+	}
+
+	mu.Lock()
+	botSys := reqs["bot-fl"].SystemInstructions
+	intSys := reqs["int-fl"].SystemInstructions
+	gotCalls := append([]string(nil), calls...)
+	fail = true
+	mu.Unlock()
+
+	wantBotLine := "- `FL-17` [1/3, 1 in_progress, 1 needs_you, 1 proposal] Ship active flows — Waiting on review"
+	if !strings.Contains(botSys, "## Active flows") || !strings.Contains(botSys, wantBotLine) || !strings.Contains(botSys, "`FL-18`") || !strings.Contains(botSys, "`FL-19`") {
+		t.Errorf("bot preamble missing expected Active flows:\n%s", botSys)
+	}
+	// External integration threads see only flows created in that conversation and never outcome plan flows.
+	wantIntLine := "- `FL-19` [0/2, 1 in_progress] Lark DM task — Checking metrics"
+	if !strings.Contains(intSys, "## Active flows") || !strings.Contains(intSys, wantIntLine) {
+		t.Errorf("integration preamble missing its own conversation flow %q:\n%s", wantIntLine, intSys)
+	}
+	for _, leaked := range []string{"`FL-17`", "Ship active flows", "`FL-18`", "Outcome plan flow"} {
+		if strings.Contains(intSys, leaked) {
+			t.Errorf("integration preamble leaked %q from main chat or outcome plan:\n%s", leaked, intSys)
+		}
+	}
+	if len(gotCalls) != 2 || gotCalls[0] != "ws-1:bot-fl" || gotCalls[1] != "ws-1:bot-fl" {
+		t.Fatalf("provider calls = %v, want [ws-1:bot-fl ws-1:bot-fl]", gotCalls)
+	}
+
+	// Provider errors never fail the turn and omit the Active flows section.
+	if _, err := coord.StartTurn(ctx, "bot-fl", turn.StartTurnInput{Message: "retry"}); err != nil {
+		t.Fatalf("StartTurn after provider error: %v", err)
+	}
+	if err := coord.WaitThreadIdle(ctx, "bot-fl"); err != nil {
+		t.Fatalf("WaitThreadIdle after provider error: %v", err)
+	}
+	mu.Lock()
+	errSys := reqs["bot-fl"].SystemInstructions
+	mu.Unlock()
+	if strings.Contains(errSys, "## Active flows") {
+		t.Errorf("Active flows section should be omitted when provider errors:\n%s", errSys)
+	}
+}
