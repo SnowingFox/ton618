@@ -396,6 +396,13 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		pending, err := s.db.FinishCloudSnapshotBuild(context.Background(), snapshotID, r)
 		if err != nil {
 			s.logf("cloud: finish prebuild %s: %v", snapshotID, err)
+			// The row went while the build ran (its project was deleted or changed repository,
+			// TON-212): the snapshot it just took belongs to nobody, so it is deleted too.
+			if errors.Is(err, db.ErrNotFound) && r.OK && r.SnapshotRef != "" {
+				if qerr := s.db.QueueOrphanSnapshotDelete(context.Background(), snap.WorkspaceID, r.ServiceID, r.SnapshotRef); qerr != nil {
+					s.logf("cloud: queue delete of orphaned snapshot %s: %v", r.SnapshotRef, qerr)
+				}
+			}
 		}
 		if buildSandboxID != "" {
 			// The build sandbox's detail reads its steps from the snapshot (by request id).

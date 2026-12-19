@@ -23,6 +23,10 @@ type CloneProgress struct {
 	Percent *int
 }
 
+// ErrCloneTimeout is a clone that ran past its own CloneRequest.Timeout (not a network
+// timeout reported by git). Retrying it would just wait that long again.
+var ErrCloneTimeout = errors.New("git clone timed out")
+
 // CloneRequest describes one clone onto a target.
 type CloneRequest struct {
 	RepoURL string
@@ -195,7 +199,7 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	wg.Wait()
 	waitErr := proc.Wait()
 	if cctx.Err() != nil && ctx.Err() == nil {
-		return "", fmt.Errorf("git clone timed out after %s", req.Timeout)
+		return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 	}
 	if waitErr != nil {
 		msg := strings.TrimSpace(strings.Join(tail, "\n"))

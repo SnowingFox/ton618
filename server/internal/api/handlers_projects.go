@@ -569,9 +569,14 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := existing.ID
+	// The repository's cloud snapshots go with its last project (TON-212); the delete at the
+	// service is tried now and retried by the reconciler.
 	if err := s.db.DeleteProject(r.Context(), id); err != nil {
 		handleDBError(w, err, "project not found")
 		return
+	}
+	if s.cloud != nil {
+		s.cloud.DeleteReleasedSnapshots()
 	}
 	s.broadcastProjectsUpdated(existing.WorkspaceID)
 	w.WriteHeader(http.StatusNoContent)

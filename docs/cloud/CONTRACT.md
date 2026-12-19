@@ -29,6 +29,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
     - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
     - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
   - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
+  - **Released with the last project** (TON-212): when the workspace's last project on a repo is deleted, or moves to another repo (its repo URL changes, or another folder becomes its primary), the repo's snapshot rows are removed in the same transaction. Their refs (current and still-pending) go to `cloud_snapshot_deletes`. The server tries the deletes at once, and the reconciler retries the rest every pass until the service confirms. While another project still uses the repo, its snapshots stay. A build that finishes after its row went queues its new snapshot for deletion too. A queued ref that a rebuilt row holds again (the project was added back) is dropped from the queue, not deleted.
   - **E2B named snapshots**: the name comes from the repo and the tag from the branch, giving `ton618-<repo-slug>:<branch-slug>` (sanitized, with a hash suffix when truncated).
     - Create with `POST /sandboxes/{id}/snapshots {name}`.
     - Start a sandbox with `templateID` = the snapshot id.
@@ -51,7 +52,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 | # | Step id | Label | What happens |
 |---|---|---|---|
 | 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register |
-| 2 | `git_fetch` | Fetch \<repo\> | Clone (from template) or `git fetch` (from snapshot). Credentials come from the `node.credential` helper; no token on disk |
+| 2 | `git_fetch` | Fetch \<repo\> | Clone (from template) or `git fetch` (from snapshot). Credentials come from the `node.credential` helper; no token on disk. A transient network failure (remote end hung up, early EOF, connection reset, a timeout, a 5xx) is retried once after a 2 s backoff, and the detail then ends in "retried once" (TON-212). Auth and not-found failures never retry. The prebuild's clone step does the same |
 | 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
 | 4 | `env_inject` | Write project secrets | Project env vars and secrets go into a protected file outside the repos (`0600`, sourced by shells). Values are never shown. They are scrubbed before every snapshot, and a prebuild fails if the scrub can't be verified |
 | 5 | `harness_config` | Configure harness | Thread harness config, MCP and instructions (detail "MCP · instructions") |

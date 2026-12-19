@@ -378,6 +378,17 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 		projectID, homeTarget, homePath, newRepo, now); err != nil {
 		return fmt.Errorf("move project home: %w", err)
 	}
+	// The project's repository is now the new primary's: the old one's cloud snapshots go when
+	// no other project uses it (TON-212).
+	if repoChanged(oldRepo, newRepo) {
+		var workspaceID string
+		if err := tx.QueryRow(ctx, `SELECT workspace_id FROM projects WHERE id = $1`, projectID).Scan(&workspaceID); err != nil {
+			return mapNotFound(err)
+		}
+		if _, err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, oldRepo); err != nil {
+			return fmt.Errorf("release cloud snapshots: %w", err)
+		}
+	}
 	return tx.Commit(ctx)
 }
 

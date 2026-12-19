@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // ErrConflict is returned when a write races a concurrent one (unique index, stale version).
@@ -44,15 +45,40 @@ func (d *DB) GetProjectRepoInfo(ctx context.Context, projectID string) (ProjectR
 }
 
 // SetProjectRepoURL records the repository URL a project was created from or discovered at.
+// When the repository changes, the old one's cloud snapshots are released if no other project
+// of the workspace still uses it (TON-212).
 func (d *DB) SetProjectRepoURL(ctx context.Context, projectID, repoURL string) error {
-	ct, err := d.pool.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, projectID, strings.TrimSpace(repoURL))
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("set project repo url: %w", err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+	var workspaceID, old string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, repo_url FROM projects WHERE id = $1 FOR UPDATE`, projectID).Scan(&workspaceID, &old); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("set project repo url: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, projectID, strings.TrimSpace(repoURL)); err != nil {
+		return fmt.Errorf("set project repo url: %w", err)
+	}
+	if repoChanged(old, repoURL) {
+		if _, err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, old); err != nil {
+			return fmt.Errorf("set project repo url: release cloud snapshots: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("set project repo url: %w", err)
 	}
 	return nil
+}
+
+// repoChanged reports whether a project's repository moved to another one (spelling changes of
+// the same remote, such as ssh vs https, don't count).
+func repoChanged(old, next string) bool {
+	o := protocol.NormalizeRepoRemote(old)
+	return o != "" && o != protocol.NormalizeRepoRemote(next)
 }
 
 const environmentCols = `e.id, e.workspace_id, COALESCE(e.project_id, ''), e.name, e.current_version,

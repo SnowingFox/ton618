@@ -25,12 +25,21 @@ type machineShellTarget struct {
 
 	mu    sync.Mutex
 	execs []target.ExecRequest
+	// fail, when set, can answer an exec with a failure instead of running it (TON-212: a
+	// flaky upstream).
+	fail func(target.ExecRequest) *target.ExecResult
 }
 
 func (m *machineShellTarget) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
 	m.mu.Lock()
 	m.execs = append(m.execs, req)
+	fail := m.fail
 	m.mu.Unlock()
+	if fail != nil {
+		if res := fail(req); res != nil {
+			return res, nil
+		}
+	}
 	var cmd *exec.Cmd
 	switch {
 	case req.Shell:

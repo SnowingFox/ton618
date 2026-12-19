@@ -53,6 +53,8 @@ type Store interface {
 	ExpireCloudSnapshot(ctx context.Context, snapshotID string) (db.CloudSnapshotRow, error)
 	ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]db.OrphanSnapshotDelete, error)
 	ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error
+	QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error
+	CloudSnapshotRefInUse(ctx context.Context, serviceID, ref string) (bool, error)
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 

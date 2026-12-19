@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,52 @@ const (
 	// (no access, bad URL) doesn't cost every turn a clone attempt.
 	checkoutRetryAfter = 5 * time.Minute
 )
+
+// checkoutRetryBackoff is the pause before the one retry of a sandbox clone or fetch that hit a
+// transient network error (TON-212); tests shorten it.
+var checkoutRetryBackoff = 2 * time.Second
+
+// reTransientGit matches git and transport errors worth one more try: a relay or proxy that
+// dropped the connection or answered 5xx. Auth and missing-repository errors never retry
+// (transientGitError checks them first).
+var reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|connection reset|reset by peer|timed out|rpc failed|unexpected disconnect|transfer closed|returned error: 50[0234]|unexpected eof`)
+
+// transientGitError reports whether a clone or fetch failure is worth one retry. Never an
+// authentication failure or a missing repository or branch, and never a clone that ran out its
+// own time budget (that would just wait as long again).
+func transientGitError(err error) bool {
+	if err == nil || errors.Is(err, target.ErrCloneTimeout) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	msg := err.Error()
+	if reAuthFailed.MatchString(msg) || reNotFound.MatchString(msg) || reDiskFull.MatchString(msg) {
+		return false
+	}
+	return reTransientGit.MatchString(msg)
+}
+
+// sleepCtx waits d, false when ctx ended first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// withRetryNote adds the muted "retried once" note to a step detail (TON-212).
+func withRetryNote(detail string, retried bool) string {
+	if !retried {
+		return detail
+	}
+	if strings.TrimSpace(detail) == "" {
+		return "retried once"
+	}
+	return detail + " · retried once"
+}
 
 // ProjectCheckoutPath is where a project's repository lives on a target: project.Cwd on the
 // project's own target, /workspace/<name> on a cloud machine (name = the project name made
@@ -154,6 +201,9 @@ type checkoutOptions struct {
 	recorded string
 	token    string
 	progress checkoutProgress
+	// retry: a clone or fetch that fails on a transient network error is tried once more after
+	// checkoutRetryBackoff (sandboxes: injection and prebuild, TON-212).
+	retry bool
 }
 
 // checkoutResult is where a checkout ended up.
@@ -162,6 +212,8 @@ type checkoutResult struct {
 	// legacy: an existing checkout at the pre-workbench location, kept in place.
 	legacy bool
 	cloned bool
+	// retried: the clone or fetch needed its one retry (set on failure too).
+	retried bool
 }
 
 // ensureProjectCheckoutOnTarget makes sure the project's repository is checked out on a target
@@ -185,26 +237,34 @@ func (c *Coordinator) ensureProjectCheckoutWithProgress(ctx context.Context, exe
 // captain's turn runs without its checkout when it fails (TON-140), so it backs off even though
 // it shows progress; Retry (forgetCheckoutFailure) clears the failure.
 func (c *Coordinator) ensureProjectCheckoutBackoff(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID string, progress checkoutProgress, backoff bool) (string, error) {
+	res, err := c.ensureProjectCheckoutResult(ctx, execTarget, tgtCfg, project, workspaceID, progress, backoff)
+	return res.path, err
+}
+
+// ensureProjectCheckoutResult is ensureProjectCheckoutBackoff with the whole result: a sandbox's
+// injection and prebuild show when the clone or fetch needed its retry (TON-212). A cached
+// result never reports a retry.
+func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, project protocol.Project, workspaceID string, progress checkoutProgress, backoff bool) (checkoutResult, error) {
 	repoURL := strings.TrimSpace(project.RepoURL)
 	if execTarget == nil || repoURL == "" {
-		return "", errors.New("project has no repository to check out")
+		return checkoutResult{}, errors.New("project has no repository to check out")
 	}
 	key := checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)
 	useCached := func(e checkoutEntry) bool {
 		return e.err == nil || (backoff && time.Since(e.at) < checkoutRetryAfter)
 	}
 	if e, ok := c.checkouts.get(key); ok && useCached(e) {
-		return e.path, e.err
+		return checkoutResult{path: e.path}, e.err
 	}
 	unlock := c.checkouts.locks.lock(tgtCfg.ID + "\x00" + project.ID)
 	defer unlock()
 	if e, ok := c.checkouts.get(key); ok && useCached(e) {
-		return e.path, e.err
+		return checkoutResult{path: e.path}, e.err
 	}
 
 	device := !remoteTarget(tgtCfg)
 	store, _ := c.store.(CheckoutStore)
-	opts := checkoutOptions{device: device, progress: progress}
+	opts := checkoutOptions{device: device, progress: progress, retry: isCloudTarget(tgtCfg)}
 	if device && store != nil {
 		if p, _, err := store.GetProjectCheckoutPath(ctx, project.ID, tgtCfg.ID); err == nil {
 			opts.recorded = p
@@ -221,7 +281,7 @@ func (c *Coordinator) ensureProjectCheckoutBackoff(ctx context.Context, execTarg
 	who := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID)
 	if err != nil {
 		log.Printf("target %s: project %s checkout failed: %v", who, project.Name, err)
-		return "", err
+		return checkoutResult{retried: res.retried}, err
 	}
 	if device && store != nil && (res.path != opts.recorded || res.legacy) {
 		if perr := store.PutProjectCheckoutPath(context.WithoutCancel(ctx), project.ID, tgtCfg.ID, res.path, res.legacy); perr != nil {
@@ -236,7 +296,7 @@ func (c *Coordinator) ensureProjectCheckoutBackoff(ctx context.Context, execTarg
 	default:
 		log.Printf("target %s: project %s checked out at %s", who, project.Name, res.path)
 	}
-	return res.path, nil
+	return res, nil
 }
 
 // forgetCheckoutFailure drops a cached checkout failure so the next attempt runs now (Retry).
@@ -329,8 +389,8 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		if pr.state == "present" && sameRepoURL(pr.origin, repoURL) {
 			opts.progress.report(protocol.CheckoutPhasePreparing, "Fetching", nil)
 			path := firstNonEmptyStr(pr.path, pr.dest)
-			fetchCheckout(ctx, tgt, path)
-			return checkoutResult{path: path, legacy: pr.kind == candLegacy}, nil
+			retried := fetchCheckout(ctx, tgt, path, opts.retry, opts.progress)
+			return checkoutResult{path: path, legacy: pr.kind == candLegacy, retried: retried}, nil
 		}
 	}
 	// Otherwise clone into the first free new-location candidate.
@@ -361,11 +421,11 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		return checkoutResult{}, &checkoutOccupiedError{strings.Join(reasons, "; ")}
 	}
 	opts.progress.report(protocol.CheckoutPhaseCloning, "", nil)
-	path, err := cloneCheckout(ctx, tgt, repoURL, dest, strings.TrimSpace(project.DefaultBranch), opts.token, opts.progress)
+	path, retried, err := cloneCheckout(ctx, tgt, repoURL, dest, strings.TrimSpace(project.DefaultBranch), opts.token, opts.progress, opts.retry)
 	if err != nil {
-		return checkoutResult{}, err
+		return checkoutResult{retried: retried}, err
 	}
-	return checkoutResult{path: path, cloned: true}, nil
+	return checkoutResult{path: path, cloned: true, retried: retried}, nil
 }
 
 type candidateKind int
@@ -475,8 +535,29 @@ func projectCheckoutAltName(project protocol.Project) string {
 	return projectCheckoutName(project) + "-" + checkoutIDSuffix(project)
 }
 
-// fetchCheckout refreshes origin's refs so new worktrees start from the remote tip. Best effort.
-func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path string) {
+// fetchCheckout refreshes origin's refs so new worktrees start from the remote tip. Best effort:
+// a failure leaves the checkout as is. With retry, a transient network failure is tried once
+// more after checkoutRetryBackoff (TON-212). Reports whether it retried.
+func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path string, retry bool, progress checkoutProgress) (retried bool) {
+	for {
+		err := fetchOnce(ctx, tgt, path)
+		if err == nil {
+			return retried
+		}
+		if !retry || retried || ctx.Err() != nil || !transientGitError(err) {
+			log.Printf("git fetch in %s failed (using the checkout as is): %v", path, err)
+			return retried
+		}
+		log.Printf("git fetch in %s failed, retrying once: %v", path, err)
+		progress.report(protocol.CheckoutPhasePreparing, "Fetch failed on a network error; retrying", nil)
+		if !sleepCtx(ctx, checkoutRetryBackoff) {
+			return retried
+		}
+		retried = true
+	}
+}
+
+func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) error {
 	fctx, cancel := context.WithTimeout(ctx, checkoutFetchTimeout)
 	defer cancel()
 	res, err := tgt.ExecOnce(fctx, target.ExecRequest{
@@ -486,18 +567,20 @@ func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path string)
 		Env:     map[string]string{"GIT_TERMINAL_PROMPT": "0"},
 		Timeout: checkoutFetchTimeout,
 	})
-	if err != nil || res == nil || res.ExitCode != 0 {
-		msg := ""
-		if err != nil {
-			msg = err.Error()
-		} else {
-			msg = execFailure(res)
-		}
-		log.Printf("git fetch in %s failed (using the checkout as is): %s", path, msg)
+	switch {
+	case fctx.Err() != nil && ctx.Err() == nil:
+		return fmt.Errorf("git fetch timed out after %s", checkoutFetchTimeout)
+	case err != nil:
+		return err
+	case res == nil || res.ExitCode != 0:
+		return errors.New(execFailure(res))
 	}
+	return nil
 }
 
-func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch, token string, progress checkoutProgress) (string, error) {
+// cloneCheckout clones repoURL into dest. With retry, a transient network failure is tried once
+// more after checkoutRetryBackoff (TON-212); retried says it was, on failure too.
+func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch, token string, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
 	var last time.Time
 	onProgress := func(p target.CloneProgress) {
 		// git redraws many times a second: forward at most ~4 updates/s, always the 100%.
@@ -507,17 +590,29 @@ func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, des
 		last = time.Now()
 		progress.report(protocol.CheckoutPhaseCloning, p.Step, p.Percent)
 	}
+	clone := func(req target.CloneRequest) (string, error) {
+		path, err := target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
+		if err != nil && retry && !retried && ctx.Err() == nil && transientGitError(err) {
+			log.Printf("git clone of %s failed, retrying once: %v", repoURL, err)
+			progress.report(protocol.CheckoutPhaseCloning, "Clone failed on a network error; retrying", nil)
+			if sleepCtx(ctx, checkoutRetryBackoff) {
+				retried = true
+				path, err = target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
+			}
+		}
+		return path, err
+	}
 	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Token: token, Timeout: checkoutCloneTimeout}
-	path, err := target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
+	path, err = clone(req)
 	if err != nil && branch != "" && ctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
 		// The project's default branch is gone upstream: take the remote's default instead.
 		req.Branch = ""
-		path, err = target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
+		path, err = clone(req)
 	}
 	if err != nil {
-		return "", fmt.Errorf("clone %s into %s: %w", repoURL, dest, err)
+		return "", retried, fmt.Errorf("clone %s into %s: %w", repoURL, dest, err)
 	}
-	return path, nil
+	return path, retried, nil
 }
 
 // sameRepoURL reports whether two git remote URLs name the same repository, ignoring scheme,

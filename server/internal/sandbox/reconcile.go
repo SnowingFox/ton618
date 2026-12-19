@@ -314,16 +314,66 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 			}
 		}
 	}
-	// Refs owed a delete after their row expired.
-	if dels, err := s.db.ListOrphanSnapshotDeletes(ctx, 100); err == nil {
-		for _, d := range dels {
-			err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
-			if err != nil {
-				s.logf("cloud: delete expired snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts+1, err)
-			}
-			_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, err == nil, errString(err))
-		}
+	s.deleteOrphanSnapshots(ctx)
+}
+
+// deleteOrphanSnapshots deletes refs owed a delete after their row went (expired, or released
+// with the last project on its repository: TON-212) at their services. Every reconcile pass
+// retries what is left until the service confirms; a ref a rebuilt row holds again is no longer
+// owed.
+func (s *Service) deleteOrphanSnapshots(ctx context.Context) {
+	dels, err := s.db.ListOrphanSnapshotDeletes(ctx, 100)
+	if err != nil {
+		return
 	}
+	for _, d := range dels {
+		if used, err := s.db.CloudSnapshotRefInUse(ctx, d.ServiceID, d.Ref); err != nil || used {
+			if used {
+				_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, true, "")
+			}
+			continue
+		}
+		err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
+		if err != nil {
+			s.logf("cloud: delete snapshot %s on %s (attempt %d): %v", d.Ref, d.ServiceID, d.Attempts+1, err)
+		}
+		_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, err == nil, errString(err))
+	}
+}
+
+// DeleteReleasedSnapshots makes a first attempt at the queued snapshot deletes now, in the
+// background, instead of waiting for the next reconcile pass (a project was just deleted or moved
+// to another repository, TON-212). Best effort: whatever fails stays queued for the reconciler.
+func (s *Service) DeleteReleasedSnapshots() {
+	if s == nil || s.db == nil {
+		return
+	}
+	select {
+	case <-s.stop:
+		return
+	default:
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		go func() {
+			select {
+			case <-s.stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		// One pass at a time across servers: the reconcile lock (always runs without one, in tests).
+		if l, ok := s.db.(ReconcileLocker); ok {
+			if _, err := l.WithCloudReconcileLock(ctx, s.deleteOrphanSnapshots); err != nil && ctx.Err() == nil {
+				s.logf("cloud: snapshot deletes: %v", err)
+			}
+			return
+		}
+		s.deleteOrphanSnapshots(ctx)
+	}()
 }
 
 func firstTime(ts ...*time.Time) *time.Time {

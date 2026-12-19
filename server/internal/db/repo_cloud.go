@@ -1257,6 +1257,12 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 		if r.OtherRepoCommits == nil {
 			other = []byte("{}")
 		}
+		// Named snapshots reuse "<name>:<tag>" per (workspace, repo, branch): a project deleted
+		// and added back rebuilds the very ref its released row queued for deletion (TON-212).
+		// The new build owns that ref now, so the queued delete must not take it.
+		if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE service_id = $1 AND ref = $2`, r.ServiceID, r.SnapshotRef); err != nil {
+			return "", err
+		}
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
 			snapshot_ref = $6, snapshot_at = $7, snapshot_bytes = $8, source_commit = $9, other_repo_commits = $10, inputs_hash = $11,
 			build_log = $12, error = '', build_finished_at = $13, pending_deletes = $14, build_sandbox_id = '', last_used_at = $13,
@@ -1318,20 +1324,113 @@ func (d *DB) ExpireCloudSnapshot(ctx context.Context, snapshotID string) (CloudS
 	if err != nil {
 		return CloudSnapshotRow{}, err
 	}
-	refs := append([]CloudSnapshotDelete(nil), row.PendingDeletes...)
-	if row.SnapshotRef != "" {
-		refs = append(refs, CloudSnapshotDelete{ServiceID: row.ServiceID, Ref: row.SnapshotRef})
-	}
-	for _, r := range refs {
-		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO NOTHING`, row.WorkspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
-			return CloudSnapshotRow{}, err
-		}
+	if err := queueSnapshotDeletesTx(ctx, tx, row.WorkspaceID, snapshotRefs(row)); err != nil {
+		return CloudSnapshotRow{}, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshots WHERE id = $1`, snapshotID); err != nil {
 		return CloudSnapshotRow{}, err
 	}
 	return row, tx.Commit(ctx)
+}
+
+// snapshotRefs is every provider snapshot a row holds: its pending deletes and its current ref.
+func snapshotRefs(row CloudSnapshotRow) []CloudSnapshotDelete {
+	refs := append([]CloudSnapshotDelete(nil), row.PendingDeletes...)
+	if row.SnapshotRef != "" {
+		refs = append(refs, CloudSnapshotDelete{ServiceID: row.ServiceID, Ref: row.SnapshotRef})
+	}
+	return refs
+}
+
+// queueSnapshotDeletesTx records refs owed a provider delete after their row goes.
+func queueSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, workspaceID string, refs []CloudSnapshotDelete) error {
+	for _, r := range refs {
+		if r.Ref == "" {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO NOTHING`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// releaseCloudSnapshotsTx removes a repository's snapshot rows once no project of the workspace
+// uses it anymore (TON-212: its last project was deleted, or moved to another repository), and
+// queues their refs in cloud_snapshot_deletes; the reconciler deletes them at their services,
+// retrying until they are gone. Snapshots are keyed by repository and shared by every project on
+// it, so they stay while another project still uses the repository. Runs after the project
+// change, in its transaction. Returns how many rows went.
+func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, repoURL string) (int, error) {
+	repo := protocol.NormalizeRepoRemote(repoURL)
+	if repo == "" || workspaceID == "" {
+		return 0, nil
+	}
+	urls, err := tx.Query(ctx, `SELECT repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	used := false
+	for urls.Next() {
+		var u string
+		if err := urls.Scan(&u); err != nil {
+			urls.Close()
+			return 0, err
+		}
+		if protocol.NormalizeRepoRemote(u) == repo {
+			used = true
+		}
+	}
+	urls.Close()
+	if err := urls.Err(); err != nil || used {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.workspace_id = $1 AND c.repo = $2 FOR UPDATE OF c`, workspaceID, repo)
+	if err != nil {
+		return 0, err
+	}
+	var refs []CloudSnapshotDelete
+	n := 0
+	for rows.Next() {
+		row, err := scanCloudSnapshot(rows)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		refs = append(refs, snapshotRefs(row)...)
+		n++
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || n == 0 {
+		return 0, err
+	}
+	if err := queueSnapshotDeletesTx(ctx, tx, workspaceID, refs); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshots WHERE workspace_id = $1 AND repo = $2`, workspaceID, repo); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// QueueOrphanSnapshotDelete records one provider snapshot owed a delete whose row is already gone
+// (a build that finished after its project was deleted).
+func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error {
+	if strings.TrimSpace(ref) == "" {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref)
+		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO NOTHING`, workspaceID, serviceID, ref)
+	return err
+}
+
+// CloudSnapshotRefInUse reports whether a live snapshot row holds ref on serviceID (a queued
+// delete of it must wait: the key was rebuilt under the same name).
+func (d *DB) CloudSnapshotRefInUse(ctx context.Context, serviceID, ref string) (bool, error) {
+	var used bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_snapshots WHERE service_id = $1 AND snapshot_ref = $2)`, serviceID, ref).Scan(&used)
+	return used, err
 }
 
 // OrphanSnapshotDelete is a provider snapshot owed a delete after its row was removed.
@@ -1344,7 +1443,8 @@ type OrphanSnapshotDelete struct {
 	LastError   string
 }
 
-// ListOrphanSnapshotDeletes returns refs from expired rows still to delete.
+// ListOrphanSnapshotDeletes returns refs whose rows are gone (expired, or released with their
+// last project) still to delete.
 func (d *DB) ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]OrphanSnapshotDelete, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, workspace_id, service_id, ref, attempts, last_error FROM cloud_snapshot_deletes ORDER BY id LIMIT $1`, limit)
 	if err != nil {
