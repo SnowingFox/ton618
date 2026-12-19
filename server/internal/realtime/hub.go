@@ -256,8 +256,8 @@ func isViewOnly(ctx context.Context) bool {
 	return v
 }
 
-// IsViewOnly reports whether the WebSocket upgrade context was marked read-only (e.g. an API key
-// without the threads scope, or a turn token).
+// IsViewOnly reports whether the WebSocket upgrade context was marked read-only by auth middleware
+// (e.g. an API key without the threads scope, or a turn token).
 func IsViewOnly(ctx context.Context) bool { return isViewOnly(ctx) }
 
 type scopeKey struct{}
@@ -300,7 +300,7 @@ func revalidatorFromContext(ctx context.Context) Revalidator {
 	return fn
 }
 
-// RevalidatorFromContext returns the periodic credential re-check attached by wsAuthMiddleware.
+// RevalidatorFromContext returns the periodic credential re-check attached by wsAuthMiddleware, if any.
 func RevalidatorFromContext(ctx context.Context) Revalidator { return revalidatorFromContext(ctx) }
 
 type credentialKey struct{}
@@ -317,7 +317,8 @@ func credentialFromContext(ctx context.Context) string {
 	return v
 }
 
-// CredentialFromContext returns the credential tag attached by wsAuthMiddleware.
+// CredentialFromContext returns the credential tag (API key or session chain) attached to a
+// WebSocket upgrade context by wsAuthMiddleware, if any.
 func CredentialFromContext(ctx context.Context) string { return credentialFromContext(ctx) }
 
 // APIKeyCredential names the sockets opened with API key id (see WithCredential).

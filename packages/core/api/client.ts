@@ -18,6 +18,7 @@ import type {
   CloudAdminOverview,
   CloudApplyResult,
   CloudConfig,
+  CloudDesktopSession,
   CloudFolderCopyInfo,
   CloudThreadUsage,
   ThreadCloudChanges,
@@ -3595,11 +3596,33 @@ export class Ton618ApiClient {
     return asArray<CloudFolderCopyInfo>(data?.copies);
   }
 
-  /** Wake a cloud thread's sleeping sandbox or start a fresh one for interactive Shell / Desktop. */
+  /** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */
   wakeThreadSandbox(threadId: string): Promise<CloudSandbox> {
     return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: {} });
   }
 
+  /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
+  startCloudSandboxDesktop(
+    id: string,
+    opts?: { width?: number; height?: number },
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/start`, {
+      method: "POST",
+      body: opts ?? {},
+    });
+  }
+
+  /** Resize a running cloud machine's remote desktop to match the pane dimensions (TON-225). */
+  resizeCloudSandboxDesktop(
+    id: string,
+    width: number,
+    height: number,
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/resize`, {
+      method: "POST",
+      body: { width, height },
+    });
+  }
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
     return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
   }

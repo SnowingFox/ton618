@@ -132,18 +132,48 @@ export function withWsWorkspace(
   return `${url}${sep}workspaceId=${encodeURIComponent(workspaceId)}`;
 }
 
+export interface CloudSandboxWsOptions {
+  params?: Record<string, string | number | undefined>;
+  getAuthToken?: () => string | null | undefined;
+  getWorkspaceId?: () => string | null | undefined;
+}
+
 /**
- * Build an authenticated WebSocket URL for interactive cloud sandbox bridges
- * (`/ws/cloud/sandboxes/{id}/shell` or `/desktop`).
+ * Build the authenticated WebSocket URL for an interactive cloud sandbox session
+ * (`/ws/cloud/sandboxes/{id}/shell` or `/ws/cloud/sandboxes/{id}/desktop`).
  */
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "shell" | "desktop",
+  opts?: CloudSandboxWsOptions,
+): string;
 export function buildCloudSandboxWsUrl(
   wsBaseUrl: string,
   sandboxId: string,
   kind: "shell" | "desktop",
   params?: Record<string, string | number | undefined>,
   getAuthToken?: () => string | null | undefined,
-  getWorkspaceId: () => string | null | undefined = getActiveWorkspaceId,
+  getWorkspaceId?: () => string | null | undefined,
+): string;
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "shell" | "desktop",
+  paramsOrOpts?: Record<string, string | number | undefined> | CloudSandboxWsOptions,
+  getAuthTokenArg?: () => string | null | undefined,
+  getWorkspaceIdArg?: () => string | null | undefined,
 ): string {
+  const isOpts =
+    paramsOrOpts !== undefined &&
+    getAuthTokenArg === undefined &&
+    getWorkspaceIdArg === undefined &&
+    ("getAuthToken" in paramsOrOpts || "getWorkspaceId" in paramsOrOpts || "params" in paramsOrOpts);
+  const opts = isOpts ? (paramsOrOpts as CloudSandboxWsOptions) : undefined;
+  const params = isOpts ? opts?.params : (paramsOrOpts as Record<string, string | number | undefined> | undefined);
+  const getAuthToken = isOpts ? opts?.getAuthToken : getAuthTokenArg;
+  const getWorkspaceId = (isOpts ? opts?.getWorkspaceId : getWorkspaceIdArg) ?? getActiveWorkspaceId;
+
   const base = normalizeWsBaseUrl(wsBaseUrl);
   const qs = new URLSearchParams();
   if (params) {

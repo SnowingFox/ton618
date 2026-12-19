@@ -551,6 +551,24 @@ export function cloudTimeline(
         detail = dataString(d, "error");
         tone = "error";
         break;
+      case "desktop_opened":
+        label = "Desktop connected";
+        detail = join(byYou, d?.view_only === true ? "view only" : undefined);
+        break;
+      case "desktop_closed":
+        label = "Desktop disconnected";
+        detail = join(byYou, secs(dataNumber(d, "duration_ms", "durationMs")));
+        tone = "muted";
+        break;
+      case "shell_opened":
+        label = "Shell connected";
+        detail = join(byYou, d?.view_only === true ? "view only" : undefined);
+        break;
+      case "shell_closed":
+        label = "Shell disconnected";
+        detail = join(byYou, secs(dataNumber(d, "duration_ms", "durationMs")));
+        tone = "muted";
+        break;
       default:
         label = humanize(e.type);
         tone = "muted";

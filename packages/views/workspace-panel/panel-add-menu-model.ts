@@ -1,7 +1,7 @@
 import type { WorkspacePanelTab } from "./workspace-panel-store";
 
-/** A page the `+` menu opens: a panel tab, the thread's live browser, or an interactive cloud shell. */
-export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "shell";
+/** A page the `+` menu opens: a panel tab, the thread's live browser, or an interactive cloud shell/desktop. */
+export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "shell" | "desktop";
 
 export interface PanelAddMenuEntry {
   id: PanelAddMenuPage;
@@ -21,6 +21,8 @@ export interface PanelAddMenuInput {
   browserAvailable: boolean;
   /** Cloud sandbox supports interactive PTY shell (TON-224; provider capability gated). */
   shellAvailable?: boolean;
+  /** Cloud thread whose provider supports on-demand remote desktop (TON-225). */
+  desktopAvailable?: boolean;
 }
 
 /** Tabs that cannot be closed: once in the strip they never need a menu row. */
@@ -40,6 +42,7 @@ export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry
   const subagents = input.subagentCount > 0 ? [withCount("subagent", input.subagentCount)] : [];
   const changes = input.hasCheckout ? [withCount("changes", input.changedCount)] : [];
   const shell = input.shellAvailable ? [{ id: "shell" as const }] : [];
+  const desktop = input.desktopAvailable ? [{ id: "desktop" as const }] : [];
   const entries: PanelAddMenuEntry[] = input.isBot
     ? [
         { id: "automations" },
@@ -48,6 +51,7 @@ export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry
         { id: "files" },
         ...changes,
         ...shell,
+        ...desktop,
         { id: "setup" },
       ]
     : [
@@ -58,6 +62,7 @@ export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry
         ...changes,
         withCount("prs", input.openPRCount),
         ...shell,
+        ...desktop,
         ...(input.browserAvailable ? [{ id: "browser" as const }] : []),
       ];
   return entries.filter((e) => !(RESIDENT_TABS.includes(e.id) && input.visibleTabs.includes(e.id)));

@@ -11,11 +11,21 @@ package sandbox
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base32"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+)
+
+const (
+	// DefaultDesktopPort is the sandbox port websockify listens on for VNC-over-WebSocket traffic.
+	DefaultDesktopPort = 6080
+	// DesktopCommand is the on-demand launcher script installed in desktop-capable sandbox templates.
+	DesktopCommand = "/usr/local/bin/ton618-desktop"
+	// DefaultDesktopWSPath is the canonical WebSocket path on the sandbox's websockify port.
+	DefaultDesktopWSPath = "/websockify"
 )
 
 // ProviderID names a provider type.
@@ -73,7 +83,7 @@ func ValidHostname(s string) bool {
 	return true
 }
 
-// Capabilities tell the service which lifecycle strategy and interactive features are available.
+// Capabilities tell the service which lifecycle strategy and interactive features a provider supports.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -85,7 +95,7 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
-	// Interactive & template capabilities (TON-223):
+	// Interactive & template capabilities (TON-223/224/225):
 	// PTY: interactive terminal sessions via envd (gates the Shell tab).
 	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).
 	// Ports: provider routes HTTP/WebSocket traffic to exposed sandbox ports (<port>-<id>.<domain> or E2b-Sandbox-Port).
@@ -158,9 +168,10 @@ type Info struct {
 
 // Conn is how the service reaches a sandbox after Create/Connect.
 type Conn struct {
-	Ref         string
-	Domain      string
-	AccessToken string // never sent to browsers; sealed at rest
+	Ref                string
+	Domain             string
+	AccessToken        string // envd token; never sent to browsers; sealed at rest
+	TrafficAccessToken string // non-envd port routing token (e2b-traffic-access-token); never sent to browsers
 }
 
 // ExecSpec runs a command in a sandbox.
@@ -424,4 +435,47 @@ type PTYRunner interface {
 	StartPTY(ctx context.Context, meta CallMeta, c Conn, spec PTYSpec) (PTYSession, error)
 	// ConnectPTY reattaches to an existing PTY process by PID or tag.
 	ConnectPTY(ctx context.Context, meta CallMeta, c Conn, pid uint32, tag string) (PTYSession, error)
+}
+
+// PortTarget describes how the server dials an exposed port inside a sandbox (HTTP or WebSocket).
+type PortTarget struct {
+	URL       string      // http(s)://... or ws(s)://...
+	Headers   http.Header // provider routing & traffic auth headers
+	TLSConfig *tls.Config // custom CA trust when configured on the provider
+}
+
+// PortRouter is implemented by drivers with Capabilities.Ports: resolves how the server reaches
+// a port listening inside a sandbox (e.g. E2B <port>-<id>.<domain> or SandboxURL header routing).
+type PortRouter interface {
+	PortTarget(c Conn, meta CallMeta, port int, path string, websocket bool) (PortTarget, error)
+}
+
+// DesktopStatus describes an on-demand remote desktop session inside a sandbox.
+type DesktopStatus struct {
+	Running bool   `json:"running"`
+	Display string `json:"display,omitempty"`
+	VNCPort int    `json:"vncPort,omitempty"`
+	WSPort  int    `json:"wsPort"`
+	WSPath  string `json:"wsPath"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+}
+
+// DesktopStarter is an optional interface for drivers (such as the local fake provider) that manage
+// a desktop stack directly rather than invoking DesktopCommand via Exec.
+type DesktopStarter interface {
+	StartDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
+}
+
+// DesktopResizer is an optional interface for drivers that handle remote desktop resize directly.
+type DesktopResizer interface {
+	ResizeDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+}
+
+// CapabilityDisabler is implemented by drivers that can disable a capability at runtime when a
+// live operation reveals the endpoint doesn't support it (e.g. a proxy stripping WebSocket
+// upgrades and returning 404/426).
+type CapabilityDisabler interface {
+	MarkCapabilityUnsupported(capability string)
 }

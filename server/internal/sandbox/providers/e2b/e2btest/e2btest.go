@@ -73,6 +73,11 @@ type Options struct {
 	Root string
 	// Clock overrides time.Now (tests).
 	Clock func() time.Time
+	// Desktop reports capabilities.desktop on template alias lookups and mocks ton618-desktop in ExecRecord.
+	Desktop bool
+	// PortHandler handles traffic routed to non-envd ports (E2b-Sandbox-Port != 49983) after
+	// verifying e2b-traffic-access-token.
+	PortHandler func(w http.ResponseWriter, r *http.Request, sb *Sandbox, port int)
 }
 
 // Request is one recorded call.
@@ -99,10 +104,12 @@ type Sandbox struct {
 	AutoPause   bool
 	AutoMemory  bool
 	Retention   time.Duration
-	PausedAt    time.Time
-	PauseMode   string
-	AccessToken string
-	Dir         string
+	PausedAt           time.Time
+	PauseMode          string
+	AccessToken        string
+	TrafficAccessToken string
+	DesktopRunning     bool
+	Dir                string
 	Execs       [][]string
 	procs       []*exec.Cmd
 	nextPTY     uint32
@@ -337,6 +344,12 @@ func routeKey(method, path string) string {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	// Non-envd sandbox port routing (e.g. port 6080 VNC websocket): enforce e2b-traffic-access-token
+	// before upgrading/forwarding, matching e2bd's proxySandbox behavior.
+	if portHdr := strings.TrimSpace(r.Header.Get("E2b-Sandbox-Port")); portHdr != "" && portHdr != "49983" {
+		s.proxyPort(w, r, portHdr)
+		return
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, RequestID: r.Header.Get("X-Request-Id"),
@@ -401,6 +414,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.templateAlias(w, strings.TrimPrefix(r.URL.Path, "/templates/aliases/"))
 	case r.Method == http.MethodDelete && r.URL.Path == "/templates/tags":
 		s.deleteTags(w, body)
+	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"templateID": parts[2],
+			"public":     false,
+			"capabilities": map[string]any{
+				"desktop":     s.opts.Desktop,
+				"desktopPort": 6080,
+			},
+		})
 	case len(parts) >= 2 && len(parts) <= 3 && parts[0] == "templates" && r.Method == http.MethodDelete:
 		s.deleteSnapshot(w, strings.TrimPrefix(r.URL.Path, "/templates/"))
 	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "metrics" && r.Method == http.MethodGet:
@@ -428,6 +450,7 @@ func (s *Server) detail(sb *Sandbox) map[string]any {
 		"templateID": sb.TemplateID, "sandboxID": sb.ID, "clientID": "fake", "startedAt": sb.StartedAt.UTC().Format(time.RFC3339Nano),
 		"endAt": sb.EndAt.UTC().Format(time.RFC3339Nano), "cpuCount": sb.CPU, "memoryMB": sb.MemoryMB, "diskSizeMB": 40960,
 		"state": sb.State, "envdVersion": "0.5.0", "metadata": sb.Metadata, "envdAccessToken": sb.AccessToken,
+		"trafficAccessToken": sb.TrafficAccessToken,
 		"pausedRetentionSeconds": nil, "expiresAt": nil,
 	}
 	if sb.State == "paused" {
@@ -472,7 +495,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, body []byte) {
 	sb := &Sandbox{ID: id, TemplateID: req.TemplateID, Hostname: hostname, State: "running", StartedAt: now,
 		EndAt: now.Add(time.Duration(maxInt(req.Timeout, 1)) * time.Second), CPU: maxInt(req.CPUCount, 2), MemoryMB: maxInt(req.MemoryMB, 512),
 		Metadata: req.Metadata, AutoPause: req.AutoPause, AutoMemory: mem, Retention: time.Duration(req.PausedRetentionSeconds) * time.Second,
-		AccessToken: "envd-" + id}
+		AccessToken: "envd-" + id, TrafficAccessToken: "traffic-" + id}
 	if s.opts.Exec == ExecSpawn {
 		sb.Dir = filepath.Join(s.opts.Root, id)
 		_ = os.MkdirAll(filepath.Join(sb.Dir, "workspace"), 0o755)
@@ -487,7 +510,42 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, body []byte) {
 
 func (s *Server) created(sb *Sandbox) map[string]any {
 	return map[string]any{"templateID": sb.TemplateID, "sandboxID": sb.ID, "clientID": "fake", "envdVersion": "0.5.0",
-		"envdAccessToken": sb.AccessToken, "cpuCount": sb.CPU, "memoryMB": sb.MemoryMB}
+		"envdAccessToken": sb.AccessToken, "trafficAccessToken": sb.TrafficAccessToken, "cpuCount": sb.CPU, "memoryMB": sb.MemoryMB}
+}
+
+func (s *Server) proxyPort(w http.ResponseWriter, r *http.Request, portHdr string) {
+	id := strings.TrimSpace(r.Header.Get("E2b-Sandbox-Id"))
+	port, err := strconv.Atoi(portHdr)
+	if id == "" || err != nil || port <= 0 || port > 65535 {
+		apiErr(w, http.StatusBadRequest, "invalid sandbox id or port")
+		return
+	}
+	s.mu.Lock()
+	sb, ok := s.sandboxes[id]
+	var cp Sandbox
+	if ok {
+		cp = *sb
+		cp.procs = nil
+	}
+	down := s.down
+	s.mu.Unlock()
+	if down {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if !ok || cp.State != "running" {
+		apiErr(w, http.StatusBadGateway, "sandbox not found or not running")
+		return
+	}
+	if cp.TrafficAccessToken != "" && r.Header.Get("e2b-traffic-access-token") != cp.TrafficAccessToken {
+		apiErr(w, http.StatusForbidden, "Missing or invalid traffic access token (header e2b-traffic-access-token)")
+		return
+	}
+	if s.opts.PortHandler == nil {
+		apiErr(w, http.StatusBadGateway, "port is not open")
+		return
+	}
+	s.opts.PortHandler(w, r, &cp, port)
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
@@ -1154,6 +1212,57 @@ func (s *Server) envdStart(w http.ResponseWriter, r *http.Request, id string, bo
 	}
 	if s.opts.Exec != ExecSpawn {
 		write(frame(0, map[string]any{"event": map[string]any{"start": map[string]any{"pid": 4242}}}))
+		if req.Process.Cmd == "/usr/local/bin/ton618-desktop" {
+			sub := ""
+			if len(req.Process.Args) > 0 {
+				sub = req.Process.Args[0]
+			}
+			if !s.opts.Desktop {
+				write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stderr": base64.StdEncoding.EncodeToString([]byte("/usr/local/bin/ton618-desktop: No such file or directory\n"))}}}))
+				write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 127, "exited": true, "status": "exit status 127"}}}))
+				write(frame(2, map[string]any{}))
+				return
+			}
+			s.mu.Lock()
+			running := false
+			if sb, ok := s.sandboxes[id]; ok {
+				if sub == "start" {
+					sb.DesktopRunning = true
+				} else if sub == "stop" {
+					sb.DesktopRunning = false
+				}
+				running = sb.DesktopRunning
+			}
+			s.mu.Unlock()
+			if sub == "status" && !running {
+				write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stdout": base64.StdEncoding.EncodeToString([]byte(`{"running":false,"wsPort":6080,"wsPath":"/websockify"}` + "\n"))}}}))
+				write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 1, "exited": true, "status": "exit status 1"}}}))
+				write(frame(2, map[string]any{}))
+				return
+			}
+			out := `{"running":true,"display":":1","vncPort":5900,"wsPort":6080,"wsPath":"/websockify","width":1440,"height":900}` + "\n"
+			if sub == "resize" {
+				if !running {
+					write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stderr": base64.StdEncoding.EncodeToString([]byte("desktop is not running\n"))}}}))
+					write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 1, "exited": true, "status": "exit status 1"}}}))
+					write(frame(2, map[string]any{}))
+					return
+				}
+				w, h := 1440, 900
+				if len(req.Process.Args) >= 2 {
+					if ws, hs, ok := strings.Cut(req.Process.Args[1], "x"); ok {
+						if wi, err := strconv.Atoi(ws); err == nil && wi > 0 {
+							w = wi
+						}
+						if hi, err := strconv.Atoi(hs); err == nil && hi > 0 {
+							h = hi
+						}
+					}
+				}
+				out = fmt.Sprintf(`{"running":true,"display":":1","vncPort":5900,"wsPort":6080,"wsPath":"/websockify","width":%d,"height":%d}`, w, h) + "\n"
+			}
+			write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stdout": base64.StdEncoding.EncodeToString([]byte(out))}}}))
+		}
 		write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 0, "exited": true, "status": "exit status 0"}}}))
 		write(frame(2, map[string]any{}))
 		return

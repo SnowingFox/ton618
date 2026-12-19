@@ -13,9 +13,15 @@ import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
   openFlowTabState,
+  closeDesktopTabState,
   closeFlowTabState,
+  parseDesktopTabId,
   parseFlowTabId,
+  desktopTabId,
+  isDesktopTabId,
   isFlowTabId,
+  openDesktopTabState,
+  replaceDesktopTabState,
   isIssueTabId,
   isShellTabId,
   isSideTabId,
@@ -582,5 +588,53 @@ describe("workspace-panel-store persistence", () => {
     const closed = closeFlowTabState(opened, "FL-3");
     expect(closed.openTabs).not.toContain("flow:FL-3");
     expect(closed.activeTab).not.toBe("flow:FL-3");
+  });
+
+  test("desktop tabs open, dedupe, re-key from pending to sandbox id, and close cleanly", () => {
+    expect(desktopTabId(" sbx_123 ")).toBe("desktop:sbx_123");
+    expect(desktopTabId("")).toBe("desktop:new");
+    expect(isDesktopTabId("desktop:sbx_123")).toBe(true);
+    expect(isDesktopTabId("desktop:")).toBe(false);
+    expect(parseDesktopTabId("desktop:sbx_123")).toBe("sbx_123");
+    expect(parseDesktopTabId("overview")).toBeNull();
+
+    let state = openDesktopTabState(DEFAULT_WORKSPACE_PANEL_MINIMAL, null);
+    expect(state.openTabs).toEqual(["overview", "desktop:new"]);
+    expect(state.activeTab).toBe("desktop:new");
+
+    // Re-key pending tab to real sandbox id once wake succeeds.
+    state = replaceDesktopTabState(state, "new", "sbx_abc");
+    expect(state.openTabs).toEqual(["overview", "desktop:sbx_abc"]);
+    expect(state.activeTab).toBe("desktop:sbx_abc");
+
+    // Opening Desktop again focuses existing tab without duplicating.
+    const again = openDesktopTabState(state, "sbx_abc");
+    expect(again).toBe(state);
+
+    // Opening Desktop with a newer sandbox id updates in place.
+    const rotated = openDesktopTabState(state, "sbx_def");
+    expect(rotated.openTabs).toEqual(["overview", "desktop:sbx_def"]);
+    expect(rotated.activeTab).toBe("desktop:sbx_def");
+
+    // Re-opening Desktop when no live sandbox exists re-keys the stale tab to pending "new".
+    const resetToNew = openDesktopTabState(rotated, null);
+    expect(resetToNew.openTabs).toEqual(["overview", "desktop:new"]);
+    expect(resetToNew.activeTab).toBe("desktop:new");
+
+    // Persistence drops transient `desktop:new` while keeping real sandbox ids.
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        bot1: {
+          activeTab: "desktop:new",
+          openTabs: ["overview", "desktop:new", "desktop:sbx_abc"],
+        },
+      },
+    });
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "desktop:sbx_abc"]);
+    expect(sanitized.bot1?.activeTab).toBe("overview");
+
+    const closed = closeDesktopTabState(rotated, "sbx_def");
+    expect(closed.openTabs).toEqual(["overview"]);
+    expect(closed.activeTab).toBe("overview");
   });
 });

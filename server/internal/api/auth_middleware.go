@@ -422,7 +422,8 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
 		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/drive"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
-		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"):
+		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"),
+		strings.HasPrefix(p, "/cloud/sandboxes/") && (strings.HasSuffix(p, "/desktop/start") || strings.HasSuffix(p, "/desktop/resize")):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
 		hasSegmentPrefix(p, "/prebuilds"), strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/environment"):

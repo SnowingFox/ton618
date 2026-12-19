@@ -1453,8 +1453,9 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 }
 
 // WakeForThread ensures a thread has a running cloud sandbox for interactive use (Shell / Desktop):
-// verifies liveness of an existing sandbox (resuming if paused, retiring & recreating if externally
-// evicted at the provider), or starts a fresh one, and sets its idle clock.
+// waits for any in-flight start/resume, verifies liveness of an existing sandbox (resuming if
+// paused, retiring & recreating if externally evicted at the provider), or starts a fresh one,
+// and sets its idle clock.
 func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Actor) (db.CloudSandboxRow, error) {
 	if req.Kind == "" {
 		req.Kind = protocol.CloudSandboxKindThread
@@ -1464,6 +1465,20 @@ func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Act
 	}
 	if s.serverWS == "" {
 		req.SkipAgentBootstrap = true
+	}
+	if req.ThreadID != "" {
+		if live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID); err == nil {
+			switch live.State {
+			case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxResuming:
+				waited, ok, werr := s.waitForInFlightSandbox(ctx, live.ID)
+				if werr != nil {
+					return db.CloudSandboxRow{}, werr
+				}
+				if ok {
+					return s.startIdleClock(ctx, waited)
+				}
+			}
+		}
 	}
 	st, err := s.Ensure(ctx, req)
 	if err != nil {

@@ -25,12 +25,18 @@ import (
 // origin checks, and TON-124 credential revocation all behave identically to /ws/threads.
 
 const (
-	cloudWSReadLimit     = 256 << 10 // 256 KiB per frame (generous for pastes / VNC)
-	cloudWSReadDeadline  = 60 * time.Second
-	cloudWSWriteDeadline = 15 * time.Second
-	cloudWSPingPeriod    = 25 * time.Second
-	cloudWSRecheckMaxErr = 3
+	cloudWSReadLimit       = 256 << 10 // 256 KiB per frame (generous for pastes / VNC)
+	cloudWSReadBufferSize  = 64 * 1024
+	cloudWSWriteBufferSize = 64 * 1024
+	cloudWSReadDeadline    = 60 * time.Second
+	cloudWSWriteDeadline   = 15 * time.Second
+	cloudWSPingPeriod      = 25 * time.Second
+	cloudWSRecheckTimeout  = 10 * time.Second
+	cloudWSRecheckMaxErr   = 3
 )
+
+// sessionCredentialPrefix matches realtime.SessionCredential ("session:").
+const cloudWSSessionCredentialPrefix = "session:"
 
 type cloudWSEntry struct {
 	workspaceID string
@@ -41,12 +47,19 @@ type cloudWSEntry struct {
 	revoke      func()
 }
 
+// cloudWSRegistry tracks active interactive cloud WebSocket sessions so API key revocation,
+// sign-out, password change, role demotion, member removal, and thread sharing changes close
+// them immediately (matching realtime.Hub).
 type cloudWSRegistry struct {
 	mu      sync.Mutex
 	entries map[*cloudWSEntry]struct{}
 }
 
 func (r *cloudWSRegistry) add(e *cloudWSEntry) func() {
+	e.workspaceID = strings.TrimSpace(e.workspaceID)
+	e.userID = strings.TrimSpace(e.userID)
+	e.threadID = strings.TrimSpace(e.threadID)
+	e.credential = strings.TrimSpace(e.credential)
 	r.mu.Lock()
 	if r.entries == nil {
 		r.entries = map[*cloudWSEntry]struct{}{}
@@ -60,6 +73,21 @@ func (r *cloudWSRegistry) add(e *cloudWSEntry) func() {
 	}
 }
 
+func (r *cloudWSRegistry) register(
+	workspaceID, userID, credential, threadID string,
+	recheck func(ctx context.Context) error,
+	revoke func(),
+) func() {
+	return r.add(&cloudWSEntry{
+		workspaceID: workspaceID,
+		userID:      userID,
+		credential:  credential,
+		threadID:    threadID,
+		recheck:     recheck,
+		revoke:      revoke,
+	})
+}
+
 func (r *cloudWSRegistry) disconnectCredential(credential string) int {
 	credential = strings.TrimSpace(credential)
 	if credential == "" {
@@ -70,6 +98,7 @@ func (r *cloudWSRegistry) disconnectCredential(credential string) int {
 	for e := range r.entries {
 		if e.credential == credential {
 			targets = append(targets, e)
+			delete(r.entries, e)
 		}
 	}
 	r.mu.Unlock()
@@ -91,6 +120,7 @@ func (r *cloudWSRegistry) disconnectUser(workspaceID, userID string) int {
 	for e := range r.entries {
 		if e.workspaceID == workspaceID && e.userID == userID {
 			targets = append(targets, e)
+			delete(r.entries, e)
 		}
 	}
 	r.mu.Unlock()
@@ -112,8 +142,9 @@ func (r *cloudWSRegistry) disconnectUserSessions(userID, keepCredential string) 
 	r.mu.Lock()
 	var targets []*cloudWSEntry
 	for e := range r.entries {
-		if e.userID == userID && strings.HasPrefix(e.credential, "session:") && e.credential != keepCredential {
+		if e.userID == userID && strings.HasPrefix(e.credential, cloudWSSessionCredentialPrefix) && e.credential != keepCredential {
 			targets = append(targets, e)
+			delete(r.entries, e)
 		}
 	}
 	r.mu.Unlock()
@@ -135,20 +166,20 @@ func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string) in
 	r.mu.Lock()
 	var targets []*cloudWSEntry
 	for e := range r.entries {
-		if e.threadID == threadID {
+		if e.threadID == threadID && e.recheck != nil {
 			targets = append(targets, e)
 		}
 	}
 	r.mu.Unlock()
 	closed := 0
 	for _, e := range targets {
-		if e.recheck == nil {
-			continue
-		}
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := e.recheck(rctx)
 		cancel()
 		if errors.Is(err, realtime.ErrAccessRevoked) {
+			r.mu.Lock()
+			delete(r.entries, e)
+			r.mu.Unlock()
 			if e.revoke != nil {
 				e.revoke()
 			}
@@ -161,16 +192,29 @@ func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string) in
 // mountCloudWSRoutes mounts interactive sandbox WebSocket endpoints behind wsAuthMiddleware.
 func (s *Server) mountCloudWSRoutes(ws chi.Router) {
 	ws.Get("/ws/cloud/sandboxes/{id}/shell", s.handleCloudSandboxShellWS)
+	ws.Get("/ws/cloud/sandboxes/{id}/desktop", s.handleCloudDesktopWS)
 }
 
-// cloudWSUpgrader returns a gorilla/websocket Upgrader using the same origin policy as realtime.Hub.
+// cloudWSUpgrader returns a gorilla/websocket Upgrader using the server's WebSocket origin policy.
 func (s *Server) cloudWSUpgrader(subprotocols ...string) websocket.Upgrader {
+	var clean []string
+	for _, p := range subprotocols {
+		if p = strings.TrimSpace(p); p != "" {
+			clean = append(clean, p)
+		}
+	}
 	return websocket.Upgrader{
-		ReadBufferSize:  8192,
-		WriteBufferSize: 8192,
-		Subprotocols:    subprotocols,
+		ReadBufferSize:  cloudWSReadBufferSize,
+		WriteBufferSize: cloudWSWriteBufferSize,
+		Subprotocols:    clean,
 		CheckOrigin: config.WebSocketOriginChecker(func() string {
-			return s.cfg.PublicURL
+			if s.cfg.AllowedOrigins == "" {
+				return s.cfg.PublicURL
+			}
+			if s.cfg.PublicURL == "" {
+				return s.cfg.AllowedOrigins
+			}
+			return s.cfg.PublicURL + "," + s.cfg.AllowedOrigins
 		}),
 	}
 }
@@ -184,7 +228,7 @@ func (s *Server) cloudWSUpgrader(subprotocols ...string) websocket.Upgrader {
 //   - Non-thread sandboxes (e.g. prebuild) are restricted to the sandbox owner or workspace admins.
 func (s *Server) authorizeCloudSandboxWS(w http.ResponseWriter, r *http.Request, sandboxID string) (db.CloudSandboxRow, cloudCaller, bool, bool) {
 	c := s.cloudCallerOf(r)
-	if c.p.Kind == auth.PrincipalTurn {
+	if c.p.Kind == auth.PrincipalTurn || c.turnThread != "" {
 		writeError(w, http.StatusForbidden, "forbidden", "agents can't open interactive sandbox sessions")
 		return db.CloudSandboxRow{}, c, false, false
 	}
@@ -246,6 +290,47 @@ func (s *Server) cloudWSThreadRevalidator(r *http.Request, row db.CloudSandboxRo
 	}
 }
 
+// recheckCloudSandboxAccess verifies that the caller still holds at least the access level they
+// opened the interactive cloud socket with (read access to the thread/sandbox, plus write access
+// if the socket opened with openedCanEdit=true). Returns realtime.ErrAccessRevoked when access
+// was removed or downgraded from editor to read-only viewer.
+func (s *Server) recheckCloudSandboxAccess(ctx context.Context, r *http.Request, sandboxID string, openedCanEdit bool) error {
+	if s.db == nil {
+		return nil
+	}
+	c := s.cloudCallerOf(r)
+	row, err := s.db.GetCloudSandbox(ctx, sandboxID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return realtime.ErrAccessRevoked
+		}
+		return err
+	}
+	if row.WorkspaceID != c.workspaceID {
+		return realtime.ErrAccessRevoked
+	}
+	if row.ThreadID != "" {
+		th, err := s.db.GetThread(ctx, row.ThreadID)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return realtime.ErrAccessRevoked
+			}
+			return err
+		}
+		if !s.canAccessThread(c.p, th) {
+			return realtime.ErrAccessRevoked
+		}
+		if openedCanEdit && !s.canWriteThread(ctx, writerPrincipal(r), th) {
+			return realtime.ErrAccessRevoked
+		}
+		return nil
+	}
+	if !(c.admin || (c.userID != "" && row.OwnerUserID == c.userID)) {
+		return realtime.ErrAccessRevoked
+	}
+	return nil
+}
+
 // registerCloudWS tracks an active interactive socket so revoking its credential, removing the
 // user from the workspace, or revoking thread access/edit closes it immediately (TON-124).
 func (s *Server) registerCloudWS(r *http.Request, c cloudCaller, threadID string, recheck realtime.Revalidator, revoke func()) func() {
@@ -259,23 +344,23 @@ func (s *Server) registerCloudWS(r *http.Request, c cloudCaller, threadID string
 	})
 }
 
-func (s *Server) disconnectCloudWSCredential(credential string) {
-	s.cloudWS.disconnectCredential(credential)
+func (s *Server) disconnectCloudWSCredential(credential string) int {
+	return s.cloudWS.disconnectCredential(credential)
 }
 
-func (s *Server) disconnectCloudWSUser(workspaceID, userID string) {
-	s.cloudWS.disconnectUser(workspaceID, userID)
+func (s *Server) disconnectCloudWSUser(workspaceID, userID string) int {
+	return s.cloudWS.disconnectUser(workspaceID, userID)
 }
 
-func (s *Server) disconnectCloudWSUserSessions(userID, keepCredential string) {
-	s.cloudWS.disconnectUserSessions(userID, keepCredential)
+func (s *Server) disconnectCloudWSUserSessions(userID, keepCredential string) int {
+	return s.cloudWS.disconnectUserSessions(userID, keepCredential)
 }
 
-func (s *Server) recheckCloudWSThread(threadID string) {
-	s.cloudWS.recheckThread(context.Background(), threadID)
+func (s *Server) recheckCloudWSThread(threadID string) int {
+	return s.cloudWS.recheckThread(context.Background(), threadID)
 }
 
-// startCloudWSRevalidator runs wsAuthMiddleware's periodic credential check AND optional thread
+// startCloudWSRevalidator runs wsAuthMiddleware's periodic credential check AND optional extra
 // access check (every 30s) until ctx ends. On ErrAccessRevoked (or repeated transient failures),
 // it invokes onRevoked and cancel.
 func startCloudWSRevalidator(ctx context.Context, r *http.Request, extra realtime.Revalidator, cancel context.CancelFunc, onRevoked func()) {
@@ -292,7 +377,7 @@ func startCloudWSRevalidator(ctx context.Context, r *http.Request, extra realtim
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
+				rctx, rcancel := context.WithTimeout(ctx, cloudWSRecheckTimeout)
 				var err error
 				if credCheck != nil {
 					err = credCheck(rctx)
@@ -325,6 +410,18 @@ func startCloudWSRevalidator(ctx context.Context, r *http.Request, extra realtim
 	}()
 }
 
+// startCloudWSRevalidatorFor re-checks both the socket's auth credential AND the caller's current
+// sandbox/thread read/write access every realtime.DefaultRecheckInterval (30s).
+func (s *Server) startCloudWSRevalidatorFor(ctx context.Context, r *http.Request, sandboxID string, openedCanEdit bool, cancel context.CancelFunc, onRevoked func()) {
+	var extra realtime.Revalidator
+	if sandboxID != "" {
+		extra = func(rctx context.Context) error {
+			return s.recheckCloudSandboxAccess(rctx, r, sandboxID, openedCanEdit)
+		}
+	}
+	startCloudWSRevalidator(ctx, r, extra, cancel, onRevoked)
+}
+
 // startCloudWSKeepalive refreshes the sandbox's idle timer periodically while an interactive
 // Shell or Desktop WebSocket stays open, preventing idle-reclaim mid-session (still bounded by MaxRun).
 func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
@@ -346,7 +443,7 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 				_ = s.cloud.TouchInteractive(tctx, sandboxID)
 				cancel()
 			}
@@ -365,7 +462,7 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !isCloudTargetID(th.TargetID) {
+	if !isCloudTargetID(th.TargetID) && th.RunOn != "cloud" {
 		writeError(w, http.StatusBadRequest, "not_cloud_thread", "this thread does not run in the cloud")
 		return
 	}
@@ -390,9 +487,9 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 			if !repo.Enabled {
 				req.NoSnapshot = true
 			}
-			if env, err := s.db.GetEnvironmentByProject(r.Context(), proj.ID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
-				req.Size = strings.TrimSpace(env.Spec.Size)
-			}
+		}
+		if env, err := s.db.GetEnvironmentByProject(r.Context(), th.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
+			req.Size = strings.TrimSpace(env.Spec.Size)
 		}
 	}
 	if req.Size == "" {

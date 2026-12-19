@@ -29,7 +29,16 @@ export type FlowTabId = `flow:${string}`;
 /** An interactive cloud sandbox shell tab: `shell:<sandboxId>` (or `shell:<sandboxId>:<n>` for multiple shells). */
 export type ShellTabId = `shell:${string}`;
 
-export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | FlowTabId | ShellTabId;
+/** A remote desktop tab for a cloud sandbox: `desktop:<sandboxId>` (`desktop:new` before wake). */
+export type DesktopTabId = `desktop:${string}`;
+
+export type WorkspacePanelTabId =
+  | WorkspacePanelTab
+  | IssueTabId
+  | SideTabId
+  | FlowTabId
+  | ShellTabId
+  | DesktopTabId;
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
@@ -56,6 +65,7 @@ const SIDE_TAB_PREFIX = "side:";
 const FLOW_TAB_PREFIX = "flow:";
 const SHELL_TAB_PREFIX = "shell:";
 const SHELL_PENDING_PREFIX = "pending:";
+const DESKTOP_TAB_PREFIX = "desktop:";
 
 export interface ParsedShellTabId {
   /** Empty while pending wake (before sandboxId is resolved). */
@@ -114,6 +124,23 @@ export function nextShellTabId(
   return shellTabId(clean, n);
 }
 
+/** Placeholder id for a Desktop tab while its cloud sandbox is waking/starting. */
+export const DESKTOP_PENDING_SANDBOX_ID = "new";
+
+export function desktopTabId(sandboxId: string): DesktopTabId {
+  return `${DESKTOP_TAB_PREFIX}${sandboxId.trim() || DESKTOP_PENDING_SANDBOX_ID}`;
+}
+
+export function isDesktopTabId(tab: string): tab is DesktopTabId {
+  return tab.startsWith(DESKTOP_TAB_PREFIX) && tab.length > DESKTOP_TAB_PREFIX.length;
+}
+
+/** The sandbox id of a desktop tab (or `"new"` while waking), or null for any other tab. */
+export function parseDesktopTabId(tab: string): string | null {
+  if (!isDesktopTabId(tab)) return null;
+  return tab.slice(DESKTOP_TAB_PREFIX.length) || null;
+}
+
 export function flowTabId(flowIdOrCode: string): FlowTabId {
   return `${FLOW_TAB_PREFIX}${flowIdOrCode.trim()}`;
 }
@@ -170,7 +197,8 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
       (isIssueTabId(tab) && tab.trim() === tab) ||
       (isSideTabId(tab) && tab.trim() === tab) ||
       (isFlowTabId(tab) && tab.trim() === tab) ||
-      (isShellTabId(tab) && tab.trim() === tab && parseShellTabId(tab) !== null))
+      (isShellTabId(tab) && tab.trim() === tab && parseShellTabId(tab) !== null) ||
+      (isDesktopTabId(tab) && tab.trim() === tab))
   );
 }
 
@@ -466,6 +494,60 @@ export function closeShellTabState(
   return closeWorkspacePanelTabState(prev, tabId);
 }
 
+/**
+ * Open (or focus) the cloud sandbox's remote desktop tab (`desktop:<sandboxId>`). If a desktop
+ * tab is already open for this thread, focus or re-key it instead of creating a second desktop tab.
+ */
+export function openDesktopTabState(
+  prev: WorkspacePanelThreadState,
+  sandboxId?: string | null,
+): WorkspacePanelThreadState {
+  const clean = sandboxId?.trim() || DESKTOP_PENDING_SANDBOX_ID;
+  const target = desktopTabId(clean);
+  if (prev.openTabs.includes(target)) {
+    return prev.activeTab === target ? prev : { ...prev, activeTab: target };
+  }
+  const existing = prev.openTabs.find((t) => isDesktopTabId(t));
+  if (existing) {
+    if (existing === target) {
+      return prev.activeTab === existing ? prev : { ...prev, activeTab: existing };
+    }
+    // Re-key an existing desktop tab in place (e.g. dead sandbox -> pending `"new"` or newer live sandbox id).
+    const openTabs = prev.openTabs.map((t) => (t === existing ? target : t));
+    return { ...prev, openTabs, activeTab: target };
+  }
+  return openWorkspacePanelTabState(prev, target);
+}
+
+/** Re-key a desktop tab in place (e.g. `desktop:new` -> `desktop:sbx_...` after wake). */
+export function replaceDesktopTabState(
+  prev: WorkspacePanelThreadState,
+  from: string,
+  to: string,
+): WorkspacePanelThreadState {
+  const fromClean = from.trim();
+  const toClean = to.trim();
+  if (!fromClean || !toClean || fromClean === toClean) return prev;
+  const fromTab = desktopTabId(fromClean);
+  const toTab = desktopTabId(toClean);
+  if (!prev.openTabs.includes(fromTab)) return prev;
+  const hasTo = prev.openTabs.includes(toTab);
+  const openTabs = hasTo
+    ? prev.openTabs.filter((t) => t !== fromTab)
+    : prev.openTabs.map((t) => (t === fromTab ? toTab : t));
+  const activeTab = prev.activeTab === fromTab ? toTab : prev.activeTab;
+  return { ...prev, openTabs, activeTab };
+}
+
+export function closeDesktopTabState(
+  prev: WorkspacePanelThreadState,
+  sandboxId: string,
+): WorkspacePanelThreadState {
+  const clean = sandboxId.trim();
+  if (!clean) return prev;
+  return closeWorkspacePanelTabState(prev, desktopTabId(clean));
+}
+
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
   return (BOT_ONLY_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
 }
@@ -600,8 +682,9 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
   const tabs: WorkspacePanelTabId[] = ["overview"];
   for (const tab of raw.openTabs) {
     if (!isWorkspacePanelTabId(tab) || tabs.includes(tab)) continue;
-    // Drop ephemeral pending shell tabs on reload (the wake never completed).
+    // Drop ephemeral pending shell/desktop tabs on reload (the wake never completed).
     if (isShellTabId(tab) && parseShellTabId(tab)?.pending) continue;
+    if (tab === desktopTabId(DESKTOP_PENDING_SANDBOX_ID)) continue;
     tabs.push(tab);
   }
   const activeTab =
@@ -722,6 +805,22 @@ export interface WorkspacePanelStore {
     tabId: ShellTabId,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openDesktopTab: (
+    threadId: string,
+    sandboxId?: string | null,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  replaceDesktopTab: (
+    threadId: string,
+    from: string,
+    to: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  closeDesktopTab: (
+    threadId: string,
+    sandboxId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
   setFocusedIssue: (
     threadId: string,
     issueIdOrCode: string | null,
@@ -827,6 +926,14 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
         },
         closeShellTab: (threadId, tabId, defaults) =>
           updateThread(threadId, (cur) => closeShellTabState(cur, tabId), defaults),
+        openDesktopTab: (threadId, sandboxId, defaults) =>
+          updateThread(threadId, (cur) => openDesktopTabState(cur, sandboxId), defaults),
+        replaceDesktopTab: (threadId, from, to, defaults) => {
+          if (!threadId || !get().byThread[threadId]) return;
+          updateThread(threadId, (cur) => replaceDesktopTabState(cur, from, to), defaults);
+        },
+        closeDesktopTab: (threadId, sandboxId, defaults) =>
+          updateThread(threadId, (cur) => closeDesktopTabState(cur, sandboxId), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
         openBotFile: (threadId, path, defaults) =>

@@ -80,7 +80,7 @@ export type CloudSandboxEventType =
   /** The service the sandbox lives on went down / came back. */
   | "service_unavailable"
   | "service_available"
-  /** Interactive session audit events (TON-224 Shell, TON-225 Desktop). */
+  /** Interactive Shell / Desktop audit events (TON-224 / TON-225). */
   | "shell_opened"
   | "shell_closed"
   | "desktop_opened"
@@ -117,11 +117,11 @@ export interface CloudProviderInfo {
   memorySnapshot: boolean;
   metrics: boolean;
   logs: boolean;
-  /** Interactive PTY terminal via envd (gates the Shell tab). */
+  /** Interactive PTY terminal via envd (gates the Shell tab, TON-224). */
   pty?: boolean;
-  /** On-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab). */
+  /** On-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab, TON-225). */
   desktop?: boolean;
-  /** HTTP/WebSocket port routing (<port>-<id>.<domain> or E2b-Sandbox-Port). */
+  /** HTTP/WebSocket port routing (<port>-<id>.<domain> or E2b-Sandbox-Port, TON-223/225). */
   ports?: boolean;
   /** WebSocket VNC port inside the sandbox when `desktop` is true (default 6080). */
   desktopPort?: number;
@@ -129,6 +129,17 @@ export interface CloudProviderInfo {
   template?: string;
   /** Base template OS slug when reported (e.g. "ubuntu-24.04"). */
   os?: string;
+}
+
+/** POST /api/cloud/sandboxes/{id}/desktop/start (TON-225). */
+export interface CloudDesktopSession {
+  ready: boolean;
+  port: number;
+  wsPath: string;
+  display?: string;
+  width?: number;
+  height?: number;
+  viewOnly: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +164,7 @@ export interface CloudServiceE2BConfig {
   caPem?: string;
   /** Base template override for this service. */
   template?: string;
-  /** "auto" (detect from template metadata) | "true" | "false". */
+  /** "auto" (detect from template metadata/alias) | "true" | "false" (TON-223/225). */
   desktop?: "auto" | "true" | "false";
   /** VNC WebSocket port inside sandboxes (default 6080). */
   desktopPort?: number;

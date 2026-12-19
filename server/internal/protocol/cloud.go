@@ -193,7 +193,7 @@ const (
 	// came back. The sandbox keeps its state; the UI shows "Unavailable".
 	CloudEventUnavailable = "service_unavailable"
 	CloudEventAvailable   = "service_available"
-	// Interactive session audit events (TON-224 Shell, TON-225 Desktop).
+	// Interactive Shell / Desktop audit events (TON-224 / TON-225).
 	CloudEventShellOpened   = "shell_opened"
 	CloudEventShellClosed   = "shell_closed"
 	CloudEventDesktopOpened = "desktop_opened"
@@ -247,6 +247,17 @@ type CloudProviderInfo struct {
 	OS             string `json:"os,omitempty"`
 }
 
+// CloudDesktopSession is POST /api/cloud/sandboxes/{id}/desktop/start (TON-225).
+type CloudDesktopSession struct {
+	Ready    bool   `json:"ready"`
+	Port     int    `json:"port"`
+	WSPath   string `json:"wsPath"`
+	Display  string `json:"display,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	ViewOnly bool   `json:"viewOnly"`
+}
+
 // CloudServiceHealth is a service's last health check.
 type CloudServiceHealth string
 
@@ -270,7 +281,7 @@ type CloudServiceE2BConfig struct {
 	CAPEM string `json:"caPem,omitempty"`
 	// Template overrides the base template name for this service ("" = server default).
 	Template string `json:"template,omitempty"`
-	// Desktop: "auto" (detect from template metadata) | "true" | "false".
+	// Desktop: "auto" (detect from template metadata/alias) | "true" | "false" (TON-223 / TON-225).
 	Desktop string `json:"desktop,omitempty"`
 	// DesktopPort overrides the VNC WebSocket port inside sandboxes (default 6080).
 	DesktopPort int `json:"desktopPort,omitempty"`

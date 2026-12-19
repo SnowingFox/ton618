@@ -38,6 +38,8 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/resume", s.handleCloudSandboxAction("resume"))
 	api.Post("/cloud/sandboxes/{id}/kill", s.handleCloudSandboxAction("kill"))
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
+	api.Post("/cloud/sandboxes/{id}/desktop/start", s.handleStartCloudDesktop)
+	api.Post("/cloud/sandboxes/{id}/desktop/resize", s.handleResizeCloudDesktop)
 	api.Get("/threads/{id}/sandbox", s.handleThreadSandbox)
 	api.Post("/threads/{id}/sandbox/wake", s.handleWakeThreadSandbox)
 	api.Get("/threads/{id}/cloud-usage", s.handleThreadCloudUsage)
@@ -368,7 +370,12 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.cloud.View(row)
-	out := protocol.CloudSandboxDetail{Sandbox: v, Events: []protocol.CloudSandboxEvent{}, CanManage: manage}
+	out := protocol.CloudSandboxDetail{
+		Sandbox:   v,
+		Events:    []protocol.CloudSandboxEvent{},
+		CanManage: manage,
+		Provider:  s.cloud.ProviderInfoFor(row.ServiceID),
+	}
 	if !full {
 		out.Sandbox = stateOnly(v)
 		writeJSON(w, http.StatusOK, out)
@@ -380,7 +387,6 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 			out.Events = append(out.Events, sandbox.EventView(e))
 		}
 	}
-	out.Provider = s.cloud.ProviderInfoFor(row.ServiceID)
 	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	writeJSON(w, http.StatusOK, out)
 }

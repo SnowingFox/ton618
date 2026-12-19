@@ -111,7 +111,8 @@ type Server struct {
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
-	cloud         *sandbox.Service
+	cloud *sandbox.Service
+	// TON-224/225: active interactive cloud WS sessions (tracked for immediate revoke/removal disconnect).
 	cloudWS       cloudWSRegistry
 	shellSessions shellSessionTracker
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
@@ -665,6 +666,8 @@ func (s *Server) Router() http.Handler {
 			s.realtimeHub.Mount(ws)
 		})
 	}
+	// Interactive cloud sandbox WebSockets (TON-224 Shell, TON-225 Desktop), authenticated
+	// through wsAuthMiddleware with Origin checks and periodic credential revalidation.
 	r.Group(func(ws chi.Router) {
 		ws.Use(s.wsAuthMiddleware)
 		s.mountCloudWSRoutes(ws)

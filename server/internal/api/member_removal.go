@@ -22,7 +22,7 @@ func (s *Server) afterMemberRemoved(ctx context.Context, workspaceID, userID str
 	if s.realtimeHub != nil {
 		sockets = s.realtimeHub.DisconnectUser(workspaceID, userID)
 	}
-	s.disconnectCloudWSUser(workspaceID, userID)
+	sockets += s.disconnectCloudWSUser(workspaceID, userID)
 	if s.db != nil && s.nodeHub != nil {
 		if ids, err := s.db.ListMemberDeviceIDs(ctx, workspaceID, userID); err == nil {
 			for _, id := range ids {
