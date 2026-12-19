@@ -151,7 +151,7 @@ func (d *DB) CloudThreadsAtCwd(ctx context.Context, workspaceID, path string) ([
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+threadSelectCols+`
 		FROM threads
-		WHERE workspace_id = $1 AND target_id = $2 AND (worktree_path = $3 OR cwd = $3)
+		WHERE workspace_id = $1 AND target_id = $2 AND (parent_thread_id IS NULL OR parent_thread_id = '') AND (worktree_path = $3 OR cwd = $3)
 		ORDER BY last_activity_at DESC
 		LIMIT 20`, workspaceID, CloudTargetID(workspaceID), path)
 	if err != nil {

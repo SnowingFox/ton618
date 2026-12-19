@@ -1,6 +1,22 @@
 import type { AuthProviders, BillingAccount } from "@ton618/core";
 
 /**
+ * A non-Free default is bundled only on servers that turn off credit enforcement and have no
+ * active self-serve checkout, and only while the workspace is not explicitly downgraded to Free.
+ */
+export function hasIncludedPlan(
+  account:
+    | Pick<BillingAccount, "defaultPlan" | "billingEnforced" | "planId" | "checkout" | "stripeConfigured">
+    | undefined,
+): boolean {
+  if (!account || account.billingEnforced !== false) return false;
+  if (billingCheckoutAvailable(account)) return false;
+  if (!account.defaultPlan || account.defaultPlan === "free") return false;
+  if (account.planId === "free") return false;
+  return true;
+}
+
+/**
  * Whether self-serve checkout can take a payment on this server (TON-106). Servers without a
  * payment provider report "unavailable": checkout is 503 and nothing is granted, so the UI
  * shows a calm notice instead of buy buttons. Older servers that don't send the field fall

@@ -65,7 +65,7 @@ import {
   type AdminColumn,
 } from "../admin/admin-shared";
 import { UsageCard } from "../settings/usage/usage-sections";
-import { billingCheckoutAvailable } from "./billing-checkout-model";
+import { billingCheckoutAvailable, hasIncludedPlan } from "./billing-checkout-model";
 import { creditsExhausted } from "./credits-model";
 
 // ---------------------------------------------------------------------------
@@ -318,7 +318,7 @@ export function BillingIntervalToggle({
 const PLACEHOLDER_SOURCES = [
   {
     key: "machine_minutes" as const,
-    label: "Included cloud hours",
+    label: "Included machine minutes",
     usedShare: 0,
     used: "",
     remaining: "",
@@ -359,6 +359,8 @@ export function PlanAllowancesCard({
   const plan = account?.plan;
   const interval: BillingInterval =
     account?.billingInterval === "annual" ? "annual" : "monthly";
+  const included = hasIncludedPlan(account);
+  const official = account?.officialRoutes !== false;
   const sources = account ? creditSources(account) : null;
   const memoryCapGb = plan?.memoryCapGb ?? 0;
   const awakeMemoryGb = account?.awakeMemoryGb ?? 0;
@@ -389,9 +391,9 @@ export function PlanAllowancesCard({
                 {plan.name}
               </span>
               <span className="text-label text-muted-foreground-2 tabular-nums">
-                {formatPlanPrice(plan, interval)}
+                {included ? "Included" : formatPlanPrice(plan, interval)}
               </span>
-              {plan.monthlyPriceMicros > 0 && (
+              {!included && plan.monthlyPriceMicros > 0 && (
                 <UiPill tone="neutral" className="self-center">
                   {interval === "annual" ? "Annual" : "Monthly"}
                 </UiPill>
@@ -404,10 +406,8 @@ export function PlanAllowancesCard({
       {/* 20-segment meters */}
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
         {(sources ?? PLACEHOLDER_SOURCES).map((src) => {
-          const displayLabel =
-            src.key === "machine_minutes"
-              ? "Included cloud hours"
-              : src.label;
+          if (!official && src.key === "model_credits") return null;
+          if (included && src.key === "balance" && !account?.balanceMicros) return null;
           return (
             <div
               key={src.key}
@@ -416,7 +416,7 @@ export function PlanAllowancesCard({
               <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1.5">
                 <div className="flex min-w-0 items-baseline justify-between gap-3 text-caption">
                   <span className="min-w-0 truncate text-foreground">
-                    {displayLabel}
+                    {src.label}
                   </span>
                   <span className="shrink-0 whitespace-nowrap text-muted-foreground-2 tabular-nums">
                     {loading || !sources ? (
@@ -432,7 +432,9 @@ export function PlanAllowancesCard({
                   <BillingSegmentedMeter share={loading ? 0 : src.usedShare} />
                 ) : (
                   <span className="text-micro text-muted-foreground-3">
-                    Pays for Cloud time and official model calls after included allowances run out.
+                    {official
+                      ? "Covers machine minutes and official model calls beyond included allowances."
+                      : "Covers machine minutes beyond the plan allowance."}
                   </span>
                 )}
               </div>
@@ -559,23 +561,23 @@ function capitalize(raw: string): string {
 
 /**
  * Short label/value specs so plan cards stay one line per row even in the
- * 4-up grid (`30k / mo` instead of `30,000 cloud machine min / mo`).
+ * 4-up grid (`30k / mo` instead of `30,000 machine minutes / mo`).
  */
-function planSpecs(plan: BillingPlan): { label: string; value: string }[] {
+function planSpecs(plan: BillingPlan, official: boolean, included: boolean): { label: string; value: string }[] {
   if (plan.id === "free") {
     return [
-      { label: "Local & SSH", value: "$0" },
+      { label: "Local & SSH", value: included ? "Included" : "$0" },
       { label: "BYOK & Magpie", value: "Included" },
-      { label: "Cloud", value: "Prepaid" },
+      { label: "Machine minutes", value: included ? "0" : "Prepaid" },
       { label: "API rate", value: `${formatCount(plan.apiRpm)} rpm` },
     ];
   }
   return [
     {
-      label: "Machine min",
+      label: "Machine minutes",
       value: `${formatCompactCount(plan.includedMachineMinutes)} / mo`,
     },
-    { label: "Model credits", value: formatMicrosShort(plan.includedModelMicros) },
+    ...(official ? [{ label: "Model credits", value: formatMicrosShort(plan.includedModelMicros) }] : []),
     { label: "Awake memory", value: formatMemoryGb(plan.memoryCapGb) },
     ...(plan.maxSize ? [{ label: "Max size", value: capitalize(plan.maxSize) }] : []),
     { label: "API rate", value: `${formatCount(plan.apiRpm)} rpm` },
@@ -618,9 +620,11 @@ export function PlanComparisonGrid({
     );
   }, [plans]);
 
+  const included = hasIncludedPlan(account);
+  const official = account?.officialRoutes !== false;
   const checkoutAvailable = billingCheckoutAvailable(account);
   // Paid plans need a payment; moving to Free never does.
-  const canBuy = (plan: BillingPlan) => checkoutAvailable || plan.id === "free";
+  const canBuy = (plan: BillingPlan) => Boolean(account) && !included && (checkoutAvailable || plan.id === "free");
 
   const handleSelectPlan = (plan: BillingPlan) => {
     if (!canManage || checkoutPlan.isPending || !canBuy(plan)) return;
@@ -652,10 +656,12 @@ export function PlanComparisonGrid({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-label font-medium text-foreground">Plans</h2>
           <p className="text-caption text-muted-foreground-2">
-            Included cloud hours and official model credits reset every billing cycle.
+            {official
+              ? "Included machine minutes and official model credits reset every billing cycle."
+              : "Included machine minutes reset every billing cycle."}
           </p>
         </div>
-        <BillingIntervalToggle value={interval} onChange={setInterval} />
+        {!loading && !included && <BillingIntervalToggle value={interval} onChange={setInterval} />}
       </div>
 
       <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-4">
@@ -681,12 +687,13 @@ export function PlanComparisonGrid({
             ))
           : orderedPlans.map((plan) => {
               const isCurrent = currentPlanId === plan.id;
+              const isIncludedTier = included && plan.sortOrder <= currentSort;
               const isPending = pendingPlanId === plan.id && checkoutPlan.isPending;
               const isUpgrade = plan.sortOrder > currentSort;
-              const isPrimary = canManage && checkoutAvailable && plan.id === nextUpgradeId;
+              const isPrimary = canManage && !included && checkoutAvailable && plan.id === nextUpgradeId;
               const monthlyMicros = effectiveMonthlyPriceMicros(plan, interval);
               const showOriginal =
-                interval === "annual" && plan.monthlyPriceMicros > 0;
+                !included && interval === "annual" && plan.monthlyPriceMicros > 0;
 
               return (
                 <div
@@ -711,11 +718,13 @@ export function PlanComparisonGrid({
 
                     <div className="flex items-baseline gap-1 tabular-nums">
                       <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
-                        {plan.monthlyPriceMicros === 0
-                          ? "$0"
-                          : formatMicrosShort(monthlyMicros)}
+                        {isIncludedTier
+                          ? "Included"
+                          : plan.monthlyPriceMicros === 0
+                            ? "$0"
+                            : formatMicrosShort(monthlyMicros)}
                       </span>
-                      <span className="text-caption text-muted-foreground-2">/ mo</span>
+                      {!isIncludedTier && <span className="text-caption text-muted-foreground-2">/ mo</span>}
                       {showOriginal && (
                         <span className="ml-auto text-caption text-muted-foreground-3 line-through">
                           {formatMicrosShort(plan.monthlyPriceMicros)}
@@ -724,10 +733,10 @@ export function PlanComparisonGrid({
                     </div>
 
                     <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption">
-                      {planSpecs(plan).map((spec) => (
+                      {planSpecs(plan, official, isIncludedTier).map((spec) => (
                         <div
                           key={spec.label}
-                          className="flex min-w-0 items-baseline justify-between gap-3"
+                          className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5"
                         >
                           <dt className="min-w-0 truncate text-muted-foreground-2">
                             {spec.label}
@@ -740,42 +749,46 @@ export function PlanComparisonGrid({
                     </dl>
                   </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={isPrimary ? "default" : "outline"}
-                    disabled={isCurrent || !canManage || !canBuy(plan) || checkoutPlan.isPending}
-                    onClick={() => handleSelectPlan(plan)}
-                    className="w-full"
-                  >
-                    {isPending ? (
-                      <>
-                        <DotGridLoader size={10} />
-                        <span>Switching…</span>
-                      </>
-                    ) : isCurrent ? (
-                      "Current plan"
-                    ) : !canManage ? (
-                      "Admin required"
-                    ) : !canBuy(plan) ? (
-                      "Not available yet"
-                    ) : isUpgrade ? (
-                      `Upgrade to ${plan.name}`
-                    ) : (
-                      `Switch to ${plan.name}`
-                    )}
-                  </Button>
+                  {(!included || isCurrent) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isPrimary ? "default" : "outline"}
+                      disabled={isCurrent || !canManage || !canBuy(plan) || checkoutPlan.isPending}
+                      onClick={() => handleSelectPlan(plan)}
+                      className="w-full"
+                    >
+                      {included ? "Included" : isPending ? (
+                        <>
+                          <DotGridLoader size={10} />
+                          <span>Switching…</span>
+                        </>
+                      ) : isCurrent ? (
+                        "Current plan"
+                      ) : !canManage ? (
+                        "Admin required"
+                      ) : !canBuy(plan) ? (
+                        "Not available yet"
+                      ) : isUpgrade ? (
+                        `Upgrade to ${plan.name}`
+                      ) : (
+                        `Switch to ${plan.name}`
+                      )}
+                    </Button>
+                  )}
                 </div>
               );
             })}
       </div>
-      <p className="px-0.5 text-micro text-muted-foreground-2">
-        {!loading && account && !checkoutAvailable
-          ? "Paid plans open once payments are set up on this server."
-          : interval === "annual"
-          ? "Annual prices are shown per month and billed yearly."
-          : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
-      </p>
+      {!loading && account && !included && (
+        <p className="px-0.5 text-micro text-muted-foreground-2">
+          {!checkoutAvailable
+            ? "Paid plans open once payments are set up on this server."
+            : interval === "annual"
+              ? "Annual prices are shown per month and billed yearly."
+              : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
+        </p>
+      )}
     </section>
   );
 }
@@ -789,6 +802,7 @@ export function AddCreditsDialog({
   onOpenChange,
   stripeConfigured = false,
   available = true,
+  official = true,
   returnUrl = "/settings/billing",
   onFunded,
 }: {
@@ -797,6 +811,7 @@ export function AddCreditsDialog({
   stripeConfigured?: boolean;
   /** False when the server has no payment provider: the dialog explains, never grants. */
   available?: boolean;
+  official?: boolean;
   returnUrl?: string;
   onFunded?: (account: BillingAccount | undefined) => void;
 }): React.JSX.Element {
@@ -856,7 +871,7 @@ export function AddCreditsDialog({
             <DialogHeader>
               <DialogTitle>Add credits</DialogTitle>
               <DialogDescription>
-                Purchased credits cover Cloud time and official model calls after included plan allowances run out.
+                Purchased credits cover machine minutes{official ? " and official model calls" : ""} beyond included allowances.
               </DialogDescription>
             </DialogHeader>
             <BillingUnavailableNotice />
@@ -878,7 +893,7 @@ export function AddCreditsDialog({
           <DialogHeader>
             <DialogTitle>Add credits</DialogTitle>
             <DialogDescription>
-              Purchased credits never expire and cover Cloud time and official model calls after included plan allowances run out.
+              Purchased credits never expire and cover machine minutes{official ? " and official model calls" : ""} beyond included allowances.
             </DialogDescription>
           </DialogHeader>
 
@@ -973,24 +988,28 @@ export function AddCreditsDialog({
 // Billing Policy Card (Out-of-Credits Policy + Credits Fallback)
 // ---------------------------------------------------------------------------
 
-const OUT_OF_CREDITS_OPTIONS: readonly {
+function outOfCreditsOptions(official: boolean): readonly {
   value: NonNullable<BillingPolicyInput["outOfCreditsPolicy"]>;
   label: string;
   description: string;
-}[] = [
-  {
-    value: "block",
-    label: "Block new cloud runs & official calls",
-    description:
-      "Stop starting Cloud sandboxes and official model requests once allowances and balance reach $0.",
-  },
-  {
-    value: "allow_overdraft",
-    label: "Allow overdraft",
-    description:
-      "Keep Cloud and official model calls running smoothly even if balance drops below $0.",
-  },
-];
+}[] {
+  return [
+    {
+      value: "block",
+      label: official ? "Block new cloud runs & official calls" : "Block new cloud runs",
+      description: official
+        ? "Stop starting Cloud sandboxes and official model requests once allowances and balance reach $0."
+        : "Stop starting Cloud sandboxes once allowances and balance reach $0.",
+    },
+    {
+      value: "allow_overdraft",
+      label: "Allow overdraft",
+      description: official
+        ? "Keep Cloud and official model calls running smoothly even if balance drops below $0."
+        : "Keep Cloud sandboxes running smoothly even if balance drops below $0.",
+    },
+  ];
+}
 
 const CREDITS_FALLBACK_OPTIONS: readonly {
   value: NonNullable<BillingPolicyInput["creditsFallback"]>;
@@ -1029,6 +1048,7 @@ export function BillingPolicyCard({
   canManage: boolean;
 }): React.JSX.Element {
   const updatePolicy = useUpdateBillingPolicy();
+  const official = account?.officialRoutes !== false;
   const currentOutOfCredits = account?.outOfCreditsPolicy ?? "block";
   const currentFallback = workspace?.creditsFallback ?? "ask_before_credits";
 
@@ -1069,7 +1089,7 @@ export function BillingPolicyCard({
               aria-label="Out-of-credits behavior"
               className="grid grid-cols-1 gap-2 sm:grid-cols-2"
             >
-              {OUT_OF_CREDITS_OPTIONS.map((opt) => {
+              {outOfCreditsOptions(official).map((opt) => {
                 const active = currentOutOfCredits === opt.value;
                 // Overdraft runs past $0 on credit nobody collects: only the server operator
                 // may turn it on (TON-106). Anyone who manages billing may turn it off.
@@ -1210,8 +1230,8 @@ export const BILLING_LEDGER_COLUMNS: AdminColumn<LedgerEntry>[] = [
   },
   {
     key: "minutes",
-    header: "Machine min",
-    className: "w-[100px] text-right tabular-nums text-muted-foreground-1",
+    header: "Machine minutes",
+    className: "w-[132px] text-right tabular-nums text-muted-foreground-1",
     skeleton: "w-10",
     cell: (e) =>
       e.machineMinutes !== 0 ? (

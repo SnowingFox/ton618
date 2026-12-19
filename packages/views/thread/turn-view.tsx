@@ -1044,7 +1044,14 @@ export const TurnView = React.memo(function TurnView({
   // shows even when the turn did no tool work (TON-209: the owner's turn hid that /workspace was
   // empty). Otherwise it folds into the first "Worked for" group as before.
   const setupSaysSomething =
-    setupView?.phase === "ready" && Boolean(setupView.noCodeReason || setupView.snapshotBuild);
+    setupView?.phase === "ready" &&
+    Boolean(
+      setupView.noCodeReason ||
+        setupView.snapshotBuild ||
+        setupView.steps.some(
+          (s) => s.id === "folder_sync" || s.id === "local_changes" || s.id === "cloud_changes_applied",
+        ),
+    );
   const setupStandaloneRow =
     setupReadyRow && setupSaysSomething && firstWorkChunkId === undefined && !isActiveTurn ? setupReadyRow : null;
   // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".

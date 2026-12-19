@@ -212,7 +212,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "system",
     groupLabel: "System",
     title: "Billing",
-    description: "Plan tier, included cloud hours, model credits, balance top-up, and ledger.",
+    description: "Plans, machine minutes, and ledger.",
     rows: [
       { title: "Plan & allowances", keywords: ["plan", "free", "lite", "pro", "max", "subscription", "upgrade"] },
       { title: "Credits & top-up", keywords: ["credits", "balance", "topup", "recharge", "stripe", "payment"] },

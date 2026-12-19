@@ -54,6 +54,14 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		Automations:  listAutomationsParam(q.Get("automations")),
 		AutomationID: strings.TrimSpace(q.Get("automationId")),
 	}
+	if threadCodeRe.MatchString(filter.CaptainID) {
+		th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), filter.CaptainID)
+		if !ok || !th.IsCaptain {
+			writeJSON(w, http.StatusOK, []protocol.Thread{})
+			return
+		}
+		filter.CaptainID = th.ID
+	}
 	// participant=me|<userId> (TON-161): threads that user created or may edit. Visibility is
 	// unchanged, so another member's private threads stay hidden whatever is asked.
 	if part := strings.TrimSpace(q.Get("participant")); part != "" {
@@ -161,6 +169,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		TargetID        string `json:"targetId"`
 		MachineID       string `json:"machineId"`
 		RunOn           string `json:"runOn"`           // "cloud" | "target" (cloud sandbox when Cloud is on; legacy lazy cloud machine otherwise)
+		CarryLocal      bool   `json:"carryLocal"`      // explicit opt-in (TON-213): upload local folder / git overlay on first cloud turn
 		MachineSize     string `json:"machineSize"`     // optional size for lazy cloud machine
 		MachineProvider string `json:"machineProvider"` // optional provider for lazy cloud machine
 		Visibility      string `json:"visibility"`      // "workspace" | "private"
@@ -209,11 +218,21 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// Load owning bot for crew inheritance when spawning under a bot/captain.
 	var owningBot *protocol.Thread
+	actor := s.integrationActor(r)
 	botLookupID := strings.TrimSpace(in.CaptainID)
+	if threadCodeRe.MatchString(botLookupID) {
+		th, ok := s.lookupThreadCode(ctx, auth.FromContext(ctx), botLookupID)
+		if !ok || (!th.IsCaptain && (actor.ID == "" || th.ID != actor.ID)) {
+			threadCodeNotFound(w, botLookupID)
+			return
+		}
+		botLookupID = th.ID
+		in.CaptainID = th.ID
+	}
 	// An integration thread (TON-75) acts as its captain: crew it starts are the captain's crew,
 	// with the integration thread recorded as their origin so updates go back there.
 	originThreadID := ""
-	if actor := s.integrationActor(r); actor.ID != "" {
+	if actor.ID != "" {
 		if botLookupID == "" || botLookupID == actor.ID || botLookupID == actor.IntegrationBotID {
 			if !in.IsCaptain {
 				botLookupID = actor.IntegrationBotID
@@ -605,6 +624,13 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.CarryLocal && isCloudTargetID(created.TargetID) {
+		s.prepareCloudHandoff(ctx, r, protocol.Thread{
+			ProjectID: created.ProjectID,
+			Cwd:       strings.TrimSpace(in.Cwd),
+			Branch:    strings.TrimSpace(in.Branch),
+		}, created, true)
+	}
 
 	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.
 	// The patch is applied onto the locked issue row (a concurrent edit of other fields
@@ -995,6 +1021,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// RunOn "cloud" is "Continue in cloud" (TON-203): the thread moves to the workspace
 		// cloud target. "target" is accepted for symmetry and needs targetId.
 		RunOn *string `json:"runOn"`
+		// CarryLocal (TON-213): defaults true when a person moves a device thread to Cloud
+		// (explicit Continue in cloud); set false to start clean from remote/empty.
+		CarryLocal *bool `json:"carryLocal"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -1073,7 +1102,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.TargetID != nil || in.MachineID != nil || toCloud {
-		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+		if s.hasActiveTurnOrSideTurn(r.Context(), existing) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
 			return
 		}
@@ -1225,17 +1254,26 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.CaptainID != nil {
-		if !s.threadRefAccessible(r, *in.CaptainID) {
+		capRef := strings.TrimSpace(*in.CaptainID)
+		if threadCodeRe.MatchString(capRef) {
+			th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), capRef)
+			if !ok || !th.IsCaptain {
+				threadCodeNotFound(w, capRef)
+				return
+			}
+			capRef = th.ID
+		}
+		if !s.threadRefAccessible(r, capRef) {
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return
 		}
 		// Joining a captain's crew lets that captain's agent drive the thread and wakes it with
 		// crew events: the caller must be able to change the captain too (TON-116).
-		if c := strings.TrimSpace(*in.CaptainID); c != "" && c != existing.CaptainID && !s.threadRefWritable(r, c) {
+		if capRef != "" && capRef != existing.CaptainID && !s.threadRefWritable(r, capRef) {
 			writeReadOnly(w)
 			return
 		}
-		existing.CaptainID = strings.TrimSpace(*in.CaptainID)
+		existing.CaptainID = capRef
 	}
 	if in.CaptainDescription != nil {
 		existing.CaptainDescription = strings.TrimSpace(*in.CaptainDescription)
@@ -1244,6 +1282,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		existing.CaptainAvatar = in.CaptainAvatar
 	}
 	if in.Archived != nil {
+		if *in.Archived && !before.Archived && strings.TrimSpace(existing.ParentThreadID) == "" && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(r.Context(), existing) {
+			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before archiving")
+			return
+		}
 		existing.Archived = *in.Archived
 		if *in.Archived {
 			existing.Status = protocol.ThreadStatusArchived
@@ -1266,7 +1308,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
+	if updated.TargetID != before.TargetID || updated.RouteID != before.RouteID || updated.ModelKey != before.ModelKey || updated.Harness != before.Harness {
+		s.InvalidateThreadContextCache(updated.ID)
+	}
+	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
 	}
 	if switchedRuntime {
@@ -1275,8 +1320,32 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
-			// Moved off the cloud: its sandbox ends (the work was pushed at the end of each turn).
-			s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndMoved)
+			// Moved off the cloud: capture folder/overlay changes first, end sandbox (carrying pre-move
+			// checkout path for WIP push), apply to device (TON-213 + TON-217).
+			s.returnCloudThreadToDevice(r.Context(), r, before, updated)
+		} else if !isCloudTargetID(before.TargetID) && isCloudTargetID(updated.TargetID) {
+			// Explicit user-initiated Continue in cloud from a device (TON-213).
+			wantCarry := in.CarryLocal == nil || *in.CarryLocal
+			s.prepareCloudHandoff(r.Context(), r, before, updated, wantCarry)
+		}
+		// Keep side threads following the parent's runtime/target cleanly (TON-217).
+		if strings.TrimSpace(updated.ParentThreadID) == "" {
+			if sides, err := s.db.SyncSideThreadRuntime(r.Context(), updated, nextMachineID); err != nil {
+				log.Printf("thread %s: sync side thread runtime: %v", updated.ID, err)
+			} else if s.realtimeHub != nil {
+				for i := range sides {
+					cp := sides[i]
+					ev := protocol.WorkspaceEvent{
+						WorkspaceID: cp.WorkspaceID,
+						Type:        "thread.updated",
+						ThreadID:    cp.ID,
+						Thread:      &cp,
+					}
+					if ev.ScopeToThread(cp) {
+						s.realtimeHub.BroadcastWorkspaceEvent(ev)
+					}
+				}
+			}
 		}
 	}
 	if demotedCaptain {
@@ -1360,6 +1429,61 @@ func (s *Server) notifyLostThreadAccess(before, after protocol.Thread) {
 	go s.realtimeHub.ReauthorizeThread(after.ID)
 }
 
+// hasActiveTurnOrSideTurn reports whether th, any of its side threads, or (for a cloud thread)
+// its live running sandbox currently has an active in-process turn lease (TON-217). Relies on
+// in-process coordinator/lease state rather than persisted DB busy_holder so a server crash/restart
+// can never permanently lock out runtime switches or branch checkouts.
+func (s *Server) hasActiveTurnOrSideTurn(ctx context.Context, th protocol.Thread) bool {
+	if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) {
+		return true
+	}
+	if strings.TrimSpace(th.ParentThreadID) != "" {
+		return false
+	}
+	if s.db != nil && s.coordinator != nil {
+		if sides, err := s.db.ListThreads(ctx, db.ThreadFilter{
+			WorkspaceID:     th.WorkspaceID,
+			AllVisibility:   true,
+			ParentThreadID:  th.ID,
+			IncludeArchived: true,
+			Limit:           maxSideThreadsPerParent,
+		}); err == nil {
+			for _, side := range sides {
+				if s.coordinator.IsTurnActive(side.ID) {
+					return true
+				}
+			}
+		}
+	}
+	if s.cloud != nil && s.db != nil && isCloudTargetID(th.TargetID) {
+		if live, err := s.db.GetLiveThreadSandbox(ctx, th.ID); err == nil && live.State == protocol.CloudSandboxRunning && s.cloud.Busy(live.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) cancelSideTurns(ctx context.Context, workspaceID, parentID string) {
+	if s.coordinator == nil || s.db == nil || strings.TrimSpace(parentID) == "" {
+		return
+	}
+	sides, err := s.db.ListThreads(ctx, db.ThreadFilter{
+		WorkspaceID:     workspaceID,
+		AllVisibility:   true,
+		ParentThreadID:  parentID,
+		IncludeArchived: true,
+		Limit:           maxSideThreadsPerParent,
+	})
+	if err != nil {
+		return
+	}
+	for _, side := range sides {
+		if s.coordinator.IsTurnActive(side.ID) {
+			_ = s.coordinator.CancelTurn(ctx, side.ID)
+		}
+	}
+}
+
 // threadRefWritable reports whether the caller may change thread threadID (canWriteThread).
 func (s *Server) threadRefWritable(r *http.Request, threadID string) bool {
 	th, err := s.db.GetThread(r.Context(), strings.TrimSpace(threadID))
@@ -1375,6 +1499,9 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 		_ = s.coordinator.CancelTurn(r.Context(), id)
 	}
+	if strings.TrimSpace(existing.ParentThreadID) == "" {
+		s.cancelSideTurns(r.Context(), existing.WorkspaceID, id)
+	}
 	// A deleted captain's crew would otherwise lose their captain and fall into the owner's
 	// thread list; archive them first, as DELETE /bots/{id} does.
 	if existing.IsCaptain {
@@ -1383,11 +1510,15 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Its cloud sandbox ends with it (the row stays as history).
-	s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	if err := s.db.DeleteThread(r.Context(), id); err != nil {
 		handleDBError(w, err, "thread not found")
 		return
+	}
+	// Its cloud sandbox ends with it (the row stays as history). Deleting a side thread never
+	// ends its parent's shared sandbox (TON-217). Triggered after DB deletion succeeds so a failed
+	// DELETE never destroys the live sandbox.
+	if strings.TrimSpace(existing.ParentThreadID) == "" {
+		s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	}
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
@@ -1642,6 +1773,8 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
 			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrParentThreadUnavailable):
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1727,6 +1860,8 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
 			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrParentThreadUnavailable):
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1816,6 +1951,10 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, turn.ErrSenderNotDeviceOwner) {
 			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+			return
+		}
+		if errors.Is(err, turn.ErrParentThreadUnavailable) {
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "retry_failed", err.Error())
@@ -1921,7 +2060,10 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	}
 	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question, in.Attachments)
 	if err != nil {
+		var routeErr *turn.RouteError
 		switch {
+		case errors.As(err, &routeErr):
+			writeError(w, http.StatusBadRequest, routeErr.Code, routeErr.Message)
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		default:
@@ -2386,6 +2528,10 @@ func writeSendTurnError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 	case errors.Is(err, turn.ErrSideThreadHarnessLocked):
 		writeError(w, http.StatusBadRequest, "side_thread_harness_locked", err.Error())
+	case errors.Is(err, turn.ErrParentThreadUnavailable):
+		writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+	case errors.Is(err, turn.ErrWorkstreamNotMember):
+		writeError(w, http.StatusForbidden, protocol.ErrCodeWorkstreamNotMember, err.Error())
 	case errors.Is(err, turn.ErrWorkstreamCloudOnly):
 		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 	case errors.Is(err, db.ErrQueueFull):

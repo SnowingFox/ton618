@@ -11,6 +11,7 @@ import {
 import { useApi } from "../platform/context";
 import type {
   CloudAdminOverview,
+  CloudApplyResult,
   CloudConfig,
   CloudMetricsRange,
   CloudProjectSnapshots,
@@ -26,6 +27,7 @@ import type {
   CloudServiceTestResult,
   ListAdminCloudSandboxesParams,
   ListCloudSandboxesParams,
+  ThreadCloudChanges,
 } from "../protocol/cloud";
 import { nextThreadSandbox, queryKeys } from "./keys";
 
@@ -149,6 +151,34 @@ export function useThreadCloudUsage(
     queryKey: queryKeys.cloud.threadUsage(key),
     queryFn: ({ signal }) => api.getThreadCloudUsage(key, signal),
     enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+/** GET /api/threads/{id}/cloud-changes (TON-213): downloadable change set state, works offline. */
+export function useThreadCloudChanges(
+  threadId: string | null | undefined,
+  options?: QueryOptionOverrides<ThreadCloudChanges, ReturnType<typeof queryKeys.cloud.threadChanges>>,
+) {
+  const api = useApi();
+  const key = threadId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.threadChanges(key),
+    queryFn: ({ signal }) => api.getThreadCloudChanges(key, signal),
+    enabled: Boolean(key) && (options?.enabled ?? true),
+  });
+}
+
+/** POST /api/threads/{id}/cloud-changes/apply (TON-213). */
+export function useApplyThreadCloudChanges() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<{ applied: boolean; result?: CloudApplyResult }, Error, { threadId: string }>({
+    mutationFn: ({ threadId }) => api.applyThreadCloudChanges(threadId),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadChanges(threadId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) });
+    },
   });
 }
 

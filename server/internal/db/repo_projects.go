@@ -330,13 +330,27 @@ func (d *DB) UpdateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 	return updated, nil
 }
 
+// DeleteProject removes a project. When it was the workspace's last project on its repository,
+// the repository's cloud snapshots go with it (TON-212): the rows now, the snapshots at their
+// services through the reconciler's delete queue.
 func (d *DB) DeleteProject(ctx context.Context, id string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("delete project: %w", err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+	var workspaceID, repoURL string
+	if err := tx.QueryRow(ctx, `DELETE FROM projects WHERE id = $1 RETURNING workspace_id, repo_url`, id).Scan(&workspaceID, &repoURL); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("delete project: %w", err)
+	}
+	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, repoURL, ""); err != nil {
+		return fmt.Errorf("delete project: release cloud snapshots: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("delete project: %w", err)
 	}
 	return nil
 }

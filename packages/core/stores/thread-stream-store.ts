@@ -1094,25 +1094,23 @@ function reduceThreadEventInner(
       if (!existingTurn) {
         return { ...prev, lastAppliedSeq: seq };
       }
-      const { sandboxStatus: _prevSandbox, ...rest } = existingTurn;
-      const done = event.status === "ready";
+      // Keep stage="ready" on the live turn so the Cloud footer reads Running until
+      // cloud_sandbox.updated(busy: true) arrives; turn-view ignores ready/failed stages.
       return {
         ...prev,
         lastAppliedSeq: seq,
         turnsById: {
           ...prev.turnsById,
-          [event.turnId]: done
-            ? rest
-            : {
-                ...rest,
-                sandboxStatus: {
-                  stage: event.status,
-                  message: event.message,
-                  sandboxId: event.sandboxId,
-                  startedFrom: event.startedFrom,
-                  requestId: event.requestId,
-                },
-              },
+          [event.turnId]: {
+            ...existingTurn,
+            sandboxStatus: {
+              stage: event.status,
+              message: event.message,
+              sandboxId: event.sandboxId,
+              startedFrom: event.startedFrom,
+              requestId: event.requestId,
+            },
+          },
         },
       };
     }

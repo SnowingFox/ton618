@@ -40,6 +40,10 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
 	api.Get("/threads/{id}/sandbox", s.handleThreadSandbox)
 	api.Get("/threads/{id}/cloud-usage", s.handleThreadCloudUsage)
+	api.Get("/threads/{id}/cloud-changes", s.handleGetThreadCloudChanges)
+	api.Get("/threads/{id}/cloud-changes/download", s.handleDownloadThreadCloudChanges)
+	api.Post("/threads/{id}/cloud-changes/apply", s.handleApplyThreadCloudChanges)
+	api.Get("/projects/{id}/cloud-folder-copy", s.handleGetProjectCloudFolderCopy)
 	api.Get("/projects/{id}/cloud-snapshots", s.handleProjectCloudSnapshots)
 	api.Get("/projects/{id}/cloud-snapshots/{snapshotId}/log", s.handleCloudSnapshotLog)
 	api.Post("/projects/{id}/cloud-snapshots/rebuild", s.handleRebuildCloudSnapshot)
@@ -78,6 +82,27 @@ func (s *Server) cloudCallerOf(r *http.Request) cloudCaller {
 	return c
 }
 
+// cloudSandboxOwnerThread resolves which thread owns the cloud sandbox for th (TON-217):
+// for an ordinary thread it is th itself; for a side thread it is the verified parent/root
+// thread in the same workspace, provided caller p may see it. Missing/deleted or inaccessible
+// parents return ok=false (fail closed).
+func (s *Server) cloudSandboxOwnerThread(ctx context.Context, p auth.Principal, th protocol.Thread) (protocol.Thread, bool) {
+	if strings.TrimSpace(th.ParentThreadID) == "" {
+		return th, true
+	}
+	parent, ok := s.sideThreadParent(ctx, th)
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	if p.Kind == auth.PrincipalTurn && p.ThreadID == th.ID {
+		return parent, true
+	}
+	if !s.canAccessThread(p, parent) {
+		return protocol.Thread{}, false
+	}
+	return parent, true
+}
+
 // sandboxAccess is what the caller may do with a sandbox row: see it (state), see it in full
 // (events, metrics, logs), manage it (actions).
 func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSandboxRow) (see, full, manage bool) {
@@ -85,8 +110,18 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 		return false, false, false
 	}
 	if c.turnThread != "" {
-		own := r.ThreadID != "" && r.ThreadID == c.turnThread
-		return own, own, false
+		if r.ThreadID != "" && r.ThreadID == c.turnThread {
+			return true, true, false
+		}
+		// A side thread's turn token may see state-only info of its parent's shared sandbox.
+		if r.ThreadID != "" && s.db != nil {
+			if th, err := s.db.GetThread(ctx, c.turnThread); err == nil && th.WorkspaceID == c.workspaceID {
+				if parent, ok := s.sideThreadParent(ctx, th); ok && parent.ID == r.ThreadID {
+					return true, false, false
+				}
+			}
+		}
+		return false, false, false
 	}
 	if c.admin || (c.userID != "" && r.OwnerUserID == c.userID) {
 		return true, true, true
@@ -219,14 +254,33 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 	f.WorkspaceID = c.workspaceID
 	switch {
 	case c.turnThread != "":
-		// A turn token sees only its own thread's sandboxes.
-		if f.ThreadID != "" && f.ThreadID != c.turnThread {
+		// A turn token sees only its own (or, for a side thread, its parent's shared) sandboxes.
+		ownerID := c.turnThread
+		if th, err := s.db.GetThread(r.Context(), c.turnThread); err == nil && strings.TrimSpace(th.ParentThreadID) != "" {
+			if parent, ok := s.sideThreadParent(r.Context(), th); ok {
+				ownerID = parent.ID
+			} else {
+				writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
+				return
+			}
+		}
+		if f.ThreadID != "" && f.ThreadID != c.turnThread && f.ThreadID != ownerID {
 			writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
 			return
 		}
-		f.ThreadID = c.turnThread
+		f.ThreadID = ownerID
 	case c.admin:
 		f.OwnerUserID = strings.TrimSpace(r.URL.Query().Get("ownerId"))
+		if f.ThreadID != "" {
+			if th, err := s.db.GetThread(r.Context(), f.ThreadID); err == nil && th.WorkspaceID == c.workspaceID && strings.TrimSpace(th.ParentThreadID) != "" {
+				if parent, ok := s.sideThreadParent(r.Context(), th); ok {
+					f.ThreadID = parent.ID
+				} else {
+					writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
+					return
+				}
+			}
+		}
 	case f.ThreadID != "":
 		// A thread's sandboxes for whoever can read the thread (state only unless their own).
 		th, err := s.db.GetThread(r.Context(), f.ThreadID)
@@ -234,6 +288,12 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
 			return
 		}
+		owner, ok := s.cloudSandboxOwnerThread(r.Context(), c.p, th)
+		if !ok {
+			writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
+			return
+		}
+		f.ThreadID = owner.ID
 	default:
 		f.OwnerUserID = c.userID
 	}
@@ -463,7 +523,8 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 	}
 }
 
-// GET /api/threads/{id}/sandbox: the thread's live sandbox, or 204.
+// GET /api/threads/{id}/sandbox: the thread's live sandbox (for side threads, its parent's
+// shared sandbox), or 204.
 func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 	th, ok := s.loadAccessibleThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
 	if !ok {
@@ -473,7 +534,12 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	row, err := s.db.GetLiveThreadSandbox(r.Context(), th.ID)
+	owner, ok := s.cloudSandboxOwnerThread(r.Context(), auth.FromContext(r.Context()), th)
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	row, err := s.db.GetLiveThreadSandbox(r.Context(), owner.ID)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -489,7 +555,8 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/threads/{id}/cloud-usage: every sandbox the thread used (count, runs, time, cost)
 // and its newest one, live or ended (TON-209: the footer says "Ended · idle timeout" after an
-// idle kill and switches to the next sandbox when it starts). Costs only for full viewers.
+// idle kill and switches to the next sandbox when it starts). For side threads, resolves to the
+// parent thread's sandboxes (TON-217). Costs only for full viewers.
 func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) {
 	th, ok := s.loadAccessibleThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
 	if !ok {
@@ -500,7 +567,12 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	rows, _, err := s.db.ListCloudSandboxes(r.Context(), db.CloudSandboxFilter{WorkspaceID: th.WorkspaceID, ThreadID: th.ID,
+	owner, ok := s.cloudSandboxOwnerThread(r.Context(), auth.FromContext(r.Context()), th)
+	if !ok {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	rows, _, err := s.db.ListCloudSandboxes(r.Context(), db.CloudSandboxFilter{WorkspaceID: owner.WorkspaceID, ThreadID: owner.ID,
 		Kind: string(protocol.CloudSandboxKindThread), Limit: 200})
 	if err != nil {
 		handleDBError(w, err, "could not list sandboxes")

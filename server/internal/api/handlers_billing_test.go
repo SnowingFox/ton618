@@ -111,12 +111,12 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("account: %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingEnforced,billingInterval,checkout,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingEnforced,billingInterval,checkout,defaultPlan,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,officialRoutes,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
 		t.Fatalf("BillingAccount keys: %s", got)
 	}
 	var acct billing.AccountView
 	_ = json.Unmarshal(rec.Body.Bytes(), &acct)
-	if acct.WorkspaceID != wsID || acct.PlanID != "free" || !acct.OutOfCredits || acct.AwakeMemoryGB != 16 || acct.OutOfCreditsPolicy != "block" {
+	if acct.WorkspaceID != wsID || acct.PlanID != "free" || acct.DefaultPlan != "" || !acct.OfficialRoutes || !acct.OutOfCredits || acct.AwakeMemoryGB != 16 || acct.OutOfCreditsPolicy != "block" {
 		t.Fatalf("account: %+v", acct)
 	}
 
@@ -344,6 +344,59 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s without service: %d", path, rec.Code)
 		}
+	}
+}
+
+func TestBillingIncludedPlanAndOfficialOffAPI(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	wsID := "api-incl-" + uuid.NewString()[:8]
+	if _, err := store.CreateWorkspace(ctx, protocol.Workspace{ID: wsID, Slug: wsID, Name: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+
+	ledger := billing.NewLedger(store, billing.Options{
+		NotEnforced:       true,
+		DefaultPlan:       billing.PlanMax,
+		OfficialRoutesOff: true,
+	})
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	cfg.Stripe = config.StripeConfig{}
+	cfg.BillingInstantTopUp = false
+	cfg.BillingEnforced = false
+	cfg.OfficialRoutesOff = true
+	srv := NewServer(Dependencies{Config: cfg, DB: store, Billing: ledger, Ledger: ledger})
+	router := srv.Router()
+	admin := &auth.Principal{Kind: auth.PrincipalUser, UserID: "u-admin", WorkspaceID: wsID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
+
+	// Usage summary read on a brand-new workspace seeds Max immediately.
+	rec := httptest.NewRecorder()
+	withPrincipal(router, admin).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/usage/summary", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("usage summary: %d %s", rec.Code, rec.Body)
+	}
+	var summary billing.UsageSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if summary.PlanID != billing.PlanMax || summary.PlanName != "Max" {
+		t.Fatalf("usage summary plan: %+v", summary)
+	}
+
+	// Billing account read reports Max, defaultPlan="max", billingEnforced=false, officialRoutes=false.
+	rec = httptest.NewRecorder()
+	withPrincipal(router, admin).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/billing/account", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account: %d %s", rec.Code, rec.Body)
+	}
+	var acct billing.AccountView
+	if err := json.Unmarshal(rec.Body.Bytes(), &acct); err != nil {
+		t.Fatalf("decode account: %v", err)
+	}
+	if acct.PlanID != billing.PlanMax || acct.DefaultPlan != billing.PlanMax || acct.BillingEnforced || acct.OfficialRoutes || acct.OutOfCredits {
+		t.Fatalf("included account: %+v", acct)
 	}
 }
 

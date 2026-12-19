@@ -8,6 +8,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.7.4
+	github.com/klauspost/compress v1.20.5
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.2
 	github.com/redis/go-redis/v9 v9.19.0
 	go.opentelemetry.io/otel v1.46.0

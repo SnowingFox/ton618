@@ -97,8 +97,22 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
-		if p, ok = s.authorizeAPI(w, r, p); !ok {
-			return
+		if p.Kind == auth.PrincipalTurn {
+			// Reject unconditionally forbidden route shapes before DB lookup so auditDenied runs
+			// and callers get 403 instead of 404. Otherwise resolve codes first so TurnTokenMayCall
+			// checks the canonical UUID against TurnScope.
+			if s.turnRouteShapeMayMatch(r.Context(), r.Method, r.URL.EscapedPath(), p) {
+				if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+					return
+				}
+			}
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
+		} else {
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
 		}
 		if !s.checkCSRF(w, r, p) {
 			return
@@ -107,6 +121,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
+		}
+		if p.Kind != auth.PrincipalTurn {
+			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})
@@ -208,7 +227,7 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	case auth.PrincipalLocalOwner:
 		return p, true
 	case auth.PrincipalTurn:
-		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnScope(r.Context(), p)) {
+		if TurnTokenMayCall(r.Method, r.URL.EscapedPath(), s.turnScope(r.Context(), p)) {
 			return p, true
 		}
 		s.auditDenied(r, p, "turn token outside its API allowlist")
@@ -539,12 +558,14 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // `ton automations list|show|runs`: the handler shows only visible ones
 		case seg[0] == "outcomes":
 			return true // GET /outcomes, /outcomes/{id}, /requests/{rid} (the handler checks the captain is visible)
+		case seg[0] == "threads" && len(seg) >= 3 && seg[2] == "cloud-changes":
+			return seg[1] != "" && seg[1] == sc.ThreadID // own thread's cloud changes only (TON-213)
 		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
 			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
-		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues" || seg[2] == "cloud-snapshots"):
-			return true // `ton env show`, `ton prs list`, `ton issues import-github`, `ton cloud snapshot`
+		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues" || seg[2] == "cloud-snapshots" || seg[2] == "cloud-folder-copy"):
+			return true // `ton env show`, `ton prs list`, `ton issues import-github`, `ton cloud snapshot`, folder copy (handler pins project)
 		case seg[0] == "projects" && len(seg) == 5 && seg[2] == "cloud-snapshots" && seg[4] == "log":
 			return true // `ton cloud snapshot` log tail
 		case seg[0] == "cloud" && len(seg) == 3 && seg[1] == "sandboxes" && seg[2] != "":

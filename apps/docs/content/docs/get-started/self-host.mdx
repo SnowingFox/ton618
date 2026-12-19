@@ -101,7 +101,7 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TON618_BILLING` | `on` for a `jwt` server with Stripe or a standalone Official gateway (`TON618_OFFICIAL_GATEWAY_URL`); otherwise `off` | `on`: credits gate Official models and cloud machines. `off`: usage is still recorded, but nothing is ever gated. |
-| `TON618_BILLING_DEFAULT_PLAN` | `lite` in `local` mode, none in `jwt` mode | Plan the server's default workspace starts on while it has never changed plan. `free` keeps it on Free. |
+| `TON618_BILLING_DEFAULT_PLAN` | `lite` in `local` mode, none in `jwt` mode | Plan untouched workspaces start on (on first use) while they have never changed plan. `free` keeps them on Free. |
 | `TON618_OFFICIAL_OWNER_USER_ID` | None | The operator in `jwt` mode: the only user who may grant credits and plans by hand. In `local` mode the local owner is the operator. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | None | Stripe Checkout and the billing portal; the webhook goes to `/api/webhooks/stripe`. Without them, checkout answers `503`. `TON618_STRIPE_SECRET_KEY` and `TON618_STRIPE_WEBHOOK_SECRET` win when set. See [Stripe](/docs/account/billing#stripe). |
 | `STRIPE_PRICE_<PLAN>_<INTERVAL>` | None | Stripe price IDs for plan subscriptions, with `PLAN` one of `LITE`, `PRO`, `MAX` and `INTERVAL` one of `MONTHLY`, `ANNUAL`. Without one, checkout prices the plan from ton618's plan table. |

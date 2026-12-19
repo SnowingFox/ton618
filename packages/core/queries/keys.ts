@@ -195,6 +195,7 @@ export const queryKeys = {
     logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
     thread: (threadId: string) => ["cloud", "thread", threadId] as const,
     threadUsage: (threadId: string) => ["cloud", "thread-usage", threadId] as const,
+    threadChanges: (threadId: string) => ["cloud", "thread-changes", threadId] as const,
     snapshots: (projectId: string) => ["cloud", "snapshots", projectId] as const,
     snapshotLog: (projectId: string, snapshotId: string) => ["cloud", "snapshot-log", projectId, snapshotId] as const,
     admin: () => ["cloud", "admin"] as const,

@@ -44,7 +44,7 @@ export const runThreadsCreateCommand = async (
         '--crew requires --captain <botId> or $TON618_BOT_ID / $TON618_CAPTAIN_ID to be set.'
       );
     }
-    captainId = active;
+    captainId = await resolveCaptainRef(client, undefined, runtime, options);
   }
 
   const projectRaw = optRef(options.project);

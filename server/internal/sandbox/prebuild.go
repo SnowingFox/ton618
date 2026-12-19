@@ -114,7 +114,7 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	if def == "" {
 		return out
 	}
-	mainRow, err := s.db.EnsureCloudSnapshot(ctx, newSnapshotID(), workspaceID, repo.Repo, def, true)
+	mainRow, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, def, true)
 	if err != nil {
 		s.logf("cloud: ensure snapshot %s@%s: %v", repo.Repo, def, err)
 		return out
@@ -144,7 +144,7 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	if err == nil && existing.SnapshotRef != "" && existing.InputsHash == brHash {
 		return out
 	}
-	brRow, err := s.db.EnsureCloudSnapshot(ctx, newSnapshotID(), workspaceID, repo.Repo, branch, false)
+	brRow, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, branch, false)
 	if err != nil {
 		return out
 	}
@@ -167,7 +167,7 @@ func (s *Service) RebuildSnapshot(ctx context.Context, projectID, workspaceID st
 	if branch == "" {
 		branch = repo.DefaultBranch
 	}
-	row, err := s.db.EnsureCloudSnapshot(ctx, newSnapshotID(), workspaceID, repo.Repo, branch, branch == repo.DefaultBranch)
+	row, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, branch, branch == repo.DefaultBranch)
 	if err != nil {
 		return row, err
 	}
@@ -396,6 +396,13 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		pending, err := s.db.FinishCloudSnapshotBuild(context.Background(), snapshotID, r)
 		if err != nil {
 			s.logf("cloud: finish prebuild %s: %v", snapshotID, err)
+			// The row went while the build ran (its project was deleted or changed repository,
+			// TON-212): the snapshot it just took belongs to nobody, so it is deleted too.
+			if errors.Is(err, db.ErrNotFound) && r.OK && r.SnapshotRef != "" {
+				if qerr := s.db.QueueOrphanSnapshotDelete(context.Background(), snap.WorkspaceID, r.ServiceID, r.SnapshotRef); qerr != nil {
+					s.logf("cloud: queue delete of orphaned snapshot %s: %v", r.SnapshotRef, qerr)
+				}
+			}
 		}
 		if buildSandboxID != "" {
 			// The build sandbox's detail reads its steps from the snapshot (by request id).
@@ -485,7 +492,10 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	steps.set(protocol.SnapshotStepScrub, "", protocol.CheckoutStepCompleted, "verified")
 	logs.Line("taking snapshot " + name)
 	steps.set(protocol.SnapshotStepSnapshot, "", protocol.CheckoutStepRunning, name)
-	ref, cres, err := sn.CreateSnapshot(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, SnapshotSpec{Name: name, Memory: false})
+	// The display name stays stable, but each build owns a distinct template. A late build or
+	// an in-flight DELETE can never overwrite or remove a newer generation or a sibling tag.
+	template := "ton618-" + slugPart(repoShortName(snap.Repo), 32) + "-" + randomID("", 20) + ":" + slugPart(snap.Branch, 48)
+	ref, cres, err := sn.CreateSnapshot(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, SnapshotSpec{Name: template})
 	if err != nil {
 		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSnapshotFailed, ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(err), cres.ProviderRequestID),
 			Data: map[string]any{"error": err.Error()}})
@@ -544,7 +554,7 @@ func formatBytes(n int64) string {
 
 func newSnapshotID() string { return randomID("snp_", 20) }
 
-// SnapshotName is the E2B named-snapshot name for a key: "ton618-<repo-slug>:<branch-slug>".
+// SnapshotName is the stable display name for a key: "ton618-<repo-slug>:<branch-slug>".
 // Name and tag keep [a-z0-9_-] (lowercased, other runs → "-"); long parts are cut and get a
 // short hash so different keys never collide. The workspace is part of the hash so two
 // workspaces on the same endpoint never share a name.

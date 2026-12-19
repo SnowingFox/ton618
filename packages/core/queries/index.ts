@@ -1171,6 +1171,7 @@ export function useUpdateThread() {
       }
       if (vars.patch.runOn !== undefined || vars.patch.targetId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(updated.id) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadChanges(updated.id) });
       }
     },
   });

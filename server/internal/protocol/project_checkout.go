@@ -245,9 +245,14 @@ type CheckoutSandboxInfo struct {
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
 	NoCode        bool   `json:"noCode,omitempty"`
 	NoCodeReason  string `json:"noCodeReason,omitempty"`
-	ProviderLabel string `json:"providerLabel,omitempty"`
-	ServiceName   string `json:"serviceName,omitempty"`
-	Size          string `json:"size,omitempty"`
+	// SharedWithCode / SharedAttached (TON-217): a side thread shares its parent thread's
+	// sandbox. SharedWithCode is the parent's code ("TH-7"); SharedAttached is true when the
+	// parent's sandbox was already running and the side turn attached directly without setup.
+	SharedWithCode string `json:"sharedWithCode,omitempty"`
+	SharedAttached bool   `json:"sharedAttached,omitempty"`
+	ProviderLabel  string `json:"providerLabel,omitempty"`
+	ServiceName    string `json:"serviceName,omitempty"`
+	Size           string `json:"size,omitempty"`
 }
 
 // Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.
@@ -265,6 +270,9 @@ const (
 	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
 	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
 	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepFolderSync     = "folder_sync"     // "Upload folder" (non-git folder copy into /workspace/<folder>)
+	CheckoutStepLocalChanges   = "local_changes"   // "Apply local changes" (git bundle overlay from device)
+	CheckoutStepApplyBack      = "cloud_changes_applied" // "Cloud changes applied" (on Continue on device)
 	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
 	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
 	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")

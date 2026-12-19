@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // Cloud routes and Continue in cloud (TON-203): PATCH runOn=cloud moves a thread to the
@@ -33,7 +34,7 @@ func TestCloudContinueInCloudAndAccess(t *testing.T) {
 	svcID := fmt.Sprintf("svc_api_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true})
 	t.Cleanup(drv.Close)
-	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
+	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -134,5 +135,157 @@ func TestCloudContinueInCloudAndAccess(t *testing.T) {
 			t.Fatalf("sandbox still %s after leaving the cloud", r.State)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// stubCloudPeer stands in for a draining peer running a live turn on a cloud thread so tests
+// verify that both /btw and /context reach the peer on a valid BYOK route and are blocked
+// BEFORE reaching it on refused routes (subscriptions, foreign personal keys, deleted routes).
+type stubCloudPeer struct {
+	threadID     string
+	btwCalls     int
+	contextCalls int
+}
+
+func (p *stubCloudPeer) ActiveTurnID(threadID string) string {
+	if threadID == p.threadID {
+		return "turn-live"
+	}
+	return ""
+}
+func (p *stubCloudPeer) DrainingTurnCount() int { return 1 }
+func (p *stubCloudPeer) SteerTurn(context.Context, string, string, []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	return protocol.SteerReceipt{}, nil
+}
+func (p *stubCloudPeer) CancelSteer(context.Context, string, string) error { return nil }
+func (p *stubCloudPeer) CancelTurn(context.Context, string) error          { return nil }
+func (p *stubCloudPeer) DecideApproval(context.Context, string, string, protocol.ApprovalDecision) error {
+	return nil
+}
+func (p *stubCloudPeer) AnswerQuestion(context.Context, string, string, protocol.QuestionAnswers, bool) error {
+	return nil
+}
+func (p *stubCloudPeer) StopTask(context.Context, string, string) error { return nil }
+func (p *stubCloudPeer) AskBtw(_ context.Context, threadID, question string, _ []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
+	p.btwCalls++
+	return protocol.BtwAnswer{ID: "btw-peer", ThreadID: threadID, Question: question, Answer: "peer-ok"}, nil
+}
+func (p *stubCloudPeer) GetContextUsage(context.Context, string) (*protocol.ThreadContextUsage, error) {
+	p.contextCalls++
+	return &protocol.ThreadContextUsage{Source: "claude_live", UsedTokens: 1234, MaxTokens: 200000, Percent: 1}, nil
+}
+
+// Reject a subscription side question as a route choice (never hitting a live peer/sandbox),
+// return only the local context estimate for refused cloud routes, and prove the positive
+// BYOK control reaches the live peer when the route is allowed.
+func TestCloudSubscriptionSideQuestion(t *testing.T) {
+	f := newSharingFixture(t)
+	f.srv.coordinator.SetTurnTokenIssuer(f.authn)
+
+	sharedBYOK, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID, Name: "Shared BYOK", Kind: "openai", BaseURL: "https://llm.example/v1",
+		APIKey: "sk-shared", RouteKind: protocol.RouteKindBYOK, Scope: "workspace", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	personalBYOK, err := f.store.CreateProviderConfig(f.ctx, protocol.ProviderConfig{
+		WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, Name: "Creator Key", Kind: "openai", BaseURL: "https://llm.example/v1",
+		APIKey: "sk-personal", RouteKind: protocol.RouteKindBYOK, Scope: "personal", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := f.store.EnsureCloudTarget(f.ctx, f.teamWS.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := f.thread("workspace", false)
+	th.TargetID, th.RouteID, th.HarnessSessionID = target.ID, sharedBYOK.ID, "sess-cloud-1"
+	if _, err := f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	peer := &stubCloudPeer{threadID: th.ID}
+	f.srv.coordinator.SetPeerProxy(peer)
+	btwPath := "/api/threads/" + th.ID + "/btw"
+	ctxPath := "/api/threads/" + th.ID + "/context"
+
+	// Positive BYOK control: both /btw and /context reach the active peer.
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"}); rec.Code != http.StatusOK || peer.btwCalls != 1 {
+		t.Fatalf("BYOK /btw control: %d calls=%d body=%s", rec.Code, peer.btwCalls, rec.Body.String())
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"claude_live"`) || peer.contextCalls != 1 {
+		t.Fatalf("BYOK /context control: %d calls=%d body=%s", rec.Code, peer.contextCalls, rec.Body.String())
+	}
+
+	// Switch to subscription:claude -> both /btw and /context stop before the peer.
+	th.RouteID = "subscription:claude"
+	if _, err := f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.InvalidateThreadContextCache(th.ID)
+	for _, tok := range []string{f.creatorTok, f.editorTok} {
+		rec := f.do(tok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"})
+		if rec.Code != http.StatusBadRequest || codeOf(rec) != "cloud_subscription" {
+			t.Fatalf("side question: %d %s", rec.Code, codeOf(rec))
+		}
+	}
+	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer: %d", rec.Code)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"estimate"`) {
+		t.Fatalf("subscription /context: %d %s", rec.Code, rec.Body.String())
+	}
+	if peer.btwCalls != 1 || peer.contextCalls != 1 {
+		t.Fatalf("subscription route reached live peer: btw=%d ctx=%d", peer.btwCalls, peer.contextCalls)
+	}
+
+	// Deleted/unknown BYOK provider ID -> cloud_no_route (NOT cloud_subscription), and /context stays estimate.
+	th.RouteID, th.ModelKey = "prov_deleted_123", "deepseek-flash"
+	if _, err := f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.InvalidateThreadContextCache(th.ID)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"}); rec.Code != http.StatusBadRequest || codeOf(rec) != "cloud_no_route" {
+		t.Fatalf("deleted BYOK /btw: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"estimate"`) {
+		t.Fatalf("deleted BYOK /context: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Empty routeId with no model -> 400 cloud_no_route.
+	th.RouteID, th.ModelKey = "", ""
+	if _, err := f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"}); rec.Code != http.StatusBadRequest || codeOf(rec) != "cloud_no_route" {
+		t.Fatalf("no-route /btw: %d %s", rec.Code, codeOf(rec))
+	}
+
+	// Personal BYOK of creator -> creator populates the live context cache, yet editor immediately
+	// gets estimate (no cross-user cache leak) and 400 personal_route_not_yours on /btw.
+	th.RouteID, th.ModelKey = personalBYOK.ID, "deepseek-flash"
+	if _, err := f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.InvalidateThreadContextCache(th.ID)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"claude_live"`) || peer.contextCalls != 2 {
+		t.Fatalf("creator personal BYOK /context: %d calls=%d body=%s", rec.Code, peer.contextCalls, rec.Body.String())
+	}
+	if rec := f.do(f.editorTok, f.teamWS.ID, "POST", btwPath, map[string]string{"question": "hello"}); rec.Code != http.StatusBadRequest || codeOf(rec) != turn.ErrorCodePersonalRouteNotYours {
+		t.Fatalf("foreign personal /btw: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(f.editorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"estimate"`) {
+		t.Fatalf("foreign personal /context: %d %s", rec.Code, rec.Body.String())
+	}
+	// Switching via PATCH invalidates the context cache immediately so the creator sees estimate.
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+th.ID, map[string]any{"routeId": "subscription:claude", "modelKey": "claude-opus-5-5"}); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH to subscription: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "GET", ctxPath, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"source":"estimate"`) {
+		t.Fatalf("post-PATCH subscription /context: %d %s", rec.Code, rec.Body.String())
+	}
+	if peer.btwCalls != 1 || peer.contextCalls != 2 {
+		t.Fatalf("refused routes reached live peer: btw=%d ctx=%d", peer.btwCalls, peer.contextCalls)
 	}
 }

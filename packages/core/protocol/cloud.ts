@@ -19,14 +19,14 @@ export type CloudSandboxState =
   | "failed";
 
 /**
- * UI grouping of states: starting = requested|creating|resuming, paused = pausing|paused,
- * ended = killing|killed. "Working" is `display === "running" && busy`. "unavailable" is a live
+ * Wire grouping of states: starting = requested|creating|resuming, paused = pausing|paused,
+ * ended = killing|killed. The UI splits running by `busy`. "unavailable" is a live
  * sandbox whose service is down right now (never shown as failed; `serviceProblem` says why).
  */
 export type CloudSandboxDisplay = "starting" | "running" | "paused" | "ended" | "failed" | "unavailable";
 
 /** List filter values: display groups, plus "live" (every non-terminal state). */
-export type CloudSandboxStateFilter = CloudSandboxDisplay | "working" | "live";
+export type CloudSandboxStateFilter = CloudSandboxState | CloudSandboxDisplay | "working" | "live";
 
 export type CloudSandboxKind = "thread" | "prebuild";
 
@@ -307,7 +307,7 @@ export interface CloudSandbox {
   state: CloudSandboxState;
   display: CloudSandboxDisplay;
   stateReason?: string;
-  /** A turn (or a prebuild) holds it now: show "Working". */
+  /** A turn (or a prebuild) holds it now. */
   busy?: boolean;
   pauseMode?: "full" | "filesystem";
   /** The ton618 daemon inside is connected. */
@@ -433,7 +433,7 @@ export interface CloudSandboxLogPage {
 // Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
 // One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
 // that started no sandbox for 7 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
-// named snapshots: name from the repo, tag from the branch.
+// named snapshots: one template per build, tag from the branch.
 // Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
 // ---------------------------------------------------------------------------
 
@@ -469,7 +469,7 @@ export interface CloudSnapshot {
   error?: string;
   /** A usable snapshot exists (it may predate a failed or running build). */
   hasSnapshot: boolean;
-  /** Provider snapshot name ("ton618-<repo>-<hash>:<branch>"). */
+  /** Stable snapshot display name ("ton618-<repo>-<hash>:<branch>"). */
   name?: string;
   /**
    * The last (or running) build's steps (TON-209): start_sandbox, clone, initialize, scrub,
@@ -507,16 +507,6 @@ export type SandboxStatusStage =
   | "ready"
   | "failed"
   | "unavailable";
-
-/** Labels for each display group, in the restrained tone the UI uses. */
-export const CLOUD_DISPLAY_LABEL: Record<CloudSandboxDisplay, string> = {
-  starting: "Starting",
-  running: "Running",
-  paused: "Paused",
-  ended: "Ended",
-  failed: "Failed",
-  unavailable: "Unavailable",
-};
 
 /** Human wording for end reasons (detail pane, timeline). */
 export const CLOUD_END_REASON_LABEL: Record<CloudSandboxEndReason, string> = {
@@ -582,7 +572,58 @@ export interface CloudUsage {
   /** Aligned with UsageSummary.buckets. */
   secondsSeries: number[];
   microsSeries: number[];
-  /** The plan's included cloud hours this period, in seconds (0 = none). */
+  /** The plan's included machine minutes this period, in seconds (0 = none). */
   includedSeconds: number;
   includedRemaining: number;
+}
+
+/** TON-213: summary of a folder upload, git bundle overlay, or sandbox change set. */
+export interface CloudSyncSummary {
+  files: number;
+  commits?: number;
+  secrets?: number;
+  bytes: number;
+  skipped?: string[];
+  over?: string;
+}
+
+/** TON-213: outcome of applying a cloud change set back to a device folder. */
+export interface CloudApplyResult {
+  files: number;
+  conflicts?: string[];
+  targetId?: string;
+  targetName?: string;
+  appliedAt?: string;
+}
+
+/** GET /api/threads/{id}/cloud-changes (TON-213). */
+export interface ThreadCloudChanges {
+  threadId: string;
+  mode?: "" | "folder" | "git_overlay";
+  hasChanges: boolean;
+  downloadable: boolean;
+  pendingApply?: boolean;
+  pendingReturnTargetId?: string;
+  folderName?: string;
+  sourceDeviceName?: string;
+  baseUploadedAt?: string;
+  changesetAt?: string;
+  changesetBytes?: number;
+  summary?: CloudSyncSummary;
+  lastApply?: CloudApplyResult;
+  expiresAt?: string;
+}
+
+/** GET /api/projects/{id}/cloud-folder-copy (TON-213). */
+export interface CloudFolderCopyInfo {
+  id: string;
+  projectId: string;
+  folderKey: string;
+  folderName: string;
+  sourceDeviceName?: string;
+  archiveBytes: number;
+  summary?: CloudSyncSummary;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
 }

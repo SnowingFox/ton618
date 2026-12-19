@@ -319,12 +319,14 @@ func main() {
 	awakeStates := []string{string(machines.StateProvisioning), string(machines.StateBooting), string(machines.StateReady),
 		string(machines.StateCheckpointing), string(machines.StateStopping), string(machines.StateWaking)}
 	billingLedger := billing.NewLedger(store, billing.Options{
-		Sizes:            billingSizes,
-		AwakeMemory:      billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
-		Broadcast:        realtimeHub.BroadcastWorkspaceEvent,
-		Telemetry:        w5Telemetry,
-		StripeConfigured: cfg.Stripe.Enabled(),
-		NotEnforced:      !cfg.BillingEnforced,
+		Sizes:             billingSizes,
+		AwakeMemory:       billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
+		Broadcast:         realtimeHub.BroadcastWorkspaceEvent,
+		Telemetry:         w5Telemetry,
+		StripeConfigured:  cfg.Stripe.Enabled(),
+		NotEnforced:       !cfg.BillingEnforced,
+		DefaultPlan:       cfg.BillingDefaultPlan,
+		OfficialRoutesOff: cfg.OfficialRoutesOff,
 	})
 	if !cfg.BillingEnforced {
 		logger.Printf("billing: credits not enforced (self-hosted; TON618_BILLING=on to enforce)")
@@ -812,6 +814,7 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	apiServer.StartAttachmentCleanup(watchCtx)
+	apiServer.StartCloudSyncCleanup(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
