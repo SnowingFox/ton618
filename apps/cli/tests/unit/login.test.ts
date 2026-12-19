@@ -8,10 +8,10 @@ import {
   runLogoutCommand,
 } from '../../src/commands/login';
 import {
-  createTonCommandRuntime,
+  createGalaxiaCommandRuntime,
   DEFAULT_REMOTE_API_URL,
-  readDefaultTonConfig,
-  tonConfigFilePath,
+  readDefaultGalaxiaConfig,
+  galaxiaConfigFilePath,
 } from '../../src/runtime';
 
 const dirs: string[] = [];
@@ -28,10 +28,10 @@ function makeTempHome(): string {
   return dir;
 }
 
-describe('ton login & logout', () => {
+describe('galaxia login & logout', () => {
   test('resolveLoginServerUrl honors flag > env > config > default', () => {
     const home = makeTempHome();
-    const rt = createTonCommandRuntime('/repo', {
+    const rt = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       readConfig: () => ({ apiUrl: 'https://from-config.example.com/' }),
     });
@@ -40,13 +40,13 @@ describe('ton login & logout', () => {
     );
     expect(resolveLoginServerUrl({}, rt)).toBe('https://from-config.example.com');
 
-    const rtEnv = createTonCommandRuntime('/repo', {
-      env: { HOME: home, TON618_API_URL: 'https://env.example.com/' },
+    const rtEnv = createGalaxiaCommandRuntime('/repo', {
+      env: { HOME: home, GALAXIA_API_URL: 'https://env.example.com/' },
       readConfig: () => ({ apiUrl: 'https://from-config.example.com/' }),
     });
     expect(resolveLoginServerUrl({}, rtEnv)).toBe('https://env.example.com');
 
-    const rtDefault = createTonCommandRuntime('/repo', {
+    const rtDefault = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       readConfig: () => ({}),
     });
@@ -68,7 +68,7 @@ describe('ton login & logout', () => {
         });
         return new Response(
           JSON.stringify({
-            token: 'ton_ss_cli_token_123',
+            token: 'galaxia_ss_cli_token_123',
             workspaceId: 'ws-team-1',
             user: { id: 'u-1', name: 'Alice', email: 'alice@example.com' },
           }),
@@ -86,7 +86,7 @@ describe('ton login & logout', () => {
     }) as typeof globalThis.fetch;
 
     let callbackBody = '';
-    const runtime = createTonCommandRuntime('/repo', {
+    const runtime = createGalaxiaCommandRuntime('/repo', {
       env: { HOME: home },
       stdout: (chunk) => {
         stdout += chunk;
@@ -128,14 +128,14 @@ describe('ton login & logout', () => {
     expect(stdout).toContain('Signed in as alice@example.com');
     expect(exchangeCalls).toHaveLength(1);
 
-    const cfgPath = tonConfigFilePath({ HOME: home });
+    const cfgPath = galaxiaConfigFilePath({ HOME: home });
     if (process.platform !== 'win32') {
       expect(statSync(cfgPath).mode & 0o777).toBe(0o600);
     }
-    const saved = readDefaultTonConfig({ HOME: home });
+    const saved = readDefaultGalaxiaConfig({ HOME: home });
     expect(saved).toEqual({
       apiUrl: 'https://remote.example.com',
-      token: 'ton_ss_cli_token_123',
+      token: 'galaxia_ss_cli_token_123',
       workspaceId: 'ws-team-1',
       user: { id: 'u-1', name: 'Alice', email: 'alice@example.com' },
     });
@@ -145,7 +145,7 @@ describe('ton login & logout', () => {
     expect(logoutCalls).toEqual([
       {
         url: 'https://remote.example.com/api/auth/logout',
-        auth: 'Bearer ton_ss_cli_token_123',
+        auth: 'Bearer galaxia_ss_cli_token_123',
       },
     ]);
 
@@ -196,9 +196,9 @@ describe('ton login & logout', () => {
         let stdout = '';
         let saved: Record<string, unknown> = {
           apiUrl: 'https://remote.example.com',
-          token: 'ton_ss_tok',
+          token: 'galaxia_ss_tok',
         };
-        const runtime = createTonCommandRuntime('/repo', {
+        const runtime = createGalaxiaCommandRuntime('/repo', {
           env: { HOME: home },
           stdout: (chunk) => {
             stdout += chunk;

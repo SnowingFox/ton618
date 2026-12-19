@@ -7,7 +7,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
-// PolicyFromConfig returns DefaultPolicy with the TON618_MACHINE_* duration overrides applied
+// PolicyFromConfig returns DefaultPolicy with the GALAXIA_MACHINE_* duration overrides applied
 // (idle sleep, wind-down, hibernate, reclaim, reconcile interval). Unparseable or non-positive
 // values keep the default, so a typo never makes machines sleep instantly.
 func PolicyFromConfig(c config.MachinesConfig) Policy {

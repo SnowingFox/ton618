@@ -7,8 +7,8 @@ import {
   useRetryCheckout,
   useUpdateThread,
   type Thread,
-} from "@ton618/core";
-import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
 import { runtimeSwitchError, shortRequestId } from "../cloud/cloud-model";
@@ -360,7 +360,7 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
   const isSkipped = step.status === "skipped";
 
   // A step that had nothing to do (TON-209): listed anyway, muted, with its reason
-  // ("Fetch code · skipped: ton618 has no git remote (its folder is on MacBook)").
+  // ("Fetch code · skipped: galaxia has no git remote (its folder is on MacBook)").
   if (isSkipped) {
     return <SkippedStepRow step={step} />;
   }

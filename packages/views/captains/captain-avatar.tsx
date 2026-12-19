@@ -25,8 +25,8 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import type { CaptainAvatar as CaptainAvatarValue } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import {
   PIXEL_BACKGROUNDS,
   PIXEL_FACES,

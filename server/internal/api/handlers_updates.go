@@ -63,13 +63,13 @@ func newUpdateChecker() *updateChecker {
 		httpClient: &http.Client{Timeout: updateFetchTimeout},
 		cacheTTL:   defaultUpdateCacheTTL,
 		apiBaseURL: func() string {
-			if v := strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_RELEASE_API_BASE_URL")), "/"); v != "" {
+			if v := strings.TrimRight(strings.TrimSpace(os.Getenv("GALAXIA_RELEASE_API_BASE_URL")), "/"); v != "" {
 				return v
 			}
 			return defaultReleaseAPIBaseURL
 		},
 		repo: func() string {
-			if v := strings.Trim(strings.TrimSpace(os.Getenv("TON618_RELEASE_REPO")), "/"); v != "" {
+			if v := strings.Trim(strings.TrimSpace(os.Getenv("GALAXIA_RELEASE_REPO")), "/"); v != "" {
 				return v
 			}
 			return defaultReleaseRepo
@@ -164,8 +164,8 @@ func (c *updateChecker) fetchLatest(ctx context.Context) UpdateCheckInfo {
 		}
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "ton618-server/"+current)
-	if token := strings.TrimSpace(os.Getenv("TON618_GITHUB_TOKEN")); token != "" {
+	req.Header.Set("User-Agent", "galaxia-server/"+current)
+	if token := strings.TrimSpace(os.Getenv("GALAXIA_GITHUB_TOKEN")); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 

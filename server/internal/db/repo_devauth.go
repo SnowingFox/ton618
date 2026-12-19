@@ -14,7 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// Developer mock sign-in (TON618_DEV_AUTH, `make dev-mock`). Every write here only touches
+// Developer mock sign-in (GALAXIA_DEV_AUTH, `make dev-mock`). Every write here only touches
 // rows flagged is_mock, so these helpers can never change real users, sessions or workspaces.
 
 // CreateDatabaseIfMissing creates the database named in dsn through the maintenance database
@@ -161,7 +161,7 @@ func (d *DB) DeleteMockData(ctx context.Context) (users, workspaces int64, err e
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE is_mock OR user_id IN (SELECT id FROM users WHERE is_mock)`); err != nil {
 		return 0, 0, fmt.Errorf("delete mock sessions: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM workspace_invitations WHERE lower(email) LIKE '%@mock.ton618.test'`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM workspace_invitations WHERE lower(email) LIKE '%@mock.galaxia.test'`); err != nil {
 		return 0, 0, fmt.Errorf("delete mock invitations: %w", err)
 	}
 	// Workspaces dev auth created (is_mock) and workspaces mock users created themselves (every

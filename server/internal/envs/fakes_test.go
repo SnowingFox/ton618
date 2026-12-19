@@ -214,7 +214,7 @@ func (f *fakeBuilder) RunBuild(ctx context.Context, spec machines.EnvironmentSpe
 	if fail != nil {
 		return "", fail
 	}
-	return fmt.Sprintf("ton618/prebuild:env-%d", f.refSeq.Add(1)), nil
+	return fmt.Sprintf("galaxia/prebuild:env-%d", f.refSeq.Add(1)), nil
 }
 
 // fakeProvider records snapshot deletions.
@@ -265,7 +265,7 @@ func newHarness(t *testing.T) *harness {
 	h.svc = envs.NewService(h.store, envs.Options{
 		Providers:       reg,
 		DefaultProvider: machines.ProviderDocker, // the fake provider's id (no default since TON-207)
-		BaseImage:       "ton618/machine:latest",
+		BaseImage:       "galaxia/machine:latest",
 		Exec: machineexec.Func(func(context.Context, machines.Machine) (target.ExecutionTarget, error) {
 			return h.machine, nil
 		}),

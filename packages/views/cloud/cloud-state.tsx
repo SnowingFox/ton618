@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, Copy } from "lucide-react";
-import type { CloudSandbox } from "@ton618/core";
-import { DotGridLoader, cn, copyText, toast } from "@ton618/ui";
+import type { CloudSandbox } from "@galaxia/core";
+import { DotGridLoader, cn, copyText, toast } from "@galaxia/ui";
 import { cloudStateMeta, type CloudStateMeta } from "./cloud-model";
 
 /** History uses a muted mark for inactive states. Only Waking animates. */

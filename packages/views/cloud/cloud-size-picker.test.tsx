@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, type PlatformAdapter } from "@ton618/core";
-import { fixtureCloudConfigOn } from "@ton618/core/fixtures/cloud";
+import { CoreProvider, createDefaultQueryClient, type PlatformAdapter } from "@galaxia/core";
+import { fixtureCloudConfigOn } from "@galaxia/core/fixtures/cloud";
 import { CloudSizePicker } from "./cloud-size-picker";
 
 test("only a workspace admin gets a picker; specs are never in the closed row", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { LarkBindInfo, LarkBindVerify } from "@ton618/core";
+import type { LarkBindInfo, LarkBindVerify } from "@galaxia/core";
 import { larkBindBotName, larkBindRetryText, larkBindView } from "./lark-bind-model";
 
 const info: LarkBindInfo = { status: "pending", member: true, cloud: "Feishu", expiresAt: "2026-12-13T12:00:00Z" };

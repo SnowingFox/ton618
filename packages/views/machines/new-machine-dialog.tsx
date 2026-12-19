@@ -8,7 +8,7 @@ import {
   type MachineDetail,
   type MachineProviderId,
   type MachineSize,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -30,7 +30,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { FundingSheet, useFundingGate } from "../billing/funding-sheet";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {

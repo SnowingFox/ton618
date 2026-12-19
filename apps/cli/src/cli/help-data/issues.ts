@@ -1,17 +1,17 @@
 import type { HelpCommand } from './types';
 
-/** The first thing `ton help issues` and `ton agent-context` say about issues. */
+/** The first thing `galaxia help issues` and `galaxia agent-context` say about issues. */
 export const ISSUES_TRACKER_NOTE =
-  'Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.';
+  'Issues are your native galaxia work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.';
 
 const ISSUES_WORKFLOW =
-  'Workflow: `ton issues create --title "..."` -> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -> the crew thread comments progress and sets needs_you when blocked on the owner -> `ton prs create` (links the PR, in_review) -> `ton issues update <code> --status done`.';
+  'Workflow: `galaxia issues create --title "..."` -> `galaxia threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -> the crew thread comments progress and sets needs_you when blocked on the owner -> `galaxia prs create` (links the PR, in_review) -> `galaxia issues update <code> --status done`.';
 
 export const ISSUES_GROUP_COMMAND: HelpCommand = {
   name: 'issues',
   description: `${ISSUES_TRACKER_NOTE}\n${ISSUES_WORKFLOW}`,
   usageText:
-    'ton issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args] [options]',
+    'galaxia issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args] [options]',
   subcommands: [
     ['issues list [options]', "List issues (inside a bot: that bot's issues; --all for every issue)"],
     ['issues show <code|id>', 'Show an issue: status, due date, needs-you, sub-issues, links, comments, recent activity'],
@@ -77,35 +77,35 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Bot workflow: one issue per crew thread',
       examples: [
-        ['ton issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20', 'File the work as an issue (project and bot come from $TON618_PROJECT_ID / $TON618_BOT_ID).'],
-        ['ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12"', 'Start a crew thread for it: links and assigns TON-12 and moves it to in_progress.'],
-        ['ton issues update TON-12 --status needs_you && ton issues comment TON-12 "Need the prod OAuth client id"', 'Blocked on the owner: say exactly what you need.'],
-        ['ton issues events TON-12', 'Read what happened: status changes, comments, linked PRs.'],
+        ['galaxia issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20', 'File the work as an issue (project and bot come from $GALAXIA_PROJECT_ID / $GALAXIA_BOT_ID).'],
+        ['galaxia threads create --crew --issue TON-12 --worktree --message "Implement TON-12"', 'Start a crew thread for it: links and assigns TON-12 and moves it to in_progress.'],
+        ['galaxia issues update TON-12 --status needs_you && galaxia issues comment TON-12 "Need the prod OAuth client id"', 'Blocked on the owner: say exactly what you need.'],
+        ['galaxia issues events TON-12', 'Read what happened: status changes, comments, linked PRs.'],
       ],
     },
     {
       title: 'Tracking & organizing work',
       examples: [
-        ['ton issues list --status open --root', "List open root issues (inside a bot, that bot's; add --all for everyone's)."],
-        ['ton issues list --assignee me', 'Issues assigned to the current thread.'],
-        ['ton issues create --title "Write token tests" --parent TON-12', 'Create a sub-issue under TON-12.'],
-        ['ton issues show TON-12', 'Inspect description, sub-issues, links, comments, and recent activity.'],
-        ['ton issues update TON-12 --status in_progress --assign me', 'Mark TON-12 in progress and assign it to the current thread.'],
-        ['ton issues assign TON-12 TH-31', 'Hand TON-12 to thread TH-31 (assigns and links it).'],
-        ['ton issues status TON-12 in_review', 'Move TON-12 to in_review.'],
-        ['ton issues children TON-12 --status open', 'Open sub-issues of TON-12.'],
-        ['ton issues update TON-12 --due none', 'Clear the due date.'],
+        ['galaxia issues list --status open --root', "List open root issues (inside a bot, that bot's; add --all for everyone's)."],
+        ['galaxia issues list --assignee me', 'Issues assigned to the current thread.'],
+        ['galaxia issues create --title "Write token tests" --parent TON-12', 'Create a sub-issue under TON-12.'],
+        ['galaxia issues show TON-12', 'Inspect description, sub-issues, links, comments, and recent activity.'],
+        ['galaxia issues update TON-12 --status in_progress --assign me', 'Mark TON-12 in progress and assign it to the current thread.'],
+        ['galaxia issues assign TON-12 TH-31', 'Hand TON-12 to thread TH-31 (assigns and links it).'],
+        ['galaxia issues status TON-12 in_review', 'Move TON-12 to in_review.'],
+        ['galaxia issues children TON-12 --status open', 'Open sub-issues of TON-12.'],
+        ['galaxia issues update TON-12 --due none', 'Clear the due date.'],
       ],
     },
     {
       title: 'Links, comments & GitHub import',
       examples: [
-        ['ton issues link TON-12 --pr https://github.com/org/repo/pull/42', 'Link a pull request to TON-12 (`ton prs create` does this for you).'],
-        ['ton issues link TON-12 --thread TH-31', 'Link another thread to TON-12 without assigning it.'],
-        ['ton issues unlink TON-12 --pr 42', 'Remove the PR #42 link (or pass a link id, or --thread TH-31).'],
-        ['ton issues comment TON-12 "Auth flow verified on staging"', 'Post a progress comment.'],
-        ['ton issues events TON-12 --filter comments --json', 'Only the comments, as JSON.'],
-        ['ton issues import-github --project ton618 --state open --numbers 14,15', 'Import selected open GitHub issues.'],
+        ['galaxia issues link TON-12 --pr https://github.com/org/repo/pull/42', 'Link a pull request to TON-12 (`galaxia prs create` does this for you).'],
+        ['galaxia issues link TON-12 --thread TH-31', 'Link another thread to TON-12 without assigning it.'],
+        ['galaxia issues unlink TON-12 --pr 42', 'Remove the PR #42 link (or pass a link id, or --thread TH-31).'],
+        ['galaxia issues comment TON-12 "Auth flow verified on staging"', 'Post a progress comment.'],
+        ['galaxia issues events TON-12 --filter comments --json', 'Only the comments, as JSON.'],
+        ['galaxia issues import-github --project galaxia --state open --numbers 14,15', 'Import selected open GitHub issues.'],
       ],
     },
   ],
@@ -113,18 +113,18 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
   notes: [
     'When the owner says "issue(s)" they mean these; use GitHub Issues only when they say GitHub.',
     'Status flow: todo -> in_progress -> in_review -> done; needs_you means the owner has to decide, approve, or grant access.',
-    'Aliases: "issue", "iss" (e.g. `ton iss ls`, `ton issue show TON-12`).',
+    'Aliases: "issue", "iss" (e.g. `galaxia iss ls`, `galaxia issue show TON-12`).',
     'Issues accept their short code (e.g. `TON-12`), full UUID, or unique short ID prefix. Threads accept their code (`TH-12`), ID/prefix, or "me".',
     '`assign` replaces the assignee and links the thread; `unlink --thread` removes the link but keeps an assignment (`assign <code> none` clears it).',
     'Inside a container or cloud machine the turn token may create, update, assign, link and comment, but not delete issues or remove links.',
-    '`issues list` inside a bot defaults to `--captain` = $TON618_BOT_ID; `--all`, `--captain` or `--project` lift that.',
-    '`issues create` defaults `--project` from $TON618_PROJECT_ID and `--captain` from $TON618_BOT_ID / $TON618_CAPTAIN_ID when omitted.',
-    '`ton prs create` links the new PR to $TON618_ISSUE_CODE (or --issue) and moves that issue to in_review.',
+    '`issues list` inside a bot defaults to `--captain` = $GALAXIA_BOT_ID; `--all`, `--captain` or `--project` lift that.',
+    '`issues create` defaults `--project` from $GALAXIA_PROJECT_ID and `--captain` from $GALAXIA_BOT_ID / $GALAXIA_CAPTAIN_ID when omitted.',
+    '`galaxia prs create` links the new PR to $GALAXIA_ISSUE_CODE (or --issue) and moves that issue to in_review.',
   ],
 };
 
 export const ISSUES_COMMANDS: HelpCommand[] = [
-  { name: 'issues list', description: 'List your native ton618 issues (not GitHub Issues)', options: [] },
+  { name: 'issues list', description: 'List your native galaxia issues (not GitHub Issues)', options: [] },
   { name: 'issues show', description: 'Inspect an issue, its sub-issues, links, comments, and activity', options: [] },
   { name: 'issues events', description: 'Print an issue activity timeline', options: [] },
   { name: 'issues create', description: 'Create a new issue or sub-issue', options: [] },

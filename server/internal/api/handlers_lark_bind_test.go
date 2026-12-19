@@ -305,14 +305,14 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	}
 
 	// /issue from chat: filed against the bot as captain, attributed to the user.
-	creator := NewChatIssueCreator(store, "https://ton.example", nil)
+	creator := NewChatIssueCreator(store, "https://galaxia.example", nil)
 	iss, link, err := creator.CreateIssueFromChat(ctx, conn, member.ID, "Fix login "+suffix, "Safari loops")
 	if err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM issues WHERE id = $1`, iss.ID) })
 	if iss.CaptainID != bot.ID || iss.Code == "" || !strings.Contains(iss.Description, "Safari loops") ||
-		link != "https://ton.example/bots/"+bot.ID+"?issue="+iss.Code {
+		link != "https://galaxia.example/bots/"+bot.ID+"?issue="+iss.Code {
 		t.Fatalf("issue %+v link %q", iss, link)
 	}
 }

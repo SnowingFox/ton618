@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { UsageDailyPoint, UsageTotals } from "@ton618/core";
+import type { UsageDailyPoint, UsageTotals } from "@galaxia/core";
 import {
   budgetStatus,
   buildHeatmapWeeks,

@@ -8,7 +8,7 @@ import {
   type EffortLevel,
   type Issue,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Input,
@@ -23,7 +23,7 @@ import {
   Skeleton,
   Switch,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { FleetStatusGlyph } from "../captains/fleet-shared";
 import { formatRelativeTime } from "../common/format";
 import { useNavigation } from "../navigation";

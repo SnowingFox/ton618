@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS environments (
     name              TEXT NOT NULL,
     current_version   INTEGER NOT NULL DEFAULT 1,
     prebuild_enabled  BOOLEAN NOT NULL DEFAULT FALSE,
-    source            TEXT NOT NULL DEFAULT 'app', -- 'app' | 'repo' (.ton618/setup.json)
+    source            TEXT NOT NULL DEFAULT 'app', -- 'app' | 'repo' (.galaxia/setup.json)
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

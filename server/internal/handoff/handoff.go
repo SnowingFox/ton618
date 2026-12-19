@@ -1,5 +1,5 @@
 // Package handoff passes a listening socket to a freshly started binary and waits for it to
-// signal readiness (zero-downtime reloads of ton618-server and ton618-gateway, TON-145).
+// signal readiness (zero-downtime reloads of galaxia-server and galaxia-gateway, TON-145).
 // Standard library only.
 package handoff
 
@@ -20,12 +20,12 @@ import (
 )
 
 const (
-	EnvInheritedListenerFD        = "TON618_INHERITED_LISTENER_FD"
-	EnvInheritedMachineListenerFD = "TON618_INHERITED_MACHINE_LISTENER_FD"
-	EnvInheritedMachineAddr       = "TON618_INHERITED_MACHINE_ADDR"
-	EnvReadyFD                    = "TON618_READY_FD"
-	EnvReloadBin                  = "TON618_RELOAD_BIN"
-	EnvHotReloadDir               = "TON618_HOTRELOAD_DIR"
+	EnvInheritedListenerFD        = "GALAXIA_INHERITED_LISTENER_FD"
+	EnvInheritedMachineListenerFD = "GALAXIA_INHERITED_MACHINE_LISTENER_FD"
+	EnvInheritedMachineAddr       = "GALAXIA_INHERITED_MACHINE_ADDR"
+	EnvReadyFD                    = "GALAXIA_READY_FD"
+	EnvReloadBin                  = "GALAXIA_RELOAD_BIN"
+	EnvHotReloadDir               = "GALAXIA_HOTRELOAD_DIR"
 
 	readySentinel = "READY"
 )
@@ -45,7 +45,7 @@ func DirFor(addr, dbURL string) string {
 	}
 	sum := sha256.Sum256([]byte(strings.TrimSpace(addr) + "|" + strings.TrimSpace(dbURL)))
 	tag := hex.EncodeToString(sum[:4])
-	return filepath.Join(os.TempDir(), fmt.Sprintf("t618-%d-%s", os.Getuid(), tag))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("galaxia-%d-%s", os.Getuid(), tag))
 }
 
 // PeerSocketPath returns the Unix domain socket path for a draining server PID.
@@ -95,7 +95,7 @@ func ResolveExecutable() string {
 	return exe
 }
 
-// AcquireListener returns an inherited TCP listener if TON618_INHERITED_LISTENER_FD is set,
+// AcquireListener returns an inherited TCP listener if GALAXIA_INHERITED_LISTENER_FD is set,
 // or opens a fresh TCP listener on addr. The bool indicates whether the listener was inherited.
 func AcquireListener(addr string) (net.Listener, bool, error) {
 	if rawFD := strings.TrimSpace(os.Getenv(EnvInheritedListenerFD)); rawFD != "" {
@@ -103,7 +103,7 @@ func AcquireListener(addr string) (net.Listener, bool, error) {
 		if err != nil || fd < 3 {
 			return nil, false, fmt.Errorf("invalid %s=%q", EnvInheritedListenerFD, rawFD)
 		}
-		f := os.NewFile(uintptr(fd), "ton618-inherited-listener")
+		f := os.NewFile(uintptr(fd), "galaxia-inherited-listener")
 		if f == nil {
 			return nil, false, fmt.Errorf("failed to wrap inherited listener fd %d", fd)
 		}
@@ -133,7 +133,7 @@ func AcquireMachineListener() (net.Listener, string, bool, error) {
 	if err != nil || fd < 3 {
 		return nil, "", false, fmt.Errorf("invalid %s=%q", EnvInheritedMachineListenerFD, rawFD)
 	}
-	f := os.NewFile(uintptr(fd), "ton618-inherited-machine-listener")
+	f := os.NewFile(uintptr(fd), "galaxia-inherited-machine-listener")
 	if f == nil {
 		return nil, "", false, fmt.Errorf("failed to wrap inherited machine listener fd %d", fd)
 	}
@@ -149,7 +149,7 @@ func AcquireMachineListener() (net.Listener, string, bool, error) {
 	return ln, addr, true, nil
 }
 
-// SignalReady notifies the parent process (if any) via TON618_READY_FD that the new server
+// SignalReady notifies the parent process (if any) via GALAXIA_READY_FD that the new server
 // has booted and is actively accepting traffic on the handed-off listener.
 func SignalReady() {
 	rawFD := strings.TrimSpace(os.Getenv(EnvReadyFD))
@@ -160,7 +160,7 @@ func SignalReady() {
 	if err != nil || fd < 3 {
 		return
 	}
-	f := os.NewFile(uintptr(fd), "ton618-ready-pipe")
+	f := os.NewFile(uintptr(fd), "galaxia-ready-pipe")
 	if f == nil {
 		return
 	}
@@ -348,6 +348,9 @@ func killChildGroup(pid int) {
 	})
 }
 
+// legacyEnvName is the pre-rename (TON-187) name of a GALAXIA_* variable.
+func legacyEnvName(k string) string { return "TON618_" + strings.TrimPrefix(k, "GALAXIA_") }
+
 func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []string {
 	merged := make(map[string]string, len(base)+len(extra)+2)
 	for _, kv := range base {
@@ -356,6 +359,12 @@ func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []
 			continue
 		}
 		merged[k] = v
+	}
+	// A server started by a pre-rename parent still carries TON618_* twins of the handoff
+	// variables (TON-187). The child's config.NormalizeLegacyEnv would copy a stale twin back
+	// when the GALAXIA_* name is unset (e.g. no machine listener this time): drop them all.
+	for _, k := range []string{EnvInheritedListenerFD, EnvInheritedMachineListenerFD, EnvInheritedMachineAddr, EnvReadyFD} {
+		delete(merged, legacyEnvName(k))
 	}
 	if !hasMachineLn {
 		delete(merged, EnvInheritedMachineListenerFD)

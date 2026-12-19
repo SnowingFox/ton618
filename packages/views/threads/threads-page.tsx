@@ -40,7 +40,7 @@ import {
   type Thread,
   type ThreadStatus,
   type WorkspaceMember,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AutoWidth,
   Collapse,
@@ -61,14 +61,14 @@ import {
   ModelName,
   Skeleton,
   TextShimmer,
-  Ton618Mark,
+  GalaxiaMark,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   ViewTabs,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTime } from "../common/format";
 import { isMachineTarget } from "../devboxes/devbox-utils";
@@ -107,7 +107,7 @@ import {
   type ThreadsView,
 } from "./threads-page-model";
 
-const COLLAPSED_GROUPS_KEY = "ton618.threads.groups.collapsed";
+const COLLAPSED_GROUPS_KEY = "galaxia.threads.groups.collapsed";
 /** FLIP is skipped above this many visible rows (keeps long lists cheap). */
 const FLIP_MAX_ROWS = 80;
 
@@ -945,7 +945,7 @@ export function ThreadsListPage(): React.JSX.Element {
             <ThreadsPageSkeleton />
           ) : groups.length === 0 ? (
             <div data-slot="threads-page-empty" className="flex flex-col items-center gap-2 py-14 text-center">
-              <Ton618Mark size={20} className="text-muted-foreground-3" />
+              <GalaxiaMark size={20} className="text-muted-foreground-3" />
               <span className="text-caption text-muted-foreground-2">
                 {fetched.length === 0 && chips.length <= 1 && !query
                   ? view === "archived"

@@ -19,7 +19,7 @@ import {
   type DevMockProvider,
   type DevPersona,
   type DevToolRequestRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { DevButton, Folder, MockTag, Note, Row, Status, useCopied } from "./controls";
 import type { DevToolPage, DevToolPlatform } from "./types";
 
@@ -228,7 +228,7 @@ export function MockSignInFolder({ page }: { page: DevToolPage }): React.JSX.Ele
       <Folder title="Mock sign-in" trailing="off">
         <Note>
           Developer mock sign-in is off on this server. Run <code>make dev-mock</code> and{" "}
-          <code>make dev-mock-web</code> (TON618_DEV_AUTH=1, separate :8628 server and ton618_dev database).
+          <code>make dev-mock-web</code> (GALAXIA_DEV_AUTH=1, separate :8628 server and ton618_dev database).
         </Note>
       </Folder>
     );
@@ -299,7 +299,7 @@ export function MockSignInFolder({ page }: { page: DevToolPage }): React.JSX.Ele
           onChange={(e) => setEmail(e.target.value)}
         />
       </div>
-      <Row label="Becomes" title="Mock users always live in the reserved @mock.ton618.test domain">
+      <Row label="Becomes" title="Mock users always live in the reserved @mock.galaxia.test domain">
         {preview}
       </Row>
       <label className="tdt-check">

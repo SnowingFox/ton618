@@ -1,9 +1,9 @@
 import type { CAC } from 'cac';
 import { renderHelp, renderTree } from '../cli/help';
-import type { TonCommandRuntime } from '../runtime';
+import type { GalaxiaCommandRuntime } from '../runtime';
 
-/** Register explicit `ton help [command]` output. */
-export const registerHelpCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+/** Register explicit `galaxia help [command]` output. */
+export const registerHelpCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('help [...command]', 'Show help for a command')
     .option('-t, --tree', 'Print the full command tree')

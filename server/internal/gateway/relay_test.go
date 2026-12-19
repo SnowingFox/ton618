@@ -75,7 +75,7 @@ func TestGatewayRelayEmbeddedSSEAndModels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	embedded := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-gwtest", filepath.Join(home, "wt"))
+	embedded := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/galaxia-ssh-gwtest", filepath.Join(home, "wt"))
 	embedded.SetHomeDirOverride(home)
 
 	hub := node.NewNodeHub("default", nil)
@@ -227,7 +227,7 @@ func TestMagpieOnNode(t *testing.T) {
 		[]byte(`{"addr":"`+strings.TrimPrefix(magpie.URL, "http://")+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	embedded := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-magpieonnode", filepath.Join(withMagpie, "wt"))
+	embedded := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/galaxia-ssh-magpieonnode", filepath.Join(withMagpie, "wt"))
 	embedded.SetHomeDirOverride(withMagpie)
 	hub := node.NewNodeHub("default", nil)
 	hub.RegisterEmbedded(embedded)

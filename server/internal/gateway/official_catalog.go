@@ -20,9 +20,9 @@ type OfficialUpstream struct {
 
 // OfficialRouting maps Official catalog models to upstreams.
 //
-//   - Default: the upstream for every model (TON618_OFFICIAL_UPSTREAM_URL/_KEY).
-//   - Makers: per-maker upstreams (TON618_OFFICIAL_UPSTREAM_<MAKER>_URL/_KEY) that win over Default.
-//   - Aliases: catalog id → upstream model id (TON618_OFFICIAL_MODEL_ALIASES), for upstreams that
+//   - Default: the upstream for every model (GALAXIA_OFFICIAL_UPSTREAM_URL/_KEY).
+//   - Makers: per-maker upstreams (GALAXIA_OFFICIAL_UPSTREAM_<MAKER>_URL/_KEY) that win over Default.
+//   - Aliases: catalog id → upstream model id (GALAXIA_OFFICIAL_MODEL_ALIASES), for upstreams that
 //     name a model differently ("anthropic/claude-opus-5-5" → "auto/claude-opus-5-5").
 type OfficialRouting struct {
 	Default OfficialUpstream

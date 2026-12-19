@@ -13,9 +13,9 @@ import { SilentError } from '../errors';
 import {
   DEFAULT_REMOTE_API_URL,
   type GlobalCliOptions,
-  type TonCommandRuntime,
-  type TonConfigFile,
-  type TonConfigUser,
+  type GalaxiaCommandRuntime,
+  type GalaxiaConfigFile,
+  type GalaxiaConfigUser,
 } from '../runtime';
 import { paint } from '../ui/cloud';
 
@@ -68,17 +68,17 @@ function normalizeServerUrl(raw: string): string {
 }
 
 /**
- * Resolve target server URL for `ton login`:
- * `--server` / `--api-url` > `TON618_API_URL` > `~/.ton618/config.json` > default cloud server.
+ * Resolve target server URL for `galaxia login`:
+ * `--server` / `--api-url` > `GALAXIA_API_URL` > `~/.galaxia/config.json` > default cloud server.
  */
 export const resolveLoginServerUrl = (
   options: LoginCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): string => {
   const raw =
     options.server?.trim() ||
     options.apiUrl?.trim() ||
-    runtime.env.TON618_API_URL?.trim() ||
+    runtime.env.GALAXIA_API_URL?.trim() ||
     runtime.readConfig().apiUrl?.trim() ||
     DEFAULT_REMOTE_API_URL;
   return normalizeServerUrl(raw);
@@ -136,9 +136,9 @@ function sendHtml(
   res.end(renderCallbackHtml(title, message, ok));
 }
 
-function extractUser(raw: CLIExchangeResponse['user']): TonConfigUser | undefined {
+function extractUser(raw: CLIExchangeResponse['user']): GalaxiaConfigUser | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const user: TonConfigUser = {};
+  const user: GalaxiaConfigUser = {};
   if (typeof raw.id === 'string' && raw.id.trim()) user.id = raw.id.trim();
   if (typeof raw.name === 'string' && raw.name.trim()) user.name = raw.name.trim();
   if (typeof raw.email === 'string' && raw.email.trim()) user.email = raw.email.trim();
@@ -182,7 +182,7 @@ async function parseResponseError(res: Response): Promise<string> {
 
 export const runLoginCommand = async (
   options: LoginCommandOptions,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch.bind(globalThis)
 ): Promise<number> => {
   const serverUrl = resolveLoginServerUrl(options, runtime);
@@ -195,9 +195,9 @@ export const runLoginCommand = async (
       : DEFAULT_LOGIN_TIMEOUT_SEC;
 
   let settled = false;
-  let resolveFlow!: (saved: TonConfigFile) => void;
+  let resolveFlow!: (saved: GalaxiaConfigFile) => void;
   let rejectFlow!: (err: Error) => void;
-  const flowPromise = new Promise<TonConfigFile>((resolve, reject) => {
+  const flowPromise = new Promise<GalaxiaConfigFile>((resolve, reject) => {
     resolveFlow = resolve;
     rejectFlow = reject;
   });
@@ -225,7 +225,7 @@ export const runLoginCommand = async (
         res,
         200,
         'Signed in — you can close this tab',
-        'TON 618 CLI sign-in already completed.',
+        'Galaxia CLI sign-in already completed.',
         true
       );
       return;
@@ -289,7 +289,7 @@ export const runLoginCommand = async (
           : undefined;
       const user = extractUser(data.user);
 
-      const saved: TonConfigFile = {
+      const saved: GalaxiaConfigFile = {
         apiUrl: serverUrl,
         token,
         ...(workspaceId ? { workspaceId } : {}),
@@ -301,7 +301,7 @@ export const runLoginCommand = async (
         res,
         200,
         'Signed in — you can close this tab',
-        'Your TON 618 CLI is now authenticated. You can return to your terminal.',
+        'Your Galaxia CLI is now authenticated. You can return to your terminal.',
         true
       );
       resolveFlow(saved);
@@ -404,7 +404,7 @@ export const runLoginCommand = async (
 
 export const runLogoutCommand = async (
   options: LogoutCommandOptions,
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch.bind(globalThis)
 ): Promise<number> => {
   const json = isJsonMode(options);
@@ -414,12 +414,12 @@ export const runLogoutCommand = async (
   const rawServerUrl =
     options.server?.trim() ||
     options.apiUrl?.trim() ||
-    runtime.env.TON618_API_URL?.trim() ||
+    runtime.env.GALAXIA_API_URL?.trim() ||
     config.apiUrl?.trim();
   const serverUrl = rawServerUrl ? normalizeServerUrl(rawServerUrl) : undefined;
   const token =
     options.token?.trim() ||
-    runtime.env.TON618_TOKEN?.trim() ||
+    runtime.env.GALAXIA_TOKEN?.trim() ||
     config.token?.trim();
 
   // The token is revoked only when the server says so (TON-118: older servers answered 200 to a
@@ -456,7 +456,7 @@ export const runLogoutCommand = async (
   }
 
   // Local credentials are cleared either way: this computer stops using the token.
-  const nextConfig: TonConfigFile = {};
+  const nextConfig: GalaxiaConfigFile = {};
   if (config.apiUrl?.trim()) {
     nextConfig.apiUrl = config.apiUrl.trim();
   }
@@ -494,22 +494,22 @@ export const runLogoutCommand = async (
 
 export const registerLoginCommands = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): void => {
   cli
-    .command('login', 'Sign in to a Ton618 server via browser and save CLI credentials')
-    .usage('ton login [--server <url>] [--no-open] [--timeout <sec>]')
+    .command('login', 'Sign in to a Galaxia server via browser and save CLI credentials')
+    .usage('galaxia login [--server <url>] [--no-open] [--timeout <sec>]')
     .option(
       '--server <url>',
-      `Target Ton618 server URL (default: $TON618_API_URL, config, or ${DEFAULT_REMOTE_API_URL})`
+      `Target Galaxia server URL (default: $GALAXIA_API_URL, config, or ${DEFAULT_REMOTE_API_URL})`
     )
     .option('--no-open', 'Print the sign-in URL instead of opening a browser')
     .action((options: LoginCommandOptions) => runLoginCommand(options, runtime));
 
   cli
     .command('logout', 'Revoke the current CLI session and clear saved credentials')
-    .usage('ton logout [--server <url>]')
-    .option('--server <url>', 'Target Ton618 server URL to revoke the session on')
+    .usage('galaxia logout [--server <url>]')
+    .option('--server <url>', 'Target Galaxia server URL to revoke the session on')
     .action((options: LogoutCommandOptions) =>
       runLogoutCommand(options, runtime)
     );

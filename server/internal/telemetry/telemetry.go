@@ -1,5 +1,5 @@
 // Package telemetry records observability data in a separate Postgres database
-// (TON618_TELEMETRY_DATABASE_URL, default: <main db>_telemetry, auto-created), kept apart
+// (GALAXIA_TELEMETRY_DATABASE_URL, default: <main db>_telemetry, auto-created), kept apart
 // from user data: CloudEvents-style platform events, OTel-shaped spans, machine metric
 // samples, gateway request logs and the audit log. Writes are async and batched; the sink
 // never blocks or fails the caller.

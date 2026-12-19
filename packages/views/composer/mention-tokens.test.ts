@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TurnAttachment } from "@ton618/core";
+import type { TurnAttachment } from "@galaxia/core";
 import { getActiveMentionToken, splitMentionSegments, tokenizeComposerText } from "./composer-logic";
 import {
   MENTION_ICON_SLOT,
@@ -23,7 +23,7 @@ import {
   type MentionEntity,
 } from "./mention-model";
 
-const captain: TurnAttachment = { id: "captain:c1", kind: "captain", name: "ton618", ref: "TH-74", token: "captain:ton618" };
+const captain: TurnAttachment = { id: "captain:c1", kind: "captain", name: "galaxia", ref: "TH-74", token: "captain:galaxia" };
 const thread: TurnAttachment = { id: "thread:t1", kind: "thread", name: "Fix the login page", ref: "TH-12", token: "thread:TH-12" };
 const person: TurnAttachment = { id: "person:u1", kind: "person", name: "Ada Lovelace", ref: "ada@example.com", token: "person:ada" };
 const file: TurnAttachment = { id: "mention:src/app.ts", kind: "mention", name: "app.ts", path: "src/app.ts", token: "file:src/app.ts" };
@@ -32,11 +32,11 @@ const NB = " ";
 
 describe("wire tokens", () => {
   test("every kind gets a short prefixed token, also for attachments saved before tokens", () => {
-    expect(mentionWireToken(captain)).toBe("captain:ton618");
+    expect(mentionWireToken(captain)).toBe("captain:galaxia");
     expect(mentionWireToken({ id: "captain:c2", kind: "captain", name: "Captain Ops", ref: "TH-80" })).toBe("captain:captain-ops");
     expect(mentionWireToken({ id: "thread:t", kind: "thread", name: "Docs", ref: "TH-12" })).toBe("thread:TH-12");
     expect(mentionWireToken({ id: "issue:i", kind: "issue", name: "Fix", ref: "TON-57" })).toBe("issue:TON-57");
-    expect(mentionWireToken({ id: "pr:x", kind: "pr", name: "ton618#37", ref: "https://github.com/a/ton618/pull/37" })).toBe("pr:37");
+    expect(mentionWireToken({ id: "pr:x", kind: "pr", name: "galaxia#37", ref: "https://github.com/a/galaxia/pull/37" })).toBe("pr:37");
     expect(mentionWireToken({ id: "person:u", kind: "person", name: "Ada", ref: "ada@example.com" })).toBe("person:ada");
     expect(mentionWireToken({ id: "mention:a", kind: "mention", name: "a.ts", path: "src/a.ts" })).toBe("file:src/a.ts");
     expect(mentionSlug("  运维 Bot! ")).toBe("运维-bot");
@@ -45,12 +45,12 @@ describe("wire tokens", () => {
 
 describe("composer chips", () => {
   test("a chip shows the name without the prefix, the wire form keeps it", () => {
-    expect(mentionDisplayText(captain)).toBe(`@${S}ton618`);
+    expect(mentionDisplayText(captain)).toBe(`@${S}galaxia`);
     expect(mentionDisplayText(thread)).toBe(`@${S}TH-12${NB}Fix${NB}the${NB}login${NB}page`);
     expect(mentionDisplayText(person)).toBe(`@${S}Ada${NB}Lovelace`);
     const draft = `然后把 ${mentionDisplayText(captain)} 最近做的 ${mentionDisplayText(thread)} 看看`;
     const wire = toWireText(draft, [captain, thread]);
-    expect(wire).toBe("然后把 @captain:ton618 最近做的 @thread:TH-12 看看");
+    expect(wire).toBe("然后把 @captain:galaxia 最近做的 @thread:TH-12 看看");
     expect(toDisplayText(wire, [captain, thread])).toBe(draft);
   });
   test("a rewound legacy message comes back as chips too", () => {
@@ -81,10 +81,10 @@ describe("composer chips", () => {
     expect(pruneMentionAttachments("nothing left", atts).map((a) => a.id)).toEqual(["img"]);
   });
   test("an email is not a mention, and the longest name wins", () => {
-    const short: TurnAttachment = { id: "captain:c3", kind: "captain", name: "ton", ref: "TH-3", token: "captain:ton" };
+    const short: TurnAttachment = { id: "captain:c3", kind: "captain", name: "gal", ref: "TH-3", token: "captain:gal" };
     const keys = mentionKeyMap([short, captain], "message");
-    expect(findMentions("mail x@captain:ton618", keys)).toEqual([]);
-    expect(findMentions("@captain:ton618!", keys).map((m) => m.attachmentId)).toEqual(["captain:c1"]);
+    expect(findMentions("mail x@captain:galaxia", keys)).toEqual([]);
+    expect(findMentions("@captain:galaxia!", keys).map((m) => m.attachmentId)).toEqual(["captain:c1"]);
   });
 });
 
@@ -140,7 +140,7 @@ describe("file cards", () => {
   test("mention kinds never render as file cards; real files do", () => {
     for (const kind of ["thread", "captain", "issue", "pr", "person", "flow", "outcome", "mention", "device", "subagent"]) {
       expect(isMentionAttachmentKind(kind)).toBe(true);
-      expect(isFileCardAttachment({ id: kind, kind: kind as TurnAttachment["kind"], name: "ton618" })).toBe(false);
+      expect(isFileCardAttachment({ id: kind, kind: kind as TurnAttachment["kind"], name: "galaxia" })).toBe(false);
     }
     expect(isFileCardAttachment({ id: "f", kind: "file", name: "report.pdf" })).toBe(true);
     expect(isFileCardAttachment({ id: "s", kind: "skill", name: "review" })).toBe(false);
@@ -150,14 +150,14 @@ describe("file cards", () => {
 
 describe("typed prefixes in the picker", () => {
   test("@captain: opens Captains, the rest filters it", () => {
-    expect(parseMentionQuery("captain:ton")).toEqual({ category: "captains", query: "ton", prefixLength: 8 });
+    expect(parseMentionQuery("captain:gal")).toEqual({ category: "captains", query: "gal", prefixLength: 8 });
     expect(parseMentionQuery("captins:")).toEqual({ category: "captains", query: "", prefixLength: 8 });
     expect(parseMentionQuery("thread:TH-1").category).toBe("threads");
     expect(parseMentionQuery("issue:").category).toBe("issues");
     expect(parseMentionQuery("pr:3").category).toBe("prs");
     expect(parseMentionQuery("person:a").category).toBe("people");
     expect(parseMentionQuery("file:src").category).toBe("files");
-    expect(parseMentionQuery("ton618")).toEqual({ category: null, query: "ton618", prefixLength: 0 });
+    expect(parseMentionQuery("galaxia")).toEqual({ category: null, query: "galaxia", prefixLength: 0 });
     expect(parseMentionQuery("http:x").category).toBeNull();
     expect(mentionCategoryPrefix("captains")).toBe("captain:");
     expect(mentionCategoryPrefix("people")).toBe("person:");
@@ -170,23 +170,23 @@ describe("typed prefixes in the picker", () => {
       token,
       attachment: { id: `${category}:${token}`, kind: category === "captains" ? "captain" : "thread", name: label, ref: token },
     });
-    const { category, query } = parseMentionQuery("captain:ton");
+    const { category, query } = parseMentionQuery("captain:gal");
     const rows = buildMentionRows({
       query,
       category,
-      entities: { captains: [ent("captains", "ton618", "ton618"), ent("captains", "Ops", "ops")], threads: [ent("threads", "ton thread", "TH-1")] },
+      entities: { captains: [ent("captains", "galaxia", "galaxia"), ent("captains", "Ops", "ops")], threads: [ent("threads", "galaxia thread", "TH-1")] },
     });
-    expect(rows.map((r) => (r.kind === "entity" ? r.entity.label : r.kind))).toEqual(["ton618"]);
+    expect(rows.map((r) => (r.kind === "entity" ? r.entity.label : r.kind))).toEqual(["galaxia"]);
   });
   test("picking inserts the chip and attaches the prefixed token (also for old recents)", () => {
     const recent: MentionEntity = {
       key: "captains:c1",
       category: "captains",
-      label: "ton618",
+      label: "galaxia",
       token: "TH-74",
-      attachment: { id: "captain:c1", kind: "captain", name: "ton618", ref: "TH-74" },
+      attachment: { id: "captain:c1", kind: "captain", name: "galaxia", ref: "TH-74" },
     };
-    expect(mentionInsertText(recent)).toBe(`@${S}ton618 `);
-    expect(mentionAttachment(recent).token).toBe("captain:ton618");
+    expect(mentionInsertText(recent)).toBe(`@${S}galaxia `);
+    expect(mentionAttachment(recent).token).toBe("captain:galaxia");
   });
 });

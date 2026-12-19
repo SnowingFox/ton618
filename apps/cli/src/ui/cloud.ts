@@ -2,7 +2,7 @@ import type {
   MachineDetail,
   MachineDisplayStatus,
   TelemetryEvent,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { formatDuration, formatRelativeTime, formatUntil, truncate } from './format';
 

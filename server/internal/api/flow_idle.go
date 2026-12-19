@@ -28,7 +28,7 @@ func (s *Server) StartFlowIdleSweep(ctx context.Context) {
 		return
 	}
 	every := FlowIdleSweepInterval
-	if d, err := time.ParseDuration(os.Getenv("TON618_FLOW_STALE_SWEEP_EVERY")); err == nil && d >= 5*time.Second {
+	if d, err := time.ParseDuration(os.Getenv("GALAXIA_FLOW_STALE_SWEEP_EVERY")); err == nil && d >= 5*time.Second {
 		every = d // smoke tests
 	}
 	go func() {
@@ -182,10 +182,10 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 	}
 	if len(nudges) == 1 {
 		n := nudges[0]
-		b.WriteString("\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set " +
+		b.WriteString("\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`galaxia flows step set " +
 			n.flow.Code + " " + n.step.Key + " --status <s> --note '...'`).")
 	} else {
-		b.WriteString("\nUpdate each: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set <FL-n> <key> --status <s> --note '...'`).")
+		b.WriteString("\nUpdate each: done / cancelled / todo with a note + wake / keep needs_you with what you need (`galaxia flows step set <FL-n> <key> --status <s> --note '...'`).")
 	}
 	return b.String(), &protocol.MessageSource{Kind: protocol.MessageSourceFlow, Title: strings.Join(codes, ", ")}
 }

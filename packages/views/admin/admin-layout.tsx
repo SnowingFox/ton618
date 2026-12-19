@@ -12,8 +12,8 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
-import { isAdminPrincipal, usePlatform, useWhoAmI } from "@ton618/core";
-import { PageTopBar, Skeleton, cn } from "@ton618/ui";
+import { isAdminPrincipal, usePlatform, useWhoAmI } from "@galaxia/core";
+import { PageTopBar, Skeleton, cn } from "@galaxia/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { COMPACT_QUERY, useMediaQuery } from "../settings/responsive";
 import { COMPACT_BAR, CompactBack } from "../settings/compact-bar";

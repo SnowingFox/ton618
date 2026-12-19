@@ -6,7 +6,8 @@
  *   tabs live in a separate session (`persist:ton618-browser`) and never get this header.
  * - `isTrustedAppFrame`: whether an IPC message came from the app renderer's own main frame
  *   (not a browser tab, a subframe, a popup or a page that navigated away).
- * - `parseTon618DeepLink`: strict parsing of `ton618://` URLs from the OS.
+ * - `parseGalaxiaDeepLink`: strict parsing of `galaxia://` URLs from the OS (the pre-rename
+ *   `ton618://` scheme is accepted too for this release, TON-187).
  */
 
 /** The app renderer's entry, as main loads it (file:// in packaged builds, Vite in dev). */
@@ -16,7 +17,7 @@ export interface AppRendererEntry {
 }
 
 /**
- * Origins the renderer must reach over HTTP/WS. The renderer talks to ton618-server directly
+ * Origins the renderer must reach over HTTP/WS. The renderer talks to galaxia-server directly
  * (local server on loopback, or the remote server the user configured), so both the http and
  * ws forms of that origin are allowed.
  */
@@ -37,7 +38,7 @@ export function connectSourcesFor(apiBaseUrls: readonly string[]): string[] {
 }
 
 export interface AppCspOptions {
-  /** ton618-server origins the renderer talks to (local and the configured remote). */
+  /** galaxia-server origins the renderer talks to (local and the configured remote). */
   apiBaseUrls: readonly string[];
   /** Vite dev server origin in `electron-vite dev` (adds HMR websocket and inline styles from HMR). */
   devServerUrl?: string;
@@ -47,8 +48,8 @@ export interface AppCspOptions {
  * Strict CSP for the app renderer:
  * - scripts only from the app bundle (no inline, no eval);
  * - no plugins, no <base> hijack, no form posts, no framing of the app;
- * - network only to ton618-server (local and the configured remote); images from the app,
- *   ton618-server (attachments) and https (avatars from GitHub/Lark/Google);
+ * - network only to galaxia-server (local and the configured remote); images from the app,
+ *   galaxia-server (attachments) and https (avatars from GitHub/Lark/Google);
  * - `frame-src 'none'`: no frames from anywhere, not even app files. Sandboxed `srcdoc` HTML
  *   previews still render (srcdoc frames are not fetched, so frame-src does not apply);
  * - `style-src 'unsafe-inline'` is required: React `style={}` props, Tailwind runtime
@@ -161,7 +162,7 @@ export function isSameServer(raw: string, allowed: readonly string[]): boolean {
   return target !== null && allowed.some((a) => key(a) === target);
 }
 
-export type Ton618DeepLink = {
+export type GalaxiaDeepLink = {
   kind: "auth-callback";
   code: string;
   nonce: string;
@@ -171,25 +172,43 @@ const DEEP_LINK_MAX_LENGTH = 2048;
 const DEEP_LINK_TOKEN_RE = /^[A-Za-z0-9_-]{8,256}$/;
 
 /**
- * Strictly parse a `ton618://` URL handed over by the OS (open-url / argv). Only
- * `ton618://auth/callback?code=<token>&nonce=<token>` is accepted: no credentials, port,
+ * Strictly parse a `galaxia://` URL handed over by the OS (open-url / argv). Only
+ * `galaxia://auth/callback?code=<token>&nonce=<token>` is accepted: no credentials, port,
  * fragment, extra path, extra or repeated query parameters, or odd characters. Anything else
  * returns null and is ignored.
  */
-export function parseTon618DeepLink(raw: unknown): Ton618DeepLink | null {
+export const DEEP_LINK_SCHEMES = ["galaxia", "ton618"] as const;
+
+/**
+ * The URL schemes a build registers with the OS for its profile's `protocol` (TON-190): none
+ * when the profile has no scheme (it signs in inside the app only), else that scheme, plus the
+ * pre-rename `ton618` scheme when the build uses `galaxia` (TON-187, kept for this release).
+ */
+export function deepLinkSchemesFor(protocol: string | null | undefined): string[] {
+  const scheme = protocol?.trim().toLowerCase();
+  if (!scheme) return [];
+  return scheme === "galaxia" ? ["galaxia", "ton618"] : [scheme];
+}
+
+/** Whether raw starts with a deep-link scheme this app handles (galaxia:// or legacy ton618://). */
+export function isGalaxiaDeepLink(raw: unknown): raw is string {
+  return typeof raw === "string" && /^(?:galaxia|ton618):\/\//i.test(raw);
+}
+
+export function parseGalaxiaDeepLink(raw: unknown): GalaxiaDeepLink | null {
   if (typeof raw !== "string") return null;
   const input = raw;
   if (!input || input.length > DEEP_LINK_MAX_LENGTH) return null;
   // Control characters and whitespace never appear in a real callback (checked before any trim).
   if (/[\u0000- \u007f]/.test(input)) return null;
-  if (!/^ton618:\/\//i.test(input)) return null;
+  if (!isGalaxiaDeepLink(input)) return null;
   let url: URL;
   try {
     url = new URL(input);
   } catch {
     return null;
   }
-  if (url.protocol !== "ton618:") return null;
+  if (url.protocol !== "galaxia:" && url.protocol !== "ton618:") return null;
   if (url.username || url.password || url.port || url.hash) return null;
   if (url.hostname.toLowerCase() !== "auth") return null;
   if (url.pathname !== "/callback" && url.pathname !== "/callback/") return null;
@@ -202,10 +221,10 @@ export function parseTon618DeepLink(raw: unknown): Ton618DeepLink | null {
   return { kind: "auth-callback", code, nonce };
 }
 
-/** First argv entry that is a `ton618://` URL (Windows/Linux pass deep links in argv). */
+/** First argv entry that is a `galaxia://` (or legacy `ton618://`) URL (Windows/Linux pass deep links in argv). */
 export function findDeepLinkArg(argv: readonly unknown[]): string | null {
   for (const arg of argv) {
-    if (typeof arg === "string" && /^ton618:\/\//i.test(arg)) {
+    if (isGalaxiaDeepLink(arg)) {
       return arg;
     }
   }

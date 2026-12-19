@@ -153,7 +153,7 @@ func (s *Server) closeRevokedSessionSockets(ctx context.Context, tokens ...strin
 		return
 	}
 	for _, tok := range tokens {
-		if !strings.HasPrefix(tok, auth.SessionPrefix) {
+		if !auth.HasTokenPrefix(tok, auth.SessionPrefix) {
 			continue
 		}
 		row, err := s.db.GetSessionByTokenHash(ctx, auth.HashSecret(tok))

@@ -155,7 +155,7 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	ws := s.requestWorkspaceID(r)
 	if !ok {
 		s.github.Audit(ws, kind, actor, "github_app.created", "denied", map[string]any{"reason": "unknown or expired state"})
-		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration link expired or was already used; start again with `ton github-app create`.")
+		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration link expired or was already used; start again with `galaxia github-app create`.")
 		return
 	}
 	_ = s.kvValues().DeleteValue(ctx, key) // single use
@@ -164,7 +164,7 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	if st.ActorID != "" && st.ActorID != actor {
 		// Only the admin who started the registration may finish it.
 		s.github.Audit(ws, kind, actor, "github_app.created", "denied", map[string]any{"reason": "different actor"})
-		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration was started by someone else; start again with `ton github-app create`.")
+		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration was started by someone else; start again with `galaxia github-app create`.")
 		return
 	}
 	info, err := s.github.CompleteManifest(ctx, in.Code, actor, st.BaseURL)
@@ -237,7 +237,7 @@ func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
 	kind, actor := s.requestActor(r)
 	s.github.Audit(s.requestWorkspaceID(r), kind, actor, "github_app.deleted", "allowed", map[string]any{"appId": info.AppID, "slug": info.Slug})
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "slug": info.Slug, "settingsUrl": info.SettingsURL,
-		"message": "Removed from ton618. Delete the app on GitHub too: " + info.SettingsURL + " → Advanced → Delete GitHub App."})
+		"message": "Removed from galaxia. Delete the app on GitHub too: " + info.SettingsURL + " → Advanced → Delete GitHub App."})
 }
 
 // POST /api/github-app/installations/sync (admin): re-list installations with the app JWT.
@@ -318,7 +318,7 @@ type AuthProviders struct {
 	// InviteEmails: this server sends email (a real mail provider), so an email invitation
 	// reaches the person; otherwise they find it when they sign in with that address (TON-197).
 	InviteEmails bool `json:"inviteEmails"`
-	// Password: username + password sign-in is on (TON618_PASSWORD_SIGNIN, testing only).
+	// Password: username + password sign-in is on (GALAXIA_PASSWORD_SIGNIN, testing only).
 	Password      bool `json:"password"`
 	StripeEnabled bool `json:"stripeEnabled"`
 	// BillingCheckout is how self-serve checkout works here: stripe | instant (dev only) |
@@ -651,9 +651,9 @@ func fetchGitHubPrimaryEmailDirect(ctx context.Context, accessToken string) stri
 
 var errNotInvited = errors.New("not invited")
 
-// admitGitHubUser applies the access policy and links or provisions the ton618 user:
+// admitGitHubUser applies the access policy and links or provisions the galaxia user:
 //   - an already linked GitHub account signs in as its user (active/default workspace);
-//   - when TON618_GITHUB_ALLOWED is set, only listed logins/orgs are admitted;
+//   - when GALAXIA_GITHUB_ALLOWED is set, only listed logins/orgs are admitted;
 //   - in multi-tenant jwt mode with no allowlist, new GitHub users self-signup into their own
 //     personal workspace (or unify with an existing verified email account);
 //   - in local mode with no allowlist, the first GitHub sign-in claims local-owner.
@@ -678,7 +678,7 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 		return db.GitHubUserRow{}, err
 	}
 
-	// Respect explicit TON618_GITHUB_ALLOWED allowlist whenever configured.
+	// Respect explicit GALAXIA_GITHUB_ALLOWED allowlist whenever configured.
 	hasAllowlist := strings.TrimSpace(s.cfg.GitHubAllowed) != ""
 	if hasAllowlist && !s.githubAllowed(ctx, gu.Login, token, false) {
 		return db.GitHubUserRow{}, errNotInvited
@@ -733,7 +733,7 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 	}, nil
 }
 
-// githubAllowed checks TON618_GITHUB_ALLOWED. An empty list allows only the first user.
+// githubAllowed checks GALAXIA_GITHUB_ALLOWED. An empty list allows only the first user.
 func (s *Server) githubAllowed(ctx context.Context, login, token string, first bool) bool {
 	list := strings.TrimSpace(s.cfg.GitHubAllowed)
 	if list == "" {
@@ -755,7 +755,7 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 }
 
 // POST /api/auth/logout: end the caller's session and clear the cookie. The session is the
-// cookie (web) or a `Authorization: Bearer ton_ss_…` token (desktop app, `ton logout`); both
+// cookie (web) or a `Authorization: Bearer galaxia_ss_…` token (desktop app, `galaxia logout`); both
 // are revoked (TON-118: bearer logout used to answer 200 and leave the token alive). The JSON
 // says whether a session was actually ended: {"ok":true,"revoked":true}.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -779,7 +779,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		revoked = true
 	}
-	if strings.HasPrefix(bearer, auth.SessionPrefix) {
+	if auth.HasTokenPrefix(bearer, auth.SessionPrefix) {
 		revoke(bearer)
 	}
 	revoke(auth.SessionToken(r))
@@ -790,7 +790,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// TON-124: the signed-out session's open sockets (browser tabs, desktop) close now; only
 	// sessions that are actually revoked by now are closed, whoever revoked them.
 	s.closeRevokedSessionSockets(r.Context(), auth.BearerToken(r), auth.SessionToken(r), auth.MockSessionToken(r))
-	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	clearSessionCookies(w)
 	// Attachments and images are kept in the browser for a year (TON-93, private immutable);
 	// signing out drops this origin's HTTP cache so they never outlive the session on a shared
 	// computer.
@@ -819,7 +819,7 @@ type AuthMe struct {
 	Workspaces              []protocol.Workspace `json:"workspaces,omitempty"`
 	PendingInvitationsCount int                  `json:"pendingInvitationsCount"`
 	Identities              []string             `json:"identities,omitempty"`
-	// IsMock: the caller is a developer mock sign-in user (TON618_DEV_AUTH servers only).
+	// IsMock: the caller is a developer mock sign-in user (GALAXIA_DEV_AUTH servers only).
 	IsMock bool `json:"isMock,omitempty"`
 }
 

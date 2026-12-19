@@ -1,4 +1,4 @@
-import type { FleetBackgroundTask } from '@ton618/core/protocol';
+import type { FleetBackgroundTask } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -7,7 +7,7 @@ import { SilentError } from '../errors';
 import {
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import {
   formatDurationMs,
@@ -59,7 +59,7 @@ export const formatTaskListText = (
 export const runTasksCommand = async (
   args: string[],
   options: TasksCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -125,7 +125,7 @@ export const runTasksCommand = async (
     case 'stop': {
       const [rawThreadId, taskId] = rest;
       if (!rawThreadId || !taskId) {
-        throw new SilentError('Usage: ton tasks stop <threadId> <taskId>');
+        throw new SilentError('Usage: galaxia tasks stop <threadId> <taskId>');
       }
       const threadId = await resolveThreadId(
         client,
@@ -147,19 +147,19 @@ export const runTasksCommand = async (
 
     default:
       throw new SilentError(
-        `Unknown tasks subcommand "${subcommand}". Usage: ton tasks <list|stop>`
+        `Unknown tasks subcommand "${subcommand}". Usage: galaxia tasks <list|stop>`
       );
   }
 };
 
-export const registerTasksCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerTasksCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command(
       'tasks [...args]',
       'Inspect and stop background subagent/shell tasks'
     )
     .alias('task')
-    .usage('ton tasks <list|stop> [...args]')
+    .usage('galaxia tasks <list|stop> [...args]')
     .option('--thread <id>', 'Filter tasks to one thread (list)')
     .option('--all', 'Include completed/stopped tasks when --thread is set (list)')
     .action((args: string[] | undefined, options: TasksCommandOptions) =>

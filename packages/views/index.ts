@@ -8,15 +8,15 @@ export {
   type AppLinkProps,
 } from "./navigation";
 export { WebNavigationProvider } from "./navigation/web";
-export { Ton618WebApp, type Ton618WebAppProps } from "./web-app";
+export { GalaxiaWebApp, type GalaxiaWebAppProps } from "./web-app";
 
 export {
-  Ton618Shell,
+  GalaxiaShell,
   MainSidebar,
   TopBar,
   TopBarTrailing,
   CommandPalette,
-  type Ton618ShellProps,
+  type GalaxiaShellProps,
   type MainSidebarProps,
   type TopBarProps,
   AppErrorBoundary,
@@ -27,7 +27,7 @@ export {
   type RouteErrorBoundaryProps,
 } from "./shell/app-shell";
 
-export { Ton618Routes } from "./routes";
+export { GalaxiaRoutes } from "./routes";
 
 export { HomePage } from "./home/home-page";
 export { IssuesPage } from "./issues/issues-page";

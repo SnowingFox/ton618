@@ -25,7 +25,7 @@ type MagpieSource struct {
 	URLOverride string
 }
 
-// NewMagpieSource constructs a MagpieSource with an optional TON618_MAGPIE_URL override.
+// NewMagpieSource constructs a MagpieSource with an optional GALAXIA_MAGPIE_URL override.
 func NewMagpieSource(urlOverride string) *MagpieSource {
 	return &MagpieSource{URLOverride: strings.TrimSpace(urlOverride)}
 }

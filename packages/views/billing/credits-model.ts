@@ -1,8 +1,8 @@
-import type { BillingAccount } from "@ton618/core";
+import type { BillingAccount } from "@galaxia/core";
 
 /**
- * Credits only matter for what ton618 bills: Official models and cloud machines (TON-92).
- * A user's own subscription or API key never needs ton618 credits, and a local or
+ * Credits only matter for what galaxia bills: Official models and cloud machines (TON-92).
+ * A user's own subscription or API key never needs galaxia credits, and a local or
  * self-hosted server never enforces credits at all. This module decides when a credits
  * message is worth showing, and what it says, so the UI never cries "Out of credits" at
  * someone it doesn't affect.
@@ -11,13 +11,13 @@ import type { BillingAccount } from "@ton618/core";
 export type CreditsNeed = "official" | "cloud";
 
 export interface CreditsContext {
-  /** The chosen model runs on ton618's Official gateway (billed). */
+  /** The chosen model runs on galaxia's Official gateway (billed). */
   usesOfficialModel: boolean;
-  /** The chosen target is a ton618 cloud machine (billed). */
+  /** The chosen target is a galaxia cloud machine (billed). */
   runsOnCloud: boolean;
 }
 
-/** Whether the composer's model choice runs on ton618's Official gateway (billed). */
+/** Whether the composer's model choice runs on galaxia's Official gateway (billed). */
 export function isOfficialSelection(
   routeId: string | undefined,
   modelKey: string | undefined,
@@ -30,7 +30,7 @@ export function isOfficialSelection(
 export function billingEnforced(account: BillingAccount | undefined): boolean {
   if (!account) return false;
   if (typeof account.billingEnforced === "boolean") return account.billingEnforced;
-  // Older servers: Stripe means hosted ton618; otherwise assume self-hosted (no warnings).
+  // Older servers: Stripe means hosted galaxia; otherwise assume self-hosted (no warnings).
   return Boolean(account.stripeConfigured);
 }
 

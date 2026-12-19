@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -10,7 +9,7 @@ import (
 
 // integrationActor returns the integration thread (TON-75) making this request, or a zero thread:
 // a turn token issued to an integration thread, or (agents on the server's own computer
-// authenticate as the local owner) the `ton` CLI's acting-thread header naming one.
+// authenticate as the local owner) the `galaxia` CLI's acting-thread header naming one.
 func (s *Server) integrationActor(r *http.Request) protocol.Thread {
 	if s.db == nil {
 		return protocol.Thread{}
@@ -21,7 +20,7 @@ func (s *Server) integrationActor(r *http.Request) protocol.Thread {
 	case auth.PrincipalTurn:
 		id = p.ThreadID
 	case auth.PrincipalLocalOwner:
-		id = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		id = actingThreadFrom(r)
 	}
 	if id == "" {
 		return protocol.Thread{}

@@ -399,7 +399,7 @@ func readSmall(r io.Reader) ([]byte, error) {
 // PutStream stores r as a content-addressed blob (spooled through a temp file so large
 // bundles never sit in memory) and returns its sha256 and size.
 func PutStream(ctx context.Context, store blobstore.Store, r io.Reader) (string, int64, error) {
-	tmp, err := os.CreateTemp("", "ton618-blob-*")
+	tmp, err := os.CreateTemp("", "galaxia-blob-*")
 	if err != nil {
 		return "", 0, err
 	}
@@ -452,7 +452,7 @@ func WriteRestoreTar(ctx context.Context, w io.Writer, m Manifest, store blobsto
 		}
 		defer rc.Close()
 		// Blobs are spooled to learn the size without trusting the manifest.
-		tmp, err := os.CreateTemp("", "ton618-restore-*")
+		tmp, err := os.CreateTemp("", "galaxia-restore-*")
 		if err != nil {
 			return err
 		}

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, type PlatformAdapter, type Thread } from "@ton618/core";
+import { CoreProvider, type PlatformAdapter, type Thread } from "@galaxia/core";
 import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { isLegacySideChatId } from "./side-chat-store";

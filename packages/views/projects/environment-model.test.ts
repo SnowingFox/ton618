@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { EnvironmentSpec, Prebuild } from "@ton618/core";
+import type { EnvironmentSpec, Prebuild } from "@galaxia/core";
 import {
   draftToSpec,
   draftsEqual,

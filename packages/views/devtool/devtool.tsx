@@ -8,7 +8,7 @@ import {
   useAuthMe,
   useAuthProviders,
   useDevToolStore,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { DEVTOOL_STYLE, MOCK_SESSION_STYLE } from "./devtool-style";
 import {
   AppFolder,
@@ -176,7 +176,7 @@ function DevToolPanel({ platform }: { platform: DevToolPlatform }): React.JSX.El
       {open ? (
         <div className="tdt-panel" role="dialog" aria-label="Developer tools" data-testid="devtool-panel">
           <div className="tdt-header">
-            <span className="tdt-header-title">TON 618 · DevTool</span>
+            <span className="tdt-header-title">Galaxia · DevTool</span>
             <button
               type="button"
               className="tdt-icon-button"

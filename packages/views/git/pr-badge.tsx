@@ -6,8 +6,8 @@ import {
   GitPullRequestDraft,
   Layers,
 } from "lucide-react";
-import { usePlatform, type PullRequestInfo, type PullRequestState } from "@ton618/core";
-import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { usePlatform, type PullRequestInfo, type PullRequestState } from "@galaxia/core";
+import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@galaxia/ui";
 import { formatPRLabel } from "./pr-refs";
 
 export interface PullRequestStateMeta {

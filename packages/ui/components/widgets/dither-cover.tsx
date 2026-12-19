@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "../../lib/utils"
-import { Ton618Mark } from "../../icons/ton618-mark"
+import { GalaxiaMark } from "../../icons/galaxia-mark"
 import { BAYER_8X8 } from "./bayer-dither"
 
 export interface DitherCoverProps {
@@ -19,7 +19,7 @@ export interface DitherCoverProps {
 }
 
 /**
- * Optional 8x8 Bayer ordered-dither dissolve splash over `<Ton618Mark />` (or custom content).
+ * Optional 8x8 Bayer ordered-dither dissolve splash over `<GalaxiaMark />` (or custom content).
  * Automatically settles immediately when `prefers-reduced-motion: reduce` is enabled.
  */
 export function DitherCover({
@@ -111,7 +111,7 @@ export function DitherCover({
       data-slot="dither-cover"
       className={cn("relative inline-flex items-center justify-center overflow-hidden", className)}
     >
-      {children ?? <Ton618Mark size={48} className="text-foreground" />}
+      {children ?? <GalaxiaMark size={48} className="text-foreground" />}
       {!done && (
         <canvas
           ref={canvasRef}

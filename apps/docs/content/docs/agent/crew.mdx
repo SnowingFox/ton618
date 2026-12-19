@@ -13,11 +13,11 @@ icon: Users
 2. For each piece it starts a crew thread in its own worktree:
 
    ```bash
-   ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12, run the tests, open a PR"
+   galaxia threads create --crew --issue TON-12 --worktree --message "Implement TON-12, run the tests, open a PR"
    ```
 
    This links and assigns the issue and moves it to `in_progress`. Project, runtime, harness and model come from the captain's [setup](/docs/agent/bots#environment). A piece that depends on another can start right away as a stacked layer: pass `--base <branch-of-the-piece-below>` (see [Stacked diffs](/docs/agent/pull-requests#stacked-diffs)); whether to stack is the captain's call.
-3. The crew thread works, comments progress on its issue, and opens a PR with `ton prs create`, which links it and moves the issue to `in_review`.
+3. The crew thread works, comments progress on its issue, and opens a PR with `galaxia prs create`, which links it and moves the issue to `in_review`.
 4. The captain reviews, reports to you, and does not merge unless you told it to.
 
 ## What crew receive
@@ -26,13 +26,13 @@ Each crew turn gets:
 
 - The captain's `CREW.md` as a **Crew Rules** section of its system prompt.
 - The captain's non-secret environment variables.
-- `TON618_CAPTAIN_ID` (its captain), `TON618_ISSUE_CODE` (its issue, when linked), `TON618_THREAD_CODE`, `TON618_BRANCH`, `TON618_WORKTREE_PATH`, `TON618_PROJECT_ID`.
+- `GALAXIA_CAPTAIN_ID` (its captain), `GALAXIA_ISSUE_CODE` (its issue, when linked), `GALAXIA_THREAD_CODE`, `GALAXIA_BRANCH`, `GALAXIA_WORKTREE_PATH`, `GALAXIA_PROJECT_ID`.
 - A note to open PRs as drafts when the captain's *Open PRs as draft* is on.
-- How to work as a stacked layer: `ton prs restack` after the parent moves, push an interface early when others build on it, and `ton prs land` when the captain ships the batch as one PR.
+- How to work as a stacked layer: `galaxia prs restack` after the parent moves, push an interface early when others build on it, and `galaxia prs land` when the captain ships the batch as one PR.
 
 ## Limits
 
-A captain can have at most **Max concurrent crew** (default and maximum 32) running or waiting at once. Past that, `ton threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited.
+A captain can have at most **Max concurrent crew** (default and maximum 32) running or waiting at once. Past that, `galaxia threads create --crew` from the captain fails with HTTP 429 `crew_limit`; the captain waits for one to finish. Your own requests are never limited.
 
 ## Waking the captain
 
@@ -47,8 +47,8 @@ Comments on issues wake threads too: a human comment wakes the thread it @-menti
 When a crew thread is blocked on you (a decision, an approval, access), it sets its issue to `needs_you` and comments exactly what it needs:
 
 ```bash
-ton issues update TON-12 --status needs_you
-ton issues comment TON-12 "Need the prod OAuth client id"
+galaxia issues update TON-12 --status needs_you
+galaxia issues comment TON-12 "Need the prod OAuth client id"
 ```
 
 Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/agent/fleet) board and on the captain's card. When you reply on a `needs_you` issue, it moves back to `in_progress` (or `todo` if unassigned) and the thread wakes.
@@ -56,12 +56,12 @@ Gates (approvals, questions, plans) on crew threads can only be decided by a hum
 ## Managing crew
 
 ```bash
-ton bots crew                      # inside a bot: your crew threads
-ton bots crew --archived --json
-ton bots recruit 2e12067d          # bring an existing thread into the crew
-ton bots release 2e12067d          # let it go
-ton prs list --bot me              # your crew's pull requests
-ton prs stack --bot me             # your crew's stacked layers: parent, ahead/behind, needs restack
+galaxia bots crew                      # inside a bot: your crew threads
+galaxia bots crew --archived --json
+galaxia bots recruit 2e12067d          # bring an existing thread into the crew
+galaxia bots release 2e12067d          # let it go
+galaxia prs list --bot me              # your crew's pull requests
+galaxia prs stack --bot me             # your crew's stacked layers: parent, ahead/behind, needs restack
 ```
 
-`ton bots crew` adds a **LAYER** column when any crew branch is stacked, for example `on batch/auth +3/-0 1 child` or `on ton618/ton-12-auth +1/-2 RESTACK`.
+`galaxia bots crew` adds a **LAYER** column when any crew branch is stacked, for example `on batch/auth +3/-0 1 child` or `on galaxia/ton-12-auth +1/-2 RESTACK`.

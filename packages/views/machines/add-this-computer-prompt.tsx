@@ -1,6 +1,6 @@
 import * as React from "react";
-import { usePlatform, type PlatformDesktopConnection } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { usePlatform, type PlatformDesktopConnection } from "@galaxia/core";
+import { toast } from "@galaxia/ui";
 
 /**
  * Desktop sign-in asks once before adding this computer (TON-146 R3, TON-143 `enrollPending`).

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ChevronRight, Home, RotateCcw } from "lucide-react";
-import { Button, ErrorBoundary, cn } from "@ton618/ui";
+import { Button, ErrorBoundary, cn } from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 
 interface CalmErrorFallbackProps {
@@ -120,7 +120,7 @@ export function CalmErrorFallback({
 function logBoundaryError(scope: string) {
   return (error: Error, info: React.ErrorInfo) => {
     // Keep a breadcrumb in devtools; the UI stays calm.
-    console.error(`[ton618] ${scope} crashed:`, error, info.componentStack);
+    console.error(`[galaxia] ${scope} crashed:`, error, info.componentStack);
   };
 }
 
@@ -166,7 +166,7 @@ export function AppErrorBoundary({
           error={error}
           reset={reset}
           variant="app"
-          title="ton618 hit a snag"
+          title="galaxia hit a snag"
         />
       )}
     >

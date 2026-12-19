@@ -13,7 +13,7 @@ import {
   useHealth,
   usePlatform,
   useUpdaterStore,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Badge,
   Button,
@@ -22,7 +22,7 @@ import {
   SettingsSection,
   Switch,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTime } from "../common/format";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -63,7 +63,7 @@ export function UpdatesSettings(): React.JSX.Element {
       await setAutomaticUpdates(checked);
       toast.success(
         checked ? "Automatic updates enabled" : "Automatic updates disabled",
-        { id: "ton618-updater-pref" },
+        { id: "galaxia-updater-pref" },
       );
     } catch (err) {
       toast.error(
@@ -101,7 +101,7 @@ export function UpdatesSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Updates"
-        description="Check for new TON 618 releases and control automatic background updates."
+        description="Check for new Galaxia releases and control automatic background updates."
       />
 
       <SettingsSection title="Application Updates">
@@ -110,12 +110,12 @@ export function UpdatesSettings(): React.JSX.Element {
             title="Current version"
             description={
               showServerVersionSeparately
-                ? `Connected ton618-server is running v${serverVersion}.`
+                ? `Connected galaxia-server is running v${serverVersion}.`
                 : platform.isDesktop
                   ? canInstall
                     ? "Packaged Electron desktop build."
                     : "Development desktop build (checks GitHub Releases only)."
-                  : "Web client connected to ton618-server."
+                  : "Web client connected to galaxia-server."
             }
             control={
               <div className="flex items-center gap-2">
@@ -142,7 +142,7 @@ export function UpdatesSettings(): React.JSX.Element {
             description={
               canInstall
                 ? "Automatically check for and download updates in the background, then install on next restart."
-                : "Automatically check for new TON 618 releases on startup and every hour."
+                : "Automatically check for new Galaxia releases on startup and every hour."
             }
             control={
               <Switch

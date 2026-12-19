@@ -19,7 +19,7 @@ import {
   type PermissionMode,
   type SkillEntry,
   type TurnAttachment,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AutoHeight,
   DotGridLoader,
@@ -29,7 +29,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { HARNESS_META } from "../common/format";
 import { ModelPicker } from "../model-picker/model-picker";
 import {
@@ -273,7 +273,7 @@ export function ComposerCard({
   );
 
   const effectiveCwd = cwd || target?.defaultCwd;
-  // The category is part of the text (TON-186): `@captain:ton` lists captains matching `ton`,
+  // The category is part of the text (TON-186): `@captain:ton` lists captains matching `galaxia`,
   // and picking "Captains" in the menu writes `captain:` after the `@`.
   const mentionQuery = React.useMemo(
     () => (mentionToken ? parseMentionQuery(mentionToken.query) : null),
@@ -788,7 +788,7 @@ export function ComposerCard({
   };
 
   // A draft put back in the composer from outside (a rewind, a failed send) holds the sent
-  // `@captain:ton618` tokens: show them as chips again. Never while typing: a half-typed `@op`
+  // `@captain:galaxia` tokens: show them as chips again. Never while typing: a half-typed `@op`
   // must stay text.
   React.useEffect(() => {
     if (value === ownValueRef.current) return;
@@ -871,7 +871,7 @@ export function ComposerCard({
         }
         return;
       case "steer":
-        // The message carries `@captain:ton618`, not the chip's display text (TON-186).
+        // The message carries `@captain:galaxia`, not the chip's display text (TON-186).
         (onSteer ?? onSubmit)(toWireText(submitAction.text, attachments), {
           planMode: submitAction.planMode,
           skills: submitAction.skills,

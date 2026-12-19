@@ -205,7 +205,7 @@ func TestProviderRefreshMagpieClearsCacheAndReturnsUpdatedModels(t *testing.T) {
 	defer mockMagpie.Close()
 
 	home := t.TempDir()
-	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/galaxia-ssh-test", filepath.Join(home, "wt"))
 	rt.SetHomeDirOverride(home)
 	hub := node.NewNodeHub("", nil)
 	hub.RegisterEmbedded(rt)
@@ -292,7 +292,7 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/galaxia-ssh-test", filepath.Join(home, "wt"))
 	rt.SetHomeDirOverride(home)
 	hub := node.NewNodeHub("", nil)
 	hub.RegisterEmbedded(rt)
@@ -455,7 +455,7 @@ func TestProviderDisconnectPersistsInDBAndPreservesBYOK(t *testing.T) {
 	defer mockMagpie.Close()
 
 	home := t.TempDir()
-	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "/tmp/galaxia-ssh-test", filepath.Join(home, "wt"))
 	rt.SetHomeDirOverride(home)
 	hub := node.NewNodeHub("", nil)
 	hub.RegisterEmbedded(rt)

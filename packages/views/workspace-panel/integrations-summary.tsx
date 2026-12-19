@@ -1,6 +1,6 @@
 import { ChevronRight, Plug } from "lucide-react";
-import { useBotIntegrations } from "@ton618/core";
-import { Skeleton } from "@ton618/ui";
+import { useBotIntegrations } from "@galaxia/core";
+import { Skeleton } from "@galaxia/ui";
 import { integrationSummaryLine } from "./integrations-model";
 
 export function IntegrationsSummarySection({ botId, onOpen }: { botId: string; onOpen: () => void }) {

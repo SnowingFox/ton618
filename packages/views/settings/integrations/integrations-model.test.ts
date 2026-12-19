@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GitHubIntegrationInstallation } from "@ton618/core";
+import type { GitHubIntegrationInstallation } from "@galaxia/core";
 import { SETTINGS_PAGES } from "../settings-registry";
 import { activeSettingsPage } from "../settings-layout";
 import {

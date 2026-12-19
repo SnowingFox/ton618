@@ -13,7 +13,7 @@ import {
   type PlatformAdapter,
   type Thread,
   type WhoAmI,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
   clearCloudMetricsBuffer,
@@ -44,7 +44,7 @@ const NAV: NavigationAdapter = {
 const GIB = 1024 ** 3;
 const NOW = Date.parse("2026-12-19T10:00:00Z");
 const iso = (msFromNow: number) => new Date(NOW + msFromNow).toISOString();
-const THREAD = { id: "th1", title: "Cloud thread", runOn: "cloud", branch: "ton618/cloud-35hdpo" } as Thread;
+const THREAD = { id: "th1", title: "Cloud thread", runOn: "cloud", branch: "galaxia/cloud-35hdpo" } as Thread;
 const OWNER: WhoAmI = { kind: "user", userId: "u_owner", workspaceId: "ws", role: "owner" };
 const CONFIG: CloudConfig = {
   enabled: true,

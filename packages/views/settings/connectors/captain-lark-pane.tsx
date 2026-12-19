@@ -11,7 +11,7 @@ import {
   useUpdateConnector,
   type Connector,
   type LarkDomain,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -32,7 +32,7 @@ import {
   TextShimmer,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog } from "./connector-dialog";
 import { LarkAccessSection } from "./lark-access";

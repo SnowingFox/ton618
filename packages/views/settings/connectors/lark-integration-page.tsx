@@ -11,7 +11,7 @@ import {
   type CaptainCard,
   type Connector,
   type ConnectorLinkedAccount,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -25,7 +25,7 @@ import {
   TextShimmer,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";

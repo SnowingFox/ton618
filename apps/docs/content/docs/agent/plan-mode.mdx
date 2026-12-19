@@ -12,7 +12,7 @@ In **plan mode** the agent can read, search and run read-only commands, but it c
 
 - Start your message with `/plan`. The composer shows the plan icon; click it (*Plan mode · click to exit*) to leave.
 - On the home screen, choose **Start in Plan Mode**.
-- From the CLI: `ton threads create --plan-mode …` or `ton threads update <id> --plan-mode`.
+- From the CLI: `galaxia threads create --plan-mode …` or `galaxia threads update <id> --plan-mode`.
 
 ## Deciding on a plan
 
@@ -36,15 +36,15 @@ Plans move through `proposed` → `approved`, `edited_and_approved` or `changes_
 | Codex | Read-only sandbox with the `plan` collaboration mode (`--sandbox read-only` on the `exec` fallback). |
 | OpenCode | The `plan` agent (`--agent plan` on the `run` fallback). |
 
-Codex and OpenCode have no explicit "plan ready" event, so ton618 treats a substantial final message (200+ characters, or markdown with headings or lists) as the plan.
+Codex and OpenCode have no explicit "plan ready" event, so galaxia treats a substantial final message (200+ characters, or markdown with headings or lists) as the plan.
 
 ## From the CLI or a captain
 
 ```bash
-ton threads show abe88bb5            # the pending plan and its id
-ton threads plan abe88bb5 <planId> approve
-ton threads plan abe88bb5 <planId> request_changes --feedback "Split the migration into its own step"
-ton threads plan abe88bb5 <planId> edit_and_approve --markdown "$(cat plan.md)"
+galaxia threads show abe88bb5            # the pending plan and its id
+galaxia threads plan abe88bb5 <planId> approve
+galaxia threads plan abe88bb5 <planId> request_changes --feedback "Split the migration into its own step"
+galaxia threads plan abe88bb5 <planId> edit_and_approve --markdown "$(cat plan.md)"
 ```
 
 Plan decisions need a human principal: an agent's turn token cannot approve plans, approvals or questions, so a captain cannot rubber-stamp its own crew. Captains escalate instead (see [Crew](/docs/agent/crew#escalation)).

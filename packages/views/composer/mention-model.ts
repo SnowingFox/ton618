@@ -1,4 +1,4 @@
-import type { TurnAttachment } from "@ton618/core";
+import type { TurnAttachment } from "@galaxia/core";
 import { mentionDisplayText, withMentionToken } from "./mention-tokens";
 
 /** Categories in the `@` menu, in display order. */
@@ -59,7 +59,7 @@ const PREFIX_CATEGORY: Readonly<Record<string, MentionCategoryId>> = {
 
 /**
  * Splits the text typed after `@` into a category and a search: `captain:ton` opens Captains
- * filtered by `ton`; anything else is a search across every category.
+ * filtered by `galaxia`; anything else is a search across every category.
  */
 export function parseMentionQuery(query: string): {
   category: MentionCategoryId | null;
@@ -87,13 +87,13 @@ export interface MentionEntity {
   label: string;
   /** Muted secondary text (email, "You, 2 in crew", parent folder, description). */
   subtitle?: string;
-  /** The entity's short handle (no spaces), searched like the label: `ton618`, `TH-12`, `37`. */
+  /** The entity's short handle (no spaces), searched like the label: `galaxia`, `TH-12`, `37`. */
   token: string;
   /** Extra words searched besides the label and token (codes, emails, branch). */
   keywords?: string;
   /**
    * Attachment added to the turn so the agent knows what the token refers to. Its `token` is
-   * the prefixed form written in the message (`captain:ton618`).
+   * the prefixed form written in the message (`captain:galaxia`).
    */
   attachment: TurnAttachment;
   /** Category-specific payload for rendering (avatar, file kind, device status). */
@@ -187,7 +187,7 @@ export function buildMentionRows({
 
 /**
  * Text inserted in the composer for an entity, with a trailing space: a skill is `@name`; every
- * other kind is its chip (the icon slot and the name, no prefix), sent as `@captain:ton618`.
+ * other kind is its chip (the icon slot and the name, no prefix), sent as `@captain:galaxia`.
  */
 export function mentionInsertText(entity: MentionEntity): string {
   if (entity.category === "skills") return `@${entity.token.replace(/\s+/g, "-")} `;

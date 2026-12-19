@@ -58,7 +58,7 @@ describe("Magpie card (TON-196, ref-3) and onboarding row", () => {
     expect(html).toContain("data:image/png;base64,");
     expect(html).toContain(MAGPIE_CARD_TITLE);
     expect(html).toContain(MAGPIE_CARD_LINE);
-    expect(MAGPIE_CARD_TITLE).toBe("Use your subscription in TON 618");
+    expect(MAGPIE_CARD_TITLE).toBe("Use your subscription in Galaxia");
   });
 
   test("onboarding row: Set up Magpie until found, then connected with a muted check and no action", () => {

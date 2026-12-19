@@ -14,7 +14,7 @@ import (
 // Setup keys (TON-89) let the Add a device dialog hand out one command that connects a computer
 // without an approval round trip:
 //
-//	ton618-daemon pair --server <url> --key ton_dk_…
+//	galaxia-daemon pair --server <url> --key galaxia_dk_…
 //
 // The dialog mints a key for the signed-in user with the scope they chose (Personal/Shared).
 // pair/start with that key creates the pairing in the key's workspace and approves it at once
@@ -22,9 +22,12 @@ import (
 // short-lived; only their sha256 is stored (in kv, so every server instance sees them).
 
 const (
-	setupKeyPrefix = "ton_dk_"
-	setupKeyTTL    = 15 * time.Minute
-	setupKeyKV     = "device-setup-key:"
+	setupKeyPrefix = "galaxia_dk_"
+	// legacySetupKeyPrefix is the pre-rename (TON-187) prefix: a key minted just before the
+	// upgrade is still consumed (it is short-lived and single use).
+	legacySetupKeyPrefix = "ton_dk_"
+	setupKeyTTL          = 15 * time.Minute
+	setupKeyKV           = "device-setup-key:"
 )
 
 var errSetupKeyInvalid = errors.New("setup key is invalid, expired or already used")
@@ -59,7 +62,7 @@ func (s *Server) mintSetupKey(ctx context.Context, grant setupKeyGrant) (string,
 // (Redis) a lock makes the read-and-delete atomic across server instances.
 func (s *Server) consumeSetupKey(ctx context.Context, key string) (setupKeyGrant, error) {
 	key = strings.TrimSpace(key)
-	if !strings.HasPrefix(key, setupKeyPrefix) {
+	if !strings.HasPrefix(key, setupKeyPrefix) && !strings.HasPrefix(key, legacySetupKeyPrefix) {
 		return setupKeyGrant{}, errSetupKeyInvalid
 	}
 	kvKey := setupKeyKV + sha256Hex(key)

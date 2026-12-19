@@ -1,4 +1,4 @@
-// DEV pill and panel, after Multica's devtool, in TON 618's neutral tokens (follows
+// DEV pill and panel, after Multica's devtool, in Galaxia's neutral tokens (follows
 // light/dark like the rest of the app; no accent colours). The single exception is the MOCK
 // SESSION marker, in the muted --warning-fg tone. Scoped to .tdt so nothing leaks into the app.
 // Sits above dialogs (z-50), below toasts.

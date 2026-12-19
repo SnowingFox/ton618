@@ -1,6 +1,6 @@
 import type { CAC } from 'cac';
 import { SilentError } from '../../errors';
-import type { TonCommandRuntime } from '../../runtime';
+import type { GalaxiaCommandRuntime } from '../../runtime';
 import {
   runThreadsCancelCommand,
   runThreadsCompactCommand,
@@ -27,7 +27,7 @@ import { runThreadsWatchCommand } from './watch';
 
 export const registerThreadsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(
@@ -36,7 +36,7 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
+    .usage('galaxia threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
@@ -44,7 +44,7 @@ export const registerThreadsCommand = (
     .option('--archived', 'Include archived threads (list)')
     .option('-q, --query <text>', 'Search query (list)')
     .option('--limit <n>', 'Max threads to return (list, related)')
-    .option('--thread <id>', 'Thread to inspect instead of $TON618_THREAD_ID (whoami, git, related)')
+    .option('--thread <id>', 'Thread to inspect instead of $GALAXIA_THREAD_ID (whoami, git, related)')
     .option('--tail <n>', 'Show last N blocks (show)')
     .option('--full', 'Disable truncation in show output (show)')
     .option('--blocks', 'Include tool calls and thinking blocks (show)')
@@ -85,7 +85,7 @@ export const registerThreadsCommand = (
 export const runThreadsCommand = async (
   args: string[],
   options: ThreadsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
 
@@ -156,7 +156,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: galaxia threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
       );
   }
 };

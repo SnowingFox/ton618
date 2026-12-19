@@ -8,8 +8,8 @@ import {
   useWorkspaceStore,
   type CaptainCard,
   type TurnAttachment,
-} from "@ton618/core";
-import { cn, useMarkdownEntityResolver } from "@ton618/ui";
+} from "@galaxia/core";
+import { cn, useMarkdownEntityResolver } from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { PersonAvatar } from "../automations/person-avatar";
 import { IssueEntityChip, IssueStatusGlyph, ThreadEntityChip } from "../entities/entity-chips";
@@ -26,7 +26,7 @@ import {
 
 /* ── Lookups shared by the composer and the transcript ─────────────────────── */
 
-/** A captain by id, or by its name slug or code (a hand-typed `@captain:ton618`). */
+/** A captain by id, or by its name slug or code (a hand-typed `@captain:galaxia`). */
 function useCaptainLookup(id: string | undefined, handle?: string): CaptainCard | undefined {
   const fleet = useFleetSummary({ staleTime: 10_000 });
   return React.useMemo(() => {
@@ -247,7 +247,7 @@ export function MentionChip({
   kind,
   attachment,
 }: {
-  /** As written in the message: `@captain:ton618`, or `@TH-74` from before tokens. */
+  /** As written in the message: `@captain:galaxia`, or `@TH-74` from before tokens. */
   text: string;
   kind: string;
   attachment?: TurnAttachment;

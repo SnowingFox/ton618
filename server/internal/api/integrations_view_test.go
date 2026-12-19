@@ -128,7 +128,7 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), conn.ID) })
-	// Both senders linked their ton618 account (the local owner, a workspace member).
+	// Both senders linked their galaxia account (the local owner, a workspace member).
 	for _, open := range []string{"ou_me", "ou_ann"} {
 		if err := store.LinkConnectorIdentity(ctx, conn.ID, open, "", db.DefaultUserID); err != nil {
 			t.Fatal(err)
@@ -194,7 +194,7 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 		t.Fatalf("dm row: %+v last=%+v", dm, dm.LastMessage)
 	}
 
-	// Reply from ton618: goes to Lark and shows in the log as the owner's.
+	// Reply from galaxia: goes to Lark and shows in the log as the owner's.
 	if rec := do(http.MethodPost, "/api/connectors/conversations/"+dm.ID+"/reply", `{"text":"On it"}`); rec.Code != http.StatusOK {
 		t.Fatalf("reply: %d %s", rec.Code, rec.Body.String())
 	}
@@ -296,7 +296,7 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	bot, err := store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "ton618",
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "galaxia",
 		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CreatedByUserID: user.ID,
 	})
 	if err != nil {
@@ -305,7 +305,7 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
 
 	conn, err := store.CreateConnector(ctx, protocol.Connector{
-		Kind: protocol.ConnectorKindLark, Name: "ton618 · TON 618", BotID: bot.ID, Enabled: true,
+		Kind: protocol.ConnectorKindLark, Name: "galaxia · Galaxia", BotID: bot.ID, Enabled: true,
 		Lark: &protocol.LarkConnectorConfig{
 			AppID: "cli_backfill", AppSecret: "s", Domain: "feishu",
 		},
@@ -359,7 +359,7 @@ func TestIntegrationsBackfillResolvesLinkedUserAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// TON-90: a DM is named after the person in Lark, never after the linked ton618 account.
+	// TON-90: a DM is named after the person in Lark, never after the linked galaxia account.
 	paused := conn
 	paused.Enabled = false
 	if profile := mgr.ResolveLarkConversationProfile(ctx, paused, conv); profile.Name != "" || profile.AvatarURL != "" {

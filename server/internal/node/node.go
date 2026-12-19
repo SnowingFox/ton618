@@ -40,7 +40,7 @@ type ProxyHTTPResponse struct {
 }
 
 // NodeRuntime abstracts host access so EmbeddedLocalNode (native single-binary mode)
-// and RemoteDaemonNode (WebSocket tunnel from ton618-daemon) share the exact same contract.
+// and RemoteDaemonNode (WebSocket tunnel from galaxia-daemon) share the exact same contract.
 type NodeRuntime interface {
 	Info() protocol.NodeInfo
 	Target(cfg protocol.ExecutionTarget) (target.ExecutionTarget, error)
@@ -67,13 +67,13 @@ func isHopByHopHeader(name string) bool {
 }
 
 var deniedMagpieFiles = map[string]bool{
-	"logins.json":       true,
-	"logins.json.bak":   true,
-	"plugin-auth.json":  true,
-	"caller-keys.json":  true,
-	"codex-title-key":   true,
-	"auth.json":         true,
-	"credentials.json":  true,
+	"logins.json":      true,
+	"logins.json.bak":  true,
+	"plugin-auth.json": true,
+	"caller-keys.json": true,
+	"codex-title-key":  true,
+	"auth.json":        true,
+	"credentials.json": true,
 }
 
 // ValidateAllowlistedReadPath restricts ReadFile to safe non-secret discovery paths:

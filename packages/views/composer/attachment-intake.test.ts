@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Ton618ApiClient, type TurnAttachment } from "@ton618/core";
+import { GalaxiaApiClient, type TurnAttachment } from "@galaxia/core";
 import {
   createAttachmentIntake,
   mergeComposerAttachmentItems,
@@ -537,7 +537,7 @@ describe("createAttachmentIntake", () => {
     }
 
     const xhrs: MockXHR[] = [];
-    const client = new Ton618ApiClient({
+    const client = new GalaxiaApiClient({
       baseUrl: "http://127.0.0.1:8618",
       getAuthToken: () => "tok-secret",
     });
@@ -648,7 +648,7 @@ describe("createAttachmentIntake", () => {
     }
 
     const xhrs: MockErrorXHR[] = [];
-    const client = new Ton618ApiClient({ baseUrl: "https://ton618.ai-skills.sh" });
+    const client = new GalaxiaApiClient({ baseUrl: "https://ton618.ai-skills.sh" });
     const added: TurnAttachment[] = [];
     const errors: string[] = [];
 

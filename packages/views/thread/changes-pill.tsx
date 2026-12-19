@@ -6,7 +6,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import type { DiffChangeStats } from "./thread-metrics";
 
 /**

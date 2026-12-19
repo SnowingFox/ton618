@@ -171,7 +171,7 @@ func cleanupMockData(t *testing.T, store *db.DB) {
 	}
 }
 
-// TestDevAuthDisabledByDefault: without TON618_DEV_AUTH the endpoints do not exist and
+// TestDevAuthDisabledByDefault: without GALAXIA_DEV_AUTH the endpoints do not exist and
 // /api/auth/providers reports devAuth false.
 func TestDevAuthDisabledByDefault(t *testing.T) {
 	store := openAPITestDB(t)
@@ -192,7 +192,7 @@ func TestDevAuthDisabledByDefault(t *testing.T) {
 		t.Fatalf("providers: %d %s", rec.Code, rec.Body)
 	}
 
-	// A refused configuration (e.g. local auth mode) is off too, even with TON618_DEV_AUTH=1.
+	// A refused configuration (e.g. local auth mode) is off too, even with GALAXIA_DEV_AUTH=1.
 	cfg := devAuthTestConfig(true)
 	cfg.AuthMode = "local"
 	if NewServer(Dependencies{Config: cfg, DB: store}).devAuth {
@@ -227,7 +227,7 @@ func TestDevAuthPersonasLoginAndSeeds(t *testing.T) {
 	if !gh.IsMock || gh.Persona != "new-github" || gh.CSRFToken == "" || gh.WorkspaceID == "" || gh.User.OnboardedAt != "" {
 		t.Fatalf("new-github login: %+v", gh)
 	}
-	if gh.User.Email != "new-github@mock.ton618.test" {
+	if gh.User.Email != "new-github@mock.galaxia.test" {
 		t.Fatalf("persona email = %q", gh.User.Email)
 	}
 	me, meRec := h.me(ghCookie)
@@ -235,7 +235,7 @@ func TestDevAuthPersonasLoginAndSeeds(t *testing.T) {
 		t.Fatalf("me for mock user: %d %+v", meRec.Code, me)
 	}
 	if meRec.Header().Get(MockSessionHeader) != "1" {
-		t.Fatal("responses to a mock session must carry X-Ton618-Mock-Session: 1")
+		t.Fatal("responses to a mock session must carry X-Galaxia-Mock-Session: 1")
 	}
 	idents, _ := store.ListUserIdentities(ctx, gh.User.ID)
 	if len(idents) != 1 || idents[0].Provider != "mock_github" {
@@ -248,13 +248,13 @@ func TestDevAuthPersonasLoginAndSeeds(t *testing.T) {
 		t.Fatalf("persona login should reuse the user: %s vs %s", again.User.ID, gh.User.ID)
 	}
 	fresh, _ := h.login(map[string]any{"persona": "new-github", "fresh": true})
-	if fresh.User.ID == gh.User.ID || !strings.HasSuffix(fresh.User.Email, "@mock.ton618.test") {
+	if fresh.User.ID == gh.User.ID || !strings.HasSuffix(fresh.User.Email, "@mock.galaxia.test") {
 		t.Fatalf("fresh login should create a new mock user: %+v", fresh.User)
 	}
 
 	// Custom user: any email is forced into the mock domain.
 	custom, _ := h.login(map[string]any{"provider": "google", "email": "Real.Person@gmail.com", "name": "Real Person", "onboarded": true})
-	if custom.User.Email != "real.person@mock.ton618.test" || custom.User.OnboardedAt == "" {
+	if custom.User.Email != "real.person@mock.galaxia.test" || custom.User.OnboardedAt == "" {
 		t.Fatalf("custom login: %+v", custom.User)
 	}
 
@@ -370,7 +370,7 @@ func TestDevAuthMockSessionsRejectedWhenDisabled(t *testing.T) {
 	// Smuggled as the real session cookie or as a bearer token: still refused.
 	realCookie := &http.Cookie{Name: auth.SessionCookie, Value: cookie.Value}
 	if _, rec := off.me(realCookie); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "mock") {
-		t.Fatalf("mock session as ton618_session without dev auth: %d %s, want 401", rec.Code, rec.Body)
+		t.Fatalf("mock session as galaxia_session without dev auth: %d %s, want 401", rec.Code, rec.Body)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
 	req.RemoteAddr = "127.0.0.1:1"
@@ -408,7 +408,7 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 
 	// (b) Email OTP refuses the reserved domain (start and verify).
 	for _, path := range []string{"/api/auth/email/start", "/api/auth/email/verify"} {
-		rec := h.do(devReq{method: http.MethodPost, path: path, body: map[string]any{"email": "Someone@Mock.Ton618.Test", "code": "123456"}})
+		rec := h.do(devReq{method: http.MethodPost, path: path, body: map[string]any{"email": "Someone@Mock.Galaxia.Test", "code": "123456"}})
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "reserved") {
 			t.Fatalf("%s with a mock email: %d %s", path, rec.Code, rec.Body)
 		}
@@ -417,13 +417,13 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 		t.Fatal("no code may be mailed to the mock domain")
 	}
 	// (b) Google and GitHub: the shared provisioning refuses mock emails and mock providers.
-	if _, _, err := h.srv.findOrProvisionUserByIdentity(ctx, "google", "g-123", "eve@mock.ton618.test", "Eve", "", true, nil, ""); err == nil {
+	if _, _, err := h.srv.findOrProvisionUserByIdentity(ctx, "google", "g-123", "eve@mock.galaxia.test", "Eve", "", true, nil, ""); err == nil {
 		t.Fatal("Google sign-in with a mock email must be refused")
 	}
 	if _, _, err := h.srv.findOrProvisionUserByIdentity(ctx, "mock_google", "x", "eve@example.com", "Eve", "", true, nil, ""); err == nil {
 		t.Fatal("a real flow must never use a mock provider")
 	}
-	if _, err := h.srv.admitGitHubUser(ctx, githubapp.GitHubUser{ID: 987654321, Login: "eve", Email: "eve@mock.ton618.test"}, "", true); err == nil {
+	if _, err := h.srv.admitGitHubUser(ctx, githubapp.GitHubUser{ID: 987654321, Login: "eve", Email: "eve@mock.galaxia.test"}, "", true); err == nil {
 		t.Fatal("GitHub sign-in with a mock email must be refused")
 	}
 
@@ -439,16 +439,16 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 	if _, err := store.Pool().Exec(ctx, `UPDATE users SET email = 'renamed@example.com' WHERE id = $1`, mock.User.ID); err == nil {
 		t.Fatal("a mock user can never leave the mock domain")
 	}
-	if _, err := store.Pool().Exec(ctx, `UPDATE users SET email = 'x@mock.ton618.test' WHERE id = $1`, db.DefaultUserID); err == nil {
+	if _, err := store.Pool().Exec(ctx, `UPDATE users SET email = 'x@mock.galaxia.test' WHERE id = $1`, db.DefaultUserID); err == nil {
 		t.Fatal("a real user can never move into the mock domain")
 	}
 	// And a mock identity never attaches to a real user.
-	if _, err := store.UpsertUserIdentity(ctx, db.UserIdentityRow{UserID: db.DefaultUserID, Provider: "mock_email", ProviderUserID: "x-" + randomHex(4), Email: "x@mock.ton618.test"}); err == nil {
+	if _, err := store.UpsertUserIdentity(ctx, db.UserIdentityRow{UserID: db.DefaultUserID, Provider: "mock_email", ProviderUserID: "x-" + randomHex(4), Email: "x@mock.galaxia.test"}); err == nil {
 		t.Fatal("the database must refuse a mock identity on a real user")
 	}
 	// Dev login never takes over a real user (the mock domain is forced, so it cannot even ask).
 	real, _ := h.login(map[string]any{"provider": "email", "email": db.DefaultUserEmail})
-	if real.User.ID == db.DefaultUserID || real.User.Email != "local@mock.ton618.test" {
+	if real.User.ID == db.DefaultUserID || real.User.Email != "local@mock.galaxia.test" {
 		t.Fatalf("dev login with a real email must map to a mock user: %+v", real.User)
 	}
 
@@ -463,13 +463,13 @@ func TestDevAuthRealFlowsRefuseMockDomain(t *testing.T) {
 
 func TestForceMockEmail(t *testing.T) {
 	for in, want := range map[[2]string]string{
-		{"alice@example.com", ""}:  "alice@mock.ton618.test",
-		{"Bob", ""}:                "bob@mock.ton618.test",
-		{"", "Carol Danvers"}:      "carol-danvers@mock.ton618.test",
-		{"", ""}:                   "mock-user@mock.ton618.test",
-		{"x@mock.ton618.test", ""}: "x@mock.ton618.test",
-		{"../../etc@evil.com", ""}: "etc@mock.ton618.test",
-		{"a+b@c.d", ""}:            "a+b@mock.ton618.test",
+		{"alice@example.com", ""}:   "alice@mock.galaxia.test",
+		{"Bob", ""}:                 "bob@mock.galaxia.test",
+		{"", "Carol Danvers"}:       "carol-danvers@mock.galaxia.test",
+		{"", ""}:                    "mock-user@mock.galaxia.test",
+		{"x@mock.galaxia.test", ""}: "x@mock.galaxia.test",
+		{"../../etc@evil.com", ""}:  "etc@mock.galaxia.test",
+		{"a+b@c.d", ""}:             "a+b@mock.galaxia.test",
 	} {
 		if got := ForceMockEmail(in[0], in[1]); got != want {
 			t.Fatalf("ForceMockEmail(%q, %q) = %q, want %q", in[0], in[1], got, want)

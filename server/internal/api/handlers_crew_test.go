@@ -231,7 +231,7 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 			wantMsg != "bot already has 2 running crew (maxConcurrentCrew=2); wait for one to finish or raise the limit" {
 			t.Fatalf("at the limit: %d %s", rec.Code, rec.Body)
 		}
-		// The local `ton` CLI inside the bot's turn (acting-thread header) is an agent too.
+		// The local `galaxia` CLI inside the bot's turn (acting-thread header) is an agent too.
 		if _, rec := create("", limited.ID, map[string]any{"title": "cli over the limit", "captainId": limited.ID}); rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("local agent at the limit: %d %s", rec.Code, rec.Body)
 		}
@@ -268,7 +268,7 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), crewTh.ID) })
 
-		// Local `ton bots release` run by the Captain itself (ActingThreadHeader = capBot.ID):
+		// Local `galaxia bots release` run by the Captain itself (ActingThreadHeader = capBot.ID):
 		// must archive the thread and keep captain_id so it never leaks into the owner's sidebar.
 		rec := call("", capBot.ID, http.MethodDelete, "/api/bots/"+capBot.ID+"/crew/"+crewTh.ID, nil)
 		if rec.Code != http.StatusNoContent {

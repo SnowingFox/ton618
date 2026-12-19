@@ -41,7 +41,7 @@ type peerConn struct {
 	threads  map[string]string // threadID -> turnID
 }
 
-// PeerHub discovers draining older ton618-server generations in dir, streams their live
+// PeerHub discovers draining older galaxia-server generations in dir, streams their live
 // ThreadEventRecords and WorkspaceEvents into the active server's Broadcaster, and implements
 // turn.PeerProxy so steer/cancel/approval/question/context requests transparently reach them.
 type PeerHub struct {
@@ -536,7 +536,9 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// Header map key set directly so an empty sender (the system) is forwarded as such.
-	req.Header[PeerSenderHeader] = []string{turn.SenderFrom(ctx)}
+	sender := turn.SenderFrom(ctx)
+	req.Header[PeerSenderHeader] = []string{sender}
+	req.Header[LegacyPeerSenderHeader] = []string{sender} // older draining peers read this name
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

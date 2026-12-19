@@ -1,12 +1,12 @@
 /**
- * The browser that runs inside the ton618 desktop app. Agents drive it with
- * `ton browser ...` (CLI -> /api/browser -> server -> desktop main over WebSocket);
+ * The browser that runs inside the galaxia desktop app. Agents drive it with
+ * `galaxia browser ...` (CLI -> /api/browser -> server -> desktop main over WebSocket);
  * the thread view shows a thread's tabs as `browser` workspace tabs.
  */
 
 /** One desktop browser tab (Go: protocol.BrowserTab). */
 export interface BrowserTab {
-  /** Short id (`t3k9x2a`) used by `ton browser --tab <id>`. */
+  /** Short id (`t3k9x2a`) used by `galaxia browser --tab <id>`. */
   tabId: string;
   /** Thread the tab belongs to; user tabs opened outside a thread have none. */
   threadId?: string;

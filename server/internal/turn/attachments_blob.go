@@ -298,7 +298,7 @@ func materializeBlobOnTarget(
 	threadSeg := safePathSegment(threadID)
 
 	if execTarget.Kind() == string(protocol.TargetKindLocal) {
-		dir := filepath.Join(os.TempDir(), "ton618-attachments", threadSeg)
+		dir := filepath.Join(os.TempDir(), "galaxia-attachments", threadSeg)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", err
 		}
@@ -323,7 +323,7 @@ func materializeBlobOnTarget(
 		return dstPath, nil
 	}
 
-	remoteDir := "/tmp/ton618-attachments/" + threadSeg
+	remoteDir := "/tmp/galaxia-attachments/" + threadSeg
 	remotePath := remoteDir + "/" + fileName
 	cmd := fmt.Sprintf("mkdir -p %s && cat > %s", target.ShellQuote(remoteDir), target.ShellQuote(remotePath))
 	proc, err := execTarget.ExecStream(ctx, target.ExecRequest{

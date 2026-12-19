@@ -60,7 +60,7 @@ export function Collapse({
       data-open={open ? "true" : "false"}
       aria-hidden={open ? undefined : true}
       inert={open ? undefined : true}
-      className={cn("ton-collapse", className)}
+      className={cn("galaxia-collapse", className)}
       {...rest}
     >
       <div className={innerClassName}>{showChildren ? children : null}</div>
@@ -196,10 +196,10 @@ export class FlipGroup extends React.Component<FlipGroupProps> {
         // Entered after mount (a parent that entered carries it in).
         const parent = flipParentKey(el, container)
         if (parent && !deltas.has(parent)) continue
-        el.classList.remove("ton-flip-enter")
+        el.classList.remove("galaxia-flip-enter")
         void el.offsetWidth
-        el.classList.add("ton-flip-enter")
-        el.addEventListener("animationend", () => el.classList.remove("ton-flip-enter"), { once: true })
+        el.classList.add("galaxia-flip-enter")
+        el.addEventListener("animationend", () => el.classList.remove("galaxia-flip-enter"), { once: true })
         continue
       }
       const parent = flipParentKey(el, container)
@@ -267,7 +267,7 @@ export function AutoWidth({ children, className, innerClassName, style, ...rest 
   return (
     <span
       data-slot="auto-width"
-      className={cn("ton-auto-width", className)}
+      className={cn("galaxia-auto-width", className)}
       style={{ ...style, width: width ?? undefined }}
       {...rest}
     >
@@ -290,7 +290,7 @@ export function AutoHeight({ children, className, innerClassName, style, ...rest
   return (
     <div
       data-slot="auto-height"
-      className={cn("ton-auto-height", className)}
+      className={cn("galaxia-auto-height", className)}
       style={{ ...style, height: height ?? undefined }}
       {...rest}
     >
@@ -371,13 +371,13 @@ export function SlideIndicator({
       aria-hidden="true"
       data-slot="slide-indicator"
       data-ready={ready ? "true" : "false"}
-      className={cn("ton-slide-indicator", className)}
+      className={cn("galaxia-slide-indicator", className)}
       style={
         {
           ...style,
           opacity: pos ? undefined : 0,
-          "--ton-indicator-x": `${pos?.x ?? 0}px`,
-          "--ton-indicator-w": `${pos?.w ?? 0}px`,
+          "--galaxia-indicator-x": `${pos?.x ?? 0}px`,
+          "--galaxia-indicator-w": `${pos?.w ?? 0}px`,
         } as React.CSSProperties
       }
       {...rest}

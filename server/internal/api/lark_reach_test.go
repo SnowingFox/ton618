@@ -281,7 +281,7 @@ func TestTurnTokensSpeakOnlyInTheirOwnConversation(t *testing.T) {
 		t.Fatalf("captain turn reply: %d %s", rec.Code, rec.Body.String())
 	}
 	if !TurnTokenMayCall(http.MethodGet, "/api/connectors/conversations/"+f.conv.ID+"/files/file_v3_x", TurnScope{ThreadID: f.intTh.ID}) {
-		t.Fatal("turn allowlist should admit `ton connectors file`")
+		t.Fatal("turn allowlist should admit `galaxia connectors file`")
 	}
 }
 

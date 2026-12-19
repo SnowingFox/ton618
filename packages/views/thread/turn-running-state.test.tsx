@@ -6,7 +6,7 @@ import {
   type ChatBlock,
   type PlatformAdapter,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { TurnView } from "./turn-view";
 

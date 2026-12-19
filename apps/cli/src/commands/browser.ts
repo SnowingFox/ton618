@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Ton618ApiClient } from '@ton618/core/api';
-import { Ton618ApiError } from '@ton618/core/api';
+import type { GalaxiaApiClient } from '@galaxia/core/api';
+import { GalaxiaApiError } from '@galaxia/core/api';
 import type {
   BrowserClickResult,
   BrowserCommand,
@@ -15,7 +15,7 @@ import type {
   BrowserSnapshotResult,
   BrowserTab,
   BrowserWaitResult,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import { isJsonMode } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
@@ -24,7 +24,7 @@ import {
   resolveCurrentThreadId,
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { renderTable, truncate } from '../ui/format';
 
@@ -47,7 +47,7 @@ export type BrowserCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton browser <tabs|open|goto|back|forward|reload|snapshot|click|fill|type|press|scroll|read|eval|wait|console|screenshot|close> [...args] [--tab <id>] [--json]';
+  'galaxia browser <tabs|open|goto|back|forward|reload|snapshot|click|fill|type|press|scroll|read|eval|wait|console|screenshot|close> [...args] [--tab <id>] [--json]';
 
 const SUBCOMMANDS = new Set([
   'tabs',
@@ -100,18 +100,18 @@ const optNum = (value: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-/** Join the remaining positionals (so `ton browser type hello world` works unquoted). */
+/** Join the remaining positionals (so `galaxia browser type hello world` works unquoted). */
 const restText = (args: string[]): string =>
   args.map((a) => String(a)).join(' ');
 
 /**
  * Pick the tab a command acts on: `--tab <id>` (exact id or unambiguous prefix), else the
- * newest tab of the thread (`--thread`, then `$TON618_THREAD_ID`), else the newest tab.
+ * newest tab of the thread (`--thread`, then `$GALAXIA_THREAD_ID`), else the newest tab.
  */
 export const resolveBrowserTab = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: BrowserCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<BrowserTab> => {
   const tabs = await client.listBrowserTabs();
   const ref = optStr(options.tab);
@@ -126,7 +126,7 @@ export const resolveBrowserTab = async (
       );
     }
     throw new SilentError(
-      `No browser tab "${ref}". Run \`ton browser tabs --all\` to list tabs.`
+      `No browser tab "${ref}". Run \`galaxia browser tabs --all\` to list tabs.`
     );
   }
 
@@ -136,8 +136,8 @@ export const resolveBrowserTab = async (
   if (!newest) {
     throw new SilentError(
       threadId
-        ? 'This thread has no browser tab yet. Open one with `ton browser open <url>`.'
-        : 'No browser tabs. Open one with `ton browser open <url>`.'
+        ? 'This thread has no browser tab yet. Open one with `galaxia browser open <url>`.'
+        : 'No browser tabs. Open one with `galaxia browser open <url>`.'
     );
   }
   return newest;
@@ -147,27 +147,27 @@ export const newestTab = (tabs: BrowserTab[]): BrowserTab | undefined =>
   [...tabs].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)).at(-1);
 
 const scopeThreadId = async (
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   options: BrowserCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<string | undefined> => {
   const ref = optStr(options.thread);
   if (ref) return resolveThreadId(client, ref, runtime, options);
   return resolveCurrentThreadId(runtime);
 };
 
-/** `ton browser screenshot [path]`: default file under the OS temp dir. */
+/** `galaxia browser screenshot [path]`: default file under the OS temp dir. */
 export const defaultScreenshotPath = (
   tabId: string,
   now: Date,
   env: Record<string, string | undefined>
 ): string => {
-  const dir = env.TON618_BROWSER_SCREENSHOT_DIR?.trim() || join(tmpdir(), 'ton618-browser');
+  const dir = env.GALAXIA_BROWSER_SCREENSHOT_DIR?.trim() || join(tmpdir(), 'galaxia-browser');
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   return join(dir, `${tabId}-${stamp}.png`);
 };
 
-const resolveOutPath = (path: string, runtime: TonCommandRuntime): string => {
+const resolveOutPath = (path: string, runtime: GalaxiaCommandRuntime): string => {
   const home = runtime.env.HOME?.trim();
   if (home && (path === '~' || path.startsWith('~/'))) {
     return join(home, path.slice(1));
@@ -197,7 +197,7 @@ const renderTabs = (tabs: BrowserTab[], showThread: boolean): string => {
 };
 
 const exec = <T>(
-  client: Ton618ApiClient,
+  client: GalaxiaApiClient,
   tab: BrowserTab,
   command: BrowserCommand,
   args?: Record<string, unknown>,
@@ -217,17 +217,17 @@ const EXPECTED_CODES = new Set([
 ]);
 
 const browserHint = (error: unknown): never => {
-  if (error instanceof Ton618ApiError && error.code && EXPECTED_CODES.has(error.code)) {
+  if (error instanceof GalaxiaApiError && error.code && EXPECTED_CODES.has(error.code)) {
     throw new SilentError(error.message, { cause: error });
   }
   throw error;
 };
 
-/** Run one `ton browser` subcommand. */
+/** Run one `galaxia browser` subcommand. */
 export const runBrowserCommand = async (
   args: string[],
   options: BrowserCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const rawSub = (args[0] ?? 'tabs').toLowerCase();
   const sub = ALIASES[rawSub] ?? rawSub;
@@ -253,8 +253,8 @@ const runSub = async (
   sub: string,
   rest: string[],
   options: BrowserCommandOptions,
-  runtime: TonCommandRuntime,
-  client: Ton618ApiClient,
+  runtime: GalaxiaCommandRuntime,
+  client: GalaxiaApiClient,
   json: boolean
 ): Promise<number> => {
   switch (sub) {
@@ -267,7 +267,7 @@ const runSub = async (
         return 0;
       }
       if (tabs.length === 0 && threadId) {
-        writeLine(runtime, 'No browser tabs for this thread (use --all for every tab). Open one with `ton browser open <url>`.');
+        writeLine(runtime, 'No browser tabs for this thread (use --all for every tab). Open one with `galaxia browser open <url>`.');
         return 0;
       }
       writeLine(runtime, renderTabs(tabs, !threadId));
@@ -290,7 +290,7 @@ const runSub = async (
 
     case 'goto': {
       const url = optStr(rest[0]) ?? optStr(options.url);
-      if (!url) throw new SilentError('Usage: ton browser goto <url> [--tab <id>]');
+      if (!url) throw new SilentError('Usage: galaxia browser goto <url> [--tab <id>]');
       const tab = await resolveBrowserTab(client, options, runtime);
       const res = await exec<BrowserNavResult>(client, tab, 'goto', { url });
       if (json) {
@@ -333,7 +333,7 @@ const runSub = async (
 
     case 'click': {
       const ref = optStr(rest[0]);
-      if (!ref) throw new SilentError('Usage: ton browser click <ref> [--tab <id>] (refs come from `ton browser snapshot`)');
+      if (!ref) throw new SilentError('Usage: galaxia browser click <ref> [--tab <id>] (refs come from `galaxia browser snapshot`)');
       const tab = await resolveBrowserTab(client, options, runtime);
       const res = await exec<BrowserClickResult>(client, tab, 'click', {
         ref,
@@ -354,7 +354,7 @@ const runSub = async (
     case 'fill': {
       const ref = optStr(rest[0]);
       if (!ref || rest.length < 2) {
-        throw new SilentError('Usage: ton browser fill <ref> <text> [--tab <id>]');
+        throw new SilentError('Usage: galaxia browser fill <ref> <text> [--tab <id>]');
       }
       const text = restText(rest.slice(1));
       const tab = await resolveBrowserTab(client, options, runtime);
@@ -371,7 +371,7 @@ const runSub = async (
     }
 
     case 'type': {
-      if (rest.length === 0) throw new SilentError('Usage: ton browser type <text> [--tab <id>]');
+      if (rest.length === 0) throw new SilentError('Usage: galaxia browser type <text> [--tab <id>]');
       const text = restText(rest);
       const tab = await resolveBrowserTab(client, options, runtime);
       const res = await exec<Record<string, unknown>>(client, tab, 'type', { text });
@@ -385,7 +385,7 @@ const runSub = async (
 
     case 'press': {
       const key = optStr(rest[0]);
-      if (!key) throw new SilentError('Usage: ton browser press <key> [--tab <id>] (Enter, Tab, Escape, ArrowDown, Control+a, ...)');
+      if (!key) throw new SilentError('Usage: galaxia browser press <key> [--tab <id>] (Enter, Tab, Escape, ArrowDown, Control+a, ...)');
       const tab = await resolveBrowserTab(client, options, runtime);
       const res = await exec<{ key: string; navigated?: boolean; url: string; title: string }>(client, tab, 'press', { key });
       if (json) {
@@ -399,7 +399,7 @@ const runSub = async (
     case 'scroll': {
       const direction = (optStr(rest[0]) ?? 'down').toLowerCase();
       if (!['up', 'down', 'left', 'right'].includes(direction)) {
-        throw new SilentError('Usage: ton browser scroll <up|down> [px] [--tab <id>]');
+        throw new SilentError('Usage: galaxia browser scroll <up|down> [px] [--tab <id>]');
       }
       const amount = optNum(rest[1]);
       const tab = await resolveBrowserTab(client, options, runtime);
@@ -435,7 +435,7 @@ const runSub = async (
     }
 
     case 'eval': {
-      if (rest.length === 0) throw new SilentError('Usage: ton browser eval <js> [--tab <id>]');
+      if (rest.length === 0) throw new SilentError('Usage: galaxia browser eval <js> [--tab <id>]');
       const expression = restText(rest);
       const tab = await resolveBrowserTab(client, options, runtime);
       const res = await exec<BrowserEvalResult>(client, tab, 'eval', { expression });
@@ -538,16 +538,16 @@ const runSub = async (
   throw new SilentError(`Unknown browser subcommand "${sub}". Usage: ${USAGE}`);
 };
 
-export const registerBrowserCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerBrowserCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command(
       'browser [...args]',
-      'Drive the browser in the ton618 desktop app: open, snapshot, click, fill, read, screenshot'
+      'Drive the browser in the galaxia desktop app: open, snapshot, click, fill, read, screenshot'
     )
     .alias('br')
     .usage(USAGE)
-    .option('--tab <id>', 'Tab ID (default: newest tab of $TON618_THREAD_ID)')
-    .option('--thread <id>', 'Thread whose tabs to use ("me" = $TON618_THREAD_ID)')
+    .option('--tab <id>', 'Tab ID (default: newest tab of $GALAXIA_THREAD_ID)')
+    .option('--thread <id>', 'Thread whose tabs to use ("me" = $GALAXIA_THREAD_ID)')
     .option('--all', 'tabs: list every tab, not just this thread\'s')
     .option('--out <path>', 'screenshot: output file (same as the positional)')
     .option('--full', 'screenshot: capture the full page, not just the viewport')

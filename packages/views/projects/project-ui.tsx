@@ -1,12 +1,12 @@
 import * as React from "react";
 import { Folder, FolderGit2 } from "lucide-react";
-import { useComposerStore, type Project } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { useComposerStore, type Project } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { useNavigation } from "../navigation";
 
-const PINNED_PROJECTS_STORAGE_KEY = "ton618.projects.pinned";
-const PINNED_PROJECTS_EVENT = "ton618:pinned-projects-changed";
+const PINNED_PROJECTS_STORAGE_KEY = "galaxia.projects.pinned";
+const PINNED_PROJECTS_EVENT = "galaxia:pinned-projects-changed";
 
 function readPinnedProjects(): string[] {
   if (typeof window === "undefined") return [];

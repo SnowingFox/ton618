@@ -5,7 +5,7 @@ import { APP_BOOT_SCRIPT } from "./boot-script"
 import "./app.css"
 
 export const metadata: Metadata = {
-  title: "TON 618",
+  title: "Galaxia",
   // The app is behind sign-in; keep its routes out of search results.
   robots: { index: false, follow: false },
 }

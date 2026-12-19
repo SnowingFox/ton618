@@ -5,8 +5,8 @@ import {
   useEnableTargetBypassPermissions,
   type ApprovalBlock,
   type ApprovalDecision,
-} from "@ton618/core";
-import { ApprovalStack, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { ApprovalStack, cn, toast } from "@galaxia/ui";
 
 export interface ApprovalTrayProps {
   threadId: string;

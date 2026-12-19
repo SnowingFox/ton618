@@ -112,10 +112,10 @@ func (s *Service) lock(machineID string) func() {
 
 func (s *Service) scriptEnv() map[string]string {
 	return map[string]string{
-		"TON618_WORKSPACE":     s.workspace,
-		"TON618_CP_MAX_FILE":   fmt.Sprint(s.limits.MaxFileBytes),
-		"TON618_CP_MAX_CLAUDE": fmt.Sprint(s.limits.MaxClaudeBytes),
-		"TON618_CP_MAX_TOTAL":  fmt.Sprint(s.limits.MaxTotalBytes),
+		"GALAXIA_WORKSPACE":     s.workspace,
+		"GALAXIA_CP_MAX_FILE":   fmt.Sprint(s.limits.MaxFileBytes),
+		"GALAXIA_CP_MAX_CLAUDE": fmt.Sprint(s.limits.MaxClaudeBytes),
+		"GALAXIA_CP_MAX_TOTAL":  fmt.Sprint(s.limits.MaxTotalBytes),
 	}
 }
 
@@ -197,7 +197,7 @@ func (s *Service) captureManifest(ctx context.Context, tgt target.ExecutionTarge
 	var parseErr error
 	res, err := machineexec.Stream(ctx, tgt, target.ExecRequest{
 		Command: "bash",
-		Args:    []string{"-c", captureScript, "ton618-checkpoint-capture"},
+		Args:    []string{"-c", captureScript, "galaxia-checkpoint-capture"},
 		Cwd:     s.workspace,
 		Env:     s.scriptEnv(),
 	}, machineexec.StreamIO{
@@ -293,9 +293,9 @@ func (s *Service) restore(ctx context.Context, m machines.Machine, cp machines.C
 	}()
 	res, err := machineexec.Stream(ctx, tgt, target.ExecRequest{
 		Command: "bash",
-		Args:    []string{"-c", restoreScript, "ton618-checkpoint-restore"},
+		Args:    []string{"-c", restoreScript, "galaxia-checkpoint-restore"},
 		Cwd:     "/",
-		Env:     map[string]string{"TON618_WORKSPACE": s.workspace},
+		Env:     map[string]string{"GALAXIA_WORKSPACE": s.workspace},
 	}, machineexec.StreamIO{Stdin: pr, Timeout: s.timeout})
 	_ = pr.Close()
 	writeErr := <-writeDone

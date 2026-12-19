@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Thread, ThreadDetail } from '@ton618/core/protocol';
+import type { Thread, ThreadDetail } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { parseAnswerPairs } from '../../src/commands/threads/interact';
 import { createTestRuntime } from './helpers';
@@ -67,7 +67,7 @@ const THREAD_DETAIL_A: ThreadDetail = {
 };
 
 describe('threads command group', () => {
-  test('`ton threads show <prefix>` resolves short UUID prefix and renders pending question', async () => {
+  test('`galaxia threads show <prefix>` resolves short UUID prefix and renders pending question', async () => {
     const { runtime, output } = createTestRuntime(({ path }) => {
       if (path === '/api/threads') {
         return { body: [THREAD_A] };
@@ -78,16 +78,16 @@ describe('threads command group', () => {
       return { status: 404, body: { error: 'not found' } };
     });
 
-    const code = await runCli(['node', 'ton', 'th', 'show', '2e12067d'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'th', 'show', '2e12067d'], '/repo', runtime);
     expect(code).toBe(0);
     expect(output.stdout).toContain('Reinstall Cage');
     expect(output.stdout).toContain('Pending Interactions:');
     expect(output.stdout).toContain('[question] id=q-99');
     expect(output.stdout).toContain('How should we set up the account?');
-    expect(output.stdout).toContain('ton threads answer 2e12067d q-99');
+    expect(output.stdout).toContain('galaxia threads answer 2e12067d q-99');
   });
 
-  test('`ton threads create --crew` attaches $TON618_CAPTAIN_ID and sends initialMessage', async () => {
+  test('`galaxia threads create --crew` attaches $GALAXIA_CAPTAIN_ID and sends initialMessage', async () => {
     const { runtime, requests, output } = createTestRuntime(
       ({ method, path, body }) => {
         if (method === 'POST' && path === '/api/threads') {
@@ -105,13 +105,13 @@ describe('threads command group', () => {
         }
         return { status: 404, body: { error: 'not found' } };
       },
-      { env: { TON618_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111' } }
+      { env: { GALAXIA_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111' } }
     );
 
     const code = await runCli(
       [
         'node',
-        'ton',
+        'galaxia',
         'threads',
         'create',
         '--crew',
@@ -136,7 +136,7 @@ describe('threads command group', () => {
     });
   });
 
-  test('`ton threads create --crew` without --project leaves the project to the server', async () => {
+  test('`galaxia threads create --crew` without --project leaves the project to the server', async () => {
     const { runtime, requests } = createTestRuntime(
       ({ method, path, body }) => {
         if (method === 'POST' && path === '/api/threads') {
@@ -145,31 +145,31 @@ describe('threads command group', () => {
         }
         return { status: 404, body: { error: 'not found' } };
       },
-      { env: { TON618_BOT_ID: 'b0b-1111-1111-1111-111111111111', TON618_PROJECT_ID: 'p-skills' } }
+      { env: { GALAXIA_BOT_ID: 'b0b-1111-1111-1111-111111111111', GALAXIA_PROJECT_ID: 'p-skills' } }
     );
 
-    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '-m', 'go'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'create', '--crew', '--project', '', '-m', 'go'], '/repo', runtime)).toBe(0);
     expect(requests).toHaveLength(1);
     const body = requests[0]?.body as Record<string, unknown>;
     expect(body.captainId).toBe('b0b-1111-1111-1111-111111111111');
     expect('projectId' in body).toBe(false);
   });
 
-  test('`ton threads create --outcome` names the outcome this crew works for (TON-185)', async () => {
+  test('`galaxia threads create --outcome` names the outcome this crew works for (TON-185)', async () => {
     const { runtime, requests } = createTestRuntime(
       ({ method, path }) => {
         if (method === 'POST' && path === '/api/threads') return { status: 201, body: THREAD_A };
         return { status: 404, body: { error: 'not found' } };
       },
-      { env: { TON618_BOT_ID: 'b0b-1111-1111-1111-111111111111' } }
+      { env: { GALAXIA_BOT_ID: 'b0b-1111-1111-1111-111111111111' } }
     );
-    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '--outcome', '3', '-m', 'measure CI'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'create', '--crew', '--project', '', '--outcome', '3', '-m', 'measure CI'], '/repo', runtime)).toBe(0);
     expect((requests[0]?.body as Record<string, unknown>).outcomeId).toBe('OC-3');
-    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '-m', 'other work'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'create', '--crew', '--project', '', '-m', 'other work'], '/repo', runtime)).toBe(0);
     expect('outcomeId' in (requests[1]?.body as Record<string, unknown>)).toBe(false);
   });
 
-  test('`ton threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
+  test('`galaxia threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
     const ISSUE_UUID = 'aaaa1111-0000-4000-8000-000000000012';
     const MACHINE_UUID = 'dddd4444-0000-4000-8000-000000000001';
     const { runtime, requests, output } = createTestRuntime(({ method, path, body }) => {
@@ -207,7 +207,7 @@ describe('threads command group', () => {
     const code = await runCli(
       [
         'node',
-        'ton',
+        'galaxia',
         'threads',
         'create',
         '--title',
@@ -266,12 +266,12 @@ describe('threads command group', () => {
       return { status: 404, body: { error: 'not found' } };
     });
 
-    expect(await runCli(['node', 'ton', 'threads', 'send', '2e12067d', 'go', 'now'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'threads', 'steer', '2e12067d', 'focus', 'backend'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'threads', 'cancel', '2e12067d'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'threads', 'approve', '2e12067d', 'ap-1', 'approve'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'threads', 'answer', '2e12067d', 'q-99', '--answer', 'acct=Manual'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'threads', 'plan', '2e12067d', 'pl-1', 'request_changes', '--feedback', 'add tests'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'send', '2e12067d', 'go', 'now'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'steer', '2e12067d', 'focus', 'backend'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'cancel', '2e12067d'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'approve', '2e12067d', 'ap-1', 'approve'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'answer', '2e12067d', 'q-99', '--answer', 'acct=Manual'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'plan', '2e12067d', 'pl-1', 'request_changes', '--feedback', 'add tests'], '/repo', runtime)).toBe(0);
 
     const postPaths = requests.filter((r) => r.method === 'POST').map((r) => r.path);
     expect(postPaths).toEqual([
@@ -288,12 +288,12 @@ describe('threads command group', () => {
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/threads' ? { body: [THREAD_A] } : { status: 204 }
     );
-    const code = await runCli(['node', 'ton', 'threads', 'delete', '2e12067d'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'threads', 'delete', '2e12067d'], '/repo', runtime);
     expect(code).toBe(1);
     expect(output.stderr).toContain('without --yes');
   });
 
-  test('`ton threads watch` polls until thread leaves running state', async () => {
+  test('`galaxia threads watch` polls until thread leaves running state', async () => {
     let polls = 0;
     const { runtime, output } = createTestRuntime(({ path }) => {
       if (path === '/api/threads') return { body: [THREAD_A] };
@@ -311,7 +311,7 @@ describe('threads command group', () => {
     });
 
     const code = await runCli(
-      ['node', 'ton', 'threads', 'watch', '2e12067d', '--interval', '1', '--json'],
+      ['node', 'galaxia', 'threads', 'watch', '2e12067d', '--interval', '1', '--json'],
       '/repo',
       runtime
     );
@@ -323,26 +323,26 @@ describe('threads command group', () => {
     });
   });
 
-  test('`ton threads list` shows BRANCH and WORKTREE columns', async () => {
+  test('`galaxia threads list` shows BRANCH and WORKTREE columns', async () => {
     const inWorktree: Thread = {
       ...THREAD_A,
       id: '44444444-4444-4444-4444-444444444444',
       title: 'Login worker',
       branch: 'feat/login',
-      worktreePath: '/home/dev/.ton618/worktrees/repo/wt-login',
+      worktreePath: '/home/dev/.galaxia/worktrees/repo/wt-login',
     };
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/threads'
         ? { body: [THREAD_A, inWorktree] }
         : { status: 404, body: { error: 'not found' } }
     );
-    expect(await runCli(['node', 'ton', 'threads', 'list'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'list'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toMatch(/MODEL\s+BRANCH\s+WORKTREE\s+ROLE/);
     expect(output.stdout).toMatch(/Reinstall Cage\s+claude-code\s+claude-opus-5-5\s+main\s+-\s+crew:/);
     expect(output.stdout).toMatch(/Login worker\s+claude-code\s+claude-opus-5-5\s+feat\/login\s+wt-login\s+crew:/);
   });
 
-  test('`ton threads whoami` reads $TON618_THREAD_ID and prints identity + location', async () => {
+  test('`galaxia threads whoami` reads $GALAXIA_THREAD_ID and prints identity + location', async () => {
     const self: Thread = {
       ...THREAD_A,
       projectId: 'proj-1',
@@ -373,13 +373,13 @@ describe('threads command group', () => {
       },
       {
         env: {
-          TON618_THREAD_ID: THREAD_A.id,
-          TON618_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111',
+          GALAXIA_THREAD_ID: THREAD_A.id,
+          GALAXIA_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111',
         },
       }
     );
 
-    expect(await runCli(['node', 'ton', 'threads', 'whoami'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'whoami'], '/repo', runtime)).toBe(0);
     expect(requests.every((r) => r.path.startsWith(`/api/threads/${THREAD_A.id}`))).toBe(true);
     const out = output.stdout;
     expect(out).toContain(`Thread:        ${THREAD_A.id}`);
@@ -396,23 +396,23 @@ describe('threads command group', () => {
     expect(out).toContain('Captain:       cap-1111-1111-1111-111111111111');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'th', 'whoami', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'th', 'whoami', '--json'], '/repo', runtime)).toBe(0);
     const parsed = JSON.parse(output.stdout);
     expect(parsed.thread.id).toBe(THREAD_A.id);
     expect(parsed.git.effectiveCwd).toBe('/home/dev/wt-login');
     expect(parsed.captainId).toBe('cap-1111-1111-1111-111111111111');
   });
 
-  test('`ton threads whoami` errors clearly outside a ton618 thread', async () => {
+  test('`galaxia threads whoami` errors clearly outside a galaxia thread', async () => {
     const { runtime, output } = createTestRuntime(
       () => ({ status: 404, body: { error: 'not found' } }),
-      { env: { TON618_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111' } }
+      { env: { GALAXIA_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111' } }
     );
-    expect(await runCli(['node', 'ton', 'threads', 'whoami'], '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Not inside a ton618 thread');
+    expect(await runCli(['node', 'galaxia', 'threads', 'whoami'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Not inside a galaxia thread');
   });
 
-  test('`ton threads git <id|me>` prints branch, cwd, worktree, dirty state', async () => {
+  test('`galaxia threads git <id|me>` prints branch, cwd, worktree, dirty state', async () => {
     const git = {
       threadId: THREAD_A.id,
       targetId: 'local-target',
@@ -428,10 +428,10 @@ describe('threads command group', () => {
         if (path === `/api/threads/${THREAD_A.id}/git`) return { body: git };
         return { status: 404, body: { error: 'not found' } };
       },
-      { env: { TON618_THREAD_ID: THREAD_A.id } }
+      { env: { GALAXIA_THREAD_ID: THREAD_A.id } }
     );
 
-    expect(await runCli(['node', 'ton', 'threads', 'git', 'me'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'git', 'me'], '/repo', runtime)).toBe(0);
     expect(requests.map((r) => r.path)).toEqual([`/api/threads/${THREAD_A.id}/git`]);
     expect(output.stdout).toContain('Branch:     main');
     expect(output.stdout).toContain('Cwd:        /repo');
@@ -440,7 +440,7 @@ describe('threads command group', () => {
     expect(output.stdout).toContain('Sync:       ahead 0, behind 3 (origin/main)');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'threads', 'git', '2e12067d', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'git', '2e12067d', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(git);
   });
 

@@ -1,5 +1,5 @@
 /**
- * Preload for the app window (TON-115). Exposes exactly one object, `window.ton618Desktop`: a
+ * Preload for the app window (TON-115). Exposes exactly one object, `window.galaxiaDesktop`: a
  * typed API whose every method maps to one fixed IPC channel. Nothing generic crosses the bridge
  * (no raw `ipcRenderer`, no `process.env`, no channel names chosen by the page), and main checks
  * that each message comes from the app renderer's own frame (see main/security.ts).
@@ -12,7 +12,7 @@ import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
   PlatformDesktopConnection,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   IPC_CHANNELS,
   isDesktopShortcutAction,
@@ -33,7 +33,7 @@ import {
   type ManualUpdateCheckResult,
   type NotificationPayload,
   type ServerStatus,
-  type Ton618DesktopAPI,
+  type GalaxiaDesktopAPI,
   type UpdaterPreferences,
 } from "../shared/ipc-types";
 
@@ -52,7 +52,7 @@ function fetchRuntimeConfig(): DesktopRuntimeConfig {
     apiBaseUrl: "http://127.0.0.1:8618",
     wsBaseUrl: "ws://127.0.0.1:8618",
     platform: normalizePlatformOS(process.platform),
-    appVersion: "0.2.1",
+    appVersion: "0.3.0",
     isPackaged: false,
     serverManaged: false,
     daemonStatus: {
@@ -64,7 +64,7 @@ function fetchRuntimeConfig(): DesktopRuntimeConfig {
 
 const runtimeConfig = fetchRuntimeConfig();
 
-const ton618Desktop: Ton618DesktopAPI = {
+const galaxiaDesktop: GalaxiaDesktopAPI = {
   runtimeConfig,
 
   pickDirectory: (defaultPath?: string): Promise<string | null> =>
@@ -245,7 +245,7 @@ const ton618Desktop: Ton618DesktopAPI = {
 // Context isolation is always on for the app window. If it were ever off, exposing anything would
 // hand page scripts the preload's own `ipcRenderer`, so refuse instead.
 if (process.contextIsolated) {
-  contextBridge.exposeInMainWorld("ton618Desktop", Object.freeze(ton618Desktop));
+  contextBridge.exposeInMainWorld("galaxiaDesktop", Object.freeze(galaxiaDesktop));
 } else {
-  console.error("[ton618] context isolation is off; the desktop bridge is not exposed");
+  console.error("[galaxia] context isolation is off; the desktop bridge is not exposed");
 }

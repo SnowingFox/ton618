@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ProjectFolder } from "@ton618/core";
+import type { ProjectFolder } from "@galaxia/core";
 import {
   MAX_PROJECT_FOLDERS,
   addPicks,

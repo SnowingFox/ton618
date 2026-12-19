@@ -25,7 +25,7 @@ import (
 // has one. In local mode the server owner's desktop is their own computer and stays usable from
 // any of their workspaces (like the built-in Local Machine target, canAccessTarget).
 
-const browserHostUnavailableMsg = "No ton618 desktop app is connected to this server, and the browser runs inside it. Open the ton618 desktop app (pointed at this server) and retry."
+const browserHostUnavailableMsg = "No galaxia desktop app is connected to this server, and the browser runs inside it. Open the galaxia desktop app (pointed at this server) and retry."
 
 // browserExecCommands are the commands `POST /api/browser/tabs/{id}/exec` forwards to the
 // desktop browser host (see apps/desktop/src/main/browser).
@@ -61,7 +61,7 @@ func (s *Server) browserOwner(p auth.Principal) (browserhost.Owner, bool) {
 // authorizeBrowserHost is the browserhost.Authorizer of `/ws/browser-host`: the upgrade's
 // credential (Authorization header or `?token=`, else the local owner's loopback trust) must be
 // the local owner or a person on an interactive session. API keys, turn and node tokens never
-// register a browser: a host answers every `ton browser` command of its owner's agents.
+// register a browser: a host answers every `galaxia browser` command of its owner's agents.
 func (s *Server) authorizeBrowserHost(w http.ResponseWriter, r *http.Request) (browserhost.Owner, func(context.Context) error, bool) {
 	ar := r
 	if tok := wsToken(r); tok != "" && auth.BearerToken(r) == "" {

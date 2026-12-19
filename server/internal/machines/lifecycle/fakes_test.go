@@ -496,7 +496,7 @@ func (p *fakeProvider) MachineRef(ref string) (string, int64, string, bool) {
 	return name[2:i], gen, pool, true
 }
 
-func (p *fakeProvider) ID() machines.ProviderID            { return p.id }
+func (p *fakeProvider) ID() machines.ProviderID             { return p.id }
 func (p *fakeProvider) Capabilities() machines.Capabilities { return p.caps }
 func (p *fakeProvider) Available(context.Context) error {
 	p.mu.Lock()
@@ -856,7 +856,7 @@ func newHarness(t *testing.T, provID machines.ProviderID, caps machines.Capabili
 	t.Helper()
 	h := &harness{
 		t: t, store: newFakeStore(), nodes: newFakeNodes(), tokens: &fakeTokens{}, bill: &fakeBilling{},
-		cps: &fakeCheckpoints{}, env: &fakeEnv{plan: machines.BootPlan{Image: "ton618/machine:test", Env: map[string]string{"NODE_ENV": "development"}}},
+		cps: &fakeCheckpoints{}, env: &fakeEnv{plan: machines.BootPlan{Image: "galaxia/machine:test", Env: map[string]string{"NODE_ENV": "development"}}},
 		sink: &fakeSink{}, clock: &fakeClock{},
 	}
 	h.prov = newFakeProvider(provID, caps, h.nodes)
@@ -864,7 +864,7 @@ func newHarness(t *testing.T, provID machines.ProviderID, caps machines.Capabili
 	reg.Register(h.prov)
 	h.cfg = config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628"}
 	h.cfg.Machines.Enabled = true
-	h.cfg.Machines.Image = "ton618/machine:test"
+	h.cfg.Machines.Image = "galaxia/machine:test"
 	h.cfg.Machines.DefaultProvider = string(provID)
 	pol := testPolicy()
 	if tweak != nil {

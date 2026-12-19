@@ -1,6 +1,6 @@
 import * as React from "react";
-import { usePlatform } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { usePlatform } from "@galaxia/core";
+import { toast } from "@galaxia/ui";
 
 /** Whether url points at this computer (loopback), where the local owner secret applies. */
 export function isLoopbackUrl(url: string | undefined): boolean {

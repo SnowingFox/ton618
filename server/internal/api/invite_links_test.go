@@ -90,7 +90,7 @@ func newInviteLinkFixture(t *testing.T) *inviteLinkFixture {
 
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
-	cfg.PublicURL = "https://ton618.example.com"
+	cfg.PublicURL = "https://galaxia.example.com"
 	kvMem := kv.NewMemory()
 	f.authSvc = auth.NewService(store, kvMem, cfg, auth.Options{})
 	f.authSvc.SetSessionStore(store)
@@ -124,7 +124,7 @@ func (f *inviteLinkFixture) doBearer(token, method, path string, body any) *http
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.RemoteAddr = "203.0.113.9:40000"
-	req.Host = "ton618.example.com"
+	req.Host = "galaxia.example.com"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -197,7 +197,7 @@ func TestInviteLinkLifecycle(t *testing.T) {
 	if d := time.Until(exp); d < 7*24*time.Hour-time.Minute || d > 7*24*time.Hour+time.Minute {
 		t.Fatalf("default expiry %v, want 7 days", d)
 	}
-	if !strings.HasPrefix(link.URL, "https://ton618.example.com/invite#inv_") {
+	if !strings.HasPrefix(link.URL, "https://galaxia.example.com/invite#inv_") {
 		t.Fatalf("url %q", link.URL)
 	}
 	tok := tokenOf(t, link)

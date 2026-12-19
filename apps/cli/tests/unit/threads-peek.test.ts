@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ThreadActivity } from '@ton618/core/protocol';
+import type { ThreadActivity } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import {
   describeThreadState,
@@ -48,7 +48,7 @@ export const ACTIVITY: ThreadActivity = {
   pr: { number: 42, url: 'https://github.com/example-org/demo/pull/42', state: 'open', isDraft: true },
 };
 
-describe('ton threads peek', () => {
+describe('galaxia threads peek', () => {
   test('formatter prints a compact plain-text summary', () => {
     const text = formatThreadActivityText(ACTIVITY, false, NOW, '/home/dev');
     expect(text.split('\n')).toEqual([
@@ -111,14 +111,14 @@ describe('ton threads peek', () => {
         }
         return { status: 404, body: { code: 'not_found', error: 'thread not found' } };
       },
-      { env: { TON618_THREAD_ID: CREW_ID } }
+      { env: { GALAXIA_THREAD_ID: CREW_ID } }
     );
-    expect(await runCli(['node', 'ton', 'threads', 'peek', 'th-12', '--ai'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'threads', 'peek', 'th-12', '--ai'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('TH-12 Thread activity endpoint');
     expect(requests.map((r) => r.path)).toEqual(['/api/threads/TH-12/activity']);
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'th', 'peek', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'th', 'peek', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).code).toBe('TH-12');
     expect(requests.at(-1)?.path).toBe(`/api/threads/${CREW_ID}/activity`);
   });
@@ -128,12 +128,12 @@ describe('ton threads peek', () => {
       status: 404,
       body: { code: 'not_found', error: 'thread not found' },
     }));
-    expect(await runCli(['node', 'ton', 'threads', 'peek', 'TH-999'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'threads', 'peek', 'TH-999'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Thread "TH-999" not found');
-    expect(output.stderr).toContain('ton threads list');
+    expect(output.stderr).toContain('galaxia threads list');
 
     output.stderr = '';
-    expect(await runCli(['node', 'ton', 'threads', 'peek'], '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton threads peek');
+    expect(await runCli(['node', 'galaxia', 'threads', 'peek'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia threads peek');
   });
 });

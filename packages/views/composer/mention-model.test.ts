@@ -33,7 +33,7 @@ describe("matchScore", () => {
 
 describe("buildMentionRows", () => {
   const entities = {
-    captains: [ent("captains", "Captain Ops", "Captain-Ops"), ent("captains", "ton618", "ton618")],
+    captains: [ent("captains", "Captain Ops", "Captain-Ops"), ent("captains", "galaxia", "galaxia")],
     threads: [ent("threads", "Docs site", "TH-12", "TH-12"), ent("threads", "Fix captain dialog", "TH-9", "TH-9")],
     files: [ent("files", "captain.go", "server/captain.go", "server")],
   };

@@ -115,7 +115,7 @@ function SettingsDialogPane({
         <X className="size-4" />
       </DialogPrimitive.Close>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div key={paneKey} className={cn("ton-pane-in mx-auto flex w-full max-w-[600px] flex-col gap-6 px-5 pt-8 pb-10 sm:px-8 sm:pt-10", className)}>
+        <div key={paneKey} className={cn("galaxia-pane-in mx-auto flex w-full max-w-[600px] flex-col gap-6 px-5 pt-8 pb-10 sm:px-8 sm:pt-10", className)}>
           {children}
         </div>
       </div>

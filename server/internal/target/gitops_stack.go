@@ -12,17 +12,24 @@ import (
 // Stacked-diff layers are plain git metadata, so they work with or without pull requests and
 // are shared by every worktree of a repository:
 //
-//	branch.<name>.ton-parent  the branch this layer is stacked on (a layer, a batch branch or trunk)
-//	branch.<name>.ton-landed  set by `ton prs land` once the layer was merged into that branch
+//	branch.<name>.galaxia-parent  the branch this layer is stacked on (a layer, a batch branch or trunk)
+//	branch.<name>.galaxia-landed  set by `galaxia prs land` once the layer was merged into that branch
 //
-// The `ton` CLI reads and writes the same keys (apps/cli/src/commands/prs-layers.ts).
+// The `galaxia` CLI reads and writes the same keys (apps/cli/src/commands/prs-layers.ts).
 //
-//	branch.<name>.ton-parent-sha  the parent commit the layer was last based on, so a restack
-//	                              can `rebase --onto` past a parent that was rewritten
+//	branch.<name>.galaxia-parent-sha  the parent commit the layer was last based on, so a restack
+//	                                  can `rebase --onto` past a parent that was rewritten
+//
+// Repositories stacked before the TON-187 rename carry the old `galaxia-*` keys: every read falls
+// back to them, writes only ever use the new names.
 const (
-	BranchParentKey    = "ton-parent"
-	BranchLandedKey    = "ton-landed"
-	BranchParentShaKey = "ton-parent-sha"
+	BranchParentKey    = "galaxia-parent"
+	BranchLandedKey    = "galaxia-landed"
+	BranchParentShaKey = "galaxia-parent-sha"
+
+	legacyBranchParentKey    = "ton-parent"
+	legacyBranchLandedKey    = "ton-landed"
+	legacyBranchParentShaKey = "ton-parent-sha"
 )
 
 // NormalizeParentBranch strips a leading "origin/" (or "refs/heads/") so a layer always
@@ -47,7 +54,8 @@ func IsTrunkBranchName(name string) bool {
 }
 
 // SetBranchParent records parent as the stacked-diff parent of branch in the repository
-// containing cwd (git config branch.<branch>.ton-parent).
+// containing cwd (git config branch.<branch>.galaxia-parent; legacy branch.<branch>.ton-parent is
+// still read).
 func (g GitOps) SetBranchParent(ctx context.Context, cwd, branch, parent string) error {
 	parent = NormalizeParentBranch(parent)
 	if err := ValidateBranchName(branch); err != nil {
@@ -80,12 +88,12 @@ func (g GitOps) SetBranchParent(ctx context.Context, cwd, branch, parent string)
 const stackLayersScript = `ref() { git rev-parse -q --verify "refs/heads/$1^{commit}" 2>/dev/null || git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" 2>/dev/null; }
 list() {
   if [ $# -gt 0 ]; then printf '%s\n' "$@"; return; fi
-  git config --get-regexp '^branch\..*\.` + BranchParentKey + `$' 2>/dev/null | while read -r k v; do c=${k#branch.}; printf '%s\n' "${c%.` + BranchParentKey + `}"; done
+  { git config --get-regexp '^branch\..*\.` + BranchParentKey + `$' 2>/dev/null; git config --get-regexp '^branch\..*\.` + legacyBranchParentKey + `$' 2>/dev/null; } | while read -r k v; do c=${k#branch.}; c=${c%.` + BranchParentKey + `}; c=${c%.` + legacyBranchParentKey + `}; printf '%s\n' "$c"; done | sort -u
 }
 list "$@" | while IFS= read -r b; do
   [ -n "$b" ] || continue
-  p=$(git config --get "branch.$b.` + BranchParentKey + `" 2>/dev/null)
-  l=$(git config --get "branch.$b.` + BranchLandedKey + `" 2>/dev/null)
+  p=$(git config --get "branch.$b.` + BranchParentKey + `" 2>/dev/null); [ -n "$p" ] || p=$(git config --get "branch.$b.` + legacyBranchParentKey + `" 2>/dev/null)
+  l=$(git config --get "branch.$b.` + BranchLandedKey + `" 2>/dev/null); [ -n "$l" ] || l=$(git config --get "branch.$b.` + legacyBranchLandedKey + `" 2>/dev/null)
   bs=$(ref "$b"); ps=""; a=""; bh=""
   if [ -n "$p" ] && [ -n "$bs" ]; then ps=$(ref "$p"); fi
   if [ -n "$ps" ]; then

@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { CloudSandbox, TurnRecord } from "@ton618/core";
-import { DotGridLoader, TextShimmer, cn } from "@ton618/ui";
+import type { CloudSandbox, TurnRecord } from "@galaxia/core";
+import { DotGridLoader, TextShimmer, cn } from "@galaxia/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";

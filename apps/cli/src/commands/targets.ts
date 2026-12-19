@@ -2,7 +2,7 @@ import type {
   DockerAction,
   ExecutionTarget,
   GitStatusAndDiff,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -11,7 +11,7 @@ import { SilentError } from '../errors';
 import {
   resolveTargetId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { formatStatus, renderTable, truncate } from '../ui/format';
 
@@ -113,7 +113,7 @@ export const formatGitStatusText = (
 export const runTargetsCommand = async (
   args: string[],
   options: TargetsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -134,7 +134,7 @@ export const runTargetsCommand = async (
 
     case 'probe': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton targets probe <targetId>');
+        throw new SilentError('Usage: galaxia targets probe <targetId>');
       }
       const targetId = await resolveTargetId(client, rest[0]);
       const probed = await client.probeTarget(targetId);
@@ -148,7 +148,7 @@ export const runTargetsCommand = async (
 
     case 'git': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton targets git <targetId> [--cwd <path>] [--diff]');
+        throw new SilentError('Usage: galaxia targets git <targetId> [--cwd <path>] [--diff]');
       }
       const targetId = await resolveTargetId(client, rest[0]);
       const git = await client.getTargetGit(targetId, options.cwd ?? '');
@@ -162,7 +162,7 @@ export const runTargetsCommand = async (
 
     case 'files': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton targets files <targetId> [--cwd <path>] [-q <query>]');
+        throw new SilentError('Usage: galaxia targets files <targetId> [--cwd <path>] [-q <query>]');
       }
       const targetId = await resolveTargetId(client, rest[0]);
       const files = await client.listTargetFiles(
@@ -182,7 +182,7 @@ export const runTargetsCommand = async (
 
     case 'dirs': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton targets dirs <targetId> [-q <query>] [--limit <n>]');
+        throw new SilentError('Usage: galaxia targets dirs <targetId> [-q <query>] [--limit <n>]');
       }
       const targetId = await resolveTargetId(client, rest[0]);
       const dirs = await client.listTargetDirs(
@@ -204,7 +204,7 @@ export const runTargetsCommand = async (
 
     case 'branches': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton targets branches <targetId> [--cwd <path>]');
+        throw new SilentError('Usage: galaxia targets branches <targetId> [--cwd <path>]');
       }
       const targetId = await resolveTargetId(client, rest[0]);
       const result = await client.listTargetBranches(targetId, options.cwd ?? '');
@@ -226,7 +226,7 @@ export const runTargetsCommand = async (
       if (kind === 'ssh') {
         // TON-160: SSH hosts are never discovered from ~/.ssh/config; add one with its key.
         throw new SilentError(
-          'SSH hosts are not discovered. Add one with its key: ton devices add-ssh --host <host> --user <user> --key <file>'
+          'SSH hosts are not discovered. Add one with its key: galaxia devices add-ssh --host <host> --user <user> --key <file>'
         );
       }
       if (kind === 'docker') {
@@ -250,7 +250,7 @@ export const runTargetsCommand = async (
         );
         return 0;
       }
-      throw new SilentError('Usage: ton targets discover docker [--node <id>]');
+      throw new SilentError('Usage: galaxia targets discover docker [--node <id>]');
     }
 
     case 'docker': {
@@ -260,7 +260,7 @@ export const runTargetsCommand = async (
         (action !== 'start' && action !== 'stop' && action !== 'restart')
       ) {
         throw new SilentError(
-          'Usage: ton targets docker <targetId> <start|stop|restart>'
+          'Usage: galaxia targets docker <targetId> <start|stop|restart>'
         );
       }
       const targetId = await resolveTargetId(client, rawId);
@@ -275,14 +275,14 @@ export const runTargetsCommand = async (
 
     default:
       throw new SilentError(
-        `Unknown targets subcommand "${subcommand}". Usage: ton targets <list|probe|git|files|dirs|branches|discover|docker>`
+        `Unknown targets subcommand "${subcommand}". Usage: galaxia targets <list|probe|git|files|dirs|branches|discover|docker>`
       );
   }
 };
 
 export const registerTargetsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(
@@ -291,7 +291,7 @@ export const registerTargetsCommand = (
     )
     .alias('target')
     .alias('tgt')
-    .usage('ton targets <list|probe|git|files|dirs|branches|discover|docker> [...args]')
+    .usage('galaxia targets <list|probe|git|files|dirs|branches|discover|docker> [...args]')
     .option('--cwd <path>', 'Working directory (git, files, branches)')
     .option('-q, --query <text>', 'Search filter (files, dirs)')
     .option('--limit <n>', 'Max directory entries (dirs)')

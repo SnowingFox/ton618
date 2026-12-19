@@ -76,9 +76,9 @@ On **Captains → Outcomes** the outcome is now a card: the latest value, the ch
 
 ### Scheduled checks record readings
 
-Every day at 09:00 UTC the captain's **Outcome check · PR required-CI p90** automation wakes it to measure. The check shows as a quiet row above the turn. The captain records the value with `ton outcomes measure OC-1 6.1 --note "..."`. You don't need to do anything. To run a check right away, open the automation from **Automations** and press **Run now**.
+Every day at 09:00 UTC the captain's **Outcome check · PR required-CI p90** automation wakes it to measure. The check shows as a quiet row above the turn. The captain records the value with `galaxia outcomes measure OC-1 6.1 --note "..."`. You don't need to do anything. To run a check right away, open the automation from **Automations** and press **Run now**.
 
-<Screenshot src="outcome-step-check.webp" alt="An Outcome check · PR required-CI p90 wake row, the captain's two commands expanded (gh run list, then ton outcomes measure OC-1 6.1 with its note), and its reply" caption="Open Worked for and Ran 2 commands to see how it measured. The note is stored with the reading." />
+<Screenshot src="outcome-step-check.webp" alt="An Outcome check · PR required-CI p90 wake row, the captain's two commands expanded (gh run list, then galaxia outcomes measure OC-1 6.1 with its note), and its reply" caption="Open Worked for and Ran 2 commands to see how it measured. The note is stored with the reading." />
 
 Each reading becomes a point on the outcome's chart.
 
@@ -132,13 +132,13 @@ The board shows it under **Completed**, with its history kept: the readings, the
 
 ## The same from the CLI
 
-You can follow the same outcome from the terminal. People read it with `ton outcomes list` and `show`; captains use `measure` and the other commands in [`ton outcomes`](/docs/cli/outcomes). This is the finished example:
+You can follow the same outcome from the terminal. People read it with `galaxia outcomes list` and `show`; captains use `measure` and the other commands in [`galaxia outcomes`](/docs/cli/outcomes). This is the finished example:
 
 ```bash
-$ ton outcomes list --status all
+$ galaxia outcomes list --status all
 OC-1   PR required-CI p90                 4.6 min → 5 min ↓1.5 wk  completed · $39/$110 left · Release captain
 
-$ ton outcomes show OC-1
+$ galaxia outcomes show OC-1
 Keep required CI under 5 minutes  OC-1
 completed · Release captain · checks daily
 
@@ -160,7 +160,7 @@ Work:
 A scheduled check runs this in the captain's turn:
 
 ```bash
-$ ton outcomes measure OC-1 6.1 --note 'gh run list, last 50 required runs on main'
+$ galaxia outcomes measure OC-1 6.1 --note 'gh run list, last 50 required runs on main'
 Recorded 6.1 on OC-1 (gh run list, last 50 required runs on main)
 ```
 
@@ -168,4 +168,4 @@ Recorded 6.1 on OC-1 (gh run list, last 50 required runs on main)
 
 - [Outcomes](/docs/agent/outcomes): every status, the budget rules, who may decide what.
 - [Automations](/docs/agent/automations): the scheduled checks behind an outcome.
-- [`ton outcomes`](/docs/cli/outcomes): the commands a captain uses.
+- [`galaxia outcomes`](/docs/cli/outcomes): the commands a captain uses.

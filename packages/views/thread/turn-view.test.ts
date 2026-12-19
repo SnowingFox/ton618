@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ChatBlock, ToolCallBlock, ToolCategory } from "@ton618/core";
+import type { ChatBlock, ToolCallBlock, ToolCategory } from "@galaxia/core";
 import { AttachmentThumbnailImage, buildAggregateSummary } from "./turn-view";
 
 function makeToolCall(
@@ -31,7 +31,7 @@ describe("buildAggregateSummary", () => {
   test("returns undefined when only a single running shell command exists (no Ran/Running duplication)", () => {
     const blocks: ChatBlock[] = [
       makeToolCall("1", "Bash", "shell", "running", {
-        command: "R=$PWD/renders && ton issues update TON-53 --status in_progress",
+        command: "R=$PWD/renders && galaxia issues update TON-53 --status in_progress",
       }),
     ];
     expect(buildAggregateSummary(blocks, true)).toBeUndefined();
@@ -49,7 +49,7 @@ describe("buildAggregateSummary", () => {
   test("uses concise count summary ('Ran 1 command') while active so it never echoes a long shell snippet", () => {
     const blocks: ChatBlock[] = [
       makeToolCall("1", "Bash", "shell", "completed", {
-        command: "R=$PWD/renders && ton issues update TON-53 --status in_progress",
+        command: "R=$PWD/renders && galaxia issues update TON-53 --status in_progress",
       }),
       makeToolCall("2", "Bash", "shell", "running", {
         command: "bun run build:web",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { QuestionBlock } from "@ton618/core";
+import type { QuestionBlock } from "@galaxia/core";
 import {
   EMPTY_DRAFT,
   INITIAL_FLOW,
@@ -213,9 +213,9 @@ describe("composer routing", () => {
     const first = applyComposerAnswer(b, INITIAL_FLOW, "MySQL");
     expect(first?.complete).toBe(false);
     expect(first?.flow.step).toBe(1);
-    const second = applyComposerAnswer(b, first!.flow, "ton618");
+    const second = applyComposerAnswer(b, first!.flow, "galaxia");
     expect(second?.complete).toBe(true);
-    expect(second?.answers).toEqual({ db: "MySQL", name: "ton618" });
+    expect(second?.answers).toEqual({ db: "MySQL", name: "galaxia" });
   });
 });
 

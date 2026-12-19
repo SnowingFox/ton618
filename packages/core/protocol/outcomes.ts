@@ -79,7 +79,7 @@ export interface OutcomeBudgetRequest {
   recurringPeriod?: OutcomeBudgetPeriod;
   reason?: string;
   requestedByName?: string;
-  /** ton618 suggested it when the budget ran out (not the captain's own ask). */
+  /** galaxia suggested it when the budget ran out (not the captain's own ask). */
   auto?: boolean;
   requestedAt: string;
   /** Where its card is (the captain's chat and the turn that raised it). */

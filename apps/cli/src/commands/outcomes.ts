@@ -4,7 +4,7 @@ import type {
   OutcomeEvent,
   OutcomeReading,
   OutcomeStatus,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -12,7 +12,7 @@ import { withApiHints } from '../cli/api-errors';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { optInt, optList, optString } from '../cli/args';
 import { SilentError } from '../errors';
-import { resolveCaptainRef, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
+import { resolveCaptainRef, type GlobalCliOptions, type GalaxiaCommandRuntime } from '../runtime';
 import { formatRelativeTime, truncate } from '../ui/format';
 
 export type OutcomesCommandOptions = GlobalCliOptions & {
@@ -151,7 +151,7 @@ export const parseTaskSpec = (
 ): { key?: string; title: string; effect?: string; costUsd?: number; after?: string[] } => {
   let text = raw.trim();
   if (!text) throw new SilentError('Empty --task');
-  // `key<pred,pred:...`: dependencies in the key, as in `ton flows create --step`.
+  // `key<pred,pred:...`: dependencies in the key, as in `galaxia flows create --step`.
   let after: string[] | undefined;
   const dep = /^([a-z0-9][a-z0-9_-]{0,31})<([a-z0-9_,\s-]+?)([:|])/i.exec(text);
   if (dep) {
@@ -187,7 +187,7 @@ export const parseAfterSpecs = (raw: readonly string[]): Map<string, string[]> =
 
 const outcomeRef = (raw: string | undefined, usage: string): string => {
   const ref = raw?.trim();
-  if (!ref) throw new SilentError(`Usage: ton outcomes ${usage}`);
+  if (!ref) throw new SilentError(`Usage: galaxia outcomes ${usage}`);
   return /^\d+$/.test(ref) ? `OC-${ref}` : ref;
 };
 
@@ -238,7 +238,7 @@ export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
 };
 
 export const formatOutcomeList = (list: readonly Outcome[], colorize: boolean): string => {
-  if (list.length === 0) return 'No outcomes. Propose one with `ton outcomes propose --metric ... --unit ... --direction lower|higher`.';
+  if (list.length === 0) return 'No outcomes. Propose one with `galaxia outcomes propose --metric ... --unit ... --direction lower|higher`.';
   return list.map((o) => formatOutcomeLine(o, colorize)).join('\n');
 };
 
@@ -347,12 +347,12 @@ export const describeOutcomeEvent = (ev: OutcomeEvent, unit?: string): string =>
 /* Command                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const hints = (ref?: string) => ({ feature: 'outcomes', noun: 'outcome', ref, listCommand: 'ton outcomes list' });
+const hints = (ref?: string) => ({ feature: 'outcomes', noun: 'outcome', ref, listCommand: 'galaxia outcomes list' });
 
 export const runOutcomesCommand = async (
   args: string[],
   options: OutcomesCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -410,7 +410,7 @@ export const runOutcomesCommand = async (
     case 'track-metric':
     case 'create': {
       const metric = optString(options.metric) ?? (rest.join(' ').trim() || undefined);
-      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N]");
+      if (!metric) throw new SilentError("Usage: galaxia outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N]");
       const direction = optString(options.direction) ?? 'lower';
       if (!['lower', 'higher', 'down', 'up'].includes(direction)) throw new SilentError('--direction is lower or higher');
       const budget = parseBudget(optString(options.budget));
@@ -451,7 +451,7 @@ export const runOutcomesCommand = async (
     case 'record': {
       const ref = outcomeRef(rest[0], 'measure <OC-n> <value> [--note ...]');
       const value = parseNumber(rest[1], '<value>');
-      if (value === undefined) throw new SilentError('Usage: ton outcomes measure <OC-n> <value> [--note ...]');
+      if (value === undefined) throw new SilentError('Usage: galaxia outcomes measure <OC-n> <value> [--note ...]');
       const reading = await withApiHints(hints(ref), () =>
         client.recordOutcomeReading(ref, {
           value,
@@ -507,7 +507,7 @@ export const runOutcomesCommand = async (
     case 'goal': {
       const ref = outcomeRef(rest[0], 'set-goal <OC-n> --target N');
       const target = parseNumber(options.target ?? rest[1], '--target');
-      if (target === undefined) throw new SilentError('Usage: ton outcomes set-goal <OC-n> --target N');
+      if (target === undefined) throw new SilentError('Usage: galaxia outcomes set-goal <OC-n> --target N');
       return print(await withApiHints(hints(ref), () => client.updateOutcome(ref, { target })), 'Target set on');
     }
 
@@ -516,7 +516,7 @@ export const runOutcomesCommand = async (
     case 'plan': {
       const ref = outcomeRef(rest[0], "set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
       const specs = optList(options.task);
-      if (specs.length === 0) throw new SilentError("Usage: ton outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
+      if (specs.length === 0) throw new SilentError("Usage: galaxia outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ...");
       const tasks = specs.map(parseTaskSpec);
       const afterByKey = parseAfterSpecs(optList(options.after));
       for (const [key, deps] of afterByKey) {
@@ -556,7 +556,7 @@ export const runOutcomesCommand = async (
     case 'complete': {
       const ref = outcomeRef(rest[0], "complete <OC-n> --report '<acceptance report>' [--evidence ...]");
       const summary = optString(options.report) ?? optString(options.summary);
-      if (!summary) throw new SilentError("Usage: ton outcomes complete <OC-n> --report '<acceptance report>'");
+      if (!summary) throw new SilentError("Usage: galaxia outcomes complete <OC-n> --report '<acceptance report>'");
       const o = await withApiHints(hints(ref), () =>
         client.completeOutcome(ref, { summary, evidence: optList(options.evidence) })
       );
@@ -628,11 +628,11 @@ export const runOutcomesCommand = async (
     }
 
     default:
-      throw new SilentError(`Unknown outcomes subcommand "${subcommand}". Run \`ton outcomes -h\`.`);
+      throw new SilentError(`Unknown outcomes subcommand "${subcommand}". Run \`galaxia outcomes -h\`.`);
   }
 };
 
-export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
+export const registerOutcomesCommand = (cli: CAC, runtime: GalaxiaCommandRuntime): void => {
   cli
     .command('outcomes [...args]', "Outcomes: a captain's measurable goal (metric, readings, budget, plan)")
     .alias('outcome')

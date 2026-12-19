@@ -24,7 +24,7 @@ func NewFactory(sshControlDir, worktreeRoot string) *Factory {
 		sshControlDir = config.DefaultSSHControlDir()
 	}
 	if worktreeRoot == "" {
-		worktreeRoot = config.ExpandHome("~/.ton618/worktrees")
+		worktreeRoot = config.ExpandHome("~/.galaxia/worktrees")
 	}
 	return &Factory{
 		SSHControlDir: sshControlDir,

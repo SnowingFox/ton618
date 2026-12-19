@@ -122,7 +122,7 @@ func TestSubscriptionLabel(t *testing.T) {
 	}
 }
 
-// Official is ton618's gateway: when it can't serve, the copy never sends users to connect
+// Official is galaxia's gateway: when it can't serve, the copy never sends users to connect
 // their own subscription or key.
 func TestOfficialUnavailableCopyNeverPointsAtOwnCredentials(t *testing.T) {
 	for _, reason := range []string{"", "Official gateway not configured", "Official gateway unreachable", "No Official supply for this model"} {

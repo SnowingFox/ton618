@@ -1,21 +1,21 @@
 .PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test test-go typecheck docker-up docker-down
 
 help:
-	@echo "ton618 targets:"
+	@echo "galaxia targets:"
 	@echo "  make install      Install JS/TS dependencies via Bun and tidy Go modules"
 	@echo "  make db-up        Start PostgreSQL 17 via Docker Compose"
-	@echo "  make server       Build and run Go ton618-server locally (:8618, supports hot reload)"
-	@echo "  make dev-auth     Run ton618-server in full multi-tenant auth mode (TON618_AUTH_MODE=jwt, dev_log OTP on loopback)"
+	@echo "  make server       Build and run Go galaxia-server locally (:8618, supports hot reload)"
+	@echo "  make dev-auth     Run galaxia-server in full multi-tenant auth mode (GALAXIA_AUTH_MODE=jwt, dev_log OTP on loopback)"
 	@echo "  make dev-mock     Run a separate jwt server with developer mock sign-in personas (:8628, DB ton618_dev)"
 	@echo "  make dev-mock-web Run Vite against dev-mock (:5179, sign-in required, no local secret)"
-	@echo "  make reload       Atomically rebuild ton618-server and hot-reload without interrupting turns"
-	@echo "  make daemon       Run Go ton618-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
+	@echo "  make reload       Atomically rebuild galaxia-server and hot-reload without interrupting turns"
+	@echo "  make daemon       Run Go galaxia-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
 	@echo "  make dev-desktop  Run Electron Desktop app"
-	@echo "  make build-cli    Build the ton CLI (apps/cli/dist/cli.js)"
-	@echo "  make release-daemon  Build ton618-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
-	@echo "  make link-cli     Build and link 'ton' into ~/.local/bin/ton"
-	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
+	@echo "  make build-cli    Build the galaxia CLI (apps/cli/dist/cli.js)"
+	@echo "  make release-daemon  Build galaxia-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
+	@echo "  make link-cli     Build and link 'galaxia' into ~/.local/bin/galaxia"
+	@echo "  make build        Build Go binaries + galaxia CLI + Web SPA + Desktop app"
 	@echo "  make test         Run Go (-race) + Bun unit tests (Go uses a throwaway ton618_test_* database)"
 	@echo "  make test-go      Run only the Go tests on a throwaway database (GO_TEST_ARGS='./internal/db/ -run X')"
 	@echo "  make typecheck    Run TypeScript checks across workspace"
@@ -32,10 +32,10 @@ db-down:
 	docker compose down
 
 server: build-server
-	cd server && ./bin/ton618-server
+	cd server && ./bin/galaxia-server
 
 dev-auth: build-server
-	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_EMAIL_SIGNIN=$${TON618_EMAIL_SIGNIN:-on} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
+	cd server && GALAXIA_AUTH_MODE=jwt GALAXIA_EMAIL_PROVIDER=$${GALAXIA_EMAIL_PROVIDER:-dev_log} GALAXIA_EMAIL_SIGNIN=$${GALAXIA_EMAIL_SIGNIN:-on} GALAXIA_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/galaxia-server
 
 # Developer mock sign-in (docs/auth-and-product-setup.md "Developer mock sign-in"): a separate
 # jwt server with /api/dev/auth/* personas on its own port and its own throwaway database
@@ -46,36 +46,36 @@ DEV_MOCK_DATABASE_URL ?= postgres://ton618:ton618@127.0.0.1:5438/ton618_dev?sslm
 DEV_MOCK_WEB_PORT ?= 5179
 
 dev-mock: build-server
-	cd server && TON618_AUTH_MODE=jwt TON618_DEV_AUTH=1 \
-		TON618_ADDR="$(DEV_MOCK_ADDR)" \
+	cd server && GALAXIA_AUTH_MODE=jwt GALAXIA_DEV_AUTH=1 \
+		GALAXIA_ADDR="$(DEV_MOCK_ADDR)" \
 		DATABASE_URL="$${DATABASE_URL:-$(DEV_MOCK_DATABASE_URL)}" \
-		TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} \
-		TON618_EMAIL_SIGNIN=$${TON618_EMAIL_SIGNIN:-on} \
-		TON618_EMBEDDED_LOCAL_NODE=$${TON618_EMBEDDED_LOCAL_NODE:-false} \
-		TON618_ALLOWED_ORIGINS="http://localhost:$(DEV_MOCK_WEB_PORT),http://127.0.0.1:$(DEV_MOCK_WEB_PORT)" \
-		./bin/ton618-server
+		GALAXIA_EMAIL_PROVIDER=$${GALAXIA_EMAIL_PROVIDER:-dev_log} \
+		GALAXIA_EMAIL_SIGNIN=$${GALAXIA_EMAIL_SIGNIN:-on} \
+		GALAXIA_EMBEDDED_LOCAL_NODE=$${GALAXIA_EMBEDDED_LOCAL_NODE:-false} \
+		GALAXIA_ALLOWED_ORIGINS="http://localhost:$(DEV_MOCK_WEB_PORT),http://127.0.0.1:$(DEV_MOCK_WEB_PORT)" \
+		./bin/galaxia-server
 
 # Vite against the dev-mock server: no local-owner secret injection (the browser must sign in).
 dev-mock-web:
-	cd apps/web && TON618_DEV_MOCK=1 TON618_API_TARGET="$${TON618_API_TARGET:-http://$(DEV_MOCK_ADDR)}" bunx vite --port $(DEV_MOCK_WEB_PORT)
+	cd apps/web && GALAXIA_DEV_MOCK=1 GALAXIA_API_TARGET="$${GALAXIA_API_TARGET:-http://$(DEV_MOCK_ADDR)}" bunx vite --port $(DEV_MOCK_WEB_PORT)
 
 reload: build-server
-	@ADDR="$${TON618_ADDR:-127.0.0.1:8618}"; \
+	@ADDR="$${GALAXIA_ADDR:-$${TON618_ADDR:-127.0.0.1:8618}}"; \
 	if curl -sf "http://$$ADDR/api/health" >/dev/null 2>&1; then \
-		echo "Hot-reloading ton618-server on http://$$ADDR (active turns will keep draining)..."; \
-		SECRET_FILE="$${TON618_LOCAL_SECRET_FILE:-$$HOME/.ton618/local-secret}"; \
+		echo "Hot-reloading galaxia-server on http://$$ADDR (active turns will keep draining)..."; \
+		SECRET_FILE="$${GALAXIA_LOCAL_SECRET_FILE:-$${TON618_LOCAL_SECRET_FILE:-$$HOME/.galaxia/local-secret}}"; \
 		if [ -r "$$SECRET_FILE" ]; then \
 			curl -sfS -X POST -H "Authorization: Bearer $$(cat "$$SECRET_FILE")" "http://$$ADDR/api/server/reload"; \
 		else \
 			curl -sfS -X POST "http://$$ADDR/api/server/reload"; \
 		fi; echo ""; \
 	else \
-		echo "No running ton618-server on http://$$ADDR; starting fresh..."; \
-		cd server && ./bin/ton618-server; \
+		echo "No running galaxia-server on http://$$ADDR; starting fresh..."; \
+		cd server && ./bin/galaxia-server; \
 	fi
 
 daemon:
-	cd server && go run ./cmd/ton618-daemon --server ws://127.0.0.1:8618/ws/nodes
+	cd server && go run ./cmd/galaxia-daemon --server ws://127.0.0.1:8618/ws/nodes
 
 dev-web:
 	bun run dev:web
@@ -83,12 +83,15 @@ dev-web:
 dev-desktop:
 	bun run dev:desktop
 
+# TON-187: the binaries are galaxia-server / galaxia-daemon. The old file names stay as
+# symlinks to them for this release: a server started before the rename captured
+# server/bin/ton618-server as its reload path, so `make reload` still hands it the new build.
 build-server:
 	mkdir -p server/bin
-	cd server && go build -o bin/ton618-server.new ./cmd/ton618-server && mv bin/ton618-server.new bin/ton618-server && go build -o bin/ton618-daemon.new ./cmd/ton618-daemon && mv bin/ton618-daemon.new bin/ton618-daemon
+	cd server && go build -o bin/galaxia-server.new ./cmd/galaxia-server && mv bin/galaxia-server.new bin/galaxia-server && go build -o bin/galaxia-daemon.new ./cmd/galaxia-daemon && mv bin/galaxia-daemon.new bin/galaxia-daemon && ln -sf galaxia-server bin/ton618-server && ln -sf galaxia-daemon bin/ton618-daemon
 
 # Release assets for `curl -fsSL https://ton618.ai-skills.sh/install.sh | sh` (TON-89): static
-# ton618-daemon binaries, their sha256 sums and the install script, in dist/daemon. Upload them
+# galaxia-daemon binaries, their sha256 sums and the install script, in dist/daemon. Upload them
 # to the GitHub release: gh release upload <tag> dist/daemon/* --clobber
 # Self-updating daemons (TON-198) install these and check that `version` prints the release, so
 # build them from the tagged commit.
@@ -99,13 +102,13 @@ release-daemon:
 	for os in darwin linux; do for arch in arm64 amd64; do \
 		(cd server && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
 			-ldflags "-s -w -X main.version=$(DAEMON_VERSION)" \
-			-o ../$(DAEMON_DIST)/ton618-daemon-$$os-$$arch ./cmd/ton618-daemon) || exit 1; \
+			-o ../$(DAEMON_DIST)/galaxia-daemon-$$os-$$arch ./cmd/galaxia-daemon) || exit 1; \
 	done; done
 	cp apps/site/public/install.sh $(DAEMON_DIST)/install.sh
-	cd $(DAEMON_DIST) && shasum -a 256 ton618-daemon-* > ton618-daemon-checksums.txt
-	@# A server hosting these itself (TON618_DOWNLOADS_DIR/daemon) offers this version (TON-198).
-	echo "$(DAEMON_VERSION)" > $(DAEMON_DIST)/ton618-daemon-version.txt
-	@cat $(DAEMON_DIST)/ton618-daemon-checksums.txt
+	cd $(DAEMON_DIST) && shasum -a 256 galaxia-daemon-* > galaxia-daemon-checksums.txt
+	@# A server hosting these itself (GALAXIA_DOWNLOADS_DIR/daemon) offers this version (TON-198).
+	echo "$(DAEMON_VERSION)" > $(DAEMON_DIST)/galaxia-daemon-version.txt
+	@cat $(DAEMON_DIST)/galaxia-daemon-checksums.txt
 
 build-cli:
 	bun run build:cli
@@ -113,7 +116,7 @@ build-cli:
 
 link-cli: build-cli
 	mkdir -p "$(HOME)/.local/bin"
-	ln -sf "$(CURDIR)/apps/cli/dist/cli.js" "$(HOME)/.local/bin/ton"
+	ln -sf "$(CURDIR)/apps/cli/dist/cli.js" "$(HOME)/.local/bin/galaxia"
 
 build: build-server build-cli
 	bun run build:web
@@ -137,5 +140,5 @@ docker-down:
 	docker compose down
 
 # Cloud sandboxes get their agent from the server's downloads dir: `make release-daemon` builds
-# the linux daemons + checksums into dist/daemon; copy them to TON618_DOWNLOADS_DIR/daemon
+# the linux daemons + checksums into dist/daemon; copy them to GALAXIA_DOWNLOADS_DIR/daemon
 # (docs/cloud/CONTRACT.md). The docker machine image is retired (TON-207).

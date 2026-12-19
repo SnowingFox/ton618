@@ -4,18 +4,18 @@ description: Open PRs from a thread, stack dependent work as layers (separate PR
 icon: GitPullRequest
 ---
 
-Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, and lets a captain run dependent work as **stacked layers**: branches built on other crew branches, restacked when a parent moves, shipped as separate stacked PRs or landed into one batch PR.
+Crew threads ship their work as GitHub pull requests. galaxia opens them, links them to issues, and lets a captain run dependent work as **stacked layers**: branches built on other crew branches, restacked when a parent moves, shipped as separate stacked PRs or landed into one batch PR.
 
 ## Open a pull request
 
 From inside a thread:
 
 ```bash
-ton prs create --title "Add rate limiting" --body "…"
-ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
+galaxia prs create --title "Add rate limiting" --body "…"
+galaxia prs create --title "Part 2: API handlers" --stack-on 42 --draft
 ```
 
-`ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [ton618 GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh): authored by the thread's creator when they connected GitHub, otherwise by the app. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
+`galaxia prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [galaxia GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh): authored by the thread's creator when they connected GitHub, otherwise by the app. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$GALAXIA_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
 
 Captains can default their crew to draft PRs (*Open PRs as draft* in the captain's [setup](/docs/agent/bots#environment)).
 
@@ -27,49 +27,49 @@ A stacked layer is a branch built on another branch instead of on trunk. Stackin
 - **The same files.** Pieces that touch the same code are applied in order, so each conflict is resolved once, in one place.
 - **An interface first.** The parent crew commits and pushes its types, stubs and file names early; children build against that, and a restack brings in the parent's later commits.
 
-Layers are plain git metadata shared by every worktree of the repository (`branch.<name>.ton-parent`, plus the fork point and a landed marker), so they work with or without pull requests.
+Layers are plain git metadata shared by every worktree of the repository (`branch.<name>.galaxia-parent`, plus the fork point and a landed marker), so they work with or without pull requests.
 
 ### Start a layer
 
 ```bash
-ton threads create --crew --issue TON-13 --worktree --base ton618/ton-12-auth --message "…"
+galaxia threads create --crew --issue TON-13 --worktree --base galaxia/ton-12-auth --message "…"
 ```
 
-`--base` branches the crew's worktree off the parent and records the parent. `ton worktree create <branch> --base <parent>` and `ton prs create --stack-on` record it too; `ton prs track <branch> --base <parent>` records one for a branch you made by hand.
+`--base` branches the crew's worktree off the parent and records the parent. `galaxia worktree create <branch> --base <parent>` and `galaxia prs create --stack-on` record it too; `galaxia prs track <branch> --base <parent>` records one for a branch you made by hand.
 
 ### Ship it: separate stacked PRs or one batch PR
 
 **Separate stacked PRs.** Each layer opens its own PR on its parent:
 
 ```bash
-ton prs create --base ton618/ton-12-auth --title "[2/3] Auth: API handlers"
+galaxia prs create --base galaxia/ton-12-auth --title "[2/3] Auth: API handlers"
 ```
 
 **One PR for the batch.** Layers land into a batch branch, and the batch ships as a single PR:
 
 ```bash
 git switch -c batch/auth origin/main && git push -u origin batch/auth
-ton threads create --crew --issue TON-12 --worktree --base batch/auth --message "…"
-ton threads create --crew --issue TON-13 --worktree --base <TON-12's branch> --message "…"
+galaxia threads create --crew --issue TON-12 --worktree --base batch/auth --message "…"
+galaxia threads create --crew --issue TON-13 --worktree --base <TON-12's branch> --message "…"
 # …as each layer finishes, bottom-up:
-ton prs land ton618/ton-12-auth --push
-ton prs land ton618/ton-13-auth-ui --push
-ton prs create --base main --title "Auth: API + UI"   # from the batch branch
+galaxia prs land galaxia/ton-12-auth --push
+galaxia prs land galaxia/ton-13-auth-ui --push
+galaxia prs create --base main --title "Auth: API + UI"   # from the batch branch
 ```
 
 ## See the stack
 
 ```bash
-ton prs stack                 # PR stacks and the branch layers of this repository
-ton prs stack --bot me        # inside a bot: every crew's layer
-ton bots crew                 # crew list with a LAYER column
+galaxia prs stack                 # PR stacks and the branch layers of this repository
+galaxia prs stack --bot me        # inside a bot: every crew's layer
+galaxia bots crew                 # crew list with a LAYER column
 ```
 
 ```text
 Branch stack on batch/auth (2 layers):
   batch/auth
-  └─ ton618/ton-12-auth  3 ahead · up to date · TH-41 running
-     └─ ton618/ton-13-auth-ui  1 ahead · 2 behind: needs restack · TH-42 idle
+  └─ galaxia/ton-12-auth  3 ahead · up to date · TH-41 running
+     └─ galaxia/ton-13-auth-ui  1 ahead · 2 behind: needs restack · TH-42 idle
 ```
 
 **Behind** counts the parent's commits a layer doesn't have yet. The captain panel's **Stack** section shows the same tree, and the PR tab groups stacked PRs into chains numbered bottom-up (`1/3`, `2/3`, `3/3`).
@@ -84,19 +84,19 @@ When a crew turn ends, the captain's `[crew update]` carries a `[stack]` line if
 
 ```text
 [crew update]
-- TH-41 "Auth API" [completed] (branch: ton618/ton-12-auth)
-  [stack] stacked on it and now behind: ton618/ton-13-auth-ui (2 behind) (restack: `ton prs restack`)
+- TH-41 "Auth API" [completed] (branch: galaxia/ton-12-auth)
+  [stack] stacked on it and now behind: galaxia/ton-13-auth-ui (2 behind) (restack: `galaxia prs restack`)
 ```
 
-The captain then restacks, or tells the child crew to (`ton threads tell <id> "…"`).
+The captain then restacks, or tells the child crew to (`galaxia threads tell <id> "…"`).
 
 ## Restack
 
 ```bash
-ton prs restack --dry-run          # print the plan, touch nothing
-ton prs restack                    # rebase the current branch's stack bottom-up
-ton prs restack --push             # and force-push with --force-with-lease
-ton prs restack --base batch/auth  # every layer stacked on batch/auth
+galaxia prs restack --dry-run          # print the plan, touch nothing
+galaxia prs restack                    # rebase the current branch's stack bottom-up
+galaxia prs restack --push             # and force-push with --force-with-lease
+galaxia prs restack --base batch/auth  # every layer stacked on batch/auth
 ```
 
 Branch layers come first. Each layer is rebased in the worktree that has it checked out (a temporary worktree when none does) and replays only its own commits, so a parent rewritten by its own restack or by a squash doesn't duplicate work. A layer with uncommitted changes is skipped, together with the layers above it, and reported. A conflict in your own worktree is left for `git rebase --continue`; elsewhere the rebase is aborted and the layer is named.
@@ -106,9 +106,9 @@ Without recorded layers, restack falls back to PR stacks: each PR branch is reba
 ## Land a layer
 
 ```bash
-ton prs land                                  # the current branch, into its recorded parent
-ton prs land ton618/ton-12-auth --into batch/auth --squash --message "Auth API" --push
-ton prs land ton618/ton-12-auth --dry-run
+galaxia prs land                                  # the current branch, into its recorded parent
+galaxia prs land galaxia/ton-12-auth --into batch/auth --squash --message "Auth API" --push
+galaxia prs land galaxia/ton-12-auth --dry-run
 ```
 
 `land` brings the layer up to date with its parent, then fast-forwards the parent to it (or adds one squash commit with `--squash`), marks the layer landed, moves the layers that were stacked on it onto the parent and restacks them. `--push` pushes the parent and force-pushes the restacked children.
@@ -117,11 +117,11 @@ Pushing uses the [credential broker](/docs/account/security#credential-broker-an
 
 ## Good to know
 
-- `ton prs create` links the PR to the thread's issue automatically when `$TON618_ISSUE_CODE` is set, so crew threads never need `--issue`.
+- `galaxia prs create` links the PR to the thread's issue automatically when `$GALAXIA_ISSUE_CODE` is set, so crew threads never need `--issue`.
 - PR lists are cached for a minute; pass `--refresh` after pushing.
 - Restack never changes base branches on GitHub.
-- `ton prs restack --dry-run` and `ton prs land --dry-run` are safe to run any time: they only print the plan.
+- `galaxia prs restack --dry-run` and `galaxia prs land --dry-run` are safe to run any time: they only print the plan.
 - A layer that already contains its parent is left alone, so running restack again is harmless.
 
 
-Full reference: [`ton prs`](/docs/cli/prs).
+Full reference: [`galaxia prs`](/docs/cli/prs).

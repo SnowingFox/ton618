@@ -13,7 +13,7 @@ ALTER TABLE outcomes ALTER COLUMN goal_kind SET DEFAULT 'one_time';
 -- The scheduled check's prompt (TON-169 wording asked only to measure and say if met). Rewrite
 -- untouched ones to the neutral TON-179 prompt; the server keeps it in sync from here on.
 UPDATE automations a
-SET instructions = 'Outcome check for ' || o.code || ' (' || o.metric || '): record the reading with `ton outcomes measure '
+SET instructions = 'Outcome check for ' || o.code || ' (' || o.metric || '): record the reading with `galaxia outcomes measure '
         || o.code || ' <value> --note ''<how>''`, then decide what, if anything, to do next.',
     updated_at = NOW()
 FROM outcomes o

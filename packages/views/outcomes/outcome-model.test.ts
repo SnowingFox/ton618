@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Outcome, OutcomeReading } from "@ton618/core";
+import type { Outcome, OutcomeReading } from "@galaxia/core";
 import {
   budgetLevel,
   chartRange,

@@ -1,5 +1,5 @@
 import type * as React from "react";
-import type { QuotaWindow } from "@ton618/core";
+import type { QuotaWindow } from "@galaxia/core";
 import {
   QuotaSegments,
   Tooltip,
@@ -7,7 +7,7 @@ import {
   TooltipTrigger,
   cn,
   formatResetTime,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 /** Compact "5h ▮▮▮▮▮▯▯ 72%" readouts for subscription rate windows. */
 export function QuotaWindows({

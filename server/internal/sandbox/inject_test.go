@@ -385,12 +385,12 @@ func TestConfigDefaultsFollowE2B(t *testing.T) {
 		t.Fatalf("expiry/size defaults: %v %s", c.SnapshotExpireAfter, c.DefaultSize)
 	}
 	c2, err := sandbox.LoadConfig(func(k string) string {
-		return map[string]string{"TON618_CLOUD_IDLE_ACTION": "pause", "TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER": "2s", "E2B_API_KEY": "k"}[k]
+		return map[string]string{"GALAXIA_CLOUD_IDLE_ACTION": "pause", "GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER": "2s", "E2B_API_KEY": "k"}[k]
 	})
 	if err != nil || c2.IdleAction != sandbox.OnTimeoutPause || c2.SnapshotExpireAfter != 2*time.Second || c2.Provider != "e2b" {
 		t.Fatalf("env overrides: %+v %v", c2, err)
 	}
-	if _, err := sandbox.LoadConfig(func(k string) string { return map[string]string{"TON618_CLOUD_DEFAULT_SIZE": "huge"}[k] }); err == nil {
+	if _, err := sandbox.LoadConfig(func(k string) string { return map[string]string{"GALAXIA_CLOUD_DEFAULT_SIZE": "huge"}[k] }); err == nil {
 		t.Fatal("a default size outside the ladder must be refused")
 	}
 }

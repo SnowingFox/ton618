@@ -1,4 +1,4 @@
-import { Ton618ApiError } from "./client";
+import { GalaxiaApiError } from "./client";
 
 /**
  * React Query retry policy for API reads: one retry for a transient failure (5xx, network),
@@ -9,7 +9,7 @@ import { Ton618ApiError } from "./client";
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   if (failureCount >= 1) return false;
   if (error instanceof Error && error.name === "AbortError") return false;
-  if (error instanceof Ton618ApiError) return error.status >= 500;
+  if (error instanceof GalaxiaApiError) return error.status >= 500;
   // Duck-typed errors that carry an HTTP status (tests, wrapped errors) follow the same rule.
   if (error && typeof error === "object") {
     const e = error as { status?: unknown; code?: unknown };

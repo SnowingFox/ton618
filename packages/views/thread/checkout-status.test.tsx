@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as React from "react";
-import type { ThreadCheckoutStatus } from "@ton618/core";
+import type { ThreadCheckoutStatus } from "@galaxia/core";
 import {
   CHECKOUT_STALE_MS,
   isCheckoutPreparing,
@@ -95,7 +95,7 @@ describe("setupEnvironmentView", () => {
       {
         phase: "ready",
         repo: "acme/web",
-        path: "/Users/alice/.ton618/workbench/acme/web",
+        path: "/Users/alice/.galaxia/workbench/acme/web",
         elapsedMs: 3400,
       },
       { now },
@@ -105,7 +105,7 @@ describe("setupEnvironmentView", () => {
       rawPhase: "ready",
       title: "Set up environment",
       repo: "acme/web",
-      path: "~/.ton618/workbench/acme/web",
+      path: "~/.galaxia/workbench/acme/web",
       elapsedMs: 3400,
     });
     expect(ready?.steps).toEqual([
@@ -193,11 +193,11 @@ describe("setupEnvironmentView", () => {
     expect(formatSettledSetupDuration(9990)).toBe("10s");
     expect(formatSettledSetupDuration(65_000)).toBe("1m 5s");
 
-    expect(compactCheckoutPath("/Users/alice/.ton618/workbench/acme/web")).toBe(
-      "~/.ton618/workbench/acme/web",
+    expect(compactCheckoutPath("/Users/alice/.galaxia/workbench/acme/web")).toBe(
+      "~/.galaxia/workbench/acme/web",
     );
-    expect(compactCheckoutPath("/home/bob/.ton618/workbench/acme/web")).toBe(
-      "~/.ton618/workbench/acme/web",
+    expect(compactCheckoutPath("/home/bob/.galaxia/workbench/acme/web")).toBe(
+      "~/.galaxia/workbench/acme/web",
     );
     expect(compactCheckoutPath("/workspace/web")).toBe("/workspace/web");
 
@@ -432,7 +432,7 @@ describe("SetupEnvironmentLine", () => {
       {
         phase: "ready",
         repo: "acme/web",
-        path: "/Users/alice/.ton618/workbench/acme/web",
+        path: "/Users/alice/.galaxia/workbench/acme/web",
         elapsedMs: 3400,
         steps: [
           { id: "clone", label: "Clone acme/web", status: "completed", durationMs: 2800 },
@@ -467,7 +467,7 @@ describe("SetupEnvironmentLine", () => {
     const view = setupEnvironmentView(
       {
         phase: "ready",
-        repo: "ton618",
+        repo: "galaxia",
         path: "/workspace",
         elapsedMs: 120,
         sandbox: {
@@ -596,14 +596,14 @@ describe("SteerQueue while the repository is preparing", () => {
 });
 
 describe("defaultCloneDir", () => {
-  test("device clones go under ~/.ton618/workbench/<owner>/<repo>", () => {
+  test("device clones go under ~/.galaxia/workbench/<owner>/<repo>", () => {
     expect(defaultCloneDir({ kind: "local" }, { owner: "acme", name: "web" })).toBe(
-      "~/.ton618/workbench/acme/web",
+      "~/.galaxia/workbench/acme/web",
     );
     expect(
       defaultCloneDir({ kind: "ssh", defaultCwd: "~/code" }, { owner: "acme", name: "web" }),
-    ).toBe("~/.ton618/workbench/acme/web");
-    expect(defaultCloneDir({ kind: "local" }, "web")).toBe("~/.ton618/workbench/web");
+    ).toBe("~/.galaxia/workbench/acme/web");
+    expect(defaultCloneDir({ kind: "local" }, "web")).toBe("~/.galaxia/workbench/web");
     expect(defaultCloneDir({ kind: "docker" }, { owner: "acme", name: "web" })).toBe(
       "/workspace/web",
     );
@@ -614,8 +614,8 @@ describe("TON-213 folder sync & local overlay setup steps", () => {
   test("renders Upload folder, Apply local changes, over-cap skip, and return apply lines", () => {
     const uploadView = setupEnvironmentView({
       phase: "ready",
-      repo: "ton618-notes",
-      path: "/workspace/ton618-notes",
+      repo: "galaxia-notes",
+      path: "/workspace/galaxia-notes",
       elapsedMs: 12_000,
       steps: [
         {

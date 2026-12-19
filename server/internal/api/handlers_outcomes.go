@@ -24,7 +24,7 @@ import (
 // Outcomes (TON-169): a captain's measurable goal. Who may do what:
 //   - read: whoever can see the captain thread (TON-116 view rule);
 //   - propose, measure, plan, request budget, propose completion: the captain itself (its turn
-//     token or its local `ton` CLI), and people who may write the captain;
+//     token or its local `galaxia` CLI), and people who may write the captain;
 //   - Track goal / Dismiss, approve or decline budgets, complete, stop, delete: people only, and
 //     only the captain's editors (creator + editors) and workspace admins. Agents never decide.
 
@@ -604,7 +604,7 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, "baseline", "baseline", time.Now().UTC())
 			}
 			wake = "The owner clicked Track goal on " + o.Code + " (" + o.Metric + "). Measure and plan now: set the target, the task plan " +
-				"(`ton outcomes set-tasks`) and send the goal and budget for approval (`ton outcomes budget " + o.Code + " request <usd>`). " +
+				"(`galaxia outcomes set-tasks`) and send the goal and budget for approval (`galaxia outcomes budget " + o.Code + " request <usd>`). " +
 				"No crew work until the budget is approved."
 		case "dismiss":
 			if o.Status != protocol.OutcomeProposed {
@@ -823,7 +823,7 @@ func budgetDecisionWake(code string, approve bool, ask protocol.OutcomeBudgetReq
 	if len(diff) > 0 {
 		msg += " (" + strings.Join(diff, ", ") + ")"
 	}
-	return msg + "." + quoted + " You may start crew work for it now (`ton threads create --flow <FL> --step <key>` links each crew to the plan)."
+	return msg + "." + quoted + " You may start crew work for it now (`galaxia threads create --flow <FL> --step <key>` links each crew to the plan)."
 }
 
 // outcomeCardPlacement is where a card raised by this request shows: the acting captain thread
@@ -1109,7 +1109,7 @@ func (s *Server) offerOutcomeCompletion(ctx context.Context, r *http.Request, o 
 		turnID = s.coordinator.ActiveTurnID(threadID)
 	}
 	reached, target := formatOutcomeNumber(*o.Current, o.Unit), formatOutcomeNumber(*o.Target, o.Unit)
-	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "galaxia"})
 	rq, created, err := s.db.PostOutcomeCompletionCard(actx, o.ID, map[string]any{
 		"summary": "", "auto": true, "value": *o.Current, "target": *o.Target,
 	}, threadID, turnID)
@@ -1124,7 +1124,7 @@ func (s *Server) offerOutcomeCompletion(ctx context.Context, r *http.Request, o 
 		Summary: reached + " (target " + target + ")", Data: map[string]any{"value": *o.Current, "target": *o.Target}})
 	s.emitOutcomeCard(ctx, threadID, o, rq)
 	msg := o.Code + " (" + o.Metric + ") is at its target: " + reached + " (target " + target + "). It is a one-time goal, so a " +
-		"completion card is waiting in your chat: write the acceptance report into it with `ton outcomes complete " + o.Code +
+		"completion card is waiting in your chat: write the acceptance report into it with `galaxia outcomes complete " + o.Code +
 		" --report '...' [--evidence <url|path>]`. The owner confirms."
 	if r != nil {
 		s.wakeCaptainForOutcome(r, o, msg)
@@ -1443,9 +1443,9 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef string)
 	}
 	switch st.Outcome.Status {
 	case protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval:
-		return st.Outcome.Code + " has no approved budget yet: measure and plan only, then `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+		return st.Outcome.Code + " has no approved budget yet: measure and plan only, then `galaxia outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
 	case protocol.OutcomePausedBudget:
-		return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+		return st.Outcome.Code + " is paused (budget used up): ask for more with `galaxia outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
 	case protocol.OutcomePaused:
 		return st.Outcome.Code + " is paused by the owner: no crew work for it until they resume it"
 	}
@@ -1556,7 +1556,7 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 // rewrote the older prompts to this.
 func OutcomeCheckPrompt(o protocol.Outcome) string {
 	return "Outcome check for " + o.Code + " (" + o.Metric + "): measure it the same way as the previous readings " +
-		"(same window and statistic) and note the window and sample size: `ton outcomes measure " + o.Code +
+		"(same window and statistic) and note the window and sample size: `galaxia outcomes measure " + o.Code +
 		" <value> --note '<how; window; sample size>'`. Then decide what, if anything, to do next."
 }
 

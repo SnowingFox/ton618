@@ -29,11 +29,11 @@ func TestDaemonReleaseEndpoint(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ghCalls.Add(1)
 		fmt.Fprint(w, `{"tag_name":"v0.2.2","html_url":"https://github.com/o/r/releases/tag/v0.2.2","assets":[
-			{"name":"ton618-daemon-linux-arm64","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-linux-arm64","digest":"sha256:abc"},
-			{"name":"ton618-daemon-checksums.txt","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/ton618-daemon-checksums.txt"}]}`)
+			{"name":"galaxia-daemon-linux-arm64","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/galaxia-daemon-linux-arm64","digest":"sha256:abc"},
+			{"name":"galaxia-daemon-checksums.txt","browser_download_url":"https://github.com/o/r/releases/download/v0.2.2/galaxia-daemon-checksums.txt"}]}`)
 	}))
 	defer gh.Close()
-	srv := NewServer(Dependencies{Config: config.Config{PublicURL: "https://ton.example"}})
+	srv := NewServer(Dependencies{Config: config.Config{PublicURL: "https://galaxia.example"}})
 	srv.daemonReleases.github.APIBase = gh.URL
 	h := srv.Router()
 
@@ -42,7 +42,7 @@ func TestDaemonReleaseEndpoint(t *testing.T) {
 		t.Fatalf("release: %d %s", rec.Code, rec.Body.String())
 	}
 	rel := decodeBody[selfupdate.Release](t, rec)
-	if rel.Version != "v0.2.2" || rel.AssetName != "ton618-daemon-linux-arm64" || rel.SHA256 != "abc" || rel.Source != "github" {
+	if rel.Version != "v0.2.2" || rel.AssetName != "galaxia-daemon-linux-arm64" || rel.SHA256 != "abc" || rel.Source != "github" {
 		t.Fatalf("release = %+v", rel)
 	}
 	rec = doJSON(t, h, http.MethodGet, "/api/daemon/release?os=darwin&arch=arm64", nil)
@@ -56,7 +56,7 @@ func TestDaemonReleaseEndpoint(t *testing.T) {
 	if v := srv.knownDaemonVersion("linux", "arm64"); v != "v0.2.2" {
 		t.Fatalf("known version = %q", v)
 	}
-	slow := NewServer(Dependencies{Config: config.Config{PublicURL: "https://ton.example"}})
+	slow := NewServer(Dependencies{Config: config.Config{PublicURL: "https://galaxia.example"}})
 	block := make(chan struct{})
 	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-block }))
 	defer hang.Close()
@@ -74,12 +74,12 @@ func TestDaemonReleaseEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	daemonDir := filepath.Join(dir, "daemon")
 	_ = os.MkdirAll(daemonDir, 0o755)
-	_ = os.WriteFile(filepath.Join(daemonDir, "ton618-daemon-linux-arm64"), []byte("bin"), 0o755)
-	_ = os.WriteFile(filepath.Join(daemonDir, "ton618-daemon-checksums.txt"), []byte(strings.Repeat("b", 64)+"  ton618-daemon-linux-arm64\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(daemonDir, "ton618-daemon-version.txt"), []byte("v0.2.3-internal.1\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(daemonDir, "galaxia-daemon-linux-arm64"), []byte("bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(daemonDir, "galaxia-daemon-checksums.txt"), []byte(strings.Repeat("b", 64)+"  galaxia-daemon-linux-arm64\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(daemonDir, "galaxia-daemon-version.txt"), []byte("v0.2.3-internal.1\n"), 0o644)
 	own := NewServer(Dependencies{Config: config.Config{PublicURL: "https://int.example", DownloadsDir: dir}})
 	rel = decodeBody[selfupdate.Release](t, doJSON(t, own.Router(), http.MethodGet, "/api/daemon/release?os=linux&arch=arm64", nil))
-	if rel.Source != "server" || rel.Version != "v0.2.3-internal.1" || rel.URL != "https://int.example/downloads/daemon/ton618-daemon-linux-arm64" {
+	if rel.Source != "server" || rel.Version != "v0.2.3-internal.1" || rel.URL != "https://int.example/downloads/daemon/galaxia-daemon-linux-arm64" {
 		t.Fatalf("own release = %+v", rel)
 	}
 }
@@ -161,7 +161,7 @@ func TestDeviceUpdatePermissionsAndModes(t *testing.T) {
 	store := openAPITestDB(t)
 	member := memberAuth{fakeNodeAuth{NoopAuthenticator: auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: "usr-t198-member"}}}
 	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
-	srv := NewServer(Dependencies{Config: config.Config{PublicURL: "https://ton.example"}, DB: store, NodeHub: hub, Auth: &member})
+	srv := NewServer(Dependencies{Config: config.Config{PublicURL: "https://galaxia.example"}, DB: store, NodeHub: hub, Auth: &member})
 	srv.daemonReleases = nil
 	hub.SetFrameHandler(srv.HandleNodeFrame)
 	h := srv.Router()

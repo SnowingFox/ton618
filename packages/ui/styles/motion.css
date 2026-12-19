@@ -1,5 +1,5 @@
 /* =============================================================================
- * @ton618/ui — Layer 3: Pure-CSS Motion Keyframes & Transcript Transitions
+ * @galaxia/ui — Layer 3: Pure-CSS Motion Keyframes & Transcript Transitions
  * ============================================================================= */
 
 :root {
@@ -11,7 +11,7 @@
 
 /* ── 1. Text Shimmer Sweep (single-overlay background-clip sheen) ────────── */
 
-@keyframes ton-shimmer-sweep {
+@keyframes galaxia-shimmer-sweep {
   from {
     background-position: 140% 0;
   }
@@ -20,7 +20,7 @@
   }
 }
 
-.ton-shimmer {
+.galaxia-shimmer {
   --shimmer-base: var(--muted-foreground-2);
   --shimmer-highlight: var(--fg);
   position: relative;
@@ -34,31 +34,31 @@
   color: var(--shimmer-base);
 }
 
-.ton-shimmer[data-tone="primary"] {
+.galaxia-shimmer[data-tone="primary"] {
   --shimmer-base: var(--muted-foreground-1);
   --shimmer-highlight: var(--fg);
 }
 
-.ton-shimmer[data-tone="secondary"] {
+.galaxia-shimmer[data-tone="secondary"] {
   --shimmer-base: var(--muted-foreground-2);
   --shimmer-highlight: var(--fg);
 }
 
-.ton-shimmer[data-tone="tertiary"] {
+.galaxia-shimmer[data-tone="tertiary"] {
   --shimmer-base: var(--muted-foreground-3);
   --shimmer-highlight: var(--muted-foreground-1);
 }
 
-.ton-shimmer[data-tone="inherit"] {
+.galaxia-shimmer[data-tone="inherit"] {
   --shimmer-base: var(--muted-foreground-2);
   --shimmer-highlight: var(--fg);
 }
 
-.ton-shimmer-base {
+.galaxia-shimmer-base {
   color: var(--shimmer-base);
 }
 
-.ton-shimmer-sweep {
+.galaxia-shimmer-sweep {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -78,7 +78,7 @@
   background-repeat: no-repeat;
   -webkit-background-clip: text;
   background-clip: text;
-  animation: ton-shimmer-sweep 2s linear infinite;
+  animation: galaxia-shimmer-sweep 2s linear infinite;
 }
 
 /* ── 2. Collapsible Step Height & Reveal-on-Hover Chevron ────────────────── */
@@ -136,7 +136,7 @@
 
 /* ── 4. Vertical Status Ticker (TextRoll) ────────────────────────────────── */
 
-@keyframes ton-text-roll-in {
+@keyframes galaxia-text-roll-in {
   from {
     opacity: 0;
     transform: translateY(80%);
@@ -147,7 +147,7 @@
   }
 }
 
-@keyframes ton-text-roll-out {
+@keyframes galaxia-text-roll-out {
   from {
     opacity: 1;
     transform: translateY(0%);
@@ -159,11 +159,11 @@
 }
 
 .glass-text-roll-enter {
-  animation: ton-text-roll-in 280ms var(--motion-ease-cubic) both;
+  animation: galaxia-text-roll-in 280ms var(--motion-ease-cubic) both;
 }
 
 .glass-text-roll-exit {
-  animation: ton-text-roll-out 280ms var(--motion-ease-cubic) both;
+  animation: galaxia-text-roll-out 280ms var(--motion-ease-cubic) both;
 }
 
 .glass-text-roll-mask-y {
@@ -200,7 +200,7 @@
 
 /* ── 5. Numeric Odometer (NumberRoll) ────────────────────────────────────── */
 
-@keyframes ton-number-roll-in {
+@keyframes galaxia-number-roll-in {
   from {
     opacity: 0;
     transform: translateY(var(--number-roll-enter-offset, 100%));
@@ -211,7 +211,7 @@
   }
 }
 
-@keyframes ton-number-roll-out {
+@keyframes galaxia-number-roll-out {
   from {
     opacity: 1;
     transform: translateY(0%);
@@ -233,16 +233,16 @@
 }
 
 .glass-number-roll-enter {
-  animation: ton-number-roll-in 280ms var(--motion-ease-cubic) both;
+  animation: galaxia-number-roll-in 280ms var(--motion-ease-cubic) both;
 }
 
 .glass-number-roll-exit {
-  animation: ton-number-roll-out 280ms var(--motion-ease-cubic) both;
+  animation: galaxia-number-roll-out 280ms var(--motion-ease-cubic) both;
 }
 
 /* ── 6. Transcript & Dock Entrances ──────────────────────────────────────── */
 
-@keyframes ton-transcript-in {
+@keyframes galaxia-transcript-in {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -255,10 +255,10 @@
 
 .glass-transcript-enter,
 .animate-transcript-enter {
-  animation: ton-transcript-in 170ms var(--motion-ease-quint) both;
+  animation: galaxia-transcript-in 170ms var(--motion-ease-quint) both;
 }
 
-@keyframes ton-card-in {
+@keyframes galaxia-card-in {
   from {
     opacity: 0;
     transform: translateY(6px) scale(0.985);
@@ -269,7 +269,7 @@
   }
 }
 
-@keyframes ton-card-out {
+@keyframes galaxia-card-out {
   from {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -280,7 +280,7 @@
   }
 }
 
-@keyframes ton-stack-back {
+@keyframes galaxia-stack-back {
   from {
     opacity: 0;
     transform: translateY(-3px) scale(0.97);
@@ -292,20 +292,20 @@
 }
 
 .glass-approval-enter {
-  animation: ton-card-in 210ms var(--motion-ease-quint) both;
+  animation: galaxia-card-in 210ms var(--motion-ease-quint) both;
 }
 
 .glass-approval-exit {
-  animation: ton-card-out 170ms var(--motion-ease-cubic) both;
+  animation: galaxia-card-out 170ms var(--motion-ease-cubic) both;
 }
 
 .glass-approval-silhouette {
-  animation: ton-stack-back 210ms var(--motion-ease-quint) both;
+  animation: galaxia-stack-back 210ms var(--motion-ease-quint) both;
 }
 
 /* ── 7. Radial Spinner Spokes ────────────────────────────────────────────── */
 
-@keyframes ton-spoke-fade {
+@keyframes galaxia-spoke-fade {
   0%,
   100% {
     opacity: 0.22;
@@ -316,7 +316,7 @@
 }
 
 .glass-loader-spoke {
-  animation-name: ton-spoke-fade;
+  animation-name: galaxia-spoke-fade;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
 }
@@ -392,7 +392,7 @@
 
 /* ── 9. Dividers, Side Panels & Activity Tray Transitions ────────────────── */
 
-@keyframes ton-rule-expand {
+@keyframes galaxia-rule-expand {
   from {
     transform: scaleX(0);
   }
@@ -402,14 +402,14 @@
 }
 
 .glass-divider-rule {
-  animation: ton-rule-expand 200ms var(--motion-ease-quint) both;
+  animation: galaxia-rule-expand 200ms var(--motion-ease-quint) both;
 }
 
 .glass-divider-label {
   animation: fade-in 200ms var(--motion-ease-quint) 50ms both;
 }
 
-@keyframes ton-panel-slide-in {
+@keyframes galaxia-panel-slide-in {
   from {
     opacity: 0;
     transform: translateX(20px);
@@ -421,10 +421,10 @@
 }
 
 .glass-side-sheet-enter {
-  animation: ton-panel-slide-in 200ms var(--motion-ease-quint) both;
+  animation: galaxia-panel-slide-in 200ms var(--motion-ease-quint) both;
 }
 
-@keyframes ton-workspace-panel-in {
+@keyframes galaxia-workspace-panel-in {
   from {
     opacity: 0;
     transform: translateX(10px);
@@ -435,7 +435,7 @@
   }
 }
 
-@keyframes ton-workspace-panel-out {
+@keyframes galaxia-workspace-panel-out {
   from {
     opacity: 1;
     transform: translateX(0);
@@ -447,15 +447,15 @@
 }
 
 .glass-workspace-panel-enter {
-  animation: ton-workspace-panel-in 170ms var(--motion-ease-quint) both;
+  animation: galaxia-workspace-panel-in 170ms var(--motion-ease-quint) both;
 }
 
 .glass-workspace-panel-exit {
-  animation: ton-workspace-panel-out 150ms ease-out both;
+  animation: galaxia-workspace-panel-out 150ms ease-out both;
   pointer-events: none;
 }
 
-@keyframes ton-rise-in {
+@keyframes galaxia-rise-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -467,14 +467,14 @@
 }
 
 .glass-rise-in {
-  animation: ton-rise-in 180ms var(--motion-ease-quint) both;
+  animation: galaxia-rise-in 180ms var(--motion-ease-quint) both;
 }
 
 .glass-fade-out {
   animation: fade-out 160ms var(--ease-out, ease-out) both;
 }
 
-@keyframes ton-sink-out {
+@keyframes galaxia-sink-out {
   from {
     opacity: 1;
     transform: translateY(0);
@@ -487,7 +487,7 @@
 
 /* Exit counterpart of .glass-rise-in (dock pills, cards) */
 .glass-sink-out {
-  animation: ton-sink-out 160ms var(--ease-out, ease-out) both;
+  animation: galaxia-sink-out 160ms var(--ease-out, ease-out) both;
   pointer-events: none;
 }
 
@@ -532,7 +532,7 @@
 
 /* ── 10. Flat Issue Groups, Split-Pane Detail & Micro-Transitions ────────── */
 
-.ton-collapse-grid {
+.galaxia-collapse-grid {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
@@ -541,17 +541,17 @@
     opacity 140ms var(--ease-out, ease-out);
 }
 
-.ton-collapse-grid[data-open="true"] {
+.galaxia-collapse-grid[data-open="true"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
 
-.ton-collapse-grid > * {
+.galaxia-collapse-grid > * {
   min-height: 0;
   overflow: hidden;
 }
 
-@keyframes ton-pane-slide-in {
+@keyframes galaxia-pane-slide-in {
   from {
     opacity: 0;
     transform: translateX(12px);
@@ -562,11 +562,11 @@
   }
 }
 
-.ton-pane-enter {
-  animation: ton-pane-slide-in 175ms var(--motion-ease-quint) both;
+.galaxia-pane-enter {
+  animation: galaxia-pane-slide-in 175ms var(--motion-ease-quint) both;
 }
 
-@keyframes ton-tab-crossfade {
+@keyframes galaxia-tab-crossfade {
   from {
     opacity: 0;
     transform: translateY(3px);
@@ -577,11 +577,11 @@
   }
 }
 
-.ton-tab-enter {
-  animation: ton-tab-crossfade 140ms var(--motion-ease-cubic) both;
+.galaxia-tab-enter {
+  animation: galaxia-tab-crossfade 140ms var(--motion-ease-cubic) both;
 }
 
-@keyframes ton-row-fade-in {
+@keyframes galaxia-row-fade-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -592,15 +592,15 @@
   }
 }
 
-.ton-row-enter {
-  animation: ton-row-fade-in 160ms var(--motion-ease-quint) both;
+.galaxia-row-enter {
+  animation: galaxia-row-fade-in 160ms var(--motion-ease-quint) both;
 }
 
 /* ── Reduced Motion & High Contrast Fallbacks ────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
   .sd-block-in,
-  .ton-shimmer-sweep,
+  .galaxia-shimmer-sweep,
   .sd-fade-in,
   .glass-text-roll-enter,
   .glass-text-roll-exit,
@@ -622,20 +622,20 @@
   .glass-rise-in,
   .glass-sink-out,
   .glass-fade-out,
-  .ton-pane-enter,
-  .ton-tab-enter,
-  .ton-row-enter {
+  .galaxia-pane-enter,
+  .galaxia-tab-enter,
+  .galaxia-row-enter {
     animation: none !important;
   }
 
-  .ton-shimmer-sweep {
+  .galaxia-shimmer-sweep {
     display: none;
   }
 
   .glass-preview-collapse,
   .glass-collapsible-panel,
   .glass-collapsible-chevron,
-  .ton-collapse-grid {
+  .galaxia-collapse-grid {
     transition: none !important;
   }
 
@@ -645,12 +645,12 @@
 }
 
 @media (forced-colors: active) {
-  .ton-shimmer,
-  .ton-shimmer-base {
+  .galaxia-shimmer,
+  .galaxia-shimmer-base {
     color: CanvasText;
   }
 
-  .ton-shimmer-sweep {
+  .galaxia-shimmer-sweep {
     display: none;
     animation: none !important;
   }
@@ -658,7 +658,7 @@
 
 /* ── Success check: the disc pops in, then the tick draws itself ─────────── */
 
-@keyframes ton-check-pop {
+@keyframes galaxia-check-pop {
   0% {
     transform: scale(0.6);
     opacity: 0;
@@ -673,7 +673,7 @@
   }
 }
 
-@keyframes ton-check-draw {
+@keyframes galaxia-check-draw {
   from {
     stroke-dashoffset: 24;
   }
@@ -682,24 +682,24 @@
   }
 }
 
-.ton-check-pop {
-  animation: ton-check-pop 380ms var(--motion-ease-quint) both;
+.galaxia-check-pop {
+  animation: galaxia-check-pop 380ms var(--motion-ease-quint) both;
 }
 
-.ton-check-draw {
+.galaxia-check-draw {
   stroke-dasharray: 24;
-  animation: ton-check-draw 320ms 180ms var(--motion-ease-cubic) both;
+  animation: galaxia-check-draw 320ms 180ms var(--motion-ease-cubic) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ton-check-pop,
-  .ton-check-draw {
+  .galaxia-check-pop,
+  .galaxia-check-draw {
     animation: none;
   }
 }
 
 /* Thin indeterminate progress (checkout status line): a short segment sliding across. */
-@keyframes ton-progress-slide {
+@keyframes galaxia-progress-slide {
   0% {
     transform: translateX(-100%);
   }
@@ -708,12 +708,12 @@
   }
 }
 
-.ton-progress-indeterminate {
-  animation: ton-progress-slide 1.4s var(--motion-ease-quint, ease-in-out) infinite;
+.galaxia-progress-indeterminate {
+  animation: galaxia-progress-slide 1.4s var(--motion-ease-quint, ease-in-out) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ton-progress-indeterminate {
+  .galaxia-progress-indeterminate {
     animation: none;
     transform: none;
     width: 100% !important;
@@ -724,7 +724,7 @@
 /* ── Captain flows (Flows tab runs) ──────────────────────────────────── */
 
 /* Work flowing down a rail into a working step: a slow dash drift, quiet enough to ignore. */
-@keyframes ton-flow-rail {
+@keyframes galaxia-flow-rail {
   from {
     stroke-dashoffset: 8;
   }
@@ -733,20 +733,20 @@
   }
 }
 
-.ton-flow-rail-live {
+.galaxia-flow-rail-live {
   stroke-dasharray: 2 2;
-  animation: ton-flow-rail 1.2s linear infinite;
+  animation: galaxia-flow-rail 1.2s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ton-flow-rail-live {
+  .galaxia-flow-rail-live {
     animation: none !important;
     stroke-dasharray: none;
   }
 }
 
 /* Jump-to-message: the focused turn gets a soft ring that fades out. */
-@keyframes ton-focus-ring {
+@keyframes galaxia-focus-ring {
   0% {
     box-shadow: 0 0 0 0 color-mix(in oklab, var(--text-link) 0%, transparent);
   }
@@ -760,7 +760,7 @@
 
 [data-turn-id][data-focus-ring="true"] {
   border-radius: 12px;
-  animation: ton-focus-ring 1.6s var(--motion-ease-cubic, ease) both;
+  animation: galaxia-focus-ring 1.6s var(--motion-ease-cubic, ease) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -788,7 +788,7 @@
 }
 
 /* Auto-height collapse: rows 0fr → 1fr. The child clips while closed. */
-.ton-collapse {
+.galaxia-collapse {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
@@ -797,48 +797,48 @@
     opacity var(--motion-fast) var(--motion-ease);
 }
 
-.ton-collapse[data-open="true"] {
+.galaxia-collapse[data-open="true"] {
   grid-template-rows: 1fr;
   opacity: 1;
 }
 
-.ton-collapse > * {
+.galaxia-collapse > * {
   min-height: 0;
   overflow: hidden;
 }
 
 /* A collapse that keeps its content focusable only while open. */
-.ton-collapse[data-open="false"] > * {
+.galaxia-collapse[data-open="false"] > * {
   visibility: hidden;
   transition: visibility 0s linear var(--motion-base);
 }
 
 /* Sliding tab / segment indicator (left + width from CSS variables). */
-.ton-slide-indicator {
+.galaxia-slide-indicator {
   position: absolute;
   left: 0;
   pointer-events: none;
-  transform: translateX(var(--ton-indicator-x, 0px));
-  width: var(--ton-indicator-w, 0px);
+  transform: translateX(var(--galaxia-indicator-x, 0px));
+  width: var(--galaxia-indicator-w, 0px);
   transition:
     transform var(--motion-base) var(--motion-ease),
     width var(--motion-base) var(--motion-ease),
     opacity var(--motion-fast) var(--motion-ease);
 }
 
-.ton-slide-indicator[data-ready="false"] {
+.galaxia-slide-indicator[data-ready="false"] {
   transition: none;
 }
 
 /* Width follower for pills/chips whose label changes (AutoWidth). */
-.ton-auto-width {
+.galaxia-auto-width {
   display: inline-flex;
   overflow: hidden;
   transition: width var(--motion-base) var(--motion-ease);
 }
 
 /* Enter for rows added after mount (FlipList); exit handled in JS. */
-@keyframes ton-flip-enter {
+@keyframes galaxia-flip-enter {
   from {
     opacity: 0;
     transform: translateY(-3px);
@@ -849,12 +849,12 @@
   }
 }
 
-.ton-flip-enter {
-  animation: ton-flip-enter var(--motion-base) var(--motion-ease) both;
+.galaxia-flip-enter {
+  animation: galaxia-flip-enter var(--motion-base) var(--motion-ease) both;
 }
 
 /* Small view swap (step change in a picker, tab panel): fade + 4px slide. */
-@keyframes ton-step-in-forward {
+@keyframes galaxia-step-in-forward {
   from {
     opacity: 0;
     transform: translateX(6px);
@@ -865,7 +865,7 @@
   }
 }
 
-@keyframes ton-step-in-back {
+@keyframes galaxia-step-in-back {
   from {
     opacity: 0;
     transform: translateX(-6px);
@@ -876,17 +876,17 @@
   }
 }
 
-.ton-step-forward {
-  animation: ton-step-in-forward var(--motion-base) var(--motion-ease) both;
+.galaxia-step-forward {
+  animation: galaxia-step-in-forward var(--motion-base) var(--motion-ease) both;
 }
 
-.ton-step-back {
-  animation: ton-step-in-back var(--motion-base) var(--motion-ease) both;
+.galaxia-step-back {
+  animation: galaxia-step-in-back var(--motion-base) var(--motion-ease) both;
 }
 
 /* Menu drill-in (TON-170): a submenu panel pushes in from the right, Back pops it from the
  * left: 8px slide + fade, fast, ease-out-quint. */
-@keyframes ton-menu-push {
+@keyframes galaxia-menu-push {
   from {
     opacity: 0;
     transform: translateX(8px);
@@ -897,7 +897,7 @@
   }
 }
 
-@keyframes ton-menu-pop {
+@keyframes galaxia-menu-pop {
   from {
     opacity: 0;
     transform: translateX(-8px);
@@ -908,16 +908,16 @@
   }
 }
 
-.ton-menu-push {
-  animation: ton-menu-push var(--motion-fast) var(--motion-ease) both;
+.galaxia-menu-push {
+  animation: galaxia-menu-push var(--motion-fast) var(--motion-ease) both;
 }
 
-.ton-menu-pop {
-  animation: ton-menu-pop var(--motion-fast) var(--motion-ease) both;
+.galaxia-menu-pop {
+  animation: galaxia-menu-pop var(--motion-fast) var(--motion-ease) both;
 }
 
 /* A settings pane swapping in (TON-170): fade + 4px rise at the base duration. */
-@keyframes ton-pane-in {
+@keyframes galaxia-pane-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -928,31 +928,31 @@
   }
 }
 
-.ton-pane-in {
-  animation: ton-pane-in var(--motion-base) var(--motion-ease) both;
+.galaxia-pane-in {
+  animation: galaxia-pane-in var(--motion-base) var(--motion-ease) both;
 }
 
 /* Smooth height for popovers/menus whose content changes (model picker, project picker). */
-.ton-auto-height {
+.galaxia-auto-height {
   transition: height var(--motion-base) var(--motion-ease);
   overflow: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ton-collapse,
-  .ton-collapse[data-open="false"] > *,
-  .ton-slide-indicator,
-  .ton-auto-width,
-  .ton-auto-height {
+  .galaxia-collapse,
+  .galaxia-collapse[data-open="false"] > *,
+  .galaxia-slide-indicator,
+  .galaxia-auto-width,
+  .galaxia-auto-height {
     transition: none !important;
   }
 
-  .ton-flip-enter,
-  .ton-step-forward,
-  .ton-step-back,
-  .ton-menu-push,
-  .ton-menu-pop,
-  .ton-pane-in {
+  .galaxia-flip-enter,
+  .galaxia-step-forward,
+  .galaxia-step-back,
+  .galaxia-menu-push,
+  .galaxia-menu-pop,
+  .galaxia-pane-in {
     animation: none !important;
   }
 }

@@ -13,7 +13,7 @@ import type {
   IssuePriority,
   IssueStatus,
   Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,7 +25,7 @@ import {
   Skeleton,
   cn,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { formatRelativeTime } from "../common/format";
@@ -123,7 +123,7 @@ export const PanelIconButton = React.forwardRef<
   );
 });
 
-/** Smooth 170ms CSS-grid collapsible wrapper backed by `.ton-collapse-grid` in motion.css. */
+/** Smooth 170ms CSS-grid collapsible wrapper backed by `.galaxia-collapse-grid` in motion.css. */
 export function CollapsibleGroup({
   open,
   children,
@@ -141,7 +141,7 @@ export function CollapsibleGroup({
       data-open={open ? "true" : undefined}
       aria-hidden={!open || undefined}
       inert={!open || undefined}
-      className={cn("ton-collapse-grid", className)}
+      className={cn("galaxia-collapse-grid", className)}
     >
       <div className={cn("min-h-0 overflow-hidden", innerClassName)}>{children}</div>
     </div>

@@ -7,7 +7,7 @@ import {
   type CaptainCard,
   type Connector,
   type LarkDomain,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   buttonVariants,
@@ -31,7 +31,7 @@ import {
   SelectionIndicator,
   Skeleton,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../../captains/captain-avatar";
 import { openNewCaptainDialog } from "../../captains/captain-dialog-store";
 import { openCaptainSettings } from "../../captains/captain-settings-store";

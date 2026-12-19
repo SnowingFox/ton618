@@ -1,7 +1,7 @@
 import * as React from "react";
 import { CalendarClock, CircleDashed, FolderKanban, List } from "lucide-react";
-import { useIssues } from "@ton618/core";
-import { SlideIndicator, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { useIssues } from "@galaxia/core";
+import { SlideIndicator, Tooltip, TooltipContent, TooltipTrigger, cn } from "@galaxia/ui";
 import { AppLink, useNavigation } from "../navigation";
 
 /** Count kinds a footer item can show; each is computed once inside SidebarFooterNav. */

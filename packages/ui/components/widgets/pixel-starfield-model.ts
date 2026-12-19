@@ -122,7 +122,7 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Elliptical clear zone around the centered Ton618 mark, composer card, and
+ * Elliptical clear zone around the centered Galaxia mark, composer card, and
  * suggestion pills so background texture never competes with legibility.
  * Returns 0 in the heart of the composer and smoothly reaches 1 outside.
  */
@@ -163,7 +163,7 @@ export function computeGalaxyGeometry(
     cx,
     cy,
     radius,
-    // Gentle upward-right tilt echoing Ton618Mark's tilted accretion disk
+    // Gentle upward-right tilt echoing GalaxiaMark's tilted accretion disk
     tilt: -0.36,
     inclination: 0.48,
     winding: 3.15,

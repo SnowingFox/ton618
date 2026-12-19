@@ -29,7 +29,7 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/google/callback":  true,
 	"/api/auth/email/start":      true,
 	"/api/auth/email/verify":     true,
-	"/api/auth/password/login":   true, // 404 unless TON618_PASSWORD_SIGNIN (not mounted)
+	"/api/auth/password/login":   true, // 404 unless GALAXIA_PASSWORD_SIGNIN (not mounted)
 	"/api/auth/desktop/exchange": true,
 	"/api/auth/cli/exchange":     true,
 	"/api/auth/logout":           true,
@@ -50,14 +50,14 @@ var publicAPIPaths = map[string]bool{
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
-//   - no token: the local owner in local auth mode for the ton618_ls cookie and, with
-//     TON618_LOCAL_TRUST=loopback, local callers (auth.Service.TrustedPeer: loopback peer with
+//   - no token: the local owner in local auth mode for the galaxia_ls cookie and, with
+//     GALAXIA_LOCAL_TRUST=loopback, local callers (auth.Service.TrustedPeer: loopback peer with
 //     a localhost/loopback Host, or a trusted network; never on the machine listener),
-//     otherwise 401; the local secret as a bearer token (ton_ls_) is the local owner too;
+//     otherwise 401; the local secret as a bearer token (galaxia_ls_) is the local owner too;
 //   - a bad, revoked or expired token: 401 (never downgraded to the local owner);
 //   - admin routes need Principal.IsAdmin; API keys need the scope of the route's group;
-//   - turn tokens (`ton` CLI inside a machine) may read and drive threads of their workspace;
-//   - API keys are rate limited per key (429 ton618/RateLimited).
+//   - turn tokens (`galaxia` CLI inside a machine) may read and drive threads of their workspace;
+//   - API keys are rate limited per key (429 galaxia/RateLimited).
 //
 // A principal already in the request context (tests, an outer middleware) is kept.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
@@ -88,11 +88,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		p = untrustedListenerPrincipal(r, p)
 		if p.Kind == auth.PrincipalAnonymous {
 			s.auditDenied(r, p, "no credentials")
-			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link ton618-server prints at startup (the ton CLI reads ~/.ton618/local-secret)")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link galaxia-server prints at startup (the galaxia CLI reads ~/.galaxia/local-secret)")
 			return
 		}
 		if p.IsMock {
-			w.Header().Set(MockSessionHeader, "1")
+			setMockSessionHeader(w)
 		}
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
@@ -132,7 +132,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 // checkCSRF guards mutating requests whose credential a browser attaches by itself (the
-// ton618_ls cookie, a trusted loopback peer or network: auth.AmbientLocalOwner). A web page
+// galaxia_ls cookie, a trusted loopback peer or network: auth.AmbientLocalOwner). A web page
 // the user visits could otherwise post to 127.0.0.1:8618 as the owner. Such requests must:
 //   - not be `Sec-Fetch-Site: cross-site`;
 //   - carry no Origin, or an app origin (config.AllowedAppOrigin; Electron and the SPA);
@@ -162,15 +162,15 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case isMultipartUpload:
 		// HTML <form enctype="multipart/form-data"> can be submitted cross-site without a
 		// CORS preflight, so multipart uploads MUST also carry a non-simple header that forms
-		// cannot set: a valid X-Ton618-CSRF token on cookie sessions, or X-Requested-With /
-		// X-Ton618-CSRF on ambient local-owner browser calls.
-		csrfVal := strings.TrimSpace(r.Header.Get(auth.CSRFHeader))
+		// cannot set: a valid X-Galaxia-CSRF token on cookie sessions, or X-Requested-With /
+		// X-Galaxia-CSRF on ambient local-owner browser calls.
+		csrfVal := csrfHeaderValue(r)
 		if isCookieSession && p.SessionSID != "" && s.authSvc != nil {
 			if csrfVal == "" || !s.authSvc.ValidCSRFToken(p.SessionSID, csrfVal) {
 				reason = "multipart upload requires a valid CSRF token"
 			}
 		} else if fromBrowser(r) && csrfVal == "" && strings.TrimSpace(r.Header.Get("X-Requested-With")) == "" {
-			reason = "multipart upload requires X-Requested-With or X-Ton618-CSRF header"
+			reason = "multipart upload requires X-Requested-With or X-Galaxia-CSRF header"
 		}
 	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
 		// text/plain, forms and multipart are what cross-site pages can send without a
@@ -179,7 +179,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
 		// A typeless Blob body is a "simple" request too.
 		reason = "mutating requests must send Content-Type: application/json"
-	case isCookieSession && p.SessionSID != "" && s.authSvc != nil && r.Header.Get(auth.CSRFHeader) != "" && !s.authSvc.ValidCSRFToken(p.SessionSID, r.Header.Get(auth.CSRFHeader)):
+	case isCookieSession && p.SessionSID != "" && s.authSvc != nil && csrfHeaderValue(r) != "" && !s.authSvc.ValidCSRFToken(p.SessionSID, csrfHeaderValue(r)):
 		reason = "invalid CSRF token"
 	}
 	if reason == "" {
@@ -188,6 +188,22 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	s.auditDenied(r, p, "csrf: "+reason)
 	writeError(w, http.StatusForbidden, "csrf_rejected", reason)
 	return false
+}
+
+// csrfHeaderValue returns the CSRF header: X-Galaxia-CSRF, or the pre-rename X-Ton618-CSRF
+// still sent by an older desktop app or a tab loaded before the upgrade.
+func csrfHeaderValue(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get(auth.CSRFHeader)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get(auth.LegacyCSRFHeader))
+}
+
+// setMockSessionHeader marks a response as served to a developer mock sign-in principal under
+// both the current and the pre-rename header name.
+func setMockSessionHeader(w http.ResponseWriter) {
+	w.Header().Set(MockSessionHeader, "1")
+	w.Header().Set(LegacyMockSessionHeader, "1")
 }
 
 func hasBody(r *http.Request) bool {
@@ -200,14 +216,12 @@ func fromBrowser(r *http.Request) bool {
 	if r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
 		return true
 	}
-	if _, err := r.Cookie(auth.LocalSecretCookie); err == nil {
-		return true
+	for _, name := range []string{auth.LocalSecretCookie, auth.LegacyLocalSecretCookie, auth.MockSessionCookie, auth.LegacyMockSessionCookie, auth.SessionCookie, auth.LegacySessionCookie} {
+		if _, err := r.Cookie(name); err == nil {
+			return true
+		}
 	}
-	if _, err := r.Cookie(auth.MockSessionCookie); err == nil {
-		return true
-	}
-	_, err := r.Cookie(auth.SessionCookie)
-	return err == nil
+	return false
 }
 
 func isJSONContentType(ct string) bool {
@@ -389,7 +403,7 @@ func RequiredAccess(method, path string) Access {
 		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") || strings.HasPrefix(p, "/invite-links/") ||
 		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
 		// Sessions (TON-118) are refused to every API key in the handler as well.
-		// The person's own account: mint a `ton login` session, create a workspace, switch,
+		// The person's own account: mint a `galaxia login` session, create a workspace, switch,
 		// accept or decline invitations, open or accept an invite link (TON-197). A key does
 		// that only with full access (TON-105), and the handlers refuse keys for links.
 		return Access{Scope: auth.ScopeAll}
@@ -443,7 +457,7 @@ type TurnScope struct {
 	// captainId is the token's thread).
 	Controls func(threadID string) bool
 	// Teammate reports whether threadID is the token thread's captain or another crew thread of
-	// that captain: threads a crew member may message (`ton threads tell`) but not control.
+	// that captain: threads a crew member may message (`galaxia threads tell`) but not control.
 	Teammate func(threadID string) bool
 	// Captain reports whether the token's own thread is a captain (a bot), so it may do what its
 	// preamble tells it to on itself and its crew (TON-140). Crew turns stay narrow.
@@ -497,7 +511,7 @@ func (sc TurnScope) controls(threadID string) bool {
 	return sc.Controls != nil && sc.Controls(threadID)
 }
 
-// turnReadPaths are the workspace reads the `ton` CLI advertises in agent briefs (fleet,
+// turnReadPaths are the workspace reads the `galaxia` CLI advertises in agent briefs (fleet,
 // status, threads, tasks, projects, targets, machines, env, billing, models, usage).
 var turnReadPaths = map[string]bool{
 	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
@@ -519,12 +533,12 @@ var turnThreadActions = map[string]bool{
 	"POST turns/3": true, "POST steer/3": true, "POST cancel/3": true, "DELETE steers/4": true,
 	"POST btw/3": true, "DELETE btw/3": true, "DELETE btw/4": true, "POST worktree/3": true,
 	"POST tasks/5": true, // tasks/{taskId}/stop|resume
-	// `ton wake in|at` / Stop (TON-168): the handler pins a new wake-up to the token's own thread.
+	// `galaxia wake in|at` / Stop (TON-168): the handler pins a new wake-up to the token's own thread.
 	"POST wakeups/3": true, "DELETE wakeups/3": true,
 }
 
-// TurnTokenMayCall is the /api allowlist for turn tokens (`ton_tt_`, exported to agents inside
-// containers and machines as TON618_TOKEN). An agent may read its workspace, but may only
+// TurnTokenMayCall is the /api allowlist for turn tokens (`galaxia_tt_`, exported to agents inside
+// containers and machines as GALAXIA_TOKEN). An agent may read its workspace, but may only
 // change what belongs to its own turn:
 //   - reads: the CLI's read endpoints (turnReadPaths), threads, projects, environments,
 //     prebuilds, machines;
@@ -555,7 +569,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		case seg[0] == "flows":
 			return true // GET /flows, GET /flows/{id}, /events
 		case seg[0] == "automations":
-			return true // `ton automations list|show|runs`: the handler shows only visible ones
+			return true // `galaxia automations list|show|runs`: the handler shows only visible ones
 		case seg[0] == "outcomes":
 			return true // GET /outcomes, /outcomes/{id}, /requests/{rid} (the handler checks the captain is visible)
 		case seg[0] == "threads" && len(seg) >= 3 && seg[2] == "cloud-changes":
@@ -565,9 +579,9 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
 		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues" || seg[2] == "cloud-snapshots" || seg[2] == "cloud-folder-copy"):
-			return true // `ton env show`, `ton prs list`, `ton issues import-github`, `ton cloud snapshot`, folder copy (handler pins project)
+			return true // `galaxia env show`, `galaxia prs list`, `galaxia issues import-github`, `galaxia cloud snapshot`, folder copy (handler pins project)
 		case seg[0] == "projects" && len(seg) == 5 && seg[2] == "cloud-snapshots" && seg[4] == "log":
-			return true // `ton cloud snapshot` log tail
+			return true // `galaxia cloud snapshot` log tail
 		case seg[0] == "cloud" && len(seg) == 3 && seg[1] == "sandboxes" && seg[2] != "":
 			return true // GET /cloud/sandboxes/{id}: the handler allows only the token's own thread
 		case seg[0] == "cloud" && len(seg) == 4 && seg[1] == "sandboxes" && seg[3] == "events":
@@ -583,7 +597,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
 			return true // bot detail, crew, soul, memory, files, file, prs
 		case seg[0] == "connectors" && len(seg) == 5 && seg[1] == "conversations" && seg[3] == "files":
-			return true // `ton connectors file`: the handler allows only the token's own conversation
+			return true // `galaxia connectors file`: the handler allows only the token's own conversation
 		}
 		return false
 	}
@@ -594,7 +608,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case method == http.MethodPost && p == "/threads":
 		return true // handler-enforced: own target (or bot's CrewTarget/CrewMachine), own permission mode
 	case method == http.MethodPost && seg[0] == "threads" && len(seg) == 3 && seg[2] == "messages":
-		return sc.mayMessage(seg[1]) // `ton threads tell`: its crew, its captain, fellow crew
+		return sc.mayMessage(seg[1]) // `galaxia threads tell`: its crew, its captain, fellow crew
 	case seg[0] == "threads" && len(seg) >= 3:
 		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
 	case seg[0] == "issues":
@@ -618,11 +632,11 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
 		return method == http.MethodPost // the handler allows only the token's own conversation (TON-133)
 	case seg[0] == "github" && len(seg) >= 2 && seg[1] == "pulls":
-		// `ton prs create|land|restack` from inside a turn: the handler pins the request to the
+		// `galaxia prs create|land|restack` from inside a turn: the handler pins the request to the
 		// token's own thread (its project's repository, its creator's identity).
 		return method == http.MethodPost || method == http.MethodPatch
 	case method == http.MethodDelete && seg[0] == "wakeups" && len(seg) == 2:
-		return true // `ton wake cancel`: the handler allows only the token's own thread's wake-ups
+		return true // `galaxia wake cancel`: the handler allows only the token's own thread's wake-ups
 	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
 		own := sc.machine()
 		return own != "" && seg[1] == own
@@ -633,21 +647,21 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 // captainTurnMayCall is what a captain's own turn token may do beyond every agent's allowlist:
 // the operations its preamble lists, on itself and its crew only (TON-140). On a jwt server or a
 // paired device the turn token is the captain's only credential, so without these a captain
-// could not run `ton bots recruit|release|update` or `ton issues delete|unlink`:
+// could not run `galaxia bots recruit|release|update` or `galaxia issues delete|unlink`:
 //   - POST /bots|captains/{self}/crew: recruit a thread (the handler also needs write access to
 //     that thread: an agent's scope, so only its own crew or itself, never a stranger);
 //   - DELETE /bots|captains/{self}/crew/{crew}: release its own crew (archived, kept as crew);
-//   - PATCH /bots|captains/{self}: its own settings (`ton bots update`; the handler re-checks
+//   - PATCH /bots|captains/{self}: its own settings (`galaxia bots update`; the handler re-checks
 //     targets, machines, projects and routes like for its owner);
 //   - DELETE /issues/{id}: only issues it tracks (issue.captainId = itself);
-//   - DELETE /issues/{id}/links/{linkId}: `ton issues unlink` (links are added with POST,
+//   - DELETE /issues/{id}/links/{linkId}: `galaxia issues unlink` (links are added with POST,
 //     which every agent may already do).
 //
 // Still refused for captains: creating or deleting bots, other bots' settings, approvals,
 // plans and questions, sharing, devices, API keys, billing and admin routes.
 func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 	if len(seg) == 1 && seg[0] == "automations" && method == http.MethodPost {
-		return sc.captain() // `ton automations create`: a draft that waits for approval
+		return sc.captain() // `galaxia automations create`: a draft that waits for approval
 	}
 	if len(seg) < 2 || !sc.captain() {
 		return false
@@ -666,7 +680,7 @@ func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 			return method == http.MethodDelete && sc.controls(seg[3])
 		}
 	case "automations":
-		// `ton automations create|update|run|enable|disable` from a captain's own turn: drafts for
+		// `galaxia automations create|update|run|enable|disable` from a captain's own turn: drafts for
 		// itself wait for its owner's approval; the handler checks the captain on every route.
 		switch {
 		case len(seg) == 2 && method == http.MethodPatch:

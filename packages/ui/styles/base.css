@@ -1,5 +1,5 @@
 /* =============================================================================
- * @ton618/ui — Layer 4: Shared Base Styles & Layout Utilities
+ * @galaxia/ui — Layer 4: Shared Base Styles & Layout Utilities
  * ============================================================================= */
 
 @custom-variant dark (&:is(.dark *));
@@ -24,7 +24,7 @@
 }
 
 /* The shared overlay recipe as a class, for bespoke popups that do not use the primitives. */
-.ton-overlay {
+.galaxia-overlay {
   border: 0.5px solid var(--border-2);
   border-radius: var(--radius-overlay);
   background: var(--popover);
@@ -154,7 +154,7 @@
 }
 
 /* Thin job progress bar: a soft sheen sweeps across the filled part while running */
-@keyframes ton618-progress-sheen {
+@keyframes galaxia-progress-sheen {
   from {
     transform: translateX(-100%);
   }
@@ -173,11 +173,11 @@
     color-mix(in oklab, var(--panel) 70%, transparent) 50%,
     transparent 100%
   );
-  animation: ton618-progress-sheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: galaxia-progress-sheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 /* Gentle entrance for sidebar job cards / captain rows */
-@keyframes ton618-rise-in {
+@keyframes galaxia-rise-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -189,7 +189,7 @@
 }
 
 .animate-rise-in {
-  animation: ton618-rise-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: galaxia-rise-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

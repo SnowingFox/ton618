@@ -1,6 +1,6 @@
 "use client"
 
-import { BayerDitherCanvas } from "@ton618/ui/components/widgets/bayer-dither"
+import { BayerDitherCanvas } from "@galaxia/ui/components/widgets/bayer-dither"
 
 /**
  * The app's pixel dither, used as a quiet texture behind product shots.

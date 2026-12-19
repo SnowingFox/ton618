@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TraceSpan } from "@ton618/core";
+import type { TraceSpan } from "@galaxia/core";
 import {
   buildAreaPath,
   buildLinePath,

@@ -1,5 +1,5 @@
 // The developer devtool's log of recent API calls: a ring buffer fed by the optional
-// Ton618ApiClient request listener (api/request-listeners.ts). Only plain facts are kept
+// GalaxiaApiClient request listener (api/request-listeners.ts). Only plain facts are kept
 // (method, path without its query, status, timing), so no header, body or credential can
 // reach it or the copied debug info.
 

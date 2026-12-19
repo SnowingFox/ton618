@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ton618ApiClient, Ton618ApiError, parseRetryAfterSeconds } from "./client";
+import { GalaxiaApiClient, GalaxiaApiError, parseRetryAfterSeconds } from "./client";
 import { shouldRetryQuery } from "./retry";
 
 const answering = (response: () => Response) =>
-  new Ton618ApiClient({ baseUrl: "http://127.0.0.1:8618", fetch: (async () => response()) as unknown as typeof fetch });
+  new GalaxiaApiClient({ baseUrl: "http://127.0.0.1:8618", fetch: (async () => response()) as unknown as typeof fetch });
 
-const failure = async (promise: Promise<unknown>): Promise<Ton618ApiError> => {
+const failure = async (promise: Promise<unknown>): Promise<GalaxiaApiError> => {
   try {
     await promise;
   } catch (error) {
-    assert.ok(error instanceof Ton618ApiError, `expected Ton618ApiError, got ${String(error)}`);
+    assert.ok(error instanceof GalaxiaApiError, `expected GalaxiaApiError, got ${String(error)}`);
     return error;
   }
   assert.fail("expected the request to fail");
 };
 
-describe("Ton618ApiClient errors (TON-38)", () => {
+describe("GalaxiaApiClient errors (TON-38)", () => {
   it("reads Retry-After from the header, else retryAfterSeconds from the body", async () => {
     const fromHeader = await failure(
       answering(
@@ -66,7 +66,7 @@ describe("Ton618ApiClient errors (TON-38)", () => {
 });
 
 describe("shouldRetryQuery (TON-38)", () => {
-  const apiError = (status: number, code?: string) => new Ton618ApiError(`status ${status}`, { status, code });
+  const apiError = (status: number, code?: string) => new GalaxiaApiError(`status ${status}`, { status, code });
 
   it("retries a 5xx or a network failure once", () => {
     assert.equal(shouldRetryQuery(0, apiError(500)), true);

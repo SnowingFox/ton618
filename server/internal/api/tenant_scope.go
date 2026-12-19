@@ -46,7 +46,7 @@ func isPinnedWorkspacePrincipal(p auth.Principal) bool {
 
 // resolveCallerWorkspace resolves and verifies the caller's active workspace & role.
 //   - Pinned principals (turn tokens, API keys): reject any conflicting X-Workspace-ID with 403.
-//   - Human session principals (ton_ss_ cookie or Desktop/CLI bearer): allow switching via
+//   - Human session principals (galaxia_ss_ cookie or Desktop/CLI bearer): allow switching via
 //     X-Workspace-ID (or ?workspaceId= on WS) after verifying membership in workspace_members,
 //     returning 404 on non-membership to avoid leaking workspace existence.
 //   - Local owner in local mode: may also select any workspace they belong to (defaulting to s.workspaceID).
@@ -215,7 +215,7 @@ func (s *Server) canWriteThread(ctx context.Context, p auth.Principal, t protoco
 	if uid != "" && (uid == t.CreatedByUserID || isThreadEditor(t, uid)) {
 		return true
 	}
-	// The local `ton` CLI of an agent on the server's own computer calls as the local owner
+	// The local `galaxia` CLI of an agent on the server's own computer calls as the local owner
 	// and names its thread in ActingThreadHeader (see writerPrincipal): it writes what that
 	// thread's agent scope allows, like a turn token.
 	return p.Kind == auth.PrincipalLocalOwner && p.ThreadID != "" && s.agentMayWrite(ctx, p, t.ID)
@@ -248,7 +248,7 @@ func (s *Server) agentMayWrite(ctx context.Context, p auth.Principal, threadID s
 func writerPrincipal(r *http.Request) auth.Principal {
 	p := auth.FromContext(r.Context())
 	if p.Kind == auth.PrincipalLocalOwner {
-		p.ThreadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		p.ThreadID = actingThreadFrom(r)
 	}
 	return p
 }

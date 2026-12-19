@@ -18,13 +18,19 @@ import (
 )
 
 // SessionCookie is the browser session cookie set by sign-in.
-const SessionCookie = "ton618_session"
+// LegacySessionCookie is its pre-rename (TON-187) name: still read, so nobody is logged out.
+const SessionCookie = "galaxia_session"
+const LegacySessionCookie = "ton618_session"
 
 // SessionPrefix marks session tokens (the cookie value or Desktop/CLI bearer token).
-const SessionPrefix = "ton_ss_"
+// LegacySessionPrefix is the pre-rename (TON-187) prefix: existing sessions keep working.
+const SessionPrefix = "galaxia_ss_"
+const LegacySessionPrefix = "ton_ss_"
 
 // CSRFHeader is the header carrying the session-bound CSRF token on cookie mutations.
-const CSRFHeader = "X-Ton618-CSRF"
+// LegacyCSRFHeader is its pre-rename (TON-187) name: still accepted on read.
+const CSRFHeader = "X-Galaxia-CSRF"
+const LegacyCSRFHeader = "X-Ton618-CSRF"
 
 // SessionTTL is how long a session lasts (slid forward during active use).
 const SessionTTL = 30 * 24 * time.Hour
@@ -85,7 +91,7 @@ func (s *Service) CreateSessionWithKind(ctx context.Context, workspaceID, userID
 }
 
 // CreateMockSession starts a developer mock sign-in web session (sessions.is_mock). It is
-// refused unless TON618_DEV_AUTH is enabled, and the session stops resolving the moment the
+// refused unless GALAXIA_DEV_AUTH is enabled, and the session stops resolving the moment the
 // server runs without it.
 func (s *Service) CreateMockSession(ctx context.Context, workspaceID, userID, userAgent string) (string, string, time.Time, error) {
 	if !s.devAuth {
@@ -129,7 +135,7 @@ func (s *Service) createSession(ctx context.Context, workspaceID, userID, userAg
 
 // RevokeSessionToken ends the session behind a cookie or bearer value.
 func (s *Service) RevokeSessionToken(ctx context.Context, token string) error {
-	if s.sessions == nil || !strings.HasPrefix(token, SessionPrefix) {
+	if s.sessions == nil || !HasTokenPrefix(token, SessionPrefix) {
 		return nil
 	}
 	return s.sessions.RevokeSession(ctx, HashSecret(token), s.now())
@@ -239,7 +245,7 @@ func (s *Service) CSRFTokenForSession(sid string) string {
 		return ""
 	}
 	mac := hmac.New(sha256.New, s.csrfKey())
-	mac.Write([]byte("ton618-csrf-v1:"))
+	mac.Write([]byte("galaxia-csrf-v1:"))
 	mac.Write([]byte(sid))
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -255,26 +261,31 @@ func (s *Service) ValidCSRFToken(sid, token string) bool {
 
 // SessionToken returns the session cookie value of r ("" when none).
 func SessionToken(r *http.Request) string {
-	c, err := r.Cookie(SessionCookie)
-	if err != nil || !strings.HasPrefix(c.Value, SessionPrefix) {
-		return ""
+	for _, name := range []string{SessionCookie, LegacySessionCookie} {
+		if c, err := r.Cookie(name); err == nil && HasTokenPrefix(c.Value, SessionPrefix) {
+			return c.Value
+		}
 	}
-	return c.Value
+	return ""
 }
 
-// MockSessionCookie carries developer mock sign-in sessions (TON618_DEV_AUTH). It is separate
+// MockSessionCookie carries developer mock sign-in sessions (GALAXIA_DEV_AUTH). It is separate
 // from SessionCookie because browsers share cookies across ports of one host: a mock sign-in
 // on the dev-mock server (127.0.0.1:8628) must never reach the everyday server on :8618, which
 // does not even read this cookie.
-const MockSessionCookie = "ton618_mock_session"
+const MockSessionCookie = "galaxia_mock_session"
+
+// LegacyMockSessionCookie is the pre-rename (TON-187) mock session cookie: still read.
+const LegacyMockSessionCookie = "ton618_mock_session"
 
 // MockSessionToken returns the mock session cookie value of r ("" when none).
 func MockSessionToken(r *http.Request) string {
-	c, err := r.Cookie(MockSessionCookie)
-	if err != nil || !strings.HasPrefix(c.Value, SessionPrefix) {
-		return ""
+	for _, name := range []string{MockSessionCookie, LegacyMockSessionCookie} {
+		if c, err := r.Cookie(name); err == nil && HasTokenPrefix(c.Value, SessionPrefix) {
+			return c.Value
+		}
 	}
-	return c.Value
+	return ""
 }
 
 // resolveSession turns a session cookie into a user principal. The mock session cookie is
@@ -294,10 +305,10 @@ func (s *Service) resolveSession(r *http.Request) (Principal, error) {
 	return s.resolveSessionToken(r.Context(), tok)
 }
 
-// resolveSessionToken turns a raw ton_ss_ token (from cookie or Desktop/CLI Authorization Bearer)
+// resolveSessionToken turns a raw galaxia_ss_ token (from cookie or Desktop/CLI Authorization Bearer)
 // into a Principal with SessionID, SessionSID, ActiveWorkspaceID, and workspace member role.
 func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principal, error) {
-	if s.sessions == nil || !strings.HasPrefix(tok, SessionPrefix) {
+	if s.sessions == nil || !HasTokenPrefix(tok, SessionPrefix) {
 		return Principal{}, ErrInvalidToken
 	}
 	row, err := s.sessions.GetSessionByTokenHash(ctx, HashSecret(tok))
@@ -320,7 +331,7 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 		return Principal{}, ErrExpired
 	}
 	// Developer mock sign-in sessions (and any session of a mock user) only resolve while
-	// TON618_DEV_AUTH is enabled; a real deployment never accepts them.
+	// GALAXIA_DEV_AUTH is enabled; a real deployment never accepts them.
 	isMock := row.IsMock || row.UserIsMock
 	if isMock && !s.devAuth {
 		return Principal{}, ErrMockDisabled

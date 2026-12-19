@@ -15,7 +15,7 @@ func TestFormatPromptWithEntityMentions(t *testing.T) {
 		{ID: "f", Kind: "mention", Name: "main.go", Path: "server/main.go"},
 		{ID: "t", Kind: "thread", Name: "Docs site", Ref: "TH-12"},
 		{ID: "i", Kind: "issue", Name: "Fix login", Ref: "TON-57"},
-		{ID: "p", Kind: "pr", Name: "ton618#37", Ref: "https://github.com/acme/ton618/pull/37"},
+		{ID: "p", Kind: "pr", Name: "galaxia#37", Ref: "https://github.com/acme/galaxia/pull/37"},
 		{ID: "c", Kind: "captain", Name: "Ops", Ref: "TH-74"},
 		{ID: "d", Kind: "device", Name: "box-1", Ref: "m-123"},
 		{ID: "s", Kind: "skill", Name: "review"},
@@ -24,11 +24,11 @@ func TestFormatPromptWithEntityMentions(t *testing.T) {
 		"look at these",
 		"@server/main.go",
 		"Mentioned:",
-		"- [thread] TH-12 \"Docs site\" — read it with `ton threads show TH-12 --ai` (now: `ton threads peek TH-12`)",
-		"- [issue] TON-57 \"Fix login\" — read it with `ton issues show TON-57`",
-		"- [pull request] \"ton618#37\" https://github.com/acme/ton618/pull/37",
-		"- [captain] TH-74 \"Ops\" — hand it work with `ton threads send TH-74 \"...\"`",
-		"- [device] \"box-1\" — `ton devices show m-123`",
+		"- [thread] TH-12 \"Docs site\" — read it with `galaxia threads show TH-12 --ai` (now: `galaxia threads peek TH-12`)",
+		"- [issue] TON-57 \"Fix login\" — read it with `galaxia issues show TON-57`",
+		"- [pull request] \"galaxia#37\" https://github.com/acme/galaxia/pull/37",
+		"- [captain] TH-74 \"Ops\" — hand it work with `galaxia threads send TH-74 \"...\"`",
+		"- [device] \"box-1\" — `galaxia devices show m-123`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, got)
@@ -51,19 +51,19 @@ func TestValidateAttachmentsIgnoresEntityMentions(t *testing.T) {
 }
 
 // A mention picked in the composer carries its token (TON-186): the hint line leads with it so
-// the model maps "@captain:ton618" in the text to the captain, on turns and on steers alike.
+// the model maps "@captain:galaxia" in the text to the captain, on turns and on steers alike.
 func TestFormatPromptLeadsWithMentionToken(t *testing.T) {
 	atts := []protocol.TurnAttachment{
-		{ID: "captain:c1", Kind: "captain", Name: "ton618", Ref: "TH-74", Token: "captain:ton618"},
+		{ID: "captain:c1", Kind: "captain", Name: "galaxia", Ref: "TH-74", Token: "captain:galaxia"},
 		{ID: "thread:t1", Kind: "thread", Name: "Docs site", Ref: "TH-12", Token: "thread:TH-12"},
 		{ID: "person:u1", Kind: "person", Name: "Ada", Ref: "ada@example.com", Token: "person:ada"},
 		{ID: "mention:f", Kind: "mention", Name: "main.go", Path: "server/main.go", Token: "file:server/main.go"},
 	}
-	text := "ask @captain:ton618 about @thread:TH-12, cc @person:ada, see @file:server/main.go"
+	text := "ask @captain:galaxia about @thread:TH-12, cc @person:ada, see @file:server/main.go"
 	got := harness.FormatPromptWithFileAttachments(text, atts)
 	for _, want := range []string{
 		text,
-		"- @captain:ton618 → [captain] TH-74 \"ton618\" — hand it work with `ton threads send TH-74 \"...\"`",
+		"- @captain:galaxia → [captain] TH-74 \"galaxia\" — hand it work with `galaxia threads send TH-74 \"...\"`",
 		"- @thread:TH-12 → [thread] TH-12 \"Docs site\"",
 		"- @person:ada → [person] \"Ada\" <ada@example.com>",
 		"@server/main.go",
@@ -77,7 +77,7 @@ func TestFormatPromptLeadsWithMentionToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := content.(string); !ok || !strings.Contains(s, "- @captain:ton618 → [captain] TH-74") {
+	if s, ok := content.(string); !ok || !strings.Contains(s, "- @captain:galaxia → [captain] TH-74") {
 		t.Fatalf("steer content missing the captain line: %#v", content)
 	}
 }

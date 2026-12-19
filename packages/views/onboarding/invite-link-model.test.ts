@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import type { InviteLinkInfo } from "@ton618/core";
+import type { InviteLinkInfo } from "@galaxia/core";
 import {
+  clearStoredInviteToken,
+  INVITE_TOKEN_STORAGE_KEY,
   inviteLine,
   inviteLinkErrorView,
   inviteLinkView,
+  LEGACY_INVITE_TOKEN_STORAGE_KEY,
   memberCountText,
   parseInviteToken,
+  readStoredInviteToken,
 } from "./invite-link-model";
 
 const TOKEN = "inv_" + "A".repeat(30) + "b_";
@@ -70,5 +74,36 @@ describe("copy", () => {
   test("member count", () => {
     expect(memberCountText(1)).toBe("1 member");
     expect(memberCountText(3)).toBe("3 members");
+  });
+});
+
+// TON-187: a sign-in round trip that started on the pre-rename build stored the token under
+// ton618.inviteLinkToken; the renamed build still finds (and clears) it.
+describe("stored invite token across the rename", () => {
+  test("reads the legacy key when the new one is unset, and clears both", () => {
+    const data = new Map<string, string>();
+    const session = {
+      getItem: (k: string) => (data.has(k) ? data.get(k)! : null),
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    };
+    const g = globalThis as { window?: unknown };
+    const had = "window" in g;
+    const prev = g.window;
+    g.window = { sessionStorage: session };
+    try {
+      expect(INVITE_TOKEN_STORAGE_KEY).toBe("galaxia.inviteLinkToken");
+      expect(LEGACY_INVITE_TOKEN_STORAGE_KEY).toBe("ton618.inviteLinkToken");
+      const legacy = "inv_" + "B".repeat(32);
+      data.set(LEGACY_INVITE_TOKEN_STORAGE_KEY, legacy);
+      expect(readStoredInviteToken()).toBe(legacy);
+      data.set(INVITE_TOKEN_STORAGE_KEY, "inv_" + "C".repeat(32));
+      expect(readStoredInviteToken()).toBe("inv_" + "C".repeat(32));
+      clearStoredInviteToken();
+      expect(data.size).toBe(0);
+    } finally {
+      if (had) g.window = prev;
+      else delete g.window;
+    }
   });
 });

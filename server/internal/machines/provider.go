@@ -38,7 +38,7 @@ type CreateRequest struct {
 	NativeSnapshot string            // restore from this provider snapshot instead of Image
 	VolumeRef      string            // reuse this volume (docker) when hibernated
 	PoolNodeID     string            // docker: node whose docker daemon to use
-	Env            map[string]string // daemon env: TON618_SERVER_WS, TON618_NODE_TOKEN, TON618_NODE_ID, ...
+	Env            map[string]string // daemon env: GALAXIA_SERVER_WS, GALAXIA_NODE_TOKEN, GALAXIA_NODE_ID, ...
 	Labels         map[string]string
 }
 

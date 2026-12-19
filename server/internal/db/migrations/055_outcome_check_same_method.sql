@@ -6,10 +6,10 @@
 -- edited prompt stays. The server keeps it in sync from here on (OutcomeCheckPrompt).
 UPDATE automations a
 SET instructions = 'Outcome check for ' || o.code || ' (' || o.metric || '): measure it the same way as the previous readings '
-        || '(same window and statistic) and note the window and sample size: `ton outcomes measure ' || o.code
+        || '(same window and statistic) and note the window and sample size: `galaxia outcomes measure ' || o.code
         || ' <value> --note ''<how; window; sample size>''`. Then decide what, if anything, to do next.',
     updated_at = NOW()
 FROM outcomes o
 WHERE a.outcome_id = o.id
-  AND a.instructions = 'Outcome check for ' || o.code || ' (' || o.metric || '): record the reading with `ton outcomes measure '
+  AND a.instructions = 'Outcome check for ' || o.code || ' (' || o.metric || '): record the reading with `galaxia outcomes measure '
         || o.code || ' <value> --note ''<how>''`, then decide what, if anything, to do next.';

@@ -4,10 +4,10 @@ description: Where agents run. Your computer, SSH hosts, paired devices, and man
 icon: Server
 ---
 
-Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
+Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `galaxia` all behave identically.
 
 <Callout title="Cloud machines are retired">
-Cloud work now runs in **Cloud sandboxes**: pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The docker machine provider is gone; the rest of cloud machines stays operator-only (`TON618_MACHINES_ENABLED`, off by default) for one more release.
+Cloud work now runs in **Cloud sandboxes**: pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`galaxia cloud`](/docs/cli/cloud). The docker machine provider is gone; the rest of cloud machines stays operator-only (`GALAXIA_MACHINES_ENABLED`, off by default) for one more release.
 </Callout>
 
 <Screenshot src="machines.webp" alt="The Devices page: Your devices, with this computer (demo-mac) and an SSH host (build-box), and Add a device" />
@@ -21,28 +21,28 @@ Pick a default target in **Settings → Machines**, or per project and per threa
 
 ## Cloud machines
 
-A cloud machine is a Linux container with the edge daemon, the `ton` CLI and Claude Code, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
+A cloud machine is a Linux container with the edge daemon, the `galaxia` CLI and Claude Code, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
 
 ### Create a machine
 
 **Machines → New machine**, or:
 
 ```bash
-ton devices create --name api --project my-app --size medium
-ton devices list --machines
+galaxia devices create --name api --project my-app --size medium
+galaxia devices list --machines
 ```
 
-New machines use the project's [environment](/docs/workspace/environments): its repositories, setup scripts, startup tasks and size, and boot from a prebuilt snapshot when one exists. To run a thread there, pick the machine as the thread's target, or `ton threads create --machine api …`. Bots can place all their crew on one with *Crew placement*.
+New machines use the project's [environment](/docs/workspace/environments): its repositories, setup scripts, startup tasks and size, and boot from a prebuilt snapshot when one exists. To run a thread there, pick the machine as the thread's target, or `galaxia threads create --machine api …`. Bots can place all their crew on one with *Crew placement*.
 
 ### Providers
 
 | Provider | Where it runs | Enable it |
 | --- | --- | --- |
-| `cloudflare` | Cloudflare Containers through the `machines-worker` in `deploy/cloudflare` | Set `TON618_MACHINES_ENABLED=true`, `TON618_CF_WORKER_URL` and `TON618_CF_TOKEN` |
+| `cloudflare` | Cloudflare Containers through the `machines-worker` in `deploy/cloudflare` | Set `GALAXIA_MACHINES_ENABLED=true`, `GALAXIA_CF_WORKER_URL` and `GALAXIA_CF_TOKEN` |
 
-The `docker` provider is retired: ton618 no longer runs agents in containers next to its own server.
+The `docker` provider is retired: galaxia no longer runs agents in containers next to its own server.
 
-`ton devices config` shows the configured providers and lifecycle policy.
+`galaxia devices config` shows the configured providers and lifecycle policy.
 
 ### Choose a size
 
@@ -55,7 +55,7 @@ The `docker` provider is retired: ton618 no longer runs agents in containers nex
 | `hyper` | 16 | 64 GB | 128 GB | 16 | Max |
 | `bigguy` | 16 | 128 GB | 256 GB | 32 | Enterprise |
 
-A machine uses machine minutes at its size's rate while it is awake; asleep costs nothing. See [Billing](/docs/account/billing). `ton devices sizes` prints the table with prices and plan locks.
+A machine uses machine minutes at its size's rate while it is awake; asleep costs nothing. See [Billing](/docs/account/billing). `galaxia devices sizes` prints the table with prices and plan locks.
 
 ### Sleep, wake and keep awake
 
@@ -79,26 +79,26 @@ Sending a message to a thread on a sleeping machine wakes it automatically; the 
 
 | Setting | Default | Variable |
 | --- | --- | --- |
-| Sleep after idle | 2 minutes | `TON618_MACHINE_IDLE_SLEEP` |
-| Hibernate after asleep | 24 hours | `TON618_MACHINE_HIBERNATE_AFTER` |
-| Reclaim after asleep | 14 days | `TON618_MACHINE_RECLAIM_AFTER` |
+| Sleep after idle | 2 minutes | `GALAXIA_MACHINE_IDLE_SLEEP` |
+| Hibernate after asleep | 24 hours | `GALAXIA_MACHINE_HIBERNATE_AFTER` |
+| Reclaim after asleep | 14 days | `GALAXIA_MACHINE_RECLAIM_AFTER` |
 | Longest single run | 6 hours | |
 
 ```bash
-ton devices wake api --wait            # wake and block until ready
-ton devices sleep api                  # checkpoint and stop now
-ton devices keep-awake api --hours 2   # hold it awake (1-4 hours)
-ton devices cancel-keep-awake api
-ton devices events api                 # lifecycle and telemetry events
+galaxia devices wake api --wait            # wake and block until ready
+galaxia devices sleep api                  # checkpoint and stop now
+galaxia devices keep-awake api --hours 2   # hold it awake (1-4 hours)
+galaxia devices cancel-keep-awake api
+galaxia devices events api                 # lifecycle and telemetry events
 ```
 
 The machine card counts down to sleep, and the detail sheet has **Sleep now**, **Keep awake 4h**, **Checkpoint now** and **Delete machine**.
 
 ### Checkpoints and restore
 
-A **checkpoint** is a portable snapshot of a machine's work: the branch, unpushed commits (as a git bundle), staged and unstaged diffs, untracked files, the agent's session history, and other workspace files outside the repositories. One is taken before every sleep; take one any time with **Checkpoint now** or `ton devices checkpoint <id>`.
+A **checkpoint** is a portable snapshot of a machine's work: the branch, unpushed commits (as a git bundle), staged and unstaged diffs, untracked files, the agent's session history, and other workspace files outside the repositories. One is taken before every sleep; take one any time with **Checkpoint now** or `galaxia devices checkpoint <id>`.
 
-Checkpoints are stored as content-addressed blobs on the server (`~/.ton618/blobs`), so they survive the machine itself. **Restore** (or `ton devices restore <id> <checkpointId>`) restarts the machine from a checkpoint on a fresh instance; changes since then that are not in a later checkpoint are lost. A reclaimed machine restores its latest checkpoint when it wakes.
+Checkpoints are stored as content-addressed blobs on the server (`~/.galaxia/blobs`), so they survive the machine itself. **Restore** (or `galaxia devices restore <id> <checkpointId>`) restarts the machine from a checkpoint on a fresh instance; changes since then that are not in a later checkpoint are lost. A reclaimed machine restores its latest checkpoint when it wakes.
 
 Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint.
 
@@ -111,8 +111,8 @@ Cloud machines never hold provider keys or GitHub tokens. Model calls go through
 **Devices → Add a device → SSH host**: host, port, user and a private key. The server tests the connection, shows the host key to trust, and stores the key encrypted. It never reads `~/.ssh/config` or uses an ssh-agent. See [Devices › SSH hosts](/docs/workspace/devices#ssh-hosts).
 
 ```bash
-ton devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519
-ton targets probe gpu-box      # health and installed agent CLIs
+galaxia devices add-ssh --host gpu.example.com --user dev --key ~/.ssh/gpu_ed25519
+galaxia targets probe gpu-box      # health and installed agent CLIs
 ```
 
 The agent CLIs must be installed on the host; **Settings → Harnesses** can install them.
@@ -122,8 +122,8 @@ The agent CLIs must be installed on the host; **Settings → Harnesses** can ins
 An existing container can also be a target (by container id or name, with optional image, user, workdir, compose file and service). Commands run inside it with `docker exec`.
 
 ```bash
-ton targets discover docker
-ton targets docker my-container restart
+galaxia targets discover docker
+galaxia targets docker my-container restart
 ```
 
 ## Add your own devices
@@ -135,8 +135,8 @@ The computer running the server is always available as the **embedded local node
 - You rarely need to wake a machine by hand: sending its thread a message wakes it, and the turn starts once it is ready.
 - Asleep costs nothing. A machine sleeps 2 minutes after its last run, keeping its disk.
 - Keep-awake holds a machine for 1 to 4 hours, for example while you test a preview.
-- `machine_asleep` (HTTP 409) means wake it first; `out_of_credits` (HTTP 402) means check `ton billing`.
+- `machine_asleep` (HTTP 409) means wake it first; `out_of_credits` (HTTP 402) means check `galaxia billing`.
 - Cloud machines never hold provider keys or GitHub tokens.
 
 
-Full references: [`ton devices`](/docs/cli/devices) (`ton machines` is an alias), [`ton targets`](/docs/cli/targets).
+Full references: [`galaxia devices`](/docs/cli/devices) (`galaxia machines` is an alias), [`galaxia targets`](/docs/cli/targets).

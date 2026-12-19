@@ -58,7 +58,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       rest: "Plan before a file changes, steer while it runs, and read the diff next to the turn that made it.",
     },
     description:
-      "Threads in TON 618: plan mode, steering mid-turn, subagents, slash commands and skills, rewind, and reviewing changes file by file.",
+      "Threads in Galaxia: plan mode, steering mid-turn, subagents, slash commands and skills, rewind, and reviewing changes file by file.",
     docs: "agent/threads",
     sections: [
       {
@@ -129,7 +129,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
           },
           {
             title: "Stacked PRs",
-            body: "Stack a PR on another and rebase the whole chain bottom up with ton prs restack.",
+            body: "Stack a PR on another and rebase the whole chain bottom up with galaxia prs restack.",
             mock: <MiniPrStack className="w-full max-w-[380px]" />,
           },
         ],
@@ -146,7 +146,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       rest: "It splits the work into crew threads on any agent or machine, checks what they hand back, and only brings you what needs you.",
     },
     description:
-      "Captains in TON 618: a long-lived lead agent with its own soul and memory that runs crew threads, tracks issues and PRs, and escalates only what needs you.",
+      "Captains in Galaxia: a long-lived lead agent with its own soul and memory that runs crew threads, tracks issues and PRs, and escalates only what needs you.",
     docs: "agent/bots",
     sections: [
       {
@@ -161,7 +161,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
           },
           {
             title: "Tracks it as issues",
-            body: "Crew update status and comment with ton issues as they work, so the board stays current.",
+            body: "Crew update status and comment with galaxia issues as they work, so the board stays current.",
             mock: <MiniIssues className="w-full max-w-[380px]" />,
           },
         ],
@@ -212,9 +212,9 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ls ~/.ton618/bots/release-bot-8ae5/" },
+                  { cmd: "ls ~/.galaxia/bots/release-bot-8ae5/" },
                   { out: "CREW.md  MEMORY.md  NOTES.md  SOUL.md" },
-                  { cmd: "ton bot crew-rules --set-file ./CREW.md" },
+                  { cmd: "galaxia bot crew-rules --set-file ./CREW.md" },
                   { out: "updated crew rules", dim: true },
                 ]}
               />
@@ -247,7 +247,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
       rest: "Every thread works the same on each, and cloud machines sleep when idle and wake on the next message.",
     },
     description:
-      "Machines in TON 618: your own computer, SSH devboxes, paired devices and cloud machines that sleep when idle, wake on the next message and keep checkpoints.",
+      "Machines in Galaxia: your own computer, SSH devboxes, paired devices and cloud machines that sleep when idle, wake on the next message and keep checkpoints.",
     docs: "workspace/machines",
     sections: [
       {
@@ -257,7 +257,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
         cards: [
           {
             title: "Your own computers",
-            body: "Pair any computer with ton618-daemon and an approval code. SSH hosts come from ~/.ssh/config.",
+            body: "Pair any computer with galaxia-daemon and an approval code. SSH hosts come from ~/.ssh/config.",
             mock: (
               <MiniMachines
                 className="w-full max-w-[380px]"
@@ -295,9 +295,9 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ton machines wake api --wait" },
+                  { cmd: "galaxia machines wake api --wait" },
                   { out: "api  waking… ready in 9s" },
-                  { cmd: "ton machines keep-awake api --hours 2" },
+                  { cmd: "galaxia machines keep-awake api --hours 2" },
                   { out: "held awake until 18:40", dim: true },
                 ]}
               />
@@ -310,9 +310,9 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
               <MiniTerminal
                 className="w-full max-w-[380px]"
                 lines={[
-                  { cmd: "ton machines checkpoint api" },
-                  { out: "ckpt_7f2  branch ton/ton-12  +2 commits  38 MB" },
-                  { cmd: "ton machines restore api ckpt_7f2" },
+                  { cmd: "galaxia machines checkpoint api" },
+                  { out: "ckpt_7f2  branch galaxia/ton-12  +2 commits  38 MB" },
+                  { cmd: "galaxia machines restore api ckpt_7f2" },
                   { out: "restoring on a fresh instance…", dim: true },
                 ]}
               />
@@ -332,7 +332,7 @@ export const FEATURE_PAGE_CONTENT: Record<FeaturePageSlug, FeaturePage> = {
           },
           {
             title: "A browser it can drive",
-            body: "Threads on any machine can drive the desktop app's embedded Chromium with ton browser.",
+            body: "Threads on any machine can drive the desktop app's embedded Chromium with galaxia browser.",
             mock: <MiniBrowser className="w-full max-w-[340px]" />,
           },
         ],

@@ -1,12 +1,12 @@
 ---
 title: Issues
-description: The native ton618 issue tracker your captains and crew file into, with statuses, sub-issues, comments, mentions and GitHub import.
+description: The native galaxia issue tracker your captains and crew file into, with statuses, sub-issues, comments, mentions and GitHub import.
 icon: CircleDot
 ---
 
-ton618 has its own issue tracker, separate from GitHub Issues. Captains file each piece of work as an issue and assign it to the crew thread doing it, so the tracker doubles as a live record of what the fleet is doing and what is waiting on you.
+galaxia has its own issue tracker, separate from GitHub Issues. Captains file each piece of work as an issue and assign it to the crew thread doing it, so the tracker doubles as a live record of what the fleet is doing and what is waiting on you.
 
-When you (or a captain) say "issue" in ton618, it means these. GitHub Issues come in only when you [import](#importing-from-github) them or a [connector](/docs/integrations/github#issue-and-pr-mentions) routes a mention.
+When you (or a captain) say "issue" in galaxia, it means these. GitHub Issues come in only when you [import](#importing-from-github) them or a [connector](/docs/integrations/github#issue-and-pr-mentions) routes a mention.
 
 ## Codes
 
@@ -31,11 +31,11 @@ The `open` filter means the first three plus `needs_you`. Separately from the st
 
 | Event | Transition |
 | --- | --- |
-| `ton threads create --crew --issue TON-12 …` | Assigns the thread; `todo` → `in_progress` |
-| `ton prs create` in a thread with `$TON618_ISSUE_CODE` (or `--issue`) | Links the PR; → `in_review` |
+| `galaxia threads create --crew --issue TON-12 …` | Assigns the thread; `todo` → `in_progress` |
+| `galaxia prs create` in a thread with `$GALAXIA_ISSUE_CODE` (or `--issue`) | Links the PR; → `in_review` |
 | You comment on a `needs_you` issue | → `in_progress` (or `todo` if unassigned) |
 
-Moving to `done` is explicit: the captain or you run `ton issues update TON-12 --status done` once the PR merges.
+Moving to `done` is explicit: the captain or you run `galaxia issues update TON-12 --status done` once the PR merges.
 
 ## Fields
 
@@ -51,7 +51,7 @@ Comments come from users, threads or captains. A human comment wakes up to two t
 
 ## Activity
 
-Every change is recorded: created, status, priority, assignee, title, description, due date, labels, parent, sub-issues added or removed, links and comments. The issue tab shows the newest 200 events; `ton issues events` prints them with filters.
+Every change is recorded: created, status, priority, assignee, title, description, due date, labels, parent, sub-issues added or removed, links and comments. The issue tab shows the newest 200 events; `galaxia issues events` prints them with filters.
 
 <Screenshot src="issue-detail.webp" alt="An issue open next to the board: status, priority, assignee and labels, with its activity and comments" />
 
@@ -66,24 +66,24 @@ Every change is recorded: created, status, priority, assignee, title, descriptio
 Pull existing GitHub issues from a project's repository into the tracker:
 
 ```bash
-ton issues import-github --project my-app --state open
-ton issues import-github --project my-app --numbers 14,15
+galaxia issues import-github --project my-app --state open
+galaxia issues import-github --project my-app --numbers 14,15
 ```
 
-ton618 lists up to 40 issues with the `gh` CLI, skips any already imported (by URL), copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
+galaxia lists up to 40 issues with the `gh` CLI, skips any already imported (by URL), copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
 
 ## CLI
 
 ```bash
-ton issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20
-ton issues create --title "Write token tests" --parent TON-12
-ton issues list --status open --root          # inside a bot: its issues; --all for everyone's
-ton issues list --assignee me
-ton issues show TON-12
-ton issues update TON-12 --status in_progress --assign me
-ton issues comment TON-12 "Auth flow verified on staging"
-ton issues events TON-12 --filter comments
-ton issues link TON-12 --pr https://github.com/org/repo/pull/42
+galaxia issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20
+galaxia issues create --title "Write token tests" --parent TON-12
+galaxia issues list --status open --root          # inside a bot: its issues; --all for everyone's
+galaxia issues list --assignee me
+galaxia issues show TON-12
+galaxia issues update TON-12 --status in_progress --assign me
+galaxia issues comment TON-12 "Auth flow verified on staging"
+galaxia issues events TON-12 --filter comments
+galaxia issues link TON-12 --pr https://github.com/org/repo/pull/42
 ```
 
-Full reference: [`ton issues`](/docs/cli/issues).
+Full reference: [`galaxia issues`](/docs/cli/issues).

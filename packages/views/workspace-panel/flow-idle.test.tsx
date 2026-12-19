@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { FlowStep } from "@ton618/core";
+import type { FlowStep } from "@galaxia/core";
 import { FlowChecklist } from "./flow-checklist";
 import { isStepWorking, layoutRun, stepIdleLabel } from "./flow-model";
 import { JobCard, fitGeo, wantsTallJobs } from "./flow-runs";

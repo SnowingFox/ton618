@@ -2,7 +2,7 @@
 //
 // `modelUsage` and `total_cost_usd` are running totals for the whole CLI session, and they keep
 // growing across `--resume` when the CLI restores its last totals. The flat `usage` of a result
-// is that result's own main-agent usage (it excludes subagents). Each ton618 turn therefore
+// is that result's own main-agent usage (it excludes subagents). Each galaxia turn therefore
 // reports cum − baseline, where the baseline is the session snapshot persisted after the
 // thread's previous turn, and falls back to cum when the CLI started counting from zero.
 package harness
@@ -201,7 +201,7 @@ func (t *claudeActiveTurn) noteMainRequestUsageLocked(input, cacheRead, cacheWri
 	t.sawReqUsage = true
 }
 
-// computeResultUsage turns one `result` frame into this ton618 turn's usage so far, plus the
+// computeResultUsage turns one `result` frame into this galaxia turn's usage so far, plus the
 // cumulative session snapshot to persist as the next turn's baseline (nil when unknown).
 // handleResult can run several times per turn; every call measures against the same
 // turn-start baseline, and the normalizer upserts the turn's row.

@@ -18,7 +18,7 @@ import (
 )
 
 // DefaultGitHubTrigger is the word that summons a bot from an issue or pull request.
-const DefaultGitHubTrigger = "@ton618"
+const DefaultGitHubTrigger = "@galaxia"
 
 const (
 	defaultGitHubPoll = 45 * time.Second
@@ -31,17 +31,17 @@ const (
 
 var (
 	githubRepoRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
-	githubMarkerRe  = regexp.MustCompile(`<!--\s*ton618:bot=`)
+	githubMarkerRe  = regexp.MustCompile(`<!--\s*galaxia:bot=`)
 	issueNumberTail = regexp.MustCompile(`/issues/(\d+)$`)
 )
 
-// GitHubMarker is the hidden marker appended to every bot reply. Comments carrying any ton618
+// GitHubMarker is the hidden marker appended to every bot reply. Comments carrying any galaxia
 // marker are never treated as triggers, so a bot cannot answer itself.
 func GitHubMarker(botID string) string {
-	return "<!-- ton618:bot=" + botID + " -->"
+	return "<!-- galaxia:bot=" + botID + " -->"
 }
 
-// HasGitHubMarker reports whether body was written by a ton618 bot.
+// HasGitHubMarker reports whether body was written by a galaxia bot.
 func HasGitHubMarker(body string) bool { return githubMarkerRe.MatchString(body) }
 
 // NormalizeGitHubRepo accepts "owner/repo", "github.com/owner/repo" or a GitHub URL.
@@ -457,7 +457,7 @@ func earliest(a, b *time.Time) *time.Time {
 }
 
 // triggers reports whether an item should reach the bot: an allowed author, the trigger word, and
-// no ton618 marker (bot replies never trigger).
+// no galaxia marker (bot replies never trigger).
 func (r *githubRunner) triggers(it githubItem) bool {
 	if HasGitHubMarker(it.body) {
 		return false

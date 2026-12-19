@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Ton618ApiError } from "@ton618/core";
+import { GalaxiaApiError } from "@galaxia/core";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -92,15 +92,15 @@ describe("validateAttachmentFile", () => {
   test("classifies transient vs permanent validation errors for retryability", () => {
     // Transient errors -> retryable
     expect(isRetryableAttachmentError(new Error("Upload failed — check your connection."))).toBe(true);
-    expect(isRetryableAttachmentError(new Ton618ApiError("Bad Gateway", { status: 502 }))).toBe(true);
-    expect(isRetryableAttachmentError(new Ton618ApiError("Service Unavailable", { status: 503 }))).toBe(true);
-    expect(isRetryableAttachmentError(new Ton618ApiError("Timeout", { status: 408 }))).toBe(true);
-    expect(isRetryableAttachmentError(new Ton618ApiError("Rate limited", { status: 429 }))).toBe(true);
+    expect(isRetryableAttachmentError(new GalaxiaApiError("Bad Gateway", { status: 502 }))).toBe(true);
+    expect(isRetryableAttachmentError(new GalaxiaApiError("Service Unavailable", { status: 503 }))).toBe(true);
+    expect(isRetryableAttachmentError(new GalaxiaApiError("Timeout", { status: 408 }))).toBe(true);
+    expect(isRetryableAttachmentError(new GalaxiaApiError("Rate limited", { status: 429 }))).toBe(true);
 
     // Permanent validation / client errors -> NOT retryable
     expect(
       isRetryableAttachmentError(
-        new Ton618ApiError("File exceeds the 95 MB upload limit.", {
+        new GalaxiaApiError("File exceeds the 95 MB upload limit.", {
           status: 413,
           code: "payload_too_large",
         }),
@@ -108,13 +108,13 @@ describe("validateAttachmentFile", () => {
     ).toBe(false);
     expect(
       isRetryableAttachmentError(
-        new Ton618ApiError("unsupported image mimeType", {
+        new GalaxiaApiError("unsupported image mimeType", {
           status: 400,
           code: "invalid_attachment",
         }),
       ),
     ).toBe(false);
-    expect(isRetryableAttachmentError(new Ton618ApiError("Unsupported Media Type", { status: 415 }))).toBe(false);
+    expect(isRetryableAttachmentError(new GalaxiaApiError("Unsupported Media Type", { status: 415 }))).toBe(false);
     expect(isRetryableErrorText("File exceeds the 95 MB upload limit.")).toBe(false);
     expect(isRetryableErrorText("icon.svg is not a supported format.")).toBe(false);
     expect(isRetryableErrorText("Up to 10 attachments per message.")).toBe(false);

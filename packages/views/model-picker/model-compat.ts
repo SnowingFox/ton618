@@ -2,7 +2,7 @@ import type {
   FavoriteModelSlot,
   HarnessId,
   ModelCatalogEntry,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /** Identity of a catalog entry: the same model key can be served by several routes. */
 export function modelEntryKey(

@@ -20,9 +20,9 @@ import {
   GitHubLogo,
   LarkLogo,
   OpenCodeLogo,
-} from "@ton618/ui/icons/logos"
-import { ModelLogo, inferModelMaker } from "@ton618/ui/icons/model-logo"
-import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
+} from "@galaxia/ui/icons/logos"
+import { ModelLogo, inferModelMaker } from "@galaxia/ui/icons/model-logo"
+import { GalaxiaMark } from "@galaxia/ui/icons/galaxia-mark"
 
 /*
  * Small product UIs drawn in HTML and CSS, not screenshots. They reuse the
@@ -216,7 +216,7 @@ export function MiniCrewList({
   return (
     <Panel className={cn("p-1.5", className)}>
       <div className="flex h-7 items-center gap-2 rounded-[9px] bg-accent px-2 text-[12px]">
-        <Ton618Mark size={14} />
+        <GalaxiaMark size={14} />
         <span className="font-medium text-foreground">{captain}</span>
         <span className="text-faint tabular-nums">{rows.length} crew</span>
       </div>
@@ -482,7 +482,7 @@ export function MiniPrStack({ className }: { className?: string }) {
   )
 }
 
-/** A terminal running the ton CLI. */
+/** A terminal running the galaxia CLI. */
 export function MiniTerminal({
   lines,
   className,
@@ -546,7 +546,7 @@ export function MiniBrowser({ className }: { className?: string }) {
         </span>
       </div>
       <div className="border-t border-border px-3 py-1.5 font-mono text-[11px] text-faint">
-        ton browser click e14
+        galaxia browser click e14
       </div>
     </Panel>
   )
@@ -620,7 +620,7 @@ export function MiniLarkChat({ className }: { className?: string }) {
         </div>
         <div className="flex gap-2.5">
           <span className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-background">
-            <Ton618Mark size={14} />
+            <GalaxiaMark size={14} />
           </span>
           <div className="min-w-0">
             <p className="text-[11.5px] text-faint">
@@ -646,10 +646,10 @@ export function MiniGitHubComment({ className }: { className?: string }) {
       </div>
       <div className="flex flex-col gap-2.5 px-3.5 py-3 text-[12.5px]">
         <p className="text-foreground">
-          <span className="font-medium">@ton618</span> the signup form wipes on a taken email
+          <span className="font-medium">@galaxia</span> the signup form wipes on a taken email
         </p>
         <div className="flex items-center gap-2 rounded-lg bg-accent px-2.5 py-1.5 text-[12px] text-muted-foreground">
-          <Ton618Mark size={14} />
+          <GalaxiaMark size={14} />
           Picked up by <span className="font-medium text-foreground">Web Bot</span>
           <span className="ml-auto font-mono text-[11px] text-faint">TON-52</span>
         </div>
@@ -670,7 +670,7 @@ export function MiniPhone({ className }: { className?: string }) {
       <div className="relative overflow-hidden rounded-[23px] bg-surface px-3 pt-7 pb-4">
         <span className="absolute top-2 left-1/2 h-4 w-16 -translate-x-1/2 rounded-full bg-foreground" />
         <p className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
-          <Ton618Mark size={12} /> Fleet
+          <GalaxiaMark size={12} /> Fleet
         </p>
         <MiniNeedsYou
           className="mt-2 px-2.5 py-2 text-[11px] [&_p]:text-[11.5px]"

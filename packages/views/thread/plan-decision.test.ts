@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Ton618ApiError } from "@ton618/core";
+import { GalaxiaApiError } from "@galaxia/core";
 import { planDecisionErrorOutcome } from "./plan-decision";
 
 describe("planDecisionErrorOutcome", () => {
   test("never shows the raw 'a turn is already active' server error (TON-92)", () => {
-    const err = new Ton618ApiError("a turn is already active on this thread", {
+    const err = new GalaxiaApiError("a turn is already active on this thread", {
       status: 409,
       code: "turn_already_active",
     });
@@ -17,7 +17,7 @@ describe("planDecisionErrorOutcome", () => {
   });
 
   test("a plan decided twice is silent", () => {
-    const err = new Ton618ApiError("plan already decided", { status: 409, code: "plan_already_decided" });
+    const err = new GalaxiaApiError("plan already decided", { status: 409, code: "plan_already_decided" });
     expect(planDecisionErrorOutcome(err)).toEqual({ kind: "silent" });
   });
 

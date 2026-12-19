@@ -2,12 +2,12 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createCoreZustandStorage } from "../platform/storage";
 
-export const ACTIVE_WORKSPACE_STORAGE_KEY = "ton618.activeWorkspaceId";
+export const ACTIVE_WORKSPACE_STORAGE_KEY = "galaxia.activeWorkspaceId";
 
 export interface WorkspaceState {
   /** Active workspace ID sent in X-Workspace-ID and ?workspaceId= (persisted). */
   activeWorkspaceId: string | null;
-  /** Session-bound CSRF token sent in X-Ton618-CSRF on mutations (memory only, never persisted). */
+  /** Session-bound CSRF token sent in X-Galaxia-CSRF on mutations (memory only, never persisted). */
   csrfToken: string | null;
 }
 

@@ -4,7 +4,7 @@ import {
   useThreadContext,
   type ContextCategory,
   type ThreadContextUsage,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Popover,
   PopoverContent,
@@ -17,7 +17,7 @@ import {
   TooltipTrigger,
   cn,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatTokens } from "../common/format";
 import { useIsMobile } from "./use-is-mobile";
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -69,7 +70,7 @@ type Principal struct {
 	RouteKind    string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
 	RateLimitRPM int           `json:"rateLimitRpm,omitempty"`
 	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
-	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
+	// Such principals only resolve while GALAXIA_DEV_AUTH is enabled (config.DevAuthEnabled).
 	IsMock bool `json:"-"`
 	// SessionRotate: the session's user had a role change; a cookie session gets a new token on
 	// this request (TON-118).
@@ -125,10 +126,39 @@ var (
 
 // TokenPrefixes identify token kinds.
 const (
-	APIKeyPrefix    = "ton_sk_"
-	NodeTokenPrefix = "ton_nt_"
-	TurnTokenPrefix = "ton_tt_"
+	APIKeyPrefix    = "galaxia_sk_"
+	NodeTokenPrefix = "galaxia_nt_"
+	TurnTokenPrefix = "galaxia_tt_"
 )
+
+// Legacy token prefixes (TON-187): tokens minted before the rename keep working on read;
+// every new token uses the galaxia_* prefix.
+const (
+	LegacyAPIKeyPrefix    = "ton_sk_"
+	LegacyNodeTokenPrefix = "ton_nt_"
+	LegacyTurnTokenPrefix = "ton_tt_"
+)
+
+// HasTokenPrefix reports whether token carries the token kind named by prefix, accepting the
+// legacy (pre-rename) prefix for that kind as well.
+func HasTokenPrefix(token, prefix string) bool {
+	if strings.HasPrefix(token, prefix) {
+		return true
+	}
+	switch prefix {
+	case APIKeyPrefix:
+		return strings.HasPrefix(token, LegacyAPIKeyPrefix)
+	case NodeTokenPrefix:
+		return strings.HasPrefix(token, LegacyNodeTokenPrefix)
+	case TurnTokenPrefix:
+		return strings.HasPrefix(token, LegacyTurnTokenPrefix)
+	case SessionPrefix:
+		return strings.HasPrefix(token, LegacySessionPrefix)
+	case LocalSecretPrefix:
+		return strings.HasPrefix(token, LegacyLocalSecretPrefix)
+	}
+	return false
+}
 
 // Authenticator resolves bearer tokens and issues node/turn tokens. Implemented in W4
 // (internal/auth/service.go); NoopAuthenticator keeps everything as local owner.
@@ -142,7 +172,7 @@ type Authenticator interface {
 	IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
 	// IssueTurnToken mints a short-lived gateway token bound to a turn and a model route
-	// (routeID and its kind; both empty for the `ton` CLI credential of route-less turns).
+	// (routeID and its kind; both empty for the `galaxia` CLI credential of route-less turns).
 	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error)
 	RevokeTurnToken(ctx context.Context, token string)
 }

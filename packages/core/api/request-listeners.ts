@@ -1,5 +1,5 @@
 /**
- * Optional observers of every settled Ton618ApiClient request (the developer devtool's
+ * Optional observers of every settled GalaxiaApiClient request (the developer devtool's
  * request log). Listeners get plain facts only: method, path (query dropped by the recorder),
  * status and timing. No header, body or credential is ever passed. With no listener registered
  * this is a no-op, and a throwing listener never affects the request.

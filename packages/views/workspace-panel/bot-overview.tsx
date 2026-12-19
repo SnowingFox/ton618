@@ -19,7 +19,7 @@ import {
   type ThreadUsageSummary,
   useAutomations,
   type Automation,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   DurationRoll,
@@ -31,7 +31,7 @@ import {
   getSubagentStatusText,
   type SubagentTaskStatus,
   ModelLogo,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTime, formatRelativeTimeAgo } from "../common/format";
 import { useNow } from "../machines/use-live-ui";
 import { formatCompactCost } from "../thread/thread-metrics";
@@ -335,7 +335,7 @@ function StackLayerRow({
     layer.threadTitle,
     layer.parent ? `stacked on ${layer.parent}` : "",
     `${layer.ahead} ahead, ${layer.behind} behind`,
-    layer.needsRestack ? "parent moved: needs `ton prs restack`" : "",
+    layer.needsRestack ? "parent moved: needs `galaxia prs restack`" : "",
   ]
     .filter(Boolean)
     .join("\n");

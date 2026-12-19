@@ -445,14 +445,14 @@ func TestClaudeAskUserQuestionFullRoundTripCases(t *testing.T) {
 
 func TestCodexAppServerRequestUserInputAndModes(t *testing.T) {
 	cases := []struct {
-		name              string
-		mode              string
-		answers           map[string][]string
-		skipped           bool
-		wantCollabMode    string
-		wantAnswersCount  int
-		wantColorAnswer   string
-		wantDBAnswer      string
+		name             string
+		mode             string
+		answers          map[string][]string
+		skipped          bool
+		wantCollabMode   string
+		wantAnswersCount int
+		wantColorAnswer  string
+		wantDBAnswer     string
 	}{
 		{
 			name:             "plan-mode-multi-and-other",
@@ -823,10 +823,10 @@ func TestOpenCodeACPElicitationQuestionRoundTrip(t *testing.T) {
 }
 
 // TestLiveAskUserQuestionAllHarnesses executes real Claude Code, Codex app-server, and OpenCode ACP
-// turns end-to-end when TON618_LIVE_QUESTION_TESTS=1 is set in the environment.
+// turns end-to-end when GALAXIA_LIVE_QUESTION_TESTS=1 is set in the environment.
 func TestLiveAskUserQuestionAllHarnesses(t *testing.T) {
-	if os.Getenv("TON618_LIVE_QUESTION_TESTS") != "1" {
-		t.Skip("set TON618_LIVE_QUESTION_TESTS=1 to run live CLI round-trip tests")
+	if os.Getenv("GALAXIA_LIVE_QUESTION_TESTS") != "1" {
+		t.Skip("set GALAXIA_LIVE_QUESTION_TESTS=1 to run live CLI round-trip tests")
 	}
 
 	scratch := t.TempDir()
@@ -880,7 +880,7 @@ func TestLiveAskUserQuestionAllHarnesses(t *testing.T) {
 		t.Logf("Claude live finalText: %s", strings.TrimSpace(out.FinalText))
 	})
 
-	liveModel := strings.TrimSpace(os.Getenv("TON618_LIVE_MODEL"))
+	liveModel := strings.TrimSpace(os.Getenv("GALAXIA_LIVE_MODEL"))
 	if liveModel == "" {
 		liveModel = "claude-haiku-5-5"
 	}
@@ -925,7 +925,7 @@ func TestLiveAskUserQuestionAllHarnesses(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		asked := false
-		opencodeModel := strings.TrimSpace(os.Getenv("TON618_LIVE_OPENCODE_MODEL"))
+		opencodeModel := strings.TrimSpace(os.Getenv("GALAXIA_LIVE_OPENCODE_MODEL"))
 		if opencodeModel == "" {
 			opencodeModel = "magpie/" + liveModel
 		}

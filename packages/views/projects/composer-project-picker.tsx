@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, Folder, FolderGit2, Plus, Search, Settings2 } from "lucide-react";
-import type { Project } from "@ton618/core";
-import { AutoHeight, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import type { Project } from "@galaxia/core";
+import { AutoHeight, Popover, PopoverContent, PopoverTrigger, cn } from "@galaxia/ui";
 import { filterProjects, locationOnTarget } from "./new-project-model";
 
 /*

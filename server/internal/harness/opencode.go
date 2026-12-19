@@ -87,8 +87,8 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 		_, err = conn.Call(initCtx, "initialize", map[string]any{
 			"protocolVersion": 1,
 			"clientInfo": map[string]any{
-				"name":    "ton618",
-				"version": "0.2.1",
+				"name":    "galaxia",
+				"version": "0.3.0",
 			},
 			"clientCapabilities": map[string]any{
 				"elicitation": map[string]any{

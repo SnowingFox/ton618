@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { Outcome } from "@ton618/core";
-import { DotGridLoader, Skeleton, cn } from "@ton618/ui";
+import type { Outcome } from "@galaxia/core";
+import { DotGridLoader, Skeleton, cn } from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { BudgetRing, OutcomeChart } from "./outcome-chart";
 import { OutcomeKindChip } from "./outcome-action-card";

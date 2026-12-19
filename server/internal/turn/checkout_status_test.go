@@ -337,7 +337,7 @@ func TestTurnClonesWithStatusAndRunsQueuedMessage(t *testing.T) {
 	if len(prompts) != 1 || prompts[0] != "set up the repo\n\nand run the tests" {
 		t.Fatalf("harness prompts = %q, want the queued message folded in", prompts)
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(gt.home, ".ton618", "workbench", "web"))
+	want, _ := filepath.EvalSymlinks(filepath.Join(gt.home, ".galaxia", "workbench", "web"))
 	_ = want
 	if cwds[0] != want {
 		t.Fatalf("turn cwd = %q, want the workbench checkout %q", cwds[0], want)
@@ -451,7 +451,7 @@ func TestCheckoutReporterStepsAndCancel(t *testing.T) {
 		t.Fatalf("running worktree step = %+v", st.Steps[1])
 	}
 
-	rep.ready("/home/u/.ton618/worktrees/web/feat-setup")
+	rep.ready("/home/u/.galaxia/worktrees/web/feat-setup")
 	st = store.threads[thread.ID].CheckoutStatus
 	if st == nil || st.Phase != protocol.CheckoutPhaseReady || len(st.Steps) != 2 {
 		t.Fatalf("ready status = %+v", st)

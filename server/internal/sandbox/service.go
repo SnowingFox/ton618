@@ -128,12 +128,12 @@ type Options struct {
 	// (default: ton618-daemon sandbox).
 	DaemonCommand []string
 	// ServerBaseURL is the http(s) base URL sandboxes reach this server at
-	// (TON618_CLOUD_SERVER_URL, else the public URL): the agent download and the turn's API URL.
+	// (GALAXIA_CLOUD_SERVER_URL, else the public URL): the agent download and the turn's API URL.
 	ServerBaseURL string
 	// NoPrepare skips the root prepare step before the agent starts (the local fake provider,
 	// where commands run as the server's own user).
 	NoPrepare bool
-	// AgentBinary returns the linux ton618-daemon for an arch (amd64|arm64) to upload into a
+	// AgentBinary returns the linux galaxia-daemon for an arch (amd64|arm64) to upload into a
 	// sandbox whose template has none (nil, or an error = the sandbox downloads it instead).
 	AgentBinary func(arch string) ([]byte, error)
 }

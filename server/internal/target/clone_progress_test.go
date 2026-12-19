@@ -34,7 +34,7 @@ func TestParseGitProgress(t *testing.T) {
 		{"Updating files: 100% (300/300), done.", true, "Updating files", 100},
 		{"remote: Counting objects:  10% (1/10)", true, "Counting objects", -1},
 		{"remote: Compressing objects: 100% (5/5), done.", true, "Compressing objects", -1},
-		{"Cloning into '/home/u/.ton618/workbench/acme/web'...", false, "", 0},
+		{"Cloning into '/home/u/.galaxia/workbench/acme/web'...", false, "", 0},
 		{"fatal: repository 'https://github.com/acme/nope.git/' not found", false, "", 0},
 		{"warning: redirecting to https://github.com/acme/web.git/", false, "", 0},
 	} {
@@ -127,12 +127,12 @@ func TestCloneRepoWithProgressStreamsAndExpandsHomeOnTarget(t *testing.T) {
 	tgt := streamTarget{home: home}
 	var steps []CloneProgress
 	path, err := CloneRepoWithProgress(context.Background(), tgt, CloneRequest{
-		RepoURL: "file://" + remote, Dest: "~/.ton618/workbench/acme/web", Branch: "main",
+		RepoURL: "file://" + remote, Dest: "~/.galaxia/workbench/acme/web", Branch: "main",
 	}, func(p CloneProgress) { steps = append(steps, p) })
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(home, ".ton618/workbench/acme/web"))
+	want, _ := filepath.EvalSymlinks(filepath.Join(home, ".galaxia/workbench/acme/web"))
 	if path != want {
 		t.Fatalf("path = %q, want %q (~ expanded on the target)", path, want)
 	}
@@ -140,7 +140,7 @@ func TestCloneRepoWithProgressStreamsAndExpandsHomeOnTarget(t *testing.T) {
 		t.Fatal("no progress reported for a file:// clone")
 	}
 	// A second call reuses the clone.
-	again, err := CloneRepoWithProgress(context.Background(), tgt, CloneRequest{RepoURL: "file://" + remote, Dest: "~/.ton618/workbench/acme/web"}, nil)
+	again, err := CloneRepoWithProgress(context.Background(), tgt, CloneRequest{RepoURL: "file://" + remote, Dest: "~/.galaxia/workbench/acme/web"}, nil)
 	if err != nil || again != want {
 		t.Fatalf("reuse = %q, %v", again, err)
 	}
@@ -212,7 +212,7 @@ exec %s "$@"
 	if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
 		t.Fatalf("partial clone left destination behind: %v", statErr)
 	}
-	if entries, _ := filepath.Glob(filepath.Join(home, "acme", ".ton618-clone-*")); len(entries) != 0 {
+	if entries, _ := filepath.Glob(filepath.Join(home, "acme", ".galaxia-clone-*")); len(entries) != 0 {
 		t.Fatalf("staging directories left behind: %v", entries)
 	}
 
@@ -224,7 +224,7 @@ exec %s "$@"
 	if err != nil || strings.TrimSpace(string(body)) != "hello" {
 		t.Fatalf("working tree incomplete after retry: %q %v", string(body), err)
 	}
-	if entries, _ := filepath.Glob(filepath.Join(home, "acme", ".ton618-clone-*")); len(entries) != 0 {
+	if entries, _ := filepath.Glob(filepath.Join(home, "acme", ".galaxia-clone-*")); len(entries) != 0 {
 		t.Fatalf("staging directories left behind after success: %v", entries)
 	}
 }
@@ -337,10 +337,10 @@ func TestCloneRepoWithProgressConcurrentClonesNeverNest(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "repo")); !os.IsNotExist(err) {
 		t.Fatalf("concurrent clone nested a duplicate repo at %s/repo", dest)
 	}
-	if left, _ := filepath.Glob(filepath.Join(home, "acme", "*.ton618-lock")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(home, "acme", "*.galaxia-lock")); len(left) != 0 {
 		t.Fatalf("lock directories left behind: %v", left)
 	}
-	if left, _ := filepath.Glob(filepath.Join(home, "acme", ".ton618-clone-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(home, "acme", ".galaxia-clone-*")); len(left) != 0 {
 		t.Fatalf("staging directories left behind: %v", left)
 	}
 }

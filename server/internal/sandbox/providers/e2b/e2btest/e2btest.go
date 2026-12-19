@@ -1,4 +1,4 @@
-// Package e2btest is a fake E2B-compatible endpoint: the REST control plane ton618 uses plus
+// Package e2btest is a fake E2B-compatible endpoint: the REST control plane galaxia uses plus
 // envd's process.Process/Start (Connect-RPC, JSON codec). It backs the e2b provider's tests and
 // the local smoke mode, and doubles as the contract suite for E2B-compatible services.
 //
@@ -827,7 +827,7 @@ func (s *Server) spawn(ctx context.Context, id string, req startReq, write func(
 	}
 	args := make([]string, len(req.Process.Args))
 	for i, a := range req.Process.Args {
-		args[i] = strings.ReplaceAll(strings.ReplaceAll(a, "/workspace", filepath.Join(dir, "workspace")), "/tmp/ton618-bg.log", filepath.Join(dir, "bg.log"))
+		args[i] = strings.ReplaceAll(strings.ReplaceAll(a, "/workspace", filepath.Join(dir, "workspace")), "/tmp/galaxia-bg.log", filepath.Join(dir, "bg.log"))
 	}
 	cmd := exec.Command(req.Process.Cmd, args...)
 	cmd.Dir = filepath.Join(dir, "workspace")
@@ -835,7 +835,7 @@ func (s *Server) spawn(ctx context.Context, id string, req startReq, write func(
 		cmd.Dir = mapPath(req.Process.Cwd)
 	}
 	_ = os.MkdirAll(cmd.Dir, 0o755)
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "TON618_SANDBOX_ROOT="+dir)
+	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "GALAXIA_SANDBOX_ROOT="+dir)
 	for k, v := range req.Process.Envs {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

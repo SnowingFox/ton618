@@ -6,7 +6,7 @@ import {
   usePlatform,
   useWorkspaceWsStatus,
   type PlatformDaemonStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Badge,
   Button,
@@ -15,7 +15,7 @@ import {
   SettingsSection,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { SettingsPageHeader } from "./settings-page-header";
 
 export function DiagnosticsSettings(): React.JSX.Element {

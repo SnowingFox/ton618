@@ -12,7 +12,7 @@ import {
   useShellStore,
   useStopTask,
   type BackgroundTask,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   DurationRoll,
@@ -25,7 +25,7 @@ import {
   useTaskElapsed,
   type SubagentTaskStatus,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   getShellOutputTail,
   getSubagentDisplayName,

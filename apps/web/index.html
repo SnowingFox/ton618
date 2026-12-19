@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>TON 618</title>
+    <title>Galaxia</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
       (function () {
         try {
           var root = document.documentElement;
-          var themeRaw = localStorage.getItem("ton618.theme");
-          var shellRaw = localStorage.getItem("ton618.shell");
+          var themeRaw = (localStorage.getItem("galaxia.theme") || localStorage.getItem("ton618.theme"));
+          var shellRaw = (localStorage.getItem("galaxia.shell") || localStorage.getItem("ton618.shell"));
           var mode = "system";
           var diffColors = "red-green";
           var codeFontSize = 13;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PullRequestInfo } from "@ton618/core";
+import type { PullRequestInfo } from "@galaxia/core";
 import {
   countPullRequests,
   countPullRequestsByStatus,
@@ -14,10 +14,10 @@ function makePr(overrides: Partial<PullRequestInfo> & { number: number }): PullR
   const { number, ...rest } = overrides;
   return {
     number,
-    repo: "ton618",
-    fullRepo: "acme/ton618",
+    repo: "galaxia",
+    fullRepo: "acme/galaxia",
     title: `PR #${number}`,
-    url: `https://github.com/acme/ton618/pull/${number}`,
+    url: `https://github.com/acme/galaxia/pull/${number}`,
     state: "open",
     ...rest,
   };

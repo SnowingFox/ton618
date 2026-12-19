@@ -8,7 +8,7 @@ import {
   type PlatformDesktopAuthBridge,
   type PlatformOS,
   type PlatformUpdaterBridge,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8618";
 const DEFAULT_WS_BASE_URL = "ws://127.0.0.1:8618";
@@ -66,7 +66,7 @@ function resolveCssColorToHex(color: string | undefined, isDark: boolean): strin
 }
 
 export function createDesktopPlatformAdapter(): PlatformAdapter {
-  const desktop = typeof window !== "undefined" ? window.ton618Desktop : undefined;
+  const desktop = typeof window !== "undefined" ? window.galaxiaDesktop : undefined;
   const runtimeConfig = desktop?.runtimeConfig;
 
   const daemon: PlatformDaemonBridge | undefined = desktop
@@ -90,7 +90,7 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
 
   const updater: PlatformUpdaterBridge | undefined = desktop
     ? {
-        currentVersion: runtimeConfig?.appVersion ?? "0.2.1",
+        currentVersion: runtimeConfig?.appVersion ?? "0.3.0",
         canInstall: Boolean(runtimeConfig?.isPackaged),
         getStatus: () => desktop.updater.getStatus(),
         onStatusChange: (listener) => desktop.updater.onStatus(listener),

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Search, X } from "lucide-react";
-import { useGatewayStatus, useModels, type ModelCatalogEntry } from "@ton618/core";
+import { useGatewayStatus, useModels, type ModelCatalogEntry } from "@galaxia/core";
 import {
   HarnessLogo,
   ProviderLogo,
@@ -10,7 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   HARNESS_META,
   HARNESS_ORDER,

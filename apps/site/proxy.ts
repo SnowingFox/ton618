@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import { NextResponse, type NextRequest } from "next/server"
-import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
+import { badPathResponse, isDecodablePath } from "@galaxia/ui/lib/bad-path"
 
 /**
  * Two jobs:
@@ -10,12 +10,12 @@ import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
  * 1. Every environment, every path: a path with a malformed percent-escape answers 400 (review
  *    INF-7). Next's router would otherwise throw on it and answer 500 (Cloudflare shows 520).
  *
- * 2. `next dev` only, /api and /ws: the bridge to a local ton618-server below.
+ * 2. `next dev` only, /api and /ws: the bridge to a local galaxia-server below.
  *
- * Dev-only bridge to a local ton618-server, mirroring the Vite proxy in apps/web/vite.config.ts.
+ * Dev-only bridge to a local galaxia-server, mirroring the Vite proxy in apps/web/vite.config.ts.
  *
- * A local-mode server trusts the browser only with the local owner secret (the ton618_ls
- * cookie, or `Authorization: Bearer ton_ls_…`). The Vite dev proxy adds that header to /api
+ * A local-mode server trusts the browser only with the local owner secret (the galaxia_ls
+ * cookie, or `Authorization: Bearer galaxia_ls_…`). The Vite dev proxy adds that header to /api
  * and /ws so `make dev-web` works without the login link; this does the same for `next dev`,
  * so the site, the app and the CLI share one local session. It also rewrites a same-host
  * Origin to the server's origin, which the server's WebSocket/CSRF origin check accepts.
@@ -24,8 +24,9 @@ import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
  * Go server, and the browser authenticates with its own session cookie.
  */
 const DEV = process.env.NODE_ENV === "development"
-const DEV_MOCK = /^(1|true|yes)$/i.test(process.env.TON618_DEV_MOCK?.trim() ?? "")
-const SERVER_URL = (process.env.TON618_SERVER_URL || "http://127.0.0.1:8618").replace(/\/+$/, "")
+// TON-187: the TON618_* names are still read as a fallback (GALAXIA_* wins when both are set).
+const DEV_MOCK = /^(1|true|yes)$/i.test((process.env.GALAXIA_DEV_MOCK ?? process.env.TON618_DEV_MOCK)?.trim() ?? "")
+const SERVER_URL = (process.env.GALAXIA_SERVER_URL || process.env.TON618_SERVER_URL || "http://127.0.0.1:8618").replace(/\/+$/, "")
 
 function isLocalTarget(target: string): boolean {
   try {
@@ -38,16 +39,21 @@ function isLocalTarget(target: string): boolean {
 
 /** Read per request: the server creates the file on first boot, possibly after Next started. */
 function localSecret(): string | undefined {
-  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim()
-  const file = configured
-    ? configured.replace(/^~(?=$|\/)/, homedir())
-    : path.join(homedir(), ".ton618", "local-secret")
-  try {
-    const secret = readFileSync(file, "utf8").trim()
-    return secret.startsWith("ton_ls_") ? secret : undefined
-  } catch {
-    return undefined
+  const configured =
+    process.env.GALAXIA_LOCAL_SECRET_FILE?.trim() || process.env.TON618_LOCAL_SECRET_FILE?.trim()
+  const files = configured
+    ? [configured.replace(/^~(?=$|\/)/, homedir())]
+    : [path.join(homedir(), ".galaxia", "local-secret"), path.join(homedir(), ".ton618", "local-secret")]
+  for (const file of files) {
+    try {
+      const secret = readFileSync(file, "utf8").trim()
+      // Secrets minted before TON-187 start with ton_ls_: still accepted.
+      if (secret.startsWith("galaxia_ls_") || secret.startsWith("ton_ls_")) return secret
+    } catch {
+      // try the next location
+    }
   }
+  return undefined
 }
 
 /** The paths the dev bridge rewrites (the old matcher: /api/:path*, /ws/:path*). */

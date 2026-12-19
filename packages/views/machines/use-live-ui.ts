@@ -15,7 +15,7 @@ export function useNow(intervalMs = 1000, enabled = true): number {
   return now;
 }
 
-const COUNT_PREFIX = "ton618.skeleton-count.";
+const COUNT_PREFIX = "galaxia.skeleton-count.";
 
 function readCount(key: string, fallback: number): number {
   try {

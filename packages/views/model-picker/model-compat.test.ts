@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ModelCatalogEntry } from "@ton618/core";
+import type { ModelCatalogEntry } from "@galaxia/core";
 import {
   filterCompatibleModels,
   findModelEntry,

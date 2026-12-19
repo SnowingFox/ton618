@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { QuestionBlock } from "@ton618/core";
+import type { QuestionBlock } from "@galaxia/core";
 import { QuestionTray, ResolvedQuestionPill } from "./question-tray";
 
 export interface QuestionCardProps {

@@ -11,7 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// TestMigration037ForgetsLinkedAccountNames replays 037: a DM named after the ton618 account its
+// TestMigration037ForgetsLinkedAccountNames replays 037: a DM named after the galaxia account its
 // sender linked ("Local Owner") loses that name, avatar and meta.sender; its log lines lose the
 // copied sender name. A DM with a real Lark name and a group chat are left alone.
 func TestMigration037ForgetsLinkedAccountNames(t *testing.T) {
@@ -23,7 +23,7 @@ func TestMigration037ForgetsLinkedAccountNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteThread(context.Background(), captain.ID) })
-	user, err := d.CreateUser(ctx, protocol.User{Name: "Local Owner " + suffix, Email: "lo-" + suffix + "@example.com", AvatarURL: "https://ton.example/lo.png"})
+	user, err := d.CreateUser(ctx, protocol.User{Name: "Local Owner " + suffix, Email: "lo-" + suffix + "@example.com", AvatarURL: "https://galaxia.example/lo.png"})
 	if err != nil {
 		t.Fatal(err)
 	}

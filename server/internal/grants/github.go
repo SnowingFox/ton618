@@ -218,7 +218,7 @@ func (c *GitHubConnector) ParseResource(raw string) (string, error) {
 }
 
 // starPlaceholder stands in for `*` while a pattern goes through ParseGitHubResource.
-const starPlaceholder = "__ton618_star__"
+const starPlaceholder = "__galaxia_star__"
 
 // NormalizePattern normalizes a grant pattern like a resource, keeping its wildcards:
 // `acme/*`, `github.com/acme/*` and `https://github.com/*/infra` become `repo:acme/*` and

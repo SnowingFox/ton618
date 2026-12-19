@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BrowserTab } from '@ton618/core/protocol';
+import type { BrowserTab } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { defaultScreenshotPath, newestTab } from '../../src/commands/browser';
 import { createTestRuntime } from './helpers';
@@ -30,7 +30,7 @@ const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: Bro
           status: opts.status,
           body: {
             code: 'browser_host_unavailable',
-            error: 'No ton618 desktop app is connected to this server. Open the ton618 desktop app.',
+            error: 'No galaxia desktop app is connected to this server. Open the galaxia desktop app.',
           },
         };
       }
@@ -77,21 +77,21 @@ const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: Bro
       }
       return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
     },
-    { env: opts.env ?? { TON618_THREAD_ID: THREAD } }
+    { env: opts.env ?? { GALAXIA_THREAD_ID: THREAD } }
   );
   return { ...t, execs };
 };
 
 const run = (runtime: ReturnType<typeof setup>['runtime'], ...args: string[]) =>
-  runCli(['node', 'ton', 'browser', ...args], '/repo', runtime);
+  runCli(['node', 'galaxia', 'browser', ...args], '/repo', runtime);
 
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-describe('ton browser', () => {
-  test('commands default to the newest tab of $TON618_THREAD_ID', async () => {
+describe('galaxia browser', () => {
+  test('commands default to the newest tab of $GALAXIA_THREAD_ID', async () => {
     const { runtime, output, execs } = setup();
     expect(await run(runtime, 'snapshot')).toBe(0);
     expect(execs[0]).toMatchObject({ tabId: 'tnewer02', command: 'snapshot' });
@@ -143,7 +143,7 @@ describe('ton browser', () => {
   test('no desktop app connected -> clear message, exit 1', async () => {
     const { runtime, output } = setup({ status: 503 });
     expect(await run(runtime, 'tabs')).toBe(1);
-    expect(output.stderr).toContain('Open the ton618 desktop app');
+    expect(output.stderr).toContain('Open the galaxia desktop app');
   });
 
   test('screenshot writes the PNG to the given path and prints it', async () => {
@@ -166,8 +166,8 @@ describe('ton browser', () => {
 
   test('screenshot without a path goes under the temp dir', () => {
     const p = defaultScreenshotPath('tabc', new Date('2026-12-10T01:02:03.004Z'), {});
-    expect(p).toBe(join(tmpdir(), 'ton618-browser', 'tabc-2026-12-10T01-02-03-004Z.png'));
-    expect(defaultScreenshotPath('t', new Date(0), { TON618_BROWSER_SCREENSHOT_DIR: '/x' })).toStartWith('/x/');
+    expect(p).toBe(join(tmpdir(), 'galaxia-browser', 'tabc-2026-12-10T01-02-03-004Z.png'));
+    expect(defaultScreenshotPath('t', new Date(0), { GALAXIA_BROWSER_SCREENSHOT_DIR: '/x' })).toStartWith('/x/');
   });
 
   test('tabs lists this thread by default and everything with --all', async () => {
@@ -207,13 +207,13 @@ describe('ton browser', () => {
   test('thread without tabs explains how to open one', async () => {
     const { runtime, output } = setup({ tabs: [] });
     expect(await run(runtime, 'snapshot')).toBe(1);
-    expect(output.stderr).toContain('ton browser open <url>');
+    expect(output.stderr).toContain('galaxia browser open <url>');
   });
 
   test('usage errors', async () => {
     const { runtime, output } = setup();
     expect(await run(runtime, 'click')).toBe(1);
-    expect(output.stderr).toContain('Usage: ton browser click <ref>');
+    expect(output.stderr).toContain('Usage: galaxia browser click <ref>');
     expect(await run(runtime, 'nope')).toBe(1);
     expect(output.stderr).toContain('Unknown browser subcommand "nope"');
   });
@@ -225,7 +225,7 @@ describe('ton browser', () => {
 
   test('help browser lists the contract commands', async () => {
     const { runtime, output } = setup();
-    expect(await runCli(['node', 'ton', 'help', 'browser'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'help', 'browser'], '/repo', runtime)).toBe(0);
     for (const cmd of ['browser open <url>', 'browser snapshot', 'browser click <ref>', 'browser fill <ref> <text>', 'browser screenshot [path]', 'browser close [tabId]']) {
       expect(output.stdout).toContain(cmd);
     }

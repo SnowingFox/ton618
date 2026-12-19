@@ -3,7 +3,7 @@ import type {
   BillingPlan,
   BillingUsageReport,
   LedgerEntry,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -11,7 +11,7 @@ import { writeJson, writeLine } from '../cli/ai-output';
 import { withApiHints } from '../cli/api-errors';
 import { oneOf, optInt, optString } from '../cli/args';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import { paint } from '../ui/cloud';
 import {
   formatCount,
@@ -33,7 +33,7 @@ export type BillingCommandOptions = GlobalCliOptions & {
   note?: string | number;
 };
 
-const USAGE = 'ton billing <account|plans|usage|ledger|topup|plan> [...args]';
+const USAGE = 'galaxia billing <account|plans|usage|ledger|topup|plan> [...args]';
 
 const PLAN_IDS: readonly BillingPlan['id'][] = ['free', 'lite', 'pro', 'max', 'enterprise'];
 const GROUP_BY: readonly BillingUsageReport['groupBy'][] = [
@@ -192,7 +192,7 @@ export const formatLedgerText = (
 export const runBillingCommand = async (
   args: string[],
   options: BillingCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -257,7 +257,7 @@ export const runBillingCommand = async (
       case 'topup':
       case 'top-up': {
         if (rest[0] === undefined) {
-          throw new SilentError('Usage: ton billing topup <usd> [--note <text>]');
+          throw new SilentError('Usage: galaxia billing topup <usd> [--note <text>]');
         }
         const amountMicros = parseUsdToMicros(rest[0]);
         const account = await client.topUp({ amountMicros, note: optString(options.note) });
@@ -276,7 +276,7 @@ export const runBillingCommand = async (
       case 'change-plan': {
         const planId = oneOf(optString(rest[0]), PLAN_IDS, 'planId');
         if (!planId) {
-          throw new SilentError(`Usage: ton billing plan <${PLAN_IDS.join('|')}>`);
+          throw new SilentError(`Usage: galaxia billing plan <${PLAN_IDS.join('|')}>`);
         }
         const account = await client.changePlan({ planId });
         if (json) {
@@ -296,7 +296,7 @@ export const runBillingCommand = async (
   });
 };
 
-export const registerBillingCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerBillingCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('billing [...args]', 'Plan, credits, usage, ledger, top-ups')
     .usage(USAGE)

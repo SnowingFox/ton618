@@ -1114,7 +1114,7 @@ func (d *DB) AddFlowStep(ctx context.Context, flowID string, spec FlowStepInput,
 		return err
 	}
 	if _, exists := byKey[key]; exists {
-		return flowInvalid("step %q already exists (use `ton flows step set`)", key)
+		return flowInvalid("step %q already exists (use `galaxia flows step set`)", key)
 	}
 	if err := applyFlowStepsTx(ctx, tx, w, flowID, []FlowStepInput{spec}, false, false); err != nil {
 		return err
@@ -1403,7 +1403,7 @@ func (d *DB) ClaimFlowIdleNudges(ctx context.Context, flowID string, claims []Fl
 	if len(claims) == 0 {
 		return nil, nil
 	}
-	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "galaxia"})
 	tx, w, err := d.beginFlowWrite(ctx, flowID)
 	if err != nil {
 		return nil, err

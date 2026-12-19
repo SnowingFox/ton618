@@ -6,7 +6,7 @@ import {
   type UsageAllowanceCard,
   type UsageSummary,
   type UsageSummarySource,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DropdownMenu,
@@ -19,7 +19,7 @@ import {
   ModelLogo,
   Skeleton,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ChartLegend, StackedColumns } from "../../admin/charts";
 import { AppLink } from "../../navigation";
 import { formatTokenCount } from "./usage-model";
@@ -314,7 +314,7 @@ function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSp
   return [
     {
       id: "billed",
-      label: "Billed by ton618",
+      label: "Billed by galaxia",
       value: formatMicrosCompact(t?.billedMicros),
       caption: official ? "Paid from your workspace credits" : "Cloud charges",
       title:

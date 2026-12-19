@@ -4,7 +4,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   name: 'prs',
   description:
     'Inspect pull requests, view stacked diffs (PR stacks and branch layers), create PRs, restack and land layers',
-  usageText: 'ton prs <list|stack|create|restack|land|track> [...args] [options]',
+  usageText: 'galaxia prs <list|stack|create|restack|land|track> [...args] [options]',
   subcommands: [
     ['prs list [options]', 'List pull requests with state, stack position, checks, branches, and diff'],
     ['prs stack [options]', 'Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew\'s layers'],
@@ -15,10 +15,10 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   ],
   optionGroups: [
     {
-      title: 'Scope (smart default: $TON618_BOT_ID > $TON618_THREAD_ID > $TON618_PROJECT_ID)',
+      title: 'Scope (smart default: $GALAXIA_BOT_ID > $GALAXIA_THREAD_ID > $GALAXIA_PROJECT_ID)',
       options: [
         ['--project <id>', 'Project ID, slug, or name'],
-        ['--bot <id|me>', 'Bot ID, prefix, name, or "me" ($TON618_BOT_ID): PRs of the bot\'s crew threads and issues'],
+        ['--bot <id|me>', 'Bot ID, prefix, name, or "me" ($GALAXIA_BOT_ID): PRs of the bot\'s crew threads and issues'],
         ['--thread <id|me>', 'Thread ID, prefix, or "me"'],
         ['--refresh', 'Bypass cached PR metadata and refresh from GitHub'],
       ],
@@ -32,7 +32,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
         ['--stack-on <prNumber|branch>', 'Stack on an existing PR number (uses its head branch) or branch name'],
         ['--draft', 'Create the pull request as a draft'],
         ['--ready', 'Create the pull request ready for review'],
-        ['--issue <code|id>', 'Link PR to issue and set status to in_review (default: $TON618_ISSUE_CODE)'],
+        ['--issue <code|id>', 'Link PR to issue and set status to in_review (default: $GALAXIA_ISSUE_CODE)'],
       ],
     },
     {
@@ -59,37 +59,37 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Viewing PRs & stacks',
       examples: [
-        ['ton prs list', 'List PRs for the active bot, thread, or project.'],
-        ['ton prs list --bot me', "Inside a bot: your crew's PRs (the same as plain `ton prs list` there)."],
-        ['ton prs stack --project ton618', 'Display stacked PR chains bottom-up with checks and URLs.'],
+        ['galaxia prs list', 'List PRs for the active bot, thread, or project.'],
+        ['galaxia prs list --bot me', "Inside a bot: your crew's PRs (the same as plain `galaxia prs list` there)."],
+        ['galaxia prs stack --project galaxia', 'Display stacked PR chains bottom-up with checks and URLs.'],
       ],
     },
     {
       title: 'Creating & restacking stacked PRs',
       examples: [
-        ['ton prs create --title "Part 2: API handlers" --stack-on 42 --draft --issue TON-12', 'Open a draft PR stacked on PR #42 and link TON-12 (moving it to in_review).'],
-        ['ton prs restack --dry-run', 'Preview the bottom-up rebase plan for the current branch stack.'],
-        ['ton prs restack --base main --push', 'Rebase all open stacks targeting main and force-push with lease.'],
+        ['galaxia prs create --title "Part 2: API handlers" --stack-on 42 --draft --issue TON-12', 'Open a draft PR stacked on PR #42 and link TON-12 (moving it to in_review).'],
+        ['galaxia prs restack --dry-run', 'Preview the bottom-up rebase plan for the current branch stack.'],
+        ['galaxia prs restack --base main --push', 'Rebase all open stacks targeting main and force-push with lease.'],
       ],
     },
     {
       title: 'Layers inside one batch PR',
       examples: [
         ['git switch -c batch/auth origin/main && git push -u origin batch/auth', 'Create the batch branch the layers will land into.'],
-        ["ton threads create --crew --issue TON-21 --worktree --base batch/auth --message '...'", 'Start a crew on a layer of the batch (its parent is recorded).'],
-        ["ton threads create --crew --issue TON-22 --worktree --base <TON-21 branch> --message '...'", 'Start a dependent layer right away, on top of the first.'],
-        ['ton prs stack --bot me', "See every crew's layer: parent, ahead/behind, needs restack."],
-        ['ton prs land ton618/ton-21-auth-api --push', 'Land a finished layer into batch/auth and restack the layers above it.'],
-        ["ton prs create --base main --title 'Auth: API + UI'", 'Open the one PR for the batch from the batch branch.'],
+        ["galaxia threads create --crew --issue TON-21 --worktree --base batch/auth --message '...'", 'Start a crew on a layer of the batch (its parent is recorded).'],
+        ["galaxia threads create --crew --issue TON-22 --worktree --base <TON-21 branch> --message '...'", 'Start a dependent layer right away, on top of the first.'],
+        ['galaxia prs stack --bot me', "See every crew's layer: parent, ahead/behind, needs restack."],
+        ['galaxia prs land galaxia/ton-21-auth-api --push', 'Land a finished layer into batch/auth and restack the layers above it.'],
+        ["galaxia prs create --base main --title 'Auth: API + UI'", 'Open the one PR for the batch from the batch branch.'],
       ],
     },
   ],
   options: [],
   notes: [
-    'Alias: "pr" (e.g. `ton pr ls`, `ton pr stack`, `ton pr restack --dry-run`).',
+    'Alias: "pr" (e.g. `galaxia pr ls`, `galaxia pr stack`, `galaxia pr restack --dry-run`).',
     '`prs create` runs `git push -u origin HEAD` when needed and calls `gh pr create` in the current working directory.',
-    'When `--issue <code|id>` or $TON618_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.',
-    'Layers are git metadata shared by every worktree of a repository: `branch.<name>.ton-parent` (parent branch), `ton-parent-sha` (fork point) and `ton-landed`. They are recorded by `--base` on `ton threads create --crew --worktree` and `ton worktree create`, by `prs create --stack-on`, and by `prs track`.',
+    'When `--issue <code|id>` or $GALAXIA_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.',
+    'Layers are git metadata shared by every worktree of a repository: `branch.<name>.galaxia-parent` (parent branch), `galaxia-parent-sha` (fork point) and `galaxia-landed`. They are recorded by `--base` on `galaxia threads create --crew --worktree` and `galaxia worktree create`, by `prs create --stack-on`, and by `prs track`.',
     '`prs restack` rebases each layer in the worktree that has it checked out (a temporary worktree when none does) and replays only the layer\'s own commits. A layer with uncommitted changes is skipped, with everything above it.',
   ],
 };

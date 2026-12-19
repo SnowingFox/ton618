@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// OfficialRouteID is the route id of models served by the ton618 official gateway.
+// OfficialRouteID is the route id of models served by the galaxia official gateway.
 const OfficialRouteID = "official"
 
 // OfficialSource lists the models of the official gateway (/gateway/official): the built-in
@@ -79,7 +79,7 @@ func (o *OfficialSource) Discover(ctx context.Context, _ node.NodeRuntime, _ str
 	res := &DiscoveryResult{
 		Provider: protocol.DiscoveredProvider{
 			ID:        OfficialRouteID,
-			Name:      "TON 618 Official",
+			Name:      "Galaxia Official",
 			Kind:      "official",
 			RouteKind: protocol.RouteKindOfficial,
 			Source:    "official",

@@ -83,7 +83,7 @@ export class DaemonManager {
 
   /**
    * The background service is used by packaged apps on macOS/Linux (and dev runs that opt in
-   * with TON618_DESKTOP_SERVICE=1, e.g. with a test TON618_SERVICE_LABEL), never by a plain
+   * with GALAXIA_DESKTOP_SERVICE=1, e.g. with a test GALAXIA_SERVICE_LABEL), never by a plain
    * `electron-vite dev` run, which must not take over the computer's real service.
    */
   private serviceAllowed(): boolean {
@@ -94,11 +94,11 @@ export class DaemonManager {
     } catch {
       packaged = false;
     }
-    return (packaged || process.env.TON618_DESKTOP_SERVICE === "1") && this.serviceBinary() !== null;
+    return (packaged || process.env.GALAXIA_DESKTOP_SERVICE === "1") && this.serviceBinary() !== null;
   }
 
   /**
-   * The binary the service runs: a copy at ~/.ton618/bin/ton618-daemon, refreshed from the app
+   * The binary the service runs: a copy at ~/.galaxia/bin/galaxia-daemon, refreshed from the app
    * bundle when it differs. The bundle path is not stable (an AppImage mount disappears when the
    * app quits, a translocated or trashed .app moves), and refreshing the copy is how a desktop
    * update upgrades the service (the daemon restarts on the new file once idle).
@@ -116,12 +116,12 @@ export class DaemonManager {
     if (!packaged) return bundled;
     // A build with its own service label (TON-190) keeps its own copy, so two installed apps of
     // different versions never swap each other's daemon binary.
-    const label = process.env.TON618_SERVICE_LABEL?.trim();
+    const label = process.env.GALAXIA_SERVICE_LABEL?.trim();
     const dir =
       label && label !== SERVICE_LABEL_DEFAULT
-        ? join(homedir(), ".ton618", "bin", label)
-        : join(homedir(), ".ton618", "bin");
-    const stable = join(dir, process.platform === "win32" ? "ton618-daemon.exe" : "ton618-daemon");
+        ? join(homedir(), ".galaxia", "bin", label)
+        : join(homedir(), ".galaxia", "bin");
+    const stable = join(dir, process.platform === "win32" ? "galaxia-daemon.exe" : "galaxia-daemon");
     try {
       const want = readFileSync(bundled);
       let have: Buffer | null = null;
@@ -144,7 +144,7 @@ export class DaemonManager {
       this.stableBinary = stable;
       return stable;
     } catch (err) {
-      console.warn("[ton618:daemon] could not copy ton618-daemon for the service:", err);
+      console.warn("[galaxia:daemon] could not copy galaxia-daemon for the service:", err);
       return null;
     }
   }
@@ -186,11 +186,11 @@ export class DaemonManager {
 
   private findDaemonBinary(): string | null {
     const binName =
-      process.platform === "win32" ? "ton618-daemon.exe" : "ton618-daemon";
+      process.platform === "win32" ? "galaxia-daemon.exe" : "galaxia-daemon";
     const candidates: string[] = [];
 
-    if (process.env.TON618_DAEMON_BIN?.trim()) {
-      candidates.push(process.env.TON618_DAEMON_BIN.trim());
+    if (process.env.GALAXIA_DAEMON_BIN?.trim()) {
+      candidates.push(process.env.GALAXIA_DAEMON_BIN.trim());
     }
     if (process.resourcesPath) {
       candidates.push(join(process.resourcesPath, "bin", binName));
@@ -250,7 +250,7 @@ export class DaemonManager {
   }
 
   /**
-   * Adopt a background service the CLI installed for `wsUrl`'s server (`ton618-daemon pair`):
+   * Adopt a background service the CLI installed for `wsUrl`'s server (`galaxia-daemon pair`):
    * this computer already is a device there, so the desktop must not add a second one or run a
    * second daemon. Starts the service if it was stopped. Returns its node id, or null.
    */
@@ -264,7 +264,7 @@ export class DaemonManager {
     if (!sameServerUrl(report.server, this.resolveTargetWsUrl(wsUrl))) return null;
     // Only a device of the signed-in person (someone else may have paired this computer).
     if (canAdopt && !(await canAdopt(report.nodeId))) return null;
-    // A service someone stopped on purpose (`ton618-daemon stop`) stays stopped; only one that
+    // A service someone stopped on purpose (`galaxia-daemon stop`) stays stopped; only one that
     // was never installed as a service is started here.
     if (!report.serviceStatus.installed) {
       await this.service.start();
@@ -295,7 +295,7 @@ export class DaemonManager {
         if (adopted) return this.getStatus();
       }
       console.warn(
-        `[ton618:daemon] background service not used: ${result.error ?? "unknown error"}`,
+        `[galaxia:daemon] background service not used: ${result.error ?? "unknown error"}`,
       );
       return null;
     }
@@ -407,7 +407,7 @@ export class DaemonManager {
         serverWsUrl: targetUrl,
         binaryFound: false,
         error:
-          "ton618-daemon binary not found. Run `make build-server` to build local binaries.",
+          "galaxia-daemon binary not found. Run `make build-server` to build local binaries.",
       });
     }
 
@@ -415,19 +415,22 @@ export class DaemonManager {
     const hostName = hostname() || "desktop";
     const env: NodeJS.ProcessEnv = { ...process.env };
     // Never pass node tokens on the command line (visible in process listings).
+    // The daemon maps pre-rename TON618_* names (TON-187): never let inherited ones through.
+    delete env.TON618_NODE_TOKEN;
+    delete env.TON618_NODE_ID;
     if (nodeToken) {
-      env.TON618_NODE_TOKEN = nodeToken;
+      env.GALAXIA_NODE_TOKEN = nodeToken;
     } else {
-      delete env.TON618_NODE_TOKEN;
+      delete env.GALAXIA_NODE_TOKEN;
     }
     if (opts.nodeId?.trim()) {
-      env.TON618_NODE_ID = opts.nodeId.trim();
+      env.GALAXIA_NODE_ID = opts.nodeId.trim();
     } else {
-      delete env.TON618_NODE_ID;
+      delete env.GALAXIA_NODE_ID;
     }
     // A device token means this is the computer's device run in-app (fallback): report it.
     if (nodeToken) {
-      env.TON618_NODE_KIND = env.TON618_NODE_KIND || "device";
+      env.GALAXIA_NODE_KIND = env.GALAXIA_NODE_KIND || "device";
     }
 
     const args = ["--server", targetUrl, "--name", hostName];
@@ -499,9 +502,9 @@ export class DaemonManager {
         const error = this.stopping
           ? undefined
           : code != null && code !== 0
-            ? `ton618-daemon exited with code ${code}`
+            ? `galaxia-daemon exited with code ${code}`
             : signal
-              ? `ton618-daemon terminated by ${signal}`
+              ? `galaxia-daemon terminated by ${signal}`
               : undefined;
         this.emit({
           running: false,
@@ -540,7 +543,7 @@ export class DaemonManager {
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (this.stopping || this.child || !this.lastStart) return;
-      console.warn(`[ton618:daemon] restarting ton618-daemon (attempt ${this.restartAttempts})`);
+      console.warn(`[galaxia:daemon] restarting galaxia-daemon (attempt ${this.restartAttempts})`);
       void this.start(opts);
     }, delay);
     this.restartTimer.unref?.();

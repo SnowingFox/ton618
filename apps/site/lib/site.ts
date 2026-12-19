@@ -58,7 +58,7 @@ export const FEATURES: readonly FeatureLink[] = [
   { id: "browser", label: "Embedded browser", blurb: "Agents click through your app" },
   { id: "models", label: "Models & routes", blurb: "Subscriptions, keys, gateways" },
   { id: "connectors", label: "Connectors", blurb: "GitHub, Lark and MCP" },
-  { id: "cli", label: "ton CLI", blurb: "Everything, scriptable" },
+  { id: "cli", label: "galaxia CLI", blurb: "Everything, scriptable" },
   { id: "apps", label: "Desktop & phone", blurb: "Desktop, web and phone" },
 ] as const
 

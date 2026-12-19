@@ -16,14 +16,14 @@ import (
 )
 
 // Live provider tests against a real E2B-compatible endpoint. They run only with
-// TON618_E2B_LIVE=1 and the official SDK variables (E2B_API_KEY, E2B_API_URL, E2B_SANDBOX_URL,
-// E2B_DOMAIN, E2B_MEMORY_SNAPSHOTS), plus TON618_E2B_CA_FILE and TON618_E2B_TEMPLATE (base
+// GALAXIA_E2B_LIVE=1 and the official SDK variables (E2B_API_KEY, E2B_API_URL, E2B_SANDBOX_URL,
+// E2B_DOMAIN, E2B_MEMORY_SNAPSHOTS), plus GALAXIA_E2B_CA_FILE and GALAXIA_E2B_TEMPLATE (base
 // template, default "base"). They log request ids and timings only, never endpoint URLs or
 // keys. Every sandbox and snapshot they create is removed; a final List by scope checks that
 // nothing is left behind.
 //
 //	set -a; . ./e2b.env; set +a
-//	TON618_E2B_LIVE=1 go test ./internal/sandbox/providers/e2b/ -run Live -v -count=1 -timeout 15m
+//	GALAXIA_E2B_LIVE=1 go test ./internal/sandbox/providers/e2b/ -run Live -v -count=1 -timeout 15m
 
 type liveEnv struct {
 	t      *testing.T
@@ -44,10 +44,10 @@ func liveRand(n int) string {
 
 func newLiveEnv(t *testing.T) *liveEnv {
 	t.Helper()
-	if os.Getenv("TON618_E2B_LIVE") != "1" || strings.TrimSpace(os.Getenv("E2B_API_KEY")) == "" {
-		t.Skip("live E2B test: set TON618_E2B_LIVE=1 and the E2B_* variables")
+	if os.Getenv("GALAXIA_E2B_LIVE") != "1" || strings.TrimSpace(os.Getenv("E2B_API_KEY")) == "" {
+		t.Skip("live E2B test: set GALAXIA_E2B_LIVE=1 and the E2B_* variables")
 	}
-	tpl := strings.TrimSpace(os.Getenv("TON618_E2B_TEMPLATE"))
+	tpl := strings.TrimSpace(os.Getenv("GALAXIA_E2B_TEMPLATE"))
 	if tpl == "" {
 		tpl = "base"
 	}
@@ -57,9 +57,9 @@ func newLiveEnv(t *testing.T) *liveEnv {
 		SandboxURL:      strings.TrimSpace(os.Getenv("E2B_SANDBOX_URL")),
 		Domain:          strings.TrimSpace(os.Getenv("E2B_DOMAIN")),
 		MemorySnapshots: strings.TrimSpace(os.Getenv("E2B_MEMORY_SNAPSHOTS")),
-		CAFile:          strings.TrimSpace(os.Getenv("TON618_E2B_CA_FILE")),
+		CAFile:          strings.TrimSpace(os.Getenv("GALAXIA_E2B_CA_FILE")),
 		Template:        tpl,
-		UserAgent:       "ton618-live-test",
+		UserAgent:       "galaxia-live-test",
 	})
 	if err != nil {
 		t.Fatalf("driver config: %v", err) // config errors name the variable, not its value
@@ -79,7 +79,7 @@ func (e *liveEnv) create(t *testing.T, label, fromSnapshot string, timeout time.
 	}
 	spec := sandbox.CreateSpec{Key: "sbx_" + liveRand(8), Template: e.tpl, FromSnapshot: fromSnapshot, Size: liveLarge,
 		Timeout: timeout, OnTimeout: onTimeout, PausedRetention: time.Hour,
-		Metadata: map[string]string{"ton618.scope": e.scope, "ton618.test": label}}
+		Metadata: map[string]string{"ton618.scope": e.scope, "galaxia.test": label}}
 	t0 := time.Now()
 	conn, info, res, err := e.d.Create(context.Background(), meta, spec)
 	el := time.Since(t0)
@@ -191,7 +191,7 @@ func TestLiveE2B(t *testing.T) {
 			t.Fatalf("exec: exit=%d stdout=%q stderr=%q", r.ExitCode, r.Stdout, r.Stderr)
 		}
 		t.Logf("exec runs as %q", lines[2])
-		r = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`echo "$TON618_X"; pwd`), Env: map[string]string{"TON618_X": "y z"}, Cwd: "/tmp"})
+		r = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`echo "$GALAXIA_X"; pwd`), Env: map[string]string{"GALAXIA_X": "y z"}, Cwd: "/tmp"})
 		if r.ExitCode != 0 || strings.TrimSpace(r.Stdout) != "y z\n/tmp" {
 			t.Fatalf("env/cwd: exit=%d stdout=%q stderr=%q", r.ExitCode, r.Stdout, r.Stderr)
 		}
@@ -212,17 +212,17 @@ func TestLiveE2B(t *testing.T) {
 		if strings.TrimSpace(r.Stdout) != "running" {
 			t.Fatalf("background process not running: %q %q", r.Stdout, r.Stderr)
 		}
-		// Where can a turn write? /workspace (ton618's checkout root) or the home dir.
+		// Where can a turn write? /workspace (galaxia's checkout root) or the home dir.
 		r = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`if mkdir -p /workspace 2>/dev/null && [ -w /workspace ]; then echo workspace; else echo "home:$HOME"; fi`)})
 		t.Logf("writable root as user: %s", strings.TrimSpace(r.Stdout))
-		r = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`command -v git node python3 ton618-daemon || true`)})
+		r = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`command -v git node python3 galaxia-daemon || true`)})
 		t.Logf("tools: %s", strings.ReplaceAll(strings.TrimSpace(r.Stdout), "\n", " "))
 	})
 	if main.Ref == "" {
 		t.Fatal("no sandbox; stopping")
 	}
 
-	snapName := "ton618-smoke-" + liveRand(4) + ":main"
+	snapName := "galaxia-smoke-" + liveRand(4) + ":main"
 	var snapRef string
 	t.Run("3_snapshot_and_start_from_it", func(t *testing.T) {
 		r := e.exec(t, main, sandbox.ExecSpec{Cmd: sh(`mkdir -p "$HOME/proj" && echo marker-1 > "$HOME/proj/marker" && cat "$HOME/proj/marker"`)})
@@ -308,7 +308,7 @@ func TestLiveE2B(t *testing.T) {
 	t.Run("4b_delete_one_branch_keeps_the_others", func(t *testing.T) {
 		// Snapshot names are <repo>:<branch>; expiring one branch must not delete the repo's
 		// other branches (DELETE /templates/{id} removes every tag of a name).
-		name := "ton618-smoke-" + liveRand(4)
+		name := "galaxia-smoke-" + liveRand(4)
 		e.exec(t, main, sandbox.ExecSpec{Cmd: sh(`echo branch-main > "$HOME/proj/marker"`)})
 		mainRef, _, err := e.d.CreateSnapshot(context.Background(), e.meta(), main, sandbox.SnapshotSpec{Name: name + ":main"})
 		if err != nil {

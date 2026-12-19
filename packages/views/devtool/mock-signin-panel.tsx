@@ -1,11 +1,11 @@
 import * as React from "react";
-import { useAuthProviders, useDevAuthLogin, useDevPersonas, type DevPersona } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+import { useAuthProviders, useDevAuthLogin, useDevPersonas, type DevPersona } from "@galaxia/core";
+import { Skeleton, cn } from "@galaxia/ui";
 import { mockLandingRoute } from "./folders";
 
 /**
  * Developer mock sign-in on /signin: a separated, dashed section with the preset personas.
- * Renders nothing unless the server reports devAuth (TON618_DEV_AUTH, `make dev-mock`), so real
+ * Renders nothing unless the server reports devAuth (GALAXIA_DEV_AUTH, `make dev-mock`), so real
  * deployments never show it. Mounted from signin-page.tsx.
  */
 export function MockSignInPanel({ className }: { className?: string }): React.JSX.Element | null {
@@ -52,7 +52,7 @@ export function MockSignInPanel({ className }: { className?: string }): React.JS
         <span className="text-caption font-medium text-foreground">Developer mock sign-in</span>
       </div>
       <p className="text-micro text-muted-foreground-2">
-        Local only. Mock users live in @mock.ton618.test and are never real accounts.
+        Local only. Mock users live in @mock.galaxia.test and are never real accounts.
       </p>
       {personas.isLoading ? (
         <div className="grid grid-cols-2 gap-1.5" aria-hidden="true">

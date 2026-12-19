@@ -27,7 +27,7 @@ import {
   type LocalSkillCandidate,
   type MCPServerScope,
   type MCPTransport,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Badge,
   Button,
@@ -52,7 +52,7 @@ import {
   Switch,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 
 /** Tooltip on a control a member can see but not use (same copy as the note). */
@@ -517,7 +517,7 @@ export function McpSettings(): React.JSX.Element {
               <DialogTitle>Import Local Skills &amp; MCP</DialogTitle>
               <DialogDescription>
                 Scan ~/.claude, ~/.codex, and ~/.agents on this device and sync selected
-                items into TON 618.
+                items into Galaxia.
               </DialogDescription>
             </DialogHeader>
 
@@ -525,7 +525,7 @@ export function McpSettings(): React.JSX.Element {
               <div className="flex flex-col gap-3 rounded-md border-[0.5px] border-border-1 bg-section p-4">
                 <div className="flex items-center gap-2 text-caption text-muted-foreground-1">
                   <DotGridLoader size={12} label="Scanning local folders" />
-                  <span className="ton-shimmer">
+                  <span className="galaxia-shimmer">
                     Scanning ~/.claude, ~/.codex, and ~/.agents…
                   </span>
                 </div>
@@ -543,7 +543,7 @@ export function McpSettings(): React.JSX.Element {
                   <Badge variant="secondary">Desktop only</Badge>
                 </div>
                 <p className="text-caption leading-relaxed text-muted-foreground-2">
-                  Open this workspace in TON 618 Desktop to scan{" "}
+                  Open this workspace in Galaxia Desktop to scan{" "}
                   <code className="font-mono text-foreground">~/.claude</code>,{" "}
                   <code className="font-mono text-foreground">~/.codex</code>, and{" "}
                   <code className="font-mono text-foreground">~/.agents</code> and import

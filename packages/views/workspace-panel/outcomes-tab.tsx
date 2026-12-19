@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronLeft, ChevronRight, Target } from "lucide-react";
-import { isOpenOutcome, useOutcome, useOutcomes, type Outcome } from "@ton618/core";
-import { Button, Skeleton, cn } from "@ton618/ui";
+import { isOpenOutcome, useOutcome, useOutcomes, type Outcome } from "@galaxia/core";
+import { Button, Skeleton, cn } from "@galaxia/ui";
 import { OutcomeCard, OutcomeCardSkeleton } from "../outcomes/outcome-card";
 import { OutcomeDetailSkeleton, OutcomeDetailView } from "../outcomes/outcome-detail";
 import { useOutcomeActionHandler } from "../outcomes/outcome-actions";

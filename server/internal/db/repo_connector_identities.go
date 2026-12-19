@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// ConnectorIdentity links a sender of an external chat app (a Lark open_id) to a ton618 user.
+// ConnectorIdentity links a sender of an external chat app (a Lark open_id) to a galaxia user.
 type ConnectorIdentity struct {
 	ID           string
 	ConnectorID  string
@@ -45,7 +45,7 @@ var ErrBindTokenUsed = errors.New("this link was already used or has expired")
 // link was sent to (TON-131).
 var ErrBindSenderMismatch = errors.New("this link was sent to a different account")
 
-// ErrIdentityLinkedElsewhere is returned when the sender is already linked to another ton618
+// ErrIdentityLinkedElsewhere is returned when the sender is already linked to another galaxia
 // user: a link is never moved to someone else; the current link has to be removed first.
 var ErrIdentityLinkedElsewhere = errors.New("this account is already linked to someone else")
 

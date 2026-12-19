@@ -9,7 +9,7 @@ import {
   type DiffColorPalette,
   type DiffViewMode,
   type ThemeMode,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -17,7 +17,7 @@ import {
   SettingsRow,
   SettingsSection,
   Slider,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { SettingsPageHeader } from "./settings-page-header";
 
 const MODE_OPTIONS: readonly {

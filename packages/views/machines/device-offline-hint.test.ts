@@ -15,27 +15,27 @@ describe("deviceOfflineHint (TON-143)", () => {
     ).toBeNull();
   });
 
-  test("a CLI device says ton618-daemon start", () => {
+  test("a CLI device says galaxia-daemon start", () => {
     const hint = deviceOfflineHint(
       { online: false, kind: "device", runsAs: "service", lastSeenAt: ago(2 * 3_600_000) },
       now,
     );
-    expect(hint?.fix).toBe("ton618-daemon start");
+    expect(hint?.fix).toBe("galaxia-daemon start");
     expect(hint?.text.startsWith("Offline · last seen ")).toBe(true);
-    expect(hint?.text.endsWith("run ton618-daemon start on it")).toBe(true);
+    expect(hint?.text.endsWith("run galaxia-daemon start on it")).toBe(true);
   });
 
-  test("a desktop device says Open Ton618; pool hosts never do", () => {
+  test("a desktop device says Open Galaxia; pool hosts never do", () => {
     const desk = deviceOfflineHint({ online: false, kind: "device", runsAs: "desktop", lastSeenAt: ago(86_400_000) }, now);
-    expect(desk?.fix).toBe("Open Ton618");
-    expect(desk?.text.endsWith("Open Ton618 on it")).toBe(true);
+    expect(desk?.fix).toBe("Open Galaxia");
+    expect(desk?.text.endsWith("Open Galaxia on it")).toBe(true);
     const pool = deviceOfflineHint({ online: false, kind: "pool", runsAs: "desktop", lastSeenAt: ago(86_400_000) }, now);
-    expect(pool?.fix).toBe("ton618-daemon start");
+    expect(pool?.fix).toBe("galaxia-daemon start");
   });
 
   test("never seen: no last-seen part", () => {
     const hint = deviceOfflineHint({ online: false, kind: "device" }, now);
-    expect(hint?.text).toBe("Offline · run ton618-daemon start on it");
-    expect(hint?.detail).toBe("run ton618-daemon start on it");
+    expect(hint?.text).toBe("Offline · run galaxia-daemon start on it");
+    expect(hint?.detail).toBe("run galaxia-daemon start on it");
   });
 });

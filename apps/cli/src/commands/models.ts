@@ -7,7 +7,7 @@ import type {
   QuotaStatus,
   UsageAnalyticsResponse,
   UsageRange,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -16,7 +16,7 @@ import { SilentError } from '../errors';
 import {
   resolveTargetId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import {
   formatCost,
@@ -114,7 +114,7 @@ export const formatQuotasText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (quotas.length === 0) {
-    return `${bold('Quotas (0):')}\n  (no quota data — run \`ton quotas --probe\` to probe)`;
+    return `${bold('Quotas (0):')}\n  (no quota data — run \`galaxia quotas --probe\` to probe)`;
   }
 
   const rows = quotas.map((q) => {
@@ -243,7 +243,7 @@ export const formatMcpListText = (
 
 export const registerTelemetryCommands = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command('models', 'List available models across routes and harnesses')
@@ -308,7 +308,7 @@ export const registerTelemetryCommands = (
 
       if (sub && sub !== 'list' && sub !== 'ls') {
         throw new SilentError(
-          `Unknown providers subcommand "${sub}". Usage: ton providers [list|discover]`
+          `Unknown providers subcommand "${sub}". Usage: galaxia providers [list|discover]`
         );
       }
 

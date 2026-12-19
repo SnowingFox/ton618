@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// TON-200: TON618_OFFICIAL_ROUTES=off hides Official; unset or anything else keeps it.
+// TON-200: GALAXIA_OFFICIAL_ROUTES=off hides Official; unset or anything else keeps it.
 func TestOfficialRoutesOff(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"": false, "on": false, "true": false, "1": false, "garbage": false,
@@ -12,12 +12,12 @@ func TestOfficialRoutesOff(t *testing.T) {
 			t.Errorf("OfficialRoutesOff(%q) = %v, want %v", raw, got, want)
 		}
 	}
-	t.Setenv("TON618_OFFICIAL_ROUTES", "")
+	t.Setenv("GALAXIA_OFFICIAL_ROUTES", "")
 	if Load().OfficialRoutesOff {
 		t.Fatal("default must keep Official on")
 	}
-	t.Setenv("TON618_OFFICIAL_ROUTES", "off")
+	t.Setenv("GALAXIA_OFFICIAL_ROUTES", "off")
 	if !Load().OfficialRoutesOff {
-		t.Fatal("TON618_OFFICIAL_ROUTES=off was not read")
+		t.Fatal("GALAXIA_OFFICIAL_ROUTES=off was not read")
 	}
 }

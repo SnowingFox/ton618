@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { createStore, useStore, type StoreApi } from "zustand";
-import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
+import { mountHeadless, useHeadlessReactRoot } from "@galaxia/ui/lib/headless-react-root";
 import { useStaleTurn } from "./use-stale-turn";
 
 /*

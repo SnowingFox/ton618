@@ -72,15 +72,20 @@ func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string,
 	existing, exists := t.activeTasks[callID]
 	if !exists {
 		task := &protocol.BackgroundTask{
-			ID:           callID,
-			TaskID:       callID,
-			ThreadID:     t.req.ThreadID,
-			TurnID:       t.req.TurnID,
-			CallID:       callID,
-			Kind:         info.Kind,
-			Title:        info.Title,
-			Role:         info.Role,
-			Model:        firstNonEmpty(info.Model, func() string { if info.Kind == protocol.BackgroundTaskSubagent { return t.req.Model }; return "" }()),
+			ID:       callID,
+			TaskID:   callID,
+			ThreadID: t.req.ThreadID,
+			TurnID:   t.req.TurnID,
+			CallID:   callID,
+			Kind:     info.Kind,
+			Title:    info.Title,
+			Role:     info.Role,
+			Model: firstNonEmpty(info.Model, func() string {
+				if info.Kind == protocol.BackgroundTaskSubagent {
+					return t.req.Model
+				}
+				return ""
+			}()),
 			Harness:      protocol.HarnessClaudeCode,
 			Status:       protocol.BackgroundTaskRunning,
 			LiveActivity: info.LiveActivity,
@@ -277,14 +282,19 @@ func (t *claudeActiveTurn) handleTaskToolResult(
 	t.stateMu.Unlock()
 
 	t.cb.emit(protocol.StreamEvent{
-		Type:        "task_completed",
-		TurnID:      t.req.TurnID,
-		BlockID:     "task-" + taskID,
-		TaskID:      taskID,
-		CallID:      callID,
-		Status:      string(finalStatus),
-		Summary:     summaryText,
-		Output:      func() string { if finalStatus == protocol.BackgroundTaskStopped && isError { return "" }; return outputText }(),
+		Type:    "task_completed",
+		TurnID:  t.req.TurnID,
+		BlockID: "task-" + taskID,
+		TaskID:  taskID,
+		CallID:  callID,
+		Status:  string(finalStatus),
+		Summary: summaryText,
+		Output: func() string {
+			if finalStatus == protocol.BackgroundTaskStopped && isError {
+				return ""
+			}
+			return outputText
+		}(),
 		Error:       errText,
 		CompletedAt: completedAt,
 	})
@@ -1166,15 +1176,20 @@ func (t *claudeActiveTurn) upsertSystemTaskStart(
 	}
 
 	task := &protocol.BackgroundTask{
-		ID:           canonID,
-		TaskID:       canonID,
-		ThreadID:     t.req.ThreadID,
-		TurnID:       t.req.TurnID,
-		CallID:       callID,
-		Kind:         kind,
-		Title:        title,
-		Role:         role,
-		Model:        firstNonEmpty(model, func() string { if kind == protocol.BackgroundTaskSubagent { return t.req.Model }; return "" }()),
+		ID:       canonID,
+		TaskID:   canonID,
+		ThreadID: t.req.ThreadID,
+		TurnID:   t.req.TurnID,
+		CallID:   callID,
+		Kind:     kind,
+		Title:    title,
+		Role:     role,
+		Model: firstNonEmpty(model, func() string {
+			if kind == protocol.BackgroundTaskSubagent {
+				return t.req.Model
+			}
+			return ""
+		}()),
 		Harness:      protocol.HarnessClaudeCode,
 		Status:       protocol.BackgroundTaskRunning,
 		LiveActivity: liveAct,

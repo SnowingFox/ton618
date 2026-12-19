@@ -1,6 +1,6 @@
 import * as React from "react";
 import { CircleDollarSign, MoreHorizontal, Repeat, Target } from "lucide-react";
-import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@ton618/core";
+import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -13,7 +13,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { decisionPrimary } from "./decision-primary";
 import { formatBudgetShape, formatMetricNumber, formatUsd, metricUnitSuffix } from "./outcome-model";
 

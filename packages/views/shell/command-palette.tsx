@@ -33,7 +33,7 @@ import {
   useWhoAmI,
   type HarnessId,
   type ThemeMode,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Command,
@@ -49,7 +49,7 @@ import {
   HarnessLogo,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";

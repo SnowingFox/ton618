@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS external_conversation_messages (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES external_conversations(id) ON DELETE CASCADE,
     direction       TEXT NOT NULL CHECK (direction IN ('in', 'out')),
-    -- external (a person in the chat) | bot (the captain) | owner (sent from ton618) | connector (a notice)
+    -- external (a person in the chat) | bot (the captain) | owner (sent from galaxia) | connector (a notice)
     sender_kind     TEXT NOT NULL DEFAULT 'external',
     sender_id       TEXT NOT NULL DEFAULT '',
     sender_name     TEXT NOT NULL DEFAULT '',

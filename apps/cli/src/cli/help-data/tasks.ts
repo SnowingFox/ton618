@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const TASKS_GROUP_COMMAND: HelpCommand = {
   name: 'tasks',
   description: 'Inspect and stop background subagent/shell tasks across the fleet',
-  usageText: 'ton tasks <list|stop> [...args] [options]',
+  usageText: 'galaxia tasks <list|stop> [...args] [options]',
   subcommands: [
     ['tasks list [--thread <id>] [--all]', 'List active tasks across the fleet (or all tasks for one thread)'],
     ['tasks stop <threadId> <taskId>', 'Stop a running background task on a thread'],
@@ -16,9 +16,9 @@ export const TASKS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Background tasks',
       examples: [
-        ['ton tasks list', 'List all active background subagents and shell monitors across the workspace.'],
-        ['ton tasks list --thread 6fabdd86 --all', 'Inspect every task (running & finished) on one thread.'],
-        ['ton tasks stop 6fabdd86 bbdiq097y', 'Stop a running or stuck background task.'],
+        ['galaxia tasks list', 'List all active background subagents and shell monitors across the workspace.'],
+        ['galaxia tasks list --thread 6fabdd86 --all', 'Inspect every task (running & finished) on one thread.'],
+        ['galaxia tasks stop 6fabdd86 bbdiq097y', 'Stop a running or stuck background task.'],
       ],
     },
   ],
@@ -28,7 +28,7 @@ export const TASKS_GROUP_COMMAND: HelpCommand = {
 export const JOBS_HELP_COMMAND: HelpCommand = {
   name: 'jobs',
   description: 'List server background jobs (harness installations)',
-  usageText: 'ton jobs [list] [options]',
+  usageText: 'galaxia jobs [list] [options]',
   options: [
     ['--running', 'Show only currently running jobs'],
     ['--logs', 'Include recent job log lines'],
@@ -37,8 +37,8 @@ export const JOBS_HELP_COMMAND: HelpCommand = {
     {
       title: 'Inspecting server jobs',
       examples: [
-        ['ton jobs', 'List recent background jobs with progress and stage.'],
-        ['ton jobs --running --logs', 'Show in-progress jobs and their latest log output.'],
+        ['galaxia jobs', 'List recent background jobs with progress and stage.'],
+        ['galaxia jobs --running --logs', 'Show in-progress jobs and their latest log output.'],
       ],
     },
   ],

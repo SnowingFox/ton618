@@ -136,7 +136,7 @@ export function SetupState({
         className={cn(
           "shrink-0 truncate",
           busy
-            ? "ton-shimmer"
+            ? "galaxia-shimmer"
             : state === "error" || state === "connected"
               ? "text-foreground/85"
               : "text-muted-foreground-1"

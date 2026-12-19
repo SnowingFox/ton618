@@ -279,7 +279,7 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
       },
     }),
     {
-      name: "ton618.thread-interactions",
+      name: "galaxia.thread-interactions",
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state) => ({
         // Messages waiting as "Next step" must survive a page reload.

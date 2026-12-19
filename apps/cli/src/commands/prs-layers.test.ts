@@ -45,7 +45,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** main <- batch <- l1 <- l2 <- l3, each layer in its own worktree, parents recorded via `ton prs track`. */
+/** main <- batch <- l1 <- l2 <- l3, each layer in its own worktree, parents recorded via `galaxia prs track`. */
 const makeStack = async () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'ton-layers-')));
   dirs.push(base);
@@ -57,7 +57,7 @@ const makeStack = async () => {
 
   const run = async (cwd: string, ...args: string[]) => {
     const ctx = createTestRuntime(() => ({ status: 404, body: {} }), { cwd, runGit: realGit });
-    const code = await runCli(['node', 'ton', ...args], cwd, ctx.runtime);
+    const code = await runCli(['node', 'galaxia', ...args], cwd, ctx.runtime);
     return { code, out: stripAnsi(ctx.output.stdout), err: stripAnsi(ctx.output.stderr) };
   };
 
@@ -78,14 +78,27 @@ const makeStack = async () => {
 // bun's 5 s default (TON-130 F7).
 const GIT_TEST_TIMEOUT_MS = 60_000;
 
-describe('ton prs branch-chain layers', () => {
+describe('galaxia prs branch-chain layers', () => {
   test('parseLayerConfig reads parent, parent sha and landed keys', () => {
     const m = parseLayerConfig(
-      'branch.feat/a.ton-parent main\nbranch.feat/a.ton-parent-sha abc\nbranch.feat/b.ton-landed feat/a\nbranch.x.remote origin\n'
+      'branch.feat/a.galaxia-parent main\nbranch.feat/a.galaxia-parent-sha abc\nbranch.feat/b.galaxia-landed feat/a\nbranch.x.remote origin\n'
     );
     expect(m.get('feat/a')).toEqual({ parent: 'main', parentSha: 'abc' });
     expect(m.get('feat/b')).toEqual({ landedInto: 'feat/a' });
     expect(m.has('x')).toBe(false);
+  });
+
+  test('parseLayerConfig still reads pre-rename ton-* keys, and the galaxia-* key wins', () => {
+    // TON-187: branches stacked before the rename only carry the ton-* keys.
+    const legacy = parseLayerConfig(
+      'branch.old/a.ton-parent main\nbranch.old/a.ton-parent-sha abc\nbranch.old/b.ton-landed old/a\n'
+    );
+    expect(legacy.get('old/a')).toEqual({ parent: 'main', parentSha: 'abc' });
+    expect(legacy.get('old/b')).toEqual({ landedInto: 'old/a' });
+    const both = parseLayerConfig(
+      'branch.mix.ton-parent main\nbranch.mix.galaxia-parent batch\nbranch.mix.ton-landed old\nbranch.mix.galaxia-landed new\n'
+    );
+    expect(both.get('mix')).toEqual({ parent: 'batch', landedInto: 'new' });
   });
 
   test('computeLayerRestackPlan walks the chain bottom-up and skips landed layers', () => {
@@ -163,8 +176,8 @@ describe('ton prs branch-chain layers', () => {
     expect(land1.code).toBe(0);
     expect(land1.out).toContain('Landed l1 into batch/x (fast-forward)');
     expect(land1.out).toContain('Re-parented onto batch/x and restacked:');
-    expect(git(repo, 'config', '--get', 'branch.l2.ton-parent')).toBe('batch/x');
-    expect(git(repo, 'config', '--get', 'branch.l1.ton-landed')).toBe('batch/x');
+    expect(git(repo, 'config', '--get', 'branch.l2.galaxia-parent')).toBe('batch/x');
+    expect(git(repo, 'config', '--get', 'branch.l1.galaxia-landed')).toBe('batch/x');
 
     const land2 = await run(wt.l2!, 'prs', 'land', '--squash', '--message', 'Layer 2');
     expect(land2.code).toBe(0);
@@ -204,7 +217,7 @@ describe('ton prs branch-chain layers', () => {
     expect(dry.out).toBe('Would land l1 into batch/x (fast-forward). Then re-parent and restack: l2.\n');
   }, GIT_TEST_TIMEOUT_MS);
 
-  test('`ton prs stack --bot` shows crew layers from the server', async () => {
+  test('`galaxia prs stack --bot` shows crew layers from the server', async () => {
     const BOT = '22222222-2222-4222-8222-222222222222';
     const ctx = createTestRuntime(({ path }) => {
       if (path === `/api/bots/${BOT}/prs`) return { body: { botId: BOT, pullRequests: [] } };
@@ -221,7 +234,7 @@ describe('ton prs branch-chain layers', () => {
       }
       return { status: 404, body: {} };
     });
-    expect(await runCli(['node', 'ton', 'prs', 'stack', '--bot', BOT], '/repo', ctx.runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'stack', '--bot', BOT], '/repo', ctx.runtime)).toBe(0);
     const out = stripAnsi(ctx.output.stdout);
     expect(out).toContain('Branch stack on batch/x (2 layers):');
     expect(out).toContain('└─ feat/api  3 ahead · up to date · TH-7 running');

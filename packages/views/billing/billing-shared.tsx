@@ -15,7 +15,7 @@ import {
   type LedgerEntry,
   type PlatformAdapter,
   type Workspace,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -40,7 +40,7 @@ import {
   cn,
   toast,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   LEDGER_SOURCE_LABEL,
   MIN_TOPUP_MICROS,

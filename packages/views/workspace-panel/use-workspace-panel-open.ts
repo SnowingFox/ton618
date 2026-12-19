@@ -1,5 +1,5 @@
 import * as React from "react";
-import { resolveBotWorkspacePanelOpen, useShellStore } from "@ton618/core";
+import { resolveBotWorkspacePanelOpen, useShellStore } from "@galaxia/core";
 import type { ThreadLayout } from "../thread/use-thread-layout";
 
 export interface WorkspacePanelOpenState {

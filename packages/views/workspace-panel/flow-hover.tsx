@@ -8,8 +8,8 @@ import {
   type FlowStepThreadRef,
   type PullRequestInfo,
   type ThreadStatus,
-} from "@ton618/core";
-import { DotGridLoader, DurationRoll, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { DotGridLoader, DurationRoll, cn } from "@galaxia/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { IssueStatusGlyph, ThreadEntityChip } from "../entities";
 import { prChecksMeta, prStateMeta } from "../git/pr-badge";

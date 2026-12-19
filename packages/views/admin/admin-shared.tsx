@@ -8,7 +8,7 @@ import {
   TextShimmer,
   ViewTabs,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { AppLink } from "../navigation";
 import { machineStatusMeta, shortId, type MachineTone } from "./admin-format";
 
@@ -27,7 +27,7 @@ export function useNow(ms = 1000, enabled = true): number {
 }
 
 // ---------------------------------------------------------------------------
-// View switch (ranges, filters): hairline view chips (TON-171, ViewTabs from @ton618/ui)
+// View switch (ranges, filters): hairline view chips (TON-171, ViewTabs from @galaxia/ui)
 // ---------------------------------------------------------------------------
 
 export function Segmented<T extends string>({

@@ -28,7 +28,7 @@ describe("SetupState", () => {
     expect(isSetupStateBusy("connected")).toBe(false)
     const html = renderToStaticMarkup(React.createElement(SetupState, { state: "detecting" }))
     expect(html).toContain('data-slot="dot-grid-loader"')
-    expect(html).toContain("ton-shimmer")
+    expect(html).toContain("galaxia-shimmer")
     expect(html).toContain(SETUP_STATE_LABELS.detecting)
   })
 

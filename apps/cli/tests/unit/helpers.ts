@@ -1,8 +1,8 @@
-import { Ton618ApiClient } from '@ton618/core/api';
+import { GalaxiaApiClient } from '@galaxia/core/api';
 import {
-  createTonCommandRuntime,
-  type TonCommandRuntime,
-  type TonCommandRuntimeOverrides,
+  createGalaxiaCommandRuntime,
+  type GalaxiaCommandRuntime,
+  type GalaxiaCommandRuntimeOverrides,
 } from '../../src/runtime';
 
 export type CapturedOutput = {
@@ -21,14 +21,14 @@ export type MockRouteHandler = (
 ) => { status?: number; body?: unknown } | Response;
 
 /**
- * Create a test runtime with an in-memory HTTP router backing `Ton618ApiClient`
+ * Create a test runtime with an in-memory HTTP router backing `GalaxiaApiClient`
  * and captured stdout/stderr streams (zero network traffic, deterministic clock).
  */
 export const createTestRuntime = (
   handler: MockRouteHandler,
-  overrides: TonCommandRuntimeOverrides = {}
+  overrides: GalaxiaCommandRuntimeOverrides = {}
 ): {
-  runtime: TonCommandRuntime;
+  runtime: GalaxiaCommandRuntime;
   output: CapturedOutput;
   requests: Array<{ method: string; path: string; query: string; body?: unknown }>;
 } => {
@@ -84,13 +84,13 @@ export const createTestRuntime = (
     });
   }) as typeof globalThis.fetch;
 
-  const baseUrl = overrides.env?.TON618_API_URL ?? 'http://127.0.0.1:8618';
-  const client = new Ton618ApiClient({
+  const baseUrl = overrides.env?.GALAXIA_API_URL ?? 'http://127.0.0.1:8618';
+  const client = new GalaxiaApiClient({
     baseUrl,
     fetch: mockFetch,
   });
 
-  const runtime = createTonCommandRuntime('/repo', {
+  const runtime = createGalaxiaCommandRuntime('/repo', {
     env: {},
     isTTY: false,
     now: () => new Date('2026-12-10T00:00:00.000Z'),
@@ -103,7 +103,7 @@ export const createTestRuntime = (
       output.stderr += chunk;
     },
     createClient: (opts) =>
-      new Ton618ApiClient({
+      new GalaxiaApiClient({
         baseUrl: opts?.apiUrl?.trim() || baseUrl,
         fetch: mockFetch,
         getAuthToken: opts?.token ? () => opts.token : undefined,

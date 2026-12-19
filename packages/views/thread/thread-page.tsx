@@ -58,7 +58,7 @@ import {
   type TurnAttachment,
   type TurnIntent,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   ErrorBoundary,
@@ -69,7 +69,7 @@ import {
   threadImageUrl,
   usePresence,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useFocusTurn } from "./use-focus-turn";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
@@ -308,7 +308,7 @@ function ThreadPageContent({
     () => threadBrowserTabs(browserWorkspace.tabs, threadId),
     [browserWorkspace.tabs, threadId],
   );
-  // A tab closed elsewhere (agent `ton browser close`, another window): move off it.
+  // A tab closed elsewhere (agent `galaxia browser close`, another window): move off it.
   React.useEffect(() => {
     if (!threadId || !browserWorkspace.loaded) return;
     reconcileBrowserTabs(
@@ -2447,7 +2447,7 @@ function ThreadPageContent({
                 </div>
               )}
 
-              {/* Browser tabs of this thread (user tabs and ones agents opened with `ton browser`) */}
+              {/* Browser tabs of this thread (user tabs and ones agents opened with `galaxia browser`) */}
               {threadId &&
                 browserTabs.map((browserTab) => {
                   const isActive =

@@ -1,19 +1,19 @@
 # Machines round — shared contract
 
-> **Retired (TON-207, 2026-12-19).** Cloud machines are frozen and operator-only (`TON618_MACHINES_ENABLED` defaults to false); the docker provider, `make machine-image` and `deploy/machines/` are gone. Cloud sandboxes replace them: see [docs/cloud/CONTRACT.md](../cloud/CONTRACT.md). This document is kept as history until machines are deleted.
+> **Retired (TON-207, 2026-12-19).** Cloud machines are frozen and operator-only (`GALAXIA_MACHINES_ENABLED` defaults to false); the docker provider, `make machine-image` and `deploy/machines/` are gone. Cloud sandboxes replace them: see [docs/cloud/CONTRACT.md](../cloud/CONTRACT.md). This document is kept as history until machines are deleted.
 
 Read this before touching code. Branch `feat/machines`; the plan is in `~/.claude/plans/cloud-machine-snug-bentley.md`. Cloudflare references: developers.cloudflare.com/sandbox (lifetime, save-a-sandbox-automatically), /containers (durable-object-container API, snapshots, limits, local-dev).
 
 ## Principles
 
-- **Brain/hands.** The control plane (ton618-server) owns all durable state: threads, events, scheduling, credentials, the model gateway, billing and telemetry.
-  - A cloud machine runs `ton618-daemon` in machine mode, which dials `/ws/nodes` as node `machine-<id>` with a node token.
+- **Brain/hands.** The control plane (galaxia-server) owns all durable state: threads, events, scheduling, credentials, the model gateway, billing and telemetry.
+  - A cloud machine runs `galaxia-daemon` in machine mode, which dials `/ws/nodes` as node `machine-<id>` with a node token.
   - The harness CLI for a turn runs on that node through a `local`-kind target.
   - Machines never hold provider keys or GitHub tokens:
     - model calls go to `/gateway/official` or `/gateway/r/<routeId>` with a turn token (`ton_tt_…`);
-    - git calls `ton618-daemon credential`, a git credential helper that asks the server through the `node.credential` frame.
-- **Persistent devboxes are untouched.** SSH targets, paired devices/pool nodes (`ton618-daemon pair`) and this computer are always on, with no lifecycle and no billing. Only `machines` rows get lifecycle.
-- **Local first.** Docker on the embedded node is the default provider. Cloudflare is used only when `TON618_CF_WORKER_URL` and `TON618_CF_TOKEN` are set. Redis is used only when `TON618_REDIS_URL` is set (memory fallback otherwise). The blob store is local FS at `~/.ton618/blobs`.
+    - git calls `galaxia-daemon credential`, a git credential helper that asks the server through the `node.credential` frame.
+- **Persistent devboxes are untouched.** SSH targets, paired devices/pool nodes (`galaxia-daemon pair`) and this computer are always on, with no lifecycle and no billing. Only `machines` rows get lifecycle.
+- **Local first.** Docker on the embedded node is the default provider. Cloudflare is used only when `GALAXIA_CF_WORKER_URL` and `GALAXIA_CF_TOKEN` are set. Redis is used only when `GALAXIA_REDIS_URL` is set (memory fallback otherwise). The blob store is local FS at `~/.galaxia/blobs`.
 - **UI.** Follow CLAUDE.md: skeletons with the same footprint as the content, tabular digits for live numbers (`NumberRoll`/`DurationRoll`, `formatDuration`), stable ordering, `DotGridLoader` and text shimmer (no ring spinners), and keep the established look (cards `rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card`, `TopBar`, `SettingsSection/Card/Row`).
 - **Money.** Integer micro-USD everywhere (`*Micros`). Never floats for money.
 - **Time.** Store UTC `TIMESTAMPTZ`, send RFC3339 on the wire.
@@ -45,7 +45,7 @@ any → error (reconciler retries / surfaces) ; any → deleting → deleted
 - **Idle.** The controller ticks every `ReconcileInterval`:
   - A `ready` machine with no active lease for `IdleSleepAfter` goes to checkpoint, then stop, then `sleeping`.
   - Billing charges the `WindDown` (2 min) after each sleep.
-  - Defaults: 2m / 2m / 24h / 14d. Override with `TON618_MACHINE_IDLE_SLEEP` etc.
+  - Defaults: 2m / 2m / 24h / 14d. Override with `GALAXIA_MACHINE_IDLE_SLEEP` etc.
 - **Waking.** `Gate.EnsureReady`:
   1. `billing.AdmitMachine` (credits, plan size, memory cap); on refusal return `ErrOutOfCredits`/`ErrCapacity`.
   2. Start or recreate the instance; for hibernated or reclaimed machines restore the portable checkpoint.
@@ -77,7 +77,7 @@ any → error (reconciler retries / surfaces) ; any → deleting → deleted
 
 Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants`, `016_github_app` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
 
-## Wiring owner (`cmd/ton618-server/main.go`)
+## Wiring owner (`cmd/galaxia-server/main.go`)
 
 The foundation leaves main.go wiring to each workstream as small additive blocks, in this order after `jobManager`:
 1. `kvStore, warn := kv.Open(...)`
@@ -119,7 +119,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - `GET /projects/{id}/environment` → `Environment`. Creates a default from the project (repo URL + default branch) on first read.
 - `PUT /projects/{id}/environment` with `UpdateEnvironmentInput` → `Environment` (new version).
 - `GET /environments/{id}/versions` → `EnvironmentVersion[]`; `POST /environments/{id}/rollback` with `{version}`.
-- `POST /environments/{id}/sync-repo` re-reads `.ton618/setup.json` from the repo default branch.
+- `POST /environments/{id}/sync-repo` re-reads `.galaxia/setup.json` from the repo default branch.
 - `GET /environments/{id}/prebuilds` → `Prebuild[]`; `POST /environments/{id}/prebuilds` with `{test?: boolean}` → `Prebuild` (`test` = non-activating).
 - `GET /prebuilds/{id}` → `Prebuild` (with log).
 
@@ -161,7 +161,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## TS client and query naming (W7–W9 add these to `packages/core`)
 
-- Client methods on `Ton618ApiClient`, one per route:
+- Client methods on `GalaxiaApiClient`, one per route:
   - machines: `getMachinesConfig`, `listMachines`, `createMachine`, `getMachine`, `updateMachine`, `deleteMachine`, `wakeMachine`, `sleepMachine`, `keepMachineAwake`, `cancelKeepAwake`, `checkpointMachine`, `restoreMachine`, `listMachineEvents`, `getMachineMetrics`;
   - devices: `listDevices`, `listDevicePairings`, `approvePairing`, `rejectPairing`, `updateDevice`, `revokeDevice`;
   - environments: `getProjectEnvironment`, `updateProjectEnvironment`, `listEnvironmentVersions`, `rollbackEnvironment`, `syncEnvironmentRepo`, `listPrebuilds`, `startPrebuild`, `getPrebuild`;
@@ -176,25 +176,25 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## CLI (W9)
 
-- `ton machines [list] | create [--name --project --size --provider] | show <id> | wake <id> | sleep <id> | keep-awake <id> [--hours N] | cancel-keep-awake <id> | checkpoint <id> | restore <id> <checkpointId> | delete <id> | events <id> | sizes`
-- `ton devices [list] | pairings | approve <code|id> [--name --shared] | reject <id> | revoke <nodeId>`
-- `ton env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
-- `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
-- `ton api-keys [list] | create <name> [--scope ...] | revoke <id>`
-- `ton grants [list] | create ... | delete <id> | check ... | connectors | discover <id>` (`ton connectors` belongs to the bot connectors on feat/cli)
-- `ton github-app create [--org --name --base-url] | show [--refresh] | delete`, `ton auth login | logout | status`, `ton github installations` (W14)
-- `ton admin overview | runs | trace <turnId> | events | stability | gateway | audit`
+- `galaxia machines [list] | create [--name --project --size --provider] | show <id> | wake <id> | sleep <id> | keep-awake <id> [--hours N] | cancel-keep-awake <id> | checkpoint <id> | restore <id> <checkpointId> | delete <id> | events <id> | sizes`
+- `galaxia devices [list] | pairings | approve <code|id> [--name --shared] | reject <id> | revoke <nodeId>`
+- `galaxia env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
+- `galaxia billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
+- `galaxia api-keys [list] | create <name> [--scope ...] | revoke <id>`
+- `galaxia grants [list] | create ... | delete <id> | check ... | connectors | discover <id>` (`galaxia connectors` belongs to the bot connectors on feat/cli)
+- `galaxia github-app create [--org --name --base-url] | show [--refresh] | delete`, `galaxia auth login | logout | status`, `galaxia github installations` (W14)
+- `galaxia admin overview | runs | trace <turnId> | events | stability | gateway | audit`
 - Rules: `--json` prints the raw payload; text uses `renderTable`. ids resolve by prefix where the list is cheap.
-- Daemon CLI (W1, Go): `ton618-daemon pair --server http://… [--name --pool]` (interactive code, stores the token in `~/.ton618/daemon.json`), `ton618-daemon machine` (env-driven machine mode), `ton618-daemon credential get|store|erase` (git credential helper).
+- Daemon CLI (W1, Go): `galaxia-daemon pair --server http://… [--name --pool]` (interactive code, stores the token in `~/.galaxia/daemon.json`), `galaxia-daemon machine` (env-driven machine mode), `galaxia-daemon credential get|store|erase` (git credential helper).
 
 ## Base image (W1)
 
 - `deploy/machines/Dockerfile`:
   - `FROM node:22-bookworm`, which is already cached locally. Docker Hub pulls currently fail on this Mac (EOF), so don't depend on new pulls.
-  - Adds git, curl, python3, sudo, a `user` account with passwordless sudo, the claude-code CLI (`npm i -g @anthropic-ai/claude-code`, cached npm OK), the `ton` CLI bundle, and `ton618-daemon` (linux/arm64 + amd64 build, `CGO_ENABLED=0`).
-  - Layout: `/workspace` (volume), `/opt/ton618/bin`, `/var/lib/ton618`. git `credential.helper` = `/opt/ton618/bin/ton618-daemon credential`.
-  - `ENTRYPOINT ["/opt/ton618/bin/ton618-daemon","machine"]`.
-- Build with `make machine-image`, tagged `ton618/machine:latest`.
+  - Adds git, curl, python3, sudo, a `user` account with passwordless sudo, the claude-code CLI (`npm i -g @anthropic-ai/claude-code`, cached npm OK), the `galaxia` CLI bundle, and `galaxia-daemon` (linux/arm64 + amd64 build, `CGO_ENABLED=0`).
+  - Layout: `/workspace` (volume), `/opt/ton618/bin`, `/var/lib/ton618`. git `credential.helper` = `/opt/ton618/bin/galaxia-daemon credential`.
+  - `ENTRYPOINT ["/opt/ton618/bin/galaxia-daemon","machine"]`.
+- Build with `make machine-image`, tagged `galaxia/machine:latest`.
 - `CLAUDE_CONFIG_DIR=/workspace/.ton618/claude` so session JSONL lives on the volume and goes into the portable checkpoint.
 
 ## Portable checkpoint (W3)
@@ -214,22 +214,22 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 Cloud machines are untrusted: code on them runs whatever an agent decides. They hold only their node token (`ton_nt_`) and per-turn tokens (`ton_tt_`). They never get the local owner.
 
-**The problem.** In `TON618_AUTH_MODE=local` the person at this computer is the owner. Docker Desktop and Colima deliver container traffic for `host.docker.internal:<port>` to the host from `127.0.0.1`, and a container can send any `Host` header. So "loopback peer + local Host" cannot tell a container from the user: any container that guessed the main port could mint API keys, top up billing and read every thread.
+**The problem.** In `GALAXIA_AUTH_MODE=local` the person at this computer is the owner. Docker Desktop and Colima deliver container traffic for `host.docker.internal:<port>` to the host from `127.0.0.1`, and a container can send any `Host` header. So "loopback peer + local Host" cannot tell a container from the user: any container that guessed the main port could mint API keys, top up billing and read every thread.
 
-**Local owner secret (W12).** At boot the server loads or creates `~/.ton618/local-secret` (`TON618_LOCAL_SECRET_FILE`, 0600, `ton_ls_` + 32 random bytes). Containers cannot read host files, so the secret is the boundary:
+**Local owner secret (W12).** At boot the server loads or creates `~/.galaxia/local-secret` (`GALAXIA_LOCAL_SECRET_FILE`, 0600, `galaxia_ls_` + 32 random bytes). Containers cannot read host files, so the secret is the boundary:
 
 | Caller | How it presents the secret |
 |---|---|
-| `ton` CLI on the host (`apps/cli/src/runtime.ts`) | reads the file when no token is configured and the API URL is loopback; sends `Authorization: Bearer ton_ls_…` |
+| `galaxia` CLI on the host (`apps/cli/src/runtime.ts`) | reads the file when no token is configured and the API URL is loopback; sends `Authorization: Bearer galaxia_ls_…` |
 | Desktop app (`apps/desktop/src/main/index.ts`) | the main process adds the bearer header to renderer requests (HTTP and WebSocket) that go to its loopback API server |
-| Desktop daemon (`ton618-daemon` without `--token`) | reads the file when its server URL is loopback; registers with it as kind `daemon` |
+| Desktop daemon (`galaxia-daemon` without `--token`) | reads the file when its server URL is loopback; registers with it as kind `daemon` |
 | Vite dev proxy (`apps/web/vite.config.ts`, bound to 127.0.0.1) | adds the bearer header to proxied `/api` and `/ws` requests (never `/gateway`) |
-| Browser on the single-port server / docker compose | opens the login link `http://<server>/?ls=<secret>`, built from the secret file; the startup log shows the command (`TON618_LOGIN_BASE_URL` overrides the base) but never the secret. The link sets the cookie `ton618_ls` (HttpOnly, SameSite=Strict, Path=/) and redirects without the parameter. Cookies are per host, so the Vite origin `127.0.0.1:5178` sends the same cookie |
+| Browser on the single-port server / docker compose | opens the login link `http://<server>/?ls=<secret>`, built from the secret file; the startup log shows the command (`GALAXIA_LOGIN_BASE_URL` overrides the base) but never the secret. The link sets the cookie `galaxia_ls` (HttpOnly, SameSite=Strict, Path=/) and redirects without the parameter. Cookies are per host, so the Vite origin `127.0.0.1:5178` sends the same cookie |
 
-`TON618_LOCAL_TRUST` picks which tokenless callers are the owner:
+`GALAXIA_LOCAL_TRUST` picks which tokenless callers are the owner:
 
-- `secret`: only the secret (bearer or cookie). This is the default when machines are enabled (`TON618_MACHINES_ENABLED`, default true, registers the docker provider). Unknown values also mean `secret`.
-- `loopback`: the pre-W12 rule, a loopback peer with a local `Host` header, or a peer in `TON618_AUTH_TRUSTED_NETWORKS`. This is the default when machines are disabled, so nothing changes for users without machines. The secret works in both modes.
+- `secret`: only the secret (bearer or cookie). This is the default when machines are enabled (`GALAXIA_MACHINES_ENABLED`, default true, registers the docker provider). Unknown values also mean `secret`.
+- `loopback`: the pre-W12 rule, a loopback peer with a local `Host` header, or a peer in `GALAXIA_AUTH_TRUSTED_NETWORKS`. This is the default when machines are disabled, so nothing changes for users without machines. The secret works in both modes.
 
 Browser requests authenticated by an ambient credential (the cookie, a trusted loopback peer) pass CSRF checks on mutating `/api` calls: `Content-Type: application/json`, an `Origin` that is an app origin if present, and no `Sec-Fetch-Site: cross-site`. WebSocket upgrades check `Origin` the same way (an empty Origin means a non-browser client, which is allowed).
 
@@ -237,8 +237,8 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
 
 | Listener | Config | Serves | Tokenless callers |
 |---|---|---|---|
-| Main | `TON618_ADDR` (127.0.0.1:8618) | everything, plus the `?ls=` login link | the local owner only with the local secret (cookie); with `TON618_LOCAL_TRUST=loopback` also loopback peers with a local `Host`, and `TON618_AUTH_TRUSTED_NETWORKS` |
-| Machine | `TON618_MACHINE_ADDR` (default: the main host with an **ephemeral port**, remembered per main address in `TON618_MACHINE_ADDR_FILE` = `~/.ton618/machine-addr.json` and reused on restart so sleeping machines keep their URL; `off` disables) | only `/ws/nodes`, `/gateway/*` and `/api/*` (no SPA, no `/ws/threads`, `/ws/events` or device pairing; non-canonical paths 404) | never: `auth.UntrustedListener` marks the request, so `Service.Resolve`/`TrustedPeer` return anonymous (401). The local secret is refused there too, and `NodeAuthenticator` refuses tokenless daemons. The `/gateway/v1` relay is unmetered, so it admits only turn tokens of a **magpie** route (the token records its `RouteKind`) or a `gateway`-scope key. Official and BYOK turns use the metered `/gateway/official` and `/gateway/r/{routeId}`. |
+| Main | `GALAXIA_ADDR` (127.0.0.1:8618) | everything, plus the `?ls=` login link | the local owner only with the local secret (cookie); with `GALAXIA_LOCAL_TRUST=loopback` also loopback peers with a local `Host`, and `GALAXIA_AUTH_TRUSTED_NETWORKS` |
+| Machine | `GALAXIA_MACHINE_ADDR` (default: the main host with an **ephemeral port**, remembered per main address in `GALAXIA_MACHINE_ADDR_FILE` = `~/.galaxia/machine-addr.json` and reused on restart so sleeping machines keep their URL; `off` disables) | only `/ws/nodes`, `/gateway/*` and `/api/*` (no SPA, no `/ws/threads`, `/ws/events` or device pairing; non-canonical paths 404) | never: `auth.UntrustedListener` marks the request, so `Service.Resolve`/`TrustedPeer` return anonymous (401). The local secret is refused there too, and `NodeAuthenticator` refuses tokenless daemons. The `/gateway/v1` relay is unmetered, so it admits only turn tokens of a **magpie** route (the token records its `RouteKind`) or a `gateway`-scope key. Official and BYOK turns use the metered `/gateway/official` and `/gateway/r/{routeId}`. |
 
 - The machine listener is bound at boot, before any URL is handed out. `main.go` rewrites `cfg.MachineAddr` to the bound address and calls `config.PublishMachineAddr`, so `MachineBaseURL`/`MachineWSURL` return the real port even from a config copy taken earlier. A port is never derived from the main port. If an explicit port is taken, the server logs a warning and machines use the main listener (tokens work there; tokenless container calls are refused).
 - `/ws/threads/{id}` and `/ws/events` authenticate like `/api`:
@@ -246,7 +246,7 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
   - API keys need `read` or `threads`; keys without `threads` get a view-only socket;
   - turn tokens get a view-only socket, and only for their own thread and its crew;
   - node tokens are refused.
-- Docker targets and machine turns export a turn token as `TON618_TOKEN` for the `ton` CLI even when the model route needs none. That token has no route (`RouteID ""`), so it opens no gateway.
+- Docker targets and machine turns export a turn token as `GALAXIA_TOKEN` for the `galaxia` CLI even when the model route needs none. That token has no route (`RouteID ""`), so it opens no gateway.
 
 **Turn tokens are scoped (W12).** `api.TurnTokenMayCall` with a `TurnScope` (own thread, its target, its machine, its crew):
 
@@ -260,42 +260,42 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
 
 **URLs handed to machines.** Never the main listener. Use these helpers:
 
-- `cfg.MachineBaseURL()`: `TON618_PUBLIC_URL` if set, else the machine listener (the published bound address) with loopback and wildcard hosts rewritten to `host.docker.internal`.
-- `cfg.MachineWSURL()`: `TON618_MACHINE_SERVER_WS` if set, else `MachineBaseURL` as `ws(s)://…/ws/nodes`.
+- `cfg.MachineBaseURL()`: `GALAXIA_PUBLIC_URL` if set, else the machine listener (the published bound address) with loopback and wildcard hosts rewritten to `host.docker.internal`.
+- `cfg.MachineWSURL()`: `GALAXIA_MACHINE_SERVER_WS` if set, else `MachineBaseURL` as `ws(s)://…/ws/nodes`.
 - `envs.MachineServerWS(cfg)` is the same as `cfg.MachineWSURL()`.
-- `coordinator.SetMachineServerURL(cfg.MachineBaseURL())` is wired in main.go. Machine turns then take their gateway base (`MachineGatewayURL`) and `TON618_API_URL` from it, unless the target's `Env["TON618_API_URL"]` overrides.
+- `coordinator.SetMachineServerURL(cfg.MachineBaseURL())` is wired in main.go. Machine turns then take their gateway base (`MachineGatewayURL`) and `GALAXIA_API_URL` from it, unless the target's `Env["GALAXIA_API_URL"]` overrides.
 
 **W2 (controller) must:**
 
-- set the daemon env `TON618_SERVER_WS = cfg.MachineWSURL()`;
-- set the machine target's `Env["TON618_API_URL"] = cfg.MachineBaseURL()`;
-- never derive either from `TON618_ADDR` or `api.ServerBaseURL`.
+- set the daemon env `GALAXIA_SERVER_WS = cfg.MachineWSURL()`;
+- set the machine target's `Env["GALAXIA_API_URL"] = cfg.MachineBaseURL()`;
+- never derive either from `GALAXIA_ADDR` or `api.ServerBaseURL`.
 
-**Remote deployments.** With `TON618_PUBLIC_URL` set (Cloudflare machines, a VPS), machines use the public URL, normally a reverse proxy or tunnel to the main listener.
+**Remote deployments.** With `GALAXIA_PUBLIC_URL` set (Cloudflare machines, a VPS), machines use the public URL, normally a reverse proxy or tunnel to the main listener.
 
 - Public callers then arrive with the public `Host`, so they are not the local owner even when the proxy connects from loopback.
-- Non-loopback peers are anonymous unless they are in `TON618_AUTH_TRUSTED_NETWORKS`, as before.
-- Don't put a container bridge in `TON618_AUTH_TRUSTED_NETWORKS` on a host that runs machines.
+- Non-loopback peers are anonymous unless they are in `GALAXIA_AUTH_TRUSTED_NETWORKS`, as before.
+- Don't put a container bridge in `GALAXIA_AUTH_TRUSTED_NETWORKS` on a host that runs machines.
 
-**docker compose.** The server runs in a container, so the host's browser arrives from the bridge, not loopback. The compose file sets `TON618_LOCAL_TRUST=secret` and keeps the secret in the `ton618_state` volume (`/var/lib/ton618/local-secret`). Sign in with the link in `docker compose logs ton618`. The host CLI uses `TON618_TOKEN=$(docker compose exec ton618 cat /var/lib/ton618/local-secret)`.
+**docker compose.** The server runs in a container, so the host's browser arrives from the bridge, not loopback. The compose file sets `GALAXIA_LOCAL_TRUST=secret` and keeps the secret in the `ton618_state` volume (`/var/lib/ton618/local-secret`). Sign in with the link in `docker compose logs galaxia`. The host CLI uses `GALAXIA_TOKEN=$(docker compose exec galaxia cat /var/lib/ton618/local-secret)`.
 
 ## GitHub App (W14)
 
-ton618 has one **platform GitHub App** per server. People use it to sign in with GitHub and to choose which repositories cloud agents may use. Code: `internal/githubapp`, `internal/grants/github_sources.go`, `internal/api/handlers_github_auth.go`, `internal/auth/session.go`, migration `016_github_app`.
+galaxia has one **platform GitHub App** per server. People use it to sign in with GitHub and to choose which repositories cloud agents may use. Code: `internal/githubapp`, `internal/grants/github_sources.go`, `internal/api/handlers_github_auth.go`, `internal/auth/session.go`, migration `016_github_app`.
 
 **One-time setup (the owner, on the server's computer):**
 
-1. Run `ton github-app create` (optional `--org <org>`, `--name`, `--base-url`; the default base URL is `http://localhost:5178`, the Vite dev UI, which proxies `/api` to the server). The CLI asks the server for a manifest, writes a self-submitting form to `/tmp/ton618-github-app-<state>.html` and opens it. Settings → GitHub → "Create GitHub App" does the same in the browser.
+1. Run `galaxia github-app create` (optional `--org <org>`, `--name`, `--base-url`; the default base URL is `http://localhost:5178`, the Vite dev UI, which proxies `/api` to the server). The CLI asks the server for a manifest, writes a self-submitting form to `/tmp/galaxia-github-app-<state>.html` and opens it. Settings → GitHub → "Create GitHub App" does the same in the browser.
 2. On GitHub, click **Create GitHub App**. GitHub has no API or `gh` command for this; the [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) is the official way.
 3. GitHub redirects to `http://localhost:5178/settings/github-app/callback?code&state`. That page calls `POST /api/github-app/conversions`, which checks the state (kv, 1 h, single use) and exchanges the code (`POST /app-manifests/{code}/conversions`). The app id, slug, client id and permissions are stored in `github_apps`. The client secret, webhook secret and private key are sealed with `grants.SecretBox`; they are never logged and never returned. The CLI polls `GET /api/github-app` until the app appears.
-4. Install the app on the repositories agents may use (`https://github.com/apps/<slug>/installations/new`), then sign in at `http://localhost:5178` with **Continue with GitHub** (or run `ton auth login`).
+4. Install the app on the repositories agents may use (`https://github.com/apps/<slug>/installations/new`), then sign in at `http://localhost:5178` with **Continue with GitHub** (or run `galaxia auth login`).
 
 **Manifest choices**, checked against GitHub docs on 2026-12-11:
 
 | Setting | Value | Why |
 |---|---|---|
 | `public` | `true` | A private app can only be installed on the account that owns it. |
-| `request_oauth_on_install` | `false` | With it on, GitHub ignores `setup_url` and sends people to the callback without our state. Instead, `setup_url` = `<base>/settings/github?installed=1` (with `setup_on_update`) returns to ton618, which re-lists installations and offers sign-in. |
+| `request_oauth_on_install` | `false` | With it on, GitHub ignores `setup_url` and sends people to the callback without our state. Instead, `setup_url` = `<base>/settings/github?installed=1` (with `setup_on_update`) returns to galaxia, which re-lists installations and offers sign-in. |
 | Expiring user tokens | default | On by default for new apps: 8 h access token, 6 month refresh token. |
 | Permissions | see list | contents, pull_requests, issues, statuses, workflows: write. metadata, actions, checks, members, email_addresses: read. |
 | Webhooks | off | `hook_attributes.active: false`; no public URL locally. |
@@ -306,12 +306,12 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 - `GET /api/auth/github/callback` exchanges the code, then reads `/user` and the primary verified email from `/user/emails`.
 - Who may sign in:
   - The first GitHub user is linked to the local owner (`local-owner`, owner role).
-  - `TON618_GITHUB_ALLOWED` (logins and `org:<name>`) admits others as `member`.
+  - `GALAXIA_GITHUB_ALLOWED` (logins and `org:<name>`) admits others as `member`.
   - Everyone else gets `/signin?error=not_invited`.
 - Storage and the session:
   - The user token pair goes into `user_github_tokens`, sealed with SecretBox, and is refreshed on demand.
   - Each signed-in user gets a `github_user` connector account (`user:<login>`).
-  - The session cookie is `ton618_session`: HttpOnly, SameSite=Lax, Secure on https, 30 days. Only its sha256 is stored in `sessions`.
+  - The session cookie is `galaxia_session`: HttpOnly, SameSite=Lax, Secure on https, 30 days. Only its sha256 is stored in `sessions`.
   - `auth.Service.Resolve` checks the cookie after bearer tokens and before the local-owner fallback, never on the machine listener.
 - `POST /api/auth/logout` ends the session. `/api/admin/users` lists users, and `PATCH /api/admin/users/{id}` `{role}` changes a role; only owners manage owners, and the last owner stays.
 
@@ -328,17 +328,17 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 
 **On the machine.**
 
-- **git:** `ton618-daemon credential` sends the hint read/write (from the parent git command) with the request.
-- **gh:** `/usr/local/bin/gh` is a shim to `ton618-daemon gh`. It finds the repo from `-R`/`--repo`, a `repos/<o>/<n>` API path or `origin`, asks the daemon socket for a token (`node.credential`, purpose `gh-api`), and execs `/usr/bin/gh` with `GH_TOKEN` in that process only. `ton618-daemon gh-token --repo o/n` prints one for scripts.
-- No GitHub token is written to disk or to the machine's env. The daemon also removes `TON618_NODE_TOKEN` from its env, so agent processes never see it.
+- **git:** `galaxia-daemon credential` sends the hint read/write (from the parent git command) with the request.
+- **gh:** `/usr/local/bin/gh` is a shim to `galaxia-daemon gh`. It finds the repo from `-R`/`--repo`, a `repos/<o>/<n>` API path or `origin`, asks the daemon socket for a token (`node.credential`, purpose `gh-api`), and execs `/usr/bin/gh` with `GH_TOKEN` in that process only. `galaxia-daemon gh-token --repo o/n` prints one for scripts.
+- No GitHub token is written to disk or to the machine's env. The daemon also removes `GALAXIA_NODE_TOKEN` from its env, so agent processes never see it.
 
 **Commit identity.**
 
 - `Broker.Identity` returns the thread creator's linked GitHub account, else the host gh login, as `<login>` / `<id>+<login>@users.noreply.github.com`. The id is recorded at discovery.
-- The daemon sets `git config --global user.name/user.email` plus `ton618.identity-source` through `node.git_identity` on every registration, and the coordinator runs `ton618-daemon git-identity --thread <id>` at each machine turn start (best effort, 5 s).
-- With no account, or when grants deny, it removes only the values ton618 set before.
+- The daemon sets `git config --global user.name/user.email` plus `ton618.identity-source` through `node.git_identity` on every registration, and the coordinator runs `galaxia-daemon git-identity --thread <id>` at each machine turn start (best effort, 5 s).
+- With no account, or when grants deny, it removes only the values galaxia set before.
 
-**Verified** with `TON618_GITHUB_E2E=1 [TON618_GITHUB_E2E_PUSH=1] go test ./internal/api -run TestGitHubMachineE2E`. A real `ton618/machine` container, using the host gh login, did all of the following:
+**Verified** with `GALAXIA_GITHUB_E2E=1 [GALAXIA_GITHUB_E2E_PUSH=1] go test ./internal/api -run TestGitHubMachineE2E`. A real `galaxia/machine` container, using the host gh login, did all of the following:
 
 - set its identity on register;
 - ran clone and ls-remote, `gh api user` and `gh pr list -R SnowingFox/ton618`;
@@ -348,14 +348,14 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 **Next:**
 
 - Switch the remaining `gh_cli` uses (host repo pickers) to the app.
-- Add a webhook endpoint (`installation`, `installation_repositories`, `push`) once ton618 has a public URL (`TON618_PUBLIC_URL`) and turn on `hook_attributes`.
+- Add a webhook endpoint (`installation`, `installation_repositories`, `push`) once galaxia has a public URL (`GALAXIA_PUBLIC_URL`) and turn on `hook_attributes`.
 - Port PR, CI and review status from Orca.
 
 ## Testing rules (all workstreams)
 
 - Go tests use your own DB: `DATABASE_URL=postgres://ton618@127.0.0.1:5432/ton618_test_machines_w<N>?sslmode=disable`. Create it first with `createdb -h 127.0.0.1 -U ton618 ton618_test_machines_w<N>`; skip if unreachable, as the existing tests do. Never use the `:5438/ton618` live DB.
-- Docker tests: label everything `ton618.test=w<N>`, cap memory at 512 MB, clean up in `t.Cleanup`, and gate behind `TON618_DOCKER_TESTS=1` so `go test ./...` stays fast.
+- Docker tests: label everything `galaxia.test=w<N>`, cap memory at 512 MB, clean up in `t.Cleanup`, and gate behind `GALAXIA_DOCKER_TESTS=1` so `go test ./...` stays fast.
 - TS: `bun run typecheck`, `bun test packages/core packages/views apps/cli`.
-- Smoke servers: port 8650+N, DB `ton618_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/ton618`, never `docker rm` containers you didn't create.
+- Smoke servers: port 8650+N, DB `galaxia_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/galaxia`, never `docker rm` containers you didn't create.
 - Commit on your branch (`feat/machines-w<N>-<slug>`) with conventional commits, ending with:
-  `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  `Co-Authored-By: Galaxia <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

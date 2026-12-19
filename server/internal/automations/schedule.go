@@ -14,7 +14,7 @@ import (
 // MinInterval is the shortest gap a schedule may have between two runs.
 const MinInterval = 5 * time.Minute
 
-// MaxWakeAhead is how far out an agent may set a wake-up for itself (`ton wake`).
+// MaxWakeAhead is how far out an agent may set a wake-up for itself (`galaxia wake`).
 const MaxWakeAhead = 7 * 24 * time.Hour
 
 // MinWakeAhead is the shortest wake-up an agent may set.

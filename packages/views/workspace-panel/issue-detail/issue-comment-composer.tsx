@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUp } from "lucide-react";
-import { useAddIssueComment, type Issue, type Thread } from "@ton618/core";
-import { cn, toast, fieldFocusWithin } from "@ton618/ui";
+import { useAddIssueComment, type Issue, type Thread } from "@galaxia/core";
+import { cn, toast, fieldFocusWithin } from "@galaxia/ui";
 import { getActiveMentionToken } from "../../composer/composer-logic";
 import { BotAvatar, ThreadChip, type BotIdentity } from "../issue-primitives";
 
@@ -157,7 +157,7 @@ export function IssueCommentComposer({
           role="listbox"
           aria-label="Mention captain or thread"
           data-slot="issue-mention-menu"
-          className="ton-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1"
+          className="galaxia-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1"
         >
           {mentionCandidates.map((cand, idx) => (
             <button

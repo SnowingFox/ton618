@@ -35,7 +35,7 @@ func TestLoadOrCreateLocalSecret(t *testing.T) {
 	}
 }
 
-// With TON618_LOCAL_TRUST=secret a container that reaches the main port from 127.0.0.1 and
+// With GALAXIA_LOCAL_TRUST=secret a container that reaches the main port from 127.0.0.1 and
 // forges `Host: 127.0.0.1` is anonymous; the secret (bearer or cookie) is the local owner.
 func TestLocalTrustSecret(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "local-secret")
@@ -66,7 +66,7 @@ func TestLocalTrustSecret(t *testing.T) {
 		{"secret mode, forged local host", config.LocalTrustSecret, "127.0.0.1:8618", "", "", auth.PrincipalAnonymous, false},
 		{"secret mode, bearer secret", config.LocalTrustSecret, "host.docker.internal:8618", secret, "", auth.PrincipalLocalOwner, false},
 		{"secret mode, cookie", config.LocalTrustSecret, "127.0.0.1:8618", "", secret, auth.PrincipalLocalOwner, false},
-		{"secret mode, wrong cookie", config.LocalTrustSecret, "127.0.0.1:8618", "", "ton_ls_nope", auth.PrincipalAnonymous, false},
+		{"secret mode, wrong cookie", config.LocalTrustSecret, "127.0.0.1:8618", "", "galaxia_ls_nope", auth.PrincipalAnonymous, false},
 		{"secret mode, wrong bearer", config.LocalTrustSecret, "127.0.0.1:8618", auth.LocalSecretPrefix + "nope", "", "", true},
 		{"loopback mode, local host", config.LocalTrustLoopback, "127.0.0.1:8618", "", "", auth.PrincipalLocalOwner, false},
 		{"loopback mode, container host", config.LocalTrustLoopback, "host.docker.internal:8618", "", "", auth.PrincipalAnonymous, false},
@@ -112,7 +112,7 @@ func TestLocalLoginHandler(t *testing.T) {
 		t.Fatalf("cookie: %+v", c)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/?ls=ton_ls_wrong", nil))
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/?ls=galaxia_ls_wrong", nil))
 	if rec.Code != http.StatusUnauthorized || len(rec.Result().Cookies()) != 0 {
 		t.Fatalf("wrong secret: %d", rec.Code)
 	}

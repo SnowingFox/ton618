@@ -1,6 +1,6 @@
 // Per-turn usage for Codex. Codex reports OpenAI-style counters (input includes cached input,
 // output includes reasoning), and `tokenUsage.total` / exec `turn.completed` usage is a running
-// total for the whole Codex thread. Each ton618 turn reports total − baseline, where the
+// total for the whole Codex thread. Each galaxia turn reports total − baseline, where the
 // baseline is the thread's snapshot from the previous turn.
 package harness
 
@@ -42,7 +42,7 @@ func codexTurnCounters(base *protocol.UsageSnapshot, sessionID string, total pro
 	return total
 }
 
-// openAITurnUsage converts raw Codex counters to ton618 TurnUsage: InputTokens excludes cached
+// openAITurnUsage converts raw Codex counters to galaxia TurnUsage: InputTokens excludes cached
 // input (reported as CacheReadTokens) and TotalTokens = input + output (cached input is already
 // inside input and reasoning inside output, so neither is added again).
 func openAITurnUsage(c protocol.UsageCounters) *protocol.TurnUsage {

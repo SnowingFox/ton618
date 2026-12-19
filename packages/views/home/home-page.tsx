@@ -37,7 +37,7 @@ import {
   type ExecutionTarget,
   type ModelCatalogEntry,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,13 +53,13 @@ import {
   PopoverContent,
   PopoverTrigger,
   Skeleton,
-  Ton618Mark,
+  GalaxiaMark,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import {
@@ -524,9 +524,9 @@ export function HomePage(): React.JSX.Element {
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-2.5 sm:px-4">
         <div className="flex w-full max-w-[712px] flex-col pb-[6dvh] sm:pb-[10dvh]">
-          {/* Halftone pixel Ton618 hero mark */}
+          {/* Halftone pixel Galaxia hero mark */}
           <div className="mb-3.5 flex flex-col items-center gap-1.5 text-center sm:mb-5 sm:gap-2">
-            <Ton618Mark
+            <GalaxiaMark
               size={44}
               className="text-foreground/90 transition-opacity"
             />

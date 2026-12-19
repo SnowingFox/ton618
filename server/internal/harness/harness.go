@@ -53,12 +53,12 @@ type RouteMeta struct {
 
 // TurnRequest defines all parameters needed to start a single turn on a coding harness.
 type TurnRequest struct {
-	ThreadID           string
-	TurnID             string
-	TargetID           string
-	Prompt             string
-	Attachments        []protocol.TurnAttachment
-	Mode               string // "normal" | "plan"
+	ThreadID    string
+	TurnID      string
+	TargetID    string
+	Prompt      string
+	Attachments []protocol.TurnAttachment
+	Mode        string // "normal" | "plan"
 	// ReadOnly: the agent may read, search and answer but never change files (a side thread,
 	// TON-163). Each harness runs its read-only mode (Claude Code plan mode, Codex read-only
 	// sandbox, OpenCode plan agent) and denies every write or escalation request. Unlike Mode
@@ -67,12 +67,12 @@ type TurnRequest struct {
 	// AutoProceedPlans: a plan the agent proposes after entering plan mode on its own is not
 	// held for review; the agent carries on (crew threads, where no person is watching).
 	AutoProceedPlans bool
-	Model              string
-	RouteKind          protocol.ModelRouteKind
-	RouteMeta          RouteMeta
-	Effort             protocol.EffortLevel
-	FastMode           bool
-	Cwd                string
+	Model            string
+	RouteKind        protocol.ModelRouteKind
+	RouteMeta        RouteMeta
+	Effort           protocol.EffortLevel
+	FastMode         bool
+	Cwd              string
 	// ExtraDirs are the project's other folders on this machine (TON-194), absolute paths. The
 	// agent may read and edit them in place besides Cwd: Claude Code gets --add-dir for each,
 	// Codex its writable roots; every harness also has them listed in SystemInstructions.

@@ -1,4 +1,4 @@
-import type { BotStackLayer } from "@ton618/core";
+import type { BotStackLayer } from "@galaxia/core";
 
 /** One row of the bot panel's stack tree: a layer and how deep it sits under its base. */
 export interface StackTreeRow {

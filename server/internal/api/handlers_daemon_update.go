@@ -21,7 +21,7 @@ import (
 // Daemon self-update, server side (TON-198):
 //
 //   - GET /api/daemon/release?os=&arch= (public) is the daemon build devices update to: this
-//     server's own (TON618_DOWNLOADS_DIR/daemon, with ton618-daemon-version.txt) or the latest
+//     server's own (GALAXIA_DOWNLOADS_DIR/daemon, with galaxia-daemon-version.txt) or the latest
 //     GitHub release, cached.
 //   - Each daemon reports its update state as node.event "update.status"; the server keeps the
 //     last one per device in memory and shows it on the Devices page with the latest version.
@@ -49,10 +49,10 @@ func newDaemonReleases() *daemonReleases {
 	return &daemonReleases{
 		github: selfupdate.GitHub{
 			HTTP:      &http.Client{Timeout: 15 * time.Second},
-			APIBase:   os.Getenv("TON618_RELEASE_API_BASE_URL"),
-			Repo:      os.Getenv("TON618_RELEASE_REPO"),
-			UserAgent: "ton618-server/" + ServerVersion,
-			Token:     os.Getenv("TON618_GITHUB_TOKEN"),
+			APIBase:   os.Getenv("GALAXIA_RELEASE_API_BASE_URL"),
+			Repo:      os.Getenv("GALAXIA_RELEASE_REPO"),
+			UserAgent: "galaxia-server/" + ServerVersion,
+			Token:     os.Getenv("GALAXIA_GITHUB_TOKEN"),
 		},
 		now: time.Now,
 	}
@@ -315,13 +315,13 @@ func (s *Server) handleDeviceUpdate(w http.ResponseWriter, r *http.Request) {
 		case "desktop":
 			msg = "The desktop app on that computer updates it."
 		case "off":
-			msg = "Updates are turned off on that computer (TON618_DAEMON_AUTO_UPDATE=0). Run `ton618-daemon update` there."
+			msg = "Updates are turned off on that computer (GALAXIA_DAEMON_AUTO_UPDATE=0). Run `galaxia-daemon update` there."
 		case "managed":
 			msg = "Its daemon was installed by a package manager; update it there."
 		case "dev":
 			msg = "It runs a development build."
 		case "terminal":
-			msg = "It runs in a terminal. Run `ton618-daemon update` there, or pair it again to install the background service."
+			msg = "It runs in a terminal. Run `galaxia-daemon update` there, or pair it again to install the background service."
 		}
 		writeError(w, http.StatusConflict, "update_unsupported", msg)
 		return

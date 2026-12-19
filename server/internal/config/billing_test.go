@@ -6,7 +6,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
-// TON-106: TON618_BILLING_INSTANT_TOPUP grants credits without payment, so it only runs on a
+// TON-106: GALAXIA_BILLING_INSTANT_TOPUP grants credits without payment, so it only runs on a
 // loopback, non-production server and is ignored (fail closed) everywhere else.
 func TestBillingInstantTopUpGuard(t *testing.T) {
 	local := config.Config{BillingInstantTopUp: true, Addr: "127.0.0.1:8618", AuthMode: "jwt"}
@@ -41,10 +41,10 @@ func TestBillingInstantTopUpGuard(t *testing.T) {
 }
 
 func TestBillingInstantTopUpFromEnv(t *testing.T) {
-	t.Setenv("TON618_BILLING_INSTANT_TOPUP", "1")
-	t.Setenv("TON618_ENV", "production")
-	t.Setenv("TON618_PUBLIC_URL", "")
-	t.Setenv("TON618_ADDR", "127.0.0.1:8000")
+	t.Setenv("GALAXIA_BILLING_INSTANT_TOPUP", "1")
+	t.Setenv("GALAXIA_ENV", "production")
+	t.Setenv("GALAXIA_PUBLIC_URL", "")
+	t.Setenv("GALAXIA_ADDR", "127.0.0.1:8000")
 	c := config.Load()
 	if !c.BillingInstantTopUp || c.BillingInstantTopUpEnabled() {
 		t.Fatalf("production env: flag read %v, enabled %v", c.BillingInstantTopUp, c.BillingInstantTopUpEnabled())

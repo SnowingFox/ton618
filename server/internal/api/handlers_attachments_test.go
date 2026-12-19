@@ -186,7 +186,7 @@ func TestAttachmentUploadAuthCSRFAndWorkspaceIsolation(t *testing.T) {
 	}
 
 	// 2. CSRF checks on cookie-authenticated multipart upload:
-	// 2a. Missing X-Ton618-CSRF -> 403
+	// 2a. Missing X-Galaxia-CSRF -> 403
 	body, ct = buildMultipartUpload(t, "report.pdf", "application/pdf", []byte("%PDF-1.4"), nil)
 	req = httptest.NewRequest(http.MethodPost, "/api/attachments/upload", body)
 	req.Header.Set("Content-Type", ct)

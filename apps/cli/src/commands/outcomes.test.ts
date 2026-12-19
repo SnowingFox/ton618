@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Outcome, OutcomeDetail } from '@ton618/core/protocol';
+import type { Outcome, OutcomeDetail } from '@galaxia/core/protocol';
 import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
@@ -122,17 +122,17 @@ describe('rendering', () => {
   });
 });
 
-describe('ton outcomes', () => {
+describe('galaxia outcomes', () => {
   test('propose sends the metric, baseline and suggested budget; says nothing is tracked yet', async () => {
     const { runtime, output, requests } = createTestRuntime(
       ({ method, path }) => {
         if (method === 'POST' && path === '/api/outcomes') return { status: 201, body: { ...OUTCOME, status: 'proposed', budget: { ...OUTCOME.budget, approved: false } } };
         return { status: 404, body: { message: 'not found' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: BOT_ID } }
     );
     const code = await runCli(
-      ['node', 'ton', 'outcomes', 'propose', '--metric', 'PR required-CI p90', '--unit', 'min', '--direction', 'lower',
+      ['node', 'galaxia', 'outcomes', 'propose', '--metric', 'PR required-CI p90', '--unit', 'min', '--direction', 'lower',
         '--baseline', '7.9', '--target', '5', '--cadence', 'daily', '--budget', '240+8/mo', '--ai'],
       '/repo',
       runtime
@@ -154,14 +154,14 @@ describe('ton outcomes', () => {
         if (method === 'PATCH' && path === '/api/outcomes/OC-1') return { status: 200, body: { ...OUTCOME, kind: 'one_time' } };
         return { status: 404, body: { message: 'not found' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: BOT_ID } }
     );
-    expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'Flaky rate', '--unit', '%', '--direction', 'lower',
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'propose', '--metric', 'Flaky rate', '--unit', '%', '--direction', 'lower',
       '--target', '2', '--kind', 'ongoing', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.find((r) => r.method === 'POST' && r.path === '/api/outcomes')?.body).toMatchObject({ metric: 'Flaky rate', kind: 'ongoing' });
-    expect(await runCli(['node', 'ton', 'outcomes', 'update', 'OC-1', '--kind', 'one-time', '--ai'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'update', 'OC-1', '--kind', 'one-time', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ kind: 'one_time' });
-    expect(await runCli(['node', 'ton', 'outcomes', 'propose', '--metric', 'x', '--kind', 'sometimes', '--ai'], '/repo', runtime)).not.toBe(0);
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'propose', '--metric', 'x', '--kind', 'sometimes', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
   test('measure records a value with a note; a bare number is OC-n', async () => {
@@ -169,7 +169,7 @@ describe('ton outcomes', () => {
       if (method === 'POST' && path === '/api/outcomes/OC-1/readings') return { status: 201, body: { id: 'r9', value: 6.4, note: 'gh run list', measuredAt: '2026-12-16T10:00:00Z' } };
       return { status: 404, body: { message: 'not found' } };
     });
-    const code = await runCli(['node', 'ton', 'outcomes', 'measure', '1', '6.4', '--note', 'gh run list', '--ai'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'outcomes', 'measure', '1', '6.4', '--note', 'gh run list', '--ai'], '/repo', runtime);
     expect(code).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ value: 6.4, note: 'gh run list' });
     expect(stripAnsi(output.stdout)).toContain('Recorded 6.4 on OC-1 (gh run list)');
@@ -181,13 +181,13 @@ describe('ton outcomes', () => {
       if (method === 'POST' && path === '/api/outcomes/OC-1/budget/request') return { body: { ...OUTCOME, status: 'awaiting_approval' } };
       return { status: 404, body: { message: 'not found' } };
     });
-    expect(await runCli(['node', 'ton', 'outcomes', 'set-tasks', 'OC-1', '--task', 'cache-deps:Cache dependencies:-1.5 min:60',
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'set-tasks', 'OC-1', '--task', 'cache-deps:Cache dependencies:-1.5 min:60',
       '--task', 'drop-checks:Drop redundant required checks:-0.8 min:40', '--json'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ tasks: [
       { key: 'cache-deps', title: 'Cache dependencies', effect: '-1.5 min', costUsd: 60 },
       { key: 'drop-checks', title: 'Drop redundant required checks', effect: '-0.8 min', costUsd: 40 },
     ] });
-    expect(await runCli(['node', 'ton', 'outcomes', 'propose-budget', 'OC-1', '--one-time', '240', '--recurring', '8',
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'propose-budget', 'OC-1', '--one-time', '240', '--recurring', '8',
       '--reason', 'two plan tasks', '--json'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ oneTimeUsd: 240, recurringUsd: 8, recurringPeriod: 'monthly', reason: 'two plan tasks' });
   });
@@ -197,13 +197,13 @@ describe('ton outcomes', () => {
       if (method === 'PUT' && path === '/api/outcomes/OC-1/tasks') return { status: 200, body: OUTCOME };
       return { status: 404, body: { message: 'not found' } };
     });
-    expect(await runCli(['node', 'ton', 'outcomes', 'set-tasks', 'OC-1', '--task', 'cache-deps:Cache dependencies',
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'set-tasks', 'OC-1', '--task', 'cache-deps:Cache dependencies',
       '--task', 'drop-checks:Drop checks', '--task', 'shard-e2e<cache-deps:Shard e2e', '--after', 'shard-e2e=drop-checks', '--ai'], '/repo', runtime)).toBe(0);
     const body = requests.at(-1)?.body as { tasks: Array<{ key?: string; after?: string[] }> };
     expect(body.tasks.map((t) => [t.key, t.after ?? []])).toEqual([
       ['cache-deps', []], ['drop-checks', []], ['shard-e2e', ['cache-deps', 'drop-checks']],
     ]);
-    expect(await runCli(['node', 'ton', 'outcomes', 'set-tasks', 'OC-1', '--task', 'a:A', '--after', 'zz=a', '--ai'], '/repo', runtime)).not.toBe(0);
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'set-tasks', 'OC-1', '--task', 'a:A', '--after', 'zz=a', '--ai'], '/repo', runtime)).not.toBe(0);
   });
 
   test('complete sends the acceptance report and evidence', async () => {
@@ -213,7 +213,7 @@ describe('ton outcomes', () => {
       }
       return { status: 404, body: { message: 'not found' } };
     });
-    const code = await runCli(['node', 'ton', 'outcomes', 'complete', 'OC-1', '--report', 'p90 4.8 min for 7 days',
+    const code = await runCli(['node', 'galaxia', 'outcomes', 'complete', 'OC-1', '--report', 'p90 4.8 min for 7 days',
       '--evidence', 'https://ci.example/run/1', '--ai'], '/repo', runtime);
     expect(code).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ summary: 'p90 4.8 min for 7 days', evidence: ['https://ci.example/run/1'] });
@@ -225,11 +225,11 @@ describe('ton outcomes', () => {
       if (method === 'GET' && path === '/api/outcomes') return { body: [OUTCOME] };
       return { status: 404, body: { message: 'not found' } };
     });
-    expect(await runCli(['node', 'ton', 'outcomes', 'list', '--status', 'budget', '--mine', '--ai'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'list', '--status', 'budget', '--mine', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.query).toContain('status=paused_budget');
     expect(requests.at(-1)?.query).toContain('startedBy=mine');
     // `paused` is the owner's manual pause (its own status since review #1).
-    expect(await runCli(['node', 'ton', 'outcomes', 'list', '--status', 'paused', '--ai'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'outcomes', 'list', '--status', 'paused', '--ai'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.query).toContain('status=paused');
     expect(requests.at(-1)?.query).not.toContain('paused_budget');
     expect(stripAnsi(output.stdout)).toContain('OC-1');
@@ -239,7 +239,7 @@ describe('ton outcomes', () => {
     const { runtime, output } = createTestRuntime(() => ({
       status: 403, body: { code: 'forbidden', message: "agents can't decide on outcomes; the owner confirms on the card" },
     }));
-    const code = await runCli(['node', 'ton', 'outcomes', 'track', 'OC-1', '--ai'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'outcomes', 'track', 'OC-1', '--ai'], '/repo', runtime);
     expect(code).not.toBe(0);
     expect(stripAnsi(output.stderr + output.stdout)).toContain("agents can't decide on outcomes");
   });

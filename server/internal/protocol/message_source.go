@@ -6,7 +6,7 @@ package protocol
 type MessageSourceKind string
 
 const (
-	// MessageSourceThread: another agent thread sent it (`ton threads tell`).
+	// MessageSourceThread: another agent thread sent it (`galaxia threads tell`).
 	MessageSourceThread MessageSourceKind = "thread"
 	// MessageSourceCrewUpdate: the server woke a Captain because crew threads finished.
 	MessageSourceCrewUpdate MessageSourceKind = "crew_update"
@@ -16,12 +16,12 @@ const (
 	MessageSourceConnector MessageSourceKind = "connector"
 	// MessageSourceAutomation: a scheduled (or Run now) automation woke the thread (TON-168).
 	MessageSourceAutomation MessageSourceKind = "automation"
-	// MessageSourceTimer: a wake-up the agent set for itself with `ton wake` (TON-168).
+	// MessageSourceTimer: a wake-up the agent set for itself with `galaxia wake` (TON-168).
 	MessageSourceTimer MessageSourceKind = "timer"
 	// MessageSourceOutcome: a scheduled outcome check woke the captain, or the owner decided on an
 	// outcome card (Track goal, budget, complete) (TON-169).
 	MessageSourceOutcome MessageSourceKind = "outcome"
-	// MessageSourceFlow: flow steps sat idle and ton618 nudged their captain (TON-205). Title
+	// MessageSourceFlow: flow steps sat idle and galaxia nudged their captain (TON-205). Title
 	// holds the flow codes.
 	MessageSourceFlow MessageSourceKind = "flow"
 )

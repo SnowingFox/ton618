@@ -1,4 +1,4 @@
-import type { ExecutionTarget, Project } from "@ton618/core";
+import type { ExecutionTarget, Project } from "@galaxia/core";
 import { compactPath } from "../common/format";
 
 /*
@@ -259,7 +259,7 @@ export function basenameOfPath(path: string): string {
   return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
 }
 
-/** Where an empty project is created on a device: ~/.ton618/workbench/<slug>. */
+/** Where an empty project is created on a device: ~/.galaxia/workbench/<slug>. */
 export function emptyProjectDir(name: string): string {
   const slug =
     name
@@ -267,7 +267,7 @@ export function emptyProjectDir(name: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9._-]+/g, "-")
       .replace(/^-+|-+$/g, "") || "project";
-  return `~/.ton618/workbench/${slug}`;
+  return `~/.galaxia/workbench/${slug}`;
 }
 
 /* -------------------------------------------------------------------------- */

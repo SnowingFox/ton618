@@ -35,7 +35,7 @@ func TestSetupKeyPairsWithoutApproval(t *testing.T) {
 		t.Fatalf("setup key: %d %s", rec.Code, rec.Body.String())
 	}
 	key := decodeBody[setupKeyResp](t, rec)
-	if !strings.HasPrefix(key.Key, setupKeyPrefix) || key.Access != "personal" || key.ServerURL != "https://ton.example" {
+	if !strings.HasPrefix(key.Key, setupKeyPrefix) || key.Access != "personal" || key.ServerURL != "https://galaxia.example" {
 		t.Fatalf("setup key = %+v", key)
 	}
 
@@ -114,7 +114,7 @@ func TestSetupKeyScopeRules(t *testing.T) {
 	store := openAPITestDB(t)
 	fa := &fakeNodeAuth{NoopAuthenticator: auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}}
 	srv := NewServer(Dependencies{
-		Config:  config.Config{PublicURL: "https://ton.example"},
+		Config:  config.Config{PublicURL: "https://galaxia.example"},
 		DB:      store,
 		NodeHub: node.NewNodeHub(db.DefaultWorkspaceID, nil),
 		Auth:    fa,

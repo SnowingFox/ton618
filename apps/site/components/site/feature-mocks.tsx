@@ -42,9 +42,9 @@ export function Stage({
 }
 
 const CREW = [
-  { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12 · ton/ton-12", state: "done" as const, harness: "claude" as const },
-  { title: "Backfill billing events", meta: "GPT-5.4 · TON-13 · ton/ton-13", state: "working" as const, harness: "codex" as const },
-  { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14 · ton/ton-14", state: "working" as const, harness: "claude" as const },
+  { title: "Migrate invoices table", meta: "Opus 5.5 · TON-12 · galaxia/ton-12", state: "done" as const, harness: "claude" as const },
+  { title: "Backfill billing events", meta: "GPT-5.4 · TON-13 · galaxia/ton-13", state: "working" as const, harness: "codex" as const },
+  { title: "Update the Stripe client", meta: "Opus 5.5 · TON-14 · galaxia/ton-14", state: "working" as const, harness: "claude" as const },
   { title: "Docs for the new plans", meta: "Sonnet 5.5 · TON-15", state: "waiting" as const, harness: "opencode" as const },
 ]
 
@@ -114,10 +114,10 @@ export function FeatureMock({ id }: { id: string }) {
         <MiniTerminal
           className="w-full max-w-[520px]"
           lines={[
-            { cmd: "ton bots crew" },
-            { out: "TH-41  working  Backfill billing events   ton/ton-13" },
-            { out: "TH-42  waiting  Docs for the new plans    ton/ton-15" },
-            { cmd: "ton prs restack --push" },
+            { cmd: "galaxia bots crew" },
+            { out: "TH-41  working  Backfill billing events   galaxia/ton-13" },
+            { out: "TH-42  waiting  Docs for the new plans    galaxia/ton-15" },
+            { cmd: "galaxia prs restack --push" },
             { out: "restacked 2 layers onto main, pushed", dim: true },
           ]}
         />

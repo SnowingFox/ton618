@@ -14,7 +14,7 @@ import (
 // ErrUsernameTaken: another password account already has this username (case-insensitive).
 var ErrUsernameTaken = errors.New("username already exists")
 
-// PasswordAccount is a username + password sign-in for a user (TON-189, TON618_PASSWORD_SIGNIN).
+// PasswordAccount is a username + password sign-in for a user (TON-189, GALAXIA_PASSWORD_SIGNIN).
 type PasswordAccount struct {
 	UserID            string
 	Username          string

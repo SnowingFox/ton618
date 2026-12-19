@@ -275,7 +275,7 @@ func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (st
 	w.mu.Lock()
 	w.calls++
 	w.mu.Unlock()
-	return "ton618/wip", "abc1234", nil
+	return "galaxia/wip", "abc1234", nil
 }
 
 // TON-213 x TON-217 risk #3: POST /pause on a provider without pause falls back to Kill(..., user, CloudEndIdle).

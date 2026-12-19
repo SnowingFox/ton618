@@ -2,7 +2,7 @@
  * Shared types for the desktop browser (main process). Kept free of Electron imports.
  */
 
-/** Wire shape of one tab (matches @ton618/core BrowserTab and Go protocol.BrowserTab). */
+/** Wire shape of one tab (matches @galaxia/core BrowserTab and Go protocol.BrowserTab). */
 export interface BrowserTabInfo {
   tabId: string;
   threadId?: string;

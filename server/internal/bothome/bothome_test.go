@@ -95,7 +95,7 @@ func TestEnsureSeedsOnceAndRegeneratesGeneratedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	wantDir := filepath.Join(tgt.home, ".ton618", "bots", "ops-bot-1a2b3c4d")
+	wantDir := filepath.Join(tgt.home, ".galaxia", "bots", "ops-bot-1a2b3c4d")
 	if files.Dir != wantDir || !files.Created {
 		t.Fatalf("dir=%q created=%v, want %q created", files.Dir, files.Created, wantDir)
 	}

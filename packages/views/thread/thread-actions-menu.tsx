@@ -35,7 +35,7 @@ import {
   type Project,
   type PullRequestInfo,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,7 +54,7 @@ import {
   copyText,
   toast,
   useMenuShortcuts,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { useNavigation } from "../navigation";

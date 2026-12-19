@@ -1,4 +1,4 @@
-import type { ModelCatalogEntry, QuotaStatus, QuotaWindow } from "@ton618/core";
+import type { ModelCatalogEntry, QuotaStatus, QuotaWindow } from "@galaxia/core";
 
 /**
  * Which account/quota a catalog entry draws from:

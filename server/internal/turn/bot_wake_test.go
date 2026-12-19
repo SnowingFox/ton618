@@ -235,7 +235,7 @@ func TestFormatIssueCommentWakeMessage(t *testing.T) {
 	got := formatIssueCommentWakeMessage(iss, comment)
 	want := "[issue comment] TON-12 \"Fix websocket reconnect\" (status: needs_you) — Alice commented:\n" +
 		"Use exponential backoff.\nCap at 30s.\n\n" +
-		"Reply directly on the issue with `ton issues comment TON-12 \"...\"` (and update its status if needed)."
+		"Reply directly on the issue with `galaxia issues comment TON-12 \"...\"` (and update its status if needed)."
 	if got != want {
 		t.Fatalf("formatIssueCommentWakeMessage:\ngot:\n%s\nwant:\n%s", got, want)
 	}
@@ -259,7 +259,7 @@ func TestFormatIssueCommentWakeMessage(t *testing.T) {
 	if strings.Contains(truncated, strings.Repeat("测", maxIssueCommentBodyRunes+1)) {
 		t.Fatal("body exceeded maxIssueCommentBodyRunes before ellipsis")
 	}
-	if !strings.Contains(truncated, "`ton issues comment TON-12 \"...\"`") {
+	if !strings.Contains(truncated, "`galaxia issues comment TON-12 \"...\"`") {
 		t.Fatalf("truncated message lost reply instruction:\n%s", truncated)
 	}
 }
@@ -535,7 +535,7 @@ func TestCrewWakeMessageCarriesStackSignal(t *testing.T) {
 		ThreadID: "t1", Code: "TH-1", Title: "API", Status: "completed", Branch: "feat/api",
 		StackParent: parent, StackBehind: behind, RestackChildren: kids,
 	}})
-	want := "[crew update]\n- TH-1 \"API\" [completed] (branch: feat/api)\n  [stack] this layer is 1 behind its parent batch/x; stacked on it and now behind: feat/ui (2 behind) (restack: `ton prs restack`)"
+	want := "[crew update]\n- TH-1 \"API\" [completed] (branch: feat/api)\n  [stack] this layer is 1 behind its parent batch/x; stacked on it and now behind: feat/ui (2 behind) (restack: `galaxia prs restack`)"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}

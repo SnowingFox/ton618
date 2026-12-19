@@ -27,7 +27,7 @@ import {
   type Thread,
   type ThreadDetail,
   type ToolCallBlock,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   PreviewCard,
@@ -37,7 +37,7 @@ import {
   cn,
   formatDuration,
   ModelLogo,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { FleetStatusGlyph } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
@@ -67,7 +67,7 @@ const INLINE_ENTITY_CHIP_CLASS =
 /* ── Model brand inference ──────────────────────────────────────────────── */
 
 /**
- * Infer a `@ton618/ui` `ProviderLogo` identifier from a raw model key (and
+ * Infer a `@galaxia/ui` `ProviderLogo` identifier from a raw model key (and
  * optional harness fallback). Checks model family before route prefixes so
  * e.g. `openrouter/anthropic/claude-sonnet-4-6` resolves to `anthropic`.
  */

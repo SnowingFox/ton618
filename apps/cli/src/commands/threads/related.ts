@@ -1,20 +1,20 @@
-import type { RelatedThreads } from '@ton618/core/protocol';
+import type { RelatedThreads } from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { withApiHints } from '../../cli/api-errors';
 import { optInt } from '../../cli/args';
 import { SilentError } from '../../errors';
-import { resolveCurrentThreadId, resolveThreadRef, type TonCommandRuntime } from '../../runtime';
+import { resolveCurrentThreadId, resolveThreadRef, type GalaxiaCommandRuntime } from '../../runtime';
 import { formatRelativeTime, formatStatus, truncate } from '../../ui/format';
 import { describeThreadState } from './peek';
 import type { ThreadsRelatedOptions } from './types';
 
 const NOT_IN_THREAD =
-  'Not inside a ton618 thread: $TON618_THREAD_ID is unset. Pass a thread: `ton threads related <id|TH-n>`.';
+  'Not inside a galaxia thread: $GALAXIA_THREAD_ID is unset. Pass a thread: `galaxia threads related <id|TH-n>`.';
 
 /**
- * Plain-text `ton threads related`: one line per thread, running first, with why it is related
+ * Plain-text `galaxia threads related`: one line per thread, running first, with why it is related
  * and what it is doing now.
  */
 export const formatRelatedThreadsText = (
@@ -46,22 +46,22 @@ export const formatRelatedThreadsText = (
         : ` ${dim(`- active ${formatRelativeTime(t.lastActivityAt, now)}`)}`;
     lines.push(`  ${head}${doing}`);
   }
-  lines.push(dim('Peek at one with `ton threads peek <code>`; message it with `ton threads tell <code> "..."`.'));
+  lines.push(dim('Peek at one with `galaxia threads peek <code>`; message it with `galaxia threads tell <code> "..."`.'));
   return lines.join('\n');
 };
 
-/** `ton threads related [id|TH-n]`: the threads that matter to this one (default $TON618_THREAD_ID). */
+/** `galaxia threads related [id|TH-n]`: the threads that matter to this one (default $GALAXIA_THREAD_ID). */
 export const runThreadsRelatedCommand = async (
   rawId: string | undefined,
   options: ThreadsRelatedOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const ref = rawId?.trim() || options.thread?.toString().trim() || resolveCurrentThreadId(runtime);
   if (!ref) throw new SilentError(NOT_IN_THREAD);
   const limit = optInt(options.limit, '--limit', 1, 50);
   const client = runtime.createClient(options);
   return withApiHints(
-    { feature: 'related threads', noun: 'thread', ref, listCommand: 'ton threads list' },
+    { feature: 'related threads', noun: 'thread', ref, listCommand: 'galaxia threads list' },
     async () => {
       const id = await resolveThreadRef(client, ref, runtime, options);
       const related = await client.getRelatedThreads(id, { limit });

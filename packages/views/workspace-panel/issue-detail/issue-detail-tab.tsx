@@ -17,7 +17,7 @@ import {
   useIssue,
   usePlatform,
   type Issue,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
   AssigneePicker,

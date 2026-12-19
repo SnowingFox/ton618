@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
+import { badPathResponse, isDecodablePath } from "@galaxia/ui/lib/bad-path"
 
 /**
  * Answers 400 for a path with a malformed percent-escape (review INF-7), which Next's router

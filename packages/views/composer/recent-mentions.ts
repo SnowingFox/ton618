@@ -1,6 +1,6 @@
 import type { MentionEntity } from "./mention-model";
 
-const KEY = "ton618.recentMentions.v1";
+const KEY = "galaxia.recentMentions.v1";
 const MAX = 8;
 
 type Stored = Pick<MentionEntity, "key" | "category" | "label" | "subtitle" | "token" | "keywords" | "attachment" | "meta">;

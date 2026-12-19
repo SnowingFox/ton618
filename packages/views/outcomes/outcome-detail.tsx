@@ -27,7 +27,7 @@ import type {
   OutcomeReading,
   OutcomeThreadLink,
   ThreadStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   CardEmpty,
@@ -46,7 +46,7 @@ import {
   Skeleton,
   ViewTabs,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { decisionPrimary } from "./decision-primary";
 import { formatRelativeTime } from "../common/format";
 import { useOptionalNavigation } from "../navigation";
@@ -747,7 +747,7 @@ export function activityRows(
     return link ? { id: link.id, code: link.code, title: link.title, status: link.status } : { id };
   };
   const num = (ev: OutcomeEvent, k: string) => (typeof ev.data?.[k] === "number" ? (ev.data[k] as number) : undefined);
-  const who = (ev: OutcomeEvent) => ev.actorName || (ev.actorKind === "system" ? "ton618" : "Someone");
+  const who = (ev: OutcomeEvent) => ev.actorName || (ev.actorKind === "system" ? "galaxia" : "Someone");
   return events
     .map((ev): ActivityRow => {
       const base = { id: ev.id, at: ev.createdAt };

@@ -1,4 +1,4 @@
-import type { EffortLevel, HarnessId, PermissionMode } from '@ton618/core/protocol';
+import type { EffortLevel, HarnessId, PermissionMode } from '@galaxia/core/protocol';
 import type { GlobalCliOptions } from '../../runtime';
 
 export type CaptainsCommandOptions = GlobalCliOptions & {

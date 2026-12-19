@@ -11,8 +11,8 @@ const THREAD_ID = 'cafecafe-0000-4000-8000-000000000009';
 const card = {
   id: BOT_ID,
   targetId: 'local-target',
-  cwd: '/home/dev/.ton618/bots/ops-b0b0b0b0',
-  botHome: '/home/dev/.ton618/bots/ops-b0b0b0b0',
+  cwd: '/home/dev/.galaxia/bots/ops-b0b0b0b0',
+  botHome: '/home/dev/.galaxia/bots/ops-b0b0b0b0',
   title: 'Ops',
   harness: 'claude-code',
   modelKey: 'claude-opus-5-5',
@@ -39,8 +39,8 @@ const memory = (text: string, added?: boolean) => ({
   ...(added === undefined ? {} : { added }),
 });
 
-describe('ton bots / ton bot', () => {
-  test('`ton bots list|show|create` use /api/bots; `captains` and `cap` stay aliases', async () => {
+describe('galaxia bots / galaxia bot', () => {
+  test('`galaxia bots list|show|create` use /api/bots; `captains` and `cap` stay aliases', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ton-bots-'));
     writeFileSync(join(dir, 'soul.md'), '# Ops\n\nKeeps CI green.\n');
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
@@ -50,28 +50,28 @@ describe('ton bots / ton bot', () => {
       return { status: 404, body: { error: 'not found' } };
     }, { cwd: dir });
 
-    expect(await runCli(['node', 'ton', 'bots', 'list'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bots', 'list'], dir, runtime)).toBe(0);
     expect(output.stdout).toContain('Bots (1):');
     expect(output.stdout).toContain('Ops');
 
-    expect(await runCli(['node', 'ton', 'cap'], dir, runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'captains', 'ls'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'cap'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'captains', 'ls'], dir, runtime)).toBe(0);
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bots', 'show', BOT_ID], dir, runtime)).toBe(0);
-    expect(output.stdout).toContain('Home:     /home/dev/.ton618/bots/ops-b0b0b0b0');
+    expect(await runCli(['node', 'galaxia', 'bots', 'show', BOT_ID], dir, runtime)).toBe(0);
+    expect(output.stdout).toContain('Home:     /home/dev/.galaxia/bots/ops-b0b0b0b0');
     expect(output.stdout).toContain('Crew:     1/2 open');
 
     output.stdout = '';
     expect(
       await runCli(
-        ['node', 'ton', 'bots', 'create', '--name', 'Ops', '--description', 'Watches deploys', '--soul-file', 'soul.md'],
+        ['node', 'galaxia', 'bots', 'create', '--name', 'Ops', '--description', 'Watches deploys', '--soul-file', 'soul.md'],
         dir,
         runtime
       )
     ).toBe(0);
     expect(output.stdout).toContain(`Created bot ${BOT_ID}`);
-    expect(output.stdout).toContain('home=/home/dev/.ton618/bots/ops-b0b0b0b0');
+    expect(output.stdout).toContain('home=/home/dev/.galaxia/bots/ops-b0b0b0b0');
 
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       'GET /api/bots',
@@ -87,7 +87,7 @@ describe('ton bots / ton bot', () => {
     });
   });
 
-  test('`ton bot soul` reads and replaces SOUL.md for $TON618_BOT_ID', async () => {
+  test('`galaxia bot soul` reads and replaces SOUL.md for $GALAXIA_BOT_ID', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ton-bot-soul-'));
     writeFileSync(join(dir, 'new-soul.md'), '# Ops\n\nNew soul.\n');
     const { runtime, output, requests } = createTestRuntime(
@@ -99,25 +99,25 @@ describe('ton bots / ton bot', () => {
         const soul = (body as { soul: string }).soul;
         return { body: { botId: BOT_ID, home: card.botHome, soul, starter: false } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: THREAD_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: THREAD_ID } }
     );
 
-    expect(await runCli(['node', 'ton', 'bot', 'soul'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'soul'], dir, runtime)).toBe(0);
     expect(output.stdout).toBe('# Ops\n\nWatches deploys\n');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'soul', '--set-file', join(dir, 'new-soul.md')], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'soul', '--set-file', join(dir, 'new-soul.md')], dir, runtime)).toBe(0);
     expect(output.stdout).toContain(`Saved SOUL.md (17 bytes) to ${card.botHome}/SOUL.md`);
     expect(requests.at(-1)).toMatchObject({
       method: 'PUT',
       body: { soul: '# Ops\n\nNew soul.\n', by: THREAD_ID },
     });
 
-    expect(await runCli(['node', 'ton', 'bot', 'soul', '--set-file', join(dir, 'missing.md')], dir, runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'bot', 'soul', '--set-file', join(dir, 'missing.md')], dir, runtime)).toBe(1);
     expect(output.stderr).toContain('Cannot read');
   });
 
-  test('`ton bot memory [add]` falls back to $TON618_CAPTAIN_ID and reports duplicates', async () => {
+  test('`galaxia bot memory [add]` falls back to $GALAXIA_CAPTAIN_ID and reports duplicates', async () => {
     let text = '# Memory\n\nOne line per fact, newest first. Longer notes go in memory/<topic>.md.\n';
     const { runtime, output, requests } = createTestRuntime(
       ({ method, path, body }) => {
@@ -128,29 +128,29 @@ describe('ton bots / ton bot', () => {
         text += `\n- 2026-12-10 ${fact}\n`;
         return { status: 201, body: memory(text, true) };
       },
-      { env: { TON618_CAPTAIN_ID: BOT_ID } }
+      { env: { GALAXIA_CAPTAIN_ID: BOT_ID } }
     );
 
-    expect(await runCli(['node', 'ton', 'bot', 'memory'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('MEMORY.md');
     expect(output.stdout).toContain('sessions load 200');
     expect(output.stdout).toContain('memory/deploys.md');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'memory', 'add', 'Owner wants one-line updates'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory', 'add', 'Owner wants one-line updates'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Added to MEMORY.md');
     expect(requests.at(-1)).toMatchObject({ method: 'POST', body: { fact: 'Owner wants one-line updates' } });
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'memory', 'add', 'Owner wants one-line updates'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory', 'add', 'Owner wants one-line updates'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Already in MEMORY.md; nothing added.');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'memory', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).lineCap).toBe(200);
 
-    expect(await runCli(['node', 'ton', 'bot', 'memory', 'add'], '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton bot memory add "<fact>"');
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory', 'add'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia bot memory add "<fact>"');
   });
 
   test('`--bot` takes an all-digit id prefix (cac parses it as a number)', async () => {
@@ -160,19 +160,19 @@ describe('ton bots / ton bot', () => {
       if (path === `/api/bots/${numericId}/memory`) return { body: memory('# Memory\n') };
       return { status: 404, body: {} };
     });
-    const code = await runCli(['node', 'ton', 'bot', 'memory', '--bot', '54060114'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'bot', 'memory', '--bot', '54060114'], '/repo', runtime);
     expect(output.stderr).toBe('');
     expect(code).toBe(0);
     expect(requests.map((r) => r.path)).toEqual(['/api/captains', `/api/bots/${numericId}/memory`]);
   });
 
-  test('`ton bot` without a bot id explains where the id comes from', async () => {
+  test('`galaxia bot` without a bot id explains where the id comes from', async () => {
     const { runtime, output } = createTestRuntime(() => ({ status: 404, body: {} }));
-    expect(await runCli(['node', 'ton', 'bot', 'memory'], '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('$TON618_BOT_ID');
+    expect(await runCli(['node', 'galaxia', 'bot', 'memory'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('$GALAXIA_BOT_ID');
   });
 
-  test('`ton bot crew-rules` and `ton bot notes` read and save CREW.md and NOTES.md via bot file endpoints', async () => {
+  test('`galaxia bot crew-rules` and `galaxia bot notes` read and save CREW.md and NOTES.md via bot file endpoints', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ton-bot-files-'));
     writeFileSync(join(dir, 'crew.md'), '# Crew Rules\n\nAlways add tests.\n');
     writeFileSync(join(dir, 'notes.md'), '# Notes\n\nRelease Friday.\n');
@@ -209,14 +209,14 @@ describe('ton bots / ton bot', () => {
         }
         return { status: 404, body: { error: 'nf' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: THREAD_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: THREAD_ID } }
     );
 
-    expect(await runCli(['node', 'ton', 'bot', 'crew-rules'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'crew-rules'], dir, runtime)).toBe(0);
     expect(output.stdout).toBe('# Crew Rules\n\nExisting.\n');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'crew-rules', '--set-file', join(dir, 'crew.md')], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'crew-rules', '--set-file', join(dir, 'crew.md')], dir, runtime)).toBe(0);
     expect(output.stdout).toContain(`Saved CREW.md (32 bytes) to ${card.botHome}/CREW.md`);
     expect(requests.at(-1)).toMatchObject({
       method: 'PUT',
@@ -225,15 +225,15 @@ describe('ton bots / ton bot', () => {
     });
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'notes'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'notes'], dir, runtime)).toBe(0);
     expect(output.stdout).toBe('# Notes\n\nExisting.\n');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'notes', '--set-file', join(dir, 'notes.md'), '--json'], dir, runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'notes', '--set-file', join(dir, 'notes.md'), '--json'], dir, runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toMatchObject({ path: 'NOTES.md', content: '# Notes\n\nRelease Friday.\n' });
   });
 
-  test('`ton bot files` renders workspace files table (PATH, CATEGORY, SIZE, EDITABLE)', async () => {
+  test('`galaxia bot files` renders workspace files table (PATH, CATEGORY, SIZE, EDITABLE)', async () => {
     const { runtime, output } = createTestRuntime(
       ({ method, path }) => {
         if (method === 'GET' && path === `/api/bots/${BOT_ID}/files`) {
@@ -251,10 +251,10 @@ describe('ton bots / ton bot', () => {
         }
         return { status: 404, body: { error: 'nf' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID } }
     );
 
-    expect(await runCli(['node', 'ton', 'bot', 'files'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'files'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Bot workspace files (3):');
     expect(output.stdout).toMatch(/PATH\s+CATEGORY\s+SIZE\s+EDITABLE/);
     expect(output.stdout).toMatch(/SOUL\.md\s+rule\s+256 B\s+yes/);
@@ -262,7 +262,7 @@ describe('ton bots / ton bot', () => {
     expect(output.stdout).toMatch(/reports\/weekly\.pdf\s+report\s+2\.0 KB\s+no/);
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'bot', 'files', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bot', 'files', '--json'], '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).files).toHaveLength(3);
   });
 });

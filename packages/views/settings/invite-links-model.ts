@@ -1,4 +1,4 @@
-import type { WorkspaceInviteLink } from "@ton618/core";
+import type { WorkspaceInviteLink } from "@galaxia/core";
 
 /** Expiry choices for a new invite link (the server allows 1–30 days; 7 is the default). */
 export const INVITE_LINK_EXPIRY_OPTIONS = [

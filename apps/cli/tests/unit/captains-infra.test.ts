@@ -3,7 +3,7 @@ import { runCli } from '../../src/cli/app';
 import { createTestRuntime } from './helpers';
 
 describe('captains, tasks, jobs, targets, projects, nodes, and telemetry commands', () => {
-  test('captains crew / recruit / release use $TON618_CAPTAIN_ID by default', async () => {
+  test('captains crew / recruit / release use $GALAXIA_CAPTAIN_ID by default', async () => {
     const capId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
     const threadId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
@@ -18,7 +18,7 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
                 cwd: '/repo',
                 title: 'Crew 1',
                 branch: 'feat/crew',
-                worktreePath: '/home/dev/.ton618/worktrees/repo/wt-crew',
+                worktreePath: '/home/dev/.galaxia/worktrees/repo/wt-crew',
                 harness: 'claude-code',
                 modelKey: 'claude-opus-5-5',
                 routeId: 'magpie',
@@ -47,16 +47,16 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
         }
         return { status: 404, body: { error: 'not found' } };
       },
-      { env: { TON618_CAPTAIN_ID: capId } }
+      { env: { GALAXIA_CAPTAIN_ID: capId } }
     );
 
-    expect(await runCli(['node', 'ton', 'captains', 'crew'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'captains', 'crew'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Crew 1');
     expect(output.stdout).toMatch(/HARNESS\s+WHERE\s+ACTIVE/);
     expect(output.stdout).toContain('wt:wt-crew @feat/crew');
 
-    expect(await runCli(['node', 'ton', 'captains', 'recruit', threadId], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'captains', 'release', threadId], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'captains', 'recruit', threadId], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'captains', 'release', threadId], '/repo', runtime)).toBe(0);
 
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       `GET /api/captains/${capId}/crew`,
@@ -99,12 +99,12 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
       return { status: 404, body: { error: 'not found' } };
     });
 
-    expect(await runCli(['node', 'ton', 'tasks', 'list'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'tasks', 'list'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('bbdiq097y');
     expect(output.stdout).toContain('Loop 60 lines');
 
     expect(
-      await runCli(['node', 'ton', 'tasks', 'stop', threadId, 'bbdiq097y'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'tasks', 'stop', threadId, 'bbdiq097y'], '/repo', runtime)
     ).toBe(0);
     expect(requests.some((r) => r.path.endsWith('/tasks/bbdiq097y/stop'))).toBe(true);
   });
@@ -145,9 +145,9 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
             body: [
               {
                 id: 'proj-1',
-                name: 'ton618',
+                name: 'galaxia',
                 targetId: 'local-target',
-                cwd: '/workspace/ton618',
+                cwd: '/workspace/galaxia',
                 defaultBranch: 'main',
                 defaultHarness: 'claude-code',
                 createdAt: '2026-12-09T00:00:00Z',
@@ -227,37 +227,37 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
       }
     });
 
-    expect(await runCli(['node', 'ton', 'targets', 'list'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'targets', 'list'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Local Machine *');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'targets', 'git', 'local-target', '--cwd', '/repo'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'targets', 'git', 'local-target', '--cwd', '/repo'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Branch: main');
     expect(output.stdout).toContain('apps/cli/src/cli.ts');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'projects', 'list'], '/repo', runtime)).toBe(0);
-    expect(output.stdout).toContain('ton618');
+    expect(await runCli(['node', 'galaxia', 'projects', 'list'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toContain('galaxia');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'models', '--harness', 'claude-code'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'models', '--harness', 'claude-code'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('claude-opus-5-5');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'quotas'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'quotas'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('5h:90%left');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'usage', '--range', '7d'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'usage', '--range', '7d'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('cost=$1.25');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'mcp'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'mcp'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('MCP Servers (0)');
   });
 });
 
-describe('ton bots crew stack layers', () => {
+describe('galaxia bots crew stack layers', () => {
   test('shows a LAYER column and a restack hint when crew branches are stacked', async () => {
     const capId = '22222222-2222-4222-8222-222222222222';
     const api = '6fabdd86-69ca-4606-944c-39e4482581d4';
@@ -282,7 +282,7 @@ describe('ton bots crew stack layers', () => {
       }
       return { status: 404, body: {} };
     });
-    expect(await runCli(['node', 'ton', 'bots', 'crew', capId], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'bots', 'crew', capId], '/repo', runtime)).toBe(0);
     expect(output.stdout).toMatch(/WHERE\s+LAYER\s+ACTIVE/);
     expect(output.stdout).toContain('on batch/x +3/-0 1 child');
     expect(output.stdout).toContain('on feat/api +1/-2 RESTACK');

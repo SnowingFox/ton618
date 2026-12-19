@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BotStackLayer } from "@ton618/core";
+import type { BotStackLayer } from "@galaxia/core";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 
 const L = (branch: string, parent: string, extra: Partial<BotStackLayer> = {}): BotStackLayer => ({

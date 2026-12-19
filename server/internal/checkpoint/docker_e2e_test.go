@@ -23,8 +23,8 @@ const e2eImage = "node:22-bookworm"
 
 func requireDocker(t *testing.T) {
 	t.Helper()
-	if os.Getenv("TON618_DOCKER_TESTS") != "1" {
-		t.Skip("set TON618_DOCKER_TESTS=1 to run docker checkpoint tests")
+	if os.Getenv("GALAXIA_DOCKER_TESTS") != "1" {
+		t.Skip("set GALAXIA_DOCKER_TESTS=1 to run docker checkpoint tests")
 	}
 	if out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", e2eImage).CombinedOutput(); err != nil {
 		t.Skipf("image %s is not available locally (not pulling): %v %s", e2eImage, err, out)
@@ -46,14 +46,14 @@ func docker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// startContainer runs a 512 MB test container labelled ton618.test=w3 with the shared
+// startContainer runs a 512 MB test container labelled galaxia.test=w3 with the shared
 // "remote" volume (a bare git repository standing in for GitHub) at /srv/remote.
 func startContainer(t *testing.T, name, remoteVolume string) {
 	t.Helper()
-	docker(t, "run", "-d", "--name", name, "--label", "ton618.test=w3", "--memory", "512m",
+	docker(t, "run", "-d", "--name", name, "--label", "galaxia.test=w3", "--memory", "512m",
 		"-v", remoteVolume+":/srv/remote", "--entrypoint", "sleep", e2eImage, "infinity")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	sh(t, name, `git config --global user.email w3@ton618.test && git config --global user.name "W3 Test" &&
+	sh(t, name, `git config --global user.email w3@galaxia.test && git config --global user.name "W3 Test" &&
 		git config --global init.defaultBranch main && git config --global advice.detachedHead false && mkdir -p /workspace`)
 }
 
@@ -98,11 +98,11 @@ func TestDockerCheckpointCaptureRestoreRoundTrip(t *testing.T) {
 	defer cancel()
 
 	sfx := randSuffix()
-	remoteVol := "ton618-w3-remote-" + sfx
-	docker(t, "volume", "create", "--label", "ton618.test=w3", remoteVol)
+	remoteVol := "galaxia-w3-remote-" + sfx
+	docker(t, "volume", "create", "--label", "galaxia.test=w3", remoteVol)
 	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", "-f", remoteVol).Run() })
 
-	a := "ton618-w3-cp-a-" + sfx
+	a := "galaxia-w3-cp-a-" + sfx
 	startContainer(t, a, remoteVol)
 	sh(t, a, `
 git init -q --bare /srv/remote/app.git
@@ -206,7 +206,7 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 
 	// Destroy the machine; a new instance with an empty workspace restores everything.
 	docker(t, "rm", "-f", a)
-	b := "ton618-w3-cp-b-" + sfx
+	b := "galaxia-w3-cp-b-" + sfx
 	startContainer(t, b, remoteVol)
 	machine.Generation = 2
 	svcB := checkpoint.NewService(store, blobs, dockerExec(b), checkpoint.Options{})
@@ -225,7 +225,7 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 
 	// A prebuild-style instance (repo already cloned at the pushed commit, with stray local
 	// changes) restores to the same state; the stray changes are stashed, not lost.
-	c := "ton618-w3-cp-c-" + sfx
+	c := "galaxia-w3-cp-c-" + sfx
 	startContainer(t, c, remoteVol)
 	sh(t, c, `git clone -q /srv/remote/app.git /workspace/app && cd /workspace/app && printf 'stray\n' >> b.txt`)
 	if err := checkpoint.NewService(store, blobs, dockerExec(c), checkpoint.Options{}).Restore(ctx, machine, latest); err != nil {
@@ -245,11 +245,11 @@ func TestDockerCheckpointRestoreFailureLeavesWorkspaceUntouched(t *testing.T) {
 	defer cancel()
 
 	sfx := randSuffix()
-	remoteVol := "ton618-w3-remote-" + sfx
-	docker(t, "volume", "create", "--label", "ton618.test=w3", remoteVol)
+	remoteVol := "galaxia-w3-remote-" + sfx
+	docker(t, "volume", "create", "--label", "galaxia.test=w3", remoteVol)
 	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", "-f", remoteVol).Run() })
 
-	a := "ton618-w3-cpf-a-" + sfx
+	a := "galaxia-w3-cpf-a-" + sfx
 	startContainer(t, a, remoteVol)
 	sh(t, a, `
 git init -q --bare /srv/remote/app.git
@@ -266,7 +266,7 @@ printf 'staged\n' >> f.txt && git add f.txt`)
 	}
 
 	// Rewrite the remote so the captured base commit no longer exists anywhere.
-	b := "ton618-w3-cpf-b-" + sfx
+	b := "galaxia-w3-cpf-b-" + sfx
 	startContainer(t, b, remoteVol)
 	sh(t, b, `rm -rf /srv/remote/app.git && git init -q --bare /srv/remote/app.git &&
 		git clone -q /srv/remote/app.git /tmp/other 2>/dev/null && cd /tmp/other && printf 'other\n' > o.txt && git add . && git commit -qm other && git push -q origin HEAD:main 2>/dev/null &&

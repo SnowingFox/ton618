@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { createCoreZustandStorage, newId } from "@ton618/core";
+import { createCoreZustandStorage, newId } from "@galaxia/core";
 
 export interface DesktopTab {
   id: string;
@@ -68,7 +68,7 @@ export function deriveTabTitle(path: string, explicitTitle?: string): string {
     return "Nodes";
   }
   if (pathname.startsWith("/settings")) return "Settings";
-  return "TON 618";
+  return "Galaxia";
 }
 
 function createTab(path = DEFAULT_TAB_PATH, title?: string): DesktopTab {
@@ -233,7 +233,7 @@ export const useTabStore = create<TabStoreState>()(
       },
     }),
     {
-      name: "ton618.desktop.tabs",
+      name: "galaxia.desktop.tabs",
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state) => ({
         tabs: state.tabs,

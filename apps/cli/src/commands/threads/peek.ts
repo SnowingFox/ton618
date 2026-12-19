@@ -1,4 +1,4 @@
-import type { ThreadActivity } from '@ton618/core/protocol';
+import type { ThreadActivity } from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
@@ -8,7 +8,7 @@ import {
   resolveCurrentThreadId,
   resolveThreadRef,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import { formatDuration, formatRelativeTime, formatStatus, truncate } from '../../ui/format';
 
@@ -27,7 +27,7 @@ const TODO_MARK: Record<string, string> = {
 };
 
 /**
- * Plain-text `ton threads peek`: a few short lines an agent can read cheaply. Sections with
+ * Plain-text `galaxia threads peek`: a few short lines an agent can read cheaply. Sections with
  * nothing to say are left out.
  */
 export const formatThreadActivityText = (
@@ -118,19 +118,19 @@ export const formatThreadActivityText = (
   return lines.join('\n');
 };
 
-/** `ton threads peek <id|TH-n|me>`: what another thread is doing right now, in a few lines. */
+/** `galaxia threads peek <id|TH-n|me>`: what another thread is doing right now, in a few lines. */
 export const runThreadsPeekCommand = async (
   rawId: string | undefined,
   options: GlobalCliOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const ref = rawId?.trim() || resolveCurrentThreadId(runtime);
   if (!ref) {
-    throw new SilentError('Usage: ton threads peek <threadId|TH-n|me>');
+    throw new SilentError('Usage: galaxia threads peek <threadId|TH-n|me>');
   }
   const client = runtime.createClient(options);
   return withApiHints(
-    { feature: 'thread activity', noun: 'thread', ref, listCommand: 'ton threads list' },
+    { feature: 'thread activity', noun: 'thread', ref, listCommand: 'galaxia threads list' },
     async () => {
       const id = await resolveThreadRef(client, ref, runtime, options);
       const act = await client.getThreadActivity(id);

@@ -1,6 +1,6 @@
 import * as React from "react";
-import { useApi, type TurnAttachment } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { useApi, type TurnAttachment } from "@galaxia/core";
+import { toast } from "@galaxia/ui";
 import {
   createPreviewObjectUrl,
   extractClipboardFiles,

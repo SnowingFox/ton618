@@ -278,7 +278,7 @@ func TestProjectLocationsAcrossMachines(t *testing.T) {
 		t.Fatalf("empty: %d %s", rec.Code, rec.Body.String())
 	}
 	empty := decode(rec)
-	if empty.Cwd != "/home/me/.ton618/workbench/my-scratch" || empty.TargetID != tMac {
+	if empty.Cwd != "/home/me/.galaxia/workbench/my-scratch" || empty.TargetID != tMac {
 		t.Fatalf("empty project = %s %s", empty.TargetID, empty.Cwd)
 	}
 	foundInit := false

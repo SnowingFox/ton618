@@ -7,7 +7,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// Daemon WebSocket frame types exchanged between ton618-daemon and ton618-server (/ws/nodes).
+// Daemon WebSocket frame types exchanged between galaxia-daemon and galaxia-server (/ws/nodes).
 const (
 	FrameNodeRegister   = "node.register"
 	FrameNodeRegistered = "node.registered"
@@ -71,7 +71,7 @@ const (
 	FrameError = "error"
 )
 
-// Frame is the JSON-RPC / WebSocket envelope between ton618-daemon and ton618-server.
+// Frame is the JSON-RPC / WebSocket envelope between galaxia-daemon and galaxia-server.
 type Frame struct {
 	ID      string          `json:"id,omitempty"`
 	Type    string          `json:"type"`
@@ -79,7 +79,7 @@ type Frame struct {
 	Error   string          `json:"error,omitempty"`
 }
 
-// RegisterPayload is sent by ton618-daemon immediately after opening /ws/nodes.
+// RegisterPayload is sent by galaxia-daemon immediately after opening /ws/nodes.
 type RegisterPayload struct {
 	NodeID       string   `json:"nodeId"`
 	WorkspaceID  string   `json:"workspaceId,omitempty"`
@@ -97,7 +97,7 @@ type RegisterPayload struct {
 	// RunsAs is how the daemon is kept running (TON-143): service | desktop | terminal.
 	RunsAs string `json:"runsAs,omitempty"`
 	// UpdateMode is how this daemon gets new versions (TON-198): auto (it updates itself),
-	// desktop (the desktop app updates it), off (TON618_DAEMON_AUTO_UPDATE=0), managed (a
+	// desktop (the desktop app updates it), off (GALAXIA_DAEMON_AUTO_UPDATE=0), managed (a
 	// package manager, or a directory it can't write), dev (a development build) or terminal (a
 	// foreground run). Empty for daemons from before self-update; only "auto" accepts
 	// node.update_check.
@@ -162,7 +162,7 @@ type CredentialResultPayload struct {
 	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
-// RegisteredPayload is returned by ton618-server upon accepting registration.
+// RegisteredPayload is returned by galaxia-server upon accepting registration.
 type RegisteredPayload struct {
 	Node protocol.NodeInfo `json:"node"`
 }

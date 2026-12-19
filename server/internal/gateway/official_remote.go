@@ -18,8 +18,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// Remote Official (TON-66): with TON618_OFFICIAL_GATEWAY_URL set, ton618-server authenticates
-// the caller and stream-proxies Official calls to ton618-gateway, which serves them from
+// Remote Official (TON-66): with GALAXIA_OFFICIAL_GATEWAY_URL set, galaxia-server authenticates
+// the caller and stream-proxies Official calls to galaxia-gateway, which serves them from
 // operator-owned supply in magpie. The server signs who the call is for (workspace, user,
 // tier) and stays the only writer of the credit ledger: the gateway reserves, extends and
 // settles through /internal/gateway/*.
@@ -48,9 +48,9 @@ type RemoteLedger interface {
 	RecordModelEstimate(ctx context.Context, u billing.ModelUsage) error
 }
 
-// Configured reports whether Official goes to ton618-gateway.
+// Configured reports whether Official goes to galaxia-gateway.
 func (r *RemoteOfficial) Configured() bool {
-	return r != nil && strings.TrimSpace(r.URL) != "" && len(r.Token) >= 32 && len(r.PrincipalKey) >= 32 // same minimums as ton618-gateway
+	return r != nil && strings.TrimSpace(r.URL) != "" && len(r.Token) >= 32 && len(r.PrincipalKey) >= 32 // same minimums as galaxia-gateway
 }
 
 type remoteState struct {
@@ -60,13 +60,13 @@ type remoteState struct {
 	err    error
 }
 
-// SetRemoteOfficial switches Official to ton618-gateway.
+// SetRemoteOfficial switches Official to galaxia-gateway.
 func (g *ModelGateway) SetRemoteOfficial(r *RemoteOfficial) {
 	g.remote = r
 	g.remoteState = &remoteState{}
 }
 
-// RemoteOfficialConfigured reports whether Official is served by ton618-gateway.
+// RemoteOfficialConfigured reports whether Official is served by galaxia-gateway.
 func (g *ModelGateway) RemoteOfficialConfigured() bool { return g.remote.Configured() }
 
 // remoteStatus reads the gateway's per-tier supply (cached 10 s, refreshed in the background
@@ -115,7 +115,7 @@ func (g *ModelGateway) fetchRemoteStatus(ctx context.Context) (gatewayapi.Status
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return gatewayapi.Status{}, fmt.Errorf("ton618-gateway status: %d", resp.StatusCode)
+		return gatewayapi.Status{}, fmt.Errorf("galaxia-gateway status: %d", resp.StatusCode)
 	}
 	var s gatewayapi.Status
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&s); err != nil {
@@ -172,7 +172,7 @@ func (g *ModelGateway) remoteOfficialStatus(maker string) (bool, string) {
 // OfficialReasonNoSupply: the gateway runs but has no operator supply for the maker.
 const OfficialReasonNoSupply = "No Official supply for this model"
 
-// serveRemoteOfficial forwards an authenticated Official call to ton618-gateway.
+// serveRemoteOfficial forwards an authenticated Official call to galaxia-gateway.
 func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Request, p auth.Principal, reqID string, start time.Time, endpoint string) {
 	if endpoint == "/models" {
 		g.serveRemoteModels(w, r, p)
@@ -214,7 +214,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		upReq.Header.Set("Anthropic-Beta", v)
 	}
 	upReq.Header.Set("Authorization", "Bearer "+g.remote.Token)
-	upReq.Header.Set(gatewayapi.PrincipalHeader, signed)
+	gatewayapi.SetHeaderBoth(upReq.Header, gatewayapi.PrincipalHeader, gatewayapi.LegacyPrincipalHeader, signed)
 	resp, err := g.client.Do(upReq)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -222,11 +222,11 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		}
 		g.officialFailed(p, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable")
 		writeGatewayError(w, http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable")
-		g.recordRemote(p, reqID, start, endpoint, info, http.StatusServiceUnavailable, "ton618-gateway unreachable")
+		g.recordRemote(p, reqID, start, endpoint, info, http.StatusServiceUnavailable, "galaxia-gateway unreachable")
 		return
 	}
 	defer resp.Body.Close()
-	code := resp.Header.Get(gatewayapi.ErrorCodeHeader)
+	code := gatewayapi.HeaderValue(resp.Header, gatewayapi.ErrorCodeHeader, gatewayapi.LegacyErrorCodeHeader)
 	if code == gatewayapi.CodeOutOfCredits {
 		g.officialFailed(p, "model_out_of_credits", "Out of credits")
 	} else if code == gatewayapi.CodeOfficialUnavailable || code == gatewayapi.CodeSupplyExhausted {
@@ -239,7 +239,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		}
 		h[k] = vs
 	}
-	h.Set(RequestIDHeader, reqID)
+	setRequestIDHeader(h, reqID)
 	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()
@@ -299,7 +299,7 @@ func (g *ModelGateway) serveRemoteModels(w http.ResponseWriter, r *http.Request,
 	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 }
 
-// --- /internal/gateway/* (called by ton618-gateway over loopback with the service token) ---
+// --- /internal/gateway/* (called by galaxia-gateway over loopback with the service token) ---
 
 // MountInternal registers the gateway's ledger endpoints.
 func (g *ModelGateway) MountInternal(mux interface {

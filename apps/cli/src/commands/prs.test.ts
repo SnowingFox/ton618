@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PullRequestInfo } from '@ton618/core/protocol';
+import type { PullRequestInfo } from '@galaxia/core/protocol';
 import { runCli } from '../cli/app';
 import type { RunGh, RunGit } from '../runtime';
 import { stripAnsi } from '../ui/format';
@@ -18,10 +18,10 @@ const PROJ_ID = '11111111-1111-4111-8111-111111111111';
 
 const PR_1: PullRequestInfo = {
   number: 10,
-  repo: 'ton618',
-  fullRepo: 'acme/ton618',
+  repo: 'galaxia',
+  fullRepo: 'acme/galaxia',
   title: 'Part 1: protocol types',
-  url: 'https://github.com/acme/ton618/pull/10',
+  url: 'https://github.com/acme/galaxia/pull/10',
   state: 'open',
   headBranch: 'feat/part-1',
   baseBranch: 'main',
@@ -35,10 +35,10 @@ const PR_1: PullRequestInfo = {
 
 const PR_2: PullRequestInfo = {
   number: 11,
-  repo: 'ton618',
-  fullRepo: 'acme/ton618',
+  repo: 'galaxia',
+  fullRepo: 'acme/galaxia',
   title: 'Part 2: API handlers',
-  url: 'https://github.com/acme/ton618/pull/11',
+  url: 'https://github.com/acme/galaxia/pull/11',
   state: 'open',
   headBranch: 'feat/part-2',
   baseBranch: 'feat/part-1',
@@ -53,10 +53,10 @@ const PR_2: PullRequestInfo = {
 
 const PR_3: PullRequestInfo = {
   number: 12,
-  repo: 'ton618',
-  fullRepo: 'acme/ton618',
+  repo: 'galaxia',
+  fullRepo: 'acme/galaxia',
   title: 'Part 3: CLI commands',
-  url: 'https://github.com/acme/ton618/pull/12',
+  url: 'https://github.com/acme/galaxia/pull/12',
   state: 'draft',
   isDraft: true,
   headBranch: 'feat/part-3',
@@ -72,10 +72,10 @@ const PR_3: PullRequestInfo = {
 
 const PR_SOLO: PullRequestInfo = {
   number: 25,
-  repo: 'ton618',
-  fullRepo: 'acme/ton618',
+  repo: 'galaxia',
+  fullRepo: 'acme/galaxia',
   title: 'Fix typo in README',
-  url: 'https://github.com/acme/ton618/pull/25',
+  url: 'https://github.com/acme/galaxia/pull/25',
   state: 'open',
   headBranch: 'fix/readme',
   baseBranch: 'main',
@@ -86,14 +86,14 @@ const PR_SOLO: PullRequestInfo = {
 
 const notFound = { status: 404, body: { error: 'not found' } };
 
-describe('ton prs formatting & stack helpers', () => {
+describe('galaxia prs formatting & stack helpers', () => {
   test('formatPRListText renders PR, STATE, STACK, CHECKS, BRANCHES, DIFF, TITLE columns', () => {
     const text = formatPRListText([PR_1, PR_2, PR_3, PR_SOLO], false);
     expect(text).toContain('Pull Requests (4):');
     expect(text).toMatch(/PR\s+STATE\s+STACK\s+CHECKS\s+BRANCHES\s+DIFF\s+TITLE/);
-    expect(text).toMatch(/ton618#10\s+open\s+1\/3\s+passing\s+main <- feat\/part-1\s+\+120\/-10\s+Part 1: protocol types/);
-    expect(text).toMatch(/ton618#12\s+draft\s+3\/3\s+-\s+feat\/part-2 <- feat\/part-3\s+\+310\/-0\s+Part 3: CLI commands/);
-    expect(text).toMatch(/ton618#25\s+open\s+-\s+failing\s+main <- fix\/readme\s+\+2\/-2\s+Fix typo in README/);
+    expect(text).toMatch(/galaxia#10\s+open\s+1\/3\s+passing\s+main <- feat\/part-1\s+\+120\/-10\s+Part 1: protocol types/);
+    expect(text).toMatch(/galaxia#12\s+draft\s+3\/3\s+-\s+feat\/part-2 <- feat\/part-3\s+\+310\/-0\s+Part 3: CLI commands/);
+    expect(text).toMatch(/galaxia#25\s+open\s+-\s+failing\s+main <- fix\/readme\s+\+2\/-2\s+Fix typo in README/);
   });
 
   test('sortStackBottomUp orders scrambled stacks bottom-up and handles branching', () => {
@@ -193,27 +193,27 @@ describe('ton prs formatting & stack helpers', () => {
   });
 });
 
-describe('ton prs CLI commands', () => {
-  test('`ton prs list` & `stack` pick smart env defaults ($TON618_BOT_ID > $TON618_THREAD_ID > $TON618_PROJECT_ID)', async () => {
+describe('galaxia prs CLI commands', () => {
+  test('`galaxia prs list` & `stack` pick smart env defaults ($GALAXIA_BOT_ID > $GALAXIA_THREAD_ID > $GALAXIA_PROJECT_ID)', async () => {
     const botCtx = createTestRuntime(
       ({ path }) =>
         path === `/api/bots/${BOT_ID}/prs`
           ? { body: { botId: BOT_ID, pullRequests: [PR_1, PR_2, PR_3] } }
           : notFound,
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: THREAD_ID, TON618_PROJECT_ID: PROJ_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: THREAD_ID, GALAXIA_PROJECT_ID: PROJ_ID } }
     );
-    expect(await runCli(['node', 'ton', 'prs', 'ls', '--refresh'], '/repo', botCtx.runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'ls', '--refresh'], '/repo', botCtx.runtime)).toBe(0);
     expect(botCtx.requests[0]).toMatchObject({ path: `/api/bots/${BOT_ID}/prs`, query: '?refresh=1' });
-    expect(stripAnsi(botCtx.output.stdout)).toContain('ton618#10');
+    expect(stripAnsi(botCtx.output.stdout)).toContain('galaxia#10');
 
     const threadCtx = createTestRuntime(
       ({ path }) =>
         path === `/api/threads/${THREAD_ID}/prs`
           ? { body: { threadId: THREAD_ID, branch: 'feat/part-2', pullRequests: [PR_1, PR_2, PR_3] } }
           : notFound,
-      { env: { TON618_THREAD_ID: THREAD_ID, TON618_PROJECT_ID: PROJ_ID } }
+      { env: { GALAXIA_THREAD_ID: THREAD_ID, GALAXIA_PROJECT_ID: PROJ_ID } }
     );
-    expect(await runCli(['node', 'ton', 'pr', 'stack'], '/repo', threadCtx.runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'pr', 'stack'], '/repo', threadCtx.runtime)).toBe(0);
     expect(threadCtx.requests[0]?.path).toBe(`/api/threads/${THREAD_ID}/prs`);
     expect(stripAnsi(threadCtx.output.stdout)).toContain('Stack stk-auth');
     expect(stripAnsi(threadCtx.output.stdout)).toContain('2/3');
@@ -223,13 +223,13 @@ describe('ton prs CLI commands', () => {
         path === `/api/projects/${PROJ_ID}/prs`
           ? { body: { projectId: PROJ_ID, pullRequests: [PR_SOLO] } }
           : notFound,
-      { env: { TON618_PROJECT_ID: PROJ_ID } }
+      { env: { GALAXIA_PROJECT_ID: PROJ_ID } }
     );
-    expect(await runCli(['node', 'ton', 'prs', 'list', '--json'], '/repo', projCtx.runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'list', '--json'], '/repo', projCtx.runtime)).toBe(0);
     expect(JSON.parse(projCtx.output.stdout).projectId).toBe(PROJ_ID);
   });
 
-  test('`ton prs create` resolves --stack-on PR number, pushes if needed, invokes gh, and links --issue', async () => {
+  test('`galaxia prs create` resolves --stack-on PR number, pushes if needed, invokes gh, and links --issue', async () => {
     const gitCalls: Array<{ args: string[]; cwd: string }> = [];
     const ghCalls: Array<{ args: string[]; cwd: string }> = [];
 
@@ -247,7 +247,7 @@ describe('ton prs CLI commands', () => {
     const runGh: RunGh = async (args, cwd) => {
       ghCalls.push({ args, cwd });
       return {
-        stdout: 'https://github.com/acme/ton618/pull/99\n',
+        stdout: 'https://github.com/acme/galaxia/pull/99\n',
         stderr: '',
         exitCode: 0,
       };
@@ -271,7 +271,7 @@ describe('ton prs CLI commands', () => {
       },
       {
         cwd: '/repo/wt-part3',
-        env: { TON618_THREAD_ID: THREAD_ID },
+        env: { GALAXIA_THREAD_ID: THREAD_ID },
         runGit,
         runGh,
       }
@@ -280,13 +280,13 @@ describe('ton prs CLI commands', () => {
     const code = await runCli(
       [
         'node',
-        'ton',
+        'galaxia',
         'prs',
         'create',
         '--title',
         'Part 3: CLI commands',
         '--body',
-        'Adds ton prs',
+        'Adds galaxia prs',
         '--stack-on',
         '11',
         '--draft',
@@ -311,7 +311,7 @@ describe('ton prs CLI commands', () => {
           '--title',
           'Part 3: CLI commands',
           '--body',
-          'Adds ton prs',
+          'Adds galaxia prs',
           '--base',
           'feat/part-2',
           '--draft',
@@ -323,19 +323,19 @@ describe('ton prs CLI commands', () => {
     const linkReq = requests.find((r) => r.method === 'POST' && r.path === '/api/issues/TON-12/links');
     expect(linkReq?.body).toEqual({
       kind: 'pr',
-      prUrl: 'https://github.com/acme/ton618/pull/99',
-      repo: 'acme/ton618',
+      prUrl: 'https://github.com/acme/galaxia/pull/99',
+      repo: 'acme/galaxia',
       prNumber: 99,
     });
     const patchReq = requests.find((r) => r.method === 'PATCH' && r.path === '/api/issues/TON-12');
     expect(patchReq?.body).toEqual({ status: 'in_review' });
 
-    expect(output.stdout).toContain('Created PR (draft): https://github.com/acme/ton618/pull/99');
+    expect(output.stdout).toContain('Created PR (draft): https://github.com/acme/galaxia/pull/99');
     expect(output.stdout).toContain('Base: feat/part-2');
     expect(output.stdout).toContain('Linked to issue TON-12 (status -> in_review).');
   });
 
-  test('`ton prs create` accepts branch name for --stack-on, skips push when up to date, and uses $TON618_ISSUE_CODE', async () => {
+  test('`galaxia prs create` accepts branch name for --stack-on, skips push when up to date, and uses $GALAXIA_ISSUE_CODE', async () => {
     const gitCalls: string[][] = [];
     const ghCalls: string[][] = [];
     const runGit: RunGit = async (args) => {
@@ -346,7 +346,7 @@ describe('ton prs CLI commands', () => {
     };
     const runGh: RunGh = async (args) => {
       ghCalls.push(args);
-      return { stdout: 'https://github.com/acme/ton618/pull/100\n', stderr: '', exitCode: 0 };
+      return { stdout: 'https://github.com/acme/galaxia/pull/100\n', stderr: '', exitCode: 0 };
     };
 
     const { runtime, requests } = createTestRuntime(
@@ -359,12 +359,12 @@ describe('ton prs CLI commands', () => {
         }
         return notFound;
       },
-      { env: { TON618_ISSUE_CODE: 'TON-7' }, runGit, runGh }
+      { env: { GALAXIA_ISSUE_CODE: 'TON-7' }, runGit, runGh }
     );
 
     expect(
       await runCli(
-        ['node', 'ton', 'prs', 'new', '--title', 'Quick fix', '--stack-on', 'feat/custom-base', '--ready', '--json'],
+        ['node', 'galaxia', 'prs', 'new', '--title', 'Quick fix', '--stack-on', 'feat/custom-base', '--ready', '--json'],
         '/repo',
         runtime
       )
@@ -383,7 +383,7 @@ describe('ton prs CLI commands', () => {
     expect(requests.some((r) => r.method === 'PATCH' && r.path === '/api/issues/TON-7')).toBe(true);
   });
 
-  test('`ton prs restack --dry-run` prints exact rebase plan without mutating git', async () => {
+  test('`galaxia prs restack --dry-run` prints exact rebase plan without mutating git', async () => {
     const gitCalls: string[][] = [];
     const runGit: RunGit = async (args) => {
       gitCalls.push(args);
@@ -396,11 +396,11 @@ describe('ton prs CLI commands', () => {
         path === `/api/threads/${THREAD_ID}/prs`
           ? { body: { threadId: THREAD_ID, pullRequests: [PR_3, PR_1, PR_2] } }
           : notFound,
-      { env: { TON618_THREAD_ID: THREAD_ID }, runGit }
+      { env: { GALAXIA_THREAD_ID: THREAD_ID }, runGit }
     );
 
     expect(
-      await runCli(['node', 'ton', 'prs', 'restack', '--dry-run', '--push'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'prs', 'restack', '--dry-run', '--push'], '/repo', runtime)
     ).toBe(0);
     expect(gitCalls.filter((a) => a[0] !== 'config')).toEqual([['symbolic-ref', '-q', '--short', 'HEAD']]);
     expect(output.stdout).toContain('Restack plan (dry-run, 2 steps):');
@@ -410,7 +410,7 @@ describe('ton prs CLI commands', () => {
     expect(output.stdout).toContain('git push --force-with-lease origin feat/part-3');
   });
 
-  test('`ton prs restack --push` rebases bottom-up using pre-rebase tip for children, pushes, and restores branch', async () => {
+  test('`galaxia prs restack --push` rebases bottom-up using pre-rebase tip for children, pushes, and restores branch', async () => {
     const gitCalls: string[][] = [];
     const runGit: RunGit = async (args) => {
       gitCalls.push(args);
@@ -429,10 +429,10 @@ describe('ton prs CLI commands', () => {
         path === `/api/threads/${THREAD_ID}/prs`
           ? { body: { threadId: THREAD_ID, pullRequests: [PR_3, PR_1, PR_2] } }
           : notFound,
-      { env: { TON618_THREAD_ID: THREAD_ID }, runGit }
+      { env: { GALAXIA_THREAD_ID: THREAD_ID }, runGit }
     );
 
-    expect(await runCli(['node', 'ton', 'prs', 'restack', '--push'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'restack', '--push'], '/repo', runtime)).toBe(0);
     // No branch layers recorded (the config probe returns nothing): the PR-based plan runs.
     expect(gitCalls.filter((a) => a[0] !== 'config')).toEqual([
       ['symbolic-ref', '-q', '--short', 'HEAD'],
@@ -449,7 +449,7 @@ describe('ton prs CLI commands', () => {
     expect(output.stdout).toContain('PR #12: feat/part-3 -> onto feat/part-2 (pushed)');
   });
 
-  test('`ton prs restack` stops cleanly on rebase conflict with actionable message', async () => {
+  test('`galaxia prs restack` stops cleanly on rebase conflict with actionable message', async () => {
     const runGit: RunGit = async (args) => {
       if (args[0] === 'symbolic-ref') return { stdout: 'feat/part-1\n', stderr: '', exitCode: 0 };
       if (args[0] === 'rev-parse') return { stdout: 'sha-1\n', stderr: '', exitCode: 0 };
@@ -464,23 +464,23 @@ describe('ton prs CLI commands', () => {
         path === `/api/threads/${THREAD_ID}/prs`
           ? { body: { threadId: THREAD_ID, pullRequests: [PR_1, PR_2] } }
           : notFound,
-      { env: { TON618_THREAD_ID: THREAD_ID }, runGit }
+      { env: { GALAXIA_THREAD_ID: THREAD_ID }, runGit }
     );
 
-    expect(await runCli(['node', 'ton', 'prs', 'restack'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'galaxia', 'prs', 'restack'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Rebase failed for PR #11');
     expect(output.stderr).toContain('git rebase --continue');
     expect(output.stderr).toContain('git rebase --abort');
   });
 
-  test('`ton prs create` opens the PR server-side through the GitHub App (no gh) when origin is on GitHub', async () => {
+  test('`galaxia prs create` opens the PR server-side through the GitHub App (no gh) when origin is on GitHub', async () => {
     const ghCalls: string[][] = [];
     const runGit: RunGit = async (args) => {
       if (args[0] === 'rev-parse') return { stdout: 'origin/feat/app\n', stderr: '', exitCode: 0 };
       if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '', exitCode: 0 };
       if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return { stdout: 'feat/app\n', stderr: '', exitCode: 0 };
       if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
-      if (args[0] === 'remote') return { stdout: 'https://github.com/acme/ton618.git\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'remote') return { stdout: 'https://github.com/acme/galaxia.git\n', stderr: '', exitCode: 0 };
       return { stdout: '', stderr: '', exitCode: 0 };
     };
     const runGh: RunGh = async (args) => {
@@ -494,26 +494,26 @@ describe('ton prs CLI commands', () => {
           return {
             status: 201,
             body: {
-              repo: 'acme/ton618',
+              repo: 'acme/galaxia',
               via: 'user',
-              pullRequest: { number: 7, title: b.title, htmlUrl: 'https://github.com/acme/ton618/pull/7', state: 'open', draft: false, merged: false, headRef: b.head, baseRef: b.base },
+              pullRequest: { number: 7, title: b.title, htmlUrl: 'https://github.com/acme/galaxia/pull/7', state: 'open', draft: false, merged: false, headRef: b.head, baseRef: b.base },
             },
           };
         }
         return notFound;
       },
-      { env: { TON618_THREAD_ID: THREAD_ID }, runGit, runGh }
+      { env: { GALAXIA_THREAD_ID: THREAD_ID }, runGit, runGh }
     );
-    expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'App PR', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'create', '--title', 'App PR', '--json'], '/repo', runtime)).toBe(0);
     expect(ghCalls).toEqual([]);
     const req = requests.find((r) => r.method === 'POST' && r.path === '/api/github/pulls');
-    expect(req?.body).toMatchObject({ repo: 'acme/ton618', threadId: THREAD_ID, head: 'feat/app', base: 'main', title: 'App PR', draft: false });
+    expect(req?.body).toMatchObject({ repo: 'acme/galaxia', threadId: THREAD_ID, head: 'feat/app', base: 'main', title: 'App PR', draft: false });
     const out = JSON.parse(output.stdout);
-    expect(out.url).toBe('https://github.com/acme/ton618/pull/7');
+    expect(out.url).toBe('https://github.com/acme/galaxia/pull/7');
     expect(out.via).toBe('user');
   });
 
-  test('`ton prs create` falls back to gh when the GitHub App does not cover the repository', async () => {
+  test('`galaxia prs create` falls back to gh when the GitHub App does not cover the repository', async () => {
     const ghCalls: string[][] = [];
     const runGit: RunGit = async (args) => {
       if (args[0] === 'rev-parse') return { stdout: 'origin/feat/x\n', stderr: '', exitCode: 0 };
@@ -533,7 +533,7 @@ describe('ton prs CLI commands', () => {
           : notFound,
       { runGit, runGh }
     );
-    expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'Fallback', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'prs', 'create', '--title', 'Fallback', '--json'], '/repo', runtime)).toBe(0);
     expect(ghCalls[0]?.slice(0, 2)).toEqual(['pr', 'create']);
     expect(JSON.parse(output.stdout).via).toBe('gh');
   });

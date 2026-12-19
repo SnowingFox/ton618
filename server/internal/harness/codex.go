@@ -67,11 +67,11 @@ func codexRouteProviderArgs(req TurnRequest) []string {
 		baseURL += "/v1"
 	}
 	return []string{
-		"-c", `model_provider="ton618_relay"`,
-		"-c", `model_providers.ton618_relay.name="ton618_relay"`,
-		"-c", fmt.Sprintf(`model_providers.ton618_relay.base_url=%q`, baseURL),
-		"-c", `model_providers.ton618_relay.env_key="OPENAI_API_KEY"`,
-		"-c", `model_providers.ton618_relay.wire_api="responses"`,
+		"-c", `model_provider="galaxia_relay"`,
+		"-c", `model_providers.galaxia_relay.name="galaxia_relay"`,
+		"-c", fmt.Sprintf(`model_providers.galaxia_relay.base_url=%q`, baseURL),
+		"-c", `model_providers.galaxia_relay.env_key="OPENAI_API_KEY"`,
+		"-c", `model_providers.galaxia_relay.wire_api="responses"`,
 	}
 }
 
@@ -138,8 +138,8 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
 		_, err = conn.Call(initCtx, "initialize", map[string]any{
 			"clientInfo": map[string]any{
-				"name":    "ton618",
-				"version": "0.2.1",
+				"name":    "galaxia",
+				"version": "0.3.0",
 			},
 			"capabilities": map[string]any{
 				"experimentalApi": true,
@@ -191,7 +191,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		threadRaw, threadErr = conn.Call(threadCtx, "thread/resume", resumeParams)
 		if threadErr != nil {
 			// Fall back to starting a fresh thread if resume failed; it gets the prior
-			// conversation ton618 rendered, so nothing is lost (TON-141).
+			// conversation galaxia rendered, so nothing is lost (TON-141).
 			sessionID = ""
 			sessionFallback = true
 		}

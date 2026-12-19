@@ -364,7 +364,7 @@ func crewStackNote(ev crewWakeEvent) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "[stack] " + strings.Join(parts, "; ") + " (restack: `ton prs restack`)"
+	return "[stack] " + strings.Join(parts, "; ") + " (restack: `galaxia prs restack`)"
 }
 
 // SetCrewWakeDebounce overrides the coalescing debounce window for crew-to-bot auto-wakes.
@@ -434,7 +434,7 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 	c.crewWaker.Enqueue(wakeID, ev)
 }
 
-// crewStackState reads the crew branch's stacked-diff layer from git (branch.<b>.ton-parent):
+// crewStackState reads the crew branch's stacked-diff layer from git (branch.<b>.galaxia-parent):
 // its parent and how far behind it is, and the stacked children that are behind the branch.
 // Zero values when the branch isn't stacked or git can't be reached within a few seconds.
 func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread) (string, int, []string) {
@@ -819,7 +819,7 @@ func formatIssueCommentWakeMessage(issue protocol.Issue, comment protocol.IssueC
 	}
 	sb.WriteString(" — " + author + " commented:\n")
 	sb.WriteString(body)
-	sb.WriteString("\n\nReply directly on the issue with `ton issues comment ")
+	sb.WriteString("\n\nReply directly on the issue with `galaxia issues comment ")
 	if ref != "" {
 		sb.WriteString(ref)
 	} else {

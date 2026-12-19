@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Thread, WorktreeInfo } from "@ton618/core";
+import type { Thread, WorktreeInfo } from "@galaxia/core";
 import { buildBranchPickerModel, sanitizeBranchName } from "./branch-picker-model";
 
 function wt(path: string, branch: string, isMain = false): WorktreeInfo {

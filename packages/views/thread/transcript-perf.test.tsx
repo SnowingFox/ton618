@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ChatBlock, ToolCallBlock } from "@ton618/core";
-import { StepGroupSummary, ShellToolView, groupTranscriptSteps } from "@ton618/ui";
+import type { ChatBlock, ToolCallBlock } from "@galaxia/core";
+import { StepGroupSummary, ShellToolView, groupTranscriptSteps } from "@galaxia/ui";
 import { normalizeToolInput, estimateTokensFromBlocks, editToolLineStats } from "./transcript-model";
 import { toTranscriptStep } from "./transcript-steps";
 

@@ -4,7 +4,7 @@ import type {
   MachineLease,
   MachineProviderInfo,
   MachineSize,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   availableProviders,
   describeLifecyclePolicy,

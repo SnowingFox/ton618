@@ -1,22 +1,22 @@
 ---
 title: Install
-description: The desktop app, the web app, the ton CLI, and the edge daemon.
+description: The desktop app, the web app, the galaxia CLI, and the edge daemon.
 icon: MonitorDown
 ---
 
-ton618 has one server and several clients. They all talk to the same API, so you can mix them freely: start a thread on the desktop, steer it from your phone, and let a captain watch it from the CLI.
+galaxia has one server and several clients. They all talk to the same API, so you can mix them freely: start a thread on the desktop, steer it from your phone, and let a captain watch it from the CLI.
 
 | Piece | What it is | Where it runs |
 | --- | --- | --- |
-| `ton618-server` | The control plane: API, WebSockets, turns, captains, machines, gateway. Serves the web app. | One computer or container you choose |
+| `galaxia-server` | The control plane: API, WebSockets, turns, captains, machines, gateway. Serves the web app. | One computer or container you choose |
 | Web app | The workspace in a browser | Any browser |
 | Desktop app | The same workspace in Electron, plus the embedded browser and auto-update | macOS, Linux |
-| `ton` | The CLI for humans and agents | Your terminal and every agent thread |
-| `ton618-daemon` | The edge node that connects another computer or cloud machine to the server | Paired devices, pool hosts, cloud machines |
+| `galaxia` | The CLI for humans and agents | Your terminal and every agent thread |
+| `galaxia-daemon` | The edge node that connects another computer or cloud machine to the server | Paired devices, pool hosts, cloud machines |
 
 ## Desktop app
 
-Download it from the server you use: **Devices → Add a device → Desktop app** offers the build for your computer, from that server's own download source. For the hosted ton618 that is [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
+Download it from the server you use: **Devices → Add a device → Desktop app** offers the build for your computer, from that server's own download source. For the hosted galaxia that is [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
 
 | Platform | Artifacts |
 | --- | --- |
@@ -24,25 +24,25 @@ Download it from the server you use: **Devices → Add a device → Desktop app*
 | Linux (x64 and arm64) | `.AppImage`, `.deb` |
 | Windows | Not published yet; run the web app |
 
-**macOS builds are not notarized yet.** The first time, right-click **TON 618** in Applications and choose **Open**, or run:
+**macOS builds are not notarized yet.** The first time, right-click **Galaxia** in Applications and choose **Open**, or run:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/TON 618.app"
+xattr -dr com.apple.quarantine "/Applications/Galaxia.app"
 ```
 
 Until the builds are signed with a Developer ID, the app can't update itself in the background on macOS: it tells you when a new release is out and links to the download.
 
 The desktop app can run in two modes:
 
-- **Local**: it connects to `ton618-server` on this computer (`http://127.0.0.1:8618`), starting the bundled server binary if none is running, and authenticates with the local secret.
-- **Remote**: it signs in to a hosted ton618 (default `https://ton618.ai-skills.sh`) through the browser, then runs a daemon so this computer's folders, agent CLIs and Magpie relay are available to the remote workspace.
+- **Local**: it connects to `galaxia-server` on this computer (`http://127.0.0.1:8618`), starting the bundled server binary if none is running, and authenticates with the local secret.
+- **Remote**: it signs in to a hosted galaxia (default `https://ton618.ai-skills.sh`) through the browser, then runs a daemon so this computer's folders, agent CLIs and Magpie relay are available to the remote workspace.
 
 ### One download source per server
 
-Every download button (the web app's **Add a device**, onboarding, the landing page) asks the server it runs on, `GET /api/desktop/download`, so a server never mixes GitHub links with its own. A self-hosted server points at the GitHub release by default (`TON618_DESKTOP_RELEASE`, `TON618_DESKTOP_RELEASE_REPO`). To host its own build, set `TON618_DOWNLOADS_DIR` to a folder with:
+Every download button (the web app's **Add a device**, onboarding, the landing page) asks the server it runs on, `GET /api/desktop/download`, so a server never mixes GitHub links with its own. A self-hosted server points at the GitHub release by default (`GALAXIA_DESKTOP_RELEASE`, `GALAXIA_DESKTOP_RELEASE_REPO`). To host its own build, set `GALAXIA_DOWNLOADS_DIR` to a folder with:
 
 - `desktop/`: an electron-builder output (`latest-mac.yml`, the `.dmg`/`.zip` files and their `.blockmap`s, optionally `latest-linux.yml` with the AppImage and `.deb`), and optionally `product-name.txt` with the app's name. It is served at `/downloads/desktop/`, offered by every download button, and is the update feed of a build packaged for this server.
-- `daemon/`: `ton618-daemon-<os>-<arch>` and `ton618-daemon-checksums.txt`. Then `<server>/install.sh` installs the daemon from there instead of GitHub.
+- `daemon/`: `galaxia-daemon-<os>-<arch>` and `galaxia-daemon-checksums.txt`. Then `<server>/install.sh` installs the daemon from there instead of GitHub.
 
 ### A desktop build for your own server
 
@@ -53,41 +53,43 @@ cd apps/desktop
 bun scripts/package.ts --profile /path/to/profile.json --version 0.2.2 -- --mac --arm64 --x64 --publish never
 ```
 
-The packages land in `dist/<profile id>/`; copy them (with `latest-mac.yml`) to `TON618_DOWNLOADS_DIR/desktop/` on that server. A profile with `"updates": { "provider": "server" }` checks that folder for new versions. With `"protocol": null` the build registers no URL scheme and signs in inside the app (password or email code).
+The packages land in `dist/<profile id>/`; copy them (with `latest-mac.yml`) to `GALAXIA_DOWNLOADS_DIR/desktop/` on that server. A profile with `"updates": { "provider": "server" }` checks that folder for new versions. With `"protocol": null` the build registers no URL scheme and signs in inside the app (password or email code).
 
-Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, the `ton618://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
+Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `galaxia browser`, the `galaxia://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
 
-**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background (on macOS, once builds are signed; see above). Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
+**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background (on macOS, once builds are signed; see above). Turn it off in **Settings → Updates**. `galaxia update` checks for a newer release from the terminal.
 
 ## Web app
 
-`ton618-server` serves the built web app on the same port as the API. In development, `make dev-web` runs it with Vite on `http://localhost:5178` and proxies the API to `:8618`.
+`galaxia-server` serves the built web app on the same port as the API. In development, `make dev-web` runs it with Vite on `http://localhost:5178` and proxies the API to `:8618`.
 
 The layout adapts down to phone width: the Fleet board, threads and gates all work on a phone, so you can approve a plan or answer a question away from your desk.
 
 <Screenshot src="phone-fleet.webp" alt="The Fleet board at phone width" narrow />
 
-## The ton CLI
+## The galaxia CLI
 
-`ton` is a Node 20+ / Bun program in `apps/cli`. From a checkout:
+`galaxia` needs Node.js 20.19 or newer (Bun works too). Install it from npm as [`@galaxiaio/cli`](https://www.npmjs.com/package/@galaxiaio/cli):
 
 ```bash
-make link-cli      # builds apps/cli/dist/cli.js and links ~/.local/bin/ton
-ton --version
-ton status         # server health, gateway, nodes, machines, fleet, jobs
+npm i -g @galaxiaio/cli
+galaxia --version
+galaxia status         # server health, gateway, nodes, machines, fleet, jobs
 ```
 
-Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the cloud machine image too) along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+From a checkout, `make link-cli` builds `apps/cli/dist/cli.js` and links it to `~/.local/bin/galaxia` instead.
+
+Every agent thread galaxia starts gets `galaxia` on its `PATH` (it is baked into the cloud machine image too) along with `GALAXIA_API_URL`, `GALAXIA_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
 
 ### Signing the CLI in
 
-- **Same computer as a local-mode server**: nothing to do. `ton` reads `~/.ton618/local-secret`.
-- **A remote or multi-user server**: `ton login --server https://your-host` opens the browser, then saves `{ apiUrl, token, workspaceId, user }` to `~/.ton618/config.json` (mode `0600`). `ton logout` revokes it.
-- **Scripts and CI**: create an API key with `ton api-keys create` and export it as `TON618_TOKEN`. See [API keys & tokens](/docs/account/api-keys).
+- **Same computer as a local-mode server**: nothing to do. `galaxia` reads `~/.galaxia/local-secret`.
+- **A remote or multi-user server**: `galaxia login --server https://your-host` opens the browser, then saves `{ apiUrl, token, workspaceId, user }` to `~/.galaxia/config.json` (mode `0600`). `galaxia logout` revokes it.
+- **Scripts and CI**: create an API key with `galaxia api-keys create` and export it as `GALAXIA_TOKEN`. See [API keys & tokens](/docs/account/api-keys).
 
 ## The edge daemon
 
-`ton618-daemon` connects a computer to the server over `/ws/nodes`. Install it with one line (macOS and Linux, arm64 and x64):
+`galaxia-daemon` connects a computer to the server over `/ws/nodes`. Install it with one line (macOS and Linux, arm64 and x64):
 
 ```bash
 curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
@@ -97,24 +99,24 @@ Then copy the connect command from **Devices → Add a device**. Read [Devices &
 
 ### Updates
 
-A daemon kept running by its background service (`ton618-daemon pair`, or the install line with `--server`) updates itself. Soon after it starts and then every 6 hours it asks the server it is paired with for the latest version, which is the server's own build when it hosts one (`TON618_DOWNLOADS_DIR/daemon`) or else the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), the same source install.sh uses. When there is a newer one, the daemon:
+A daemon kept running by its background service (`galaxia-daemon pair`, or the install line with `--server`) updates itself. Soon after it starts and then every 6 hours it asks the server it is paired with for the latest version, which is the server's own build when it hosts one (`GALAXIA_DOWNLOADS_DIR/daemon`) or else the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), the same source install.sh uses. When there is a newer one, the daemon:
 
 1. downloads the build for its OS and CPU next to its binary;
-2. checks its sha256 against the release's `ton618-daemon-checksums.txt` (and GitHub's own digest of the file), then runs `version` on it;
-3. renames it over the current binary and keeps the old one as `ton618-daemon.bak`;
+2. checks its sha256 against the release's `galaxia-daemon-checksums.txt` (and GitHub's own digest of the file), then runs `version` on it;
+3. renames it over the current binary and keeps the old one as `galaxia-daemon.bak`;
 4. restarts on it once no agent is running on the computer. A running turn is never interrupted.
 
-The new version gets one trial: it is kept once it has stayed connected for 30 seconds. If it stops right after starting three times, or the old version was connected but the new one doesn't reach the server within 60 seconds (while the server itself answers), the `.bak` goes back and the daemon restarts on it, again only once no agent is running. A watchdog left by the old version covers a new binary that can't start at all. A version that was rolled back isn't tried again automatically for a day; **Update now** tries it anyway. A failed download or check is retried after 30 minutes, then 1, 2 and 4 hours, and so on, up to once a day. Every step is in `ton618-daemon logs`.
+The new version gets one trial: it is kept once it has stayed connected for 30 seconds. If it stops right after starting three times, or the old version was connected but the new one doesn't reach the server within 60 seconds (while the server itself answers), the `.bak` goes back and the daemon restarts on it, again only once no agent is running. A watchdog left by the old version covers a new binary that can't start at all. A version that was rolled back isn't tried again automatically for a day; **Update now** tries it anyway. A failed download or check is retried after 30 minutes, then 1, 2 and 4 hours, and so on, up to once a day. Every step is in `galaxia-daemon logs`.
 
 **Devices** shows each computer's daemon version, and a quiet line when there is news: **Update available · v0.2.2**, **Updating to v0.2.2…** or **Updated to v0.2.2**. The device's owner (an admin, for a shared device) can choose **Update now** there to make it check at once.
 
 By hand, on the computer:
 
 ```bash
-ton618-daemon status            # version, the latest version and the last check
-ton618-daemon update --check    # is there a new version?
-ton618-daemon update            # install it now (the service restarts on it once idle)
-ton618-daemon update --rollback # go back to the previous version (ton618-daemon.bak)
+galaxia-daemon status            # version, the latest version and the last check
+galaxia-daemon update --check    # is there a new version?
+galaxia-daemon update            # install it now (the service restarts on it once idle)
+galaxia-daemon update --rollback # go back to the previous version (galaxia-daemon.bak)
 ```
 
 It doesn't update itself when:
@@ -122,19 +124,19 @@ It doesn't update itself when:
 - **the desktop app runs it.** The app ships its own daemon and updates it together with the app;
 - **a package manager installed it,** or its directory isn't writable (Homebrew, `/usr/bin`, Nix). Update it with that package manager;
 - **it is a development build** (`git describe` with commits after the tag, or `dev`);
-- **it runs in a terminal** (`ton618-daemon run`, `pair --foreground`). Nothing would restart it, so run `ton618-daemon update` yourself;
-- **you turned it off** with `TON618_DAEMON_AUTO_UPDATE=0`. The service keeps the value it was installed with: set it, then run `ton618-daemon pair --server <url>` (again, on a computer that is already paired; it only refreshes the service). `ton618-daemon update` still works by hand.
+- **it runs in a terminal** (`galaxia-daemon run`, `pair --foreground`). Nothing would restart it, so run `galaxia-daemon update` yourself;
+- **you turned it off** with `GALAXIA_DAEMON_AUTO_UPDATE=0`. The service keeps the value it was installed with: set it, then run `galaxia-daemon pair --server <url>` (again, on a computer that is already paired; it only refreshes the service). `galaxia-daemon update` still works by hand.
 
 Daemons from before automatic updates (v0.2.1 and older) update once more by hand: run the install line from **Add a device** on the computer again.
 
 ## Agent CLIs
 
-ton618 drives these binaries on whichever target a thread runs on. Install and sign in to at least one:
+galaxia drives these binaries on whichever target a thread runs on. Install and sign in to at least one:
 
-| Harness | Binary | How ton618 drives it |
+| Harness | Binary | How galaxia drives it |
 | --- | --- | --- |
 | Claude Code (default) | `claude` | `stream-json` input and output, stdio permission prompts, `--resume` |
 | Codex | `codex` | `codex app-server` JSON-RPC, with `codex exec --json` as fallback |
 | OpenCode | `opencode` | `opencode acp`, with `opencode run --format json` as fallback |
 
-**Settings → Harnesses** shows which CLIs each target has and can install missing ones as a background job (`ton jobs` lists them). `ton targets probe <id>` re-checks a target.
+**Settings → Harnesses** shows which CLIs each target has and can install missing ones as a background job (`galaxia jobs` lists them). `galaxia targets probe <id>` re-checks a target.

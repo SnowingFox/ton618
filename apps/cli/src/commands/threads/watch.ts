@@ -1,7 +1,7 @@
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
-import { resolveThreadId, type TonCommandRuntime } from '../../runtime';
+import { resolveThreadId, type GalaxiaCommandRuntime } from '../../runtime';
 import { formatStatus, shortId, truncate } from '../../ui/format';
 import type { ThreadsWatchOptions } from './types';
 
@@ -13,10 +13,10 @@ import type { ThreadsWatchOptions } from './types';
 export const runThreadsWatchCommand = async (
   rawId: string | undefined,
   options: ThreadsWatchOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads watch <threadId> [--interval 2] [--wait-timeout 300]');
+    throw new SilentError('Usage: galaxia threads watch <threadId> [--interval 2] [--wait-timeout 300]');
   }
 
   const intervalSec =

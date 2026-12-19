@@ -15,7 +15,7 @@ import type {
   QuestionBlock,
   QuestionItem,
   QuestionOption,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 // ---------------------------------------------------------------------------
 // Shapes (server may add `secret` / `preview`; both optional)

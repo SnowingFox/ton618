@@ -5,7 +5,7 @@ import {
   useProjectCloudSnapshots,
   useRebuildCloudSnapshot,
   type CloudSnapshot,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapse,
@@ -19,7 +19,7 @@ import {
   TextShimmer,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { formatBytes, formatUntil, shortRequestId } from "../cloud/cloud-model";
 import { CopyableId } from "../cloud/cloud-state";

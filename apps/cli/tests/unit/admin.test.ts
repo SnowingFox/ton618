@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { AdminOverview, AdminTrace } from '@ton618/core/protocol';
+import type { AdminOverview, AdminTrace } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { buildSpanTree, formatTraceWaterfall } from '../../src/commands/admin';
-import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const TURN = 'turn-7c1e0000';
@@ -169,10 +169,10 @@ const handler = ({ path }: { method: string; path: string }) => {
   }
 };
 
-describe('ton admin', () => {
+describe('galaxia admin', () => {
   test('overview passes --range and renders the summary', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'overview', '--range', '7d'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'overview', '--range', '7d'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ path: '/api/admin/overview', query: '?range=7d' });
     const text = plain(output.stdout);
     // Status counts keep a fixed order regardless of the payload's key order.
@@ -185,17 +185,17 @@ describe('ton admin', () => {
     expect(text).toContain('machine.wake_failed  machine a1b2c3d4  image pull EOF');
 
     output.stdout = '';
-    expect(await runCli(ton('admin', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(overview);
 
     output.stderr = '';
-    expect(await runCli(ton('admin', 'overview', '--range', '1y'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('admin', 'overview', '--range', '1y'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--range must be one of 24h, 7d, 30d (got "1y")');
   });
 
   test('runs passes filters and renders a table', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'runs', '--status', 'failed', '--limit', '10'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'runs', '--status', 'failed', '--limit', '10'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ path: '/api/admin/runs', query: '?status=failed&limit=10' });
     expect(plain(output.stdout)).toMatch(
       /turn-7c1e0000\s+Fix login\s+failed\s+machine a1b2c3d4\s+claude-code\s+claude-opus-5-5\s+1h ago\s+10\.0s\s+4\.0s\s+\$0\.12\s+harness_exit/
@@ -204,7 +204,7 @@ describe('ton admin', () => {
 
   test('trace renders an indented waterfall with offsets and durations', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'trace', TURN), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'trace', TURN), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.path).toBe(`/api/admin/runs/${TURN}/trace`);
     const lines = plain(output.stdout).split('\n');
     expect(lines[0]).toBe(`Trace tr-abc  turn ${TURN}  total 10000ms (10.0s)  spans 5`);
@@ -219,7 +219,7 @@ describe('ton admin', () => {
     expect(plain(output.stdout)).toContain('+4000ms    info  machine.ready  ready\n');
 
     output.stdout = '';
-    expect(await runCli(ton('admin', 'trace', TURN, '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'trace', TURN, '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(trace);
   });
 
@@ -232,18 +232,18 @@ describe('ton admin', () => {
 
   test('trace 404 points at runs; missing turn id is a usage error', async () => {
     const gone = createTestRuntime(() => apiError(404, 'not_found', 'trace not found'));
-    expect(await runCli(ton('admin', 'trace', 'turn-x'), '/repo', gone.runtime)).toBe(1);
-    expect(gone.output.stderr).toContain('Run "turn-x" not found: trace not found. Run `ton admin runs`');
+    expect(await runCli(galaxia('admin', 'trace', 'turn-x'), '/repo', gone.runtime)).toBe(1);
+    expect(gone.output.stderr).toContain('Run "turn-x" not found: trace not found. Run `galaxia admin runs`');
 
     const usage = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'trace'), '/repo', usage.runtime)).toBe(1);
-    expect(usage.output.stderr).toContain('Usage: ton admin trace <turnId>');
+    expect(await runCli(galaxia('admin', 'trace'), '/repo', usage.runtime)).toBe(1);
+    expect(usage.output.stderr).toContain('Usage: galaxia admin trace <turnId>');
   });
 
   test('events resolves --machine and passes every filter', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
-      await runCli(ton('admin', 'events', '--type', 'machine.wake_failed', '--machine', 'api-box', '--severity', 'error', '--limit', '5'), '/repo', runtime)
+      await runCli(galaxia('admin', 'events', '--type', 'machine.wake_failed', '--machine', 'api-box', '--severity', 'error', '--limit', '5'), '/repo', runtime)
     ).toBe(0);
     const last = requests.at(-1)!;
     expect(last.path).toBe('/api/admin/events');
@@ -253,13 +253,13 @@ describe('ton admin', () => {
     expect(plain(output.stdout)).toMatch(/1h ago\s+error\s+machine\.wake_failed\s+controller\s+a1b2c3d4\s+-\s+image pull EOF/);
 
     output.stderr = '';
-    expect(await runCli(ton('admin', 'events', '--severity', 'fatal'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('admin', 'events', '--severity', 'fatal'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--severity must be one of info, warn, error');
   });
 
   test('stability, gateway, audit render', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'stability', '--range', '30d'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'stability', '--range', '30d'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.query).toBe('?range=30d');
     let text = plain(output.stdout);
     expect(text).toContain('OOM kills: 1   daemon disconnects: 5   reconciler repairs: 2');
@@ -268,29 +268,29 @@ describe('ton admin', () => {
     expect(text).toMatch(/a1b2c3d4\s+api-box\s+3\s+image pull EOF/);
 
     output.stdout = '';
-    expect(await runCli(ton('admin', 'gateway', '--limit', '2', '--api-key', 'key-ab12cd34'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'gateway', '--limit', '2', '--api-key', 'key-ab12cd34'), '/repo', runtime)).toBe(0);
     expect(queryParams(requests.at(-1)?.query)).toEqual({ limit: '2', apiKeyId: 'key-ab12cd34' });
     text = plain(output.stdout);
     expect(text).toMatch(/1m ago\s+200\s+official\s+\/v1\/messages\s+claude-opus-5-5\s+turn turn-7c1\s+4\.2s\s+650ms\s+12\.0k\s+800\s+\$0\.09/);
     expect(text).toMatch(/2m ago\s+429\s+official.*key key-ab12\s+12ms\s+-\s+0\s+0\s+\$0\.00\s+rate limited/);
 
     output.stdout = '';
-    expect(await runCli(ton('admin', 'audit', '--action', 'billing.topup'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('admin', 'audit', '--action', 'billing.topup'), '/repo', runtime)).toBe(0);
     expect(queryParams(requests.at(-1)?.query)).toEqual({ limit: '50', action: 'billing.topup' });
     expect(plain(output.stdout)).toMatch(/30m ago\s+user:u-1\s+billing\.topup\s+billing:default\s+allowed\s+\{"amountMicros":25000000\}/);
   });
 
   test('403 for non-admins and missing API are explained', async () => {
     const forbidden = createTestRuntime(() => apiError(403, 'forbidden', 'admin role required'));
-    expect(await runCli(ton('admin', 'runs'), '/repo', forbidden.runtime)).toBe(1);
+    expect(await runCli(galaxia('admin', 'runs'), '/repo', forbidden.runtime)).toBe(1);
     expect(forbidden.output.stderr).toContain('Permission denied: admin role required.');
 
     const missing = createTestRuntime(() => missingEndpoint());
-    expect(await runCli(ton('admin', 'audit'), '/repo', missing.runtime)).toBe(1);
-    expect(missing.output.stderr).toContain('This ton618-server has no admin observability API');
+    expect(await runCli(galaxia('admin', 'audit'), '/repo', missing.runtime)).toBe(1);
+    expect(missing.output.stderr).toContain('This galaxia-server has no admin observability API');
 
     const unknown = createTestRuntime(handler);
-    expect(await runCli(ton('admin', 'dashboards'), '/repo', unknown.runtime)).toBe(1);
+    expect(await runCli(galaxia('admin', 'dashboards'), '/repo', unknown.runtime)).toBe(1);
     expect(unknown.output.stderr).toContain('Unknown admin subcommand "dashboards"');
   });
 });

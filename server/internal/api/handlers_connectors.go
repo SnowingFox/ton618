@@ -232,7 +232,7 @@ func writeBotValidationError(w http.ResponseWriter, err error) {
 // canManageConnector reports whether the caller may connect, change, pause or disconnect a
 // captain's chat-app bot (TON-90, after multica's "Manage connections"): workspace owners and
 // admins, and the captain's owner (the user who created it). Everyone else in the workspace can
-// see the connection and use the bot. Turn tokens (captains acting through ton) never manage.
+// see the connection and use the bot. Turn tokens (captains acting through galaxia) never manage.
 func (s *Server) canManageConnector(ctx context.Context, p auth.Principal, botID string) bool {
 	switch p.Kind {
 	case auth.PrincipalLocalOwner:
@@ -558,8 +558,8 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	reply := connectors.ReplyInput{Text: in.Text, Files: files}
-	if p := auth.FromContext(r.Context()); p.Kind != auth.PrincipalTurn && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) == "" {
-		// A person replying from ton618 (the Integrations view), not a captain's turn.
+	if p := auth.FromContext(r.Context()); p.Kind != auth.PrincipalTurn && actingThreadFrom(r) == "" {
+		// A person replying from galaxia (the Integrations view), not a captain's turn.
 		reply.FromOwner = true
 		reply.SenderID = s.callerUserID(r)
 		if u, err := s.db.GetUser(r.Context(), reply.SenderID); err == nil {

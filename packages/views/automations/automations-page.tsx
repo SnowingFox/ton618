@@ -26,7 +26,7 @@ import {
   useUpdateAutomation,
   useWorkspaceMembers,
   type Automation,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Collapse,
   DropdownMenu,
@@ -48,7 +48,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { AppLink, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
@@ -79,7 +79,7 @@ import { PersonAvatar } from "./person-avatar";
 const ICON_BTN =
   "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-[0.5px] border-border-2 bg-button text-muted-foreground-1 shadow-plate outline-none transition-colors duration-100 hover:bg-button-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-button-hover [&_svg]:size-(--icon-sm)";
 
-const DISPLAY_KEY = "ton618.automations.display";
+const DISPLAY_KEY = "galaxia.automations.display";
 
 function useDisplay(): [AutomationsDisplay, (d: AutomationsDisplay) => void] {
   const [display, setDisplay] = React.useState<AutomationsDisplay>(() => {

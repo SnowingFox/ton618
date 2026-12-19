@@ -100,10 +100,10 @@ func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
 }
 
 // DefaultFlowIdleAfter is how long a step may sit in progress or needs-you with nothing moving
-// before it counts as idle (TON-205); TON618_FLOW_STALE_AFTER overrides it.
+// before it counts as idle (TON-205); GALAXIA_FLOW_STALE_AFTER overrides it.
 const DefaultFlowIdleAfter = 12 * time.Hour
 
-// ParseFlowIdleAfter reads TON618_FLOW_STALE_AFTER: a Go duration ("12h", "90m"), at least a
+// ParseFlowIdleAfter reads GALAXIA_FLOW_STALE_AFTER: a Go duration ("12h", "90m"), at least a
 // minute; "off" or "0" turns idle detection (and the nudge) off. Anything else is the default.
 func ParseFlowIdleAfter(raw string) time.Duration {
 	raw = strings.ToLower(strings.TrimSpace(raw))
@@ -120,19 +120,19 @@ func ParseFlowIdleAfter(raw string) time.Duration {
 	return d
 }
 
-// SetFlowIdleAfter overrides the idle window (TON618_FLOW_STALE_AFTER at startup, tests).
+// SetFlowIdleAfter overrides the idle window (GALAXIA_FLOW_STALE_AFTER at startup, tests).
 // Zero turns idle detection off.
 func (d *DB) SetFlowIdleAfter(after time.Duration) {
 	d.flowIdleAfter.Store(int64(after))
 	d.flowIdleSet.Store(true)
 }
 
-// FlowIdleAfter is the idle window in use: SetFlowIdleAfter's, else TON618_FLOW_STALE_AFTER.
+// FlowIdleAfter is the idle window in use: SetFlowIdleAfter's, else GALAXIA_FLOW_STALE_AFTER.
 func (d *DB) FlowIdleAfter() time.Duration {
 	if d.flowIdleSet.Load() {
 		return time.Duration(d.flowIdleAfter.Load())
 	}
-	return ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER"))
+	return ParseFlowIdleAfter(os.Getenv("GALAXIA_FLOW_STALE_AFTER"))
 }
 
 // flowStepActivity is what decides whether a step sits idle.

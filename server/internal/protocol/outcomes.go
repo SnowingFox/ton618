@@ -152,7 +152,7 @@ type OutcomeBudgetRequest struct {
 	RecurringPeriod string  `json:"recurringPeriod,omitempty"`
 	Reason          string  `json:"reason,omitempty"`
 	RequestedByName string  `json:"requestedByName,omitempty"`
-	// Auto: ton618 suggested it when the budget ran out (not the captain's own ask).
+	// Auto: galaxia suggested it when the budget ran out (not the captain's own ask).
 	Auto        bool   `json:"auto,omitempty"`
 	RequestedAt string `json:"requestedAt"`
 	ThreadID    string `json:"threadId,omitempty"`

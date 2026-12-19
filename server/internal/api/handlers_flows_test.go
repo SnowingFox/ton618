@@ -82,7 +82,7 @@ func TestFlowsAPI(t *testing.T) {
 	// Crew may not reshape the plan: they propose, the captain accepts.
 	if rec := do("POST", "/api/flows/"+flow.Code+"/steps", crew.ID, protocol.AddFlowStepRequest{
 		FlowStepSpec: protocol.FlowStepSpec{Key: "private", Title: "Private browsing", After: []string{"repro"}},
-	}); rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("ton flows propose")) {
+	}); rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("galaxia flows propose")) {
 		t.Fatalf("crew add step: %d %s (want 403 with a propose hint)", rec.Code, rec.Body)
 	}
 	rec = do("POST", "/api/flows/"+flow.Code+"/proposals", crew.ID, protocol.CreateFlowProposalRequest{

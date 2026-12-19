@@ -10,7 +10,7 @@ import type {
   IssuePriority,
   IssueStatus,
   UpdateIssueInput,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -26,7 +26,7 @@ import {
   resolveThreadId,
   resolveThreadRef,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import {
   formatRelativeTime,
@@ -64,7 +64,7 @@ export type IssuesCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args]';
+  'galaxia issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args]';
 
 const ISSUE_STATUSES: readonly IssueStatus[] = [
   'needs_you',
@@ -91,7 +91,7 @@ const GITHUB_STATES = ['open', 'closed', 'all'] as const;
 
 const EVENT_FILTERS: readonly IssueEventsFilter[] = ['all', 'comments', 'agents'];
 
-/** How many recent events `ton issues show` prints. */
+/** How many recent events `galaxia issues show` prints. */
 const SHOW_RECENT_EVENTS = 5;
 
 const GH_PR_URL_RE =
@@ -340,7 +340,7 @@ const dataString = (event: IssueEvent, key: string): string | undefined => {
 /** Who made an event: its actor name, else a short id, else the actor kind. */
 const eventActor = (event: IssueEvent): string => {
   if (event.actorName?.trim()) return event.actorName.trim();
-  if (event.actorKind === 'system') return 'ton618';
+  if (event.actorKind === 'system') return 'galaxia';
   if (event.actorId) return shortId(event.actorId);
   return event.actorKind === 'user' ? 'owner' : event.actorKind || 'someone';
 };
@@ -570,7 +570,7 @@ export const formatIssueDetailText = (
     const code = issue.code || shortId(issue.id);
     const heading =
       recent.length < events.length
-        ? `Recent activity (last ${recent.length} of ${events.length}; \`ton issues events ${code}\` for all):`
+        ? `Recent activity (last ${recent.length} of ${events.length}; \`galaxia issues events ${code}\` for all):`
         : `Recent activity (${events.length}):`;
     lines.push(
       '',
@@ -583,13 +583,13 @@ export const formatIssueDetailText = (
 };
 
 /**
- * The bot this CLI runs as: `$TON618_BOT_ID`, or `$TON618_CAPTAIN_ID` when it names the
- * calling thread itself. Crew threads (whose `$TON618_CAPTAIN_ID` is their bot) get undefined.
+ * The bot this CLI runs as: `$GALAXIA_BOT_ID`, or `$GALAXIA_CAPTAIN_ID` when it names the
+ * calling thread itself. Crew threads (whose `$GALAXIA_CAPTAIN_ID` is their bot) get undefined.
  */
-const currentBotId = (runtime: TonCommandRuntime): string | undefined => {
-  const botId = runtime.env.TON618_BOT_ID?.trim();
+const currentBotId = (runtime: GalaxiaCommandRuntime): string | undefined => {
+  const botId = runtime.env.GALAXIA_BOT_ID?.trim();
   if (botId) return botId;
-  const captainId = runtime.env.TON618_CAPTAIN_ID?.trim();
+  const captainId = runtime.env.GALAXIA_CAPTAIN_ID?.trim();
   const threadId = resolveCurrentThreadId(runtime);
   return captainId && captainId === threadId ? captainId : undefined;
 };
@@ -617,7 +617,7 @@ export const formatIssueChildrenText = (
 ): string => {
   if (children.length === 0) {
     const bold = (s: string) => (colorize ? pc.bold(s) : s);
-    return `${bold(`Sub-issues of ${parentRef} (0):`)}\n  (none; add one with \`ton issues create --parent ${parentRef} --title "..."\`)`;
+    return `${bold(`Sub-issues of ${parentRef} (0):`)}\n  (none; add one with \`galaxia issues create --parent ${parentRef} --title "..."\`)`;
   }
   const done = children.filter((c) => c.status === 'done').length;
   return formatIssueListText(
@@ -630,7 +630,7 @@ export const formatIssueChildrenText = (
 const PR_NUMBER_RE = /^#?(\d+)$/;
 
 /**
- * Find the link `ton issues unlink` means: a link id (or unique prefix), `--thread <id|TH-n|me>`,
+ * Find the link `galaxia issues unlink` means: a link id (or unique prefix), `--thread <id|TH-n|me>`,
  * or `--pr <url|#n>`. Throws a usage error listing the issue's links when nothing matches.
  */
 export const findIssueLink = (
@@ -680,7 +680,7 @@ export const findIssueLink = (
 export const runIssuesCommand = async (
   args: string[],
   options: IssuesCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -770,7 +770,7 @@ export const runIssuesCommand = async (
     case 'get': {
       const rawRef = optString(rest[0]);
       if (!rawRef) {
-        throw new SilentError('Usage: ton issues show <code|id>');
+        throw new SilentError('Usage: galaxia issues show <code|id>');
       }
       const ref = await resolveIssueRef(client, rawRef);
       const detail = await client.getIssue(ref);
@@ -787,7 +787,7 @@ export const runIssuesCommand = async (
     case 'sub-issues': {
       const rawRef = optString(rest[0]);
       if (!rawRef) {
-        throw new SilentError('Usage: ton issues children <code|id> [--status <status|open>]');
+        throw new SilentError('Usage: galaxia issues children <code|id> [--status <status|open>]');
       }
       const ref = await resolveIssueRef(client, rawRef);
       const children = await client.listIssues({
@@ -808,7 +808,7 @@ export const runIssuesCommand = async (
       const rawStatus = optString(rest[1]) ?? optString(options.status);
       if (!rawRef || !rawStatus) {
         throw new SilentError(
-          'Usage: ton issues status <code|id> <needs_you|todo|in_progress|in_review|done|cancelled>'
+          'Usage: galaxia issues status <code|id> <needs_you|todo|in_progress|in_review|done|cancelled>'
         );
       }
       const status = parseIssueStatus(rawStatus);
@@ -826,7 +826,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       const rawThread = optString(rest[1]) ?? optString(options.thread) ?? optString(options.assign);
       if (!rawRef || !rawThread) {
-        throw new SilentError('Usage: ton issues assign <code|id> <TH-n|threadId|me|none>');
+        throw new SilentError('Usage: galaxia issues assign <code|id> <TH-n|threadId|me|none>');
       }
       const ref = await resolveIssueRef(client, rawRef);
       const assignedThreadId = NONE_VALUES.has(rawThread.toLowerCase())
@@ -852,7 +852,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       if (!rawRef) {
         throw new SilentError(
-          'Usage: ton issues events <code|id> [--filter all|comments|agents]'
+          'Usage: galaxia issues events <code|id> [--filter all|comments|agents]'
         );
       }
       const filter = oneOf(
@@ -890,7 +890,7 @@ export const runIssuesCommand = async (
         (rest.length > 0 ? rest.join(' ').trim() : undefined);
       if (!title) {
         throw new SilentError(
-          'Usage: ton issues create --title "..." [--project <id>] [--captain <id|me>] [--description "..."] [--status <s>] [--priority urgent|high|normal|low] [--parent <code|id>] [--assign <threadId|me>] [--due YYYY-MM-DD] [--labels a,b]'
+          'Usage: galaxia issues create --title "..." [--project <id>] [--captain <id|me>] [--description "..."] [--status <s>] [--priority urgent|high|normal|low] [--parent <code|id>] [--assign <threadId|me>] [--due YYYY-MM-DD] [--labels a,b]'
         );
       }
 
@@ -901,13 +901,13 @@ export const runIssuesCommand = async (
       const explicitProject = optString(options.project);
       const projectId = explicitProject
         ? await resolveProjectId(client, explicitProject)
-        : runtime.env.TON618_PROJECT_ID?.trim() || undefined;
+        : runtime.env.GALAXIA_PROJECT_ID?.trim() || undefined;
 
       const explicitCaptain = optString(options.captain);
       const captainId = explicitCaptain
         ? await resolveCaptainRef(client, explicitCaptain, runtime, options)
-        : runtime.env.TON618_BOT_ID?.trim() ||
-          runtime.env.TON618_CAPTAIN_ID?.trim() ||
+        : runtime.env.GALAXIA_BOT_ID?.trim() ||
+          runtime.env.GALAXIA_CAPTAIN_ID?.trim() ||
           runtime.resolveCaptainId(options);
 
       const parentRaw = optString(options.parent);
@@ -949,7 +949,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       if (!rawRef) {
         throw new SilentError(
-          'Usage: ton issues update <code|id> [--title "..."] [--description "..."] [--status needs_you|todo|in_progress|in_review|done|cancelled] [--priority urgent|high|normal|low] [--parent <code|id|none>] [--assign <threadId|me|none>] [--due <YYYY-MM-DD|none>] [--labels a,b]'
+          'Usage: galaxia issues update <code|id> [--title "..."] [--description "..."] [--status needs_you|todo|in_progress|in_review|done|cancelled] [--priority urgent|high|normal|low] [--parent <code|id|none>] [--assign <threadId|me|none>] [--due <YYYY-MM-DD|none>] [--labels a,b]'
         );
       }
       const ref = await resolveIssueRef(client, rawRef);
@@ -1024,7 +1024,7 @@ export const runIssuesCommand = async (
     case 'rm': {
       const rawRef = optString(rest[0]);
       if (!rawRef) {
-        throw new SilentError('Usage: ton issues delete <code|id>');
+        throw new SilentError('Usage: galaxia issues delete <code|id>');
       }
       const ref = await resolveIssueRef(client, rawRef);
       await client.deleteIssue(ref);
@@ -1040,7 +1040,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       if (!rawRef) {
         throw new SilentError(
-          'Usage: ton issues link <code|id> [--thread <id>] [--pr <url>] [--repo <owner/repo>] [--pr-number <n>]'
+          'Usage: galaxia issues link <code|id> [--thread <id>] [--pr <url>] [--repo <owner/repo>] [--pr-number <n>]'
         );
       }
       const threadRaw = optString(options.thread);
@@ -1056,7 +1056,7 @@ export const runIssuesCommand = async (
       }
       if (!threadRaw && !hasPR) {
         throw new SilentError(
-          'Usage: ton issues link <code|id> [--thread <id>] [--pr <url>] [--repo <owner/repo>] [--pr-number <n>]'
+          'Usage: galaxia issues link <code|id> [--thread <id>] [--pr <url>] [--repo <owner/repo>] [--pr-number <n>]'
         );
       }
 
@@ -1103,7 +1103,7 @@ export const runIssuesCommand = async (
 
     case 'unlink': {
       const usage =
-        'Usage: ton issues unlink <code|id> (<linkId> | --thread <TH-n|id|me> | --pr <url|#n>)';
+        'Usage: galaxia issues unlink <code|id> (<linkId> | --thread <TH-n|id|me> | --pr <url|#n>)';
       const rawRef = optString(rest[0]);
       const linkRaw = optString(rest[1]);
       const threadRaw = optString(options.thread);
@@ -1138,7 +1138,7 @@ export const runIssuesCommand = async (
           : `PR ${link.prNumber ? `#${link.prNumber}` : link.prUrl}`;
       const note =
         link.kind === 'thread' && detail.issue.assignedThreadId && link.threadId === detail.issue.assignedThreadId
-          ? ` It is still assigned; \`ton issues assign ${ref} none\` clears that.`
+          ? ` It is still assigned; \`galaxia issues assign ${ref} none\` clears that.`
           : '';
       writeLine(runtime, `Removed link ${link.id} (${what}) from issue ${ref}.${note}`);
       return 0;
@@ -1148,12 +1148,12 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       const body = rest.slice(1).join(' ').trim();
       if (!rawRef || !body) {
-        throw new SilentError('Usage: ton issues comment <code|id> "<body...>"');
+        throw new SilentError('Usage: galaxia issues comment <code|id> "<body...>"');
       }
       const ref = await resolveIssueRef(client, rawRef);
       const threadId = resolveCurrentThreadId(runtime);
       const botId =
-        runtime.env.TON618_BOT_ID?.trim() || runtime.resolveCaptainId(options);
+        runtime.env.GALAXIA_BOT_ID?.trim() || runtime.resolveCaptainId(options);
       const author =
         botId && (!threadId || threadId === botId)
           ? { kind: 'bot', id: botId }
@@ -1175,10 +1175,10 @@ export const runIssuesCommand = async (
 
     case 'import-github': {
       const projectRaw =
-        optString(options.project) || runtime.env.TON618_PROJECT_ID?.trim();
+        optString(options.project) || runtime.env.GALAXIA_PROJECT_ID?.trim();
       if (!projectRaw) {
         throw new SilentError(
-          'Usage: ton issues import-github --project <id> [--captain <id|me>] [--state open|closed|all] [--numbers 1,2,3]'
+          'Usage: galaxia issues import-github --project <id> [--captain <id|me>] [--state open|closed|all] [--numbers 1,2,3]'
         );
       }
       const state = oneOf(
@@ -1230,17 +1230,17 @@ export const runIssuesCommand = async (
 
 export const registerIssuesCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): void => {
   cli
     .command(
       'issues [...args]',
-      'Your native ton618 work tracker (not GitHub Issues): issues, sub-issues, links, comments, activity'
+      'Your native galaxia work tracker (not GitHub Issues): issues, sub-issues, links, comments, activity'
     )
     .alias('issue')
     .alias('iss')
     .usage(USAGE)
-    .option('--project <id>', 'Project ID, slug, or name (default $TON618_PROJECT_ID on create)')
+    .option('--project <id>', 'Project ID, slug, or name (default $GALAXIA_PROJECT_ID on create)')
     .option('--status <status>', 'Status: needs_you|todo|in_progress|in_review|done|cancelled (list/children also accept open)')
     .option('--priority <priority>', 'Priority: urgent|high|normal|low (create, update)')
     .option('--title <title>', 'Issue title (create, update)')

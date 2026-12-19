@@ -1,14 +1,14 @@
 import type { CAC } from 'cac';
-import { Ton618ApiError } from '@ton618/core/api';
+import { GalaxiaApiError } from '@galaxia/core/api';
 import { SilentError, formatError } from '../errors';
 import { keepStringFlagValues } from './args';
-import { missingCredentialHint, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
+import { missingCredentialHint, type GlobalCliOptions, type GalaxiaCommandRuntime } from '../runtime';
 import { renderHelp, renderTree } from './help';
 import { getCliVersion } from './help-data/root';
 
 /**
  * Parse and execute a configured cac instance with one unified error policy.
- * - Bare `ton` renders root help (exit 0).
+ * - Bare `galaxia` renders root help (exit 0).
  * - `--help` / `-h` / `--tree` / `--version` writes directly to `runtime.stdout`
  *   so tests and non-TTY callers capture output cleanly without double-printing.
  * - `SilentError` prints the message plus a focused command usage hint.
@@ -18,7 +18,7 @@ import { getCliVersion } from './help-data/root';
 export const runParsedCli = async (
   cli: CAC,
   argv: string[],
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   try {
     if (isBareInvocation(argv)) {
@@ -38,7 +38,7 @@ export const runParsedCli = async (
     };
 
     if (opts.version === true && cli.matchedCommandName === undefined) {
-      runtime.stdout(`ton v${getCliVersion()}\n`);
+      runtime.stdout(`galaxia v${getCliVersion()}\n`);
       return 0;
     }
 
@@ -54,7 +54,7 @@ export const runParsedCli = async (
 
     if (cli.matchedCommandName === undefined && argv.slice(2).length > 0) {
       runtime.stderr(`Unknown command: ${argv.slice(2).join(' ')}\n`);
-      runtime.stderr('Run ton --help for usage.\n');
+      runtime.stderr('Run galaxia --help for usage.\n');
       return 1;
     }
 
@@ -64,9 +64,9 @@ export const runParsedCli = async (
     const apiUrl = runtime.resolveApiUrl(opts);
     runtime.stderr(`${formatCliError(error, apiUrl)}\n`);
     const unauthorized =
-      error instanceof Ton618ApiError ||
-      (error instanceof Error && error.cause instanceof Ton618ApiError)
-        ? ((error instanceof Ton618ApiError ? error : (error.cause as Ton618ApiError)).status === 401)
+      error instanceof GalaxiaApiError ||
+      (error instanceof Error && error.cause instanceof GalaxiaApiError)
+        ? ((error instanceof GalaxiaApiError ? error : (error.cause as GalaxiaApiError)).status === 401)
         : false;
     if (unauthorized && runtime.hasCredential) {
       // Say which server needs a login instead of a bare 401 (TON-140).
@@ -76,7 +76,7 @@ export const runParsedCli = async (
     if (error instanceof SilentError) {
       runtime.stderr(`${formatDetailedUsageHint(cli)}\n`);
     } else {
-      runtime.stderr('Run ton --help for usage.\n');
+      runtime.stderr('Run galaxia --help for usage.\n');
     }
     return 1;
   }
@@ -105,9 +105,9 @@ const hasHelpFlag = (argv: string[]): boolean =>
 
 const formatDetailedUsageHint = (cli: CAC): string => {
   if (cli.matchedCommandName) {
-    return `Run ton ${cli.matchedCommandName} -h for detailed usage.`;
+    return `Run galaxia ${cli.matchedCommandName} -h for detailed usage.`;
   }
-  return 'Run ton -h for detailed usage.';
+  return 'Run galaxia -h for detailed usage.';
 };
 
 const isPromiseLike = (value: unknown): value is Promise<unknown> =>

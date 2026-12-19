@@ -4,32 +4,32 @@ description: A Chromium browser inside the desktop app that agents on any machin
 icon: Globe
 ---
 
-The desktop app embeds a real Chromium browser. Agents drive it with `ton browser`, and it works no matter where the agent runs: on this computer, an SSH devbox or a cloud machine. You watch the same tabs live in the thread's **Browser** panel.
+The desktop app embeds a real Chromium browser. Agents drive it with `galaxia browser`, and it works no matter where the agent runs: on this computer, an SSH devbox or a cloud machine. You watch the same tabs live in the thread's **Browser** panel.
 
 It is how an agent checks its own work: open the dev server, click through the flow it just built, read the console, and paste a screenshot into its reply.
 
 ## How it works
 
-The desktop app connects to the server's `/ws/browser-host`. `ton browser` calls the server's `/api/browser`, which relays to the desktop. Each tab belongs to a thread; tabs live in a persistent session (`persist:ton618-browser`), so cookies and logins survive restarts.
+The desktop app connects to the server's `/ws/browser-host`. `galaxia browser` calls the server's `/api/browser`, which relays to the desktop. Each tab belongs to a thread; tabs live in a persistent session (`persist:ton618-browser`), so cookies and logins survive restarts.
 
-<Screenshot src="browser.webp" alt="The desktop app's built-in browser: a tab the agent opened with ton browser open, next to its thread" />
+<Screenshot src="browser.webp" alt="The desktop app's built-in browser: a tab the agent opened with galaxia browser open, next to its thread" />
 
-The browser is personal: it carries your logins, so it belongs to the person whose desktop app connected it. `ton browser` from you, or from an agent turn acting for you, reaches only your own desktop browser, and nobody else in the workspace sees its tabs. A teammate without their own desktop app gets `browser_host_unavailable`, not yours.
+The browser is personal: it carries your logins, so it belongs to the person whose desktop app connected it. `galaxia browser` from you, or from an agent turn acting for you, reaches only your own desktop browser, and nobody else in the workspace sees its tabs. A teammate without their own desktop app gets `browser_host_unavailable`, not yours.
 
-Without a connected desktop app, `ton browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`TON618_BROWSER_HOST_ALLOW_REMOTE=1` to lift that). The host must sign in: the local owner secret in local mode, or a signed-in session. API keys and agent tokens can't register one.
+Without a connected desktop app, `galaxia browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`GALAXIA_BROWSER_HOST_ALLOW_REMOTE=1` to lift that). The host must sign in: the local owner secret in local mode, or a signed-in session. API keys and agent tokens can't register one.
 
 ## Driving it
 
 ```bash
-ton browser open http://localhost:3000        # new tab for this thread; waits for load
-ton browser snapshot                          # accessibility tree; interactive elements get refs e1, e2…
-ton browser fill e3 "ada@example.com"
-ton browser press Enter
-ton browser click e7 && ton browser wait --text "Saved"
-ton browser read                              # title, URL and readable text
-ton browser console --level error             # recent console messages
-ton browser eval "document.title"
-ton browser screenshot /tmp/after.png --full  # then embed it: ![after](/tmp/after.png)
+galaxia browser open http://localhost:3000        # new tab for this thread; waits for load
+galaxia browser snapshot                          # accessibility tree; interactive elements get refs e1, e2…
+galaxia browser fill e3 "ada@example.com"
+galaxia browser press Enter
+galaxia browser click e7 && galaxia browser wait --text "Saved"
+galaxia browser read                              # title, URL and readable text
+galaxia browser console --level error             # recent console messages
+galaxia browser eval "document.title"
+galaxia browser screenshot /tmp/after.png --full  # then embed it: ![after](/tmp/after.png)
 ```
 
 Refs reset on every snapshot and navigation; take a new snapshot after the page changes.
@@ -43,6 +43,6 @@ Refs reset on every snapshot and navigation; take a new snapshot after the page 
 | Reading | `snapshot`, `read`, `console`, `eval`, `screenshot` |
 | Input | `click`, `fill`, `type`, `press`, `scroll` |
 
-`--tab <id>` targets a specific tab; by default commands use the newest tab of the current thread. `ton browser tabs --all` lists every tab with its thread.
+`--tab <id>` targets a specific tab; by default commands use the newest tab of the current thread. `galaxia browser tabs --all` lists every tab with its thread.
 
-Full reference: [`ton browser`](/docs/cli/browser).
+Full reference: [`galaxia browser`](/docs/cli/browser).

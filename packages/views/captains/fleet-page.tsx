@@ -5,7 +5,7 @@ import {
   type CaptainCard,
   type FleetBackgroundTask,
   type FleetThreadStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -16,7 +16,7 @@ import {
   Skeleton,
   TextShimmer,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   formatCostUsd,
   formatRelativeTime,

@@ -686,7 +686,7 @@ func (s *Server) requireCloudOperator(w http.ResponseWriter, r *http.Request) bo
 		return false
 	}
 	if s.cloud == nil {
-		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is off on this server (no TON618_CLOUD_PROVIDER)")
+		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is off on this server (no GALAXIA_CLOUD_PROVIDER)")
 		return false
 	}
 	return true

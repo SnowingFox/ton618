@@ -45,7 +45,7 @@ function loadMermaid(): Promise<MermaidApi> {
 }
 
 let renderSeq = 0
-const nextRenderId = () => `ton618-mermaid-${++renderSeq}z`
+const nextRenderId = () => `galaxia-mermaid-${++renderSeq}z`
 
 interface RenderedDiagram {
   svg: string

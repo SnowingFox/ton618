@@ -2,7 +2,7 @@
  * Classifies why the workspace Files panel has nothing to list, so the panel can say
  * "machine is asleep" / "workspace not ready" instead of a raw error string.
  */
-import type { MachineDisplayStatus } from "@ton618/core";
+import type { MachineDisplayStatus } from "@galaxia/core";
 import { isMachineAsleep } from "../machines/machine-model";
 
 export type WorkspaceFilesUnavailable =

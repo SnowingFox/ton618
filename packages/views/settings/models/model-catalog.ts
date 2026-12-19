@@ -4,7 +4,7 @@ import type {
   ProviderConfig,
   QuotaStatus,
   QuotaWindow,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { resolveModelProviderLogo } from "../../common/format";
 
 // ---------------------------------------------------------------------------

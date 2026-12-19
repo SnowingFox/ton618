@@ -481,9 +481,9 @@ func TestClaudeKeepsStdinOpenDuringBackgroundTasksAndEmitsSteerWithoutReplayFlag
 				"summary":     "done",
 			})
 			writeJSON(stdout, map[string]any{
-				"type":              "result",
-				"subtype":           "success",
-				"is_error":          false,
+				"type":               "result",
+				"subtype":            "success",
+				"is_error":           false,
 				"user_message_uuids": []string{uid},
 			})
 			return nil

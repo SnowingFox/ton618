@@ -1,12 +1,12 @@
-// Package gatewayapi is the contract between ton618-server and ton618-gateway (TON-66).
+// Package gatewayapi is the contract between galaxia-server and galaxia-gateway (TON-66).
 //
-// Official is OUR gateway: ton618 owns and maintains the supply (operator-owned accounts and
-// API keys in a self-hosted magpie) and the relay. ton618-server authenticates the caller and
-// forwards each Official request to ton618-gateway with:
+// Official is OUR gateway: galaxia owns and maintains the supply (operator-owned accounts and
+// API keys in a self-hosted magpie) and the relay. galaxia-server authenticates the caller and
+// forwards each Official request to galaxia-gateway with:
 //
-//   - Authorization: Bearer <service token>   (TON618_GATEWAY_TOKEN, both directions), and
-//   - X-Ton618-Principal: <payload>.<sig>      the caller, signed with a second key
-//     (TON618_GATEWAY_PRINCIPAL_KEY): workspace, user, thread/turn, tier, request id, expiry.
+//   - Authorization: Bearer <service token>   (GALAXIA_GATEWAY_TOKEN, both directions), and
+//   - X-Galaxia-Principal: <payload>.<sig>      the caller, signed with a second key
+//     (GALAXIA_GATEWAY_PRINCIPAL_KEY): workspace, user, thread/turn, tier, request id, expiry.
 //
 // The gateway never sees users' credentials, and Official never uses them: no user
 // subscription (web or CLI sign-in), no user BYOK key, no fallback to them. User subscriptions
@@ -21,18 +21,40 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
 
 // Headers.
 const (
-	PrincipalHeader = "X-Ton618-Principal"
-	RequestIDHeader = "X-Ton618-Request-Id"
-	ErrorCodeHeader = "X-Ton618-Error-Code"
+	PrincipalHeader = "X-Galaxia-Principal"
+	RequestIDHeader = "X-Galaxia-Request-Id"
+	ErrorCodeHeader = "X-Galaxia-Error-Code"
 	// ServedByHeader names the supply that served a call (provider/account), for audit.
-	ServedByHeader = "X-Ton618-Served-By"
+	ServedByHeader = "X-Galaxia-Served-By"
+
+	// Legacy header names from before the TON-187 rename. Reads accept either name; writes set
+	// both, so a server and gateway of different vintages keep talking during a rolling deploy.
+	LegacyPrincipalHeader = "X-Ton618-Principal"
+	LegacyRequestIDHeader = "X-Ton618-Request-Id"
+	LegacyErrorCodeHeader = "X-Ton618-Error-Code"
+	LegacyServedByHeader  = "X-Ton618-Served-By"
 )
+
+// HeaderValue returns header name, or its legacy (pre-rename) name when the current one is absent.
+func HeaderValue(h http.Header, name, legacy string) string {
+	if v := h.Get(name); v != "" {
+		return v
+	}
+	return h.Get(legacy)
+}
+
+// SetHeaderBoth sets a header under its current and its legacy (pre-rename) name.
+func SetHeaderBoth(h http.Header, name, legacy, value string) {
+	h.Set(name, value)
+	h.Set(legacy, value)
+}
 
 // Tier selects which operator supply a caller may use.
 //
@@ -52,7 +74,7 @@ const (
 // Valid reports whether t is a known tier.
 func (t Tier) Valid() bool { return t == TierShared || t == TierTeam || t == TierOwner }
 
-// Principal is who an Official request is for. Every field is set by ton618-server from the
+// Principal is who an Official request is for. Every field is set by galaxia-server from the
 // authenticated caller; the gateway trusts it only when the signature verifies.
 type Principal struct {
 	WorkspaceID string `json:"ws"`
@@ -126,12 +148,12 @@ func VerifyPrincipal(token string, key []byte, now time.Time) (Principal, error)
 
 func mac(payload string, key []byte) []byte {
 	h := hmac.New(sha256.New, key)
-	_, _ = h.Write([]byte("ton618-gateway-principal-v1\n"))
+	_, _ = h.Write([]byte("galaxia-gateway-principal-v1\n"))
 	_, _ = h.Write([]byte(payload))
 	return h.Sum(nil)
 }
 
-// Error codes the gateway returns (error.code in the body and X-Ton618-Error-Code). The
+// Error codes the gateway returns (error.code in the body and X-Galaxia-Error-Code). The
 // run-time error UX keys off these only.
 const (
 	CodeOutOfCredits        = "out_of_credits"          // 402: the workspace's credits can't cover the call
@@ -148,7 +170,7 @@ const (
 	CodeInvalidRequest      = "invalid_request"         // 400
 )
 
-// ReserveRequest asks ton618-server to hold credits for an Official request.
+// ReserveRequest asks galaxia-server to hold credits for an Official request.
 type ReserveRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	UserID      string `json:"userId"`

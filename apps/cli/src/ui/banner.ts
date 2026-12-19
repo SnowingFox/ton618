@@ -1,5 +1,5 @@
 /**
- * ASCII banner for the Ton618 (`ton`) CLI.
+ * ASCII banner for the Galaxia (`galaxia`) CLI.
  *
  * Uses a row-by-row 256-color grayscale ramp (mirroring ai-pkgs) so the
  * ANSI-shadow block art reads cleanly on both dark and light terminal themes.

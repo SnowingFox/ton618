@@ -103,7 +103,7 @@ func (n *Normalizer) HasVisibleOutput() bool {
 	for _, blk := range n.blocks {
 		switch blk.Kind {
 		case protocol.BlockKindToolCall:
-			// The carry-over status line is ton618's, not the harness's output (TON-141).
+			// The carry-over status line is galaxia's, not the harness's output (TON-141).
 			if blk.ToolName != protocol.CarryoverToolName {
 				return true
 			}

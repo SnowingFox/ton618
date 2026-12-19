@@ -85,7 +85,7 @@ The card shows the target and the amounts the captain asked for. Press **Approve
 While changing or declining, **Add a note** adds one optional line for the captain. The captain reads it when it is woken ("approved $40 of the $80 asked. Their note: …"). The note also shows in the outcome's Activity and on the decided card. The outcome page shows the same decision as one row: **Paused · budget used up**, the spend, and **Add $20** with the same **⋯**.
 
 - **What counts.** The estimated cost of the turns in the threads working for the outcome: the crew on its plan and any thread linked to it. Turns on a subscription count at their estimated list price, even though they don't cost you extra. The captain's own chat doesn't count, so measuring and planning are free.
-- **Nothing before approval.** Until a budget is approved, ton618 refuses crew on the outcome's plan. The captain can still measure and plan.
+- **Nothing before approval.** Until a budget is approved, galaxia refuses crew on the outcome's plan. The captain can still measure and plan.
 - **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the lifetime amount. Cards show the current cycle: *$156 / $248 left*. A budget is a limit, not something to use up: an outcome that reaches its target early simply spends less.
 - **80%.** A quiet *80% of the budget spent* line in the outcome's activity, and the budget ring turns to its low state. Nothing stops.
 - **100%.** The outcome moves to **Paused · budget** and shows as needing you. A *Paused · budget used up* row on the outcome offers **Add** for the amount the captain asked for (or a suggested top-up), with **⋯** for Change amount and Decline, and the captain is told to stop starting crew work for it. Approving more budget, or the start of a new recurring cycle, resumes it.
@@ -104,7 +104,7 @@ The plan is a [flow](/docs/cli/flows): one step per task, each with its expected
 
 When the captain wants to change the plan, a **Plan change** row appears on the outcome with **Approve** and **Keep current**. The current plan keeps running until you decide.
 
-The outcome page lists the **Threads and issues** behind it, with each thread's cost so far. Crew the captain starts while the outcome runs are linked automatically; the captain links other work with `ton outcomes link`.
+The outcome page lists the **Threads and issues** behind it, with each thread's cost so far. Crew the captain starts while the outcome runs are linked automatically; the captain links other work with `galaxia outcomes link`.
 
 ## Scheduled checks
 
@@ -136,7 +136,7 @@ In a captain's thread, the **Outcomes** tab in its panel shows the same card, an
 
 ## Complete an outcome
 
-A **one-time** outcome is ready to complete as soon as a reading meets the target. ton618 posts a **Target met · ready to complete** card in the captain's chat and wakes the captain, which writes its **acceptance report** into the card: what changed, how it measured it, and evidence such as CI runs, dashboards or screenshots. The card shows the baseline, the current value, how far toward the target it got, the report and the evidence. Press **Complete** to close it, or **Keep monitoring** to leave it running.
+A **one-time** outcome is ready to complete as soon as a reading meets the target. galaxia posts a **Target met · ready to complete** card in the captain's chat and wakes the captain, which writes its **acceptance report** into the card: what changed, how it measured it, and evidence such as CI runs, dashboards or screenshots. The card shows the baseline, the current value, how far toward the target it got, the report and the evidence. Press **Complete** to close it, or **Keep monitoring** to leave it running.
 
 An **ongoing** outcome has no completion card. Complete it when you no longer need the number held; the captain can also propose completing it with a report.
 
@@ -153,4 +153,4 @@ An outcome follows its captain's sharing. Whoever can see the captain sees its o
 - Checks continue after the target is met, for both kinds. A one-time outcome asks to be completed; an ongoing one is held until you complete or stop it.
 - A captain can work on other requests while it has an open outcome. Only crew on the outcome's plan wait for its budget.
 - Stop keeps the history: readings, activity and the report stay readable.
-- Captains drive outcomes with [`ton outcomes`](/docs/cli/outcomes): `propose`, `measure`, `set-tasks`, `propose-budget`, `complete` and more.
+- Captains drive outcomes with [`galaxia outcomes`](/docs/cli/outcomes): `propose`, `measure`, `set-tasks`, `propose-budget`, `complete` and more.

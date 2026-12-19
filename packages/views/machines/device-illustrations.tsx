@@ -5,7 +5,7 @@
  * dotted ground line. They sit at the top of each method, at 72×48 by default.
  */
 import * as React from "react";
-import { cn } from "@ton618/ui";
+import { cn } from "@galaxia/ui";
 
 export type DeviceIllustrationKind = "desktop" | "cli" | "ssh";
 

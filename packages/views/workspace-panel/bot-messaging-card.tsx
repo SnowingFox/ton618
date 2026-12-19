@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ChevronRight } from "lucide-react";
-import { useConnectors } from "@ton618/core";
-import { DotGridLoader, LarkLogo, Skeleton, cn } from "@ton618/ui";
+import { useConnectors } from "@galaxia/core";
+import { DotGridLoader, LarkLogo, Skeleton, cn } from "@galaxia/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import {
   botLarkConnectors,

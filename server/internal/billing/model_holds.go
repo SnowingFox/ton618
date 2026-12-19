@@ -12,7 +12,7 @@ import (
 
 // Official model billing: reserve, then settle.
 //
-// Official is ton618's own gateway and it is billed: every Official request is charged to the
+// Official is galaxia's own gateway and it is billed: every Official request is charged to the
 // calling workspace's credits at the catalog list price, and only what the credits allow.
 //
 //  1. ReserveModel holds a hold (an estimate for the call, at most what is left) against the

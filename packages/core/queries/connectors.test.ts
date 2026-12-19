@@ -40,7 +40,7 @@ describe("lark registration polling (TON-72)", () => {
   });
 
   for (const final of [
-    session("success", { botName: "ton618 · TON 618", connector: { id: "c1" } as never }),
+    session("success", { botName: "galaxia · Galaxia", connector: { id: "c1" } as never }),
     session("error", { reason: "expired" }),
     session("error", { reason: "access_denied" }),
     session("error", { reason: "protocol_error", message: "boom" }),

@@ -1,6 +1,6 @@
 import type * as React from "react";
-import type { MachineDetail, MachineProviderId } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import type { MachineDetail, MachineProviderId } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import { machineStatusMeta, providerLabel } from "./machine-model";
 
 type StatusInput = Pick<

@@ -59,7 +59,7 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Kind == protocol.TargetKindSSH {
-		// TON-160: an SSH host is added from Add a device (or `ton devices add-ssh`) with a key
+		// TON-160: an SSH host is added from Add a device (or `galaxia devices add-ssh`) with a key
 		// the server tests and stores; never as a bare target that borrows some computer's
 		// ~/.ssh/config or agent.
 		writeError(w, http.StatusBadRequest, "use_add_ssh_host", "add SSH hosts from Add a device: POST /api/devices/ssh")
@@ -256,11 +256,11 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func isLegacyCloudDevboxTarget(tgt protocol.ExecutionTarget) bool {
-	if strings.EqualFold(strings.TrimSpace(tgt.Env["TON618_MANAGED_DEVBOX"]), "true") {
+	if strings.EqualFold(strings.TrimSpace(tgt.Env["GALAXIA_MANAGED_DEVBOX"]), "true") {
 		return true
 	}
 	return tgt.Kind == protocol.TargetKindDocker && tgt.Docker != nil &&
-		strings.HasPrefix(strings.TrimSpace(tgt.Docker.ContainerName), "ton618-devbox-")
+		strings.HasPrefix(strings.TrimSpace(tgt.Docker.ContainerName), "galaxia-devbox-")
 }
 
 func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +307,7 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort cleanup of legacy ton618-managed cloud devbox containers when removed.
+	// Best-effort cleanup of legacy galaxia-managed cloud devbox containers when removed.
 	if isLegacyCloudDevboxTarget(tgt) && tgt.Docker != nil {
 		ctr := strings.TrimSpace(tgt.Docker.ContainerName)
 		if ctr == "" {

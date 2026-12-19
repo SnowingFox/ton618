@@ -41,10 +41,30 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ActingThreadHeader is sent by the `ton` CLI inside an agent turn ($TON618_THREAD_ID), so issue
+// ActingThreadHeader is sent by the `galaxia` CLI inside an agent turn ($GALAXIA_THREAD_ID), so issue
 // changes made by an agent are attributed to its bot or crew thread instead of the person whose
 // credentials the CLI uses. See mayActAsThread for whom it is honoured.
-const ActingThreadHeader = "X-Ton618-Acting-Thread"
+const ActingThreadHeader = "X-Galaxia-Acting-Thread"
+
+// LegacyActingThreadHeader is the pre-rename (TON-187) name: still accepted on read.
+const LegacyActingThreadHeader = "X-Ton618-Acting-Thread"
+
+// actingThreadFrom returns the acting-thread header a request carries: the current name, else
+// the pre-rename one (older CLI/desktop builds).
+func actingThreadFrom(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get(ActingThreadHeader)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get(LegacyActingThreadHeader))
+}
+
+// clearSessionCookies clears both the current and the pre-rename (TON-187) session cookies, so
+// signing out also ends a browser tab that still holds the old cookie.
+func clearSessionCookies(w http.ResponseWriter) {
+	for _, name := range []string{auth.SessionCookie, auth.LegacySessionCookie} {
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
+}
 
 // issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
 // acts as its own thread; the local owner or a signed-in user acts as the thread named by
@@ -59,7 +79,7 @@ func (s *Server) issueActor(r *http.Request) db.IssueActor {
 	case auth.PrincipalTurn:
 		threadID = strings.TrimSpace(p.ThreadID)
 	case auth.PrincipalLocalOwner, auth.PrincipalUser:
-		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		threadID = actingThreadFrom(r)
 	}
 	var th protocol.Thread
 	found := false
@@ -96,7 +116,7 @@ func (s *Server) issueActor(r *http.Request) db.IssueActor {
 // mayActAsThread reports whether a local-owner or signed-in caller may have its issue changes
 // attributed to th (ActingThreadHeader). The local owner may act as any thread. A signed-in user
 // (session or API key) may act only as a thread of their workspace that they created, or that
-// belongs to a bot they created: agents on a paired device run the `ton` CLI with their owner's
+// belongs to a bot they created: agents on a paired device run the `galaxia` CLI with their owner's
 // sign-in. Acting as a thread only narrows a request: thread and bot comments wake no agent and
 // never answer a needs_you issue.
 func (s *Server) mayActAsThread(ctx context.Context, p auth.Principal, th protocol.Thread) bool {

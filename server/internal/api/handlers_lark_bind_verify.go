@@ -32,7 +32,7 @@ import (
 //	POST /api/connectors/lark/bind/{token}/verify/{id}/confirm  → link (after "approved")
 //
 // When Lark names the link's sender the check turns "approved" and the member confirms once
-// more, seeing that Lark name next to their own ton618 account. Without that step a sender could
+// more, seeing that Lark name next to their own galaxia account. Without that step a sender could
 // talk a member into opening the sender's own link and passing them the Lark code; the sender
 // would approve as themselves and run as that member.
 //
@@ -54,10 +54,10 @@ type LarkBindVerifyView struct {
 	ID string `json:"id"`
 	// Status: "pending" (waiting for the approval in Feishu/Lark) | "approved" (Lark named the
 	// link's sender; the member confirms) | "linked" | "mismatch" (another account approved) |
-	// "linked_elsewhere" (the sender is linked to another ton618 account) | "denied" | "expired" |
+	// "linked_elsewhere" (the sender is linked to another galaxia account) | "denied" | "expired" |
 	// "used" (the link was used meanwhile) | "error".
 	Status string `json:"status"`
-	// When approved: the Lark name that approved, and the ton618 account it will run as.
+	// When approved: the Lark name that approved, and the galaxia account it will run as.
 	LarkName string `json:"larkName,omitempty"`
 	Account  string `json:"account,omitempty"`
 	// VerifyURL is Lark's approval page; UserCode is the code it shows, to compare.
@@ -132,7 +132,7 @@ func (st larkBindVerifyState) view(id string) LarkBindVerifyView {
 	}
 }
 
-// accountLabel is how the member's own ton618 account is named on the confirm step.
+// accountLabel is how the member's own galaxia account is named on the confirm step.
 func (s *Server) accountLabel(ctx context.Context, userID string) string {
 	if u, err := s.db.GetUser(ctx, userID); err == nil {
 		if e := strings.TrimSpace(u.Email); e != "" {
@@ -234,7 +234,7 @@ func (s *Server) handleStartLarkBindVerify(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if c.Lark == nil || strings.TrimSpace(c.Lark.AppID) == "" || strings.TrimSpace(c.Lark.AppSecret) == "" {
-		writeError(w, http.StatusConflict, "not_configured", "This bot can't confirm accounts right now. Ask whoever manages it in ton618 to check its connection.")
+		writeError(w, http.StatusConflict, "not_configured", "This bot can't confirm accounts right now. Ask whoever manages it in galaxia to check its connection.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -245,7 +245,7 @@ func (s *Server) handleStartLarkBindVerify(w http.ResponseWriter, r *http.Reques
 		var oe *connectors.LarkOAuthError
 		if errors.As(err, &oe) && !oe.Transient() {
 			// Feishu refused the app itself (wrong or rotated credentials): retrying won't help.
-			writeError(w, http.StatusConflict, "not_configured", "This bot can't confirm accounts right now. Ask whoever manages it in ton618 to check its connection.")
+			writeError(w, http.StatusConflict, "not_configured", "This bot can't confirm accounts right now. Ask whoever manages it in galaxia to check its connection.")
 			return
 		}
 		writeError(w, http.StatusBadGateway, "lark_unavailable", "Couldn't reach "+connectorCloud(c)+". Try again in a moment.")
@@ -353,7 +353,7 @@ func (s *Server) handlePollLarkBindVerify(w http.ResponseWriter, r *http.Request
 }
 
 // POST /api/connectors/lark/bind/{token}/verify/{id}/confirm → LarkBindVerifyView: the member
-// confirms linking the Lark account that approved (status "approved") to their ton618 account.
+// confirms linking the Lark account that approved (status "approved") to their galaxia account.
 func (s *Server) handleConfirmLarkBindVerify(w http.ResponseWriter, r *http.Request) {
 	_, c, userID, ok := s.bindLinkForMember(w, r)
 	if !ok {

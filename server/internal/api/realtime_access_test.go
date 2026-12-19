@@ -364,7 +364,7 @@ func TestRevokedAPIKeyAndSignedOutSessionCloseSockets(t *testing.T) {
 	}
 	f.barrier(otherEvents, "other-session-open")
 
-	// Desktop / `ton logout`: bearer sign-out (TON-118) closes that session's sockets too.
+	// Desktop / `galaxia logout`: bearer sign-out (TON-118) closes that session's sockets too.
 	f.mustStatus(f.do(other, http.MethodPost, "/api/auth/logout", nil), http.StatusOK, "bearer logout")
 	if code := expectClosed(t, otherEvents, ""); code != realtime.CloseAccessRevoked {
 		t.Fatalf("bearer signed-out session socket close code %d, want %d", code, realtime.CloseAccessRevoked)

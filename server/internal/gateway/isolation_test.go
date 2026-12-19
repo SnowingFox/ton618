@@ -109,7 +109,7 @@ func TestMagpieRelayStrictOwnerIsolation(t *testing.T) {
 
 	// Register an embedded node on the server host too: in remote mode (LocalMode=false),
 	// a remote user must NEVER relay through the platform's embedded node.
-	embedded := node.NewEmbeddedLocalNode("local-embedded", "ws1", "/tmp/ton618-ssh-iso", filepath.Join(homeEmbedded, "wt"))
+	embedded := node.NewEmbeddedLocalNode("local-embedded", "ws1", "/tmp/galaxia-ssh-iso", filepath.Join(homeEmbedded, "wt"))
 	embedded.SetHomeDirOverride(homeEmbedded)
 	hub.RegisterEmbedded(embedded)
 

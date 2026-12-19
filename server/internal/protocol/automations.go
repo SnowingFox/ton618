@@ -255,7 +255,7 @@ type ThreadWakeup struct {
 	FiredAt           string             `json:"firedAt,omitempty"`
 }
 
-// CreateThreadWakeupInput is POST /api/threads/{id}/wakeups (`ton wake in|at`).
+// CreateThreadWakeupInput is POST /api/threads/{id}/wakeups (`galaxia wake in|at`).
 type CreateThreadWakeupInput struct {
 	// FireAt is RFC3339; or InSeconds from now.
 	FireAt    string `json:"fireAt,omitempty"`

@@ -4,7 +4,7 @@
  *
  * Agents on any execution target can drive this browser through the server, so local
  * files (`file://`) and browser internals (`chrome://`, `devtools://`, `javascript:`)
- * are refused unless TON618_BROWSER_ALLOW_FILE=1 allows `file://`.
+ * are refused unless GALAXIA_BROWSER_ALLOW_FILE=1 allows `file://`.
  */
 
 const LOCAL_HOST_RE = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|[\w-]+\.local|[\w-]+\.localhost)$/i;
@@ -64,8 +64,8 @@ export function normalizeBrowserUrl(raw: unknown, policy: UrlPolicy = {}): strin
   if (!isAllowedUrl(parsed.href, policy)) {
     throw new BrowserUrlError(
       parsed.protocol === "file:"
-        ? "file:// URLs are disabled for the ton618 browser (set TON618_BROWSER_ALLOW_FILE=1 in the desktop app's environment to allow them)"
-        : `the ton618 browser does not open ${parsed.protocol} URLs`,
+        ? "file:// URLs are disabled for the galaxia browser (set GALAXIA_BROWSER_ALLOW_FILE=1 in the desktop app's environment to allow them)"
+        : `the galaxia browser does not open ${parsed.protocol} URLs`,
     );
   }
   return parsed.href;

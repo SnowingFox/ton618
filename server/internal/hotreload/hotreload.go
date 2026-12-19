@@ -8,7 +8,7 @@ import (
 )
 
 // The listener handoff itself lives in internal/handoff (stdlib only, shared with
-// ton618-gateway, TON-145). These names keep the server's existing call sites.
+// galaxia-gateway, TON-145). These names keep the server's existing call sites.
 
 const (
 	EnvInheritedListenerFD        = handoff.EnvInheritedListenerFD

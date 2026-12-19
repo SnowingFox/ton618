@@ -1,6 +1,6 @@
 import * as React from "react";
 import { RotateCw } from "lucide-react";
-import { Button } from "@ton618/ui";
+import { Button } from "@galaxia/ui";
 
 interface State {
   error: Error | null;

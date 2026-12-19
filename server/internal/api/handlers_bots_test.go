@@ -21,7 +21,7 @@ func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
 
-	// A local target whose $HOME is a temp dir, so the bot's home never lands in the real ~/.ton618.
+	// A local target whose $HOME is a temp dir, so the bot's home never lands in the real ~/.galaxia.
 	home := t.TempDir()
 	tgt, err := store.CreateTarget(ctx, protocol.ExecutionTarget{
 		WorkspaceID: db.DefaultWorkspaceID, NodeID: db.DefaultLocalNodeID, Name: "bots-test " + filepath.Base(home),
@@ -60,7 +60,7 @@ func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), card.ID) })
 
-	wantHome := filepath.Join(home, ".ton618", "bots", "release-bot-"+strings.ReplaceAll(card.ID, "-", "")[:8])
+	wantHome := filepath.Join(home, ".galaxia", "bots", "release-bot-"+strings.ReplaceAll(card.ID, "-", "")[:8])
 	if !card.IsCaptain || card.BotHome != wantHome || card.Cwd != wantHome {
 		t.Fatalf("new bot: isCaptain=%v botHome=%q cwd=%q, want home %q", card.IsCaptain, card.BotHome, card.Cwd, wantHome)
 	}

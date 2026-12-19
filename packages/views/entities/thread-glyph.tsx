@@ -1,7 +1,7 @@
 import * as React from "react";
 import { MessageSquare } from "lucide-react";
-import { isThreadStatusWorking, useThreadLiveStatus, type ThreadStatus } from "@ton618/core";
-import { DotGridLoader, cn } from "@ton618/ui";
+import { isThreadStatusWorking, useThreadLiveStatus, type ThreadStatus } from "@galaxia/core";
+import { DotGridLoader, cn } from "@galaxia/ui";
 
 export interface ThreadGlyphProps {
   /** The thread's id: its live status is read from the query caches (TON-138). */

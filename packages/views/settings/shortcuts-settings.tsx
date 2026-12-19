@@ -5,7 +5,7 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { SettingsPageHeader } from "./settings-page-header";
 
 const GLOBAL_SHORTCUTS = [

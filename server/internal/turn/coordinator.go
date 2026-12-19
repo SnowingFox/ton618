@@ -368,8 +368,8 @@ type Coordinator struct {
 	onTurnFinished      func(threadID string)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers               PeerProxy
-	tonProbe            tonCLIProbe
-	cliBundle           cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	galaxiaProbe        galaxiaCLIProbe
+	cliBundle           cliBundleSource  // `galaxia` CLI synced to cloud machines (SetCLIBundlePath)
 	cliSync             cliSyncer        // per machine: which CLI bundle is installed
 	checkouts           projectCheckouts // per foreign target: where a project's repo is checked out
 	cloneTokens         CloneTokenSource // GitHub App tokens for device/machine clones (optional)
@@ -631,8 +631,8 @@ func (c *Coordinator) SetRelatedThreadsProvider(fn RelatedThreadsProvider) {
 }
 
 // SetMachineServerURL sets the server base URL cloud machines use (config.Config.MachineBaseURL:
-// TON618_PUBLIC_URL, else the machine listener). Machine turns get it
-// as TON618_API_URL and gateway base unless the target's Env sets TON618_API_URL. Machines are
+// GALAXIA_PUBLIC_URL, else the machine listener). Machine turns get it
+// as GALAXIA_API_URL and gateway base unless the target's Env sets GALAXIA_API_URL. Machines are
 // untrusted, so they must never be handed the main listener.
 func (c *Coordinator) SetMachineServerURL(url string) {
 	c.cfgMu.Lock()
@@ -932,7 +932,7 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 //
 // Only fail-fast work runs on the request path: input validation, loading the thread and target,
 // reserving the per-thread slot, persisting the TurnRecord and emitting turn_started. Slow work
-// (worktree setup, route resolution, MCP config, the `ton` CLI probe, the captain fleet snapshot,
+// (worktree setup, route resolution, MCP config, the `galaxia` CLI probe, the captain fleet snapshot,
 // the harness process start and title generation) runs in launchTurn; its failures end the turn
 // with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
@@ -964,7 +964,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
-	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
+	// `@captain:galaxia` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 
@@ -1063,7 +1063,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		thread.PlanMode = *input.PlanMode
 		threadDirty = true
 	}
-	// Ton618 strictly uses bypassPermissions for all execution turns.
+	// Galaxia strictly uses bypassPermissions for all execution turns.
 	if thread.PermissionMode != "bypassPermissions" {
 		thread.PermissionMode = "bypassPermissions"
 		threadDirty = true
@@ -1336,7 +1336,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
 	l.m.openPending()
-	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
+	// machineCLI puts the synced `galaxia` CLI first on a cloud machine's agent PATH (zero elsewhere).
 	var machineCLI machineCLIPath
 
 	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
@@ -1579,7 +1579,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// Sync shared workspace + user personal SKILL.md files to the cloud machine so Claude Code,
 		// Codex and OpenCode automatically discover them inside the sandbox.
 		c.syncSkillsToMachine(ctx, built, thread)
-		// Keep the machine's `ton` CLI identical to the server's bundle (the image bakes an old one).
+		// Keep the machine's `galaxia` CLI identical to the server's bundle (the image bakes an old one).
 		cliStart := time.Now()
 		cliPath, cliErr := c.syncCLIToMachine(ctx, built, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
 		res.addSpan("machine.cli_sync", cliStart, cliErr, map[string]any{"machineId": tgtCfg.MachineID})
@@ -1762,7 +1762,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	// The turn token acts as the turn's user: the gateway serves only that user's personal
-	// routes, and the `ton` CLI reads only what that user may read.
+	// routes, and the `galaxia` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
 			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
@@ -1802,7 +1802,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if viaGateway && !usedPlatformRelay && actingUserID != ownerUserID && ownerUserID != "" &&
 		(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie) {
 		// Fail closed: without a gateway token the key would land on another member's computer.
-		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through ton618 for this thread. Pick another model, or try again."}
+		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through galaxia for this thread. Pick another model, or try again."}
 		res.addSpan("route.gateway", time.Now(), rerr, map[string]any{"routeId": routeInfo.Meta.RouteID})
 		c.failLaunch(l, rerr.Code, rerr)
 		return
@@ -1844,7 +1844,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		extraEnv[k] = v
 	}
 
-	// Crew threads inherit non-secret botConfig.EnvVars (never overwriting TON618_*),
+	// Crew threads inherit non-secret botConfig.EnvVars (never overwriting GALAXIA_*),
 	// the owning bot's CREW.md rules, and any assigned/linked issues.
 	var crewExtras []string
 	if !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
@@ -1853,7 +1853,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if bot.BotConfig != nil && len(bot.BotConfig.EnvVars) > 0 {
 				for k, v := range bot.BotConfig.EnvVars {
 					k = strings.TrimSpace(k)
-					if k == "" || strings.HasPrefix(strings.ToUpper(k), "TON618_") {
+					if k == "" || IsReservedEnvKey(k) {
 						continue
 					}
 					extraEnv[k] = v
@@ -1872,7 +1872,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 
-	// Cloud machines: the synced `ton` CLI wins on PATH (after the bot env, which may set PATH).
+	// Cloud machines: the synced `galaxia` CLI wins on PATH (after the bot env, which may set PATH).
 	machineCLI.apply(extraEnv)
 
 	// Self-awareness env for every thread (who/where am I, how to reach the API); target Env wins for the URL.
@@ -1881,10 +1881,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	fleetFn := c.fleetProvider
 	c.cfgMu.RUnlock()
 
-	effectiveAPIURL := strings.TrimSpace(extraEnv["TON618_API_URL"])
+	effectiveAPIURL := strings.TrimSpace(extraEnv["GALAXIA_API_URL"])
 	switch {
 	case cloud != nil:
-		// Everything inside a sandbox reaches the server at TON618_CLOUD_SERVER_URL.
+		// Everything inside a sandbox reaches the server at GALAXIA_CLOUD_SERVER_URL.
 		effectiveAPIURL = c.cloudServerBase()
 	case tgtCfg.MachineID != "" && c.machineServerBase() != "":
 		// Keep cloud machine turns pointed at the server's live machine listener even if the
@@ -1901,7 +1901,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	// A captain's project checkout, only once it exists (TON-140): its tools can cd there.
 	if p := strings.TrimSpace(botCheckout.path); p != "" {
-		extraEnv["TON618_PROJECT_DIR"] = p
+		extraEnv["GALAXIA_PROJECT_DIR"] = p
 	}
 	if !thread.IsCaptain {
 		if is, ok := c.store.(IssueStore); ok {
@@ -1920,7 +1920,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					primaryCode = strings.TrimSpace(issues[0].Code)
 				}
 				if primaryCode != "" {
-					extraEnv["TON618_ISSUE_CODE"] = primaryCode
+					extraEnv["GALAXIA_ISSUE_CODE"] = primaryCode
 				}
 				var isb strings.Builder
 				isb.WriteString("## Assigned Issues")
@@ -1948,8 +1948,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			refs, fErr := fs.ListFlowStepsForThread(fctx, thread.ID)
 			cancelFlows()
 			if fErr == nil && len(refs) > 0 {
-				extraEnv["TON618_FLOW_CODE"] = refs[0].FlowCode
-				extraEnv["TON618_FLOW_STEP"] = refs[0].StepKey
+				extraEnv["GALAXIA_FLOW_CODE"] = refs[0].FlowCode
+				extraEnv["GALAXIA_FLOW_STEP"] = refs[0].StepKey
 				crewExtras = append(crewExtras, CrewFlowBrief(refs))
 			}
 		}
@@ -1972,7 +1972,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.mu.Unlock()
 	}
 	if cloud != nil {
-		// In a cloud sandbox the harness runs only on the thread's ton618 route through the
+		// In a cloud sandbox the harness runs only on the thread's galaxia route through the
 		// gateway (TON-209). Checked before the sandbox started; this is the backstop for a route
 		// whose gateway token couldn't be issued.
 		if rerr := cloudRouteError(thread.Harness, thread.RouteID, routeInfo, usedPlatformRelay); rerr != nil {
@@ -1993,7 +1993,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
 	if res.token == "" && tokens != nil && (remoteTarget(tgtCfg) || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther || c.cliNeedsTurnToken(tgtCfg)) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
-		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
+		// it through host.docker.internal), so the `galaxia` CLI there gets a turn token without a
 		// model route: the turn-token API allowlist, no gateway access. A turn acting for someone
 		// other than the thread's owner (a Lark message, TON-134; another member, TON-107) gets
 		// one on every target, so the CLI reads as that person and never as whoever is signed in
@@ -2005,8 +2005,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	if res.token != "" {
-		// The `ton` CLI authenticates with the turn token (threads and read access only).
-		extraEnv["TON618_TOKEN"] = res.token
+		// The `galaxia` CLI authenticates with the turn token (threads and read access only).
+		extraEnv["GALAXIA_TOKEN"] = res.token
 	}
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
@@ -2112,7 +2112,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		SystemInstructions: systemInstructions,
 		MCPServers:         mcpServers,
 		PermissionMode:     thread.PermissionMode,
-		ExtraEnv:           extraEnv,
+		ExtraEnv:           WithLegacyEnvAliases(extraEnv),
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 
@@ -3694,7 +3694,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		Cwd:               effectiveCwd,
 		ProviderSessionID: thread.HarnessSessionID,
 		PermissionMode:    thread.PermissionMode,
-		ExtraEnv:          extraEnv,
+		ExtraEnv:          WithLegacyEnvAliases(extraEnv),
 	}
 }
 
@@ -4071,11 +4071,11 @@ func (c *Coordinator) serverAPIURLSnapshot() string {
 }
 
 // MachineServerURL is the server base URL as reachable from inside a machine: the target's
-// TON618_API_URL (set by the machine controller per provider), else base with loopback
+// GALAXIA_API_URL (set by the machine controller per provider), else base with loopback
 // rewritten for containers (ResolveWorkspaceAPIURL). Pass the machine listener's URL
 // (config.Config.MachineBaseURL) as base, never the main listener's.
 func MachineServerURL(serverAPIURL string, tgt protocol.ExecutionTarget) string {
-	if v := strings.TrimSpace(tgt.Env["TON618_API_URL"]); v != "" {
+	if v := strings.TrimSpace(tgt.Env["GALAXIA_API_URL"]); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return ResolveWorkspaceAPIURL(serverAPIURL, protocol.TargetKindDocker)

@@ -1,14 +1,14 @@
-import type { RelatedThreads } from '@ton618/core/protocol';
+import type { RelatedThreads } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import { buildAgentContext } from '../cli/agent-context';
 import { writeJson } from '../cli/ai-output';
 import {
   resolveCurrentThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 
-/** How long `ton agent-context` waits for the related-threads lookup before leaving it out. */
+/** How long `galaxia agent-context` waits for the related-threads lookup before leaving it out. */
 const RELATED_TIMEOUT_MS = 3000;
 const RELATED_LIMIT = 8;
 
@@ -17,7 +17,7 @@ type AgentContextOptions = GlobalCliOptions & { offline?: boolean };
 /** The calling thread's related threads, or undefined outside a thread, offline, or on any error. */
 const loadRelated = async (
   options: AgentContextOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<RelatedThreads | undefined> => {
   const threadId = resolveCurrentThreadId(runtime);
   if (!threadId || options.offline === true) return undefined;
@@ -31,15 +31,15 @@ const loadRelated = async (
 };
 
 /**
- * Register `ton agent-context`: the full command schema as JSON. It reads the cac
+ * Register `galaxia agent-context`: the full command schema as JSON. It reads the cac
  * registry at run time, so commands registered after this one are included. Inside a bot
- * it adds a one-line `setup` summary from $TON618_BOT_ID / $TON618_PROJECT_ID. Inside a
- * thread ($TON618_THREAD_ID) it adds the related threads (one API call, skipped on error or
+ * it adds a one-line `setup` summary from $GALAXIA_BOT_ID / $GALAXIA_PROJECT_ID. Inside a
+ * thread ($GALAXIA_THREAD_ID) it adds the related threads (one API call, skipped on error or
  * with --offline); otherwise it is offline.
  */
 export const registerAgentContextCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(

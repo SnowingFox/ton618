@@ -9,7 +9,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// TON-200: a server with TON618_OFFICIAL_ROUTES=off has no Official provider. The catalog never
+// TON-200: a server with GALAXIA_OFFICIAL_ROUTES=off has no Official provider. The catalog never
 // lists it (main.go leaves the source out) and /gateway/official is 404; the helpers below make
 // every route a user or a default can name follow: explicit Official picks are refused, Official
 // defaults inherited from a project, captain or preference are dropped (the client then picks

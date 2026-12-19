@@ -66,7 +66,7 @@ func TestCloudContinueInCloudAndAccess(t *testing.T) {
 	}
 	var moved protocol.Thread
 	_ = json.Unmarshal(rec.Body.Bytes(), &moved)
-	if moved.RunOn != "cloud" || moved.TargetID != db.CloudTargetID(f.teamWS.ID) || !strings.HasPrefix(moved.Branch, "ton618/") {
+	if moved.RunOn != "cloud" || moved.TargetID != db.CloudTargetID(f.teamWS.ID) || !strings.HasPrefix(moved.Branch, "galaxia/") {
 		t.Fatalf("moved thread: runOn=%q target=%q branch=%q", moved.RunOn, moved.TargetID, moved.Branch)
 	}
 	// The cloud target never shows in target lists.

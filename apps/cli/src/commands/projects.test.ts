@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Project } from '@ton618/core/protocol';
+import type { Project } from '@galaxia/core/protocol';
 import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
@@ -22,14 +22,14 @@ const TWO = project([
   { id: 'f-api', name: 'api', primary: false, paths: [{ targetId: 'local-target', path: '/w/api' }] },
 ]);
 
-describe('ton projects folders (TON-194)', () => {
+describe('galaxia projects folders (TON-194)', () => {
   test('create --folder a --folder b sends folders; the first is the primary', async () => {
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'POST' && path === '/api/projects') return { status: 201, body: TWO };
       return { status: 404, body: { error: 'nope' } };
     });
     const code = await runCli(
-      ['node', 'ton', 'projects', 'create', '--name', 'stack', '--folder', '/w/web', '--folder', '/w/api'],
+      ['node', 'galaxia', 'projects', 'create', '--name', 'stack', '--folder', '/w/web', '--folder', '/w/api'],
       '/repo',
       runtime
     );
@@ -44,7 +44,7 @@ describe('ton projects folders (TON-194)', () => {
 
   test('create refuses more than 10 folders before calling the server', async () => {
     const { runtime, requests } = createTestRuntime(() => ({ status: 500 }));
-    const args = ['node', 'ton', 'projects', 'create', '--name', 'big'];
+    const args = ['node', 'galaxia', 'projects', 'create', '--name', 'big'];
     for (let i = 0; i < 11; i++) args.push('--folder', `/w/f${i}`);
     expect(await runCli(args, '/repo', runtime)).not.toBe(0);
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
@@ -57,11 +57,11 @@ describe('ton projects folders (TON-194)', () => {
       if (path.startsWith(`/api/projects/${PROJ_ID}/folders`)) return { body: TWO };
       return { status: 404, body: { error: 'nope' } };
     });
-    expect(await runCli(['node', 'ton', 'projects', 'folders', 'add', 'stack', '/w/docs'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'projects', 'folders', 'set-primary', 'stack', 'api'], '/repo', runtime)).toBe(0);
-    expect(await runCli(['node', 'ton', 'projects', 'folders', 'rm', 'stack', 'api'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'projects', 'folders', 'add', 'stack', '/w/docs'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'projects', 'folders', 'set-primary', 'stack', 'api'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'projects', 'folders', 'rm', 'stack', 'api'], '/repo', runtime)).toBe(0);
     // The primary can't be removed.
-    expect(await runCli(['node', 'ton', 'projects', 'folders', 'rm', 'stack', 'web'], '/repo', runtime)).not.toBe(0);
+    expect(await runCli(['node', 'galaxia', 'projects', 'folders', 'rm', 'stack', 'web'], '/repo', runtime)).not.toBe(0);
     const calls = requests.filter((r) => r.method !== 'GET').map((r) => `${r.method} ${r.path}`);
     expect(calls).toEqual([
       `POST /api/projects/${PROJ_ID}/folders`,

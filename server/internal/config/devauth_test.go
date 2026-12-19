@@ -28,15 +28,15 @@ func TestDevAuthStartupGuard(t *testing.T) {
 		mutate func(*config.Config)
 		want   string
 	}{
-		{"production env", func(c *config.Config) { c.Env = "production" }, "TON618_ENV=production"},
-		{"local auth mode", func(c *config.Config) { c.AuthMode = "local" }, "TON618_AUTH_MODE=local"},
-		{"empty auth mode", func(c *config.Config) { c.AuthMode = "" }, "TON618_AUTH_MODE"},
-		{"wildcard bind", func(c *config.Config) { c.Addr = "0.0.0.0:8628" }, "TON618_ADDR"},
-		{"all interfaces", func(c *config.Config) { c.Addr = ":8628" }, "TON618_ADDR"},
-		{"ipv6 wildcard", func(c *config.Config) { c.Addr = "[::]:8628" }, "TON618_ADDR"},
-		{"lan bind", func(c *config.Config) { c.Addr = "192.168.1.20:8628" }, "TON618_ADDR"},
-		{"public url", func(c *config.Config) { c.PublicURL = "https://ton618.ai-skills.sh" }, "TON618_PUBLIC_URL"},
-		{"public url lan", func(c *config.Config) { c.PublicURL = "http://10.0.0.5:8628" }, "TON618_PUBLIC_URL"},
+		{"production env", func(c *config.Config) { c.Env = "production" }, "GALAXIA_ENV=production"},
+		{"local auth mode", func(c *config.Config) { c.AuthMode = "local" }, "GALAXIA_AUTH_MODE=local"},
+		{"empty auth mode", func(c *config.Config) { c.AuthMode = "" }, "GALAXIA_AUTH_MODE"},
+		{"wildcard bind", func(c *config.Config) { c.Addr = "0.0.0.0:8628" }, "GALAXIA_ADDR"},
+		{"all interfaces", func(c *config.Config) { c.Addr = ":8628" }, "GALAXIA_ADDR"},
+		{"ipv6 wildcard", func(c *config.Config) { c.Addr = "[::]:8628" }, "GALAXIA_ADDR"},
+		{"lan bind", func(c *config.Config) { c.Addr = "192.168.1.20:8628" }, "GALAXIA_ADDR"},
+		{"public url", func(c *config.Config) { c.PublicURL = "https://ton618.ai-skills.sh" }, "GALAXIA_PUBLIC_URL"},
+		{"public url lan", func(c *config.Config) { c.PublicURL = "http://10.0.0.5:8628" }, "GALAXIA_PUBLIC_URL"},
 		{"live database", func(c *config.Config) {
 			c.DatabaseURL = "postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable"
 		}, `live "ton618" database`},
@@ -70,25 +70,25 @@ func TestDevAuthStartupGuard(t *testing.T) {
 	cfg := devAuthCfg()
 	cfg.DevAuth = false
 	if cfg.DevAuthEnabled() {
-		t.Fatal("DevAuthEnabled must be false without TON618_DEV_AUTH")
+		t.Fatal("DevAuthEnabled must be false without GALAXIA_DEV_AUTH")
 	}
 }
 
 func TestDevAuthLoadFromEnv(t *testing.T) {
-	t.Setenv("TON618_DEV_AUTH", "1")
-	t.Setenv("TON618_AUTH_MODE", "jwt")
-	t.Setenv("TON618_ADDR", "127.0.0.1:8628")
-	t.Setenv("TON618_ENV", "")
-	t.Setenv("TON618_PUBLIC_URL", "")
+	t.Setenv("GALAXIA_DEV_AUTH", "1")
+	t.Setenv("GALAXIA_AUTH_MODE", "jwt")
+	t.Setenv("GALAXIA_ADDR", "127.0.0.1:8628")
+	t.Setenv("GALAXIA_ENV", "")
+	t.Setenv("GALAXIA_PUBLIC_URL", "")
 	t.Setenv("DATABASE_URL", "postgres://ton618:ton618@127.0.0.1:5438/ton618_dev?sslmode=disable")
 	if !config.Load().DevAuthEnabled() {
 		t.Fatalf("env-configured dev auth should be enabled: %v", config.Load().DevAuthError())
 	}
 	t.Setenv("DATABASE_URL", "")
 	if config.Load().DevAuthEnabled() {
-		t.Fatal("the default DATABASE_URL is the live ton618 database; dev auth must refuse it")
+		t.Fatal("the default DATABASE_URL is the live galaxia database; dev auth must refuse it")
 	}
-	t.Setenv("TON618_DEV_AUTH", "")
+	t.Setenv("GALAXIA_DEV_AUTH", "")
 	t.Setenv("DATABASE_URL", "postgres://ton618:ton618@127.0.0.1:5438/ton618_dev?sslmode=disable")
 	if config.Load().DevAuthEnabled() {
 		t.Fatal("dev auth must be off by default")
@@ -108,12 +108,12 @@ func TestDatabaseNameAndMockEmail(t *testing.T) {
 		}
 	}
 	for email, want := range map[string]bool{
-		"alice@mock.ton618.test":    true,
-		" Bob@MOCK.TON618.TEST ":    true,
-		"x@sub.mock.ton618.test":    true,
-		"alice@ton618.test":         false,
-		"alice@mock.ton618.test.io": false,
-		"alice@example.com":         false,
+		"alice@mock.galaxia.test":    true,
+		" Bob@MOCK.GALAXIA.TEST ":    true,
+		"x@sub.mock.galaxia.test":    true,
+		"alice@galaxia.test":         false,
+		"alice@mock.galaxia.test.io": false,
+		"alice@example.com":          false,
 	} {
 		if got := config.IsMockEmail(email); got != want {
 			t.Fatalf("IsMockEmail(%q) = %v, want %v", email, got, want)

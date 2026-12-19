@@ -60,16 +60,16 @@ func TestAllowedAppOrigin(t *testing.T) {
 		"http://127.0.0.1:5178":       true,
 		"http://localhost:8618":       true,
 		"https://localhost":           true,
-		"app://ton618":                true,
+		"app://galaxia":               true,
 		"file://":                     true,
 		"null":                        false,
-		"https://ton.example.com":     true, // the configured public URL
+		"https://galaxia.example.com": true, // the configured public URL
 		"https://evil.example":        false,
 		"http://127.0.0.1.evil.com":   false,
 		"http://host.docker.internal": false,
 		"http://192.168.5.2:8618":     false,
 	} {
-		if got := config.AllowedAppOrigin(origin, "https://ton.example.com/"); got != want {
+		if got := config.AllowedAppOrigin(origin, "https://galaxia.example.com/"); got != want {
 			t.Errorf("AllowedAppOrigin(%q) = %v want %v", origin, got, want)
 		}
 	}

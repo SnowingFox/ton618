@@ -6,7 +6,7 @@ import {
   useTargetWorktrees,
   useUpdateThread,
   type WorktreeInfo,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -17,7 +17,7 @@ import {
   DialogTitle,
   Switch,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { compactPath } from "../common/format";
 
 export interface DeleteWorktreeDialogProps {
@@ -173,7 +173,7 @@ export function DeleteWorktreeDialog({
             return;
           }
           if (code === "worktree_not_found") {
-            // Already removed outside ton618: delete the branch if asked, then clean up.
+            // Already removed outside galaxia: delete the branch if asked, then clean up.
             if (deleteBranch && effectiveWorktree.branch) {
               deleteBranchMutation.mutate(
                 { targetId, input: { cwd: repoCwd, name: effectiveWorktree.branch, force } },

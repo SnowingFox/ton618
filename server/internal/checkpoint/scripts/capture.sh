@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ton618 portable checkpoint: capture (docs/machines/PLAN.md "Portable checkpoint").
+# galaxia portable checkpoint: capture (docs/machines/PLAN.md "Portable checkpoint").
 #
 # Writes a tar stream to stdout:
 #   cp/version                          format version ("1")
@@ -24,17 +24,17 @@
 # stderr when a limit is exceeded or git fails.
 set -euo pipefail
 
-WS="${TON618_WORKSPACE:-/workspace}"
+WS="${GALAXIA_WORKSPACE:-/workspace}"
 WS="${WS%/}"
-MAX_FILE="${TON618_CP_MAX_FILE:-2097152}"
-MAX_CLAUDE="${TON618_CP_MAX_CLAUDE:-67108864}"
-MAX_TOTAL="${TON618_CP_MAX_TOTAL:-536870912}"
+MAX_FILE="${GALAXIA_CP_MAX_FILE:-2097152}"
+MAX_CLAUDE="${GALAXIA_CP_MAX_CLAUDE:-67108864}"
+MAX_TOTAL="${GALAXIA_CP_MAX_TOTAL:-536870912}"
 CLAUDE_DIR="$WS/.ton618/claude"
 
 export GIT_TERMINAL_PROMPT=0
 export LC_ALL=C
 
-stage="$(mktemp -d "${TMPDIR:-/tmp}/ton618-cp.XXXXXX")"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/galaxia-cp.XXXXXX")"
 tmprefs=()
 cleanup() {
 	local r
@@ -153,7 +153,7 @@ capture_checkout() { # path kind main
 				git -C "$wt" symbolic-ref -q HEAD >/dev/null 2>&1 && continue
 				wthead="$(git -C "$wt" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 				[ -n "$wthead" ] || continue
-				local ref="refs/ton618/checkpoint/wt$j"
+				local ref="refs/galaxia/checkpoint/wt$j"
 				git -C "$repo" update-ref "$ref" "$wthead"
 				tmprefs+=("$repo|$ref")
 				revs+=("$ref")

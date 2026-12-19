@@ -1,5 +1,5 @@
 /**
- * Where "Download TON 618 Desktop" points (TON-146: desktop first wherever a device is
+ * Where "Download Galaxia Desktop" points (TON-146: desktop first wherever a device is
  * involved; TON-190: one source per deployment). The server the user is on answers
  * `GET /api/desktop/download` (server/internal/api/handlers_desktop_download.go): its own
  * hosted build under /downloads/desktop/, or the GitHub release it is configured for. The Add a
@@ -28,7 +28,7 @@ export interface DesktopDownloadInfo {
   /** "server": hosted by this server; "github": a GitHub release. */
   source: "server" | "github";
   version?: string;
-  /** The app's name ("TON 618", or another build's), when the server knows it. */
+  /** The app's name ("Galaxia", or another build's), when the server knows it. */
   productName?: string;
   assets: DesktopDownloadAsset[];
   /** Every package (release page or the server's /downloads/desktop/). */
@@ -37,7 +37,7 @@ export interface DesktopDownloadInfo {
   publishedAt?: string;
   /** Where devices reach this server (pairing commands). */
   serverUrl: string;
-  /** `curl -fsSL <this> | sh` installs ton618-daemon (macOS/Linux). */
+  /** `curl -fsSL <this> | sh` installs galaxia-daemon (macOS/Linux). */
   installScriptUrl: string;
 }
 
@@ -75,7 +75,7 @@ export function resolveDesktopDownload(
   os: DesktopOS,
   arch: DesktopArch,
 ): DesktopDownload {
-  const name = info.productName?.trim() || "TON 618";
+  const name = info.productName?.trim() || "Galaxia";
   if (os === "macos") {
     const other: DesktopArch = arch === "arm64" ? "x64" : "arm64";
     const mine = find(info, "macos", arch, "dmg");
@@ -124,7 +124,7 @@ export function resolveDesktopDownload(
 }
 
 /**
- * The one-line terminal setup for this server (TON-190): installs ton618-daemon and pairs this
+ * The one-line terminal setup for this server (TON-190): installs galaxia-daemon and pairs this
  * computer with a single-use setup key. The key goes to `sh -s --` (it is not in the URL, so
  * proxies and access logs never see it).
  */

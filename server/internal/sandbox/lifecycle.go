@@ -1010,9 +1010,9 @@ func (s *Service) release(ctx context.Context, l *sandboxLease, tok uint64, turn
 	now := s.now()
 	patch := db.CloudSandboxPatch{BusyHolder: strp(""), LastActiveAt: &now}
 	if r.State == protocol.CloudSandboxRunning {
-		// The idle timer starts now. ton618 acts at IdleAfter (the reconciler saves uncommitted
+		// The idle timer starts now. galaxia acts at IdleAfter (the reconciler saves uncommitted
 		// work as a WIP commit, then kills or pauses); the provider's own timeout is set a
-		// grace period later, so it only acts when ton618 could not (server down).
+		// grace period later, so it only acts when galaxia could not (server down).
 		if e := s.entry(r.ServiceID); e != nil && e.driver != nil && s.reachable(e, now) {
 			tctx, tcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			_, serr := e.driver.SetTimeout(tctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter+s.idleGrace())
@@ -1336,7 +1336,7 @@ func (s *Service) Exec(ctx context.Context, st *Started, spec ExecSpec) (ExecRes
 	return e.driver.Exec(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, spec)
 }
 
-// idleGrace is how long the provider's timeout trails ton618's idle deadline: enough for a few
+// idleGrace is how long the provider's timeout trails galaxia's idle deadline: enough for a few
 // reconcile passes and the WIP save (commit + push) before a kill.
 func (s *Service) idleGrace() time.Duration {
 	g := 3*s.cfg.ReconcileEvery + 2*time.Minute

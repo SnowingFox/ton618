@@ -20,7 +20,7 @@ import {
   type DevicePairing,
   type PairedDevice,
   type PlatformDesktopConnection,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -42,12 +42,12 @@ import {
   SetupStateAction,
   SetupStateDot,
   Skeleton,
-  Ton618AppIcon,
+  GalaxiaAppIcon,
   buttonVariants,
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { deviceOfflineHint } from "./device-offline-hint";
 import {
@@ -516,7 +516,7 @@ function DeviceFix({
       title="Copy the command to run on that computer"
       onClick={() =>
         void copyText(fix.command).then((ok) => {
-          if (ok) toast.success("Copied ton618-daemon start");
+          if (ok) toast.success("Copied galaxia-daemon start");
         })
       }
       className="font-mono text-[11.5px] font-normal"
@@ -552,7 +552,7 @@ function DeviceUpdateLine({ device, canManage }: { device: PairedDevice; canMana
         title={view.title}
         className={cn(
           "font-sans",
-          view.busy && "ton-shimmer",
+          view.busy && "galaxia-shimmer",
           view.tone === "warn" ? "text-warning-fg" : "text-muted-foreground-1",
           // Phones: only room for one thing, the action when there is one.
           withAction && "max-sm:hidden",
@@ -851,14 +851,14 @@ function DownloadGlyph(): React.JSX.Element {
 export function DesktopDownloadCard(): React.JSX.Element {
   const download = useDesktopDownload();
   const info = useDesktopDownloadInfo();
-  const name = info.data?.productName?.trim() || "TON 618";
+  const name = info.data?.productName?.trim() || "Galaxia";
   return (
     <div
       data-slot="desktop-download"
       className="flex flex-col gap-4 rounded-lg border-[0.5px] border-border-2 px-4 py-4"
     >
       <div className="flex items-center gap-3">
-        <Ton618AppIcon size={40} />
+        <GalaxiaAppIcon size={40} />
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-label font-medium text-foreground">{name} Desktop</span>
           <span className="text-caption text-muted-foreground-2">
@@ -1012,7 +1012,7 @@ export function AddDeviceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Open straight on a step (`ton devices add-ssh` docs link, empty state). */
+  /** Open straight on a step (`galaxia devices add-ssh` docs link, empty state). */
   initialMode?: "computer" | "ssh" | "cli";
 }): React.JSX.Element {
   const platform = usePlatform();
@@ -1072,7 +1072,7 @@ function AnotherComputerLine({ url, name }: { url?: string; name?: string }): Re
   return (
     <div className="flex min-w-0 items-center justify-between gap-3 text-caption">
       <span className="min-w-0 text-muted-foreground-2">
-        Another computer: install {name?.trim() || "TON 618"} Desktop there and sign in.
+        Another computer: install {name?.trim() || "Galaxia"} Desktop there and sign in.
       </span>
       <SetupStateAction
         className="shrink-0 text-caption"

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { newId, useCaptains, useCreateAutomation, useProjects } from "@ton618/core";
+import { newId, useCaptains, useCreateAutomation, useProjects } from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useNavigation } from "../navigation";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import type { AutomationTemplate } from "./automations-list-model";

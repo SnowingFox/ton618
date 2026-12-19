@@ -294,7 +294,7 @@ export function buildSnapshot(nodes: AXNode[], options: SnapshotOptions = {}): S
   const truncatedLines = Math.max(0, lines.length - maxLines);
   const shown = truncatedLines > 0 ? lines.slice(0, maxLines) : lines;
   if (truncatedLines > 0) {
-    shown.push(`- … ${truncatedLines} more lines (use \`ton browser read\` for the full text)`);
+    shown.push(`- … ${truncatedLines} more lines (use \`galaxia browser read\` for the full text)`);
   }
   return { text: shown.join("\n"), refs, truncatedLines };
 }

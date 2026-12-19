@@ -1,4 +1,4 @@
-import type { Automation, AutomationRun, AutomationTrigger, AutomationTriggerInput } from "@ton618/core";
+import type { Automation, AutomationRun, AutomationTrigger, AutomationTriggerInput } from "@galaxia/core";
 
 /* -------------------------------------------------------------------------- */
 /* Schedule presets (the Triggers card): Daily / Weekdays / Weekly / Hourly / Custom */

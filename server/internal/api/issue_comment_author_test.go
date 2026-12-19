@@ -331,7 +331,7 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 	wantAuthor("bot turn token", c, protocol.IssueActorBot, bot.ID, bot.Title)
 	noWake("agent comments")
 
-	// 6. The `ton` CLI on alice's paired device signs in as alice and names its thread in the
+	// 6. The `galaxia` CLI on alice's paired device signs in as alice and names its thread in the
 	// acting-thread header: the comment is the crew thread's, and wakes nothing.
 	code, c = post(aliceTok, map[string]any{"body": "crew via device CLI"}, ActingThreadHeader, crew.ID)
 	if code != http.StatusCreated {

@@ -20,8 +20,8 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import type { TurnAttachment } from "@ton618/core";
-import { Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
+import type { TurnAttachment } from "@galaxia/core";
+import { Dialog, DialogContent, DialogTitle, cn } from "@galaxia/ui";
 import {
   formatFileSize,
   formatMiddleEllipsisFilename,

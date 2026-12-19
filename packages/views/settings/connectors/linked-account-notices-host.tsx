@@ -1,6 +1,6 @@
 import * as React from "react";
-import { useWorkspaceEvent } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { useWorkspaceEvent } from "@galaxia/core";
+import { toast } from "@galaxia/ui";
 import { useNavigation } from "../../navigation";
 import { linkedAccountNotice } from "./linked-account-notices";
 

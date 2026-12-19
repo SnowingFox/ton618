@@ -84,7 +84,7 @@ func validPort(p string) bool {
 }
 
 // ValidateRepoURL is the API-boundary check for a project's repository URL. It accepts only the
-// forms ton618 clones from: https://host/path, ssh://[user@]host[:port]/path and scp-like
+// forms galaxia clones from: https://host/path, ssh://[user@]host[:port]/path and scp-like
 // [user@]host:path. It refuses other schemes (file://, http://, git://, ext::, fd::, ...), local
 // paths, credentials in the URL, a leading "-", whitespace, control characters and a query or
 // fragment.

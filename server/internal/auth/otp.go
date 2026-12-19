@@ -19,20 +19,20 @@ import (
 )
 
 const (
-	OTPCodeTTL           = 10 * time.Minute
-	OTPResendCooldown    = 60 * time.Second
-	OTPMaxAttempts       = 5
-	OTPLockoutThreshold  = 10
-	OTPLockoutWindow     = 15 * time.Minute
-	otpFailKVPrefix      = "auth:otp:fail:"
-	otpLockoutKVPrefix   = "auth:otp:lock:"
+	OTPCodeTTL          = 10 * time.Minute
+	OTPResendCooldown   = 60 * time.Second
+	OTPMaxAttempts      = 5
+	OTPLockoutThreshold = 10
+	OTPLockoutWindow    = 15 * time.Minute
+	otpFailKVPrefix     = "auth:otp:fail:"
+	otpLockoutKVPrefix  = "auth:otp:lock:"
 )
 
 var (
-	ErrInvalidEmail  = errors.New("please enter a valid email address")
-	ErrOTPCooldown   = errors.New("please wait before requesting another code")
-	ErrOTPInvalid    = errors.New("invalid or expired verification code")
-	ErrOTPLockedOut  = errors.New("too many failed attempts; please try again in 15 minutes")
+	ErrInvalidEmail = errors.New("please enter a valid email address")
+	ErrOTPCooldown  = errors.New("please wait before requesting another code")
+	ErrOTPInvalid   = errors.New("invalid or expired verification code")
+	ErrOTPLockedOut = errors.New("too many failed attempts; please try again in 15 minutes")
 )
 
 // NormalizeEmail validates and lowercases an email address.
@@ -64,7 +64,7 @@ func GenerateOTPCode() (string, error) {
 // HashOTPCode computes a purpose- and email-scoped HMAC-SHA256 digest of a 6-digit code.
 func (s *Service) HashOTPCode(email, purpose, code string) string {
 	mac := hmac.New(sha256.New, s.csrfKey())
-	mac.Write([]byte("ton618-otp-v1:"))
+	mac.Write([]byte("galaxia-otp-v1:"))
 	mac.Write([]byte(strings.ToLower(strings.TrimSpace(email))))
 	mac.Write([]byte{0})
 	mac.Write([]byte(purpose))

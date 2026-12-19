@@ -40,8 +40,8 @@ type fakeGitHubSite struct {
 func (f *fakeGitHubSite) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /app-manifests/{code}/conversions", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": 77, "slug": "ton618-test", "name": "ton618-test",
-			"owner": map[string]any{"login": "SnowingFox", "type": "User"}, "html_url": "https://github.com/apps/ton618-test",
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 77, "slug": "galaxia-test", "name": "galaxia-test",
+			"owner": map[string]any{"login": "SnowingFox", "type": "User"}, "html_url": "https://github.com/apps/galaxia-test",
 			"client_id": "Iv1.test", "client_secret": "sekret", "webhook_secret": "hook", "pem": f.pem,
 			"permissions": map[string]string{"contents": "write", "metadata": "read"}})
 	})
@@ -167,8 +167,8 @@ func newGitHubAuthFixtureMode(t *testing.T, allowed, mode string) *githubAuthFix
 	sink := &ghAuditSink{}
 	opts := githubapp.Options{DB: store, Secrets: box, APIBaseURL: gh.URL, WebBaseURL: gh.URL, Telemetry: sink}
 	if mode == "jwt" {
-		// A hosted deployment's own app (TON618_GITHUB_APP_*), as on prod: no manifest step.
-		opts.App = &githubapp.StaticApp{AppID: 77, Slug: "ton618-test", ClientID: "Iv1.test", ClientSecret: "sekret",
+		// A hosted deployment's own app (GALAXIA_GITHUB_APP_*), as on prod: no manifest step.
+		opts.App = &githubapp.StaticApp{AppID: 77, Slug: "galaxia-test", ClientID: "Iv1.test", ClientSecret: "sekret",
 			PrivateKeyPEM: site.pem, BaseURL: "http://localhost:5178"}
 	}
 	platform := githubapp.New(opts)
@@ -215,7 +215,7 @@ func (f *githubAuthFixture) do(method, path, body, cookie string, extra ...*http
 func (f *githubAuthFixture) remote(method, path, cookie string, extra ...*http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	req.RemoteAddr = "203.0.113.9:40000"
-	req.Host = "ton618.example.com"
+	req.Host = "galaxia.example.com"
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
 	}
@@ -299,7 +299,7 @@ func TestGitHubAppManifestAndConversion(t *testing.T) {
 		t.Fatalf("reused state: %d", rec.Code)
 	}
 	rec = f.do("GET", "/api/github-app", "", "")
-	if !strings.Contains(rec.Body.String(), `"slug":"ton618-test"`) || strings.Contains(rec.Body.String(), "sekret") {
+	if !strings.Contains(rec.Body.String(), `"slug":"galaxia-test"`) || strings.Contains(rec.Body.String(), "sekret") {
 		t.Fatalf("status: %s", rec.Body)
 	}
 	if rec := f.do("GET", "/api/auth/providers", "", ""); !strings.Contains(rec.Body.String(), `"github":true`) {
@@ -315,7 +315,7 @@ func TestGitHubAppManifestAndConversion(t *testing.T) {
 		t.Fatalf("anonymous delete: %d", rec.Code)
 	}
 	rec = f.do("DELETE", "/api/github-app", "", "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/settings/apps/ton618-test") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/settings/apps/galaxia-test") {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
 	}
 	got := strings.Join(f.sink.actions(), ",")
@@ -405,7 +405,7 @@ func TestGitHubSignInAllowlistAndRoles(t *testing.T) {
 	// The owner promotes alice to admin; admins can't make owners.
 	req := func(cookie, id, role string) int {
 		r := httptest.NewRequest("PATCH", "/api/admin/users/"+id, strings.NewReader(`{"role":"`+role+`"}`))
-		r.RemoteAddr, r.Host = "203.0.113.9:1", "ton618.example.com"
+		r.RemoteAddr, r.Host = "203.0.113.9:1", "galaxia.example.com"
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
 		rec := httptest.NewRecorder()
@@ -414,7 +414,7 @@ func TestGitHubSignInAllowlistAndRoles(t *testing.T) {
 	}
 	// Session cookies are browser-attached, so CSRF checks apply to mutations.
 	csrfReq := httptest.NewRequest("PATCH", "/api/admin/users/"+alice.UserID, strings.NewReader(`{"role":"admin"}`))
-	csrfReq.RemoteAddr, csrfReq.Host = "203.0.113.9:1", "ton618.example.com"
+	csrfReq.RemoteAddr, csrfReq.Host = "203.0.113.9:1", "galaxia.example.com"
 	csrfReq.Header.Set("Content-Type", "text/plain")
 	csrfReq.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: ownerCookie})
 	csrfRec := httptest.NewRecorder()

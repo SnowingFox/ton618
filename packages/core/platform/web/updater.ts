@@ -1,4 +1,4 @@
-import { Ton618ApiClient } from "../../api/client";
+import { GalaxiaApiClient } from "../../api/client";
 import type {
   ManualUpdateCheckResult,
   PlatformUpdaterBridge,
@@ -6,7 +6,7 @@ import type {
   UpdateStatus,
 } from "../types";
 
-const AUTO_UPDATE_STORAGE_KEY = "ton618.updater.automaticUpdates";
+const AUTO_UPDATE_STORAGE_KEY = "galaxia.updater.automaticUpdates";
 const STARTUP_CHECK_DELAY_MS = 5_000;
 const PERIODIC_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
@@ -34,7 +34,7 @@ function writeAutoUpdatePref(enabled: boolean): void {
 export function createWebUpdaterBridge(
   apiBaseUrl: string,
 ): PlatformUpdaterBridge {
-  const client = new Ton618ApiClient({ baseUrl: apiBaseUrl });
+  const client = new GalaxiaApiClient({ baseUrl: apiBaseUrl });
   const listeners = new Set<(status: UpdateStatus) => void>();
 
   let currentVersion = "0.1.0";

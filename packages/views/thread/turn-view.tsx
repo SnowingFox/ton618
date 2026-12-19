@@ -20,7 +20,7 @@ import {
   type ChatBlock,
   type Thread,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AgentTranscriptEnter,
   Dialog,
@@ -44,7 +44,7 @@ import {
   useKeysAtMount,
   usePresence,
   fieldFocusWithin,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
 import {
@@ -205,7 +205,7 @@ export function InlineHighlightedText({
     () => mentionTokensFromAttachments(attachments, "message"),
     [attachments],
   );
-  // Hand-typed `@captain:ton618` tokens render as chips too, when they resolve (TON-186).
+  // Hand-typed `@captain:galaxia` tokens render as chips too, when they resolve (TON-186).
   const segments = React.useMemo(
     () => splitMentionSegments(tokenizeComposerText(text, skillNames), mentionTokens, { typed: true }),
     [text, skillNames, mentionTokens],
@@ -1491,7 +1491,7 @@ export const TurnView = React.memo(function TurnView({
                 </div>
               )}
 
-              {/* Decision cards ton618 added to this turn (outcomes, automations) */}
+              {/* Decision cards galaxia added to this turn (outcomes, automations) */}
               {seg.actionCardBlocks.map((block) => (
                 <ActionCardRow key={block.id} block={block} threadId={threadId} />
               ))}

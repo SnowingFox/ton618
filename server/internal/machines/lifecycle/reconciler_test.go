@@ -199,8 +199,8 @@ func TestHibernateReclaimAndWakeFromCheckpoint(t *testing.T) {
 	}
 	creates, _, _, _, _, _ := h.prov.snapshot()
 	req := creates[len(creates)-1]
-	if req.Generation != 2 || req.VolumeRef != "" || req.NativeSnapshot != "" || req.Env["TON618_MACHINE_GENERATION"] != "2" ||
-		req.Env["TON618_NODE_TOKEN"] != "ton_nt_"+m.ID[:4]+"_2" {
+	if req.Generation != 2 || req.VolumeRef != "" || req.NativeSnapshot != "" || req.Env["GALAXIA_MACHINE_GENERATION"] != "2" ||
+		req.Env["GALAXIA_NODE_TOKEN"] != "ton_nt_"+m.ID[:4]+"_2" {
 		t.Fatalf("reclaimed wake create: %+v", req)
 	}
 	issued, _ := h.tokens.snapshot()
@@ -244,7 +244,7 @@ func TestCloudflareLikeWakeFromSnapshot(t *testing.T) {
 	if starts != 0 || req.NativeSnapshot != "snap-"+m.ID+"-g1" || req.Generation != 2 {
 		t.Fatalf("cf wake must create a new generation from the snapshot: starts %d req %+v", starts, req)
 	}
-	for _, k := range []string{"TON618_NODE_ID", "TON618_MACHINE_ID", "TON618_MACHINE_GENERATION", "TON618_WORKSPACE_ID", "TON618_NODE_TOKEN"} {
+	for _, k := range []string{"GALAXIA_NODE_ID", "GALAXIA_MACHINE_ID", "GALAXIA_MACHINE_GENERATION", "GALAXIA_WORKSPACE_ID", "GALAXIA_NODE_TOKEN"} {
 		if req.Env[k] == "" {
 			t.Fatalf("cf env %s missing: %+v", k, req.Env)
 		}

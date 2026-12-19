@@ -20,7 +20,7 @@ import {
   useThreads,
   type ExecutionTarget,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapse,
@@ -31,10 +31,10 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-  Ton618Mark,
+  GalaxiaMark,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { compactPath } from "../common/format";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
@@ -193,7 +193,7 @@ export function ProjectsPage(): React.JSX.Element {
             <ProjectListSkeleton />
           ) : projects.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-16 text-caption text-muted-foreground-2">
-              <Ton618Mark size={20} className="text-muted-foreground-3" />
+              <GalaxiaMark size={20} className="text-muted-foreground-3" />
               <span>No projects yet.</span>
               <Button size="xs" variant="ghost" onClick={() => setNewOpen(true)}>
                 <Plus className="size-3" />

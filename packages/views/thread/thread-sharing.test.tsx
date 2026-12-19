@@ -11,8 +11,8 @@ import {
   type PlatformAdapter,
   type Thread,
   type WorkspaceMember,
-} from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+} from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { ThreadTopBarActions } from "./thread-actions-menu";

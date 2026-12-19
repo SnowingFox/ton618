@@ -106,7 +106,7 @@ func harnessScript(bin, install string) string {
   return 1; }
 if find_bin; then echo present; exit 0; fi
 command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
-` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
+` + install + ` >/tmp/galaxia-harness-install.log 2>&1 || { tail -n 5 /tmp/galaxia-harness-install.log >&2; exit 5; }
 find_bin || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
 echo installed`
 }
@@ -169,10 +169,10 @@ func lastLine(s string) string {
 }
 
 // ErrNoServerURL: sandboxes on a remote endpoint have no address to reach this server at.
-var ErrNoServerURL = errors.New("TON618_CLOUD_SERVER_URL (or TON618_PUBLIC_URL) is not set: sandboxes can't reach this server")
+var ErrNoServerURL = errors.New("GALAXIA_CLOUD_SERVER_URL (or GALAXIA_PUBLIC_URL) is not set: sandboxes can't reach this server")
 
 // testServerReachable starts a short-lived sandbox on the service and checks, from inside it,
-// that TON618_CLOUD_SERVER_URL answers /api/health and /ws/nodes upgrades (the admin "Test
+// that GALAXIA_CLOUD_SERVER_URL answers /api/health and /ws/nodes upgrades (the admin "Test
 // connection"; it costs a few seconds of sandbox time).
 func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID string) protocol.CloudServiceTestStep {
 	step := protocol.CloudServiceTestStep{Name: "server"}
@@ -206,7 +206,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/d
 ws=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dG9uNjE4dGVzdA==' "$1/ws/nodes" 2>/dev/null || echo 000)
 case "$ws" in 101|400|401|403) ;; *) echo "/ws/nodes from a sandbox: $ws" >&2; exit 1 ;; esac
 echo ok`
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: reqID}, conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", script, "ton618-test", base}, Cwd: "/", Timeout: time.Minute})
+	res, err := e.driver.Exec(cctx, CallMeta{RequestID: reqID}, conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", script, "galaxia-test", base}, Cwd: "/", Timeout: time.Minute})
 	step.MS = s.now().Sub(t0).Milliseconds()
 	switch {
 	case err != nil:

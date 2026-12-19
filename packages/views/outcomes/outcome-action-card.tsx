@@ -6,8 +6,8 @@ import {
   useCompleteOutcome,
   type Outcome,
   type OutcomeRequestView,
-} from "@ton618/core";
-import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, PropertyChip, Skeleton, cn, toast } from "@galaxia/ui";
 import { decisionPrimary } from "./decision-primary";
 import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
 import {

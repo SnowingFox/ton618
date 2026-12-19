@@ -4,7 +4,7 @@ import * as React from "react";
  * Monthly spend budget. `UserPreferences` has no budget field yet, so this persists per
  * browser profile in localStorage (a tiny external store; no extra dependencies).
  */
-const STORAGE_KEY = "ton618.usage.monthlyBudgetUsd";
+const STORAGE_KEY = "galaxia.usage.monthlyBudgetUsd";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();

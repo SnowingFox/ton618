@@ -84,14 +84,14 @@ func TestDSNAcceptsTestDatabase(t *testing.T) {
 }
 
 // TestNoTestReadsTheLiveDatabaseURL keeps the TON-193 rule from regressing: a Go test finds its
-// database through testdb.DSN only. Reading DATABASE_URL / TON618_TELEMETRY_DATABASE_URL or falling
+// database through testdb.DSN only. Reading DATABASE_URL / GALAXIA_TELEMETRY_DATABASE_URL (or its pre-rename TON618_ name) or falling
 // back to config.DefaultDatabaseURL is how test runs used to land on the live local database.
 func TestNoTestReadsTheLiveDatabaseURL(t *testing.T) {
 	root, err := filepath.Abs("../..") // server/
 	if err != nil {
 		t.Fatal(err)
 	}
-	banned := regexp.MustCompile(`Getenv\("(DATABASE_URL|TON618_TELEMETRY_DATABASE_URL|TON618_TEST_DATABASE_URL)"\)|LookupEnv\("(DATABASE_URL|TON618_TELEMETRY_DATABASE_URL)"\)|config\.DefaultDatabaseURL`)
+	banned := regexp.MustCompile(`Getenv\("(DATABASE_URL|GALAXIA_TELEMETRY_DATABASE_URL|TON618_TELEMETRY_DATABASE_URL|TON618_TEST_DATABASE_URL|GALAXIA_TEST_DATABASE_URL)"\)|LookupEnv\("(DATABASE_URL|GALAXIA_TELEMETRY_DATABASE_URL|TON618_TELEMETRY_DATABASE_URL)"\)|config\.DefaultDatabaseURL`)
 	allowed := map[string]bool{
 		"internal/config":                true, // config's own tests set env and compare constants; they never open a database
 		"internal/target/local_test.go":  true, // asserts DATABASE_URL is scrubbed from child processes

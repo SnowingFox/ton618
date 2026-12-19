@@ -18,7 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
-// envd speaks Connect-RPC. ton618 uses one call, process.Process/Start (server streaming), with
+// envd speaks Connect-RPC. galaxia uses one call, process.Process/Start (server streaming), with
 // the JSON codec: each message is enveloped as [flags:1][len:4 big-endian][json]. Flag 0x02 marks
 // the end-of-stream message ({"error": {...}} on failure). Shapes follow
 // spec/envd/process/process.proto (proto3 JSON: lowerCamelCase, bytes as base64).
@@ -149,7 +149,7 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	if spec.Background {
 		cfg = processConfig{
 			Cmd:  "/bin/bash",
-			Args: []string{"-c", "nohup " + shellJoin(spec.Cmd) + " >/tmp/ton618-bg.log 2>&1 < /dev/null &"},
+			Args: []string{"-c", "nohup " + shellJoin(spec.Cmd) + " >/tmp/galaxia-bg.log 2>&1 < /dev/null &"},
 			Envs: spec.Env,
 			Cwd:  spec.Cwd,
 		}

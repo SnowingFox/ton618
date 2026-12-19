@@ -1,6 +1,6 @@
 import * as React from "react";
-import { useIntegrations, type IntegrationSummary } from "@ton618/core";
-import { GitHubLogo, LarkLogo, SettingsCard } from "@ton618/ui";
+import { useIntegrations, type IntegrationSummary } from "@galaxia/core";
+import { GitHubLogo, LarkLogo, SettingsCard } from "@galaxia/ui";
 import { SettingsPageHeader } from "../settings-page-header";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
 

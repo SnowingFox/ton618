@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import type { Connector, ExternalConversation } from '@ton618/core/protocol';
+import type { Connector, ExternalConversation } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import {
   formatRelativeTime,
   formatStatus,
@@ -26,7 +26,7 @@ export type ConnectorsCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton connectors <list|reply|file> [...args]  (reply: ton connectors reply <conversationId> "<text>" | --file <path> [--attach <path>]; file: ton connectors file <conversationId> <key> [-o <path>])';
+  'galaxia connectors <list|reply|file> [...args]  (reply: galaxia connectors reply <conversationId> "<text>" | --file <path> [--attach <path>]; file: galaxia connectors file <conversationId> <key> [-o <path>])';
 
 /** Lark accepts files up to 30 MB. */
 const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
@@ -36,13 +36,13 @@ const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
  */
 export const MAX_ATTACH_TOTAL_BYTES = 100 * 1024 * 1024;
 
-const resolvePath = (p: string, runtime: TonCommandRuntime): string =>
+const resolvePath = (p: string, runtime: GalaxiaCommandRuntime): string =>
   isAbsolute(p) ? p : resolve(runtime.cwd, p);
 
 /** Reads --attach paths (repeatable) as base64 reply files. */
 export const readAttachments = (
   attach: string | string[] | undefined,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Array<{ name: string; data: string }> => {
   const paths = (Array.isArray(attach) ? attach : attach ? [attach] : []).map(String).filter((p) => p.trim());
   if (paths.length > 10) throw new SilentError('At most 10 --attach files per reply.');
@@ -122,7 +122,7 @@ export const formatConnectorsText = (
         colorize
       )
     );
-    lines.push(dim('Reply with: ton connectors reply <conversation> "<text>"'));
+    lines.push(dim('Reply with: galaxia connectors reply <conversation> "<text>"'));
   }
   return lines.join('\n');
 };
@@ -130,7 +130,7 @@ export const formatConnectorsText = (
 const readReplyText = (
   args: string[],
   options: ConnectorsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): string => {
   const file = options.file?.trim();
   if (file) {
@@ -149,7 +149,7 @@ const readReplyText = (
 export const runConnectorsCommand = async (
   args: string[],
   options: ConnectorsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -191,7 +191,7 @@ export const runConnectorsCommand = async (
       const files = readAttachments(options.attach, runtime);
       if (!text && files.length === 0) {
         throw new SilentError(
-          'Reply text is required: ton connectors reply <conversationId> "<text>" (or --file <path> for long replies, --attach <path> for images and files).'
+          'Reply text is required: galaxia connectors reply <conversationId> "<text>" (or --file <path> for long replies, --attach <path> for images and files).'
         );
       }
       const result = await client.replyExternalConversation(conversationId, text, files);
@@ -211,7 +211,7 @@ export const runConnectorsCommand = async (
       const conversationId = rest[0]?.trim();
       const key = rest[1]?.trim();
       if (!conversationId || !key) {
-        throw new SilentError('Usage: ton connectors file <conversationId> <key> [-o <path>] [--message <messageId>]');
+        throw new SilentError('Usage: galaxia connectors file <conversationId> <key> [-o <path>] [--message <messageId>]');
       }
       const file = await client.getConversationFile(conversationId, key, options.message?.trim() || undefined);
       let target = options.output?.trim() ? resolvePath(options.output.trim(), runtime) : join(runtime.cwd, basename(file.name) || key);
@@ -234,7 +234,7 @@ export const runConnectorsCommand = async (
 
 export const registerConnectorsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command(
@@ -243,7 +243,7 @@ export const registerConnectorsCommand = (
     )
     .alias('connector')
     .alias('conn')
-    .usage('ton connectors <list|reply|file> [...args]')
+    .usage('galaxia connectors <list|reply|file> [...args]')
     .option('--file <path>', 'Read the reply text from a file (reply)')
     .option('--attach <path>', 'Send an image or file with the reply (Lark; repeatable)')
     .option('-o, --output <path>', 'Where to save a downloaded file (file)')

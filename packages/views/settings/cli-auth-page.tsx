@@ -1,17 +1,17 @@
 import * as React from "react";
 import { AlertTriangle, Check, ExternalLink, ShieldCheck, Terminal } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useApproveCliAuth, useAuthMe } from "@ton618/core";
+import { useApproveCliAuth, useAuthMe } from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
   IconTile,
   Pill,
   Skeleton,
-  Ton618Wordmark,
+  GalaxiaWordmark,
   buttonVariants,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   BARE_PANEL_CLASS,
   BareRouteBackdrop,
@@ -33,7 +33,7 @@ function parseCliAuthParams(
   if (!rawCallback || !state) {
     return {
       ok: false,
-      error: "This authorization link is missing its callback URL or state token. Re-run `ton login` in your terminal.",
+      error: "This authorization link is missing its callback URL or state token. Re-run `galaxia login` in your terminal.",
     };
   }
 
@@ -43,7 +43,7 @@ function parseCliAuthParams(
   } catch {
     return {
       ok: false,
-      error: "The CLI callback URL is malformed. Re-run `ton login` in your terminal.",
+      error: "The CLI callback URL is malformed. Re-run `galaxia login` in your terminal.",
     };
   }
 
@@ -74,7 +74,7 @@ function parseCliAuthParams(
 }
 
 /**
- * /cli-auth: Human approval card for `ton login` loopback CLI authorization.
+ * /cli-auth: Human approval card for `galaxia login` loopback CLI authorization.
  */
 export function CliAuthPage(): React.JSX.Element {
   const location = useLocation();
@@ -117,7 +117,7 @@ export function CliAuthPage(): React.JSX.Element {
       <div className={cn(BARE_PANEL_CLASS, "relative z-10 max-w-[460px] gap-5 p-5 sm:p-6")}>
         {/* Header */}
         <div className="flex items-center justify-between">
-          <Ton618Wordmark markSize={18} className="text-label" />
+          <GalaxiaWordmark markSize={18} className="text-label" />
           <Pill tone="outline">
             <Terminal />
             <span>CLI login</span>
@@ -147,7 +147,7 @@ export function CliAuthPage(): React.JSX.Element {
               </IconTile>
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-label font-medium text-foreground">
-                  Authorized ton CLI
+                  Authorized galaxia CLI
                 </p>
                 <p className="text-caption text-muted-foreground-2">
                   Redirecting credentials to{" "}
@@ -168,10 +168,10 @@ export function CliAuthPage(): React.JSX.Element {
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1">
               <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                Authorize ton CLI
+                Authorize galaxia CLI
               </h1>
               <p className="text-caption text-muted-foreground-2">
-                A local terminal is requesting a CLI session token for your TON 618
+                A local terminal is requesting a CLI session token for your Galaxia
                 account. Confirm the loopback target matches your terminal.
               </p>
             </div>
@@ -212,7 +212,7 @@ export function CliAuthPage(): React.JSX.Element {
               <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted-foreground-2" />
               <span>
                 Only authorize if you just ran{" "}
-                <code className="font-mono text-foreground">ton login</code> on this
+                <code className="font-mono text-foreground">galaxia login</code> on this
                 computer.
               </span>
             </div>
@@ -245,7 +245,7 @@ export function CliAuthPage(): React.JSX.Element {
                     <span>Authorizing…</span>
                   </>
                 ) : (
-                  <span>Authorize ton CLI</span>
+                  <span>Authorize galaxia CLI</span>
                 )}
               </Button>
             </div>

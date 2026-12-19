@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Issue, IssueComment, IssueEvent, Thread } from "@ton618/core";
+import type { Issue, IssueComment, IssueEvent, Thread } from "@galaxia/core";
 import {
   ISSUE_STATUS_ORDER,
   botOverviewSections,

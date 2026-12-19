@@ -169,8 +169,8 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 	// anyone but its own user, as it would on the live server.
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if sender, ok := req.Header[PeerSenderHeader]; ok && len(sender) > 0 {
-				req = req.WithContext(turn.WithSender(req.Context(), sender[0]))
+			if sender, ok := peerSenderHeader(req.Header); ok {
+				req = req.WithContext(turn.WithSender(req.Context(), sender))
 			}
 			next.ServeHTTP(w, req)
 		})
@@ -481,7 +481,20 @@ func writePeerErr(w http.ResponseWriter, status int, code, msg string) {
 }
 
 // PeerSenderHeader carries the sending user's id (turn.SenderFrom) to a draining peer.
-const PeerSenderHeader = "X-Ton618-Peer-Sender"
+// LegacyPeerSenderHeader is its pre-rename (TON-187) name: a new server forwards to an older
+// draining peer (and accepts from one) under both names.
+const PeerSenderHeader = "X-Galaxia-Peer-Sender"
+const LegacyPeerSenderHeader = "X-Ton618-Peer-Sender"
+
+// peerSenderHeader returns the forwarded sender under either header name.
+func peerSenderHeader(h http.Header) (string, bool) {
+	for _, name := range []string{PeerSenderHeader, LegacyPeerSenderHeader} {
+		if v, ok := h[name]; ok && len(v) > 0 {
+			return v[0], true
+		}
+	}
+	return "", false
+}
 
 func writePeerTurnErr(w http.ResponseWriter, err error) {
 	switch {

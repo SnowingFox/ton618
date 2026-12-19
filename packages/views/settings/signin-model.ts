@@ -1,4 +1,4 @@
-import type { AuthProviders } from "@ton618/core";
+import type { AuthProviders } from "@galaxia/core";
 
 /** Docs page that explains how a server turns sign-in methods on (Account > Teams & sign-in). */
 export const SIGNIN_DOCS_URL = "https://docs-ton618.ai-skills.sh/docs/account/teams#sign-in-methods";
@@ -9,9 +9,9 @@ export interface SignInLayout {
   github: boolean;
   /** Google button (second, same weight as GitHub). */
   google: boolean;
-  /** The 6-digit email code form. Only when the server offers it (TON618_EMAIL_SIGNIN). */
+  /** The 6-digit email code form. Only when the server offers it (GALAXIA_EMAIL_SIGNIN). */
   email: boolean;
-  /** Username + password form (TON618_PASSWORD_SIGNIN, a testing convenience). */
+  /** Username + password form (GALAXIA_PASSWORD_SIGNIN, a testing convenience). */
   password: boolean;
   /** "or" between the OAuth buttons and the email/password form: only when both are shown. */
   divider: boolean;

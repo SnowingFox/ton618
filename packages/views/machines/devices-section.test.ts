@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, queryKeys, type DesktopDownloadInfo, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, type DesktopDownloadInfo, type PlatformAdapter } from "@galaxia/core";
 import { isDeviceTarget } from "../devboxes/devbox-utils";
 import {
   DEVICE_TERMINAL_DOCS_URL,
@@ -74,7 +74,7 @@ describe("Add a device", () => {
     expect(html).toContain("https://int.example/downloads/desktop/");
     expect(html).not.toContain("github.com");
     expect(html).not.toContain("install.sh");
-    expect(html).not.toContain("ton618-daemon");
+    expect(html).not.toContain("galaxia-daemon");
   });
 
   test("while the server answers, the card keeps its size with a skeleton", () => {
@@ -145,19 +145,19 @@ describe("Add a device", () => {
     expect(
       deviceRowView(
         { online: false, runsAs: "desktop", kind: "device" },
-        { lastSeen: "2h ago", fix: "Open Ton618" },
+        { lastSeen: "2h ago", fix: "Open Galaxia" },
       ),
     ).toMatchObject({
       state: "offline",
       detail: "last seen 2h ago",
-      fix: { kind: "open_app", label: "Open TON 618 on it" },
+      fix: { kind: "open_app", label: "Open Galaxia on it" },
     });
     expect(
       deviceRowView(
         { online: false, runsAs: "service", kind: "device" },
-        { lastSeen: "3d ago", fix: "ton618-daemon start" },
+        { lastSeen: "3d ago", fix: "galaxia-daemon start" },
       ).fix,
-    ).toEqual({ kind: "command", command: "ton618-daemon start" });
+    ).toEqual({ kind: "command", command: "galaxia-daemon start" });
     expect(deviceRowView({ online: false, kind: "device" }, null, "1m ago")).toMatchObject({
       detail: "seen 1m ago",
     });

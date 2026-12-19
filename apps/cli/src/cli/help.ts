@@ -64,19 +64,19 @@ import {
 const INDENT = '  ';
 
 /**
- * Install Ton618's custom bordered help renderer and global flags on a cac instance.
+ * Install Galaxia's custom bordered help renderer and global flags on a cac instance.
  * Mirrors ai-pkgs' help architecture: command registration stays in `commands/*`,
  * while the CLI shell owns the visual contract for `--help`, `help`, and `--tree`.
  */
 export const setupHelpOverride = (cli: CAC): void => {
   cli.option(
     '--api-url <url>',
-    'Ton618 server base URL (default: $TON618_API_URL or http://127.0.0.1:8618)'
+    'Galaxia server base URL (default: $GALAXIA_API_URL or http://127.0.0.1:8618)'
   );
-  cli.option('--token <token>', 'Bearer auth token (default: $TON618_TOKEN)');
+  cli.option('--token <token>', 'Bearer auth token (default: $GALAXIA_TOKEN)');
   cli.option(
     '--captain <id>',
-    'Active bot ID for crew operations (default: $TON618_CAPTAIN_ID / $TON618_BOT_ID)'
+    'Active bot ID for crew operations (default: $GALAXIA_CAPTAIN_ID / $GALAXIA_BOT_ID)'
   );
   cli.option('--json', 'Print machine-readable JSON output');
   cli.option('--ai', 'Run in strict non-interactive mode for bots/AI automation');
@@ -100,7 +100,7 @@ export const renderHelp = (cli: CAC, cmd?: string): string => {
 /** Render all visible commands as a compact tree (behind `--tree`). */
 export const renderTree = (cli: CAC): string => {
   const visible = visibleCommands(cli);
-  const lines = boxHeader('ton');
+  const lines = boxHeader('galaxia');
 
   for (let index = 0; index < visible.length; index += 1) {
     const command = visible[index];
@@ -131,7 +131,7 @@ const renderRootHelp = (cli: CAC): string => {
   lines.push(pc.gray('│'));
   lines.push(`${pc.gray('│')}  ${pc.bold('Usage:')}`);
   lines.push(
-    `${pc.gray('│')}  ${INDENT}${pc.magenta('ton')} <command> [...args]`
+    `${pc.gray('│')}  ${INDENT}${pc.magenta('galaxia')} <command> [...args]`
   );
   lines.push(pc.gray('│'));
   lines.push(`${pc.gray('│')}  ${pc.bold('Commands:')}`);
@@ -154,14 +154,14 @@ const renderRootHelp = (cli: CAC): string => {
   lines.push(...renderCommandRows(DETAILED_HELP));
   lines.push(pc.gray('│'));
   lines.push(
-    `${pc.gray('│')}  ${pc.dim("Run 'ton help <command>' or 'ton <command> -h' for details.")}`
+    `${pc.gray('│')}  ${pc.dim("Run 'galaxia help <command>' or 'galaxia <command> -h' for details.")}`
   );
   lines.push(pc.gray('└'));
   return `${lines.join('\n')}\n`;
 };
 
 const renderCommandHelp = (cli: CAC, command: HelpCommand): string => {
-  const lines = boxHeader(`ton ${command.name}`);
+  const lines = boxHeader(`galaxia ${command.name}`);
   for (const line of command.description.split('\n')) {
     lines.push(`${pc.gray('│')}  ${line}`);
   }
@@ -378,7 +378,7 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   br: BROWSER_GROUP_COMMAND,
 };
 
-/** Detailed help-data for a command or alias name (used by `ton agent-context`). */
+/** Detailed help-data for a command or alias name (used by `galaxia agent-context`). */
 export const findHelpGroup = (name: string): HelpCommand | undefined =>
   GROUP_LOOKUP[name.toLowerCase()];
 
@@ -389,7 +389,7 @@ const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {
     return groupHit;
   }
 
-  // Support `ton help threads show` -> fall back to `threads` group help.
+  // Support `galaxia help threads show` -> fall back to `threads` group help.
   const firstToken = normalized.split(/\s+/)[0];
   if (firstToken && GROUP_LOOKUP[firstToken]) {
     return GROUP_LOOKUP[firstToken];

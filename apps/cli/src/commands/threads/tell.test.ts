@@ -7,7 +7,7 @@ const SELF_ID = '33333333-3333-4333-8333-333333333333';
 const TARGET_ID = '44444444-4444-4444-8444-444444444444';
 const notFound = { status: 404, body: { error: 'not found' } };
 
-describe('ton threads tell', () => {
+describe('galaxia threads tell', () => {
   test('posts to /messages as the calling thread and reports a started turn', async () => {
     const ctx = createTestRuntime(
       ({ method, path }) =>
@@ -26,10 +26,10 @@ describe('ton threads tell', () => {
               },
             }
           : notFound,
-      { env: { TON618_THREAD_ID: SELF_ID } }
+      { env: { GALAXIA_THREAD_ID: SELF_ID } }
     );
     expect(
-      await runCli(['node', 'ton', 'threads', 'tell', TARGET_ID, 'ready', 'for', 'review'], '/repo', ctx.runtime)
+      await runCli(['node', 'galaxia', 'threads', 'tell', TARGET_ID, 'ready', 'for', 'review'], '/repo', ctx.runtime)
     ).toBe(0);
     const req = ctx.requests.find((r) => r.path === `/api/threads/${TARGET_ID}/messages`);
     expect(req?.method).toBe('POST');
@@ -43,27 +43,27 @@ describe('ton threads tell', () => {
         path === `/api/threads/${TARGET_ID}/messages`
           ? { status: 202, body: { steered: true, steerId: 's-1', turnId: 'turn-7', status: 'queued' } }
           : notFound,
-      { env: { TON618_THREAD_ID: SELF_ID } }
+      { env: { GALAXIA_THREAD_ID: SELF_ID } }
     );
     expect(
-      await runCli(['node', 'ton', 'th', 'tell', TARGET_ID, '-m', 'heads up'], '/repo', ctx.runtime)
+      await runCli(['node', 'galaxia', 'th', 'tell', TARGET_ID, '-m', 'heads up'], '/repo', ctx.runtime)
     ).toBe(0);
     expect(stripAnsi(ctx.output.stdout)).toContain('steered running turn turn-7');
   });
 
-  test('refuses outside a ton618 thread and points to `send`', async () => {
+  test('refuses outside a galaxia thread and points to `send`', async () => {
     const ctx = createTestRuntime(() => notFound, { env: {} });
     expect(
-      await runCli(['node', 'ton', 'threads', 'tell', TARGET_ID, 'hello'], '/repo', ctx.runtime)
+      await runCli(['node', 'galaxia', 'threads', 'tell', TARGET_ID, 'hello'], '/repo', ctx.runtime)
     ).toBe(1);
-    expect(ctx.output.stderr).toContain('ton threads send');
+    expect(ctx.output.stderr).toContain('galaxia threads send');
     expect(ctx.requests.length).toBe(0);
   });
 
   test('refuses to tell its own thread', async () => {
-    const ctx = createTestRuntime(() => notFound, { env: { TON618_THREAD_ID: SELF_ID } });
+    const ctx = createTestRuntime(() => notFound, { env: { GALAXIA_THREAD_ID: SELF_ID } });
     expect(
-      await runCli(['node', 'ton', 'threads', 'tell', SELF_ID, 'hello'], '/repo', ctx.runtime)
+      await runCli(['node', 'galaxia', 'threads', 'tell', SELF_ID, 'hello'], '/repo', ctx.runtime)
     ).toBe(1);
     expect(ctx.output.stderr).toContain('own thread');
   });

@@ -20,8 +20,8 @@ func TestCrewFlowBrief(t *testing.T) {
 		"You are step `fix` (Restore return URL) of `FL-3` Safari login fix.",
 		"After: repro.",
 		"Waiting on you: land.",
-		"`ton flows propose FL-3 '<what>' --detail '<why>'`",
-		"`ton flows step note FL-3 fix '...'`",
+		"`galaxia flows propose FL-3 '<what>' --detail '<why>'`",
+		"`galaxia flows step note FL-3 fix '...'`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief missing %q:\n%s", want, got)

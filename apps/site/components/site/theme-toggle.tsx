@@ -4,7 +4,7 @@ import * as React from "react"
 import { Moon, Sun } from "lucide-react"
 import { cn } from "cn"
 
-const KEY = "ton618-site-theme"
+const KEY = "galaxia-site-theme"
 
 /** Light/dark switch. The pre-paint script in layout.tsx applies the stored choice. */
 export function ThemeToggle({ className }: { className?: string }) {

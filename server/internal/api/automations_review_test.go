@@ -179,7 +179,7 @@ func TestAutomationRunThreadPlacement(t *testing.T) {
 	// Captain with a home folder as cwd and a project: crew run in the project, not the home.
 	captain, err := f.store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: f.teamWS.ID, TargetID: "tgt-" + f.teamWS.ID, CreatedByUserID: f.creator.ID, Visibility: "workspace",
-		Title: "Cap", Harness: protocol.HarnessClaudeCode, IsCaptain: true, ProjectID: proj.ID, Cwd: "/home/bot/.ton618/bots/cap",
+		Title: "Cap", Harness: protocol.HarnessClaudeCode, IsCaptain: true, ProjectID: proj.ID, Cwd: "/home/bot/.galaxia/bots/cap",
 		BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 1},
 	})
 	if err != nil {

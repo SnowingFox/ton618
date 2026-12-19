@@ -1,10 +1,10 @@
 import * as React from "react";
-import type { ToolCallBlock } from "@ton618/core";
-import { ErrorBoundary } from "@ton618/ui";
+import type { ToolCallBlock } from "@galaxia/core";
+import { ErrorBoundary } from "@galaxia/ui";
 import { OutcomeActionCard } from "../outcomes/outcome-action-card";
 
 /**
- * A decision card ton618 added to a captain's turn (`ton618_action_card`, TON-169): its input
+ * A decision card galaxia added to a captain's turn (`galaxia_action_card`, TON-169): its input
  * names the domain ("outcome" | "automation"), the entity, the request and its kind. The card
  * fetches its own state; this row only routes to the domain's card. Automations (TON-168) mount
  * their card here under `case "automation"`.

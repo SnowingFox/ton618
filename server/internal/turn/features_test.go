@@ -377,9 +377,9 @@ func TestRewindReturnsPromptAttachmentsAndPlanMode(t *testing.T) {
 func TestAutoTitleRulesAndCleanGeneratedTitle(t *testing.T) {
 	// CleanGeneratedTitle rules: <= 6 words, no quotes, no trailing punctuation, preserves language.
 	cases := map[string]string{
-		`"Fix stale running background tasks."`: "Fix stale running background tasks",
+		`"Fix stale running background tasks."`:           "Fix stale running background tasks",
 		"Title: One two three four five six seven eight!": "One two three four five six",
-		"「修复后台任务一直显示运行中的问题。」": "修复后台任务一直显示运行中的问题",
+		"「修复后台任务一直显示运行中的问题。」":                             "修复后台任务一直显示运行中的问题",
 	}
 	for in, want := range cases {
 		if got := turn.CleanGeneratedTitle(in); got != want {

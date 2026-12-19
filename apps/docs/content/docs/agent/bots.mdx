@@ -10,13 +10,13 @@ A **captain** is a long-lived agent that runs other threads for you. Use one for
 
 The threads a captain runs are its [crew](/docs/agent/crew). Each crew thread is a full thread in its own worktree. The captain keeps its role, memory and rules in a home folder, so it picks up where it stopped. Use one captain per area or feature.
 
-A captain can also own a measurable goal, an [outcome](/docs/agent/outcomes), and run on a schedule with [automations](/docs/agent/automations). The CLI calls captains **bots**: `ton bots` (alias `ton captains`), `--captain` and `$TON618_CAPTAIN_ID` all mean captains.
+A captain can also own a measurable goal, an [outcome](/docs/agent/outcomes), and run on a schedule with [automations](/docs/agent/automations). The CLI calls captains **bots**: `galaxia bots` (alias `galaxia captains`), `--captain` and `$GALAXIA_CAPTAIN_ID` all mean captains.
 
 ## Create a captain
 
 - **New Captain** (the **+** next to *Captains* in the sidebar), the **+** on the Captains page, or the command palette (⌘K) opens the captain dialog: name, face, description, project, runtime, harness and model.
 - **⋯ → Promote to Captain** turns an existing thread into a captain. It keeps its history.
-- From a terminal: `ton bots create --name "Ops" --description "Watches deploys and CI" --project my-app`.
+- From a terminal: `galaxia bots create --name "Ops" --description "Watches deploys and CI" --project my-app`.
 
 The description becomes the first line of the captain's `SOUL.md`. In your first message, tell the captain what it's for and how you like to hear from it; it writes that into its soul and memory.
 
@@ -27,9 +27,9 @@ Every captain gets a pixel face drawn from its id, so renaming it keeps the face
 A captain's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
 
 - When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. It does not repeat every update to you.
-- It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each wake shows as a quiet row above the turn it started: **Crew update from TH-…**, **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
+- It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `galaxia wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each wake shows as a quiet row above the turn it started: **Crew update from TH-…**, **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
 - When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the captain says exactly what it needs. Outcome and automation decisions come as cards in its chat.
-- Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
+- Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@galaxia` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
 
 ## The Captains page
 
@@ -108,7 +108,7 @@ The same settings are in the **Setup** tab of the panel.
 
 ## The home folder
 
-Each captain has a home folder on its runtime, `~/.ton618/bots/<name>-<id>/`. It holds notes, never code; code work happens in crew worktrees.
+Each captain has a home folder on its runtime, `~/.galaxia/bots/<name>-<id>/`. It holds notes, never code; code work happens in crew worktrees.
 
 | File | What it holds |
 | --- | --- |
@@ -119,19 +119,19 @@ Each captain has a home folder on its runtime, `~/.ton618/bots/<name>-<id>/`. It
 | `NOTES.md` | The captain's scratchpad for plans and drafts |
 | `reports/`, `renders/` | Reports and visual artifacts to show you |
 
-ton618 creates these once and never overwrites them. Edit them in **Captain settings → Instructions**, the **Files** tab, or:
+galaxia creates these once and never overwrites them. Edit them in **Captain settings → Instructions**, the **Files** tab, or:
 
 ```bash
-ton bot soul --set-file ./soul.md
-ton bot memory add "Owner wants one-line status updates"
-ton bot crew-rules --set-file ./CREW.md
-ton bot notes
-ton bot files
+galaxia bot soul --set-file ./soul.md
+galaxia bot memory add "Owner wants one-line status updates"
+galaxia bot crew-rules --set-file ./CREW.md
+galaxia bot notes
+galaxia bot files
 ```
 
 ## What a captain knows each turn
 
-ton618 briefs the captain at the start of every turn: its setup (project, runtime, crew defaults), its soul, its memory as notes to consult, its rules and standard flow, its crew rules and notes, up to 20 of its open issues, its open outcome with what you still have to decide, and a live snapshot of its crew. Its first rule is to coordinate rather than code.
+galaxia briefs the captain at the start of every turn: its setup (project, runtime, crew defaults), its soul, its memory as notes to consult, its rules and standard flow, its crew rules and notes, up to 20 of its open issues, its open outcome with what you still have to decide, and a live snapshot of its crew. Its first rule is to coordinate rather than code.
 
 ## Turn a captain back into a thread
 
@@ -140,8 +140,8 @@ ton618 briefs the captain at the start of every turn: its setup (project, runtim
 To put a captain away without losing anything, archive it (**⋯ → Archive**, or `A`), or from a terminal:
 
 ```bash
-ton bots list
-ton bots update <id> --archive
+galaxia bots list
+galaxia bots update <id> --archive
 ```
 
 **Delete** removes the captain and its integration threads, and archives its crew. It can't be undone.
@@ -155,4 +155,4 @@ ton bots update <id> --archive
 - Approvals, plans and questions on crew threads always come to you, and so do outcome budgets and automation drafts; a captain cannot decide them.
 - To get fewer interruptions, say so: "Decide small choices yourself and tell me what you picked." The captain keeps it in memory.
 
-Full reference: [`ton bots`](/docs/cli/bots).
+Full reference: [`galaxia bots`](/docs/cli/bots).

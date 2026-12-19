@@ -1,6 +1,6 @@
 {
-  "name": "@ton618/web",
-  "version": "0.2.1",
+  "name": "@galaxia/web",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ton618/core": "workspace:*",
-    "@ton618/ui": "workspace:*",
-    "@ton618/views": "workspace:*",
+    "@galaxia/core": "workspace:*",
+    "@galaxia/ui": "workspace:*",
+    "@galaxia/views": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.6.0"

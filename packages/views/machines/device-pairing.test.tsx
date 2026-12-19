@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, queryKeys, type DeviceFacts, type PairedDevice, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, type DeviceFacts, type PairedDevice, type PlatformAdapter } from "@galaxia/core";
 import { DeviceIllustration, RelayIllustration } from "./device-illustrations";
-import { deviceFactsPending } from "@ton618/core";
+import { deviceFactsPending } from "@galaxia/core";
 import { PairingConnected, PairingWaiting, deviceFactRows, deviceTargetId, osLabel } from "./device-pairing";
 
 const WEB: PlatformAdapter = {
@@ -67,8 +67,8 @@ describe("pairing feedback (TON-196)", () => {
     expect(html).toContain("Found");
     expect(html).toContain("Start a thread on Studio Mac");
     expect(html).toContain("Done");
-    // The check honours reduced motion through the shared .ton-check-* classes.
-    expect(html).toContain("ton-check-pop");
+    // The check honours reduced motion through the shared .galaxia-check-* classes.
+    expect(html).toContain("galaxia-check-pop");
   });
 
   test("facts while the probe that runs on connect is pending: skeletons, not 'None'", () => {

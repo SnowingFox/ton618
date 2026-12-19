@@ -3,7 +3,7 @@ import type {
   OutcomeDirection,
   OutcomeReading,
   OutcomeStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /** The board's main filter (Devin's four stages); paused and stopped fold into them. */
 export type OutcomeStage = "scoping" | "awaiting_approval" | "running" | "completed";
@@ -303,7 +303,7 @@ export function sortOutcomes(list: readonly Outcome[]): Outcome[] {
 
 export type OutcomeRange = "7d" | "30d" | "90d" | "all" | "tracking";
 
-export const OUTCOME_RANGE_KEY = "ton618.outcomes.range";
+export const OUTCOME_RANGE_KEY = "galaxia.outcomes.range";
 
 const RANGE_DAYS: Record<"7d" | "30d" | "90d", number> = { "7d": 7, "30d": 30, "90d": 90 };
 

@@ -234,7 +234,7 @@ func TestUnverifiedEmailsDoNotLink(t *testing.T) {
 }
 
 // TestDesktopSignInThroughGitHub: /api/auth/github/login?desktop_nonce=… ends in the
-// ton618:// deep link, and the code exchanges for a desktop session of the same user.
+// galaxia:// deep link, and the code exchanges for a desktop session of the same user.
 func TestDesktopSignInThroughGitHub(t *testing.T) {
 	f, _ := newLinkingFixture(t)
 	tag := uuid.NewString()[:8]
@@ -248,7 +248,7 @@ func TestDesktopSignInThroughGitHub(t *testing.T) {
 	f.site.verifier[code] = authURL.Query().Get("code_challenge")
 	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "", oauthBindCookies(t, rec)...)
 	deep, _ := url.Parse(rec.Header().Get("Location"))
-	if rec.Code != http.StatusFound || deep == nil || deep.Scheme != "ton618" || deep.Query().Get("nonce") != "nonce-"+tag {
+	if rec.Code != http.StatusFound || deep == nil || deep.Scheme != "galaxia" || deep.Query().Get("nonce") != "nonce-"+tag {
 		t.Fatalf("desktop callback: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	for _, c := range rec.Result().Cookies() {

@@ -187,7 +187,7 @@ func (w *remoteStdinWriter) Close() error {
 	return w.node.writeFrame(f)
 }
 
-// RemoteDaemonNode implements NodeRuntime over a WebSocket tunnel to ton618-daemon.
+// RemoteDaemonNode implements NodeRuntime over a WebSocket tunnel to galaxia-daemon.
 type RemoteDaemonNode struct {
 	conn *websocket.Conn
 

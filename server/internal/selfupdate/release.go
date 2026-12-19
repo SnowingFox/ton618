@@ -18,10 +18,10 @@ import (
 // daemon downloads.
 type Release struct {
 	// Source: "github" (a GitHub release) or "server" (builds the server hosts itself in
-	// TON618_DOWNLOADS_DIR/daemon).
+	// GALAXIA_DOWNLOADS_DIR/daemon).
 	Source  string `json:"source"`
 	Version string `json:"version,omitempty"`
-	// AssetName is the file for the requested OS and CPU, e.g. ton618-daemon-darwin-arm64.
+	// AssetName is the file for the requested OS and CPU, e.g. galaxia-daemon-darwin-arm64.
 	AssetName    string `json:"assetName,omitempty"`
 	URL          string `json:"url,omitempty"`
 	ChecksumsURL string `json:"checksumsUrl,omitempty"`
@@ -128,7 +128,7 @@ func (g GitHub) LatestRelease(ctx context.Context) (GitHubRelease, error) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	ua := g.UserAgent
 	if ua == "" {
-		ua = "ton618-daemon"
+		ua = "galaxia-daemon"
 	}
 	req.Header.Set("User-Agent", ua)
 	if tok := strings.TrimSpace(g.Token); tok != "" {
@@ -189,7 +189,7 @@ func (rel GitHubRelease) For(goos, goarch string) Release {
 	return out
 }
 
-// FromDir describes the daemon build a server hosts in dir (TON618_DOWNLOADS_DIR/daemon),
+// FromDir describes the daemon build a server hosts in dir (GALAXIA_DOWNLOADS_DIR/daemon),
 // served at baseURL (…/downloads/daemon). ok is false when dir holds no daemon builds.
 func FromDir(dir, baseURL, goos, goarch string) (Release, bool) {
 	if strings.TrimSpace(dir) == "" {

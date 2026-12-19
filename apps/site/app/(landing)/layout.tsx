@@ -23,8 +23,8 @@ const geistMono = localFont({
 
 export const metadata: Metadata = {
   title: {
-    default: "TON 618: the open-source workbench for coding-agent fleets",
-    template: "%s · TON 618",
+    default: "Galaxia: the open-source workbench for coding-agent fleets",
+    template: "%s · Galaxia",
   },
   description:
     "Run Claude Code, Codex and OpenCode on cloud machines, SSH devboxes or your laptop. Captains coordinate the crew, track issues and stacked PRs, and only bring you what needs you.",
@@ -38,7 +38,7 @@ export const viewport: Viewport = {
 }
 
 // Runs before paint so the stored or system theme never flashes.
-const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("ton618-site-theme");var d=t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.classList.toggle("dark",d)}catch(e){}})()`
+const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("galaxia-site-theme");var d=t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.classList.toggle("dark",d)}catch(e){}})()`
 
 export default function RootLayout({
   children,

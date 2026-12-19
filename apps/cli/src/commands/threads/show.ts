@@ -5,12 +5,12 @@ import type {
   PlanBlock,
   QuestionBlock,
   ThreadDetail,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
-import { resolveThreadId, type TonCommandRuntime } from '../../runtime';
+import { resolveThreadId, type GalaxiaCommandRuntime } from '../../runtime';
 import {
   formatCost,
   formatDurationMs,
@@ -114,7 +114,7 @@ export const formatThreadDetailText = (
         `    input: ${truncate(JSON.stringify(ap.input), options.full ? 500 : 140)}`
       );
       lines.push(
-        `    resolve: ton threads approve ${shortId(t.id)} ${ap.approvalId} approve|approve_for_session|deny`
+        `    resolve: galaxia threads approve ${shortId(t.id)} ${ap.approvalId} approve|approve_for_session|deny`
       );
     }
 
@@ -130,7 +130,7 @@ export const formatThreadDetailText = (
         }
       }
       lines.push(
-        `    resolve: ton threads answer ${shortId(t.id)} ${qb.questionId} --answer "<itemId>=<choice>"`
+        `    resolve: galaxia threads answer ${shortId(t.id)} ${qb.questionId} --answer "<itemId>=<choice>"`
       );
     }
 
@@ -142,7 +142,7 @@ export const formatThreadDetailText = (
         lines.push(`    overview: ${truncate(pb.overview, 160)}`);
       }
       lines.push(
-        `    resolve: ton threads plan ${shortId(t.id)} ${pb.planId} approve|request_changes`
+        `    resolve: galaxia threads plan ${shortId(t.id)} ${pb.planId} approve|request_changes`
       );
     }
   }
@@ -285,10 +285,10 @@ const formatBlockSummary = (
 export const runThreadsShowCommand = async (
   rawId: string | undefined,
   options: ThreadsShowOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   if (!rawId) {
-    throw new SilentError('Usage: ton threads show <threadId> [options]');
+    throw new SilentError('Usage: galaxia threads show <threadId> [options]');
   }
 
   const client = runtime.createClient(options);

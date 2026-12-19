@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Globe, Laptop, LogOut, TerminalSquare } from "lucide-react";
 import {
-  Ton618ApiError,
+  GalaxiaApiError,
   useAuthMe,
   useAuthSessions,
   useChangePassword,
@@ -9,7 +9,7 @@ import {
   useRevokeAuthSession,
   useRevokeOtherAuthSessions,
   type AuthSession,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -24,7 +24,7 @@ import {
   SettingsSection,
   Skeleton,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
@@ -32,7 +32,7 @@ import { SettingsPageHeader } from "./settings-page-header";
 import { sessionDeviceLabel, sortSessions } from "./sessions-model";
 
 /**
- * Settings → Account: where you are signed in (browsers, the desktop app, `ton login`), with
+ * Settings → Account: where you are signed in (browsers, the desktop app, `galaxia login`), with
  * Sign out per session and Sign out everywhere else (TON-118).
  */
 export function AccountSettings(): React.JSX.Element {
@@ -249,7 +249,7 @@ function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
       onSuccess: () => toast.success(`Signed out ${sessionDeviceLabel(session)}`),
       onError: (err) => {
         // Already ended elsewhere: the refetch drops the row.
-        if (err instanceof Ton618ApiError && err.status === 404) return;
+        if (err instanceof GalaxiaApiError && err.status === 404) return;
         toast.error(err.message);
       },
     });

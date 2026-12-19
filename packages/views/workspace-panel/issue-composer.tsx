@@ -7,7 +7,7 @@ import {
   type Issue,
   type IssuePriority,
   type IssueStatus,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Input,
@@ -17,7 +17,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL } from "./issue-model";
 import {
   IssueStatusIcon,

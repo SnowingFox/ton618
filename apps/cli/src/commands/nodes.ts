@@ -1,9 +1,9 @@
-import type { GatewayRelayStatus, NodeInfo } from '@ton618/core/protocol';
+import type { GatewayRelayStatus, NodeInfo } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { GlobalCliOptions, GalaxiaCommandRuntime } from '../runtime';
 import { formatRelativeTime, formatStatus, renderTable } from '../ui/format';
 
 export const formatNodesListText = (
@@ -51,7 +51,7 @@ export const formatGatewayStatusText = (
   ].join('\n');
 };
 
-export const registerNodesCommands = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerNodesCommands = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('nodes', 'List connected host and daemon nodes')
     .alias('node')

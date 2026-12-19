@@ -91,7 +91,7 @@ func TestValidate(t *testing.T) {
 		"startup cwd":          func(s *machines.EnvironmentSpec) { s.Startup[0].Cwd = "/etc" },
 		"command dup":          func(s *machines.EnvironmentSpec) { s.Commands = append(s.Commands, s.Commands[0]) },
 		"env key":              func(s *machines.EnvironmentSpec) { s.EnvVars["1BAD"] = "x" },
-		"env reserved":         func(s *machines.EnvironmentSpec) { s.EnvVars["TON618_NODE_TOKEN"] = "x" },
+		"env reserved":         func(s *machines.EnvironmentSpec) { s.EnvVars["GALAXIA_NODE_TOKEN"] = "x" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestApplyAndEnforceRepoOwnedSetup(t *testing.T) {
 
 func TestBuildKeyStability(t *testing.T) {
 	in := machines.PrebuildInputs{
-		BaseImage: "ton618/machine:latest", BaseImageID: "sha256:aaa",
+		BaseImage: "galaxia/machine:latest", BaseImageID: "sha256:aaa",
 		Repos:      []machines.PrebuildRepoInput{{URL: "https://github.com/acme/app", Branch: "main", Commit: "c1", Path: "/workspace/app"}},
 		EnvVersion: 3, DiskTier: "64", Size: "small", Provider: machines.ProviderDocker,
 	}

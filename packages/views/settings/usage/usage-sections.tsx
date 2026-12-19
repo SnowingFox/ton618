@@ -6,14 +6,14 @@ import type {
   UsageBreakdownRow,
   UsageDailyPoint,
   UsageTotals,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   HarnessLogo,
   ModelLogo,
   Skeleton,
   cn,
   formatDuration,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   formatCount,
   formatMicros,

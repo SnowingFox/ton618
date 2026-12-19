@@ -17,7 +17,7 @@ import {
   usePlatform,
   type BillingAccount,
   type BillingPlan,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -31,7 +31,7 @@ import {
   OptionCard,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   MIN_TOPUP_MICROS,
   TOPUP_PRESETS_MICROS,

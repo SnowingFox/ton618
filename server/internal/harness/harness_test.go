@@ -98,27 +98,27 @@ func writeJSON(w io.Writer, v any) {
 
 func TestNormalizeToolCategoryAndRouteEnv(t *testing.T) {
 	cases := map[string]protocol.ToolCategory{
-		"Read":               protocol.ToolCategoryRead,
-		"View":               protocol.ToolCategoryRead,
-		"Cat":                protocol.ToolCategoryRead,
-		"Grep":               protocol.ToolCategorySearch,
-		"Glob":               protocol.ToolCategorySearch,
-		"LS":                 protocol.ToolCategoryRead,
-		"Search":             protocol.ToolCategorySearch,
-		"Find":               protocol.ToolCategorySearch,
-		"Edit":               protocol.ToolCategoryEdit,
-		"Write":              protocol.ToolCategoryEdit,
-		"MultiEdit":          protocol.ToolCategoryEdit,
-		"Patch":              protocol.ToolCategoryEdit,
-		"NotebookEdit":       protocol.ToolCategoryEdit,
-		"Bash":               protocol.ToolCategoryShell,
-		"Shell":              protocol.ToolCategoryShell,
-		"Command":            protocol.ToolCategoryShell,
-		"Exec":               protocol.ToolCategoryShell,
-		"WebFetch":           protocol.ToolCategoryWeb,
-		"WebSearch":          protocol.ToolCategoryWeb,
-		"Task":               protocol.ToolCategorySubagent,
-		"Agent":              protocol.ToolCategorySubagent,
+		"Read":                      protocol.ToolCategoryRead,
+		"View":                      protocol.ToolCategoryRead,
+		"Cat":                       protocol.ToolCategoryRead,
+		"Grep":                      protocol.ToolCategorySearch,
+		"Glob":                      protocol.ToolCategorySearch,
+		"LS":                        protocol.ToolCategoryRead,
+		"Search":                    protocol.ToolCategorySearch,
+		"Find":                      protocol.ToolCategorySearch,
+		"Edit":                      protocol.ToolCategoryEdit,
+		"Write":                     protocol.ToolCategoryEdit,
+		"MultiEdit":                 protocol.ToolCategoryEdit,
+		"Patch":                     protocol.ToolCategoryEdit,
+		"NotebookEdit":              protocol.ToolCategoryEdit,
+		"Bash":                      protocol.ToolCategoryShell,
+		"Shell":                     protocol.ToolCategoryShell,
+		"Command":                   protocol.ToolCategoryShell,
+		"Exec":                      protocol.ToolCategoryShell,
+		"WebFetch":                  protocol.ToolCategoryWeb,
+		"WebSearch":                 protocol.ToolCategoryWeb,
+		"Task":                      protocol.ToolCategorySubagent,
+		"Agent":                     protocol.ToolCategorySubagent,
 		"mcp__github__create_issue": protocol.ToolCategoryMCP,
 	}
 	for name, want := range cases {
@@ -1039,7 +1039,7 @@ func TestOpenCodeACPAndFallback(t *testing.T) {
 
 	var fbSid string
 	fbTurn, err := runner.StartTurn(context.Background(), mockFallback, harness.TurnRequest{
-		TurnID: "turn-oc-fb",
+		TurnID:    "turn-oc-fb",
 		Prompt:    "Hello",
 		Model:     "openai/gpt-5",
 		Effort:    protocol.EffortHigh,
@@ -1470,18 +1470,18 @@ func TestClaudeSubagentNestedStepsMonitorAndSystemTasks(t *testing.T) {
 	_, _ = turn.Wait()
 
 	var (
-		topLevelLeaks     int
-		agentStarted      bool
-		agentEnriched     bool
-		agentStepCount    int
-		agentCompleted    bool
-		monitorStarted    bool
-		monitorCompleted  bool
-		bgShellStarted    bool
-		bgShellUpdated    bool
-		bgShellCompleted  bool
-		sysMonStarted     bool
-		sysMonCompleted   bool
+		topLevelLeaks    int
+		agentStarted     bool
+		agentEnriched    bool
+		agentStepCount   int
+		agentCompleted   bool
+		monitorStarted   bool
+		monitorCompleted bool
+		bgShellStarted   bool
+		bgShellUpdated   bool
+		bgShellCompleted bool
+		sysMonStarted    bool
+		sysMonCompleted  bool
 	)
 
 	for _, ev := range events {

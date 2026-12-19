@@ -1,5 +1,5 @@
 /**
- * Key chord parsing for `ton browser press <key>`: turns `Enter`, `Tab`, `ArrowDown`,
+ * Key chord parsing for `galaxia browser press <key>`: turns `Enter`, `Tab`, `ArrowDown`,
  * `Control+a`, `Meta+Shift+K`, `Escape`, `a` or `!` into CDP `Input.dispatchKeyEvent`
  * parameters (US layout). Pure, so it is unit-tested without Electron.
  */

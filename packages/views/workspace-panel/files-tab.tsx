@@ -18,7 +18,7 @@ import {
   useTargetFile,
   type BotFileEntry,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Markdown,
@@ -28,7 +28,7 @@ import {
   copyText,
   sanitizeSvg,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { WorkspaceTreeList, fileIconForName } from "../thread/file-workspace";
 
 export interface FilesTabProps {

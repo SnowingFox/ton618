@@ -409,7 +409,7 @@ export interface CreateProjectInput {
   issuePrefix?: string;
   /**
    * A new, empty folder on a device (`targetId` must be a device): created and git-initialized
-   * there, at `~/.ton618/workbench/<name>` unless `cwd` is given (TON-161).
+   * there, at `~/.galaxia/workbench/<name>` unless `cwd` is given (TON-161).
    */
   empty?: boolean;
   /**
@@ -734,7 +734,7 @@ export interface UpdateDeviceInput {
   access?: PairedDevice["access"];
 }
 
-/** `POST /api/devices/setup-keys`: a single-use key for `ton618-daemon pair --key`. */
+/** `POST /api/devices/setup-keys`: a single-use key for `galaxia-daemon pair --key`. */
 export interface DeviceSetupKey {
   key: string;
   access: PairedDevice["access"];
@@ -869,7 +869,7 @@ export interface VerifyEmailOtpInput {
   return?: string;
 }
 
-/** POST /api/auth/password/login (TON618_PASSWORD_SIGNIN servers only, testing). */
+/** POST /api/auth/password/login (GALAXIA_PASSWORD_SIGNIN servers only, testing). */
 export interface PasswordLoginInput {
   /** Username or email. */
   username: string;
@@ -962,7 +962,7 @@ export interface ImportGitHubIssuesInput {
   state?: string;
 }
 
-export interface Ton618ApiClientOptions {
+export interface GalaxiaApiClientOptions {
   baseUrl: string;
   fetch?: typeof globalThis.fetch;
   headers?: Record<string, string>;
@@ -1013,7 +1013,7 @@ export function toWireAttachments(
   });
 }
 
-export class Ton618ApiError extends Error {
+export class GalaxiaApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
@@ -1025,7 +1025,7 @@ export class Ton618ApiError extends Error {
     options: { status: number; code?: string; details?: unknown; retryAfterSeconds?: number },
   ) {
     super(message);
-    this.name = "Ton618ApiError";
+    this.name = "GalaxiaApiError";
     this.status = options.status;
     this.code = options.code ?? `http_${options.status}`;
     this.details = options.details;
@@ -1086,13 +1086,13 @@ export interface ApprovedPairing {
   device: PairedDevice;
 }
 
-export class Ton618ApiClient {
+export class GalaxiaApiClient {
   readonly baseUrl: string;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly defaultHeaders: Record<string, string>;
   private readonly getAuthToken?: () => string | null | undefined;
 
-  constructor(options: Ton618ApiClientOptions) {
+  constructor(options: GalaxiaApiClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.defaultHeaders = options.headers ?? {};
@@ -1118,7 +1118,7 @@ export class Ton618ApiClient {
     return qs ? `${url}?${qs}` : url;
   }
 
-  /** GET a binary endpoint with the usual auth headers; throws Ton618ApiError on failure. */
+  /** GET a binary endpoint with the usual auth headers; throws GalaxiaApiError on failure. */
   private async requestRaw(path: string): Promise<Response> {
     const headers: Record<string, string> = { ...this.defaultHeaders };
     const token = this.getAuthToken?.();
@@ -1137,7 +1137,7 @@ export class Ton618ApiClient {
       } catch {
         // not JSON
       }
-      throw new Ton618ApiError(message, { status: response.status, code });
+      throw new GalaxiaApiError(message, { status: response.status, code });
     }
     return response;
   }
@@ -1163,7 +1163,7 @@ export class Ton618ApiClient {
     if (method !== "GET" && method !== "HEAD") {
       const csrfToken = getCsrfToken();
       if (csrfToken) {
-        headers["X-Ton618-CSRF"] = csrfToken;
+        headers["X-Galaxia-CSRF"] = csrfToken;
       }
     }
 
@@ -1205,7 +1205,7 @@ export class Ton618ApiClient {
       status: response.status,
       startedAt,
       durationMs: Date.now() - startedAt,
-      mockSession: response.headers?.get?.("X-Ton618-Mock-Session") === "1",
+      mockSession: response.headers?.get?.("X-Galaxia-Mock-Session") === "1",
     });
 
     if (!response.ok) {
@@ -1256,7 +1256,7 @@ export class Ton618ApiClient {
       ) {
         return this.request<T>(path, { ...options, csrfRetried: true });
       }
-      throw new Ton618ApiError(message, {
+      throw new GalaxiaApiError(message, {
         status: response.status,
         code,
         details,
@@ -1276,8 +1276,8 @@ export class Ton618ApiClient {
       return JSON.parse(text) as T;
     } catch {
       // A 2xx that isn't JSON (an HTML fallback page behind a proxy) used to escape as a raw
-      // SyntaxError, past every `instanceof Ton618ApiError` handler (TON-38).
-      throw new Ton618ApiError(`${method} ${path} returned a non-JSON response (status ${response.status})`, {
+      // SyntaxError, past every `instanceof GalaxiaApiError` handler (TON-38).
+      throw new GalaxiaApiError(`${method} ${path} returned a non-JSON response (status ${response.status})`, {
         status: response.status,
         code: "invalid_json",
         details: text.trim().slice(0, ERROR_BODY_SNIPPET),
@@ -1630,7 +1630,7 @@ export class Ton618ApiClient {
     return asArray<GitHubRepo>(data);
   }
 
-  /** Opens a pull request server-side through the ton618 GitHub App (no gh CLI). */
+  /** Opens a pull request server-side through the galaxia GitHub App (no gh CLI). */
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult> {
     return this.request<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
   }
@@ -2012,7 +2012,7 @@ export class Ton618ApiClient {
     const activeWorkspaceId = getActiveWorkspaceId();
     if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
     const csrfToken = getCsrfToken();
-    if (csrfToken) headers["X-Ton618-CSRF"] = csrfToken;
+    if (csrfToken) headers["X-Galaxia-CSRF"] = csrfToken;
 
     const resolveUploadedUrl = (res: UploadedAttachmentResponse): UploadedAttachmentResponse => {
       if (this.baseUrl && res.url && res.url.startsWith("/api/")) {
@@ -2095,7 +2095,7 @@ export class Ton618ApiClient {
               onProgress?.(1);
               resolve(resolveUploadedUrl(parsed));
             } catch {
-              reject(new Ton618ApiError("Invalid upload response from server", { status: xhr.status }));
+              reject(new GalaxiaApiError("Invalid upload response from server", { status: xhr.status }));
             }
             return;
           }
@@ -2116,7 +2116,7 @@ export class Ton618ApiClient {
           } catch {
             // Non-JSON error body (e.g. raw Cloudflare 413/502 HTML page) — keep clean message & code.
           }
-          reject(new Ton618ApiError(message, { status: xhr.status, code, details }));
+          reject(new GalaxiaApiError(message, { status: xhr.status, code, details }));
         };
 
         xhr.onerror = () => {
@@ -2156,7 +2156,7 @@ export class Ton618ApiClient {
         } catch {
           // Non-JSON error body (e.g. raw Cloudflare 413/502 HTML page) — keep clean message & code.
         }
-        throw new Ton618ApiError(message, { status: response.status, code });
+        throw new GalaxiaApiError(message, { status: response.status, code });
       }
       const parsed = (await response.json()) as UploadedAttachmentResponse;
       onProgress?.(1);
@@ -2349,7 +2349,7 @@ export class Ton618ApiClient {
     );
   }
 
-  /** What a thread is doing now (`ton threads peek`); `idOrCode` may be a code like TH-12. */
+  /** What a thread is doing now (`galaxia threads peek`); `idOrCode` may be a code like TH-12. */
   getThreadActivity(
     idOrCode: string,
     signal?: AbortSignal,
@@ -2499,7 +2499,7 @@ export class Ton618ApiClient {
     );
   }
 
-  // Paired devices (always-on devboxes running ton618-daemon)
+  // Paired devices (always-on devboxes running galaxia-daemon)
   async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
     const data = await this.request<unknown>("/api/devices", { signal });
     return asArray<PairedDevice>(data);
@@ -2580,7 +2580,7 @@ export class Ton618ApiClient {
   }
 
   /**
-   * Ask a connected device to check for a new ton618-daemon now and install it (TON-198); it
+   * Ask a connected device to check for a new galaxia-daemon now and install it (TON-198); it
    * restarts on it once no agent is running. Owner or admin only.
    */
   updateDeviceDaemon(nodeId: string): Promise<PairedDevice> {
@@ -2643,7 +2643,7 @@ export class Ton618ApiClient {
     );
   }
 
-  /** Re-read `.ton618/setup.json` from the repository's default branch. */
+  /** Re-read `.galaxia/setup.json` from the repository's default branch. */
   syncEnvironmentRepo(environmentId: string): Promise<Environment> {
     return this.request<Environment>(
       `/api/environments/${enc(environmentId)}/sync-repo`,
@@ -2722,7 +2722,7 @@ export class Ton618ApiClient {
     });
   }
 
-  // Developer mock sign-in (TON618_DEV_AUTH servers only; 404 elsewhere)
+  // Developer mock sign-in (GALAXIA_DEV_AUTH servers only; 404 elsewhere)
   devAuthPersonas(signal?: AbortSignal): Promise<DevPersonasResponse> {
     return this.request<DevPersonasResponse>("/api/dev/auth/personas", { signal });
   }
@@ -3871,7 +3871,7 @@ export class Ton618ApiClient {
     return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, { signal });
   }
 
-  /** Replace SOUL.md. `by` is the thread making the edit ($TON618_THREAD_ID), if any. */
+  /** Replace SOUL.md. `by` is the thread making the edit ($GALAXIA_THREAD_ID), if any. */
   setBotSoul(id: string, soul: string, by?: string): Promise<BotSoul> {
     return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, {
       method: "PUT",
@@ -3879,7 +3879,7 @@ export class Ton618ApiClient {
     });
   }
 
-  // Desktop browser (runs in the ton618 desktop app; 503 browser_host_unavailable without it)
+  // Desktop browser (runs in the galaxia desktop app; 503 browser_host_unavailable without it)
   getBrowserStatus(
     threadId?: string,
     signal?: AbortSignal,
@@ -4404,7 +4404,7 @@ export class Ton618ApiClient {
     };
   }
 
-  /** Lark users linked to ton618 accounts on a connector. */
+  /** Lark users linked to galaxia accounts on a connector. */
   async listConnectorIdentities(connectorId: string, signal?: AbortSignal): Promise<ConnectorIdentity[]> {
     const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/identities`, { signal });
     return asArray<ConnectorIdentity>(data);

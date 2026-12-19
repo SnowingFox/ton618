@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { FleetSummary } from '@ton618/core/protocol';
+import type { FleetSummary } from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { createTestRuntime } from './helpers';
 
@@ -50,7 +50,7 @@ const SAMPLE_FLEET: FleetSummary = {
       branch: 'feat/cli',
       targetId: 'local-target',
       cwd: '/home/dev/repo',
-      worktreePath: '/home/dev/.ton618/worktrees/repo/wt-cli',
+      worktreePath: '/home/dev/.galaxia/worktrees/repo/wt-cli',
       captainId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
       activeTasksCount: 1,
       needsAttention: false,
@@ -89,7 +89,7 @@ const SAMPLE_FLEET: FleetSummary = {
 };
 
 describe('health, status, and fleet commands', () => {
-  test('`ton health` prints ok summary and supports --json', async () => {
+  test('`galaxia health` prints ok summary and supports --json', async () => {
     const { runtime, output } = createTestRuntime(({ path }) => {
       if (path === '/api/health') {
         return {
@@ -99,16 +99,16 @@ describe('health, status, and fleet commands', () => {
       return { status: 404, body: { error: 'not found' } };
     });
 
-    expect(await runCli(['node', 'ton', 'health'], '/repo', runtime)).toBe(0);
-    expect(output.stdout).toContain('ton618-server ok v0.1.0');
+    expect(await runCli(['node', 'galaxia', 'health'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toContain('galaxia-server ok v0.1.0');
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'health', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'health', '--json'], '/repo', runtime)).toBe(0);
     const parsed = JSON.parse(output.stdout);
     expect(parsed).toMatchObject({ ok: true, status: 'ok', version: '0.1.0' });
   });
 
-  test('`ton status` surfaces health, gateway, nodes, fleet, stale warnings, and jobs', async () => {
+  test('`galaxia status` surfaces health, gateway, nodes, fleet, stale warnings, and jobs', async () => {
     const { runtime, output } = createTestRuntime(({ path }) => {
       switch (path) {
         case '/api/health':
@@ -160,7 +160,7 @@ describe('health, status, and fleet commands', () => {
       }
     });
 
-    const code = await runCli(['node', 'ton', 'status'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'status'], '/repo', runtime);
     expect(code).toBe(0);
     expect(output.stdout).toContain('Gateway:  mode=relay  daemon=online (MacBook)  magpie=online');
     expect(output.stdout).toContain('1/1 online');
@@ -170,16 +170,16 @@ describe('health, status, and fleet commands', () => {
     expect(output.stdout).toContain('Install codex (60% downloading)');
   });
 
-  test('`ton fleet` filters by --attention, --stale, and --captain me', async () => {
+  test('`galaxia fleet` filters by --attention, --stale, and --captain me', async () => {
     const { runtime, output } = createTestRuntime(
       ({ path }) =>
         path === '/api/fleet/summary'
           ? { body: SAMPLE_FLEET }
           : { status: 404, body: { error: 'not found' } },
-      { env: { TON618_CAPTAIN_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', HOME: '/home/dev' } }
+      { env: { GALAXIA_CAPTAIN_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', HOME: '/home/dev' } }
     );
 
-    expect(await runCli(['node', 'ton', 'fleet'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'fleet'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Atlas (you)');
     expect(output.stdout).toContain('[live]');
     expect(output.stdout).toContain('[stale]');
@@ -189,14 +189,14 @@ describe('health, status, and fleet commands', () => {
     expect(output.stdout).toMatch(/Zombie worker\s+~\/repo\s+codex/);
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'fleet', '--stale', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'fleet', '--stale', '--json'], '/repo', runtime)).toBe(0);
     const staleJson = JSON.parse(output.stdout) as FleetSummary;
     expect(staleJson.threads.map((t) => t.threadId)).toEqual([
       '22222222-2222-2222-2222-222222222222',
     ]);
 
     output.stdout = '';
-    expect(await runCli(['node', 'ton', 'fleet', '--attention', '--json'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'fleet', '--attention', '--json'], '/repo', runtime)).toBe(0);
     const attnJson = JSON.parse(output.stdout) as FleetSummary;
     expect(attnJson.threads.map((t) => t.threadId)).toEqual([
       '33333333-3333-3333-3333-333333333333',

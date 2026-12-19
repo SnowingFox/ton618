@@ -66,10 +66,10 @@ func MachineCheckoutPathFor(p Project) string {
 	return MachineWorkspaceRoot + "/" + MachineCheckoutName(p)
 }
 
-// WorkbenchRoot is where ton618 clones project repositories on the user's own devices (paired
+// WorkbenchRoot is where galaxia clones project repositories on the user's own devices (paired
 // desktops, SSH devboxes, the embedded local node). "~" is expanded on the device, never on the
-// server. Thread worktrees stay under ~/.ton618/worktrees.
-const WorkbenchRoot = "~/.ton618/workbench"
+// server. Thread worktrees stay under ~/.galaxia/worktrees.
+const WorkbenchRoot = "~/.galaxia/workbench"
 
 // WorkbenchCheckoutRel is a project's directory under WorkbenchRoot: "<owner>/<repo>" from its
 // git remote (github.com/acme/web → acme/web), else the sanitized project name.
@@ -83,7 +83,7 @@ func WorkbenchCheckoutRel(p Project) string {
 	return MachineCheckoutName(p)
 }
 
-// WorkbenchCheckoutPath is the default device checkout of p ("~/.ton618/workbench/acme/web").
+// WorkbenchCheckoutPath is the default device checkout of p ("~/.galaxia/workbench/acme/web").
 func WorkbenchCheckoutPath(p Project) string {
 	return WorkbenchRoot + "/" + WorkbenchCheckoutRel(p)
 }
@@ -231,7 +231,7 @@ type CheckoutSandboxInfo struct {
 	// SnapshotBranch / SnapshotCommit: the snapshot a sandbox started from ("main @ a1b2c3d").
 	SnapshotBranch string `json:"snapshotBranch,omitempty"`
 	SnapshotCommit string `json:"snapshotCommit,omitempty"`
-	// SnapshotName / SnapshotBytes / SnapshotAt: the restored snapshot ("ton618-acme-web-1a2b3c:main",
+	// SnapshotName / SnapshotBytes / SnapshotAt: the restored snapshot ("galaxia-acme-web-1a2b3c:main",
 	// its size and when it was taken), for "Restored snapshot … · a1b2c3d · 1.2 GB · 2d old".
 	SnapshotName  string `json:"snapshotName,omitempty"`
 	SnapshotBytes int64  `json:"snapshotBytes,omitempty"`
@@ -243,8 +243,8 @@ type CheckoutSandboxInfo struct {
 	ProjectID           string `json:"projectId,omitempty"`
 	// NoCode: the sandbox has no project code (no project, no git remote, or an empty project);
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
-	NoCode        bool   `json:"noCode,omitempty"`
-	NoCodeReason  string `json:"noCodeReason,omitempty"`
+	NoCode       bool   `json:"noCode,omitempty"`
+	NoCodeReason string `json:"noCodeReason,omitempty"`
 	// SharedWithCode / SharedAttached (TON-217): a side thread shares its parent thread's
 	// sandbox. SharedWithCode is the parent's code ("TH-7"); SharedAttached is true when the
 	// parent's sandbox was already running and the side turn attached directly without setup.
@@ -267,16 +267,16 @@ const (
 	CheckoutStepSnapshot     = "snapshot"
 	CheckoutStepAgentRestart = "agent_restart" // "Restart agent" (filesystem-only resume)
 	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
-	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
-	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
-	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
-	CheckoutStepFolderSync     = "folder_sync"     // "Upload folder" (non-git folder copy into /workspace/<folder>)
-	CheckoutStepLocalChanges   = "local_changes"   // "Apply local changes" (git bundle overlay from device)
+	CheckoutStepAgentBootstrap = "agent_bootstrap"       // "Bootstrap agent" (scoped node token, sandbox-<id>)
+	CheckoutStepGitFetch       = "git_fetch"             // "Fetch <repo>"
+	CheckoutStepGitCheckout    = "git_checkout"          // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepFolderSync     = "folder_sync"           // "Upload folder" (non-git folder copy into /workspace/<folder>)
+	CheckoutStepLocalChanges   = "local_changes"         // "Apply local changes" (git bundle overlay from device)
 	CheckoutStepApplyBack      = "cloud_changes_applied" // "Cloud changes applied" (on Continue on device)
-	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
-	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
-	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
-	CheckoutStepStartup        = "startup"         // "Start <entry>" (one per entry: id startup:<name>)
+	CheckoutStepEnvInject      = "env_inject"            // "Write project secrets" (values never shown)
+	CheckoutStepHarnessConfig  = "harness_config"        // "Configure harness" (detail "MCP · instructions")
+	CheckoutStepRefresh        = "refresh"               // "Run refresh" (command, or detail "skipped: inputs unchanged")
+	CheckoutStepStartup        = "startup"               // "Start <entry>" (one per entry: id startup:<name>)
 )
 
 // Active reports whether the checkout is still in progress.

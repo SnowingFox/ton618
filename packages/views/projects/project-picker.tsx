@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
-import { SelectItem, SelectSeparator, cn } from "@ton618/ui";
+import { SelectItem, SelectSeparator, cn } from "@galaxia/ui";
 
 /**
  * Shared pieces of every project picker (TON-139): the "Add project" row at the bottom of

@@ -29,7 +29,7 @@ type keyMembershipFixture struct {
 	owner   protocol.User
 	admin   protocol.User
 	member  protocol.User
-	// sessions (ton_ss_ bearer tokens) active in the team workspace
+	// sessions (galaxia_ss_ bearer tokens) active in the team workspace
 	ownerSess, adminSess, memberSess string
 }
 

@@ -258,7 +258,7 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 }
 
 // recordStackParent records base as the stacked-diff parent of branch (git config
-// branch.<branch>.ton-parent) when base names a local or origin branch other than trunk. Errors are ignored:
+// branch.<branch>.galaxia-parent) when base names a local or origin branch other than trunk. Errors are ignored:
 // the worktree is usable without the metadata.
 func recordStackParent(ctx context.Context, gt target.GitTarget, cwd, branch, base string) {
 	sg, ok := gt.(interface {

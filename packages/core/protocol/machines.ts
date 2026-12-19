@@ -232,13 +232,13 @@ export interface PairedDevice {
   revokedAt?: string;
   /**
    * How the device is kept online (TON-143): `service` (launchd/systemd unit installed by
-   * `ton618-daemon pair`), `desktop` (the desktop app runs it), `terminal` (a foreground run
+   * `galaxia-daemon pair`), `desktop` (the desktop app runs it), `terminal` (a foreground run
    * that stops with its terminal). Absent for older daemons. `ssh` for an SSH host.
    */
   runsAs?: "service" | "desktop" | "terminal" | "ssh";
   /** Set for an SSH host. */
   ssh?: PairedDeviceSSH;
-  /** Its ton618-daemon version (live while connected, else the last one it connected with). */
+  /** Its galaxia-daemon version (live while connected, else the last one it connected with). */
   version?: string;
   /** Self-update state and the latest version (TON-198). Absent for SSH hosts. */
   update?: PairedDeviceUpdate;
@@ -251,7 +251,7 @@ export interface PairedDevice {
 export interface PairedDeviceUpdate {
   /**
    * How it gets new versions: `auto` (updates itself), `desktop` (the desktop app does),
-   * `off` (TON618_DAEMON_AUTO_UPDATE=0), `managed` (a package manager), `dev` (a development
+   * `off` (GALAXIA_DAEMON_AUTO_UPDATE=0), `managed` (a package manager), `dev` (a development
    * build), `terminal` (a foreground run). Absent for daemons from before self-update.
    */
   mode?: "auto" | "desktop" | "off" | "managed" | "dev" | "terminal";
@@ -373,7 +373,7 @@ export interface EnvironmentRepo {
   timeouts?: { initialize?: number; refresh?: number };
   lazy?: boolean;
   prebuild?: boolean;
-  /** "repo" when scripts/timeouts come from the repo's .ton618/setup.json (read-only in the app). */
+  /** "repo" when scripts/timeouts come from the repo's .galaxia/setup.json (read-only in the app). */
   source?: "app" | "repo";
   /** Commit the setup file was read at. */
   sourceRef?: string;
@@ -385,7 +385,7 @@ export interface StartupTask {
   cwd?: string;
   port?: number;
   timeout?: number;
-  /** Set when the entry comes from that repository's .ton618/setup.json (read-only). */
+  /** Set when the entry comes from that repository's .galaxia/setup.json (read-only). */
   repo?: string;
 }
 
@@ -394,7 +394,7 @@ export interface NamedCommand {
   command: string;
   cwd?: string;
   port?: number;
-  /** Set when the entry comes from that repository's .ton618/setup.json (read-only). */
+  /** Set when the entry comes from that repository's .galaxia/setup.json (read-only). */
   repo?: string;
 }
 

@@ -10,9 +10,9 @@ import (
 // named after the repository, and cloned under the device workbench.
 func TestGitURLProjectSources(t *testing.T) {
 	for url, want := range map[string]string{
-		"https://gitlab.com/acme/tools.git":           "~/.ton618/workbench/acme/tools",
-		"ssh://git@git.example.com:2222/acme/svc.git": "~/.ton618/workbench/acme/svc",
-		"git@bitbucket.org:team/app.git":              "~/.ton618/workbench/team/app",
+		"https://gitlab.com/acme/tools.git":           "~/.galaxia/workbench/acme/tools",
+		"ssh://git@git.example.com:2222/acme/svc.git": "~/.galaxia/workbench/acme/svc",
+		"git@bitbucket.org:team/app.git":              "~/.galaxia/workbench/team/app",
 	} {
 		if err := ValidateRepoURL(url); err != nil {
 			t.Fatalf("ValidateRepoURL(%q): %v", url, err)

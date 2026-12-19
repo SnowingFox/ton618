@@ -99,7 +99,7 @@ func TestProbeProvider_OpenAIBearerAndCustomHeaders(t *testing.T) {
 		BaseURL: srv.URL + "/api/v1",
 		WireAPI: "chat_completions",
 		APIKey:  "sk-or-v1-abc123",
-		Headers: map[string]string{"HTTP-Referer": "https://ton618.local"},
+		Headers: map[string]string{"HTTP-Referer": "https://galaxia.local"},
 	})
 
 	if !res.OK {
@@ -111,7 +111,7 @@ func TestProbeProvider_OpenAIBearerAndCustomHeaders(t *testing.T) {
 	if gotAuth != "Bearer sk-or-v1-abc123" {
 		t.Fatalf("expected Bearer auth header, got %q", gotAuth)
 	}
-	if gotReferer != "https://ton618.local" {
+	if gotReferer != "https://galaxia.local" {
 		t.Fatalf("expected HTTP-Referer forwarded, got %q", gotReferer)
 	}
 	if len(res.Models) != 2 || res.Models[0] != "openai/gpt-5.4" {

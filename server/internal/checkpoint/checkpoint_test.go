@@ -138,7 +138,7 @@ func TestParseCaptureTarBuildsManifest(t *testing.T) {
 			t.Fatalf("untracked[%d] = %+v want %+v", i, app.Untracked[i], f)
 		}
 	}
-	// A file in a linked worktree under .ton618 belongs to that worktree, not to Claude/scratch.
+	// A file in a linked worktree under .galaxia belongs to that worktree, not to Claude/scratch.
 	if wt.Kind != "worktree" || wt.WorktreeOf != "/workspace/app" || len(wt.Untracked) != 1 || wt.Untracked[0].Path != "new.txt" {
 		t.Fatalf("worktree = %+v", wt)
 	}

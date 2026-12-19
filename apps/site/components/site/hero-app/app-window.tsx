@@ -22,8 +22,8 @@ import {
   SquarePen,
 } from "lucide-react"
 import { cn } from "cn"
-import { AnthropicLogo, ClaudeCodeLogo, CodexLogo } from "@ton618/ui/icons/logos"
-import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
+import { AnthropicLogo, ClaudeCodeLogo, CodexLogo } from "@galaxia/ui/icons/logos"
+import { GalaxiaMark } from "@galaxia/ui/icons/galaxia-mark"
 
 import { LiveText, useClockFrame, useStory } from "./clock"
 import {
@@ -61,7 +61,7 @@ import {
 } from "./timeline"
 
 /*
- * The full ton618 window, drawn for the homepage. Everything on screen is a
+ * The full galaxia window, drawn for the homepage. Everything on screen is a
  * pure function of `t`, the clock of the story (see ./timeline), but no
  * component takes `t` as a prop: each leaf subscribes to exactly the value it
  * shows (`useStory`, `Story`, `LiveText`), so a clock tick re-renders nothing
@@ -211,8 +211,8 @@ const Sidebar = React.memo(function Sidebar() {
   return (
     <aside className="ha-side flex w-[248px] shrink-0 flex-col">
       <div className="flex h-[48px] items-center gap-2 px-4">
-        <Ton618Mark size={18} className="text-[var(--ha-fg)]" />
-        <span className="flex-1 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">ton618</span>
+        <GalaxiaMark size={18} className="text-[var(--ha-fg)]" />
+        <span className="flex-1 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ha-fg)]">Galaxia</span>
         <Search className="size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
         <PanelLeft className="ml-2 size-[15px] text-[var(--ha-muted-1)]" strokeWidth={1.8} />
       </div>

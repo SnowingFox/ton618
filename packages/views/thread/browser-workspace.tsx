@@ -16,7 +16,7 @@ import {
   type BrowserHostStatus,
   type BrowserTab,
   type PlatformBrowserBridge,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -27,7 +27,7 @@ import {
   cn,
   toast,
   fieldFocusWithin,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 
 /** Portalled UI that would sit under the native browser view; the view hides while one overlaps. */
 const OVERLAY_SELECTOR = [
@@ -355,7 +355,7 @@ function BrowserToolbar({ tab, workspace }: BrowserToolbarProps): React.JSX.Elem
       <span className="hidden max-w-[220px] shrink-0 truncate pl-1 text-[11px] text-muted-foreground-2 md:inline" title={tab.title}>
         {browserTabLabel(tab)}
       </span>
-      <span className="hidden shrink-0 rounded border-[0.5px] border-border-1 px-1 font-mono text-[10px] text-muted-foreground-3 lg:inline" title="Tab id for `ton browser --tab`">
+      <span className="hidden shrink-0 rounded border-[0.5px] border-border-1 px-1 font-mono text-[10px] text-muted-foreground-3 lg:inline" title="Tab id for `galaxia browser --tab`">
         {tab.tabId}
       </span>
     </div>
@@ -459,12 +459,12 @@ function RemoteBrowserNotice({
           <Monitor className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-label font-medium text-foreground">
-              Live browser runs in the ton618 desktop app
+              Live browser runs in the galaxia desktop app
             </p>
             <p className="text-caption text-muted-foreground-2">
               {workspace.hostConnected
-                ? "A desktop app is connected: agents can drive this tab with `ton browser`, and you can navigate it from here."
-                : "No desktop app is connected to this server right now. Open the ton618 desktop app to bring the browser online."}
+                ? "A desktop app is connected: agents can drive this tab with `galaxia browser`, and you can navigate it from here."
+                : "No desktop app is connected to this server right now. Open the galaxia desktop app to bring the browser online."}
             </p>
           </div>
           {workspace.hostConnected && (

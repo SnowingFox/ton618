@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Flow, FlowStep } from '@ton618/core/protocol';
+import type { Flow, FlowStep } from '@galaxia/core/protocol';
 import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
@@ -98,18 +98,18 @@ describe('rendering', () => {
   });
 });
 
-describe('ton flows', () => {
+describe('galaxia flows', () => {
   test('create sends the whole graph and the captain from env', async () => {
     const { runtime, output, requests } = createTestRuntime(
       ({ method, path }) => {
         if (method === 'POST' && path === '/api/flows') return { status: 201, body: FLOW };
         return { status: 404, body: { error: 'not_found', message: 'not found' } };
       },
-      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+      { env: { GALAXIA_BOT_ID: BOT_ID, GALAXIA_THREAD_ID: BOT_ID } }
     );
     const code = await runCli(
       [
-        'node', 'ton', 'flows', 'create', 'Safari login fix',
+        'node', 'galaxia', 'flows', 'create', 'Safari login fix',
         '--step', 'repro:Reproduce in Safari 18',
         '--step', 'fix<repro:Restore return URL',
         '--step', 'cookies<repro:Compare session cookies',
@@ -137,9 +137,9 @@ describe('ton flows', () => {
     const { runtime, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'PATCH' && path === '/api/flows/FL-3/steps/cookies') return { body: FLOW };
       return { status: 404, body: { message: 'not found' } };
-    }, { env: { TON618_THREAD_ID: THREAD_ID } });
+    }, { env: { GALAXIA_THREAD_ID: THREAD_ID } });
     const code = await runCli(
-      ['node', 'ton', 'flows', 'step', 'set', '3', 'cookies', '--status', 'blocked', '--note', 'Waiting on staging', '--thread', 'me', '--json'],
+      ['node', 'galaxia', 'flows', 'step', 'set', '3', 'cookies', '--status', 'blocked', '--note', 'Waiting on staging', '--thread', 'me', '--json'],
       '/repo',
       runtime
     );
@@ -153,14 +153,14 @@ describe('ton flows', () => {
       return { status: 404, body: { message: 'not found' } };
     });
     expect(
-      await runCli(['node', 'ton', 'flows', 'step', 'add', 'FL-3', 'private:Private browsing', '--after', 'repro', '--before', 'land', '--json'], '/repo', runtime)
+      await runCli(['node', 'galaxia', 'flows', 'step', 'add', 'FL-3', 'private:Private browsing', '--after', 'repro', '--before', 'land', '--json'], '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)?.body).toMatchObject({ key: 'private', title: 'Private browsing', after: ['repro'], before: ['land'] });
   });
 
   test('rejects an unknown status before calling the server', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ body: FLOW }));
-    const code = await runCli(['node', 'ton', 'flows', 'step', 'set', 'FL-3', 'fix', '--status', 'paused'], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'flows', 'step', 'set', 'FL-3', 'fix', '--status', 'paused'], '/repo', runtime);
     expect(code).not.toBe(0);
     expect(output.stderr).toContain('--status must be one of');
     expect(requests.length).toBe(0);
@@ -173,18 +173,18 @@ describe('ton flows', () => {
       if (method === 'POST' && path === '/api/flows/FL-3/proposals/abcdef12/accept') return { body: { ...proposal, state: 'accepted' } };
       return { status: 404, body: { message: 'not found' } };
     });
-    expect(await runCli(['node', 'ton', 'flows', 'propose', 'FL-3', 'Split e2e', '--detail', 'Firefox needs a shim', '--kind', 'split'], '/repo', runtime)).toBe(0);
+    expect(await runCli(['node', 'galaxia', 'flows', 'propose', 'FL-3', 'Split e2e', '--detail', 'Firefox needs a shim', '--kind', 'split'], '/repo', runtime)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ summary: 'Split e2e', detail: 'Firefox needs a shim', kind: 'split' });
-    expect(stripAnsi(output.stdout)).toContain('ton flows accept|decline FL-3 abcdef12');
-    expect(await runCli(['node', 'ton', 'flows', 'accept', 'FL-3', 'abcdef12'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('galaxia flows accept|decline FL-3 abcdef12');
+    expect(await runCli(['node', 'galaxia', 'flows', 'accept', 'FL-3', 'abcdef12'], '/repo', runtime)).toBe(0);
     expect(stripAnsi(output.stdout)).toContain('Accepted: Split e2e');
   });
 
   test('older servers get an upgrade hint', async () => {
     const { runtime, output } = createTestRuntime(() => missingEndpoint(), {
-      env: { TON618_BOT_ID: BOT_ID },
+      env: { GALAXIA_BOT_ID: BOT_ID },
     });
-    const code = await runCli(['node', 'ton', 'flows', 'list', '--captain', BOT_ID], '/repo', runtime);
+    const code = await runCli(['node', 'galaxia', 'flows', 'list', '--captain', BOT_ID], '/repo', runtime);
     expect(code).not.toBe(0);
     expect(output.stderr).toContain('has no flows API');
   });

@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { MAX_PROJECT_FOLDERS, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
+import { MAX_PROJECT_FOLDERS, type HarnessId, type Project, type ProjectFolder } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { canPrompt, isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -9,7 +9,7 @@ import {
   resolveProjectId,
   resolveTargetId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { renderTable, shortId, truncate } from '../ui/format';
 
@@ -123,7 +123,7 @@ export const formatProjectListText = (
 export const runProjectsCommand = async (
   args: string[],
   options: ProjectsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -146,7 +146,7 @@ export const runProjectsCommand = async (
     case 'folder': {
       const [action, projectRef, ...more] = rest;
       const usage =
-        'Usage: ton projects folders <list|add|remove|set-primary> <project> [folder...] [--target <id>]';
+        'Usage: galaxia projects folders <list|add|remove|set-primary> <project> [folder...] [--target <id>]';
       if (!action || !projectRef) throw new SilentError(usage);
       const projectId = await resolveProjectId(client, projectRef);
       const project = await client.getProject(projectId);
@@ -158,7 +158,7 @@ export const runProjectsCommand = async (
           break;
         case 'add': {
           const paths = [...more, ...folderList(options.folder)].map((p) => p.trim()).filter(Boolean);
-          if (paths.length === 0) throw new SilentError('Usage: ton projects folders add <project> <path...> [--target <id>]');
+          if (paths.length === 0) throw new SilentError('Usage: galaxia projects folders add <project> <path...> [--target <id>]');
           const targetId = options.target
             ? await resolveTargetId(client, options.target)
             : project.targetId || project.locations?.[0]?.targetId;
@@ -168,7 +168,7 @@ export const runProjectsCommand = async (
         }
         case 'remove':
         case 'rm': {
-          if (!more[0]) throw new SilentError('Usage: ton projects folders remove <project> <folder>');
+          if (!more[0]) throw new SilentError('Usage: galaxia projects folders remove <project> <folder>');
           const folder = resolveFolder(project, more[0]);
           if (folder.primary) {
             throw new SilentError(`${folder.name} is the primary folder. Make another folder primary first.`);
@@ -178,7 +178,7 @@ export const runProjectsCommand = async (
         }
         case 'set-primary':
         case 'primary': {
-          if (!more[0]) throw new SilentError('Usage: ton projects folders set-primary <project> <folder>');
+          if (!more[0]) throw new SilentError('Usage: galaxia projects folders set-primary <project> <folder>');
           const folder = resolveFolder(project, more[0]);
           const targetId = options.target ? await resolveTargetId(client, options.target) : undefined;
           updated = await client.setPrimaryProjectFolder(projectId, folder.id, targetId);
@@ -205,11 +205,11 @@ export const runProjectsCommand = async (
       const cwd = options.cwd?.trim() || folders[0];
       if (!name && !options.repoUrl) {
         throw new SilentError(
-          'Usage: ton projects create --name <name> (--cwd <path> | --folder <path> [--folder <path>...]) [--target <id>]'
+          'Usage: galaxia projects create --name <name> (--cwd <path> | --folder <path> [--folder <path>...]) [--target <id>]'
         );
       }
       // Cloud-first: a GitHub repo without --target (or --target cloud) is a cloud project,
-      // checked out on cloud machines through the ton618 GitHub App; nothing is cloned now.
+      // checked out on cloud machines through the galaxia GitHub App; nothing is cloned now.
       const cloud =
         options.target?.trim().toLowerCase() === 'cloud' || (!options.target && Boolean(options.repoUrl) && !cwd);
       const targetId = cloud
@@ -252,7 +252,7 @@ export const runProjectsCommand = async (
 
     case 'update': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton projects update <projectId> [options]');
+        throw new SilentError('Usage: galaxia projects update <projectId> [options]');
       }
       const projectId = await resolveProjectId(client, rest[0]);
       const targetId = options.target
@@ -279,7 +279,7 @@ export const runProjectsCommand = async (
     case 'delete':
     case 'rm': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton projects delete <projectId> [--yes]');
+        throw new SilentError('Usage: galaxia projects delete <projectId> [--yes]');
       }
       const projectId = await resolveProjectId(client, rest[0]);
       if (!options.yes) {
@@ -307,20 +307,20 @@ export const runProjectsCommand = async (
 
     default:
       throw new SilentError(
-        `Unknown projects subcommand "${subcommand}". Usage: ton projects <list|create|update|delete|folders>`
+        `Unknown projects subcommand "${subcommand}". Usage: galaxia projects <list|create|update|delete|folders>`
       );
   }
 };
 
 export const registerProjectsCommand = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ) => {
   cli
     .command('projects [...args]', 'List and manage workspace projects')
     .alias('project')
     .alias('proj')
-    .usage('ton projects <list|create|update|delete|folders> [...args]')
+    .usage('galaxia projects <list|create|update|delete|folders> [...args]')
     .option('--name <name>', 'Project name')
     .option('--target <id>', 'Execution target ID or name, or "cloud" (default for --repo-url without --cwd)')
     .option('--cwd <path>', 'Project directory on target')

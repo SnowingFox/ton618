@@ -303,7 +303,7 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 		t.stateMu.Lock()
 		downgraded := t.bypassDowngradedTo
 		t.stateMu.Unlock()
-		// Ton618 strictly enforces bypassPermissions for execution turns: auto-allow any
+		// Galaxia strictly enforces bypassPermissions for execution turns: auto-allow any
 		// extra safety-check `can_use_tool` prompts (e.g. `cd <sibling-worktree> && git ...`)
 		// unless local Claude settings explicitly downgraded bypass mode (in which case we
 		// surface the approval tray with the "Enable Skip Permissions" recovery button).

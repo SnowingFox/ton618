@@ -14,23 +14,23 @@ export interface DesktopProfile {
   productName: string;
   /** Bundle id / AppUserModelId. A different id installs side by side with the public app. */
   appId: string;
-  /** File name prefix of the packages, e.g. "ton618-desktop" -> ton618-desktop-0.2.1-mac-arm64.dmg. */
+  /** File name prefix of the packages, e.g. "galaxia-desktop" -> galaxia-desktop-0.2.1-mac-arm64.dmg. */
   artifactPrefix: string;
   /** The server this build signs in to by default (remote mode). */
   serverUrl: string;
-  /** How the UI names that server ("TON 618 Cloud"). */
+  /** How the UI names that server ("Galaxia Cloud"). */
   serverName: string;
   /** "local" runs this computer's own server first; "remote" opens signed out on serverUrl. */
   defaultMode: "local" | "remote";
   /**
-   * URL scheme for browser sign-in hand-offs (`ton618://auth/callback`). null: the build
+   * URL scheme for browser sign-in hand-offs (`galaxia://auth/callback`). null: the build
    * registers no scheme and signs in inside the app only, so it never takes the public app's
    * links when both are installed.
    */
   protocol: string | null;
   /** launchd label / systemd unit of this build's background device service. */
   serviceLabel: string;
-  /** Where that service keeps its pairing (default ~/.ton618/daemon.json). */
+  /** Where that service keeps its pairing (default ~/.galaxia/daemon.json). */
   daemonConfig?: string;
   /** Where updates come from. "server": the server's own /downloads/desktop feed. */
   updates:

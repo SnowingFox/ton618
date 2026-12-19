@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BillingAccount, BillingPlan } from "@ton618/core";
+import type { BillingAccount, BillingPlan } from "@galaxia/core";
 import {
   billingEnforced,
   cloudNeedsFunding,
@@ -65,7 +65,7 @@ describe("credits on a local / self-hosted server", () => {
   }
 });
 
-describe("credits on hosted ton618 with zero credits", () => {
+describe("credits on hosted galaxia with zero credits", () => {
   const hosted = zeroCredits({ billingEnforced: true });
 
   test("a subscription or own-key turn is never gated or warned about", () => {

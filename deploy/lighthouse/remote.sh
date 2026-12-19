@@ -381,12 +381,16 @@ release() {
 
   # Go binaries: keep the previous ones for a quick manual rollback. A running process keeps
   # its own (replaced) binary; the reload below starts the new one at the same path.
+  # TON-187: releases ship galaxia-server / galaxia-gateway; they are installed at the existing
+  # /opt/ton618/bin/ton618-* paths until Phase 2 renames the units, so the reload below starts
+  # the new binary at the path the running process captured at startup.
   local gw_changed=""
-  for b in ton618-server ton618-gateway; do
-    [ -f "$src/$b" ] || continue
-    if [ "$b" = ton618-gateway ] && ! cmp -s "$src/$b" "$ROOT/bin/$b"; then gw_changed=1; fi
+  for pair in galaxia-server:ton618-server galaxia-gateway:ton618-gateway; do
+    local srcbin="${pair%%:*}" b="${pair##*:}"
+    [ -f "$src/$srcbin" ] || continue
+    if [ "$b" = ton618-gateway ] && ! cmp -s "$src/$srcbin" "$ROOT/bin/$b"; then gw_changed=1; fi
     [ -f "$ROOT/bin/$b" ] && cp -f "$ROOT/bin/$b" "$ROOT/bin/$b.prev"
-    install -m 0755 "$src/$b" "$ROOT/bin/$b.new"
+    install -m 0755 "$src/$srcbin" "$ROOT/bin/$b.new"
     mv -f "$ROOT/bin/$b.new" "$ROOT/bin/$b"
   done
 

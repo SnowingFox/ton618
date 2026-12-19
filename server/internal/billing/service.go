@@ -92,10 +92,10 @@ var (
 // planRank orders plans for size eligibility (machines.Size.MinPlan).
 var planRank = map[string]int{PlanFree: 0, PlanLite: 1, PlanPro: 2, PlanMax: 3, PlanEnterprise: 4}
 
-// Plan is a billing plan (JSON: @ton618/core/protocol BillingPlan).
+// Plan is a billing plan (JSON: @galaxia/core/protocol BillingPlan).
 type Plan = db.BillingPlan
 
-// LedgerEntry is one ledger row (JSON: @ton618/core/protocol LedgerEntry).
+// LedgerEntry is one ledger row (JSON: @galaxia/core/protocol LedgerEntry).
 type LedgerEntry = db.BillingLedgerEntry
 
 // Size is what billing needs from a machine size. main.go fills Options.Sizes from
@@ -116,7 +116,7 @@ type Actor struct {
 }
 
 // AccountView is the workspace billing account as the API returns it (JSON:
-// @ton618/core/protocol BillingAccount).
+// @galaxia/core/protocol BillingAccount).
 type AccountView struct {
 	WorkspaceID            string    `json:"workspaceId"`
 	PlanID                 string    `json:"planId"`
@@ -135,14 +135,14 @@ type AccountView struct {
 	StripeCustomerID       string    `json:"-"`
 	StripeSubscriptionID   string    `json:"-"`
 	AwakeMemoryGB          int       `json:"awakeMemoryGb"`
-	// BillingEnforced: this server charges credits (hosted ton618). False on a self-hosted
+	// BillingEnforced: this server charges credits (hosted galaxia). False on a self-hosted
 	// server, where nothing is gated and OutOfCredits is always false (TON-92).
 	BillingEnforced bool   `json:"billingEnforced"`
 	DefaultPlan     string `json:"defaultPlan"`
 	OfficialRoutes  bool   `json:"officialRoutes"`
 	// OutOfCredits: billing is enforced, the workspace doesn't overdraw, and included machine
 	// minutes, included model credits and balance are all used up. It only ever limits what
-	// ton618 bills (Official models and cloud machines), never a user's own subscription or key.
+	// galaxia bills (Official models and cloud machines), never a user's own subscription or key.
 	OutOfCredits bool      `json:"outOfCredits"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
@@ -189,7 +189,7 @@ type Options struct {
 	StripeConfigured bool
 	// NotEnforced turns credit enforcement off (self-hosted servers; TON-92): the ledger still
 	// meters everything, but admits everything and never reports a workspace out of credits.
-	// The zero value enforces, as a hosted ton618 does: credits gate Official models and
+	// The zero value enforces, as a hosted galaxia does: credits gate Official models and
 	// cloud machines.
 	NotEnforced bool
 	// DefaultPlan applies only to Free accounts with no previous change or grant.
@@ -1161,7 +1161,7 @@ func (l *Ledger) applyPlan(ctx context.Context, tx *db.BillingTx, a *db.BillingA
 }
 
 // SeedDefaultPlan puts a workspace that is on free and has never changed plan on planID
-// (TON618_BILLING_DEFAULT_PLAN, "lite" by default in local mode, so local cloud machines work
+// (GALAXIA_BILLING_DEFAULT_PLAN, "lite" by default in local mode, so local cloud machines work
 // out of the box). A workspace an admin has moved, including back to free, is left alone.
 // An empty planID or "free" does nothing.
 func (l *Ledger) SeedDefaultPlan(ctx context.Context, workspaceID, planID string) error {

@@ -8,8 +8,8 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide (the `outcome-step-*` walkthrough set is cropped tight to the dialog, card or panel it shows); phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light, except `diff-dark`.
-- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, seeded through the API: one person (Alex Kim) in the workspace Acme, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a small demo repository. There are no real personal names, accounts, hosts or keys.
-- **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`.
+- **Data:** an isolated demo stack with its own `galaxia-server`, database and `HOME`, seeded through the API: one person (Alex Kim) in the workspace Acme, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a small demo repository. There are no real personal names, accounts, hosts or keys.
+- **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `galaxia browser`.
 
 ## The set
 
@@ -36,7 +36,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `outcome-step-budget-approved.webp` | The Goal and budget card after Approve | Docs Outcomes walkthrough |
 | `outcome-step-flow.webp` | The outcome's plan as flow FL-1 in the captain's panel, crew on each step | Docs Outcomes walkthrough |
 | `outcome-step-board.webp` | The running outcome's card on the board with its spend | Docs Outcomes walkthrough |
-| `outcome-step-check.webp` | An Outcome check wake row with the expanded `ton outcomes measure` call and the reply | Docs Outcomes walkthrough |
+| `outcome-step-check.webp` | An Outcome check wake row with the expanded `galaxia outcomes measure` call and the reply | Docs Outcomes walkthrough |
 | `outcome-step-chart.webp` | The metric chart after the check | Docs Outcomes walkthrough |
 | `outcome-step-range.webp` | The outcome page's metric card with Since start selected | Docs Outcomes walkthrough |
 | `outcome-step-activity.webp` | The outcome page's Activity, down to Started from chat | Docs Outcomes walkthrough |
@@ -75,4 +75,4 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 ## Recapturing
 
-Run the stack from this branch: `ton618-server` with its own `DATABASE_URL`, `HOME` and `TON618_ADDR`, and the web app pointed at it. Put a stand-in `claude` first on the server's `PATH` so wake-ups and checks never reach a real model. Seed through the API: a project, captains with crew, issues, a flow, outcomes with readings and automations with runs. Capture at the sizes above with Playwright, crop to the subject and keep the file names.
+Run the stack from this branch: `galaxia-server` with its own `DATABASE_URL`, `HOME` and `GALAXIA_ADDR`, and the web app pointed at it. Put a stand-in `claude` first on the server's `PATH` so wake-ups and checks never reach a real model. Seed through the API: a project, captains with crew, issues, a flow, outcomes with readings and automations with runs. Capture at the sizes above with Playwright, crop to the subject and keep the file names.

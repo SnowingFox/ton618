@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { LocalAuthProbeResult } from "@ton618/core";
+import type { LocalAuthProbeResult } from "@galaxia/core";
 import { resolveOnboardingSources } from "./onboarding-sources-model";
 
 const PROBE: LocalAuthProbeResult = {

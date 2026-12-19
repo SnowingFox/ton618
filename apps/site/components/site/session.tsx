@@ -3,7 +3,7 @@
 import * as React from "react"
 
 /**
- * Whether this browser already has a ton618 session on this origin. Asks the server the same
+ * Whether this browser already has a galaxia session on this origin. Asks the server the same
  * question the app's AuthGate does (GET /api/auth/me with the session or local-owner cookie):
  * 200 means the app would open, 401 means it would show /signin. Anything else (no server in
  * front of a static preview, network error) counts as signed out.

@@ -4,7 +4,7 @@ export const GRANTS_GROUP_COMMAND: HelpCommand = {
   name: 'grants',
   description:
     'Permission grants: which machines, threads, projects, users, or keys may use a connector account on a resource',
-  usageText: 'ton grants <list|create|delete|check|connectors|discover> [...args] [options]',
+  usageText: 'galaxia grants <list|create|delete|check|connectors|discover> [...args] [options]',
   subcommands: [
     ['grants list', 'All grants with principal, resource, actions, and expiry'],
     ['grants create --connector --principal --resource --actions [--expires-days]', 'Grant access'],
@@ -27,9 +27,9 @@ export const GRANTS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Let a machine push to one repo',
       examples: [
-        ['ton grants discover github', 'Connect the GitHub account from `gh auth`.'],
-        ['ton grants create --connector github --principal machine:3f2a --resource repo:acme/api --actions read,write', 'Grant read/write on acme/api.'],
-        ['ton grants check --connector github --principal machine:3f2a --resource repo:acme/api --action write', 'Verify it.'],
+        ['galaxia grants discover github', 'Connect the GitHub account from `gh auth`.'],
+        ['galaxia grants create --connector github --principal machine:3f2a --resource repo:acme/api --actions read,write', 'Grant read/write on acme/api.'],
+        ['galaxia grants check --connector github --principal machine:3f2a --resource repo:acme/api --action write', 'Verify it.'],
       ],
     },
   ],

@@ -100,7 +100,7 @@ func startTunnel(t *testing.T, cfg DaemonConfig) *tunnel {
 
 func TestMachineDaemonTunnelFeatures(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root, map[string]string{"repo/.ton618/setup.json": `{"format_version":1}`})
+	writeFixture(t, root, map[string]string{"repo/.galaxia/setup.json": `{"format_version":1}`})
 	frames := &frameLog{}
 	tn := startTunnel(t, DaemonConfig{
 		NodeID:          "machine-m1",
@@ -147,7 +147,7 @@ func TestMachineDaemonTunnelFeatures(t *testing.T) {
 	// read_file_abs under the root only.
 	remote := rt.(*RemoteDaemonNode)
 	ctx := context.Background()
-	data, err := remote.ReadFileAbs(ctx, filepath.Join(root, "repo/.ton618/setup.json"))
+	data, err := remote.ReadFileAbs(ctx, filepath.Join(root, "repo/.galaxia/setup.json"))
 	if err != nil || string(data) != `{"format_version":1}` {
 		t.Fatalf("ReadFileAbs = %q, %v", data, err)
 	}

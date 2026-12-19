@@ -10,8 +10,8 @@
  */
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
-import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
+import { useConnectGitHubIntegration, usePlatform } from "@galaxia/core";
+import { Button, CARD_CLASS, cn, toast } from "@galaxia/ui";
 import { useNavigation } from "../navigation";
 import { openNewThreadPalette } from "../threads/new-thread-palette";
 import { AddDeviceDialog } from "../machines/devices-section";

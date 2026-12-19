@@ -15,7 +15,7 @@ Threads keep their session across turns, so the agent remembers the conversation
 From the home screen, pick a project (or a folder on any target), choose the harness, model and effort in the composer, and send. Turn on **Start in Plan Mode** to have the agent plan first. The thread gets a title after the first message, at most six words in the language you wrote in; rename it any time and it stops changing.
 
 ```bash
-ton threads create --project my-app --harness codex --effort high \
+galaxia threads create --project my-app --harness codex --effort high \
   --message "Add rate limiting to the public API"
 ```
 
@@ -38,16 +38,16 @@ A steer waits above the composer until the harness picks it up. Until then you c
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
 ```bash
-ton threads steer abe88bb5 "Skip the UI tests for now"
-ton threads send abe88bb5 "Summarize your changes"   # steers if a turn is live
-ton threads cancel abe88bb5
+galaxia threads steer abe88bb5 "Skip the UI tests for now"
+galaxia threads send abe88bb5 "Summarize your changes"   # steers if a turn is live
+galaxia threads cancel abe88bb5
 ```
 
 Steering works on all three primary protocols. The Codex `exec` and OpenCode `run` fallbacks cannot steer; a message there waits for the turn to end.
 
 ## Read a thread's status
 
-ton618 sets the status from what the agent is doing:
+galaxia sets the status from what the agent is doing:
 
 | Status | Meaning |
 | --- | --- |
@@ -61,7 +61,7 @@ ton618 sets the status from what the agent is doing:
 
 ### Needs you
 
-The three `awaiting_*` states and `error` are what the [Fleet](/docs/agent/fleet) board collects under **Needs you**. The gate appears in a tray above the composer: approvals first, then questions, then plans. Separately, a crew thread blocked on something outside ton618, a key, access, a decision, sets its [issue](/docs/agent/issues) to `needs_you` and says what it needs.
+The three `awaiting_*` states and `error` are what the [Fleet](/docs/agent/fleet) board collects under **Needs you**. The gate appears in a tray above the composer: approvals first, then questions, then plans. Separately, a crew thread blocked on something outside galaxia, a key, access, a decision, sets its [issue](/docs/agent/issues) to `needs_you` and says what it needs.
 
 ## Ask on the side
 
@@ -69,7 +69,7 @@ A **side thread** lets you ask about a thread, or have the agent look into somet
 
 <Screenshot src="side-thread.webp" alt="A crew thread with a side thread open in the workspace panel: its own transcript and a composer whose harness reads Read-only" />
 
-- **Read-only.** A side thread can read and search the code, but it can't edit files, commit or push. ton618 enforces this on the server for every harness, and turns down any approval it would need. The main thread's files stay as they are.
+- **Read-only.** A side thread can read and search the code, but it can't edit files, commit or push. galaxia enforces this on the server for every harness, and turns down any approval it would need. The main thread's files stay as they are.
 - **Same context.** Its first turn starts with the main thread's conversation, and every turn runs on the main thread's device, folder and worktree, with the main thread's harness. The harness is locked and the composer shows a *Read-only* hint in its place.
 - **Its own conversation.** It has the full composer: pick another model or effort, attach files and images, and send follow-ups; it remembers its own turns.
 - **Several at once.** Each side thread is its own panel tab, so you can keep several open and come back to them. `/side` inside a side thread opens another one.
@@ -82,26 +82,26 @@ The ring next to the model in the composer shows how full the context window is.
 **Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle.
 
 ```bash
-ton threads compact abe88bb5
+galaxia threads compact abe88bb5
 ```
 
 ## Branches and worktrees
 
 Each thread can run on its own branch in its own linked git worktree, so parallel agents never collide. Choose a branch and *worktree* when you create the thread, or move it later from the branch menu in the composer footer. Moving a thread takes effect from its next turn.
 
-ton618 watches git and picks up changes made outside it, by an agent running `git` or by you in a terminal. The **Changes** tab reviews uncommitted diffs file by file, unified or split.
+galaxia watches git and picks up changes made outside it, by an agent running `git` or by you in a terminal. The **Changes** tab reviews uncommitted diffs file by file, unified or split.
 
 <Screenshot src="diff-dark.webp" alt="Dark mode: the Changes tab reviewing an uncommitted diff on a feature branch" caption="The Changes tab, in dark mode." />
 
-Agents manage their own checkout with `ton worktree`:
+Agents manage their own checkout with `galaxia worktree`:
 
 ```bash
-ton wt current                          # where am I: branch, worktree, dirty
-ton wt create feat/login --base main    # new worktree; this thread moves into it
-ton wt list                             # every worktree and the threads in it
+galaxia wt current                          # where am I: branch, worktree, dirty
+galaxia wt create feat/login --base main    # new worktree; this thread moves into it
+galaxia wt list                             # every worktree and the threads in it
 ```
 
-Worktrees live under `~/.ton618/worktrees` by default (`TON618_WORKTREE_ROOT`). See [`ton worktree`](/docs/cli/worktree).
+Worktrees live under `~/.galaxia/worktrees` by default (`GALAXIA_WORKTREE_ROOT`). See [`galaxia worktree`](/docs/cli/worktree).
 
 ## Organize threads
 
@@ -112,10 +112,10 @@ Threads in a team workspace are visible to the workspace by default; mark one **
 ## From the CLI
 
 ```bash
-ton threads list --status running
-ton threads show abe88bb5 --blocks --tail 20   # recent tool calls, gates, tasks
-ton threads watch abe88bb5 --wait-timeout 300  # block until it stops running
-ton threads whoami                             # inside an agent: who and where am I
+galaxia threads list --status running
+galaxia threads show abe88bb5 --blocks --tail 20   # recent tool calls, gates, tasks
+galaxia threads watch abe88bb5 --wait-timeout 300  # block until it stops running
+galaxia threads whoami                             # inside an agent: who and where am I
 ```
 
-Thread ids accept any unambiguous prefix, and `me` means the current thread (`$TON618_THREAD_ID`). Full reference: [`ton threads`](/docs/cli/threads).
+Thread ids accept any unambiguous prefix, and `me` means the current thread (`$GALAXIA_THREAD_ID`). Full reference: [`galaxia threads`](/docs/cli/threads).

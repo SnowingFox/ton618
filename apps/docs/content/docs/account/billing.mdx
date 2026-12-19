@@ -4,7 +4,7 @@ description: Plans, included machine minutes and model credits, the balance, usa
 icon: CreditCard
 ---
 
-Billing covers two things ton618 provides itself: **cloud machine time** and **platform model credits** (the [official gateway](/docs/get-started/models#official-gateway)). Your own subscriptions and API keys are billed by their providers and cost nothing on ton618.
+Billing covers two things galaxia provides itself: **cloud machine time** and **platform model credits** (the [official gateway](/docs/get-started/models#official-gateway)). Your own subscriptions and API keys are billed by their providers and cost nothing on galaxia.
 
 ## Plans
 
@@ -29,12 +29,12 @@ The **balance** is prepaid credit in dollars. When included allowances and the b
 **Settings → Billing**: plan and allowances, credits and top-up, the out-of-credits policy, and the ledger. **Settings → Usage & Quotas** breaks spend down by day, model, machine and turn.
 
 ```bash
-ton billing                                # plan, period, minutes and credits used, balance
-ton billing plans                          # plans (* = current)
-ton billing usage --group-by machine       # or day, model, thread, member
-ton billing ledger --limit 20              # append-only ledger, newest first
-ton billing topup 25 --note "December"     # server operator only: a manual grant, no payment
-ton billing plan pro                       # server operator only
+galaxia billing                                # plan, period, minutes and credits used, balance
+galaxia billing plans                          # plans (* = current)
+galaxia billing usage --group-by machine       # or day, model, thread, member
+galaxia billing ledger --limit 20              # append-only ledger, newest first
+galaxia billing topup 25 --note "December"     # server operator only: a manual grant, no payment
+galaxia billing plan pro                       # server operator only
 ```
 
 Amounts are integer micro-dollars on the wire and print as dollars.
@@ -45,6 +45,6 @@ Credits and paid plans are only granted after a verified payment. With `STRIPE_S
 
 Without Stripe, checkout returns `503 billing_unavailable` and Settings → Billing says payments aren't set up. Moving to Free still works.
 
-Manual grants (`/api/admin/billing/topup`, `/api/admin/billing/plan`, `ton billing topup|plan`) and turning on `allow_overdraft` are for the server operator only: the local owner in local mode, or the user in `TON618_OFFICIAL_OWNER_USER_ID` in jwt mode. A workspace owner or admin can't grant credits to their own workspace.
+Manual grants (`/api/admin/billing/topup`, `/api/admin/billing/plan`, `galaxia billing topup|plan`) and turning on `allow_overdraft` are for the server operator only: the local owner in local mode, or the user in `GALAXIA_OFFICIAL_OWNER_USER_ID` in jwt mode. A workspace owner or admin can't grant credits to their own workspace.
 
-For local development without Stripe, `TON618_BILLING_INSTANT_TOPUP=1` makes checkout grant immediately. The server ignores it, and logs a warning, when `TON618_ENV=production`, `TON618_ADDR` binds beyond loopback or `TON618_PUBLIC_URL` is not a loopback URL.
+For local development without Stripe, `GALAXIA_BILLING_INSTANT_TOPUP=1` makes checkout grant immediately. The server ignores it, and logs a warning, when `GALAXIA_ENV=production`, `GALAXIA_ADDR` binds beyond loopback or `GALAXIA_PUBLIC_URL` is not a loopback URL.

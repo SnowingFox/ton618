@@ -259,7 +259,7 @@ func newIntegrationFixtureWith(t *testing.T, wrap func(*integrationFixture) http
 
 	box, _ := grants.NewSecretBox(bytes.Repeat([]byte{5}, 32))
 	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: srv.URL, WebBaseURL: srv.URL,
-		App: &githubapp.StaticApp{AppID: 4242, Slug: "ton618-env", ClientID: "Iv1.env", ClientSecret: "env-secret",
+		App: &githubapp.StaticApp{AppID: 4242, Slug: "galaxia-env", ClientID: "Iv1.env", ClientSecret: "env-secret",
 			PrivateKeyPEM: pemText, WebhookSecret: f.webhook}})
 
 	cfg := config.Load()
@@ -286,7 +286,7 @@ func (f *integrationFixture) do(method, path, body, cookie string, extra ...*htt
 	}
 	req := httptest.NewRequest(method, path, rd)
 	req.RemoteAddr = "203.0.113.7:4000"
-	req.Host = "ton618.example.com"
+	req.Host = "galaxia.example.com"
 	req.Header.Set("Origin", "http://localhost:5178")
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -302,7 +302,7 @@ func (f *integrationFixture) do(method, path, body, cookie string, extra ...*htt
 	return rec
 }
 
-// browser is one person's browser: their ton618 session plus the cookies the server set on it
+// browser is one person's browser: their galaxia session plus the cookies the server set on it
 // during a round trip (the OAuth binding cookie).
 type browser struct {
 	session string
@@ -477,7 +477,7 @@ func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
 	// Now connected, connect opens the app's install page (state carried through).
 	handoff, intent := f.startConnect(f.alice, `{}`)
 	installURL := f.handoff(ab, handoff)
-	if intent != "install" || !strings.HasSuffix(installURL.Path, "/apps/ton618-env/installations/new") {
+	if intent != "install" || !strings.HasSuffix(installURL.Path, "/apps/galaxia-env/installations/new") {
 		t.Fatalf("install url: %s %s", intent, installURL)
 	}
 	// The install round trip (setup URL) links again through alice's token only.
@@ -625,7 +625,7 @@ func TestIntegrationsGitHubInstallAfterAuthorizeAndEnvApp(t *testing.T) {
 	}
 	rec := f.authorize(ab, "alice-gh", u.Query().Get("state"), u.Query().Get("code_challenge"), "")
 	next := rec.Header().Get("Location")
-	if rec.Code != http.StatusFound || !strings.Contains(next, "/apps/ton618-env/installations/new?state=") {
+	if rec.Code != http.StatusFound || !strings.Contains(next, "/apps/galaxia-env/installations/new?state=") {
 		t.Fatalf("continue to install: %d %s", rec.Code, next)
 	}
 	// Back from the install page in the same browser: the flow returns where it started.

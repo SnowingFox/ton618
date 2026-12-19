@@ -19,7 +19,7 @@ func TestDeriveIssuePrefix(t *testing.T) {
 		name string
 		want string
 	}{
-		{"ton618", "TON"},
+		{"galaxia", "GAL"},
 		{"Backend", "BAC"},
 		{"my-app", "MYAP"},
 		{"Code Review Bot", "CRB"},
@@ -48,7 +48,7 @@ func TestDeriveIssuePrefix(t *testing.T) {
 func TestValidateIssuePrefix(t *testing.T) {
 	valid := map[string]string{
 		"TON":      "TON",
-		"ton":      "TON",
+		"galaxia":  "GALAXIA",
 		"  ab12  ": "AB12",
 		"PRJ":      "PRJ",
 		"A1":       "A1",

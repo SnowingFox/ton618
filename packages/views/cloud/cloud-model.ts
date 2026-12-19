@@ -5,8 +5,8 @@ import type {
   CloudSandboxStateFilter,
   CloudSize,
   CloudUsage,
-} from "@ton618/core";
-import { formatDuration } from "@ton618/ui";
+} from "@galaxia/core";
+import { formatDuration } from "@galaxia/ui";
 
 /**
  * Pure view model for Cloud (TON-204): sandbox state chips, live run time, cost, the lifecycle

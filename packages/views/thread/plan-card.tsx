@@ -12,8 +12,8 @@ import {
   useDecidePlan,
   type PlanBlock,
   type PlanStatus,
-} from "@ton618/core";
-import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { Badge, Button, Markdown, Textarea, cn, toast } from "@galaxia/ui";
 import { showPlanDecisionError } from "./plan-decision";
 import {
   hasLeadingPlanToken,

@@ -8,8 +8,8 @@ import type {
   Percentiles,
   TelemetryEvent,
   TraceSpan,
-} from '@ton618/core/protocol';
-import type { AdminRange } from '@ton618/core/api';
+} from '@galaxia/core/protocol';
+import type { AdminRange } from '@galaxia/core/api';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -21,7 +21,7 @@ import { SilentError } from '../errors';
 import {
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import {
   formatMachineStatusCounts,
@@ -55,7 +55,7 @@ export type AdminCommandOptions = GlobalCliOptions & {
   apiKey?: string | number;
 };
 
-const USAGE = 'ton admin <overview|runs|trace|events|stability|gateway|audit> [...args]';
+const USAGE = 'galaxia admin <overview|runs|trace|events|stability|gateway|audit> [...args]';
 const RANGES: readonly AdminRange[] = ['24h', '7d', '30d'];
 const SEVERITIES = ['info', 'warn', 'error'] as const;
 
@@ -123,7 +123,7 @@ export const formatAdminRunsText = (runs: AdminRun[], colorize: boolean, now: Da
       ]),
       colorize
     ),
-    'Trace a run with `ton admin trace <turnId>`.',
+    'Trace a run with `galaxia admin trace <turnId>`.',
   ].join('\n');
 };
 
@@ -351,7 +351,7 @@ export const formatAuditLogText = (entries: AuditLogEntry[], colorize: boolean, 
 export const runAdminCommand = async (
   args: string[],
   options: AdminCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -386,9 +386,9 @@ export const runAdminCommand = async (
 
       case 'trace': {
         const turnId = optString(rest[0]);
-        if (!turnId) throw new SilentError('Usage: ton admin trace <turnId>');
+        if (!turnId) throw new SilentError('Usage: galaxia admin trace <turnId>');
         const trace = await withApiHints(
-          { feature: 'admin observability', noun: 'run', ref: turnId, listCommand: 'ton admin runs' },
+          { feature: 'admin observability', noun: 'run', ref: turnId, listCommand: 'galaxia admin runs' },
           () => client.getAdminTrace(turnId)
         );
         if (json) {
@@ -456,7 +456,7 @@ export const runAdminCommand = async (
   });
 };
 
-export const registerAdminCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerAdminCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('admin [...args]', 'Workspace observability: overview, runs, traces, events, audit')
     .usage(USAGE)

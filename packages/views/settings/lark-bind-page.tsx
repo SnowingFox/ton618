@@ -8,18 +8,18 @@ import {
   useLarkBindVerifyPoll,
   useStartLarkBindVerify,
   type LarkBindVerify,
-} from "@ton618/core";
-import { Button, DotGridLoader, LarkLogo, PixelIllustration, Skeleton, TextShimmer, Ton618Mark, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, LarkLogo, PixelIllustration, Skeleton, TextShimmer, GalaxiaMark, cn } from "@galaxia/ui";
 import { SuccessCheck } from "./connectors/lark-qr-setup";
 import { BARE_PANEL_CLASS, BareRouteBackdrop } from "../onboarding/bare-route-chrome";
 import { larkBindBotName, larkBindRetryText, larkBindView, type LarkBindView } from "./lark-bind-model";
 
 /**
  * /lark/bind?token=…: a Feishu/Lark user who messaged a bot before linking their account lands
- * here (after signing in to ton618). The link alone proves nothing about who opened it, so the
+ * here (after signing in to galaxia). The link alone proves nothing about who opened it, so the
  * page asks them to confirm with Feishu/Lark for the bot's own app; the server goes on only when
  * Feishu names the person the link was sent to (TON-131), and the member then confirms linking
- * that Feishu account to their own ton618 account. Once linked, the message that triggered the
+ * that Feishu account to their own galaxia account. Once linked, the message that triggered the
  * link is delivered to the bot.
  *
  * One centered card per state, one primary action. The page never shows the held message, the
@@ -67,7 +67,7 @@ export function LarkBindPage(): React.JSX.Element {
       <BareRouteBackdrop />
       <div data-slot="lark-bind" data-state={view?.kind ?? "loading"} className={cn(BARE_PANEL_CLASS, "relative z-10 max-w-[400px] gap-6 px-6 pt-7 pb-6 sm:px-7")}>
         <div className="flex items-center justify-center gap-2.5" aria-hidden="true">
-          <Ton618Mark size={28} />
+          <GalaxiaMark size={28} />
           <span className="h-px w-5 bg-border-3" />
           <span className="grid size-7 place-items-center rounded-md bg-secondary">
             <LarkLogo size={16} />
@@ -163,13 +163,13 @@ function BindBody({
   switch (view.kind) {
     case "missing":
       return (
-        <Outcome art={<PixelIllustration name="error" cell={3} />} title="This link is incomplete" action="Go to ton618" onAction={onDone}>
+        <Outcome art={<PixelIllustration name="error" cell={3} />} title="This link is incomplete" action="Go to galaxia" onAction={onDone}>
           Open the full link the bot sent you.
         </Outcome>
       );
     case "invalid":
       return (
-        <Outcome art={<PixelIllustration name="error" cell={3} />} title="This link doesn't work" action="Go to ton618" onAction={onDone}>
+        <Outcome art={<PixelIllustration name="error" cell={3} />} title="This link doesn't work" action="Go to galaxia" onAction={onDone}>
           {view.message}
         </Outcome>
       );
@@ -179,7 +179,7 @@ function BindBody({
         <Outcome
           art={<PixelIllustration name="chat" cell={3} />}
           title={view.kind === "used" ? "This link was already used" : "This link has expired"}
-          action="Go to ton618"
+          action="Go to galaxia"
           onAction={onDone}
         >
           Message the bot again for a new one.
@@ -187,7 +187,7 @@ function BindBody({
       );
     case "not_member":
       return (
-        <Outcome art={<PixelIllustration name="chat" cell={3} />} title="You're not in this workspace" action="Go to ton618" onAction={onDone}>
+        <Outcome art={<PixelIllustration name="chat" cell={3} />} title="You're not in this workspace" action="Go to galaxia" onAction={onDone}>
           Ask an admin to invite you, then open the link again.
         </Outcome>
       );
@@ -196,7 +196,7 @@ function BindBody({
         <Outcome
           art={<SuccessCheck size={52} />}
           title="You're linked"
-          action={view.botId ? `Open ${larkBindBotName(view)}` : "Go to ton618"}
+          action={view.botId ? `Open ${larkBindBotName(view)}` : "Go to galaxia"}
           onAction={onDone}
           primary
         >
@@ -268,13 +268,13 @@ function BindBody({
       const { verify } = view;
       return (
         <div className="flex flex-col gap-5">
-          <Heading title="Link this account?">{`${view.cloud} confirmed it's you. Messages from it will run as your ton618 account.`}</Heading>
+          <Heading title="Link this account?">{`${view.cloud} confirmed it's you. Messages from it will run as your galaxia account.`}</Heading>
           <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] bg-secondary/45">
             <IdentityRow label={view.cloud}>
               <span className="truncate font-medium text-foreground">{verify.larkName || `Your ${view.cloud} account`}</span>
             </IdentityRow>
             <IdentityRow label="Runs as">
-              <span className="truncate font-medium text-foreground">{verify.account || "Your ton618 account"}</span>
+              <span className="truncate font-medium text-foreground">{verify.account || "Your galaxia account"}</span>
             </IdentityRow>
           </div>
           {error && (

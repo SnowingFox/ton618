@@ -26,13 +26,13 @@ func TestLocalTargetExecOnceAndStream(t *testing.T) {
 	res, err := lt.ExecOnce(ctx, target.ExecRequest{
 		Command: "printf 'hello-%s' \"$TEST_VAR\"",
 		Shell:   true,
-		Env:     map[string]string{"TEST_VAR": "ton618"},
+		Env:     map[string]string{"TEST_VAR": "galaxia"},
 		Timeout: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("ExecOnce: %v", err)
 	}
-	if res.ExitCode != 0 || res.Stdout != "hello-ton618" {
+	if res.ExitCode != 0 || res.Stdout != "hello-galaxia" {
 		t.Fatalf("unexpected ExecOnce result: %+v", res)
 	}
 
@@ -71,15 +71,15 @@ func TestLocalTargetExecOnceAndStream(t *testing.T) {
 }
 
 func TestLocalTargetStripsServerPrivateEnv(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://secret-live-db/ton618")
-	t.Setenv("TON618_INHERITED_LISTENER_FD", "3")
-	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/secret")
+	t.Setenv("DATABASE_URL", "postgres://secret-live-db/galaxia")
+	t.Setenv("GALAXIA_INHERITED_LISTENER_FD", "3")
+	t.Setenv("GALAXIA_LOCAL_SECRET_FILE", "/tmp/secret")
 
 	lt := target.NewLocalTarget(t.TempDir(), filepath.Join(t.TempDir(), "wt"), nil)
 	ctx := context.Background()
 
 	res, err := lt.ExecOnce(ctx, target.ExecRequest{
-		Command: "printf '%s|%s|%s' \"$DATABASE_URL\" \"$TON618_INHERITED_LISTENER_FD\" \"$TON618_LOCAL_SECRET_FILE\"",
+		Command: "printf '%s|%s|%s' \"$DATABASE_URL\" \"$GALAXIA_INHERITED_LISTENER_FD\" \"$GALAXIA_LOCAL_SECRET_FILE\"",
 		Shell:   true,
 		Timeout: 5 * time.Second,
 	})
@@ -133,13 +133,13 @@ func TestLocalTargetGitAndWorktreeAndListFiles(t *testing.T) {
 	runGit("config", "user.email", "test@example.com")
 	runGit("config", "user.name", "Test User")
 
-	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# ton618\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# galaxia\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit("add", "README.md")
 	runGit("commit", "-m", "initial commit")
 
-	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# ton618\nupdated\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# galaxia\nupdated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repoDir, "notes.txt"), []byte("hello\n"), 0o644); err != nil {
@@ -214,9 +214,9 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 	devDir := filepath.Join(fakeHome, "dev")
 	projDir := filepath.Join(fakeHome, "projects")
 	plainDir := filepath.Join(devDir, "aaa-notes")
-	repoAlpha := filepath.Join(devDir, "ton618-alpha")
+	repoAlpha := filepath.Join(devDir, "galaxia-alpha")
 	nestedGroup := filepath.Join(devDir, "org")
-	nestedRepo := filepath.Join(nestedGroup, "ton-nested")
+	nestedRepo := filepath.Join(nestedGroup, "galaxia-nested")
 	originBare := filepath.Join(t.TempDir(), "origin.git")
 
 	for _, d := range []string{plainDir, repoAlpha, nestedRepo, projDir} {
@@ -285,24 +285,24 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 	}
 	foundAlpha, foundNested := false, false
 	for _, d := range defaultDirs {
-		if d.Name == "ton618-alpha" && d.IsGitRepo && d.CurrentBranch == "feat/ui-picker" {
+		if d.Name == "galaxia-alpha" && d.IsGitRepo && d.CurrentBranch == "feat/ui-picker" {
 			foundAlpha = true
 		}
-		if d.Name == "ton-nested" && d.IsGitRepo && d.CurrentBranch == "develop" {
+		if d.Name == "galaxia-nested" && d.IsGitRepo && d.CurrentBranch == "develop" {
 			foundNested = true
 		}
 	}
 	if !foundAlpha || !foundNested {
-		t.Fatalf("expected ton618-alpha (feat/ui-picker) and ton-nested (develop) in %+v", defaultDirs)
+		t.Fatalf("expected galaxia-alpha (feat/ui-picker) and galaxia-nested (develop) in %+v", defaultDirs)
 	}
 
 	// 2. Path prefix query with `~/`: lists siblings matching basename case-insensitively.
-	tildeDirs, err := lt.ListDirs(ctx, "~/dev/TON", 10)
+	tildeDirs, err := lt.ListDirs(ctx, "~/dev/GAL", 10)
 	if err != nil {
-		t.Fatalf("ListDirs ~/dev/TON: %v", err)
+		t.Fatalf("ListDirs ~/dev/GAL: %v", err)
 	}
-	if len(tildeDirs) != 1 || tildeDirs[0].Name != "ton618-alpha" || !tildeDirs[0].IsGitRepo {
-		t.Fatalf("expected [ton618-alpha] for ~/dev/TON, got %+v", tildeDirs)
+	if len(tildeDirs) != 1 || tildeDirs[0].Name != "galaxia-alpha" || !tildeDirs[0].IsGitRepo {
+		t.Fatalf("expected [galaxia-alpha] for ~/dev/GAL, got %+v", tildeDirs)
 	}
 
 	// 3. Trailing slash path query: lists direct children of directory.
@@ -313,17 +313,17 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 	if len(childDirs) != 3 {
 		t.Fatalf("expected 3 direct children of devDir, got %+v", childDirs)
 	}
-	if !childDirs[0].IsGitRepo || childDirs[0].Name != "ton618-alpha" {
+	if !childDirs[0].IsGitRepo || childDirs[0].Name != "galaxia-alpha" {
 		t.Fatalf("expected git repo first among children, got %+v", childDirs)
 	}
 
 	// 4. Bare keyword query: searches $HOME/dev and $HOME up to depth 2.
-	kwDirs, err := lt.ListDirs(ctx, "ton", 10)
+	kwDirs, err := lt.ListDirs(ctx, "galaxia", 10)
 	if err != nil {
 		t.Fatalf("ListDirs keyword: %v", err)
 	}
 	if len(kwDirs) != 2 {
-		t.Fatalf("expected 2 matches for keyword 'ton', got %+v", kwDirs)
+		t.Fatalf("expected 2 matches for keyword 'galaxia', got %+v", kwDirs)
 	}
 
 	// 5. ListBranches: returns current branch and deduplicated local + origin branches without HEAD.
@@ -363,18 +363,18 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 	}
 }
 
-// TON-127: every TON618_* secret of the server/daemon process stays out of target commands, not
-// only the fixed list; a turn's own TON618_TOKEN still arrives through the request's Env.
-func TestLocalTargetStripsTon618Secrets(t *testing.T) {
-	for _, k := range []string{"TON618_SECRET_KEY", "TON618_GITHUB_APP_PRIVATE_KEY", "TON618_SMTP_PASS", "TON618_SETUP_KEY", "TON618_R2_SECRET_ACCESS_KEY", "STRIPE_SECRET_KEY", "TON618_TOKEN"} {
+// TON-127: every GALAXIA_* secret of the server/daemon process stays out of target commands, not
+// only the fixed list; a turn's own GALAXIA_TOKEN still arrives through the request's Env.
+func TestLocalTargetStripsGalaxiaSecrets(t *testing.T) {
+	for _, k := range []string{"GALAXIA_SECRET_KEY", "GALAXIA_GITHUB_APP_PRIVATE_KEY", "GALAXIA_SMTP_PASS", "GALAXIA_SETUP_KEY", "GALAXIA_R2_SECRET_ACCESS_KEY", "STRIPE_SECRET_KEY", "GALAXIA_TOKEN"} {
 		t.Setenv(k, "leak-"+k)
 	}
-	t.Setenv("TON618_API_URL", "http://keep")
+	t.Setenv("GALAXIA_API_URL", "http://keep")
 	lt := target.NewLocalTarget(t.TempDir(), filepath.Join(t.TempDir(), "wt"), nil)
 	res, err := lt.ExecOnce(context.Background(), target.ExecRequest{
-		Command: `env | grep -E '^(TON618_|STRIPE_)' | sort | tr '\n' ' '`,
+		Command: `env | grep -E '^(GALAXIA_|STRIPE_)' | sort | tr '\n' ' '`,
 		Shell:   true,
-		Env:     map[string]string{"TON618_TOKEN": "turn-token"},
+		Env:     map[string]string{"GALAXIA_TOKEN": "turn-token"},
 		Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -383,7 +383,7 @@ func TestLocalTargetStripsTon618Secrets(t *testing.T) {
 	if strings.Contains(res.Stdout, "leak-") {
 		t.Fatalf("server secrets reached the target command: %s", res.Stdout)
 	}
-	if !strings.Contains(res.Stdout, "TON618_API_URL=http://keep") || !strings.Contains(res.Stdout, "TON618_TOKEN=turn-token") {
+	if !strings.Contains(res.Stdout, "GALAXIA_API_URL=http://keep") || !strings.Contains(res.Stdout, "GALAXIA_TOKEN=turn-token") {
 		t.Fatalf("non-secret / explicit env lost: %s", res.Stdout)
 	}
 }

@@ -27,7 +27,7 @@ var (
 	ErrGrantNotFound = errors.New("grant not found")
 )
 
-// ConnectorInfo describes a connector and its accounts (JSON: @ton618/core/protocol
+// ConnectorInfo describes a connector and its accounts (JSON: @galaxia/core/protocol
 // ConnectorInfo).
 type ConnectorInfo struct {
 	ID           ConnectorID `json:"id"`

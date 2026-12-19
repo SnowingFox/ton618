@@ -1,4 +1,4 @@
-import type { Thread } from "@ton618/core";
+import type { Thread } from "@galaxia/core";
 
 /** A live checkout phase older than this is stale (e.g. server restarted mid-clone). */
 export const CHECKOUT_STALE_MS = 30 * 60_000;

@@ -116,7 +116,7 @@ type listenerFixture struct {
 	byokTurn      string // ton_tt_, a BYOK route
 	routelessTurn string // ton_tt_, no route (ton CLI credential)
 	nodeTok       string // ton_nt_, machine-m1 generation 1
-	localSecret   string // ton_ls_
+	localSecret   string // galaxia_ls_
 }
 
 func newListenerFixture(t *testing.T) *listenerFixture {
@@ -253,7 +253,7 @@ func TestMainListenerRejectsContainerHosts(t *testing.T) {
 		{"[::1]:8661", "", 200},                    // IPv6 loopback
 		{"host.docker.internal:8661", "", 401},     // container using the documented name
 		{"192.168.5.2:8661", "", 401},              // container using the Colima gateway IP
-		{"ton618.example.com", "", 401},            // tunnel / reverse proxy on this computer
+		{"galaxia.example.com", "", 401},           // tunnel / reverse proxy on this computer
 		{"host.docker.internal:8661", "READ", 200}, // tokens work everywhere
 	} {
 		tok := map[string]string{"READ": f.readKey}[tc.token]
@@ -266,7 +266,7 @@ func TestMainListenerRejectsContainerHosts(t *testing.T) {
 	}
 }
 
-// TON618_LOCAL_TRUST=secret (default with machines): a container that guesses the main port and
+// GALAXIA_LOCAL_TRUST=secret (default with machines): a container that guesses the main port and
 // forges `Host: 127.0.0.1` gets 401; the local secret (CLI/desktop bearer, browser cookie) is
 // the owner; the secret is refused on the machine listener.
 func TestMainListenerSecretTrust(t *testing.T) {
@@ -280,7 +280,7 @@ func TestMainListenerSecretTrust(t *testing.T) {
 		{"forged localhost", "localhost:8661", "", false, 401},
 		{"bearer secret", "127.0.0.1:8661", f.localSecret, false, 200},
 		{"cookie secret", "127.0.0.1:5178", "", true, 200},
-		{"wrong secret", "127.0.0.1:8661", "ton_ls_wrong", false, 401},
+		{"wrong secret", "127.0.0.1:8661", "galaxia_ls_wrong", false, 401},
 	} {
 		req := httptest.NewRequest("GET", "/api/auth/whoami", nil)
 		req.RemoteAddr = "127.0.0.1:40000"

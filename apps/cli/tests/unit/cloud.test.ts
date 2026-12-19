@@ -4,10 +4,10 @@ import type {
   CloudProjectSnapshots,
   CloudSandbox,
   CloudSandboxDetail,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import { runCli } from '../../src/cli/app';
 import { parseSince } from '../../src/commands/cloud';
-import { apiError, plain, ton } from './cloud-fixtures';
+import { apiError, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime, type MockRouteHandler } from './helpers';
 
 const SBX_RUN = 'sbx_aaaa1111bbbb2222cccc3333';
@@ -203,10 +203,10 @@ const handler: MockRouteHandler = ({ method, path, query, body }) => {
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
 };
 
-describe('ton cloud', () => {
+describe('galaxia cloud', () => {
   test('availability names the provider and service, running count, sizes and the idle policy', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Cloud: on · E2B · default');
     expect(text).toContain('default (up) · backup (down)');
@@ -217,7 +217,7 @@ describe('ton cloud', () => {
     expect(text).toContain('pause: files only');
 
     output.stdout = '';
-    expect(await runCli(ton('sandbox', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('sandbox', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(config);
   });
 
@@ -225,13 +225,13 @@ describe('ton cloud', () => {
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/cloud' ? { body: { ...config, enabled: false, services: [], provider: undefined } } : { status: 404, body: {} }
     );
-    expect(await runCli(ton('cloud'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Cloud: off');
   });
 
   test('list shows state, thread, service, cost and request id; filters map to the contract query', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'list'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'list'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Cloud sandboxes (2):');
     expect(text).toMatch(/ID\s+STATE\s+THREAD\s+PROJECT\s+SERVICE\s+SIZE\s+RAN\s+COST\s+WHEN\s+REQUEST ID/);
@@ -241,7 +241,7 @@ describe('ton cloud', () => {
 
     requests.length = 0;
     expect(
-      await runCli(ton('cloud', 'list', '--state', 'running,paused', '--thread', 'TH-12', '--project', 'web', '--since', '7d', '--limit', '20'), '/repo', runtime)
+      await runCli(galaxia('cloud', 'list', '--state', 'running,paused', '--thread', 'TH-12', '--project', 'web', '--since', '7d', '--limit', '20'), '/repo', runtime)
     ).toBe(0);
     const list = requests.find((r) => r.path === '/api/cloud/sandboxes')!;
     const q = new URLSearchParams(list.query);
@@ -251,13 +251,13 @@ describe('ton cloud', () => {
     expect(q.get('from')).toBe('2026-12-03T00:00:00.000Z');
     expect(q.get('limit')).toBe('20');
 
-    expect(await runCli(ton('cloud', 'list', '--state', 'sleeping'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'list', '--state', 'sleeping'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--state must be one of');
   });
 
   test('show resolves sbx ids, prefixes, request ids and threads; prints the timeline with request ids', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'show', 'TH-12'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'show', 'TH-12'), '/repo', runtime)).toBe(0);
     let text = plain(output.stdout);
     expect(text).toContain(`Sandbox ${SBX_RUN} (thread TH-12 "Fix login")`);
     expect(text).toContain(`E2B · default · ${REQ_RUN}`);
@@ -267,53 +267,53 @@ describe('ton cloud', () => {
     expect(text).toContain('provider prov-77');
 
     output.stdout = '';
-    expect(await runCli(ton('cloud', 'show', REQ_END), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'show', REQ_END), '/repo', runtime)).toBe(0);
     text = plain(output.stdout);
     expect(text).toContain(`Sandbox ${SBX_END}`);
     expect(text).toContain('ended (idle)');
     expect(text).toContain('Ended when idle');
 
     output.stdout = '';
-    expect(await runCli(ton('cloud', 'show', 'sbx_aaaa1', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'show', 'sbx_aaaa1', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).sandbox.id).toBe(SBX_RUN);
 
-    expect(await runCli(ton('cloud', 'show', 'sbx_aaaa'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'show', 'sbx_aaaa'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('Ambiguous sandbox "sbx_aaaa"');
-    expect(await runCli(ton('cloud', 'show', 'req_nope'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'show', 'req_nope'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('No sandbox of yours has request id "req_nope"');
   });
 
   test('inside a thread, show with no ref means me', async () => {
-    const { runtime, output } = createTestRuntime(handler, { env: { TON618_THREAD_ID: THREAD } });
-    expect(await runCli(ton('cloud', 'show'), '/repo', runtime)).toBe(0);
+    const { runtime, output } = createTestRuntime(handler, { env: { GALAXIA_THREAD_ID: THREAD } });
+    expect(await runCli(galaxia('cloud', 'show'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain(`Sandbox ${SBX_RUN}`);
   });
 
   test('kill needs --yes without a TTY and posts to the live sandbox', async () => {
     const ai = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'kill', 'TH-12', '--ai'), '/repo', ai.runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'kill', 'TH-12', '--ai'), '/repo', ai.runtime)).toBe(1);
     expect(ai.output.stderr).toContain('without --yes');
     expect(ai.requests.some((r) => r.method === 'POST')).toBe(false);
 
     const yes = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'kill', 'TH-12', '--yes'), '/repo', yes.runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'kill', 'TH-12', '--yes'), '/repo', yes.runtime)).toBe(0);
     expect(yes.requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/cloud/sandboxes/${SBX_RUN}/kill` });
     expect(plain(yes.output.stdout)).toContain(`Ending sandbox ${SBX_RUN} (E2B · default · ${REQ_RUN})`);
   });
 
   test('extend posts {minutes} and validates the range', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'extend', SBX_RUN, '--minutes', '90'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'extend', SBX_RUN, '--minutes', '90'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/cloud/sandboxes/${SBX_RUN}/timeout`, body: { minutes: 90 } });
     expect(plain(output.stdout)).toContain('stays up until 2026-12-10T01:30:00Z (in 1h 30m 0s)');
 
-    expect(await runCli(ton('cloud', 'extend', SBX_RUN, '--minutes', '500'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'extend', SBX_RUN, '--minutes', '500'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('--minutes must be a whole number 1..240');
   });
 
   test('logs prints levels and passes --level', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'logs', SBX_RUN, '--level', 'warn'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'logs', SBX_RUN, '--level', 'warn'), '/repo', runtime)).toBe(0);
     expect(new URLSearchParams(requests.at(-1)!.query).get('level')).toBe('warn');
     const text = plain(output.stdout);
     expect(text).toContain('2026-12-09T23:41:00Z  warn   startup dev not ready');
@@ -333,7 +333,7 @@ describe('ton cloud', () => {
       }
       return handler(req);
     });
-    expect(await runCli(ton('cloud', 'logs', SBX_RUN, '-f'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'logs', SBX_RUN, '-f'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text.match(/daemon connected/g)).toHaveLength(1);
     expect(text.match(/turn ended/g)).toHaveLength(1);
@@ -342,7 +342,7 @@ describe('ton cloud', () => {
 
   test('snapshot lists branches with expiry and the failing build log; rebuild posts the branch', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('cloud', 'snapshot', 'web'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'snapshot', 'web'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Cloud snapshots for project web (github.com/acme/web)');
     expect(text).toMatch(/main \*\s+ready\s+a1b2c3d\s+2h ago\s+19m ago\s+in 6d 23h 40m 1s\s+E2B · default\s+1\.0 GB/);
@@ -350,7 +350,7 @@ describe('ton cloud', () => {
     expect(text).toContain('Build log (feat/pnpm, last 3 lines):');
     expect(text).toContain('ERR_PNPM exit 1');
 
-    expect(await runCli(ton('cloud', 'snapshot', 'rebuild', 'web', '--branch', 'feat/pnpm'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'snapshot', 'rebuild', 'web', '--branch', 'feat/pnpm'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
       path: '/api/projects/proj-web/cloud-snapshots/rebuild',
@@ -363,11 +363,11 @@ describe('ton cloud', () => {
     const credits = createTestRuntime((req) =>
       req.path === `/api/cloud/sandboxes/${SBX_RUN}/timeout` ? apiError(402, 'out_of_credits', 'no credits left') : handler(req)
     );
-    expect(await runCli(ton('cloud', 'extend', SBX_RUN), '/repo', credits.runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud', 'extend', SBX_RUN), '/repo', credits.runtime)).toBe(1);
     expect(credits.output.stderr).toContain('Out of credits');
 
     const old = createTestRuntime(() => ({ status: 404, body: { code: 'not_found', error: 'endpoint not found' } }));
-    expect(await runCli(ton('cloud'), '/repo', old.runtime)).toBe(1);
+    expect(await runCli(galaxia('cloud'), '/repo', old.runtime)).toBe(1);
     expect(old.output.stderr).toContain('no cloud sandboxes API');
   });
 
@@ -381,13 +381,13 @@ describe('ton cloud', () => {
       return handler(req);
     };
     const { runtime, output } = createTestRuntime(sized);
-    expect(await runCli(ton('cloud', 'size'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'size'), '/repo', runtime)).toBe(0);
     let text = plain(output.stdout);
     expect(text).toContain('Default cloud size: large (server default)');
-    expect(text).toContain('ton cloud size --set <id>');
+    expect(text).toContain('galaxia cloud size --set <id>');
 
     output.stdout = '';
-    expect(await runCli(ton('cloud', 'size', '--set', 'xlarge'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('cloud', 'size', '--set', 'xlarge'), '/repo', runtime)).toBe(0);
     expect(patched).toEqual({ size: 'xlarge' });
     text = plain(output.stdout);
     expect(text).toContain('Default cloud size: xlarge (workspace default)');
@@ -395,7 +395,7 @@ describe('ton cloud', () => {
 
     output.stdout = '';
     output.stderr = '';
-    expect(await runCli(ton('cloud', 'size', '--set', 'giant'), '/repo', runtime)).not.toBe(0);
+    expect(await runCli(galaxia('cloud', 'size', '--set', 'giant'), '/repo', runtime)).not.toBe(0);
     expect(plain(output.stderr + output.stdout)).toContain('Unknown size "giant"');
   });
 
@@ -406,11 +406,11 @@ describe('ton cloud', () => {
     expect(() => parseSince('yesterday', now)).toThrow('--since must look like');
   });
 
-  test('help: ton help cloud and the sandbox alias', async () => {
+  test('help: galaxia help cloud and the sandbox alias', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
-    expect(await runCli(ton('help', 'sandbox'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('help', 'sandbox'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
-    expect(text).toContain('ton cloud');
+    expect(text).toContain('galaxia cloud');
     expect(text).toContain('cloud show <sbx_id|req_id|TH-n>');
     expect(text).toContain('cloud snapshot rebuild');
     expect(text).toContain('Aliases: "sandbox", "sandboxes".');

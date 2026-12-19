@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cn, Skeleton } from "@ton618/ui";
+import { cn, Skeleton } from "@galaxia/ui";
 
 /** Width of each placeholder answer line, as a share of the column (stable, not random). */
 const TEXT_LINE_WIDTHS: readonly (readonly string[])[] = [

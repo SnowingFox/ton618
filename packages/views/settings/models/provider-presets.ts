@@ -3,7 +3,7 @@ import {
   type ProviderConfig,
   type ProviderKind,
   type ProviderWireApi,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 export type ProviderPresetGroup =
   | "subscriptions"

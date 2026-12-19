@@ -151,7 +151,7 @@ func (a *regLarkAPI) BotInfo(context.Context) (LarkBot, error) {
 		a.fails--
 		return LarkBot{}, errors.New("app not ready")
 	}
-	return LarkBot{OpenID: "ou_bot", Name: "Atlas · TON 618"}, nil
+	return LarkBot{OpenID: "ou_bot", Name: "Atlas · Galaxia"}, nil
 }
 
 const testUnit = 10 * time.Millisecond
@@ -231,7 +231,7 @@ func TestLarkRegistrationBeginDecoratesQRURL(t *testing.T) {
 	}
 	q := u.Query()
 	if u.Host != "open.feishu.cn" || q.Get("user_code") != "ABCD-EFGH" || q.Get("from") != "sdk" || q.Get("tp") != "sdk" ||
-		q.Get("source") != "go-sdk/ton618" || q.Get("name") != "Atlas · TON 618" {
+		q.Get("source") != "go-sdk/galaxia" || q.Get("name") != "Atlas · Galaxia" {
 		t.Fatalf("qr url %s", b.QRURL)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(q.Get("addons"))
@@ -282,7 +282,7 @@ func TestLarkRegistrationPendingSlowDownBrandSwitchSuccess(t *testing.T) {
 	r := newTestRegistrar(feishu, lark, api)
 	rec := &finishRecorder{}
 	v, err := r.Begin(context.Background(), LarkRegistrationRequest{
-		WorkspaceID: "ws1", UserID: "u1", BotID: "bot1", Region: LarkRegionFeishu, NamePreset: "Atlas · TON 618", Finish: rec.finish,
+		WorkspaceID: "ws1", UserID: "u1", BotID: "bot1", Region: LarkRegionFeishu, NamePreset: "Atlas · Galaxia", Finish: rec.finish,
 	})
 	if err != nil {
 		t.Fatalf("begin: %v", err)
@@ -293,7 +293,7 @@ func TestLarkRegistrationPendingSlowDownBrandSwitchSuccess(t *testing.T) {
 
 	done := waitTerminal(t, r, v.ID)
 	if done.Status != LarkRegStatusSuccess || done.ConnectorID != "conn_1" || done.AppID != "cli_new" ||
-		done.Region != LarkRegionLark || done.InstallerOpenID != "ou_installer" || done.BotName != "Atlas · TON 618" {
+		done.Region != LarkRegionLark || done.InstallerOpenID != "ou_installer" || done.BotName != "Atlas · Galaxia" {
 		t.Fatalf("final view %+v", done)
 	}
 	if done.Interval != 2*testUnit+larkRegSlowDownSec*testUnit {
@@ -450,7 +450,7 @@ func TestLarkConsoleURLAndNamePreset(t *testing.T) {
 	if got := LarkConsoleURL("lark", "cli_a"); got != "https://open.larksuite.com/app/cli_a" {
 		t.Fatal(got)
 	}
-	if LarkBotNamePreset("  ") != "TON 618" || LarkBotNamePreset("Atlas") != "Atlas · TON 618" {
+	if LarkBotNamePreset("  ") != "Galaxia" || LarkBotNamePreset("Atlas") != "Atlas · Galaxia" {
 		t.Fatal("name preset")
 	}
 }

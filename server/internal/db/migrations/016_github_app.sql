@@ -15,12 +15,12 @@ CREATE TABLE IF NOT EXISTS github_apps (
     webhook_secret_enc BYTEA,
     private_key_enc    BYTEA,
     permissions        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    base_url           TEXT NOT NULL DEFAULT '',   -- browser-facing ton618 URL the app's callbacks point at
+    base_url           TEXT NOT NULL DEFAULT '',   -- browser-facing galaxia URL the app's callbacks point at
     created_by         TEXT NOT NULL DEFAULT '',
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- A ton618 user signed in with GitHub (users.id stays the primary key; local-owner is linked
+-- A galaxia user signed in with GitHub (users.id stays the primary key; local-owner is linked
 -- to the first GitHub user who signs in).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_id BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS github_login TEXT NOT NULL DEFAULT '';
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS user_github_tokens (
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Browser sessions (cookie ton618_session). Only the sha256 of the token is stored.
+-- Browser sessions (cookie galaxia_session). Only the sha256 of the token is stored.
 CREATE TABLE IF NOT EXISTS sessions (
     id           TEXT PRIMARY KEY,
     user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -6,7 +6,7 @@ import type {
   BotIntegrations,
   Issue,
   PullRequestInfo,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /**
  * Sub-views of a connection, in order: Progress first and selected by default (TON-90), then
@@ -18,7 +18,7 @@ export const DEFAULT_INTEGRATION_VIEW: IntegrationView = INTEGRATION_VIEWS[0];
 
 /**
  * The quiet second line of a conversation row: what is running and the issues, else for a DM
- * the ton618 account the person linked (a hint; the row itself shows their Lark name).
+ * the galaxia account the person linked (a hint; the row itself shows their Lark name).
  */
 export function conversationSubtitle(
   c: Pick<IntegrationConversation, "kind" | "workingThreadCount" | "activeCrewCount" | "issueCount" | "linkedUserName">,

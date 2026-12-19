@@ -1,4 +1,4 @@
-import { Ton618ApiError } from '@ton618/core/api';
+import { GalaxiaApiError } from '@galaxia/core/api';
 import { SilentError } from '../errors';
 
 /** What the failing command was about, for actionable messages. */
@@ -9,12 +9,12 @@ export type ApiErrorContext = {
   noun?: string;
   /** The id as the user typed it, when the command addresses one resource. */
   ref?: string;
-  /** Command that lists valid ids, e.g. "ton devices list". */
+  /** Command that lists valid ids, e.g. "galaxia devices list". */
   listCommand?: string;
 };
 
 /** The SPA fallback answers unknown `/api/*` routes with this exact message. */
-const isMissingEndpoint = (error: Ton618ApiError): boolean =>
+const isMissingEndpoint = (error: GalaxiaApiError): boolean =>
   error.status === 404 &&
   (error.message === 'endpoint not found' || /failed with status 404$/.test(error.message));
 
@@ -24,19 +24,19 @@ const isMissingEndpoint = (error: Ton618ApiError): boolean =>
  * returned unchanged so the generic `API error <status>` formatting still applies.
  */
 /**
- * True when the server has no such route (an older ton618-server), as opposed to a 404 for a
+ * True when the server has no such route (an older galaxia-server), as opposed to a 404 for a
  * missing resource. Commands use it to fall back to older endpoints.
  */
 export const isMissingEndpointError = (error: unknown): boolean =>
-  error instanceof Ton618ApiError && isMissingEndpoint(error);
+  error instanceof GalaxiaApiError && isMissingEndpoint(error);
 
 export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown => {
-  if (!(error instanceof Ton618ApiError)) return error;
+  if (!(error instanceof GalaxiaApiError)) return error;
   const what = ctx.noun && ctx.ref ? `${ctx.noun} "${ctx.ref}"` : ctx.noun ?? 'resource';
 
   if (isMissingEndpoint(error)) {
     return new SilentError(
-      `This ton618-server has no ${ctx.feature} API (404 endpoint not found). Update ton618-server to a newer build, or check --api-url.`,
+      `This galaxia-server has no ${ctx.feature} API (404 endpoint not found). Update galaxia-server to a newer build, or check --api-url.`,
       { cause: error }
     );
   }
@@ -49,38 +49,38 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
   if (error.code === 'machine_asleep') {
     const ref = ctx.ref ?? '<id>';
     return new SilentError(
-      `${capitalize(what)} is asleep: ${error.message}. Wake it first: \`ton devices wake ${ref} --wait\`.`,
+      `${capitalize(what)} is asleep: ${error.message}. Wake it first: \`galaxia devices wake ${ref} --wait\`.`,
       { cause: error }
     );
   }
   if (error.code === 'out_of_credits') {
     return new SilentError(
-      `Out of credits: ${error.message}. Check \`ton billing account\`; an admin can add credits with \`ton billing topup <usd>\` or change plan with \`ton billing plan <planId>\`.`,
+      `Out of credits: ${error.message}. Check \`galaxia billing account\`; an admin can add credits with \`galaxia billing topup <usd>\` or change plan with \`galaxia billing plan <planId>\`.`,
       { cause: error }
     );
   }
   if (error.status === 402) {
     return new SilentError(
-      `Not allowed on the current plan (${error.code}): ${error.message}. Compare plans with \`ton billing plans\` and sizes with \`ton devices sizes\`.`,
+      `Not allowed on the current plan (${error.code}): ${error.message}. Compare plans with \`galaxia billing plans\` and sizes with \`galaxia devices sizes\`.`,
       { cause: error }
     );
   }
   if (error.status === 401) {
     return new SilentError(
-      `Unauthorized: ${error.message}. Pass an API key with --token <ton_sk_…> or $TON618_TOKEN.`,
+      `Unauthorized: ${error.message}. Pass an API key with --token <ton_sk_…> or $GALAXIA_TOKEN.`,
       { cause: error }
     );
   }
   if (error.status === 403) {
     return new SilentError(
-      `Permission denied: ${error.message}. Check your role and scopes with \`ton whoami\`; this needs an owner/admin key.`,
+      `Permission denied: ${error.message}. Check your role and scopes with \`galaxia whoami\`; this needs an owner/admin key.`,
       { cause: error }
     );
   }
   if (error.status === 409) {
     const check =
       ctx.noun === 'machine'
-        ? `Check its state with \`ton devices show ${ctx.ref ?? '<id>'}\` and retry.`
+        ? `Check its state with \`galaxia devices show ${ctx.ref ?? '<id>'}\` and retry.`
         : 'Re-read the current state and retry.';
     return new SilentError(`Conflict (${error.code}): ${error.message}. ${check}`, {
       cause: error,

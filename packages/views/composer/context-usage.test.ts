@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ContextCategory } from "@ton618/core";
+import type { ContextCategory } from "@galaxia/core";
 import {
   formatCompactTokenCount,
   formatContextPercent,

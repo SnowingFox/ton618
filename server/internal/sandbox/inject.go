@@ -183,7 +183,7 @@ if [ -z "$(git status --porcelain)" ]; then
   if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo clean; exit 0; fi
 else
   git add -A
-  git -c user.name="ton618" -c user.email="noreply@ton618.dev" commit -q --no-verify -m ` + q("WIP: "+message) + `
+  git -c user.name="galaxia" -c user.email="noreply@ton618.dev" commit -q --no-verify -m ` + q("WIP: "+message) + `
 fi
 git push -q -u origin "HEAD:refs/heads/$cur"
 echo "pushed $(git rev-parse HEAD)"`

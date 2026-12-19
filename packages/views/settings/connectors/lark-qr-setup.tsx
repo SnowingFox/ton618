@@ -2,14 +2,14 @@ import * as React from "react";
 import { QRCode } from "react-qr-code";
 import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import {
-  Ton618ApiError,
+  GalaxiaApiError,
   useBeginLarkRegistration,
   useCancelLarkRegistration,
   useLarkRegistration,
   type LarkDomain,
   type LarkRegistrationSession,
-} from "@ton618/core";
-import { Button, DotGridLoader, DurationRoll, Skeleton, TextShimmer, buttonVariants, cn, copyText } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, DurationRoll, Skeleton, TextShimmer, buttonVariants, cn, copyText } from "@galaxia/ui";
 import {
   larkQrPhase,
   larkRegionLabel,
@@ -55,7 +55,7 @@ export function useLarkQrSetup(): LarkQrSetup {
   const [sessionId, setSessionId] = React.useState<string>();
   const query = useLarkRegistration(sessionId);
   const session = sessionId ? query.data : undefined;
-  const lost = query.error instanceof Ton618ApiError && query.error.status === 404;
+  const lost = query.error instanceof GalaxiaApiError && query.error.status === 404;
   const now = useNow(started && session?.status === "pending");
   const phase = larkQrPhase({ started, beginError: begin.error, session, lost, now });
 
@@ -205,13 +205,13 @@ export function SuccessCheck({ size = 48, className }: { size?: number; classNam
     <span
       aria-hidden="true"
       className={cn(
-        "ton-check-pop grid shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 ring-[0.5px] ring-emerald-500/25 dark:text-emerald-400",
+        "galaxia-check-pop grid shrink-0 place-items-center rounded-full bg-emerald-500/12 text-emerald-600 ring-[0.5px] ring-emerald-500/25 dark:text-emerald-400",
         className,
       )}
       style={{ width: size, height: size }}
     >
       <svg viewBox="0 0 24 24" width={size * 0.46} height={size * 0.46} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-        <path className="ton-check-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+        <path className="galaxia-check-draw" d="M5 12.5l4.5 4.5L19 7.5" />
       </svg>
     </span>
   );

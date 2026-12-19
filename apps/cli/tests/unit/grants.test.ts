@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { ConnectorInfo, PermissionGrant } from '@ton618/core/protocol';
+import type { ConnectorInfo, PermissionGrant } from '@galaxia/core/protocol';
 import { buildCli, runCli } from '../../src/cli/app';
-import { createTonCommandRuntime } from '../../src/runtime';
-import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
+import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const THREAD = '6fabdd86-69ca-4606-944c-39e4482581d4';
@@ -85,16 +85,16 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
 };
 
-describe('ton grants', () => {
+describe('galaxia grants', () => {
   test('list renders principals compactly; --json is raw', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('grants'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('grants'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toMatch(/grant-11aa22bb\s+github\s+machine:a1b2c3d4\s+repo:acme\/api\s+read,write\s+in 7d 0h 0m 0s\s+1d ago/);
     expect(text).toMatch(/grant-11ccdd00\s+github\s+workspace\s+\*\s+read\s+never/);
 
     output.stdout = '';
-    expect(await runCli(ton('grants', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('grants', 'list', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(grants);
   });
 
@@ -102,7 +102,7 @@ describe('ton grants', () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
       await runCli(
-        ton('grants', 'create', '--connector', 'github', '--principal', 'machine:api-box', '--resource', 'repo:acme/api', '--actions', 'read,write', '--expires-days', '7'),
+        galaxia('grants', 'create', '--connector', 'github', '--principal', 'machine:api-box', '--resource', 'repo:acme/api', '--actions', 'read,write', '--expires-days', '7'),
         '/repo',
         runtime
       )
@@ -125,12 +125,12 @@ describe('ton grants', () => {
   test('create accepts thread and workspace principals', async () => {
     const { runtime, requests } = createTestRuntime(handler);
     expect(
-      await runCli(ton('grants', 'create', '--connector', 'github', '--principal', 'thread:6fab', '--resource', 'repo:acme/web', '--actions', 'read'), '/repo', runtime)
+      await runCli(galaxia('grants', 'create', '--connector', 'github', '--principal', 'thread:6fab', '--resource', 'repo:acme/web', '--actions', 'read'), '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)?.body).toMatchObject({ principalType: 'thread', principalId: THREAD });
 
     expect(
-      await runCli(ton('grants', 'create', '--connector', 'github', '--principal', 'workspace', '--actions', 'read'), '/repo', runtime)
+      await runCli(galaxia('grants', 'create', '--connector', 'github', '--principal', 'workspace', '--actions', 'read'), '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ connector: 'github', principalType: 'workspace', actions: ['read'] });
   });
@@ -138,7 +138,7 @@ describe('ton grants', () => {
   test('create validates principal, actions, and connector before posting', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     const cases: Array<[string[], string]> = [
-      [['--principal', 'workspace', '--actions', 'read'], 'Usage: ton grants create --connector github'],
+      [['--principal', 'workspace', '--actions', 'read'], 'Usage: galaxia grants create --connector github'],
       [['--connector', 'github', '--principal', 'workspace'], '--actions is required (read, write, admin)'],
       [['--connector', 'github', '--principal', 'workspace', '--actions', 'read,delete'], '--actions accepts read, write, admin (got delete)'],
       [['--connector', 'github', '--principal', 'robot:1', '--actions', 'read'], 'Unknown principal "robot:1"'],
@@ -147,7 +147,7 @@ describe('ton grants', () => {
     ];
     for (const [args, expected] of cases) {
       output.stderr = '';
-      expect(await runCli(ton('grants', 'create', ...args), '/repo', runtime)).toBe(1);
+      expect(await runCli(galaxia('grants', 'create', ...args), '/repo', runtime)).toBe(1);
       expect(output.stderr).toContain(expected);
     }
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
@@ -156,7 +156,7 @@ describe('ton grants', () => {
   test('check exits 0 when allowed and 1 when denied', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(
-      await runCli(ton('grants', 'check', '--connector', 'github', '--principal', `machine:${MACHINE_A}`, '--resource', 'repo:acme/api', '--action', 'write'), '/repo', runtime)
+      await runCli(galaxia('grants', 'check', '--connector', 'github', '--principal', `machine:${MACHINE_A}`, '--resource', 'repo:acme/api', '--action', 'write'), '/repo', runtime)
     ).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
@@ -167,40 +167,40 @@ describe('ton grants', () => {
 
     output.stdout = '';
     expect(
-      await runCli(ton('grants', 'check', '--connector', 'github', '--principal', 'workspace', '--resource', 'repo:acme/api', '--action', 'admin', '--json'), '/repo', runtime)
+      await runCli(galaxia('grants', 'check', '--connector', 'github', '--principal', 'workspace', '--resource', 'repo:acme/api', '--action', 'admin', '--json'), '/repo', runtime)
     ).toBe(1);
     expect(JSON.parse(output.stdout)).toEqual({ allowed: false, reason: 'no grant covers admin' });
 
     output.stderr = '';
-    expect(await runCli(ton('grants', 'check', '--connector', 'github'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton grants check');
+    expect(await runCli(galaxia('grants', 'check', '--connector', 'github'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia grants check');
   });
 
   test('delete resolves a prefix and requires --yes without a TTY', async () => {
     const ai = createTestRuntime(handler);
-    expect(await runCli(ton('grants', 'delete', 'grant-11aa'), '/repo', ai.runtime)).toBe(1);
+    expect(await runCli(galaxia('grants', 'delete', 'grant-11aa'), '/repo', ai.runtime)).toBe(1);
     expect(ai.output.stderr).toContain('Refusing to delete grant grant-11 without --yes');
 
     const yes = createTestRuntime(handler);
-    expect(await runCli(ton('grants', 'delete', 'grant-11aa', '--yes'), '/repo', yes.runtime)).toBe(0);
+    expect(await runCli(galaxia('grants', 'delete', 'grant-11aa', '--yes'), '/repo', yes.runtime)).toBe(0);
     expect(yes.requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/grants/grant-11aa22bb' });
 
     const ambiguous = createTestRuntime(handler);
-    expect(await runCli(ton('grants', 'delete', 'grant-11', '--yes'), '/repo', ambiguous.runtime)).toBe(1);
+    expect(await runCli(galaxia('grants', 'delete', 'grant-11', '--yes'), '/repo', ambiguous.runtime)).toBe(1);
     expect(ambiguous.output.stderr).toContain('Ambiguous grant "grant-11" matches 2');
   });
 
   test('missing API', async () => {
     const { runtime, output } = createTestRuntime(() => missingEndpoint());
-    expect(await runCli(ton('grants'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('This ton618-server has no permission grants API');
+    expect(await runCli(galaxia('grants'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('This galaxia-server has no permission grants API');
   });
 });
 
-describe('ton grants connectors / discover', () => {
+describe('galaxia grants connectors / discover', () => {
   test('connectors shows connectors and their accounts', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('grants', 'connectors'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('grants', 'connectors'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'GET', path: '/api/permissions/connectors' });
     const text = plain(output.stdout);
     expect(text).toMatch(/github\s+GitHub\s+repo:owner\/name\s+1/);
@@ -208,29 +208,29 @@ describe('ton grants connectors / discover', () => {
     expect(text).toMatch(/acct-gh-1\s+github\s+acme-bot\s+gh_cli\s+connected\s+repo\s+1h ago/);
 
     output.stdout = '';
-    expect(await runCli(ton('grants', 'connectors', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('grants', 'connectors', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(connectors);
   });
 
   test('discover posts to the connector and lists accounts', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('grants', 'discover', 'github'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('grants', 'discover', 'github'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/permissions/connectors/github/discover' });
     expect(plain(output.stdout)).toContain('Discovered github accounts (1):');
 
     output.stderr = '';
-    expect(await runCli(ton('grants', 'discover'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton grants discover <connectorId>');
+    expect(await runCli(galaxia('grants', 'discover'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: galaxia grants discover <connectorId>');
   });
 
   test('an unknown connector gets a 404 hint', async () => {
     const { runtime, output } = createTestRuntime(() => apiError(404, 'not_found', 'unknown connector'));
-    expect(await runCli(ton('grants', 'discover', 'gitlab'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Connector "gitlab" not found: unknown connector. Run `ton grants connectors`');
+    expect(await runCli(galaxia('grants', 'discover', 'gitlab'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Connector "gitlab" not found: unknown connector. Run `galaxia grants connectors`');
   });
 
-  test('top-level `ton connectors` belongs to bot connectors, not permission grants', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+  test('top-level `galaxia connectors` belongs to bot connectors, not permission grants', () => {
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const conn = cli.commands.find((c) => c.name === 'connectors');
     expect(conn?.description.toLowerCase()).toContain('external conversations');
   });

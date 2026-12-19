@@ -5,8 +5,8 @@ import { join } from "node:path";
 
 /**
  * TON-143: the desktop app keeps its computer online through the same per-user background
- * service the CLI installs (`ton618-daemon pair`): a LaunchAgent on macOS, a systemd user unit
- * on Linux, label `ai.ton618.daemon`, pairing in `~/.ton618/daemon.json`. So there is only ever
+ * service the CLI installs (`galaxia-daemon pair`): a LaunchAgent on macOS, a systemd user unit
+ * on Linux, label `ai.galaxia.daemon`, pairing in `~/.galaxia/daemon.json`. So there is only ever
  * one daemon per computer, it survives the window closing, a crash, logout and reboot, and the
  * desktop adopts a service the CLI already installed.
  *
@@ -14,9 +14,9 @@ import { join } from "node:path";
  * `uninstall`); the node token is passed in the environment, never on the command line.
  */
 
-export const SERVICE_LABEL_DEFAULT = "ai.ton618.daemon";
+export const SERVICE_LABEL_DEFAULT = "ai.galaxia.daemon";
 
-/** `ton618-daemon status --json`. */
+/** `galaxia-daemon status --json`. */
 export interface DaemonServiceReport {
   paired: boolean;
   server?: string;
@@ -71,7 +71,7 @@ export const execFileAsync: ExecFileLike = (file, args, options) =>
     );
   });
 
-/** Exit code of `ton618-daemon install` when this computer is paired with another server. */
+/** Exit code of `galaxia-daemon install` when this computer is paired with another server. */
 export const EXIT_PAIRED_ELSEWHERE = 4;
 
 export function serviceSupported(platform: NodeJS.Platform = process.platform): boolean {
@@ -125,13 +125,14 @@ export class DaemonServiceController {
     this.baseEnv = options.env ?? process.env;
     this.label =
       options.label?.trim() ||
-      this.baseEnv.TON618_SERVICE_LABEL?.trim() ||
+      this.baseEnv.GALAXIA_SERVICE_LABEL?.trim() ||
       SERVICE_LABEL_DEFAULT;
   }
 
   private env(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...this.baseEnv, TON618_SERVICE_LABEL: this.label };
-    delete env.TON618_NODE_TOKEN;
+    const env: NodeJS.ProcessEnv = { ...this.baseEnv, GALAXIA_SERVICE_LABEL: this.label };
+    delete env.GALAXIA_NODE_TOKEN;
+    delete env.TON618_NODE_TOKEN; // the daemon maps the pre-rename name (TON-187)
     for (const [k, v] of Object.entries(extra)) {
       if (v === undefined) delete env[k];
       else env[k] = v;
@@ -146,7 +147,7 @@ export class DaemonServiceController {
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     const bin = this.findBinary();
     if (!bin) {
-      return { code: 127, stdout: "", stderr: "ton618-daemon binary not found" };
+      return { code: 127, stdout: "", stderr: "galaxia-daemon binary not found" };
     }
     return this.exec(bin, args, { env: this.env(extra), timeout });
   }
@@ -181,7 +182,7 @@ export class DaemonServiceController {
         "--wait",
         "20s",
       ],
-      { TON618_NODE_TOKEN: input.nodeToken },
+      { GALAXIA_NODE_TOKEN: input.nodeToken },
       90_000,
     );
     if (res.code === EXIT_PAIRED_ELSEWHERE) {
@@ -189,7 +190,7 @@ export class DaemonServiceController {
     }
     const report = parseReport(res.stdout);
     if (res.code !== 0) {
-      return { ok: false, report, error: lastLine(res.stderr) || `ton618-daemon install exited ${res.code}` };
+      return { ok: false, report, error: lastLine(res.stderr) || `galaxia-daemon install exited ${res.code}` };
     }
     return { ok: true, report };
   }
@@ -210,7 +211,7 @@ export class DaemonServiceController {
 
 function lastLine(text: string): string {
   const lines = text.trim().split(/\r?\n/).filter(Boolean);
-  return (lines[lines.length - 1] ?? "").replace(/^ton618-daemon:\s*/, "");
+  return (lines[lines.length - 1] ?? "").replace(/^galaxia-daemon:\s*/, "");
 }
 
 export function parseReport(stdout: string): DaemonServiceReport | null {
@@ -228,10 +229,10 @@ export function parseReport(stdout: string): DaemonServiceReport | null {
 export function readSavedPairing(
   env: NodeJS.ProcessEnv = process.env,
 ): { server: string; nodeId: string; managedBy?: string } | null {
-  const configured = env.TON618_DAEMON_CONFIG?.trim();
+  const configured = env.GALAXIA_DAEMON_CONFIG?.trim();
   const path = configured
     ? configured.replace(/^~(?=$|\/)/, homedir())
-    : join(homedir(), ".ton618", "daemon.json");
+    : join(homedir(), ".galaxia", "daemon.json");
   if (!existsSync(path)) return null;
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;

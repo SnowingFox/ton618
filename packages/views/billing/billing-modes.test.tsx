@@ -12,7 +12,7 @@ import {
   type CloudUsage,
   type PlatformAdapter,
   type UsageSummary,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { BillingSettings } from "../settings/billing-settings";
 import { CloudUsageCard } from "../settings/usage/usage-sections";

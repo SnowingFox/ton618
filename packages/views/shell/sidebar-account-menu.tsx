@@ -35,7 +35,7 @@ import {
   useUpdaterStore,
   type ThemeMode,
   useDesktopDownloadInfo,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -57,10 +57,10 @@ import {
   DropdownMenuTrigger,
   Input,
   MagpieLogo,
-  Ton618Mark,
+  GalaxiaMark,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useNavigation } from "../navigation";
 import { openSetupChecklist, useSetupState } from "../setup/use-setup-state";
 
@@ -85,7 +85,7 @@ export function openDesktopApp(downloadPageUrl?: string): void {
   };
   document.addEventListener("visibilitychange", onHide);
   window.addEventListener("blur", onHide);
-  window.location.href = "ton618://open";
+  window.location.href = "galaxia://open";
   window.setTimeout(() => {
     document.removeEventListener("visibilitychange", onHide);
     window.removeEventListener("blur", onHide);
@@ -175,9 +175,9 @@ export function SidebarAccountMenu({
           {user?.avatarUrl ? (
             <img src={user.avatarUrl} alt="" className="size-7 rounded-[5px] object-cover" />
           ) : (
-            // Flat fallback (owner follow-up 2): the ton618 mark on a hairline square.
+            // Flat fallback (owner follow-up 2): the galaxia mark on a hairline square.
             <span className="grid size-7 place-items-center rounded-[5px] border-[0.5px] border-border-2 bg-card text-foreground/80">
-              <Ton618Mark size={16} />
+              <GalaxiaMark size={16} />
             </span>
           )}
           <span

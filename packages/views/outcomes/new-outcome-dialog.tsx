@@ -1,5 +1,5 @@
 import * as React from "react";
-import { isOpenOutcome, useCaptains, useOutcomes, useSendTurn, type CaptainCard } from "@ton618/core";
+import { isOpenOutcome, useCaptains, useOutcomes, useSendTurn, type CaptainCard } from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -12,7 +12,7 @@ import {
   Textarea,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { outcomeKickoffText } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { CaptainAvatar } from "../captains/captain-avatar";

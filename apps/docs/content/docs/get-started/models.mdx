@@ -4,26 +4,26 @@ description: One model catalog from the Official gateway, your subscriptions (si
 icon: Cpu
 ---
 
-ton618 merges every model you can reach into one **catalog**. Each entry is a model reached through a **route**: the same model can appear more than once, for example Claude Opus through your Claude subscription and through an Anthropic API key. When you pick a model in the composer you pick the route too, and ton618 points the harness at it for that turn.
+galaxia merges every model you can reach into one **catalog**. Each entry is a model reached through a **route**: the same model can appear more than once, for example Claude Opus through your Claude subscription and through an Anthropic API key. When you pick a model in the composer you pick the route too, and galaxia points the harness at it for that turn.
 
 <Screenshot src="models.webp" alt="Models & Connections settings: connected accounts, BYOK providers, gateway relay status and the model catalog" />
 
-Manage connections in **Settings → Models & Connections**, or inspect them with `ton models`, `ton providers` and `ton quotas`.
+Manage connections in **Settings → Models & Connections**, or inspect them with `galaxia models`, `galaxia providers` and `galaxia quotas`.
 
 ## Route kinds
 
 | Route kind | What it is | Billing |
 | --- | --- | --- |
-| `subscription` | A Codex or Claude subscription [signed in on the web](#sign-in-per-provider), or a `claude` / `codex` CLI login on a target, or the OpenCode CLI | Your subscription; ton618 shows its 5h / 7d windows |
-| `magpie` | A [Magpie](#magpie) gateway, usually the personal relay on `127.0.0.1:3425` | Whatever Magpie routes to; $0 on ton618 |
-| `byok` | Your own API key or endpoint: Anthropic, OpenAI, OpenRouter, Google, xAI, coding plans, or any OpenAI- / Anthropic-compatible URL | Your provider bills you; $0 on ton618 |
-| `official` | The TON 618 [Official gateway](#official-gateway): one entry per model, named `maker/model` | Workspace credits at provider list price ([Billing](/docs/account/billing)) |
+| `subscription` | A Codex or Claude subscription [signed in on the web](#sign-in-per-provider), or a `claude` / `codex` CLI login on a target, or the OpenCode CLI | Your subscription; galaxia shows its 5h / 7d windows |
+| `magpie` | A [Magpie](#magpie) gateway, usually the personal relay on `127.0.0.1:3425` | Whatever Magpie routes to; $0 on galaxia |
+| `byok` | Your own API key or endpoint: Anthropic, OpenAI, OpenRouter, Google, xAI, coding plans, or any OpenAI- / Anthropic-compatible URL | Your provider bills you; $0 on galaxia |
+| `official` | The Galaxia [Official gateway](#official-gateway): one entry per model, named `maker/model` | Workspace credits at provider list price ([Billing](/docs/account/billing)) |
 | `builtin` | Models the OpenCode CLI ships with, needing no extra connection | Per provider |
 
 ```bash
-ton models                         # the whole catalog
-ton models --harness codex         # what Codex can use
-ton models --route byok            # only your own keys
+galaxia models                         # the whole catalog
+galaxia models --harness codex         # what Codex can use
+galaxia models --route byok            # only your own keys
 ```
 
 ## Connections
@@ -54,7 +54,7 @@ A subscription you connect on the web belongs to you, not the workspace. The ser
 | --- | --- | --- |
 | **Codex** (ChatGPT plan) | **Settings → Models → Add connection → Codex → Get a device code**. Copy the code, open the verification page, sign in to ChatGPT and approve. | OpenAI supports device-code sign-in for Codex. Personal accounts first turn on *Enable device code authorization for Codex* in ChatGPT Settings → Security; in a workspace, the owner allows it under Workspace settings → Permissions & roles → Codex Local. |
 | **Claude** (Pro / Max) | Run `claude setup-token` once on any computer with the Claude CLI, sign in, and paste the `sk-ant-oat01-…` token into **Add connection → Claude**. | Anthropic has no web OAuth for Claude subscriptions in third-party apps. The setup token is the long-lived credential Anthropic provides for this. |
-| **Grok (xAI), Gemini, DeepSeek, Qwen, Kimi, Z.ai (GLM), MiniMax** | Use them on the [Official gateway](#official-gateway) (workspace credits), or add your own API key under **API keys**. | ton618 doesn't use third-party subscription OAuth for these providers. Their models run through the Official gateway or your own key. |
+| **Grok (xAI), Gemini, DeepSeek, Qwen, Kimi, Z.ai (GLM), MiniMax** | Use them on the [Official gateway](#official-gateway) (workspace credits), or add your own API key under **API keys**. | galaxia doesn't use third-party subscription OAuth for these providers. Their models run through the Official gateway or your own key. |
 
 The `claude login` / `codex login` CLI sessions on a paired device keep working as an alternative, as do Anthropic and OpenAI API keys.
 
@@ -66,49 +66,49 @@ Reasoning effort is set per thread (and per captain) in the composer's model pic
 
 `low` · `medium` · `high` · `xhigh` · `max`
 
-The picker labels them Low, Medium, High, Extra High and Max. Each catalog entry lists the levels its model supports, and the picker clamps the current level to them: Claude Opus, Sonnet and Fable support all five, Claude Haiku stops at `high`, some Codex models stop at `xhigh`, and BYOK models offer `low` to `high`. ton618 passes the level to the harness natively: `--effort` for Claude Code, `effort` / `model_reasoning_effort` for Codex, and the `effort` session option for OpenCode.
+The picker labels them Low, Medium, High, Extra High and Max. Each catalog entry lists the levels its model supports, and the picker clamps the current level to them: Claude Opus, Sonnet and Fable support all five, Claude Haiku stops at `high`, some Codex models stop at `xhigh`, and BYOK models offer `low` to `high`. galaxia passes the level to the harness natively: `--effort` for Claude Code, `effort` / `model_reasoning_effort` for Codex, and the `effort` session option for OpenCode.
 
 ```bash
-ton threads create --model claude-opus-5-5 --effort high --message "..."
-ton threads update abe88bb5 --effort max
+galaxia threads create --model claude-opus-5-5 --effort high --message "..."
+galaxia threads update abe88bb5 --effort max
 ```
 
 ## Fast mode
 
-Codex models support **fast mode**, which requests the priority service tier. Toggle it with the *Fast mode* switch in the model detail card, `/fast` in the composer, or `--fast` on `ton threads create`. Switching to a model without fast support turns it off.
+Codex models support **fast mode**, which requests the priority service tier. Toggle it with the *Fast mode* switch in the model detail card, `/fast` in the composer, or `--fast` on `galaxia threads create`. Switching to a model without fast support turns it off.
 
 ## Quota windows
 
-For subscription routes, ton618 tracks the provider's rate-limit windows, typically a rolling **5-hour** and **7-day** window (Magpie adds a 24-hour one), and shows how much is left right in the model picker and in **Settings → Usage & Quotas**. Quotas come from the CLI's own status, from Magpie, or from a live probe.
+For subscription routes, galaxia tracks the provider's rate-limit windows, typically a rolling **5-hour** and **7-day** window (Magpie adds a 24-hour one), and shows how much is left right in the model picker and in **Settings → Usage & Quotas**. Quotas come from the CLI's own status, from Magpie, or from a live probe.
 
 ```bash
-ton quotas                 # remaining 5h / 7d windows across providers
-ton quotas --probe         # run a live probe first
+galaxia quotas                 # remaining 5h / 7d windows across providers
+galaxia quotas --probe         # run a live probe first
 ```
 
 ## The gateway
 
-Agents never see your provider keys. When a turn starts, ton618 mints a turn token (`ton_tt_…`) and points the harness at the gateway:
+Agents never see your provider keys. When a turn starts, galaxia mints a turn token (`ton_tt_…`) and points the harness at the gateway:
 
 - `/gateway/r/{routeId}/v1/*`: a Magpie or BYOK route. The server attaches the real key and forwards the request. Recorded at $0.
 - `/gateway/official/v1/*`: the platform gateway, metered and billed to workspace credits.
 
-This is what lets a thread on an SSH host or a cloud machine use the API key you added on your laptop. `ton gateway` shows the relay status.
+This is what lets a thread on an SSH host or a cloud machine use the API key you added on your laptop. `galaxia gateway` shows the relay status.
 
 ## Magpie
 
-Magpie is a local model gateway that pools subscriptions and keys behind one OpenAI- and Anthropic-compatible endpoint. ton618 supports it in two ways:
+Magpie is a local model gateway that pools subscriptions and keys behind one OpenAI- and Anthropic-compatible endpoint. galaxia supports it in two ways:
 
-- **Personal relay** (desktop): a signed-in desktop app enrolls this computer and streams responses from your local Magpie on `127.0.0.1:3425` to the server over `/ws/nodes`. It is owner-only: teammates and other workspaces can never use it, and it costs nothing on ton618.
-- **Server-side Magpie**: set `TON618_MAGPIE_URL` and the server discovers Magpie's models as a `magpie` route.
+- **Personal relay** (desktop): a signed-in desktop app enrolls this computer and streams responses from your local Magpie on `127.0.0.1:3425` to the server over `/ws/nodes`. It is owner-only: teammates and other workspaces can never use it, and it costs nothing on galaxia.
+- **Server-side Magpie**: set `GALAXIA_MAGPIE_URL` and the server discovers Magpie's models as a `magpie` route.
 
 ## Official gateway
 
-The **TON 618 Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls are metered per token at the provider's list price, with no markup, and drawn from the plan's included model credits, then from the balance. **BYOK** means you can also run the model on your own key from its maker.
+The **Galaxia Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls are metered per token at the provider's list price, with no markup, and drawn from the plan's included model credits, then from the balance. **BYOK** means you can also run the model on your own key from its maker.
 
-### Official uses only ton618's own supply
+### Official uses only galaxia's own supply
 
-Official is ton618's gateway: ton618 owns and maintains the supply and the relay behind it.
+Official is galaxia's gateway: galaxia owns and maintains the supply and the relay behind it.
 
 - **Never your credentials.** An Official request never uses any user's subscription (web device-code or CLI sign-in) or BYOK key, never falls back to them, and never pools them. Your own subscriptions and keys stay on their own routes (`subscription`, `byok`, `magpie`) and serve only your own turns.
 - **Operator supply only.** The gateway serves Official from accounts and API keys the operator registered on the server (for example an OpenRouter key for DeepSeek, MiniMax and Z.ai). The operator's own subscription accounts serve only the operator (owner-only, the default) or the operator's workspace members (team), per account. Never anyone else.
@@ -160,18 +160,18 @@ The Official gateway forwards to an upstream you choose (OpenRouter, a Magpie, o
 
 | Variable | Meaning |
 | --- | --- |
-| `TON618_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed, but turns on them fail with an "unavailable" error. |
-| `TON618_OFFICIAL_UPSTREAM_KEY` | Bearer key sent to that upstream. |
-| `TON618_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.3=z-ai/glm-5.3,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
-| `TON618_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `ANTHROPIC`, `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
-| `TON618_OFFICIAL_UPSTREAM_<MAKER>_KEY` | The key for that maker's upstream. |
+| `GALAXIA_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed, but turns on them fail with an "unavailable" error. |
+| `GALAXIA_OFFICIAL_UPSTREAM_KEY` | Bearer key sent to that upstream. |
+| `GALAXIA_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.3=z-ai/glm-5.3,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
+| `GALAXIA_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `ANTHROPIC`, `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
+| `GALAXIA_OFFICIAL_UPSTREAM_<MAKER>_KEY` | The key for that maker's upstream. |
 
 ```bash
 # /etc/ton618/env: everything through OpenRouter, DeepSeek straight to its own API
-TON618_OFFICIAL_UPSTREAM_URL=https://openrouter.ai/api
-TON618_OFFICIAL_UPSTREAM_KEY=sk-or-v1-…
-TON618_OFFICIAL_UPSTREAM_DEEPSEEK_URL=https://api.deepseek.com/anthropic
-TON618_OFFICIAL_UPSTREAM_DEEPSEEK_KEY=sk-…
+GALAXIA_OFFICIAL_UPSTREAM_URL=https://openrouter.ai/api
+GALAXIA_OFFICIAL_UPSTREAM_KEY=sk-or-v1-…
+GALAXIA_OFFICIAL_UPSTREAM_DEEPSEEK_URL=https://api.deepseek.com/anthropic
+GALAXIA_OFFICIAL_UPSTREAM_DEEPSEEK_KEY=sk-…
 ```
 
 `GET /api/gateway/status` reports `officialConfigured`, `officialAvailable` and, when unavailable, `officialReason`.
@@ -179,8 +179,8 @@ TON618_OFFICIAL_UPSTREAM_DEEPSEEK_KEY=sk-…
 ## Usage
 
 ```bash
-ton usage --range 7d                  # tokens and cost by harness and model
-ton usage --from 2026-12-01 --to 2026-12-13
+galaxia usage --range 7d                  # tokens and cost by harness and model
+galaxia usage --from 2026-12-01 --to 2026-12-13
 ```
 
 **Settings → Usage & Quotas** adds a daily heatmap, per-turn usage, cloud machine time and a monthly budget.

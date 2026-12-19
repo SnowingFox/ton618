@@ -1,4 +1,4 @@
-import type { ListThreadsParams, Thread, ThreadStatus } from "@ton618/core";
+import type { ListThreadsParams, Thread, ThreadStatus } from "@galaxia/core";
 import { isBotOwnedThread } from "../shell/sidebar-grouping";
 
 /**

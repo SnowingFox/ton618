@@ -65,7 +65,7 @@ func WriteRateLimited(w http.ResponseWriter, retryAfter int) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusTooManyRequests)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"_tag":              "ton618/RateLimited",
+		"_tag":              "galaxia/RateLimited",
 		"retryAfterSeconds": retryAfter,
 		"code":              "rate_limited",
 		"error":             msg,

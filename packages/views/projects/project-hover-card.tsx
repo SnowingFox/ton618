@@ -12,7 +12,7 @@ import {
   useProjectOverview,
   type ExecutionTarget,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   PreviewCard,
   PreviewCardContent,
@@ -22,7 +22,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { compactPath } from "../common/format";
 import { AppLink, useNavigation } from "../navigation";
 import { authorInitials, formatCompactAge, stripMarkdownInline } from "./project-ui";

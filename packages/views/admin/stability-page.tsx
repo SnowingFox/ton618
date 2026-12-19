@@ -1,7 +1,7 @@
 import * as React from "react";
-import type { AdminRange, AdminStability } from "@ton618/core";
-import { useAdminStability } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import type { AdminRange, AdminStability } from "@galaxia/core";
+import { useAdminStability } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import {
   ADMIN_RANGES,
   formatBucketLabel,

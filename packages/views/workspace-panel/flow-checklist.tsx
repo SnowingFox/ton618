@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { Flow } from "@ton618/core";
-import { DotGridLoader, cn } from "@ton618/ui";
+import type { Flow } from "@galaxia/core";
+import { DotGridLoader, cn } from "@galaxia/ui";
 import { IssueStatusGlyph } from "../entities";
 import { isStepFinished, quietGlyphClass, stepIdleLabel, stepIdleTitle, stepRef } from "./flow-model";
 

@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import { Check } from "lucide-react";
-import { Button, IconTile, MagpieAppIcon, Pill } from "@ton618/ui";
+import { Button, IconTile, MagpieAppIcon, Pill } from "@galaxia/ui";
 
 export function MagpieOnboardingRow({
   found,

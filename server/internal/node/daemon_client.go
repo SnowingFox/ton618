@@ -23,7 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// DaemonConfig configures a ton618-daemon edge node connecting to ton618-server.
+// DaemonConfig configures a galaxia-daemon edge node connecting to galaxia-server.
 type DaemonConfig struct {
 	ServerWSURL     string
 	NodeID          string
@@ -85,9 +85,9 @@ const (
 var DefaultCapabilities = []string{"local", "ssh", "docker", "magpie", "worktrees"}
 
 // ErrNotConnected means the daemon has no live session with the server.
-var ErrNotConnected = errors.New("not connected to ton618-server")
+var ErrNotConnected = errors.New("not connected to galaxia-server")
 
-// DaemonClient connects an edge host to ton618-server over `/ws/nodes`,
+// DaemonClient connects an edge host to galaxia-server over `/ws/nodes`,
 // serving host targets, local Magpie discovery and local CLIs.
 type DaemonClient struct {
 	cfg         DaemonConfig
@@ -125,7 +125,7 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 		cfg.WorkspaceID = "default"
 	}
 	if cfg.Logger == nil {
-		cfg.Logger = log.New(os.Stderr, "[ton618-daemon] ", log.LstdFlags)
+		cfg.Logger = log.New(os.Stderr, "[galaxia-daemon] ", log.LstdFlags)
 	}
 	if strings.TrimSpace(cfg.Kind) == "" {
 		cfg.Kind = "daemon"
@@ -206,7 +206,7 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 	}
 }
 
-// RunOnce establishes a single session with ton618-server and processes frames until disconnect or ctx cancel.
+// RunOnce establishes a single session with galaxia-server and processes frames until disconnect or ctx cancel.
 func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,

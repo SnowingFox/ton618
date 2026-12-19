@@ -1,4 +1,4 @@
-import { toast } from "@ton618/ui";
+import { toast } from "@galaxia/ui";
 
 /**
  * What the user sees when a plan decision (Build, Edit & build, Request changes) is refused.

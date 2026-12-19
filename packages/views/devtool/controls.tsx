@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { useDevToolStore } from "@ton618/core";
-import { copyText } from "@ton618/ui";
+import { useDevToolStore } from "@galaxia/core";
+import { copyText } from "@galaxia/ui";
 
 export function Folder({
   title,

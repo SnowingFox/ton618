@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { buildCli, runCli } from '../../src/cli/app';
 import { renderHelp } from '../../src/cli/help';
-import { createTonCommandRuntime } from '../../src/runtime';
-import { ALL_MACHINES, apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { createGalaxiaCommandRuntime } from '../../src/runtime';
+import { ALL_MACHINES, apiError, missingEndpoint, plain, galaxia } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const statusRoutes = (machines: () => { status?: number; body?: unknown }) =>
@@ -36,10 +36,10 @@ const statusRoutes = (machines: () => { status?: number; body?: unknown }) =>
     }
   };
 
-describe('ton status with cloud machines', () => {
+describe('galaxia status with cloud machines', () => {
   test('adds a Machines line with counts by display status', async () => {
     const { runtime, output } = createTestRuntime(statusRoutes(() => ({ body: ALL_MACHINES })));
-    expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('status'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
     expect(text).toContain('Machines: 3 total | 1 active | 1 idle | 1 sleeping');
     // Sits between Nodes and Fleet.
@@ -47,26 +47,26 @@ describe('ton status with cloud machines', () => {
     expect(text.indexOf('Machines:')).toBeLessThan(text.indexOf('Fleet:'));
 
     output.stdout = '';
-    expect(await runCli(ton('status', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('status', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout).machines).toHaveLength(3);
   });
 
   test('zero machines still prints the line', async () => {
     const { runtime, output } = createTestRuntime(statusRoutes(() => ({ body: [] })));
-    expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('status'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('Machines: 0 total\n');
   });
 
   test('servers without the machines API (404) or without access (403) leave it out', async () => {
     for (const response of [missingEndpoint(), apiError(403, 'forbidden', 'scope machines required')]) {
       const { runtime, output } = createTestRuntime(statusRoutes(() => response));
-      expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+      expect(await runCli(galaxia('status'), '/repo', runtime)).toBe(0);
       expect(plain(output.stdout)).not.toContain('Machines:');
       expect(plain(output.stdout)).toContain('Fleet:');
       expect(output.stderr).toBe('');
 
       output.stdout = '';
-      expect(await runCli(ton('status', '--json'), '/repo', runtime)).toBe(0);
+      expect(await runCli(galaxia('status', '--json'), '/repo', runtime)).toBe(0);
       expect('machines' in JSON.parse(output.stdout)).toBe(false);
     }
   });
@@ -75,25 +75,25 @@ describe('ton status with cloud machines', () => {
     const { runtime, output } = createTestRuntime(
       statusRoutes(() => apiError(500, 'internal_error', 'db down'))
     );
-    expect(await runCli(ton('status'), '/repo', runtime)).toBe(1);
+    expect(await runCli(galaxia('status'), '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('API error 500 (internal_error): db down');
   });
 });
 
 describe('help for the machines round groups', () => {
   test('every group and alias has detailed help', () => {
-    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cli = buildCli(createGalaxiaCommandRuntime('/repo', { env: {} }));
     const cases: Array<[string, string[]]> = [
-      ['machines', ['ton machines', 'machines wake <id> [--wait]', 'machines sizes', 'Aliases: "machine", "m"']],
-      ['m', ['ton machines']],
-      ['devices', ['ton devices', 'devices approve <code|pairingId>', 'devices wake <id> [--wait]', 'devices keep-awake <id> [--hours 1-4]', 'Alias: "device"']],
-      ['device', ['ton devices']],
-      ['env', ['ton env', 'env edit --file <setup.json>', 'env prebuild-log <id>']],
-      ['billing', ['ton billing', 'billing topup <usd>', 'billing usage']],
-      ['keys', ['ton api-keys', 'api-keys create <name>']],
-      ['whoami', ['ton whoami']],
-      ['grants', ['ton grants', 'grants check', 'grants connectors', 'grants discover <id>']],
-      ['admin', ['ton admin', 'admin trace <turnId>']],
+      ['machines', ['galaxia machines', 'machines wake <id> [--wait]', 'machines sizes', 'Aliases: "machine", "m"']],
+      ['m', ['galaxia machines']],
+      ['devices', ['galaxia devices', 'devices approve <code|pairingId>', 'devices wake <id> [--wait]', 'devices keep-awake <id> [--hours 1-4]', 'Alias: "device"']],
+      ['device', ['galaxia devices']],
+      ['env', ['galaxia env', 'env edit --file <setup.json>', 'env prebuild-log <id>']],
+      ['billing', ['galaxia billing', 'billing topup <usd>', 'billing usage']],
+      ['keys', ['galaxia api-keys', 'api-keys create <name>']],
+      ['whoami', ['galaxia whoami']],
+      ['grants', ['galaxia grants', 'grants check', 'grants connectors', 'grants discover <id>']],
+      ['admin', ['galaxia admin', 'admin trace <turnId>']],
     ];
     for (const [name, expected] of cases) {
       const help = plain(renderHelp(cli, name));
@@ -103,16 +103,16 @@ describe('help for the machines round groups', () => {
 
   test('root help points at the new groups and `-h` works on them', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
-    expect(await runCli(ton('--help'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('--help'), '/repo', runtime)).toBe(0);
     const root = plain(output.stdout);
-    for (const line of ['ton help devices', 'ton help cloud', 'ton help billing', 'ton help admin', 'devices list', 'cloud list', 'whoami']) {
+    for (const line of ['galaxia help devices', 'galaxia help cloud', 'galaxia help billing', 'galaxia help admin', 'devices list', 'cloud list', 'whoami']) {
       expect(root).toContain(line);
     }
     output.stdout = '';
-    expect(await runCli(ton('devices', '-h'), '/repo', runtime)).toBe(0);
+    expect(await runCli(galaxia('devices', '-h'), '/repo', runtime)).toBe(0);
     expect(plain(output.stdout)).toContain('devices keep-awake <id> [--hours 1-4]');
     output.stdout = '';
-    expect(await runCli(ton('machines', '-h'), '/repo', runtime)).toBe(0);
-    expect(plain(output.stdout)).toContain('alias of `ton devices` for legacy cloud machines');
+    expect(await runCli(galaxia('machines', '-h'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('alias of `galaxia devices` for legacy cloud machines');
   });
 });

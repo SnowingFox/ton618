@@ -13,8 +13,8 @@ import {
   Target,
   Zap,
 } from "lucide-react";
-import type { EffortLevel, ModelCatalogEntry, SkillEntry } from "@ton618/core";
-import { ProviderLogo, cn } from "@ton618/ui";
+import type { EffortLevel, ModelCatalogEntry, SkillEntry } from "@galaxia/core";
+import { ProviderLogo, cn } from "@galaxia/ui";
 import { resolveModelBrandLogo } from "../common/format";
 import type { SlashCommandId, SlashCommandItem } from "./composer-logic";
 

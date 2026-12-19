@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
-import { useThread } from "@ton618/core";
+import { useThread } from "@galaxia/core";
 import { AdminLayout } from "./admin/admin-layout";
 import { AutomationDetailPage } from "./automations/automation-detail-page";
 import { AutomationsBoard, AutomationsPage } from "./automations/automations-page";
@@ -57,7 +57,7 @@ function OutcomeDetailRoute(): React.JSX.Element {
   return <CaptainsPage tab="outcomes" outcomeRef={outcomeRef} />;
 }
 
-export function Ton618Routes(): React.JSX.Element {
+export function GalaxiaRoutes(): React.JSX.Element {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/new" replace />} />

@@ -1,4 +1,4 @@
-import type { PairedDevice } from "@ton618/core";
+import type { PairedDevice } from "@galaxia/core";
 import { formatRelativeTimeAgo } from "../common/format";
 
 /** A device must be offline this long before the row suggests how to bring it back. */
@@ -7,11 +7,11 @@ export const OFFLINE_HINT_AFTER_MS = 5 * 60 * 1000;
 export interface DeviceOfflineHint {
   /** "2h ago" (empty when the server never saw it). */
   lastSeen: string;
-  /** How to bring it back: "Open Ton618" for a computer the desktop app runs, else the CLI. */
-  fix: "Open Ton618" | "ton618-daemon start";
-  /** After the state label: "last seen 2h ago · Open Ton618 on it". */
+  /** How to bring it back: "Open Galaxia" for a computer the desktop app runs, else the CLI. */
+  fix: "Open Galaxia" | "galaxia-daemon start";
+  /** After the state label: "last seen 2h ago · Open Galaxia on it". */
   detail: string;
-  /** One quiet line: "Offline · last seen 2h ago · Open Ton618 on it". */
+  /** One quiet line: "Offline · last seen 2h ago · Open Galaxia on it". */
   text: string;
 }
 
@@ -27,11 +27,11 @@ export function deviceOfflineHint(
   if (device.online || device.revokedAt) return null;
   const seen = device.lastSeenAt ? Date.parse(device.lastSeenAt) : Number.NaN;
   if (!Number.isNaN(seen) && now - seen < OFFLINE_HINT_AFTER_MS) return null;
-  const fix = device.runsAs === "desktop" && device.kind !== "pool" ? "Open Ton618" : "ton618-daemon start";
+  const fix = device.runsAs === "desktop" && device.kind !== "pool" ? "Open Galaxia" : "galaxia-daemon start";
   const lastSeen = Number.isNaN(seen) ? "" : formatRelativeTimeAgo(device.lastSeenAt);
   const parts: string[] = [];
   if (lastSeen) parts.push(`last seen ${lastSeen}`);
-  parts.push(fix === "Open Ton618" ? "Open Ton618 on it" : "run ton618-daemon start on it");
+  parts.push(fix === "Open Galaxia" ? "Open Galaxia on it" : "run galaxia-daemon start on it");
   const detail = parts.join(" · ");
   return { lastSeen, fix, detail, text: `Offline · ${detail}` };
 }

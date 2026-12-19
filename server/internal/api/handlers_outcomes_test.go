@@ -349,7 +349,7 @@ func TestOutcomeEventScopedToCaptain(t *testing.T) {
 	}
 }
 
-// TestOutcomeCrewGateLocalCaptain (TON-169 review #8): a local captain (the `ton` CLI on the
+// TestOutcomeCrewGateLocalCaptain (TON-169 review #8): a local captain (the `galaxia` CLI on the
 // server's computer: local owner + acting-thread header) can't start crew on its outcome's plan
 // before the budget is approved, like a turn token can't.
 func TestOutcomeCrewGateLocalCaptain(t *testing.T) {

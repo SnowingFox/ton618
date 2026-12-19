@@ -207,7 +207,7 @@ describe("canSelfUpdate (TON-115)", () => {
   it("lets only signed builds download and install updates themselves", () => {
     assert.equal(canSelfUpdate({ platform: "darwin", macCodesign: "Authority=Developer ID Application: X (T)\n" }), true);
     assert.equal(canSelfUpdate({ platform: "darwin", macCodesign: "Signature=adhoc\n" }), false);
-    assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: "provider: github\npublisherName: TON 618 Inc\n" }), true);
+    assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: "provider: github\npublisherName: Galaxia Inc\n" }), true);
     assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: "provider: github\nowner: SnowingFox\n" }), false);
     assert.equal(canSelfUpdate({ platform: "win32", windowsAppUpdateYml: null }), false);
     // Linux AppImage/deb updates carry no verified signature: never automatic.
@@ -215,7 +215,7 @@ describe("canSelfUpdate (TON-115)", () => {
   });
 
   it("reads publisherName lists from app-update.yml", () => {
-    assert.equal(windowsBuildCanSelfUpdate("publisherName:\n  - TON 618 Inc\n"), true);
+    assert.equal(windowsBuildCanSelfUpdate("publisherName:\n  - Galaxia Inc\n"), true);
     assert.equal(windowsBuildCanSelfUpdate("publisherName: \nupdaterCacheDirName: x\n"), false);
   });
 });
@@ -230,6 +230,9 @@ describe("release checksums (TON-115)", () => {
     assert.equal(releaseAssetName("0.2.1", "linux", "x64", { appImage: true }), "ton618-desktop-0.2.1-linux-x86_64.AppImage");
     assert.equal(releaseAssetName("0.2.1", "linux", "arm64"), "ton618-desktop-0.2.1-linux-arm64.deb");
     assert.equal(releaseAssetName("0.2.1", "freebsd", "x64"), null);
+    // TON-187: 0.3.0 and later are published as galaxia-desktop-*.
+    assert.equal(releaseAssetName("v0.3.0", "darwin", "arm64"), "galaxia-desktop-0.3.0-mac-arm64.dmg");
+    assert.equal(releaseAssetName("0.4.2", "linux", "x64"), "galaxia-desktop-0.4.2-linux-amd64.deb");
   });
 
   it("parses sha256sum output", () => {
@@ -312,7 +315,7 @@ describe("setupAutoUpdater", () => {
   let disposeHandle: (() => void) | null = null;
 
   beforeEach(() => {
-    userDataDir = mkdtempSync(join(tmpdir(), "ton618-updater-test-"));
+    userDataDir = mkdtempSync(join(tmpdir(), "galaxia-updater-test-"));
   });
 
   afterEach(() => {
@@ -493,8 +496,8 @@ describe("setupAutoUpdater", () => {
     const { runtime } = createFakeRuntime(userDataDir);
     const { win } = makeFakeWindow();
     for (const platform of ["linux", "win32", "darwin"] as const) {
-      const prev = process.env.TON618_FORCE_NATIVE_UPDATER;
-      delete process.env.TON618_FORCE_NATIVE_UPDATER;
+      const prev = process.env.GALAXIA_FORCE_NATIVE_UPDATER;
+      delete process.env.GALAXIA_FORCE_NATIVE_UPDATER;
       const handle = setupAutoUpdater({
         getWindows: () => [win],
         platform,
@@ -516,7 +519,7 @@ describe("setupAutoUpdater", () => {
       assert.equal(result.ok, true, platform);
       if (result.ok) assert.equal(result.manualOnly, true, platform);
       handle.dispose();
-      if (prev !== undefined) process.env.TON618_FORCE_NATIVE_UPDATER = prev;
+      if (prev !== undefined) process.env.GALAXIA_FORCE_NATIVE_UPDATER = prev;
     }
   });
 

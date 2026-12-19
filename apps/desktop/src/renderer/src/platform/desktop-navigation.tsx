@@ -4,7 +4,7 @@ import {
   useNavigate,
   useNavigationType,
 } from "react-router-dom";
-import { NavigationProvider, type NavigationAdapter } from "@ton618/views";
+import { NavigationProvider, type NavigationAdapter } from "@galaxia/views";
 import { useTabStore } from "./tab-store";
 
 export interface DesktopNavigationProviderProps {
@@ -14,7 +14,7 @@ export interface DesktopNavigationProviderProps {
 }
 
 /**
- * Bridges a per-tab `MemoryRouter` into `@ton618/views`'s `NavigationAdapter`,
+ * Bridges a per-tab `MemoryRouter` into `@galaxia/views`'s `NavigationAdapter`,
  * syncing route changes back into `useTabStore` and wiring Cmd/middle-click
  * `openInNewTab` directly to `useTabStore.openTab`.
  */

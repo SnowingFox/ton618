@@ -95,7 +95,7 @@ func TestCoordinatorBotHomePreambleAndChangedPrefix(t *testing.T) {
 	}
 
 	first := run("hello")
-	wantHome := filepath.Join(home, ".ton618", "bots", "ops-cap1")
+	wantHome := filepath.Join(home, ".galaxia", "bots", "ops-cap1")
 	thread, _ := store.GetThread(ctx, "cap-1")
 	if thread.BotHome != wantHome {
 		t.Fatalf("bot_home = %q, want %q", thread.BotHome, wantHome)
@@ -107,12 +107,12 @@ func TestCoordinatorBotHomePreambleAndChangedPrefix(t *testing.T) {
 	if err != nil || string(soul) != "# Ops\n\nWatches deploys\n" {
 		t.Fatalf("SOUL.md seeded from the description: %q err=%v", soul, err)
 	}
-	if !strings.HasPrefix(first.SystemInstructions, "You are Ops, a bot in ton618 (id `cap-1`). Your home is "+wantHome+".") ||
+	if !strings.HasPrefix(first.SystemInstructions, "You are Ops, a bot in galaxia (id `cap-1`). Your home is "+wantHome+".") ||
 		!strings.Contains(first.SystemInstructions, "## SOUL.md\n\n# Ops\n\nWatches deploys") {
 		t.Fatalf("bot preamble missing:\n%s", first.SystemInstructions)
 	}
-	if first.ExtraEnv["TON618_BOT_ID"] != "cap-1" {
-		t.Fatalf("TON618_BOT_ID missing: %+v", first.ExtraEnv)
+	if first.ExtraEnv["GALAXIA_BOT_ID"] != "cap-1" {
+		t.Fatalf("GALAXIA_BOT_ID missing: %+v", first.ExtraEnv)
 	}
 	if first.Prompt != "hello" {
 		t.Fatalf("first turn in this process gets no prefix, got %q", first.Prompt)
@@ -209,7 +209,7 @@ func TestCoordinatorBotSetupAndCrewDraftNote(t *testing.T) {
 	bot := reqs["bot-s"].SystemInstructions
 	for _, want := range []string{
 		"## Your setup",
-		"- Project: skills (`p-skills`), default branch `main`. Its checkout where you run: `/work/skills` (`$TON618_PROJECT_DIR`)",
+		"- Project: skills (`p-skills`), default branch `main`. Its checkout where you run: `/work/skills` (`$GALAXIA_PROJECT_DIR`)",
 		"- You run on: local target \"Local\" (`local-target`).",
 		"project skills, run where you run, model `claude-opus-5-5` (yours), PRs as drafts",
 		"- maxConcurrentCrew: 2 live crew threads.",
@@ -274,8 +274,8 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 		BotConfig: &protocol.BotConfig{
 			AutoWakeOnCrewDone: &autoWakeOff,
 			EnvVars: map[string]string{
-				"CUSTOM_FLAG":    "on",
-				"TON618_API_URL": "http://malicious.invalid",
+				"CUSTOM_FLAG":     "on",
+				"GALAXIA_API_URL": "http://malicious.invalid",
 			},
 		},
 	}
@@ -348,14 +348,14 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 		t.Fatalf("expected CREW.md and NOTES.md reload prefix, got %q", reloaded.Prompt)
 	}
 
-	// Crew thread receives CREW.md, Assigned Issues, TON618_ISSUE_CODE, and non-TON618 EnvVars.
+	// Crew thread receives CREW.md, Assigned Issues, GALAXIA_ISSUE_CODE, and non-TON618 EnvVars.
 	store.threads["crew-1"] = protocol.Thread{
 		ID:          "crew-1",
 		Code:        "TH-99",
 		WorkspaceID: "default",
 		TargetID:    "local-target",
 		Cwd:         "/work/repo",
-		Branch:      "ton618/ton-7-fix-race",
+		Branch:      "galaxia/ton-7-fix-race",
 		Title:       "Fix race",
 		TitleSource: "user",
 		Harness:     protocol.HarnessClaudeCode,
@@ -374,14 +374,14 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 		!strings.Contains(crewReq.SystemInstructions, "--status needs_you") {
 		t.Fatalf("crew missing the issue workflow under Assigned Issues:\n%s", crewReq.SystemInstructions)
 	}
-	if crewReq.ExtraEnv["TON618_ISSUE_CODE"] != "TON-7" || crewReq.ExtraEnv["TON618_THREAD_CODE"] != "TH-99" {
+	if crewReq.ExtraEnv["GALAXIA_ISSUE_CODE"] != "TON-7" || crewReq.ExtraEnv["GALAXIA_THREAD_CODE"] != "TH-99" {
 		t.Fatalf("crew missing issue/thread code env: %+v", crewReq.ExtraEnv)
 	}
 	if crewReq.ExtraEnv["CUSTOM_FLAG"] != "on" {
 		t.Fatalf("crew missing BotConfig.EnvVars CUSTOM_FLAG: %+v", crewReq.ExtraEnv)
 	}
-	if crewReq.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" {
-		t.Fatalf("BotConfig.EnvVars must not overwrite TON618_API_URL: %+v", crewReq.ExtraEnv)
+	if crewReq.ExtraEnv["GALAXIA_API_URL"] != "http://127.0.0.1:8618" {
+		t.Fatalf("BotConfig.EnvVars must not overwrite GALAXIA_API_URL: %+v", crewReq.ExtraEnv)
 	}
 }
 

@@ -204,7 +204,7 @@ const (
 	CloudActorTurn     = "turn"
 )
 
-// CloudSize is one rung of the deployment's size ladder (TON618_CLOUD_SIZES).
+// CloudSize is one rung of the deployment's size ladder (GALAXIA_CLOUD_SIZES).
 type CloudSize struct {
 	ID       string `json:"id"`
 	Label    string `json:"label"`
@@ -411,7 +411,7 @@ type CloudSandbox struct {
 	// ServiceID / ServiceName: the provider service the sandbox lives on (pinned for life).
 	ServiceID   string `json:"serviceId,omitempty"`
 	ServiceName string `json:"serviceName,omitempty"`
-	// RequestID is the ton618 request id (req_…): sent as X-Request-Id on every provider call
+	// RequestID is the galaxia request id (req_…): sent as X-Request-Id on every provider call
 	// for this sandbox and stored on each event. Users quote it when something goes wrong.
 	RequestID   string `json:"requestId"`
 	ProviderRef string `json:"providerRef,omitempty"` // provider sandbox id (copyable)
@@ -435,7 +435,7 @@ type CloudSandbox struct {
 	// Busy is true while a turn (or a prebuild) holds the sandbox: the UI shows "Working".
 	Busy      bool   `json:"busy,omitempty"`
 	PauseMode string `json:"pauseMode,omitempty"` // full | filesystem
-	// AgentConnected: the ton618 daemon inside is on /ws/nodes now.
+	// AgentConnected: the galaxia daemon inside is on /ws/nodes now.
 	AgentConnected bool   `json:"agentConnected,omitempty"`
 	RequestedAt    string `json:"requestedAt"`
 	StartedAt      string `json:"startedAt,omitempty"`
@@ -484,7 +484,7 @@ type CloudSandboxEvent struct {
 	ActorName string `json:"actorName,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
 	Run       int    `json:"run,omitempty"`
-	// RequestID: the ton618 request id of the call that caused the event (the sandbox's own,
+	// RequestID: the galaxia request id of the call that caused the event (the sandbox's own,
 	// or the per-call id for admin/user actions). ProviderRequestID: the provider's own request
 	// or trace id from the response, when it returns one.
 	RequestID         string         `json:"requestId,omitempty"`
@@ -551,7 +551,7 @@ type CloudSandboxLogPage struct {
 
 // Snapshots are keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
 // One latest snapshot per key; no history, no checkpoints. Projects on the same repo share them.
-// A snapshot that started no sandbox for TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
+// A snapshot that started no sandbox for GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER (default 14 days)
 // expires: deleted at its service and its row removed.
 type CloudSnapshotStatus string
 
@@ -709,7 +709,7 @@ const (
 // SandboxStatusEvent fields on protocol.StreamEvent: Status (stage), Message, SandboxID,
 // StartedFrom, RequestID.
 
-// CloudRequestIDPrefix starts every ton618 sandbox request id ("req_" + 24 lowercase base32
+// CloudRequestIDPrefix starts every galaxia sandbox request id ("req_" + 24 lowercase base32
 // chars, generated in internal/sandbox).
 const CloudRequestIDPrefix = "req_"
 

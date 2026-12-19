@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, type PlatformAdapter, type TurnRecord } from "@ton618/core";
+import { CoreProvider, type PlatformAdapter, type TurnRecord } from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { TurnView } from "./turn-view";
 

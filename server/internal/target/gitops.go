@@ -44,11 +44,11 @@ func Git(t ExecutionTarget) GitTarget {
 // Target-side default worktree roots. They are evaluated by the target's shell, never on
 // the server, so `~` means the home directory of whoever runs commands on that target.
 const (
-	DefaultWorktreeRoot       = "~/.ton618/worktrees"
-	DefaultDockerWorktreeRoot = "/tmp/ton618-worktrees"
+	DefaultWorktreeRoot       = "~/.galaxia/worktrees"
+	DefaultDockerWorktreeRoot = "/tmp/galaxia-worktrees"
 )
 
-// WorktreeRootForKind picks the worktree root for a target kind. configured (TON618_WORKTREE_ROOT)
+// WorktreeRootForKind picks the worktree root for a target kind. configured (GALAXIA_WORKTREE_ROOT)
 // only applies to the server's own local target; remote kinds always use a target-side default.
 func WorktreeRootForKind(kind protocol.TargetKind, configured string) string {
 	switch kind {

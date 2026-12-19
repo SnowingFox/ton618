@@ -220,7 +220,7 @@ func IsEntityMention(kind string) bool {
 }
 
 // mentionHint renders one @-mentioned entity as a line that tells the agent what it is and how
-// to look at it with the ton CLI.
+// to look at it with the galaxia CLI.
 func mentionHint(att protocol.TurnAttachment) string {
 	name := strings.TrimSpace(att.Name)
 	ref := strings.TrimSpace(att.Ref)
@@ -235,17 +235,17 @@ func mentionHint(att protocol.TurnAttachment) string {
 		if ref == "" {
 			return "- [thread]" + quoted()
 		}
-		return fmt.Sprintf("- [thread] %s%s — read it with `ton threads show %s --ai` (now: `ton threads peek %s`)", ref, quoted(), ref, ref)
+		return fmt.Sprintf("- [thread] %s%s — read it with `galaxia threads show %s --ai` (now: `galaxia threads peek %s`)", ref, quoted(), ref, ref)
 	case "captain":
 		if ref == "" {
 			return "- [captain]" + quoted()
 		}
-		return fmt.Sprintf("- [captain] %s%s — hand it work with `ton threads send %s \"...\"`", ref, quoted(), ref)
+		return fmt.Sprintf("- [captain] %s%s — hand it work with `galaxia threads send %s \"...\"`", ref, quoted(), ref)
 	case "issue":
 		if ref == "" {
 			return "- [issue]" + quoted()
 		}
-		return fmt.Sprintf("- [issue] %s%s — read it with `ton issues show %s`", ref, quoted(), ref)
+		return fmt.Sprintf("- [issue] %s%s — read it with `galaxia issues show %s`", ref, quoted(), ref)
 	case "pr":
 		if ref == "" {
 			return "- [pull request]" + quoted()
@@ -255,7 +255,7 @@ func mentionHint(att protocol.TurnAttachment) string {
 		if ref == "" {
 			return "- [device]" + quoted()
 		}
-		return fmt.Sprintf("- [device]%s — `ton devices show %s`", quoted(), ref)
+		return fmt.Sprintf("- [device]%s — `galaxia devices show %s`", quoted(), ref)
 	case "subagent":
 		return fmt.Sprintf("- [subagent]%s (task %s, launched in this thread)", quoted(), ref)
 	case "person":
@@ -268,7 +268,7 @@ func mentionHint(att protocol.TurnAttachment) string {
 }
 
 // withMentionToken leads a "Mentioned:" line with the token the message uses for it (TON-186),
-// so "@captain:ton618" in the text maps to "- @captain:ton618 → [captain] TH-74 ...".
+// so "@captain:galaxia" in the text maps to "- @captain:galaxia → [captain] TH-74 ...".
 func withMentionToken(line, token string) string {
 	token = strings.TrimPrefix(strings.TrimSpace(token), "@")
 	if token == "" || strings.ContainsAny(token, " \t\n") {
@@ -367,7 +367,7 @@ func WriteTempImageFiles(attachments []protocol.TurnAttachment) ([]string, func(
 	if len(images) == 0 {
 		return nil, func() {}, nil
 	}
-	dir, err := os.MkdirTemp("", "ton618-img-*")
+	dir, err := os.MkdirTemp("", "galaxia-img-*")
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("create temp image dir: %w", err)
 	}

@@ -51,7 +51,7 @@ func TestRunBootFreshClonesInitializesAndStartsInOrder(t *testing.T) {
 	order := []string{
 		"git clone --branch 'main' -- 'https://github.com/acme/app.git' '/workspace/app'",
 		"[/workspace/app] pnpm install",
-		"[/workspace/app] : > '/workspace/app/.git/ton618-initialized'",
+		"[/workspace/app] : > '/workspace/app/.git/galaxia-initialized'",
 		"git clone -- 'https://github.com/acme/api.git' '/workspace/api'",
 		"[/workspace/api] make deps",
 		"docker compose up -d --wait postgres",
@@ -180,13 +180,13 @@ func TestResolveBootPicksPrebuildByTier(t *testing.T) {
 	ctx := context.Background()
 
 	plan, err := h.svc.ResolveBoot(ctx, machines.Machine{ID: "m", EnvironmentID: env.ID, Size: "medium", Provider: machines.ProviderDocker})
-	if err != nil || plan.Image != "ton618/machine:latest" || plan.NativeSnapshot != "" || plan.Env["NODE_ENV"] != "development" || plan.Size != "medium" {
+	if err != nil || plan.Image != "galaxia/machine:latest" || plan.NativeSnapshot != "" || plan.Env["NODE_ENV"] != "development" || plan.Size != "medium" {
 		t.Fatalf("no prebuild → base image: %+v %v", plan, err)
 	}
 	// A ready current prebuild built at "large" (tier 64).
 	pb, _ := h.store.InsertPrebuild(ctx, machines.Prebuild{ID: "pb1", EnvironmentID: env.ID, BuildKey: "k", Provider: machines.ProviderDocker, SizeTier: "64",
 		Status: machines.PrebuildQueued, Inputs: machines.PrebuildInputs{Size: "large", DiskTier: "64"}})
-	_, _ = h.store.FinishPrebuild(ctx, pb.ID, machines.PrebuildReady, "ton618/prebuild:env-1", "", "", 1, true)
+	_, _ = h.store.FinishPrebuild(ctx, pb.ID, machines.PrebuildReady, "galaxia/prebuild:env-1", "", "", 1, true)
 
 	cases := []struct {
 		size     string
@@ -204,7 +204,7 @@ func TestResolveBootPicksPrebuildByTier(t *testing.T) {
 		if err != nil || plan.PrebuildID != c.want {
 			t.Fatalf("%s/%s: plan %+v err %v, want prebuild %q", c.size, c.provider, plan, err, c.want)
 		}
-		if c.want != "" && plan.NativeSnapshot != "ton618/prebuild:env-1" {
+		if c.want != "" && plan.NativeSnapshot != "galaxia/prebuild:env-1" {
 			t.Fatalf("native snapshot %q", plan.NativeSnapshot)
 		}
 	}
@@ -216,7 +216,7 @@ func TestResolveBootPicksPrebuildByTier(t *testing.T) {
 	if plan, _ := h.svc.ResolveBoot(ctx, machines.Machine{ID: "m", EnvironmentID: env.ID, Size: "ultra"}); plan.Image != "acme/dev:1" {
 		t.Fatalf("image override: %+v", plan)
 	}
-	if plan, err := h.svc.ResolveBoot(ctx, machines.Machine{ID: "m", EnvironmentID: "gone"}); err != nil || plan.Image != "ton618/machine:latest" {
+	if plan, err := h.svc.ResolveBoot(ctx, machines.Machine{ID: "m", EnvironmentID: "gone"}); err != nil || plan.Image != "galaxia/machine:latest" {
 		t.Fatalf("missing env must not gate boot: %+v %v", plan, err)
 	}
 }

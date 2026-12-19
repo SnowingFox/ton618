@@ -102,7 +102,7 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	s.closeSessionSockets(sessionChain(chain, id)) // TON-124: its open sockets end too
 	if current && auth.BearerToken(r) == "" {
 		// Ending the current browser session signs this tab out too.
-		http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		clearSessionCookies(w)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

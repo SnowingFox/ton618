@@ -9,8 +9,8 @@ import {
   type CaptainCard,
   type FleetThreadStatus,
   type Outcome,
-} from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@galaxia/ui";
 import { formatRelativeTime } from "../common/format";
 import { AppLink, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";

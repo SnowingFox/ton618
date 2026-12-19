@@ -51,7 +51,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Background tasks",
-        body: "Subagents, shells and monitors are listed on the Fleet board and stoppable with ton tasks.",
+        body: "Subagents, shells and monitors are listed on the Fleet board and stoppable with galaxia tasks.",
       },
     ],
     docs: "agent/subagents",
@@ -65,7 +65,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     points: [
       {
         title: "A home folder",
-        body: "SOUL.md, MEMORY.md, CREW.md and NOTES.md, editable in the panel or with ton bot.",
+        body: "SOUL.md, MEMORY.md, CREW.md and NOTES.md, editable in the panel or with galaxia bot.",
       },
       {
         title: "Needs you, not noise",
@@ -94,7 +94,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "From the terminal",
-        body: "ton fleet --attention prints the same picture for scripts and agents.",
+        body: "galaxia fleet --attention prints the same picture for scripts and agents.",
       },
     ],
     docs: "agent/fleet",
@@ -111,7 +111,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Agents keep them current",
-        body: "Crew comment and change status with ton issues as they work.",
+        body: "Crew comment and change status with galaxia issues as they work.",
       },
       {
         title: "Import from GitHub",
@@ -132,11 +132,11 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Stacked PRs",
-        body: "ton prs create --stack-on links the PR and moves its issue to in_review.",
+        body: "galaxia prs create --stack-on links the PR and moves its issue to in_review.",
       },
       {
         title: "One-command restack",
-        body: "ton prs restack --push rebases every open PR in the stack, bottom up.",
+        body: "galaxia prs restack --push rebases every open PR in the stack, bottom up.",
       },
     ],
     docs: "agent/pull-requests",
@@ -158,7 +158,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Your devices",
-        body: "Pair any computer with ton618-daemon and an approval code.",
+        body: "Pair any computer with galaxia-daemon and an approval code.",
       },
     ],
     docs: "workspace/machines",
@@ -167,7 +167,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "browser",
     title: "Agents can use a browser, too.",
-    body: "The desktop app embeds Chromium, and any thread can drive it with ton browser, whether the thread runs locally, over SSH or on a cloud machine. Open a page, read the accessibility tree, click, fill, run JS and take screenshots.",
+    body: "The desktop app embeds Chromium, and any thread can drive it with galaxia browser, whether the thread runs locally, over SSH or on a cloud machine. Open a page, read the accessibility tree, click, fill, run JS and take screenshots.",
     points: [
       {
         title: "Accessibility snapshots",
@@ -188,7 +188,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "models",
     title: "Your agents. Your models.",
-    body: "TON 618 drives the real Claude Code, Codex and OpenCode CLIs, so their tools and skills keep working. Models come from the subscriptions on your machine, your own API keys, or a gateway.",
+    body: "Galaxia drives the real Claude Code, Codex and OpenCode CLIs, so their tools and skills keep working. Models come from the subscriptions on your machine, your own API keys, or a gateway.",
     points: [
       {
         title: "Subscriptions",
@@ -209,11 +209,11 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   {
     id: "connectors",
     title: "Work comes in from GitHub and Lark.",
-    body: "Connectors route outside conversations into a Captain's thread and send its replies back. Mention @ton618 on a GitHub issue or PR, or message the bot in Lark, and the Captain picks it up.",
+    body: "Connectors route outside conversations into a Captain's thread and send its replies back. Mention @galaxia on a GitHub issue or PR, or message the bot in Lark, and the Captain picks it up.",
     points: [
       {
         title: "GitHub",
-        body: "@ton618 mentions on issues and PRs, through a GitHub App with webhooks or your gh login.",
+        body: "@galaxia mentions on issues and PRs, through a GitHub App with webhooks or your gh login.",
       },
       {
         title: "Lark / Feishu",
@@ -229,8 +229,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
   },
   {
     id: "cli",
-    title: "Everything in the app is in ton.",
-    body: "The ton CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
+    title: "Everything in the app is in galaxia.",
+    body: "The galaxia CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
     points: [
       {
         title: "Built for agents",
@@ -242,7 +242,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Self-describing",
-        body: "ton agent-context dumps the whole command tree as JSON.",
+        body: "galaxia agent-context dumps the whole command tree as JSON.",
       },
     ],
     docs: "cli",

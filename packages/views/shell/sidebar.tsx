@@ -54,7 +54,7 @@ import {
   type Project,
   type PullRequestInfo,
   type Thread,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Collapse,
   FlipGroup,
@@ -76,13 +76,13 @@ import {
   HarnessLogo,
   Skeleton,
   TextShimmer,
-  Ton618Mark,
+  GalaxiaMark,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
@@ -300,7 +300,7 @@ function SidebarThreadRow({
   );
 }
 
-const COLLAPSED_PROJECTS_STORAGE_KEY = "ton618.sidebar.projects.collapsed";
+const COLLAPSED_PROJECTS_STORAGE_KEY = "galaxia.sidebar.projects.collapsed";
 
 /**
  * Placeholder for one `SidebarThreadRow`, same box (`h-[30px]`, harness slot, title, time),
@@ -1304,7 +1304,7 @@ export function MainSidebar({
         ) : groups.length === 0 ? (
           pinned.length === 0 && (
             <div className="flex items-center gap-2 px-2 py-3 text-micro text-muted-foreground-3">
-              <Ton618Mark size={14} className="text-muted-foreground-3" />
+              <GalaxiaMark size={14} className="text-muted-foreground-3" />
               No threads yet
             </div>
           )
@@ -1476,7 +1476,7 @@ export function MainSidebar({
 
 /**
  * Brand header with a sleek workspace switcher when the user belongs to multiple workspaces
- * or is signed in; falls back to the classic `Ton618Mark + ton618` link in single-workspace local mode.
+ * or is signed in; falls back to the classic `GalaxiaMark + Galaxia` wordmark link in single-workspace local mode.
  */
 function SidebarWorkspaceBrand({
   onCloseMobile,
@@ -1502,8 +1502,8 @@ function SidebarWorkspaceBrand({
         onClick={onCloseMobile}
         className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
       >
-        <Ton618Mark size={18} />
-        <span className="truncate">ton618</span>
+        <GalaxiaMark size={18} />
+        <span className="truncate">Galaxia</span>
       </AppLink>
     );
   }
@@ -1520,8 +1520,8 @@ function SidebarWorkspaceBrand({
             />
           }
         >
-          <Ton618Mark size={18} className="shrink-0" />
-          <span className="truncate">{activeWs?.name || "ton618"}</span>
+          <GalaxiaMark size={18} className="shrink-0" />
+          <span className="truncate">{activeWs?.name || "galaxia"}</span>
           <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="start" className="w-60">

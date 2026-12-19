@@ -15,7 +15,7 @@ func TestEmailSignIn(t *testing.T) {
 	local := config.Config{Addr: "127.0.0.1:8618", AuthMode: "local"}
 	localJWT := config.Config{Addr: "127.0.0.1:8618", AuthMode: "jwt"}
 	prod := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", Env: "production", PublicURL: "https://ton618.ai-skills.sh"}
-	tunnel := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", PublicURL: "https://ton618.example.com"}
+	tunnel := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", PublicURL: "https://galaxia.example.com"}
 	lan := config.Config{Addr: "0.0.0.0:8618", AuthMode: "local"}
 
 	with := func(c config.Config, e config.EmailConfig, mode string) config.Config {
@@ -75,13 +75,13 @@ func TestInternetFacing(t *testing.T) {
 }
 
 func TestLoadEmailSignIn(t *testing.T) {
-	for _, k := range []string{"TON618_EMAIL_PROVIDER", "TON618_RESEND_API_KEY", "RESEND_API_KEY", "TON618_SMTP_HOST",
-		"TON618_CF_EMAIL_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID", "TON618_CF_EMAIL_API_TOKEN", "CF_EMAIL_API_TOKEN", "TON618_PUBLIC_URL", "TON618_ENV"} {
+	for _, k := range []string{"GALAXIA_EMAIL_PROVIDER", "GALAXIA_RESEND_API_KEY", "RESEND_API_KEY", "GALAXIA_SMTP_HOST",
+		"GALAXIA_CF_EMAIL_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID", "GALAXIA_CF_EMAIL_API_TOKEN", "CF_EMAIL_API_TOKEN", "GALAXIA_PUBLIC_URL", "GALAXIA_ENV"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("TON618_ADDR", "127.0.0.1:8618")
-	t.Setenv("TON618_AUTH_MODE", "local")
-	t.Setenv("TON618_EMAIL_SIGNIN", "")
+	t.Setenv("GALAXIA_ADDR", "127.0.0.1:8618")
+	t.Setenv("GALAXIA_AUTH_MODE", "local")
+	t.Setenv("GALAXIA_EMAIL_SIGNIN", "")
 	cfg := config.Load()
 	if cfg.Email.SignIn != config.EmailSignInAuto || cfg.Email.Provider != "dev_log" || !cfg.Email.LogContent {
 		t.Fatalf("local defaults: %+v", cfg.Email)
@@ -91,10 +91,10 @@ func TestLoadEmailSignIn(t *testing.T) {
 	}
 
 	// The Lighthouse shape: jwt, production, loopback listener behind a public URL.
-	t.Setenv("TON618_ADDR", "127.0.0.1:8000")
-	t.Setenv("TON618_AUTH_MODE", "jwt")
-	t.Setenv("TON618_ENV", "production")
-	t.Setenv("TON618_PUBLIC_URL", "https://ton618.ai-skills.sh")
+	t.Setenv("GALAXIA_ADDR", "127.0.0.1:8000")
+	t.Setenv("GALAXIA_AUTH_MODE", "jwt")
+	t.Setenv("GALAXIA_ENV", "production")
+	t.Setenv("GALAXIA_PUBLIC_URL", "https://ton618.ai-skills.sh")
 	cfg = config.Load()
 	if on, _ := cfg.EmailSignIn(); on {
 		t.Fatal("prod with dev_log must not offer email sign-in")
@@ -102,8 +102,8 @@ func TestLoadEmailSignIn(t *testing.T) {
 	if cfg.Email.LogContent {
 		t.Fatal("dev_log must not log message content on an internet-facing server")
 	}
-	t.Setenv("TON618_EMAIL_SIGNIN", " OFF ")
+	t.Setenv("GALAXIA_EMAIL_SIGNIN", " OFF ")
 	if cfg = config.Load(); cfg.Email.SignIn != config.EmailSignInOff {
-		t.Fatalf("TON618_EMAIL_SIGNIN=OFF: %q", cfg.Email.SignIn)
+		t.Fatalf("GALAXIA_EMAIL_SIGNIN=OFF: %q", cfg.Email.SignIn)
 	}
 }

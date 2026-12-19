@@ -3,7 +3,7 @@ import type {
   UsageQuery,
   UsageRange,
   UsageTotals,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 // ---------------------------------------------------------------------------
 // Range selection

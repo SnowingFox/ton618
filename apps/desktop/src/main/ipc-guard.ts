@@ -38,7 +38,7 @@ function refuse(channel: string, event: IpcMainEvent | IpcMainInvokeEvent): void
   } catch {
     // Frame already gone.
   }
-  console.warn(`[ton618:security] refused IPC ${channel} from untrusted sender ${url.slice(0, 120)}`);
+  console.warn(`[galaxia:security] refused IPC ${channel} from untrusted sender ${url.slice(0, 120)}`);
 }
 
 /** ipcMain.handle that rejects untrusted senders. */

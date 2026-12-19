@@ -185,19 +185,19 @@ func TestIntegrationRoutingDMGroupTopic(t *testing.T) {
 	}
 }
 
-// A reply from the captain (or the owner in ton618) is logged on the conversation.
+// A reply from the captain (or the owner in galaxia) is logged on the conversation.
 func TestIntegrationReplyIsLogged(t *testing.T) {
 	h, is, _ := newIntegrationHarness(t, nil)
 	stream := h.start(t)
 	stream.push(t, larkEvent("ev-dm1", "om_dm1", "oc_dm", "p2p", "ou_me", "text", `{"text":"hi"}`, ""))
 	h.sender.wait(t)
 	conv, _ := h.store.convByKey("lark:oc_dm")
-	if _, err := h.m.ReplyWith(context.Background(), conv.ID, ReplyInput{Text: "hello from ton618", FromOwner: true, SenderName: "Owner"}); err != nil {
+	if _, err := h.m.ReplyWith(context.Background(), conv.ID, ReplyInput{Text: "hello from galaxia", FromOwner: true, SenderName: "Owner"}); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
 	lines := is.logFor(conv.ID)
 	last := lines[len(lines)-1]
-	if last.Direction != "out" || last.SenderKind != "owner" || last.Text != "hello from ton618" {
+	if last.Direction != "out" || last.SenderKind != "owner" || last.Text != "hello from galaxia" {
 		t.Fatalf("reply not logged as the owner's: %+v", last)
 	}
 	if r := h.api.replies[len(h.api.replies)-1]; r.messageID != "om_dm1" {

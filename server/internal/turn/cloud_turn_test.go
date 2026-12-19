@@ -208,11 +208,11 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	}
 	req := reqs[0]
 	// It ran in the thread's worktree of a fresh clone, with the cloud wording.
-	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "disposable cloud sandbox") {
+	if !strings.Contains(req.Cwd, "ton-fix") || !strings.Contains(req.SystemInstructions, "disposable cloud sandbox") {
 		t.Fatalf("cwd %q / instructions missing cloud note", req.Cwd)
 	}
-	if got := req.ExtraEnv["TON618_API_URL"]; got != "https://cloud-test.example" {
-		t.Fatalf("TON618_API_URL = %q, want the cloud server URL", got)
+	if got := req.ExtraEnv["GALAXIA_API_URL"]; got != "https://cloud-test.example" {
+		t.Fatalf("GALAXIA_API_URL = %q, want the cloud server URL", got)
 	}
 	// The request id is on the turn and the stream carried sandbox_status ... ready.
 	reqID := cs.reqs[rec.ID]
@@ -278,12 +278,12 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudTurnEnv(t, "", func(p *protocol.Project) {
-		p.Name, p.Cwd, p.TargetID = "ton618", "/Users/someone/ton618", "local-target"
+		p.Name, p.Cwd, p.TargetID = "galaxia", "/Users/someone/galaxia", "local-target"
 	})
 	e.f.store.targets["local-target"] = protocol.ExecutionTarget{ID: "local-target", Name: "Studio Mac", Kind: protocol.TargetKindLocal}
 	// The thread still carries the device cwd from before Continue in cloud.
 	th := e.f.store.threads["th-cloud"]
-	th.Cwd = "/Users/someone/ton618"
+	th.Cwd = "/Users/someone/galaxia"
 	e.f.store.threads["th-cloud"] = th
 
 	rec, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "what is this project?"})
@@ -308,7 +308,7 @@ func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 	if strings.HasPrefix(req.Cwd, "/Users/someone") {
 		t.Fatalf("cwd = %q is the device path", req.Cwd)
 	}
-	if !strings.Contains(req.SystemInstructions, "ton618 has no git remote; its code is only on Studio Mac") ||
+	if !strings.Contains(req.SystemInstructions, "galaxia has no git remote; its code is only on Studio Mac") ||
 		!strings.Contains(req.SystemInstructions, "Continue on Studio Mac") {
 		t.Fatalf("agent brief does not say why the code is missing:\n%s", req.SystemInstructions)
 	}
@@ -325,7 +325,7 @@ func TestCloudTurnFolderProjectRunsInWorkspaceAndSaysWhy(t *testing.T) {
 		byID[s.ID] = s
 	}
 	fetch := byID[protocol.CheckoutStepGitFetch]
-	if fetch.Status != protocol.CheckoutStepSkipped || fetch.Detail != "skipped: ton618 has no git remote (its folder is on Studio Mac)" {
+	if fetch.Status != protocol.CheckoutStepSkipped || fetch.Detail != "skipped: galaxia has no git remote (its folder is on Studio Mac)" {
 		t.Fatalf("fetch step = %+v", fetch)
 	}
 	for _, id := range []string{protocol.CheckoutStepGitCheckout, protocol.CheckoutStepEnvInject, protocol.CheckoutStepRefresh, protocol.CheckoutStepStartup} {
@@ -390,7 +390,7 @@ func TestCloudTurnSelfCorrectsAStaleDeviceCwd(t *testing.T) {
 	}
 }
 
-// TON-209: in a sandbox the harness runs only on the thread's ton618 route. Without one the turn
+// TON-209: in a sandbox the harness runs only on the thread's galaxia route. Without one the turn
 // fails before the harness starts (opencode answered on its built-in free model; codex hung on a
 // login it doesn't have). With a gateway route, opencode is locked to that route's provider.
 func TestCloudTurnWithoutARouteFailsEarly(t *testing.T) {
@@ -452,7 +452,7 @@ func TestCloudOpenCodeIsLockedToTheGatewayProvider(t *testing.T) {
 	if !free {
 		t.Fatalf("the built-in free provider must be disabled: %+v", cfg.Disabled)
 	}
-	// The route goes through the ton618 gateway, never the key itself.
+	// The route goes through the galaxia gateway, never the key itself.
 	if env := harness.BuildRouteEnv(protocol.HarnessOpenCode, got[0]); !strings.Contains(env["OPENAI_BASE_URL"], "/gateway/") || env["OPENAI_API_KEY"] == "sk-test" {
 		t.Fatalf("route env = %v", env)
 	}

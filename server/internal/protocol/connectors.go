@@ -2,7 +2,7 @@ package protocol
 
 import "encoding/json"
 
-// ConnectorKind matches @ton618/core/protocol ConnectorKind.
+// ConnectorKind matches @galaxia/core/protocol ConnectorKind.
 type ConnectorKind string
 
 const (
@@ -22,7 +22,7 @@ const (
 // ConnectorsUpdatedEvent is the WorkspaceEvent type broadcast when connectors or their status change.
 const ConnectorsUpdatedEvent = "connectors.updated"
 
-// LarkConnectorConfig matches @ton618/core/protocol LarkConnectorConfig.
+// LarkConnectorConfig matches @galaxia/core/protocol LarkConnectorConfig.
 // AppSecret is write-only: API responses never include it (AppSecretSet tells whether one is stored).
 type LarkConnectorConfig struct {
 	AppID        string   `json:"appId"`
@@ -42,7 +42,7 @@ type LarkConnectorConfig struct {
 
 // Who may use a Lark bot (LarkAccessPolicy.Mode).
 const (
-	// LarkAccessMembers: any sender linked to a ton618 account that is a member of the bot's
+	// LarkAccessMembers: any sender linked to a galaxia account that is a member of the bot's
 	// workspace (the default).
 	LarkAccessMembers = "members"
 	// LarkAccessAllowlist: only linked workspace members who are also listed in People, plus
@@ -50,11 +50,11 @@ const (
 	LarkAccessAllowlist = "allowlist"
 )
 
-// LarkAccessPolicy matches @ton618/core/protocol LarkAccessPolicy. Every message is checked
+// LarkAccessPolicy matches @galaxia/core/protocol LarkAccessPolicy. Every message is checked
 // against it on the server, after the sender's account link and workspace membership.
 type LarkAccessPolicy struct {
 	Mode string `json:"mode"` // "members" (default) | "allowlist"
-	// People are ton618 user ids (workspace members) who may use the bot in allowlist mode.
+	// People are galaxia user ids (workspace members) who may use the bot in allowlist mode.
 	People []string `json:"people"`
 	// Groups are Lark chat ids (oc_…) whose members may use the bot in allowlist mode.
 	Groups []string `json:"groups"`
@@ -84,7 +84,7 @@ func (c LarkConnectorConfig) EffectiveLarkAccess() LarkAccessPolicy {
 	return p
 }
 
-// GitHubConnectorConfig matches @ton618/core/protocol GitHubConnectorConfig.
+// GitHubConnectorConfig matches @galaxia/core/protocol GitHubConnectorConfig.
 type GitHubConnectorConfig struct {
 	Repos           []string `json:"repos"`
 	TriggerWord     string   `json:"triggerWord"`
@@ -92,7 +92,7 @@ type GitHubConnectorConfig struct {
 	PollIntervalSec int      `json:"pollIntervalSec,omitempty"`
 }
 
-// Connector matches @ton618/core/protocol Connector: one Lark app or GitHub repo set routed into a bot thread.
+// Connector matches @galaxia/core/protocol Connector: one Lark app or GitHub repo set routed into a bot thread.
 type Connector struct {
 	ID          string        `json:"id"`
 	WorkspaceID string        `json:"workspaceId,omitempty"`
@@ -155,7 +155,7 @@ type ExternalConversationMeta struct {
 	LastMessageAt   string `json:"lastMessageAt,omitempty"`
 }
 
-// ExternalConversation matches @ton618/core/protocol ExternalConversation.
+// ExternalConversation matches @galaxia/core/protocol ExternalConversation.
 type ExternalConversation struct {
 	ID            string                   `json:"id"`
 	ConnectorID   string                   `json:"connectorId"`
@@ -202,7 +202,7 @@ type ConversationMessage struct {
 	ID             string `json:"id"`
 	ConversationID string `json:"conversationId"`
 	Direction      string `json:"direction"` // "in" | "out"
-	// SenderKind: external (a person in the chat) | bot (the captain) | owner (sent from ton618) |
+	// SenderKind: external (a person in the chat) | bot (the captain) | owner (sent from galaxia) |
 	// connector (a notice from the connector itself, e.g. the /issue confirmation).
 	SenderKind string `json:"senderKind"`
 	SenderID   string `json:"senderId,omitempty"`
@@ -235,7 +235,7 @@ type IntegrationConversation struct {
 	IssuesToday        int      `json:"issuesToday"`
 	CrewThreadIDs      []string `json:"crewThreadIds,omitempty"`
 	IssueCodes         []string `json:"issueCodes,omitempty"`
-	// LinkedUserName is the ton618 account a DM's sender is linked to: a secondary hint next to
+	// LinkedUserName is the galaxia account a DM's sender is linked to: a secondary hint next to
 	// their Lark name, never the conversation's name (TON-90).
 	LinkedUserName string `json:"linkedUserName,omitempty"`
 	// OpenURL opens the chat in the Feishu/Lark client (AppLink).
@@ -304,7 +304,7 @@ type IntegrationConversationDetail struct {
 	Issues        []Issue                 `json:"issues"`
 }
 
-// ConnectorTestResult matches @ton618/core/protocol ConnectorTestResult (POST /api/connectors/{id}/test).
+// ConnectorTestResult matches @galaxia/core/protocol ConnectorTestResult (POST /api/connectors/{id}/test).
 type ConnectorTestResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
@@ -320,7 +320,7 @@ type LarkRegistrationInput struct {
 	Name   string `json:"name,omitempty"`
 }
 
-// LarkRegistrationSession matches @ton618/core/protocol LarkRegistrationSession: a QR device-flow
+// LarkRegistrationSession matches @galaxia/core/protocol LarkRegistrationSession: a QR device-flow
 // setup of a new Feishu/Lark bot (POST and GET /api/connectors/lark/register[/{id}]).
 type LarkRegistrationSession struct {
 	SessionID string `json:"sessionId"`
@@ -342,7 +342,7 @@ type LarkRegistrationSession struct {
 	Connector       *Connector `json:"connector,omitempty"`
 }
 
-// ConnectorReplyResult matches @ton618/core/protocol ConnectorReplyResult
+// ConnectorReplyResult matches @galaxia/core/protocol ConnectorReplyResult
 // (POST /api/connectors/conversations/{id}/reply).
 type ConnectorReplyResult struct {
 	OK                bool     `json:"ok"`
@@ -352,7 +352,7 @@ type ConnectorReplyResult struct {
 	URL               string   `json:"url,omitempty"`
 }
 
-// Account-link notices (TON-131), sent only to the ton618 user the chat account was linked to
+// Account-link notices (TON-131), sent only to the galaxia user the chat account was linked to
 // or unlinked from (WorkspaceEvent.OnlyUserID), with the account in WorkspaceEvent.Linked.
 const (
 	ConnectorAccountLinkedEvent   = "connector.account_linked"

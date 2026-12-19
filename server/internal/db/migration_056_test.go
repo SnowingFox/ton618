@@ -50,7 +50,7 @@ func TestMigration056BackfillsOnePrimaryFolder(t *testing.T) {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		PRIMARY KEY (project_id, target_id))`)
 	exec(`INSERT INTO projects (id, workspace_id, target_id, name, cwd, repo_url, updated_at) VALUES
-		('p1', 'w', 'local-target', 'Ton618', '/Users/me/dev/ton618', '', '2026-12-01T00:00:00Z'),
+		('p1', 'w', 'local-target', 'Galaxia', '/Users/me/dev/galaxia', '', '2026-12-01T00:00:00Z'),
 		('p2', 'w', 'dev-x', 'Web app', '~/dev/web/', 'https://github.com/a/web.git', '2026-12-01T00:00:00Z'),
 		('p3', 'w', NULL, 'Cloud only', '', 'https://github.com/a/cloud.git', '2026-12-01T00:00:00Z'),
 		('p4', 'w', 'local-target', 'Home', '~', '', '2026-12-01T00:00:00Z')`)
@@ -62,7 +62,7 @@ func TestMigration056BackfillsOnePrimaryFolder(t *testing.T) {
 	}
 	exec(string(sqlBytes))
 
-	want := map[string]string{"p1": "ton618", "p2": "web", "p3": "Cloud only", "p4": "Home"}
+	want := map[string]string{"p1": "galaxia", "p2": "web", "p3": "Cloud only", "p4": "Home"}
 	rows, err := conn.Query(ctx, `SELECT project_id, id, name, is_primary, position FROM project_folders ORDER BY project_id`)
 	if err != nil {
 		t.Fatal(err)

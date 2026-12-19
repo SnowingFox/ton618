@@ -1,7 +1,7 @@
 import * as React from "react";
 import { AlarmClock, CalendarClock, Target } from "lucide-react";
-import { formatWaitingUntil, isThreadWaiting, useStopThreadWakeups, type Thread } from "@ton618/core";
-import { DotGridLoader, cn, toast } from "@ton618/ui";
+import { formatWaitingUntil, isThreadWaiting, useStopThreadWakeups, type Thread } from "@galaxia/core";
+import { DotGridLoader, cn, toast } from "@galaxia/ui";
 import { useThreadReadOnly } from "./thread-read-only";
 
 const ICONS = { timer: AlarmClock, automation: CalendarClock, outcome: Target } as const;

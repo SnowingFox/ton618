@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import {
-  Ton618ApiError,
+  GalaxiaApiError,
   useAdminCloudSandbox,
   useAdminCloudSandboxes,
   useCloudServices,
@@ -14,7 +14,7 @@ import {
   type CloudService,
   type CloudServiceInput,
   type CloudServiceTestResult,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -47,7 +47,7 @@ import {
   Switch,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import {
   cloudServiceLabel,
@@ -70,7 +70,7 @@ import { AdminNotice, AdminPageHeader, useNow } from "./admin-shared";
 export function AdminCloudProvidersPage(): React.JSX.Element {
   const overview = useCloudServices({ retry: false });
   const forbidden =
-    overview.error instanceof Ton618ApiError && (overview.error.status === 403 || overview.error.status === 401);
+    overview.error instanceof GalaxiaApiError && (overview.error.status === 403 || overview.error.status === 401);
   const [editing, setEditing] = React.useState<CloudService | "new" | null>(null);
 
   if (forbidden) {

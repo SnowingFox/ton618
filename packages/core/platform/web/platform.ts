@@ -7,14 +7,14 @@ import { createWebUpdaterBridge } from "./updater";
  * and the Next.js site (apps/site), which mounts the same app under its own routes.
  *
  * API and WebSocket URLs default to the page's own origin, so the app works behind any host
- * that routes /api, /ws and /gateway to ton618-server on the same domain (the Vite proxy in
+ * that routes /api, /ws and /gateway to galaxia-server on the same domain (the Vite proxy in
  * dev, Next rewrites, or a tunnel/ingress in production). Set an explicit base only to talk
  * to a server on another origin.
  */
 export interface WebPlatformOptions {
-  /** HTTP origin of ton618-server; defaults to the page origin. */
+  /** HTTP origin of galaxia-server; defaults to the page origin. */
   apiBaseUrl?: string;
-  /** ws(s) origin of ton618-server; defaults to the page origin with ws(s)://. */
+  /** ws(s) origin of galaxia-server; defaults to the page origin with ws(s)://. */
   wsBaseUrl?: string;
 }
 

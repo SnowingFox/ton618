@@ -21,7 +21,7 @@ const (
 	DefaultDesktopReleaseRepo = "SnowingFox/ton618"
 )
 
-// Config holds runtime configuration for ton618-server and related components.
+// Config holds runtime configuration for galaxia-server and related components.
 type Config struct {
 	Addr              string
 	DatabaseURL       string
@@ -34,102 +34,102 @@ type Config struct {
 	WorktreeRoot      string
 
 	// Machines round (see docs/machines/PLAN.md).
-	PublicURL string // TON618_PUBLIC_URL: base URL machines/daemons use to reach this server
-	// CloudServerURL (TON618_CLOUD_SERVER_URL, default PublicURL): the base URL everything inside
-	// a cloud sandbox uses to reach this server (daemon /ws/nodes, the turn's TON618_API_URL,
+	PublicURL string // GALAXIA_PUBLIC_URL: base URL machines/daemons use to reach this server
+	// CloudServerURL (GALAXIA_CLOUD_SERVER_URL, default PublicURL): the base URL everything inside
+	// a cloud sandbox uses to reach this server (daemon /ws/nodes, the turn's GALAXIA_API_URL,
 	// /gateway). Set it when sandboxes reach the server another way than browsers do (a relay on
 	// the sandbox network). Plain http is accepted: node and turn tokens travel over that hop,
 	// so http is only acceptable on a private bridge between the sandbox network and the server.
 	CloudServerURL         string
-	RedisURL               string // TON618_REDIS_URL: optional; in-memory kv when empty
-	TelemetryDatabaseURL   string // TON618_TELEMETRY_DATABASE_URL: default <DatabaseURL db>_telemetry
-	TelemetryOTLPEndpoint  string // TON618_OTLP_ENDPOINT: optional OTLP/HTTP export in addition to PG
-	TelemetryRetentionDays int    // TON618_TELEMETRY_RETENTION_DAYS (default 30)
-	BlobDriver             string // TON618_BLOB_DRIVER: local (default) | r2
-	BlobDir                string // TON618_BLOB_DIR: local blob root (default ~/.ton618/blobs)
+	RedisURL               string // GALAXIA_REDIS_URL: optional; in-memory kv when empty
+	TelemetryDatabaseURL   string // GALAXIA_TELEMETRY_DATABASE_URL: default <DatabaseURL db>_telemetry
+	TelemetryOTLPEndpoint  string // GALAXIA_OTLP_ENDPOINT: optional OTLP/HTTP export in addition to PG
+	TelemetryRetentionDays int    // GALAXIA_TELEMETRY_RETENTION_DAYS (default 30)
+	BlobDriver             string // GALAXIA_BLOB_DRIVER: local (default) | r2
+	BlobDir                string // GALAXIA_BLOB_DIR: local blob root (default ~/.galaxia/blobs)
 	R2                     R2Config
 	Machines               MachinesConfig
 	Cloudflare             CloudflareConfig
 	OfficialGateway        OfficialGatewayConfig
-	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
-	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
-	GitHubAllowed          string // TON618_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
-	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
-	// BillingInstantTopUp (TON618_BILLING_INSTANT_TOPUP=1) lets self-serve checkout grant credits
+	SecretKey              string // GALAXIA_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
+	SecretKeyFile          string // GALAXIA_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.galaxia/secret.key, 0600)
+	GitHubAllowed          string // GALAXIA_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
+	BillingDefaultPlan     string // GALAXIA_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
+	// BillingInstantTopUp (GALAXIA_BILLING_INSTANT_TOPUP=1) lets self-serve checkout grant credits
 	// and plans without Stripe, for local development. Ignored unless BillingInstantTopUpError
 	// is nil (a loopback, non-production server); without Stripe or this flag, checkout is 503.
 	BillingInstantTopUp bool
-	// BillingEnforced (TON618_BILLING) says whether this server charges credits: "on" (hosted
-	// ton618: credits gate Official models and cloud machines) or "off" (self-hosted: metering
+	// BillingEnforced (GALAXIA_BILLING) says whether this server charges credits: "on" (hosted
+	// galaxia: credits gate Official models and cloud machines) or "off" (self-hosted: metering
 	// is still recorded, but nothing is ever gated and no workspace is "out of credits").
-	// Default: on only for a hosted server (jwt auth with Stripe or ton618's own Official
+	// Default: on only for a hosted server (jwt auth with Stripe or galaxia's own Official
 	// gateway); off in local mode and on other self-hosted servers (TON-92).
 	BillingEnforced bool
-	// OfficialRoutesOff (TON618_OFFICIAL_ROUTES=off, default on) hides ton618's Official
+	// OfficialRoutesOff (GALAXIA_OFFICIAL_ROUTES=off, default on) hides galaxia's Official
 	// provider entirely, for a server with no Official gateway whose users run only on their own
 	// subscriptions, keys or Magpie: the Official catalog is never listed, /gateway/official is
 	// 404, and Official is refused as a route (picks, defaults and turns). See OfficialRoutesOff.
 	OfficialRoutesOff bool
-	// AuthTrustedNetworks (TON618_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
+	// AuthTrustedNetworks (GALAXIA_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
 	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
 	// bridge network the host's browser arrives from). Empty = loopback only.
 	AuthTrustedNetworks string
-	// MachineAddr (TON618_MACHINE_ADDR) is the listen address of the machine-facing listener:
+	// MachineAddr (GALAXIA_MACHINE_ADDR) is the listen address of the machine-facing listener:
 	// /ws/nodes, /gateway/* and /api/* with no local-owner shortcut (every request needs a
-	// token). Default: TON618_ADDR's host with port 0, an ephemeral port the server remembers
+	// token). Default: GALAXIA_ADDR's host with port 0, an ephemeral port the server remembers
 	// in MachineAddrFile and reuses on the next boot (sleeping machines keep the URL they were
 	// created with). "off" disables it (empty here). main.go rewrites it to the bound address
 	// before anything reads it. See docs/machines/PLAN.md "Machine listener".
 	MachineAddr string
-	// MachineAddrFile (TON618_MACHINE_ADDR_FILE, default ~/.ton618/machine-addr.json) remembers
+	// MachineAddrFile (GALAXIA_MACHINE_ADDR_FILE, default ~/.galaxia/machine-addr.json) remembers
 	// the ephemeral machine listener address per main address.
 	MachineAddrFile string
-	// LocalTrust (TON618_LOCAL_TRUST) decides which tokenless callers are the local owner in
+	// LocalTrust (GALAXIA_LOCAL_TRUST) decides which tokenless callers are the local owner in
 	// local auth mode: "secret" requires the local secret (LocalSecretFile) as a bearer token
-	// or the ton618_ls cookie; "loopback" also trusts loopback peers with a local Host header
+	// or the galaxia_ls cookie; "loopback" also trusts loopback peers with a local Host header
 	// (the pre-machines behaviour). Default: secret when machines are enabled (docker machines
 	// reach the host's loopback ports), else loopback.
 	LocalTrust string
-	// LocalSecretFile (TON618_LOCAL_SECRET_FILE, default ~/.ton618/local-secret, 0600) holds
-	// the local owner secret (ton_ls_…). The server creates it on first boot; the ton CLI,
+	// LocalSecretFile (GALAXIA_LOCAL_SECRET_FILE, default ~/.galaxia/local-secret, 0600) holds
+	// the local owner secret (galaxia_ls_…). The server creates it on first boot; the galaxia CLI,
 	// the desktop app, its daemon and the Vite dev proxy on this computer read it.
 	LocalSecretFile string
 
 	// Productization: multi-provider auth, email sending, Stripe billing, multi-origin CORS.
-	AllowedOrigins     string // TON618_ALLOWED_ORIGINS: comma-separated extra browser origins (e.g. https://ton618.ai-skills.sh,http://localhost:5178)
-	GoogleClientID     string // TON618_GOOGLE_CLIENT_ID
-	GoogleClientSecret string // TON618_GOOGLE_CLIENT_SECRET
-	GitHubClientID     string // TON618_GITHUB_CLIENT_ID (standalone OAuth App fallback when platform GitHub App is not created)
-	GitHubClientSecret string // TON618_GITHUB_CLIENT_SECRET
+	AllowedOrigins     string // GALAXIA_ALLOWED_ORIGINS: comma-separated extra browser origins (e.g. https://ton618.ai-skills.sh,http://localhost:5178)
+	GoogleClientID     string // GALAXIA_GOOGLE_CLIENT_ID
+	GoogleClientSecret string // GALAXIA_GOOGLE_CLIENT_SECRET
+	GitHubClientID     string // GALAXIA_GITHUB_CLIENT_ID (standalone OAuth App fallback when platform GitHub App is not created)
+	GitHubClientSecret string // GALAXIA_GITHUB_CLIENT_SECRET
 	Email              EmailConfig
 	Stripe             StripeConfig
 
-	// DevAuth (TON618_DEV_AUTH=1) asks for developer mock sign-in (/api/dev/auth/*: preset
-	// personas, mock users in @mock.ton618.test). ton618-server exits at startup when
+	// DevAuth (GALAXIA_DEV_AUTH=1) asks for developer mock sign-in (/api/dev/auth/*: preset
+	// personas, mock users in @mock.galaxia.test). galaxia-server exits at startup when
 	// DevAuthError reports a problem, and every consumer checks DevAuthEnabled. See
 	// docs/auth-and-product-setup.md "Developer mock sign-in".
 	DevAuth bool
-	// Desktop downloads (TON-190): where this server's "Download TON 618 Desktop" and the
-	// daemon installer point. DownloadsDir (TON618_DOWNLOADS_DIR) is served at /downloads/;
+	// Desktop downloads (TON-190): where this server's "Download Galaxia Desktop" and the
+	// daemon installer point. DownloadsDir (GALAXIA_DOWNLOADS_DIR) is served at /downloads/;
 	// when it holds desktop/latest-mac.yml (an electron-builder output) the server offers those
 	// files and the app's update feed from there. Otherwise the GitHub release DesktopRelease
-	// (TON618_DESKTOP_RELEASE, default DefaultDesktopRelease) of DesktopReleaseRepo.
+	// (GALAXIA_DESKTOP_RELEASE, default DefaultDesktopRelease) of DesktopReleaseRepo.
 	DownloadsDir       string
 	DesktopRelease     string
 	DesktopReleaseRepo string
-	// PasswordSignIn (TON618_PASSWORD_SIGNIN=1, default off) turns on username + password
+	// PasswordSignIn (GALAXIA_PASSWORD_SIGNIN=1, default off) turns on username + password
 	// sign-in (/api/auth/password/*). It is a testing convenience for self-hosted servers with
 	// no other sign-in method, not a production sign-in: accounts are created on the server host
-	// (`ton618-server password-user create`), there is no sign-up, and the hosted server never
+	// (`galaxia-server password-user create`), there is no sign-up, and the hosted server never
 	// sets it. See docs/auth-and-product-setup.md "Password sign-in (testing)".
 	PasswordSignIn bool
-	// PasswordAllowlist (TON618_PASSWORD_ALLOWLIST, comma-separated usernames): when set, only
+	// PasswordAllowlist (GALAXIA_PASSWORD_ALLOWLIST, comma-separated usernames): when set, only
 	// these password accounts may sign in; empty = every enabled password account.
 	PasswordAllowlist []string
-	// Env (TON618_ENV) names the deployment: development (default) | production.
+	// Env (GALAXIA_ENV) names the deployment: development (default) | production.
 	Env string
 
-	// GitHubApp is the deployment's own GitHub App (TON618_GITHUB_APP_*). When set it is the
+	// GitHubApp is the deployment's own GitHub App (GALAXIA_GITHUB_APP_*). When set it is the
 	// platform app every workspace installs; the manifest-registered app is the self-host fallback.
 	GitHubApp GitHubAppConfig
 }
@@ -137,47 +137,47 @@ type Config struct {
 // GitHubAppConfig is the platform GitHub App owned by this deployment, read from the
 // environment. Secrets stay in memory; nothing here is ever logged or returned by the API.
 type GitHubAppConfig struct {
-	AppID         int64  // TON618_GITHUB_APP_ID
-	Slug          string // TON618_GITHUB_APP_SLUG (github.com/apps/<slug>)
-	ClientID      string // TON618_GITHUB_APP_CLIENT_ID
-	ClientSecret  string // TON618_GITHUB_APP_CLIENT_SECRET
-	PrivateKey    string // TON618_GITHUB_APP_PRIVATE_KEY (PEM; literal \n allowed) or the contents of TON618_GITHUB_APP_PRIVATE_KEY_FILE
-	WebhookSecret string // TON618_GITHUB_APP_WEBHOOK_SECRET (optional: enables POST /api/webhooks/github)
+	AppID         int64  // GALAXIA_GITHUB_APP_ID
+	Slug          string // GALAXIA_GITHUB_APP_SLUG (github.com/apps/<slug>)
+	ClientID      string // GALAXIA_GITHUB_APP_CLIENT_ID
+	ClientSecret  string // GALAXIA_GITHUB_APP_CLIENT_SECRET
+	PrivateKey    string // GALAXIA_GITHUB_APP_PRIVATE_KEY (PEM; literal \n allowed) or the contents of GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE
+	WebhookSecret string // GALAXIA_GITHUB_APP_WEBHOOK_SECRET (optional: enables POST /api/webhooks/github)
 	// Problem says why a partially set app can't be used (missing variables, unreadable key
 	// file). Never contains a secret.
 	Problem string
 }
 
-// Configured reports whether every required TON618_GITHUB_APP_* variable is set.
+// Configured reports whether every required GALAXIA_GITHUB_APP_* variable is set.
 func (g GitHubAppConfig) Configured() bool {
 	return g.AppID > 0 && g.Slug != "" && g.ClientID != "" && g.ClientSecret != "" && g.PrivateKey != ""
 }
 
-// LoadGitHubAppConfig reads TON618_GITHUB_APP_* through getenv and readFile (os.Getenv and
+// LoadGitHubAppConfig reads GALAXIA_GITHUB_APP_* through getenv and readFile (os.Getenv and
 // os.ReadFile in Load; tests pass their own).
 func LoadGitHubAppConfig(getenv func(string) string, readFile func(string) ([]byte, error)) GitHubAppConfig {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	g := GitHubAppConfig{
-		Slug:          get("TON618_GITHUB_APP_SLUG"),
-		ClientID:      get("TON618_GITHUB_APP_CLIENT_ID"),
-		ClientSecret:  get("TON618_GITHUB_APP_CLIENT_SECRET"),
-		WebhookSecret: get("TON618_GITHUB_APP_WEBHOOK_SECRET"),
+		Slug:          get("GALAXIA_GITHUB_APP_SLUG"),
+		ClientID:      get("GALAXIA_GITHUB_APP_CLIENT_ID"),
+		ClientSecret:  get("GALAXIA_GITHUB_APP_CLIENT_SECRET"),
+		WebhookSecret: get("GALAXIA_GITHUB_APP_WEBHOOK_SECRET"),
 	}
-	rawID := get("TON618_GITHUB_APP_ID")
+	rawID := get("GALAXIA_GITHUB_APP_ID")
 	if rawID != "" {
 		if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
 			g.AppID = id
 		} else {
-			g.Problem = "TON618_GITHUB_APP_ID must be a number"
+			g.Problem = "GALAXIA_GITHUB_APP_ID must be a number"
 		}
 	}
-	if key := get("TON618_GITHUB_APP_PRIVATE_KEY"); key != "" {
+	if key := get("GALAXIA_GITHUB_APP_PRIVATE_KEY"); key != "" {
 		g.PrivateKey = strings.ReplaceAll(key, `\n`, "\n")
-	} else if file := get("TON618_GITHUB_APP_PRIVATE_KEY_FILE"); file != "" {
+	} else if file := get("GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE"); file != "" {
 		if raw, err := readFile(ExpandHome(file)); err == nil {
 			g.PrivateKey = strings.TrimSpace(string(raw))
 		} else {
-			g.Problem = "TON618_GITHUB_APP_PRIVATE_KEY_FILE can't be read"
+			g.Problem = "GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE can't be read"
 		}
 	}
 	if g.PrivateKey != "" && !strings.HasSuffix(g.PrivateKey, "\n") {
@@ -187,9 +187,9 @@ func LoadGitHubAppConfig(getenv func(string) string, readFile func(string) ([]by
 	if anySet && !g.Configured() && g.Problem == "" {
 		missing := []string{}
 		for name, v := range map[string]bool{
-			"TON618_GITHUB_APP_ID": g.AppID > 0, "TON618_GITHUB_APP_SLUG": g.Slug != "",
-			"TON618_GITHUB_APP_CLIENT_ID": g.ClientID != "", "TON618_GITHUB_APP_CLIENT_SECRET": g.ClientSecret != "",
-			"TON618_GITHUB_APP_PRIVATE_KEY": g.PrivateKey != "",
+			"GALAXIA_GITHUB_APP_ID": g.AppID > 0, "GALAXIA_GITHUB_APP_SLUG": g.Slug != "",
+			"GALAXIA_GITHUB_APP_CLIENT_ID": g.ClientID != "", "GALAXIA_GITHUB_APP_CLIENT_SECRET": g.ClientSecret != "",
+			"GALAXIA_GITHUB_APP_PRIVATE_KEY": g.PrivateKey != "",
 		} {
 			if !v {
 				missing = append(missing, name)
@@ -203,18 +203,18 @@ func LoadGitHubAppConfig(getenv func(string) string, readFile func(string) ([]by
 
 // EmailConfig configures transactional email sending (login OTP codes & workspace invites).
 type EmailConfig struct {
-	Provider    string // TON618_EMAIL_PROVIDER: cf_email | resend | smtp | dev_log (default auto)
-	From        string // TON618_EMAIL_FROM (default noreply@ton618.ai-skills.sh)
-	FromName    string // TON618_EMAIL_FROM_NAME (default TON 618)
-	CFAccountID string // TON618_CF_EMAIL_ACCOUNT_ID (or CLOUDFLARE_ACCOUNT_ID)
-	CFAPIToken  string // TON618_CF_EMAIL_API_TOKEN (or CF_EMAIL_API_TOKEN)
-	ResendKey   string // TON618_RESEND_API_KEY (or RESEND_API_KEY)
-	SMTPHost    string // TON618_SMTP_HOST
-	SMTPPort    int    // TON618_SMTP_PORT (default 587)
-	SMTPUser    string // TON618_SMTP_USER
-	SMTPPass    string // TON618_SMTP_PASS
-	SMTPTLS     bool   // TON618_SMTP_TLS (default true)
-	// SignIn (TON618_EMAIL_SIGNIN): on | off | auto (default auto). Whether people may sign in
+	Provider    string // GALAXIA_EMAIL_PROVIDER: cf_email | resend | smtp | dev_log (default auto)
+	From        string // GALAXIA_EMAIL_FROM (default noreply@ton618.ai-skills.sh)
+	FromName    string // GALAXIA_EMAIL_FROM_NAME (default Galaxia)
+	CFAccountID string // GALAXIA_CF_EMAIL_ACCOUNT_ID (or CLOUDFLARE_ACCOUNT_ID)
+	CFAPIToken  string // GALAXIA_CF_EMAIL_API_TOKEN (or CF_EMAIL_API_TOKEN)
+	ResendKey   string // GALAXIA_RESEND_API_KEY (or RESEND_API_KEY)
+	SMTPHost    string // GALAXIA_SMTP_HOST
+	SMTPPort    int    // GALAXIA_SMTP_PORT (default 587)
+	SMTPUser    string // GALAXIA_SMTP_USER
+	SMTPPass    string // GALAXIA_SMTP_PASS
+	SMTPTLS     bool   // GALAXIA_SMTP_TLS (default true)
+	// SignIn (GALAXIA_EMAIL_SIGNIN): on | off | auto (default auto). Whether people may sign in
 	// with a 6-digit email code; see Config.EmailSignIn for how it resolves.
 	SignIn string
 	// LogContent lets the dev_log mailer print message bodies (and so sign-in codes) to the
@@ -223,14 +223,14 @@ type EmailConfig struct {
 	LogContent bool
 }
 
-// Email sign-in modes (TON618_EMAIL_SIGNIN).
+// Email sign-in modes (GALAXIA_EMAIL_SIGNIN).
 const (
 	EmailSignInOn   = "on"
 	EmailSignInOff  = "off"
 	EmailSignInAuto = "auto"
 )
 
-// normalizeEmailSignIn maps TON618_EMAIL_SIGNIN to on | off | auto (unknown values: auto).
+// normalizeEmailSignIn maps GALAXIA_EMAIL_SIGNIN to on | off | auto (unknown values: auto).
 func normalizeEmailSignIn(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "on", "1", "true", "yes", "enabled":
@@ -258,8 +258,8 @@ func (e EmailConfig) RealProvider() bool {
 
 // StripeConfig configures optional Stripe Checkout / Billing Portal / Webhooks.
 type StripeConfig struct {
-	SecretKey        string // STRIPE_SECRET_KEY (or TON618_STRIPE_SECRET_KEY)
-	WebhookSecret    string // STRIPE_WEBHOOK_SECRET (or TON618_STRIPE_WEBHOOK_SECRET)
+	SecretKey        string // STRIPE_SECRET_KEY (or GALAXIA_STRIPE_SECRET_KEY)
+	WebhookSecret    string // STRIPE_WEBHOOK_SECRET (or GALAXIA_STRIPE_WEBHOOK_SECRET)
 	PriceLiteMonthly string // STRIPE_PRICE_LITE_MONTHLY
 	PriceLiteAnnual  string // STRIPE_PRICE_LITE_ANNUAL
 	PriceProMonthly  string // STRIPE_PRICE_PRO_MONTHLY
@@ -279,34 +279,34 @@ const (
 
 // R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
 type R2Config struct {
-	AccountID       string // TON618_R2_ACCOUNT_ID
-	AccessKeyID     string // TON618_R2_ACCESS_KEY_ID
-	SecretAccessKey string // TON618_R2_SECRET_ACCESS_KEY
-	Bucket          string // TON618_R2_BUCKET
-	Endpoint        string // TON618_R2_ENDPOINT (override, e.g. a local MinIO)
+	AccountID       string // GALAXIA_R2_ACCOUNT_ID
+	AccessKeyID     string // GALAXIA_R2_ACCESS_KEY_ID
+	SecretAccessKey string // GALAXIA_R2_SECRET_ACCESS_KEY
+	Bucket          string // GALAXIA_R2_BUCKET
+	Endpoint        string // GALAXIA_R2_ENDPOINT (override, e.g. a local MinIO)
 }
 
 // MachinesConfig configures the machine control plane.
 type MachinesConfig struct {
-	Enabled            bool   // TON618_MACHINES_ENABLED (default true)
-	DefaultProvider    string // TON618_MACHINE_DEFAULT_PROVIDER: "" (default) | cloudflare; the docker provider is retired (TON-207)
-	Image              string // TON618_MACHINE_IMAGE: base image for providers that take one ("" = the provider's own)
-	ServerWSURL        string // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener)
-	DaemonBinary       string // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
-	IdleSleepAfter     string // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
-	WindDown           string // TON618_MACHINE_WIND_DOWN (default 2m)
-	HibernateAfter     string // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
-	ReclaimAfter       string // TON618_MACHINE_RECLAIM_AFTER (default 336h)
-	ReconcileEvery     string // TON618_MACHINE_RECONCILE_EVERY (default 30s)
-	PrebuildCheckEvery string // TON618_PREBUILD_CHECK_EVERY (default 1h)
+	Enabled            bool   // GALAXIA_MACHINES_ENABLED (default true)
+	DefaultProvider    string // GALAXIA_MACHINE_DEFAULT_PROVIDER: "" (default) | cloudflare; the docker provider is retired (TON-207)
+	Image              string // GALAXIA_MACHINE_IMAGE: base image for providers that take one ("" = the provider's own)
+	ServerWSURL        string // GALAXIA_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener)
+	DaemonBinary       string // GALAXIA_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
+	IdleSleepAfter     string // GALAXIA_MACHINE_IDLE_SLEEP (duration, default 2m)
+	WindDown           string // GALAXIA_MACHINE_WIND_DOWN (default 2m)
+	HibernateAfter     string // GALAXIA_MACHINE_HIBERNATE_AFTER (default 24h)
+	ReclaimAfter       string // GALAXIA_MACHINE_RECLAIM_AFTER (default 336h)
+	ReconcileEvery     string // GALAXIA_MACHINE_RECONCILE_EVERY (default 30s)
+	PrebuildCheckEvery string // GALAXIA_PREBUILD_CHECK_EVERY (default 1h)
 }
 
 // CloudflareConfig configures the Cloudflare Containers machine provider. Disabled unless
 // WorkerURL and Token are both set.
 type CloudflareConfig struct {
-	WorkerURL string // TON618_CF_WORKER_URL: machines-worker base URL (cf dev: http://127.0.0.1:8787)
-	Token     string // TON618_CF_TOKEN: bearer token the worker expects
-	Image     string // TON618_CF_IMAGE: image name registered in the worker (default "machine")
+	WorkerURL string // GALAXIA_CF_WORKER_URL: machines-worker base URL (cf dev: http://127.0.0.1:8787)
+	Token     string // GALAXIA_CF_TOKEN: bearer token the worker expects
+	Image     string // GALAXIA_CF_IMAGE: image name registered in the worker (default "machine")
 }
 
 // Enabled reports whether the Cloudflare provider is configured.
@@ -314,28 +314,28 @@ func (c CloudflareConfig) Enabled() bool { return c.WorkerURL != "" && c.Token !
 
 // OfficialGatewayConfig configures the official model API upstream.
 type OfficialGatewayConfig struct {
-	UpstreamURL string // TON618_OFFICIAL_UPSTREAM_URL: default = Magpie (TON618_MAGPIE_URL or http://127.0.0.1:3425; none in production)
-	UpstreamKey string // TON618_OFFICIAL_UPSTREAM_KEY: bearer sent upstream (default "magpie")
-	// Makers routes one maker's models to its own upstream (TON618_OFFICIAL_UPSTREAM_<MAKER>_URL
+	UpstreamURL string // GALAXIA_OFFICIAL_UPSTREAM_URL: default = Magpie (GALAXIA_MAGPIE_URL or http://127.0.0.1:3425; none in production)
+	UpstreamKey string // GALAXIA_OFFICIAL_UPSTREAM_KEY: bearer sent upstream (default "magpie")
+	// Makers routes one maker's models to its own upstream (GALAXIA_OFFICIAL_UPSTREAM_<MAKER>_URL
 	// and _KEY, e.g. ANTHROPIC, OPENAI, XAI, MOONSHOTAI, ZAI, DEEPSEEK, GOOGLE, QWEN, MINIMAX).
 	// Keyed by lower-case maker.
 	Makers map[string]OfficialUpstream
 	// Aliases maps a catalog model id to the id the upstream knows it by
-	// (TON618_OFFICIAL_MODEL_ALIASES="anthropic/claude-opus-5-5=auto/claude-opus-5-5,…").
+	// (GALAXIA_OFFICIAL_MODEL_ALIASES="anthropic/claude-opus-5-5=auto/claude-opus-5-5,…").
 	Aliases map[string]string
 
-	// GatewayURL: Official is served by the standalone ton618-gateway (TON-66) at this URL
-	// (TON618_OFFICIAL_GATEWAY_URL); the in-process upstreams above are then unused.
+	// GatewayURL: Official is served by the standalone galaxia-gateway (TON-66) at this URL
+	// (GALAXIA_OFFICIAL_GATEWAY_URL); the in-process upstreams above are then unused.
 	GatewayURL string
-	// GatewayToken: service token between ton618-server and ton618-gateway
-	// (TON618_OFFICIAL_GATEWAY_TOKEN). GatewayPrincipalKey signs the per-request principal
-	// (TON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY).
+	// GatewayToken: service token between galaxia-server and galaxia-gateway
+	// (GALAXIA_OFFICIAL_GATEWAY_TOKEN). GatewayPrincipalKey signs the per-request principal
+	// (GALAXIA_OFFICIAL_GATEWAY_PRINCIPAL_KEY).
 	GatewayToken        string
 	GatewayPrincipalKey string
 	// OwnerUserID / OwnerWorkspaceID: the operator. The owner may use every operator account
 	// (owner tier); members of the owner's workspace may use accounts marked team; everyone else
-	// uses the shared pool of operator API keys (TON618_OFFICIAL_OWNER_USER_ID,
-	// TON618_OFFICIAL_OWNER_WORKSPACE_ID).
+	// uses the shared pool of operator API keys (GALAXIA_OFFICIAL_OWNER_USER_ID,
+	// GALAXIA_OFFICIAL_OWNER_WORKSPACE_ID).
 	OwnerUserID      string
 	OwnerWorkspaceID string
 }
@@ -349,27 +349,27 @@ type OfficialUpstream struct {
 // officialMakerEnvNames are the makers that can have their own upstream.
 var officialMakerEnvNames = []string{"ANTHROPIC", "OPENAI", "XAI", "MOONSHOTAI", "ZAI", "DEEPSEEK", "GOOGLE", "QWEN", "MINIMAX"}
 
-// LoadOfficialGatewayConfig reads the TON618_OFFICIAL_* variables.
+// LoadOfficialGatewayConfig reads the GALAXIA_OFFICIAL_* variables.
 func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig {
 	cfg := OfficialGatewayConfig{
-		UpstreamURL: strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_URL")), "/"),
-		UpstreamKey: strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_KEY")),
+		UpstreamURL: strings.TrimRight(strings.TrimSpace(getenv("GALAXIA_OFFICIAL_UPSTREAM_URL")), "/"),
+		UpstreamKey: strings.TrimSpace(getenv("GALAXIA_OFFICIAL_UPSTREAM_KEY")),
 		Makers:      map[string]OfficialUpstream{},
 		Aliases:     map[string]string{},
 	}
 	for _, m := range officialMakerEnvNames {
-		u := strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_"+m+"_URL")), "/")
+		u := strings.TrimRight(strings.TrimSpace(getenv("GALAXIA_OFFICIAL_UPSTREAM_"+m+"_URL")), "/")
 		if u == "" {
 			continue
 		}
-		cfg.Makers[strings.ToLower(m)] = OfficialUpstream{URL: u, Key: strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_" + m + "_KEY"))}
+		cfg.Makers[strings.ToLower(m)] = OfficialUpstream{URL: u, Key: strings.TrimSpace(getenv("GALAXIA_OFFICIAL_UPSTREAM_" + m + "_KEY"))}
 	}
-	cfg.GatewayURL = strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_URL")), "/")
-	cfg.GatewayToken = strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_TOKEN"))
-	cfg.GatewayPrincipalKey = strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY"))
-	cfg.OwnerUserID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_USER_ID"))
-	cfg.OwnerWorkspaceID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_WORKSPACE_ID"))
-	for _, pair := range strings.Split(getenv("TON618_OFFICIAL_MODEL_ALIASES"), ",") {
+	cfg.GatewayURL = strings.TrimRight(strings.TrimSpace(getenv("GALAXIA_OFFICIAL_GATEWAY_URL")), "/")
+	cfg.GatewayToken = strings.TrimSpace(getenv("GALAXIA_OFFICIAL_GATEWAY_TOKEN"))
+	cfg.GatewayPrincipalKey = strings.TrimSpace(getenv("GALAXIA_OFFICIAL_GATEWAY_PRINCIPAL_KEY"))
+	cfg.OwnerUserID = strings.TrimSpace(getenv("GALAXIA_OFFICIAL_OWNER_USER_ID"))
+	cfg.OwnerWorkspaceID = strings.TrimSpace(getenv("GALAXIA_OFFICIAL_OWNER_WORKSPACE_ID"))
+	for _, pair := range strings.Split(getenv("GALAXIA_OFFICIAL_MODEL_ALIASES"), ",") {
 		from, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 		if ok && from != "" && to != "" {
@@ -382,104 +382,104 @@ func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig
 // Load reads Config from environment variables using local-first defaults.
 func Load() Config {
 	cfg := Config{
-		Addr:              envOr("TON618_ADDR", DefaultAddr),
+		Addr:              envOr("GALAXIA_ADDR", DefaultAddr),
 		DatabaseURL:       envOr("DATABASE_URL", DefaultDatabaseURL),
-		AuthMode:          normalizeAuthMode(envOr("TON618_AUTH_MODE", DefaultAuthMode)),
-		EmbeddedLocalNode: envBool("TON618_EMBEDDED_LOCAL_NODE", true),
-		DefaultHarness:    normalizeHarness(envOr("TON618_DEFAULT_HARNESS", DefaultHarness)),
-		WebDist:           strings.TrimSpace(os.Getenv("TON618_WEB_DIST")),
-		MagpieURL:         strings.TrimSpace(os.Getenv("TON618_MAGPIE_URL")),
-		SSHControlDir:     ExpandHome(envOr("TON618_SSH_CONTROL_DIR", DefaultSSHControlDir())),
-		WorktreeRoot:      ExpandHome(envOr("TON618_WORKTREE_ROOT", "~/.ton618/worktrees")),
+		AuthMode:          normalizeAuthMode(envOr("GALAXIA_AUTH_MODE", DefaultAuthMode)),
+		EmbeddedLocalNode: envBool("GALAXIA_EMBEDDED_LOCAL_NODE", true),
+		DefaultHarness:    normalizeHarness(envOr("GALAXIA_DEFAULT_HARNESS", DefaultHarness)),
+		WebDist:           strings.TrimSpace(os.Getenv("GALAXIA_WEB_DIST")),
+		MagpieURL:         strings.TrimSpace(os.Getenv("GALAXIA_MAGPIE_URL")),
+		SSHControlDir:     ExpandHome(envOr("GALAXIA_SSH_CONTROL_DIR", DefaultSSHControlDir())),
+		WorktreeRoot:      ExpandHome(envOr("GALAXIA_WORKTREE_ROOT", "~/.galaxia/worktrees")),
 	}
 	if cfg.WebDist != "" {
 		cfg.WebDist = ExpandHome(cfg.WebDist)
 	}
-	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/")
-	cfg.CloudServerURL = strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_CLOUD_SERVER_URL")), "/")
-	cfg.RedisURL = strings.TrimSpace(os.Getenv("TON618_REDIS_URL"))
-	cfg.TelemetryDatabaseURL = strings.TrimSpace(os.Getenv("TON618_TELEMETRY_DATABASE_URL"))
-	cfg.TelemetryOTLPEndpoint = strings.TrimSpace(os.Getenv("TON618_OTLP_ENDPOINT"))
-	cfg.TelemetryRetentionDays = envInt("TON618_TELEMETRY_RETENTION_DAYS", 30)
-	cfg.BlobDriver = envOr("TON618_BLOB_DRIVER", "local")
-	cfg.BlobDir = ExpandHome(envOr("TON618_BLOB_DIR", "~/.ton618/blobs"))
+	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("GALAXIA_PUBLIC_URL")), "/")
+	cfg.CloudServerURL = strings.TrimRight(strings.TrimSpace(os.Getenv("GALAXIA_CLOUD_SERVER_URL")), "/")
+	cfg.RedisURL = strings.TrimSpace(os.Getenv("GALAXIA_REDIS_URL"))
+	cfg.TelemetryDatabaseURL = strings.TrimSpace(os.Getenv("GALAXIA_TELEMETRY_DATABASE_URL"))
+	cfg.TelemetryOTLPEndpoint = strings.TrimSpace(os.Getenv("GALAXIA_OTLP_ENDPOINT"))
+	cfg.TelemetryRetentionDays = envInt("GALAXIA_TELEMETRY_RETENTION_DAYS", 30)
+	cfg.BlobDriver = envOr("GALAXIA_BLOB_DRIVER", "local")
+	cfg.BlobDir = ExpandHome(envOr("GALAXIA_BLOB_DIR", "~/.galaxia/blobs"))
 	cfg.R2 = R2Config{
-		AccountID:       strings.TrimSpace(os.Getenv("TON618_R2_ACCOUNT_ID")),
-		AccessKeyID:     strings.TrimSpace(os.Getenv("TON618_R2_ACCESS_KEY_ID")),
-		SecretAccessKey: strings.TrimSpace(os.Getenv("TON618_R2_SECRET_ACCESS_KEY")),
-		Bucket:          strings.TrimSpace(os.Getenv("TON618_R2_BUCKET")),
-		Endpoint:        strings.TrimSpace(os.Getenv("TON618_R2_ENDPOINT")),
+		AccountID:       strings.TrimSpace(os.Getenv("GALAXIA_R2_ACCOUNT_ID")),
+		AccessKeyID:     strings.TrimSpace(os.Getenv("GALAXIA_R2_ACCESS_KEY_ID")),
+		SecretAccessKey: strings.TrimSpace(os.Getenv("GALAXIA_R2_SECRET_ACCESS_KEY")),
+		Bucket:          strings.TrimSpace(os.Getenv("GALAXIA_R2_BUCKET")),
+		Endpoint:        strings.TrimSpace(os.Getenv("GALAXIA_R2_ENDPOINT")),
 	}
 	cfg.Machines = MachinesConfig{
 		// Off by default (TON-207): machines are frozen and operator-only; Cloud sandboxes replace them.
-		Enabled:            envBool("TON618_MACHINES_ENABLED", false),
-		DefaultProvider:    machineDefaultProvider(os.Getenv("TON618_MACHINE_DEFAULT_PROVIDER")),
-		Image:              strings.TrimSpace(os.Getenv("TON618_MACHINE_IMAGE")),
-		ServerWSURL:        strings.TrimSpace(os.Getenv("TON618_MACHINE_SERVER_WS")),
-		DaemonBinary:       strings.TrimSpace(os.Getenv("TON618_MACHINE_DAEMON_BIN")),
-		IdleSleepAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_IDLE_SLEEP")),
-		WindDown:           strings.TrimSpace(os.Getenv("TON618_MACHINE_WIND_DOWN")),
-		HibernateAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_HIBERNATE_AFTER")),
-		ReclaimAfter:       strings.TrimSpace(os.Getenv("TON618_MACHINE_RECLAIM_AFTER")),
-		ReconcileEvery:     strings.TrimSpace(os.Getenv("TON618_MACHINE_RECONCILE_EVERY")),
-		PrebuildCheckEvery: strings.TrimSpace(os.Getenv("TON618_PREBUILD_CHECK_EVERY")),
+		Enabled:            envBool("GALAXIA_MACHINES_ENABLED", false),
+		DefaultProvider:    machineDefaultProvider(os.Getenv("GALAXIA_MACHINE_DEFAULT_PROVIDER")),
+		Image:              strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_IMAGE")),
+		ServerWSURL:        strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_SERVER_WS")),
+		DaemonBinary:       strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_DAEMON_BIN")),
+		IdleSleepAfter:     strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_IDLE_SLEEP")),
+		WindDown:           strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_WIND_DOWN")),
+		HibernateAfter:     strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_HIBERNATE_AFTER")),
+		ReclaimAfter:       strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_RECLAIM_AFTER")),
+		ReconcileEvery:     strings.TrimSpace(os.Getenv("GALAXIA_MACHINE_RECONCILE_EVERY")),
+		PrebuildCheckEvery: strings.TrimSpace(os.Getenv("GALAXIA_PREBUILD_CHECK_EVERY")),
 	}
 	cfg.Cloudflare = CloudflareConfig{
-		WorkerURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_CF_WORKER_URL")), "/"),
-		Token:     strings.TrimSpace(os.Getenv("TON618_CF_TOKEN")),
-		Image:     envOr("TON618_CF_IMAGE", "machine"),
+		WorkerURL: strings.TrimRight(strings.TrimSpace(os.Getenv("GALAXIA_CF_WORKER_URL")), "/"),
+		Token:     strings.TrimSpace(os.Getenv("GALAXIA_CF_TOKEN")),
+		Image:     envOr("GALAXIA_CF_IMAGE", "machine"),
 	}
 	cfg.OfficialGateway = LoadOfficialGatewayConfig(os.Getenv)
-	cfg.OfficialRoutesOff = OfficialRoutesOff(os.Getenv("TON618_OFFICIAL_ROUTES"))
-	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
-	cfg.SecretKeyFile = ExpandHome(envOr("TON618_SECRET_KEY_FILE", "~/.ton618/secret.key"))
-	cfg.GitHubAllowed = strings.TrimSpace(os.Getenv("TON618_GITHUB_ALLOWED"))
+	cfg.OfficialRoutesOff = OfficialRoutesOff(os.Getenv("GALAXIA_OFFICIAL_ROUTES"))
+	cfg.SecretKey = strings.TrimSpace(os.Getenv("GALAXIA_SECRET_KEY"))
+	cfg.SecretKeyFile = ExpandHome(envOr("GALAXIA_SECRET_KEY_FILE", "~/.galaxia/secret.key"))
+	cfg.GitHubAllowed = strings.TrimSpace(os.Getenv("GALAXIA_GITHUB_ALLOWED"))
 	defaultPlan := ""
 	if cfg.AuthMode == "local" {
 		defaultPlan = "lite"
 	}
-	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
-	cfg.BillingInstantTopUp = envBool("TON618_BILLING_INSTANT_TOPUP", false)
-	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
-	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
-	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
-	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"))
+	cfg.BillingDefaultPlan = strings.ToLower(envOr("GALAXIA_BILLING_DEFAULT_PLAN", defaultPlan))
+	cfg.BillingInstantTopUp = envBool("GALAXIA_BILLING_INSTANT_TOPUP", false)
+	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("GALAXIA_AUTH_TRUSTED_NETWORKS"))
+	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("GALAXIA_MACHINE_ADDR"), cfg.Addr)
+	cfg.MachineAddrFile = ExpandHome(envOr("GALAXIA_MACHINE_ADDR_FILE", "~/.galaxia/machine-addr.json"))
+	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("GALAXIA_LOCAL_TRUST"))
 	// A server that configured the Cloudflare machine provider keeps its machines on (TON-207
-	// flipped the default for everyone else); TON618_MACHINES_ENABLED=false still turns them off.
-	if !cfg.Machines.Enabled && cfg.Cloudflare.Enabled() && strings.TrimSpace(os.Getenv("TON618_MACHINES_ENABLED")) == "" {
+	// flipped the default for everyone else); GALAXIA_MACHINES_ENABLED=false still turns them off.
+	if !cfg.Machines.Enabled && cfg.Cloudflare.Enabled() && strings.TrimSpace(os.Getenv("GALAXIA_MACHINES_ENABLED")) == "" {
 		cfg.Machines.Enabled = true
 	}
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
 
-	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)
-	cfg.PasswordSignIn = envBool("TON618_PASSWORD_SIGNIN", false)
-	if d := strings.TrimSpace(os.Getenv("TON618_DOWNLOADS_DIR")); d != "" {
+	cfg.DevAuth = envBool("GALAXIA_DEV_AUTH", false)
+	cfg.PasswordSignIn = envBool("GALAXIA_PASSWORD_SIGNIN", false)
+	if d := strings.TrimSpace(os.Getenv("GALAXIA_DOWNLOADS_DIR")); d != "" {
 		cfg.DownloadsDir = ExpandHome(d)
 	}
-	cfg.DesktopRelease = strings.TrimPrefix(envOr("TON618_DESKTOP_RELEASE", DefaultDesktopRelease), "v")
-	cfg.DesktopReleaseRepo = envOr("TON618_DESKTOP_RELEASE_REPO", DefaultDesktopReleaseRepo)
-	cfg.PasswordAllowlist = SplitList(os.Getenv("TON618_PASSWORD_ALLOWLIST"))
-	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("TON618_ENV")))
+	cfg.DesktopRelease = strings.TrimPrefix(envOr("GALAXIA_DESKTOP_RELEASE", DefaultDesktopRelease), "v")
+	cfg.DesktopReleaseRepo = envOr("GALAXIA_DESKTOP_RELEASE_REPO", DefaultDesktopReleaseRepo)
+	cfg.PasswordAllowlist = SplitList(os.Getenv("GALAXIA_PASSWORD_ALLOWLIST"))
+	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("GALAXIA_ENV")))
 
-	cfg.AllowedOrigins = strings.TrimSpace(os.Getenv("TON618_ALLOWED_ORIGINS"))
-	cfg.GoogleClientID = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_ID"))
-	cfg.GoogleClientSecret = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_SECRET"))
-	cfg.GitHubClientID = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_ID"))
-	cfg.GitHubClientSecret = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_SECRET"))
+	cfg.AllowedOrigins = strings.TrimSpace(os.Getenv("GALAXIA_ALLOWED_ORIGINS"))
+	cfg.GoogleClientID = strings.TrimSpace(os.Getenv("GALAXIA_GOOGLE_CLIENT_ID"))
+	cfg.GoogleClientSecret = strings.TrimSpace(os.Getenv("GALAXIA_GOOGLE_CLIENT_SECRET"))
+	cfg.GitHubClientID = strings.TrimSpace(os.Getenv("GALAXIA_GITHUB_CLIENT_ID"))
+	cfg.GitHubClientSecret = strings.TrimSpace(os.Getenv("GALAXIA_GITHUB_CLIENT_SECRET"))
 	cfg.GitHubApp = LoadGitHubAppConfig(os.Getenv, os.ReadFile)
 	cfg.Email = EmailConfig{
-		Provider:    strings.ToLower(strings.TrimSpace(os.Getenv("TON618_EMAIL_PROVIDER"))),
-		From:        envOr("TON618_EMAIL_FROM", "noreply@ton618.ai-skills.sh"),
-		FromName:    envOr("TON618_EMAIL_FROM_NAME", "TON 618"),
-		CFAccountID: firstEnv("TON618_CF_EMAIL_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"),
-		CFAPIToken:  firstEnv("TON618_CF_EMAIL_API_TOKEN", "CF_EMAIL_API_TOKEN"),
-		ResendKey:   firstEnv("TON618_RESEND_API_KEY", "RESEND_API_KEY"),
-		SMTPHost:    strings.TrimSpace(os.Getenv("TON618_SMTP_HOST")),
-		SMTPPort:    envInt("TON618_SMTP_PORT", 587),
-		SMTPUser:    strings.TrimSpace(os.Getenv("TON618_SMTP_USER")),
-		SMTPPass:    strings.TrimSpace(os.Getenv("TON618_SMTP_PASS")),
-		SMTPTLS:     envBool("TON618_SMTP_TLS", true),
-		SignIn:      normalizeEmailSignIn(os.Getenv("TON618_EMAIL_SIGNIN")),
+		Provider:    strings.ToLower(strings.TrimSpace(os.Getenv("GALAXIA_EMAIL_PROVIDER"))),
+		From:        envOr("GALAXIA_EMAIL_FROM", "noreply@ton618.ai-skills.sh"),
+		FromName:    envOr("GALAXIA_EMAIL_FROM_NAME", "Galaxia"),
+		CFAccountID: firstEnv("GALAXIA_CF_EMAIL_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"),
+		CFAPIToken:  firstEnv("GALAXIA_CF_EMAIL_API_TOKEN", "CF_EMAIL_API_TOKEN"),
+		ResendKey:   firstEnv("GALAXIA_RESEND_API_KEY", "RESEND_API_KEY"),
+		SMTPHost:    strings.TrimSpace(os.Getenv("GALAXIA_SMTP_HOST")),
+		SMTPPort:    envInt("GALAXIA_SMTP_PORT", 587),
+		SMTPUser:    strings.TrimSpace(os.Getenv("GALAXIA_SMTP_USER")),
+		SMTPPass:    strings.TrimSpace(os.Getenv("GALAXIA_SMTP_PASS")),
+		SMTPTLS:     envBool("GALAXIA_SMTP_TLS", true),
+		SignIn:      normalizeEmailSignIn(os.Getenv("GALAXIA_EMAIL_SIGNIN")),
 	}
 	if cfg.Email.Provider == "" {
 		switch {
@@ -496,16 +496,16 @@ func Load() Config {
 	// dev_log prints message bodies (sign-in codes) only on a developer's own server.
 	cfg.Email.LogContent = cfg.LocalDevServer()
 	cfg.Stripe = StripeConfig{
-		SecretKey:        firstEnv("TON618_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
-		WebhookSecret:    firstEnv("TON618_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),
-		PriceLiteMonthly: firstEnv("TON618_STRIPE_PRICE_LITE_MONTHLY", "STRIPE_PRICE_LITE_MONTHLY"),
-		PriceLiteAnnual:  firstEnv("TON618_STRIPE_PRICE_LITE_ANNUAL", "STRIPE_PRICE_LITE_ANNUAL"),
-		PriceProMonthly:  firstEnv("TON618_STRIPE_PRICE_PRO_MONTHLY", "STRIPE_PRICE_PRO_MONTHLY"),
-		PriceProAnnual:   firstEnv("TON618_STRIPE_PRICE_PRO_ANNUAL", "STRIPE_PRICE_PRO_ANNUAL"),
-		PriceMaxMonthly:  firstEnv("TON618_STRIPE_PRICE_MAX_MONTHLY", "STRIPE_PRICE_MAX_MONTHLY"),
-		PriceMaxAnnual:   firstEnv("TON618_STRIPE_PRICE_MAX_ANNUAL", "STRIPE_PRICE_MAX_ANNUAL"),
+		SecretKey:        firstEnv("GALAXIA_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
+		WebhookSecret:    firstEnv("GALAXIA_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),
+		PriceLiteMonthly: firstEnv("GALAXIA_STRIPE_PRICE_LITE_MONTHLY", "STRIPE_PRICE_LITE_MONTHLY"),
+		PriceLiteAnnual:  firstEnv("GALAXIA_STRIPE_PRICE_LITE_ANNUAL", "STRIPE_PRICE_LITE_ANNUAL"),
+		PriceProMonthly:  firstEnv("GALAXIA_STRIPE_PRICE_PRO_MONTHLY", "STRIPE_PRICE_PRO_MONTHLY"),
+		PriceProAnnual:   firstEnv("GALAXIA_STRIPE_PRICE_PRO_ANNUAL", "STRIPE_PRICE_PRO_ANNUAL"),
+		PriceMaxMonthly:  firstEnv("GALAXIA_STRIPE_PRICE_MAX_MONTHLY", "STRIPE_PRICE_MAX_MONTHLY"),
+		PriceMaxAnnual:   firstEnv("GALAXIA_STRIPE_PRICE_MAX_ANNUAL", "STRIPE_PRICE_MAX_ANNUAL"),
 	}
-	cfg.BillingEnforced = ResolveBillingEnforced(os.Getenv("TON618_BILLING"), cfg.AuthMode,
+	cfg.BillingEnforced = ResolveBillingEnforced(os.Getenv("GALAXIA_BILLING"), cfg.AuthMode,
 		cfg.Stripe.Enabled() || cfg.OfficialGateway.GatewayURL != "")
 	return cfg
 }
@@ -530,26 +530,26 @@ func ResolveLocalTrust(raw string) string {
 	return LocalTrustSecret
 }
 
-// machineDefaultProvider is TON618_MACHINE_DEFAULT_PROVIDER without the retired docker provider.
+// machineDefaultProvider is GALAXIA_MACHINE_DEFAULT_PROVIDER without the retired docker provider.
 func machineDefaultProvider(raw string) string {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	if v == "docker" {
-		fmt.Fprintln(os.Stderr, "ton618: TON618_MACHINE_DEFAULT_PROVIDER=docker is ignored: the docker machine provider was retired (use Cloud sandboxes)")
+		fmt.Fprintln(os.Stderr, "galaxia: GALAXIA_MACHINE_DEFAULT_PROVIDER=docker is ignored: the docker machine provider was retired (use Cloud sandboxes)")
 		return ""
 	}
 	return v
 }
 
-// DefaultLocalSecretFile is TON618_LOCAL_SECRET_FILE, else ~/.ton618/local-secret (getenv is
+// DefaultLocalSecretFile is GALAXIA_LOCAL_SECRET_FILE, else ~/.galaxia/local-secret (getenv is
 // os.Getenv; the daemon and tests pass their own).
 func DefaultLocalSecretFile(getenv func(string) string) string {
-	if v := strings.TrimSpace(getenv("TON618_LOCAL_SECRET_FILE")); v != "" {
+	if v := strings.TrimSpace(getenv("GALAXIA_LOCAL_SECRET_FILE")); v != "" {
 		return ExpandHome(v)
 	}
-	return ExpandHome("~/.ton618/local-secret")
+	return ExpandHome("~/.galaxia/local-secret")
 }
 
-// ResolveMachineAddr returns the machine listener address: raw (TON618_MACHINE_ADDR) when set,
+// ResolveMachineAddr returns the machine listener address: raw (GALAXIA_MACHINE_ADDR) when set,
 // "" when raw disables it (off, none, false, 0, disabled), else mainAddr's host with port 0:
 // an ephemeral port (see ListenMachine), never a port derived from the main one. An
 // unparsable mainAddr uses 127.0.0.1.
@@ -570,8 +570,8 @@ func ResolveMachineAddr(raw, mainAddr string) string {
 }
 
 // MachineBaseURL is the http(s) base URL machines and local sandbox agents use to reach this
-// server (daemon, `ton` CLI, model gateway): TON618_PUBLIC_URL when set (remote machines and
-// sandboxes), else the machine listener (TON618_MACHINE_ADDR; with port 0, the address
+// server (daemon, `galaxia` CLI, model gateway): GALAXIA_PUBLIC_URL when set (remote machines and
+// sandboxes), else the machine listener (GALAXIA_MACHINE_ADDR; with port 0, the address
 // published at bind time by PublishMachineAddr), a wildcard bind as 127.0.0.1. With the
 // listener off it falls back to the main listener (tokens still work there). The docker
 // machine provider is retired (TON-207), so loopback is no longer rewritten for containers.
@@ -600,7 +600,7 @@ func (c Config) MachineBaseURL() string {
 }
 
 // CloudBaseURL is the http(s) base URL cloud sandboxes use to reach this server:
-// TON618_CLOUD_SERVER_URL, else TON618_PUBLIC_URL; "" when neither is set (sandboxes on a remote
+// GALAXIA_CLOUD_SERVER_URL, else GALAXIA_PUBLIC_URL; "" when neither is set (sandboxes on a remote
 // endpoint can't reach a server without one; the local fake provider gets the listen address).
 func (c Config) CloudBaseURL() string {
 	if v := strings.TrimRight(strings.TrimSpace(c.CloudServerURL), "/"); v != "" {
@@ -628,7 +628,7 @@ func WSURLFor(base string) string {
 	return base + "/ws/nodes"
 }
 
-// MachineWSURL is the /ws/nodes URL a daemon inside a machine dials: TON618_MACHINE_SERVER_WS
+// MachineWSURL is the /ws/nodes URL a daemon inside a machine dials: GALAXIA_MACHINE_SERVER_WS
 // when set, else MachineBaseURL with http(s) → ws(s).
 func (c Config) MachineWSURL() string {
 	if v := strings.TrimSpace(c.Machines.ServerWSURL); v != "" {
@@ -644,11 +644,11 @@ func (c Config) MachineWSURL() string {
 	return base + "/ws/nodes"
 }
 
-// ResolveBillingEnforced reads TON618_BILLING ("on"/"off", also true/false/1/0). Unset or
-// unrecognized: credits are enforced only on a hosted ton618, a jwt server that takes payments
-// (Stripe) or sells Official models through ton618's own gateway . A local-mode
+// ResolveBillingEnforced reads GALAXIA_BILLING ("on"/"off", also true/false/1/0). Unset or
+// unrecognized: credits are enforced only on a hosted galaxia, a jwt server that takes payments
+// (Stripe) or sells Official models through galaxia's own gateway . A local-mode
 // server or a friend's self-hosted one is someone's own install: its users run their own
-// subscriptions and machines, so ton618 never gates or warns about credits there.
+// subscriptions and machines, so galaxia never gates or warns about credits there.
 func ResolveBillingEnforced(raw, authMode string, hostedBilling bool) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "on", "true", "1", "yes", "enforce", "enforced", "hosted":
@@ -659,7 +659,7 @@ func ResolveBillingEnforced(raw, authMode string, hostedBilling bool) bool {
 	return authMode == "jwt" && hostedBilling
 }
 
-// OfficialRoutesOff reads TON618_OFFICIAL_ROUTES: "off" (or false/0/no/disabled) turns the
+// OfficialRoutesOff reads GALAXIA_OFFICIAL_ROUTES: "off" (or false/0/no/disabled) turns the
 // Official routes off; anything else, including unset, keeps them (the default).
 func OfficialRoutesOff(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -670,12 +670,12 @@ func OfficialRoutesOff(raw string) bool {
 }
 
 // DefaultOfficialUpstreamURL is the official gateway upstream when neither
-// TON618_OFFICIAL_UPSTREAM_URL nor TON618_MAGPIE_URL is set: the local Magpie gateway.
+// GALAXIA_OFFICIAL_UPSTREAM_URL nor GALAXIA_MAGPIE_URL is set: the local Magpie gateway.
 const DefaultOfficialUpstreamURL = "http://127.0.0.1:3425"
 
 // OfficialUpstream returns the official model gateway's upstream base URL and bearer key:
 // OfficialGateway.UpstreamURL, else MagpieURL, else local Magpie; key UpstreamKey or "magpie".
-// Production (TON618_ENV=production) never falls back to a local Magpie: without an explicit
+// Production (GALAXIA_ENV=production) never falls back to a local Magpie: without an explicit
 // upstream the base URL is empty and the gateway reports "not configured" (unless every model
 // is routed per maker).
 func (c Config) OfficialUpstream() (baseURL, key string) {
@@ -695,7 +695,7 @@ func (c Config) OfficialUpstream() (baseURL, key string) {
 
 // DefaultSSHControlDir returns a short /tmp path suitable for macOS's 104-byte Unix sun_path limit.
 func DefaultSSHControlDir() string {
-	return fmt.Sprintf("/tmp/ton618-ssh-%d", os.Getuid())
+	return fmt.Sprintf("/tmp/galaxia-ssh-%d", os.Getuid())
 }
 
 // ExpandHome replaces a leading "~" or "~/" with the current user's home directory.

@@ -150,8 +150,8 @@ describe("folder browser paths", () => {
   });
 
   test("empty project folder is a slug under the workbench", () => {
-    expect(emptyProjectDir("My Notes!")).toBe("~/.ton618/workbench/my-notes");
-    expect(emptyProjectDir("  ")).toBe("~/.ton618/workbench/project");
+    expect(emptyProjectDir("My Notes!")).toBe("~/.galaxia/workbench/my-notes");
+    expect(emptyProjectDir("  ")).toBe("~/.galaxia/workbench/project");
   });
 });
 
@@ -161,7 +161,7 @@ const repo = {
   cwd: "/Users/me/dev/web",
   repoUrl: "https://github.com/acme/web.git",
   locations: [
-    { targetId: "tgt-b", path: "~/.ton618/workbench/acme/web", primary: false },
+    { targetId: "tgt-b", path: "~/.galaxia/workbench/acme/web", primary: false },
     { targetId: "tgt-a", path: "/Users/me/dev/web", primary: true },
   ],
 };
@@ -172,7 +172,7 @@ describe("project locations", () => {
     expect(projectLocations(repo).map((l) => l.targetId)).toEqual(["tgt-a", "tgt-b"]);
     expect(projectLocations(folder)).toEqual([{ targetId: "tgt-a", path: "/Users/me/dev/web", primary: true }]);
     expect(projectLocations(cloud)).toEqual([]);
-    expect(locationOnTarget(repo, "tgt-b")?.path).toBe("~/.ton618/workbench/acme/web");
+    expect(locationOnTarget(repo, "tgt-b")?.path).toBe("~/.galaxia/workbench/acme/web");
     expect(projectCwdOnTarget(repo, "tgt-c")).toBe("");
   });
 
@@ -203,14 +203,14 @@ describe("composer project ↔ machine", () => {
   });
 
   test("thread cwd: a repo project off its primary sends none; folders send their path", () => {
-    expect(threadCreateCwd(repo, "tgt-b", "~/.ton618/workbench/acme/web")).toBeUndefined();
+    expect(threadCreateCwd(repo, "tgt-b", "~/.galaxia/workbench/acme/web")).toBeUndefined();
     expect(threadCreateCwd(repo, "tgt-a", "/Users/me/dev/web")).toBe("/Users/me/dev/web");
     expect(threadCreateCwd(folder, "tgt-b", "/srv/web")).toBe("/srv/web");
     expect(threadCreateCwd(null, "tgt-a", "")).toBeUndefined();
   });
 
   test("machine menu subtitle: the path where it lives, else Clones on first run for repos", () => {
-    expect(machineSubtitleForProject(repo, "tgt-b")).toBe("~/.ton618/workbench/acme/web");
+    expect(machineSubtitleForProject(repo, "tgt-b")).toBe("~/.galaxia/workbench/acme/web");
     expect(machineSubtitleForProject(repo, "tgt-a")).toBe("~/dev/web");
     expect(machineSubtitleForProject(repo, "tgt-c")).toBe("Clones on first run");
     expect(machineSubtitleForProject(folder, "tgt-c")).toBeNull();

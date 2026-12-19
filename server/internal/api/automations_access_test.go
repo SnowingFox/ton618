@@ -194,7 +194,7 @@ func TestAutomationsAPIAccess(t *testing.T) {
 	}
 }
 
-// TestWakeupsAPI (TON-168): `ton wake` from a turn pins the wake-up to the token's own thread
+// TestWakeupsAPI (TON-168): `galaxia wake` from a turn pins the wake-up to the token's own thread
 // and runs it as the turn's person; people stop wake-ups on threads they can change; viewers
 // and other workspaces can't.
 func TestWakeupsAPI(t *testing.T) {
@@ -247,7 +247,7 @@ func TestWakeupsAPI(t *testing.T) {
 	}
 }
 
-// TestAutomationTurnTokenRoutes: the turn-token allowlist covers `ton automations` and `ton wake`.
+// TestAutomationTurnTokenRoutes: the turn-token allowlist covers `galaxia automations` and `galaxia wake`.
 func TestAutomationTurnTokenRoutes(t *testing.T) {
 	captain := TurnScope{ThreadID: "cap", Captain: func() bool { return true }, Controls: func(id string) bool { return id == "cap" }}
 	crew := TurnScope{ThreadID: "crew", Captain: func() bool { return false }, Controls: func(id string) bool { return id == "crew" }}

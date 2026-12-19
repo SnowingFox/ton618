@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Skeleton } from "@ton618/ui";
+import { Skeleton } from "@galaxia/ui";
 
 /** Same footprint as the loaded detail: owner bar, title, meta, chips, description, sections. */
 export function IssueDetailSkeleton(): React.JSX.Element {

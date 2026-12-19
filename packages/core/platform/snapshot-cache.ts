@@ -186,7 +186,7 @@ export function createMemorySnapshotCache(
 // IndexedDB backend (a tiny hand-written wrapper; no dependency)
 // ---------------------------------------------------------------------------
 
-const IDB_NAME = "ton618-thread-snapshots";
+const IDB_NAME = "galaxia-thread-snapshots";
 const IDB_VERSION = 1;
 const META_STORE = "meta";
 const PAYLOAD_STORE = "payload";

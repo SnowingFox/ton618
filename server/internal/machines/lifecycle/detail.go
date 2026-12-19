@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// Display statuses (JSON: @ton618/core/protocol MachineDisplayStatus).
+// Display statuses (JSON: @galaxia/core/protocol MachineDisplayStatus).
 const (
 	DisplayStarting   = "starting"
 	DisplayActive     = "active"
@@ -26,7 +26,7 @@ const (
 	DisplayDeleting   = "deleting"
 )
 
-// MachineDetail is a machine with its derived status (JSON: @ton618/core/protocol
+// MachineDetail is a machine with its derived status (JSON: @galaxia/core/protocol
 // MachineDetail). Instances and Checkpoints are only set by Detail(full=true).
 type MachineDetail struct {
 	machines.Machine

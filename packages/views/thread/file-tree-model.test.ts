@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TargetFileEntry } from "@ton618/core";
+import type { TargetFileEntry } from "@galaxia/core";
 import {
   buildFileTree,
   filterFileTree,

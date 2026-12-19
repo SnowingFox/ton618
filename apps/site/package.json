@@ -1,6 +1,6 @@
 {
-  "name": "@ton618/site",
-  "version": "0.2.1",
+  "name": "@galaxia/site",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,9 +11,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@ton618/core": "workspace:*",
-    "@ton618/ui": "workspace:*",
-    "@ton618/views": "workspace:*",
+    "@galaxia/core": "workspace:*",
+    "@galaxia/ui": "workspace:*",
+    "@galaxia/views": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^0.511.0",

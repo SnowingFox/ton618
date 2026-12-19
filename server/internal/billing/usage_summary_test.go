@@ -257,9 +257,9 @@ func TestBuildUsageSummaryAllSources(t *testing.T) {
 }
 
 func TestBuildUsageSummarySourceFilters(t *testing.T) {
-	ton := build(t, "ton618", "")
+	ton := build(t, "galaxia", "")
 	if ton.Totals.BilledMicros != 4_832 || ton.Totals.EstAPIMicros != 0 || ton.Totals.Tokens != 300 {
-		t.Fatalf("ton618: %+v", ton.Totals)
+		t.Fatalf("galaxia: %+v", ton.Totals)
 	}
 	own := build(t, "own", "")
 	if own.Totals.BilledMicros != 0 || own.Totals.EstAPIMicros != 1_080 || own.Totals.Tokens != 1_030 {

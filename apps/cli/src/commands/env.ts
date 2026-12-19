@@ -5,7 +5,7 @@ import type {
   EnvironmentSpec,
   EnvironmentVersion,
   Prebuild,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isAICommand, isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -17,7 +17,7 @@ import { SilentError } from '../errors';
 import {
   resolveProjectId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { paint, uniquePrefixes, type Tone } from '../ui/cloud';
 import {
@@ -38,10 +38,10 @@ export type EnvCommandOptions = GlobalCliOptions & {
   waitTimeout?: number;
 };
 
-type Client = ReturnType<TonCommandRuntime['createClient']>;
+type Client = ReturnType<GalaxiaCommandRuntime['createClient']>;
 
 const USAGE =
-  'ton env <show|edit|export|versions|rollback|sync|prebuild|prebuilds|prebuild-log> [...args] [--project <id|name>]';
+  'galaxia env <show|edit|export|versions|rollback|sync|prebuild|prebuilds|prebuild-log> [...args] [--project <id|name>]';
 
 const PREBUILD_DONE = new Set(['ready', 'failed', 'superseded', 'test']);
 const DEFAULT_WAIT_TIMEOUT_SEC = 3600;
@@ -50,22 +50,22 @@ const WAIT_POLL_MS = 3000;
 // ── Project / environment resolution ─────────────────────────────────────
 
 /**
- * The project an `env` command targets: `--project`, else `$TON618_PROJECT_ID` (set inside
- * every ton618 thread), else the workspace's only active project.
+ * The project an `env` command targets: `--project`, else `$GALAXIA_PROJECT_ID` (set inside
+ * every galaxia thread), else the workspace's only active project.
  */
 export const resolveEnvProjectId = async (
   client: Client,
   options: EnvCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<string> => {
   const explicit = optString(options.project);
   if (explicit) return resolveProjectId(client, explicit);
-  const fromEnv = runtime.env.TON618_PROJECT_ID?.trim();
+  const fromEnv = runtime.env.GALAXIA_PROJECT_ID?.trim();
   if (fromEnv) return fromEnv;
   const projects = (await client.listProjects()).filter((p) => !p.archived);
   if (projects.length === 1) return projects[0]!.id;
   if (projects.length === 0) {
-    throw new SilentError('No projects yet. Create one with `ton projects create` first.');
+    throw new SilentError('No projects yet. Create one with `galaxia projects create` first.');
   }
   const names = projects
     .slice(0, 6)
@@ -79,7 +79,7 @@ export const resolveEnvProjectId = async (
 const loadEnvironment = async (
   client: Client,
   options: EnvCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<Environment> =>
   client.getProjectEnvironment(await resolveEnvProjectId(client, options, runtime));
 
@@ -151,9 +151,9 @@ const checkTasks = (
 };
 
 /**
- * Validate a `.ton618/setup.json` document (format_version 1) and return it as an
+ * Validate a `.galaxia/setup.json` document (format_version 1) and return it as an
  * {@link EnvironmentSpec}. Accepts a bare spec, or an `Environment`/`{spec}` wrapper as
- * printed by `ton env show --json`. Throws a SilentError listing every problem.
+ * printed by `galaxia env show --json`. Throws a SilentError listing every problem.
  */
 export const parseSetupJson = (text: string, source: string): EnvironmentSpec => {
   let parsed: unknown;
@@ -238,7 +238,7 @@ export const parseSetupJson = (text: string, source: string): EnvironmentSpec =>
   };
 };
 
-/** Serialise a spec in the `.ton618/setup.json` layout (2-space JSON, trailing newline). */
+/** Serialise a spec in the `.galaxia/setup.json` layout (2-space JSON, trailing newline). */
 export const formatSetupJson = (spec: EnvironmentSpec): string =>
   `${JSON.stringify(spec, null, 2)}\n`;
 
@@ -265,7 +265,7 @@ export const formatEnvironmentText = (
   const lines = [
     `${bold(`Environment ${env.name}`)} ${dim(env.id)}`,
     `  project:   ${env.projectId ?? '-'}`,
-    `  version:   v${env.currentVersion}   source: ${env.source === 'repo' ? 'repo (.ton618/setup.json)' : 'app'}   updated: ${formatRelativeTime(env.updatedAt, now)}`,
+    `  version:   v${env.currentVersion}   source: ${env.source === 'repo' ? 'repo (.galaxia/setup.json)' : 'app'}   updated: ${formatRelativeTime(env.updatedAt, now)}`,
     `  prebuild:  ${env.prebuildEnabled ? 'enabled' : 'disabled'}${cur ? `   current: ${shortId(cur.id)} ${paint(cur.status, prebuildTone(cur.status), colorize)} (v${cur.envVersion}, ${formatRelativeTime(cur.completedAt ?? cur.createdAt, now)})` : ''}`,
     `  size:      ${spec.size || 'default'}${spec.image ? `   image: ${spec.image}` : ''}`,
   ];
@@ -315,7 +315,7 @@ export const formatEnvironmentText = (
     lines.push(`${bold(`Env vars (${envVars.length}):`)} ${envVars.join(', ')}`);
   }
   lines.push('');
-  lines.push(dim('Edit: ton env export --out .ton618/setup.json, change it, then ton env edit --file .ton618/setup.json'));
+  lines.push(dim('Edit: galaxia env export --out .galaxia/setup.json, change it, then galaxia env edit --file .galaxia/setup.json'));
   return lines.join('\n');
 };
 
@@ -350,7 +350,7 @@ export const formatPrebuildsText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (prebuilds.length === 0) {
-    return `${bold('Prebuilds (0):')}\n  (none; start one with \`ton env prebuild\`)`;
+    return `${bold('Prebuilds (0):')}\n  (none; start one with \`galaxia env prebuild\`)`;
   }
   const ids = uniquePrefixes(prebuilds.map((p) => p.id));
   return [
@@ -379,7 +379,7 @@ const waitForPrebuild = async (
   client: Client,
   first: Prebuild,
   options: EnvCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const json = isJsonMode(options);
   const live = !json && runtime.isTTY && !isAICommand(options, runtime);
@@ -411,7 +411,7 @@ const waitForPrebuild = async (
       } else if (failed) {
         const tail = (prebuild.log ?? '').trimEnd().split('\n').slice(-20).join('\n');
         runtime.stderr(
-          `Prebuild ${shortId(prebuild.id)} failed${prebuild.error ? `: ${prebuild.error}` : ''}.${tail ? `\nLast log lines:\n${tail}` : ''}\nFull log: ton env prebuild-log ${shortId(prebuild.id)}\n`
+          `Prebuild ${shortId(prebuild.id)} failed${prebuild.error ? `: ${prebuild.error}` : ''}.${tail ? `\nLast log lines:\n${tail}` : ''}\nFull log: galaxia env prebuild-log ${shortId(prebuild.id)}\n`
         );
       } else {
         writeLine(
@@ -437,7 +437,7 @@ const waitForPrebuild = async (
 
 // ── Command ──────────────────────────────────────────────────────────────
 
-const readSetupFile = (path: string, runtime: TonCommandRuntime): { text: string; abs: string } => {
+const readSetupFile = (path: string, runtime: GalaxiaCommandRuntime): { text: string; abs: string } => {
   const abs = isAbsolute(path) ? path : resolve(runtime.cwd, path);
   try {
     return { text: readFileSync(abs, 'utf-8'), abs };
@@ -451,7 +451,7 @@ const readSetupFile = (path: string, runtime: TonCommandRuntime): { text: string
 export const runEnvCommand = async (
   args: string[],
   options: EnvCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -479,7 +479,7 @@ export const runEnvCommand = async (
       case 'apply': {
         const file = optString(options.file) ?? ref;
         if (!file) {
-          throw new SilentError('Usage: ton env edit --file <setup.json> [--note <text>] [--project <id|name>]');
+          throw new SilentError('Usage: galaxia env edit --file <setup.json> [--note <text>] [--project <id|name>]');
         }
         const { text } = readSetupFile(file, runtime);
         const spec = parseSetupJson(text, file);
@@ -494,7 +494,7 @@ export const runEnvCommand = async (
         }
         writeLine(
           runtime,
-          `Saved environment ${env.name} as v${env.currentVersion} (${spec.repositories.length} repo${spec.repositories.length === 1 ? '' : 's'}).${env.prebuildEnabled ? ' A prebuild for this version starts in the background; follow with `ton env prebuilds`.' : ''}`
+          `Saved environment ${env.name} as v${env.currentVersion} (${spec.repositories.length} repo${spec.repositories.length === 1 ? '' : 's'}).${env.prebuildEnabled ? ' A prebuild for this version starts in the background; follow with `galaxia env prebuilds`.' : ''}`
         );
         return 0;
       }
@@ -533,7 +533,7 @@ export const runEnvCommand = async (
       case 'rollback': {
         const version = optInt(ref?.replace(/^v/i, ''), 'version', 1);
         if (version === undefined) {
-          throw new SilentError('Usage: ton env rollback <version> [--project <id|name>]');
+          throw new SilentError('Usage: galaxia env rollback <version> [--project <id|name>]');
         }
         const env = await loadEnvironment(client, options, runtime);
         const updated = await client.rollbackEnvironment(env.id, version);
@@ -559,8 +559,8 @@ export const runEnvCommand = async (
         writeLine(
           runtime,
           updated.currentVersion === env.currentVersion
-            ? `Environment ${updated.name} already matches .ton618/setup.json on the default branch (v${updated.currentVersion}).`
-            : `Synced environment ${updated.name} from .ton618/setup.json: v${env.currentVersion} -> v${updated.currentVersion}.`
+            ? `Environment ${updated.name} already matches .galaxia/setup.json on the default branch (v${updated.currentVersion}).`
+            : `Synced environment ${updated.name} from .galaxia/setup.json: v${env.currentVersion} -> v${updated.currentVersion}.`
         );
         return 0;
       }
@@ -577,7 +577,7 @@ export const runEnvCommand = async (
         }
         writeLine(
           runtime,
-          `Started ${options.test === true ? 'test ' : ''}prebuild ${prebuild.id} for ${env.name} v${prebuild.envVersion} (${prebuild.status}).${options.test === true ? ' A test build never becomes current.' : ''} Follow with \`ton env prebuild-log ${shortId(prebuild.id)}\` or pass --wait.`
+          `Started ${options.test === true ? 'test ' : ''}prebuild ${prebuild.id} for ${env.name} v${prebuild.envVersion} (${prebuild.status}).${options.test === true ? ' A test build never becomes current.' : ''} Follow with \`galaxia env prebuild-log ${shortId(prebuild.id)}\` or pass --wait.`
         );
         return 0;
       }
@@ -595,7 +595,7 @@ export const runEnvCommand = async (
 
       case 'prebuild-log':
       case 'log': {
-        if (!ref) throw new SilentError('Usage: ton env prebuild-log <prebuildId> [--project <id|name>]');
+        if (!ref) throw new SilentError('Usage: galaxia env prebuild-log <prebuildId> [--project <id|name>]');
         let prebuildId = ref.trim();
         // Short prefixes resolve within the project's environment; full ids go straight through.
         if (!isFullId(prebuildId)) {
@@ -605,11 +605,11 @@ export const runEnvCommand = async (
             prebuilds.map((p) => ({ id: p.id, label: `${p.status} v${p.envVersion}` })),
             prebuildId,
             // Unmatched ids go to the server as typed (a prebuild of another project).
-            { noun: 'prebuild', listCommand: 'ton env prebuilds', strict: false }
+            { noun: 'prebuild', listCommand: 'galaxia env prebuilds', strict: false }
           );
         }
         const prebuild = await withApiHints(
-          { feature: 'environments', noun: 'prebuild', ref: prebuildId, listCommand: 'ton env prebuilds' },
+          { feature: 'environments', noun: 'prebuild', ref: prebuildId, listCommand: 'galaxia env prebuilds' },
           () => client.getPrebuild(prebuildId)
         );
         if (json) {
@@ -627,13 +627,13 @@ export const runEnvCommand = async (
   });
 };
 
-export const registerEnvCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerEnvCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('env [...args]', "Show and edit a project's machine environment and prebuilds")
     .alias('environment')
     .alias('environments')
     .usage(USAGE)
-    .option('--project <id>', 'Project ID or name (default: $TON618_PROJECT_ID or the only project)')
+    .option('--project <id>', 'Project ID or name (default: $GALAXIA_PROJECT_ID or the only project)')
     .option('--file <path>', 'setup.json to upload (edit)')
     .option('--note <text>', 'Version note (edit)')
     .option('--out <path>', 'Write setup.json here instead of stdout (export)')

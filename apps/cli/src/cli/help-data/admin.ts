@@ -3,7 +3,7 @@ import type { HelpCommand } from './types';
 export const ADMIN_GROUP_COMMAND: HelpCommand = {
   name: 'admin',
   description: 'Workspace observability: overview, runs, trace waterfalls, events, stability, gateway, audit',
-  usageText: 'ton admin <overview|runs|trace|events|stability|gateway|audit> [...args] [options]',
+  usageText: 'galaxia admin <overview|runs|trace|events|stability|gateway|audit> [...args] [options]',
   subcommands: [
     ['admin overview [--range 24h|7d|30d]', 'Machines, runs, cold start and wake latency, checkpoints, gateway, spend'],
     ['admin runs [--status] [--limit]', 'Recent runs with target, duration, wake time, cost'],
@@ -28,9 +28,9 @@ export const ADMIN_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Why was that run slow?',
       examples: [
-        ['ton admin runs --status failed', 'Find failed runs.'],
-        ['ton admin trace 7c1e…', 'See where the time went: wake, restore, setup, harness.'],
-        ['ton admin events --machine 3f2a --severity error', 'Errors for one machine.'],
+        ['galaxia admin runs --status failed', 'Find failed runs.'],
+        ['galaxia admin trace 7c1e…', 'See where the time went: wake, restore, setup, harness.'],
+        ['galaxia admin events --machine 3f2a --severity error', 'Errors for one machine.'],
       ],
     },
   ],

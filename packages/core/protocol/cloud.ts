@@ -83,7 +83,7 @@ export type CloudSandboxEventType =
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 
-/** One rung of the deployment's size ladder (TON618_CLOUD_SIZES). */
+/** One rung of the deployment's size ladder (GALAXIA_CLOUD_SIZES). */
 export interface CloudSize {
   id: string;
   label: string;
@@ -246,7 +246,7 @@ export interface CloudConfig {
   sizes: CloudSize[];
   /** What new sandboxes get without a project override: the workspace default, else the deployment's. */
   defaultSize: string;
-  /** The deployment's default (TON618_CLOUD_DEFAULT_SIZE). */
+  /** The deployment's default (GALAXIA_CLOUD_DEFAULT_SIZE). */
   deploymentDefaultSize?: string;
   /** The workspace's own default (TON-209, Devices › Cloud); absent = the deployment's. */
   workspaceDefaultSize?: string;
@@ -288,7 +288,7 @@ export interface CloudSandbox {
   /** The service it lives on (pinned for life): show "E2B · default". */
   serviceId?: string;
   serviceName?: string;
-  /** ton618 request id (req_…): sent as X-Request-Id on every provider call; quote it when debugging. */
+  /** galaxia request id (req_…): sent as X-Request-Id on every provider call; quote it when debugging. */
   requestId: string;
   /** Provider sandbox id (copyable). */
   providerRef?: string;
@@ -310,7 +310,7 @@ export interface CloudSandbox {
   /** A turn (or a prebuild) holds it now. */
   busy?: boolean;
   pauseMode?: "full" | "filesystem";
-  /** The ton618 daemon inside is connected. */
+  /** The galaxia daemon inside is connected. */
   agentConnected?: boolean;
   requestedAt: string;
   startedAt?: string;
@@ -359,7 +359,7 @@ export interface CloudSandboxEvent {
   actorName?: string;
   turnId?: string;
   run?: number;
-  /** ton618 request id of the call that caused the event. */
+  /** galaxia request id of the call that caused the event. */
   requestId?: string;
   /** The provider's own request / trace id from its response, when it gave one. */
   providerRequestId?: string;
@@ -432,7 +432,7 @@ export interface CloudSandboxLogPage {
 // ---------------------------------------------------------------------------
 // Snapshots, keyed by git (owner, 2026-12-18): (workspace, normalized repo remote, branch).
 // One latest snapshot per key, no history. Projects on the same repo share them. A snapshot
-// that started no sandbox for 7 days (TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
+// that started no sandbox for 7 days (GALAXIA_CLOUD_SNAPSHOT_EXPIRE_AFTER) expires. They are E2B
 // named snapshots: one template per build, tag from the branch.
 // Lookup when a sandbox starts: the thread's branch, then the default branch, then from scratch.
 // ---------------------------------------------------------------------------

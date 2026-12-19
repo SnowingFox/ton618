@@ -204,7 +204,7 @@ let autoPrefixSeq = 0
 function normalizePrefix(idPrefix?: string): string {
   const cleaned = (idPrefix ?? "").replace(/[^A-Za-z0-9_-]/g, "")
   if (!cleaned) {
-    return `ton-svg-${++autoPrefixSeq}-`
+    return `galaxia-svg-${++autoPrefixSeq}-`
   }
   return /[-_]$/.test(cleaned) ? cleaned : `${cleaned}-`
 }

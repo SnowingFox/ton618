@@ -40,7 +40,7 @@ type Options struct {
 	// InstallSyncInterval bounds how often a repo lookup that finds no installation re-lists
 	// the app's installations (no webhooks locally). Default 30 s.
 	InstallSyncInterval time.Duration
-	// App is the deployment's own GitHub App (TON618_GITHUB_APP_*). When set it wins over the
+	// App is the deployment's own GitHub App (GALAXIA_GITHUB_APP_*). When set it wins over the
 	// manifest-registered app in the database, which stays the self-host fallback.
 	App *StaticApp
 	// MultiTenant: workspaces belong to different people (jwt auth mode). The app's own list
@@ -59,20 +59,20 @@ type StaticApp struct {
 	ClientSecret  string
 	PrivateKeyPEM string
 	WebhookSecret string
-	// BaseURL is the browser-facing ton618 URL (TON618_PUBLIC_URL) the app's callback URL
+	// BaseURL is the browser-facing galaxia URL (GALAXIA_PUBLIC_URL) the app's callback URL
 	// points at; empty = the request's origin.
 	BaseURL string
 }
 
 // Where the platform app comes from (AppInfo.Source).
 const (
-	SourceEnv      = "env"      // TON618_GITHUB_APP_*
-	SourceManifest = "manifest" // registered from ton618 (self-host)
+	SourceEnv      = "env"      // GALAXIA_GITHUB_APP_*
+	SourceManifest = "manifest" // registered from galaxia (self-host)
 )
 
 // ErrEnvManaged refuses manifest registration and deletion while the deployment configures
 // its own app.
-var ErrEnvManaged = errors.New("the GitHub App is configured by the server environment (TON618_GITHUB_APP_*)")
+var ErrEnvManaged = errors.New("the GitHub App is configured by the server environment (GALAXIA_GITHUB_APP_*)")
 
 // Platform is the server's GitHub App.
 type Platform struct {
@@ -155,11 +155,11 @@ type AppInfo struct {
 	InstallURL  string            `json:"installUrl"`
 	SettingsURL string            `json:"settingsUrl"`
 	Permissions map[string]string `json:"permissions"`
-	// BaseURL is the browser-facing ton618 URL the app's callbacks point at (OAuth
+	// BaseURL is the browser-facing galaxia URL the app's callbacks point at (OAuth
 	// redirect_uri = BaseURL + OAuthCallbackPath).
 	BaseURL   string    `json:"baseUrl,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
-	// Source is env (TON618_GITHUB_APP_*) or manifest (registered from ton618, self-host).
+	// Source is env (GALAXIA_GITHUB_APP_*) or manifest (registered from galaxia, self-host).
 	Source string `json:"source"`
 }
 
@@ -205,7 +205,7 @@ func (p *Platform) App(ctx context.Context) (AppInfo, error) {
 	return p.infoFor(a), nil
 }
 
-// EnvManaged reports whether the deployment configures the app (TON618_GITHUB_APP_*).
+// EnvManaged reports whether the deployment configures the app (GALAXIA_GITHUB_APP_*).
 func (p *Platform) EnvManaged() bool { return p.static != nil }
 
 // WebhookSecret returns the app's webhook secret ("" when none is configured).
@@ -278,7 +278,7 @@ func (p *Platform) loadStatic() (*loadedApp, error) {
 	st := p.static
 	key, err := ParsePrivateKey([]byte(st.PrivateKeyPEM))
 	if err != nil {
-		return nil, fmt.Errorf("TON618_GITHUB_APP_PRIVATE_KEY: %w", err)
+		return nil, fmt.Errorf("GALAXIA_GITHUB_APP_PRIVATE_KEY: %w", err)
 	}
 	a := &loadedApp{
 		row: db.GitHubAppRow{AppID: st.AppID, Slug: st.Slug, Name: st.Slug, ClientID: st.ClientID,
@@ -346,7 +346,7 @@ type Conversion struct {
 // CompleteManifest exchanges a manifest code for the new app's credentials and stores them
 // sealed. The code is single-use and valid for one hour.
 //
-// baseURL is the browser-facing ton618 URL the manifest pointed at (kept for the OAuth
+// baseURL is the browser-facing galaxia URL the manifest pointed at (kept for the OAuth
 // redirect_uri, which must match the registered callback URL exactly).
 func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy, baseURL string) (AppInfo, error) {
 	if p.static != nil {

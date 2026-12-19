@@ -7,7 +7,7 @@ import {
   type BackgroundJob,
   type ExecutionTarget,
   type HarnessId,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,7 +23,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { useIsMobile } from "./use-is-mobile";
 

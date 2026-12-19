@@ -28,24 +28,24 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download
 
 COPY server ./
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ton618-server ./cmd/ton618-server \
- && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ton618-daemon ./cmd/ton618-daemon
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/galaxia-server ./cmd/galaxia-server \
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/galaxia-daemon ./cmd/galaxia-daemon
 
 FROM alpine:3.21 AS runtime
 RUN apk add --no-cache ca-certificates git openssh-client bash curl tzdata
 
 WORKDIR /app
-COPY --from=server-builder /out/ton618-server /usr/local/bin/ton618-server
-COPY --from=server-builder /out/ton618-daemon /usr/local/bin/ton618-daemon
+COPY --from=server-builder /out/galaxia-server /usr/local/bin/galaxia-server
+COPY --from=server-builder /out/galaxia-daemon /usr/local/bin/galaxia-daemon
 COPY --from=web-builder /app/apps/web/dist /app/web
 
-ENV TON618_ADDR=0.0.0.0:8618 \
-    TON618_WEB_DIST=/app/web \
-    TON618_EMBEDDED_LOCAL_NODE=true
+ENV GALAXIA_ADDR=0.0.0.0:8618 \
+    GALAXIA_WEB_DIST=/app/web \
+    GALAXIA_EMBEDDED_LOCAL_NODE=true
 
 EXPOSE 8618
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
   CMD curl -fsS http://127.0.0.1:8618/api/health || exit 1
 
-ENTRYPOINT ["/usr/local/bin/ton618-server"]
+ENTRYPOINT ["/usr/local/bin/galaxia-server"]

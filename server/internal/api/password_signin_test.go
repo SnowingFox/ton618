@@ -32,7 +32,7 @@ func newPasswordHarness(t *testing.T, store *db.DB, cfg config.Config) pwHarness
 func (h pwHarness) do(method, path, body string, hdr map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.RemoteAddr = "203.0.113.9:40000"
-	req.Host = "ton618.example.com"
+	req.Host = "galaxia.example.com"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -68,13 +68,13 @@ func createPasswordUser(t *testing.T, store *db.DB, username, email, password st
 	return u.ID
 }
 
-// TestPasswordSignInOffByDefault: without TON618_PASSWORD_SIGNIN the hosted-style server
+// TestPasswordSignInOffByDefault: without GALAXIA_PASSWORD_SIGNIN the hosted-style server
 // reports password:false (and email:false) and /api/auth/password/* does not exist.
 func TestPasswordSignInOffByDefault(t *testing.T) {
 	store := openAPITestDB(t)
 	suffix := uuid.NewString()[:8]
 	createPasswordUser(t, store, "off"+suffix, "", "an-existing-password")
-	prod := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", Env: "production", PublicURL: "https://ton618.example.com",
+	prod := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", Env: "production", PublicURL: "https://galaxia.example.com",
 		Email: config.EmailConfig{Provider: "dev_log", SignIn: config.EmailSignInOff}}
 	h := newPasswordHarness(t, store, prod)
 	if h.srv.passwordSvc != nil {
@@ -108,7 +108,7 @@ func TestPasswordSignInFlow(t *testing.T) {
 	if err := store.SetPasswordAccountDisabled(context.Background(), carolID, true); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", Env: "production", PublicURL: "https://ton618.example.com",
+	cfg := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", Env: "production", PublicURL: "https://galaxia.example.com",
 		PasswordSignIn: true, PasswordAllowlist: []string{alice, carol}}
 	h := newPasswordHarness(t, store, cfg)
 
@@ -203,7 +203,7 @@ func TestPasswordSignInLockout(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	user := "lock" + suffix
 	createPasswordUser(t, store, user, "", "the-right-password")
-	cfg := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", PublicURL: "https://ton618.example.com", PasswordSignIn: true}
+	cfg := config.Config{Addr: "127.0.0.1:8000", AuthMode: "jwt", PublicURL: "https://galaxia.example.com", PasswordSignIn: true}
 	h := newPasswordHarness(t, store, cfg)
 	for i := 0; i < auth.PasswordLockoutThreshold; i++ {
 		if r := h.do(http.MethodPost, "/api/auth/password/login", `{"username":"`+user+`","password":"wrong-password"}`, nil); r.Code != http.StatusUnauthorized {

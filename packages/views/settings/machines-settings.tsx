@@ -7,7 +7,7 @@ import {
   useUpdatePreferences,
   useUpdateTarget,
   useCanChangeWorkspaceConfig,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Badge,
   Button,
@@ -16,7 +16,7 @@ import {
   SettingsSection,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useNavigation } from "../navigation";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { SettingsPageHeader } from "./settings-page-header";

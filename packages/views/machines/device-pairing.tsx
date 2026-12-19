@@ -22,8 +22,8 @@ import {
   useUpdateDevice,
   type DeviceFacts,
   type PairedDevice,
-} from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, DotGridLoader, Skeleton, cn, toast } from "@galaxia/ui";
 
 type Access = PairedDevice["access"];
 
@@ -162,12 +162,12 @@ export function ConnectedCheck({ className }: { className?: string }): React.JSX
       aria-hidden="true"
       data-slot="connected-check"
       className={cn(
-        "ton-check-pop grid size-7 shrink-0 place-items-center rounded-full border-[0.5px] border-border-2 text-success [animation-duration:180ms]",
+        "galaxia-check-pop grid size-7 shrink-0 place-items-center rounded-full border-[0.5px] border-border-2 text-success [animation-duration:180ms]",
         className,
       )}
     >
       <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-        <path className="ton-check-draw [animation-delay:90ms] [animation-duration:200ms]" d="M5 12.5l4.5 4.5L19 7.5" />
+        <path className="galaxia-check-draw [animation-delay:90ms] [animation-duration:200ms]" d="M5 12.5l4.5 4.5L19 7.5" />
       </svg>
     </span>
   );
@@ -194,7 +194,7 @@ export function PairingWaiting({
         <DotGridLoader size={12} className="text-muted-foreground-2" label="Waiting" />
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="ton-shimmer w-fit text-caption font-medium">{title}</span>
+        <span className="galaxia-shimmer w-fit text-caption font-medium">{title}</span>
         <span className="text-micro text-muted-foreground-2">{help}</span>
       </span>
     </div>
@@ -326,7 +326,7 @@ export function PairingStatus({
   doneLabel?: string;
 }): React.JSX.Element {
   return device ? (
-    <div key="connected" className="ton-step-forward">
+    <div key="connected" className="galaxia-step-forward">
       <PairingConnected
         device={device}
         onStartThread={onStartThread ? () => onStartThread(device) : undefined}

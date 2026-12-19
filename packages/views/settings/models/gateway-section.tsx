@@ -16,7 +16,7 @@ import {
   usePlatform,
   useProviders,
   useQuotas,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   DotGridLoader,
   MagpieLogo,
@@ -24,12 +24,12 @@ import {
   SettingsCard,
   SettingsSection,
   Skeleton,
-  Ton618Mark,
+  GalaxiaMark,
   cn,
   copyText,
   toast,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatMicros } from "../../admin/admin-format";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
@@ -71,7 +71,7 @@ function StatusLine({
 
 /**
  * Separates the managed Platform Official Gateway (workspace credits) from the
- * Personal Desktop Magpie Relay ($0 platform fee, owner-only via ton618-daemon).
+ * Personal Desktop Magpie Relay ($0 platform fee, owner-only via galaxia-daemon).
  */
 export function GatewaySection(): React.JSX.Element {
   const platform = usePlatform();
@@ -114,7 +114,7 @@ export function GatewaySection(): React.JSX.Element {
   const online = Boolean(status?.daemonOnline);
   const available = !magpieDisconnected && online && Boolean(status?.magpieReachable);
   const officialActive = Boolean(status?.officialAvailable);
-  // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official card at all.
+  // No Official provider on this server (GALAXIA_OFFICIAL_ROUTES=off): no Official card at all.
   const officialOff = Boolean(status?.officialOff);
   // Older servers don't send officialConfigured; treat "available" as configured there.
   const officialConfigured = status?.officialConfigured ?? officialActive;
@@ -197,21 +197,21 @@ export function GatewaySection(): React.JSX.Element {
       title="Gateways & relay"
       description={
         officialOff
-          ? "Relay your private local Magpie from TON 618 Desktop at $0."
-          : "Use the platform Official Gateway billed to workspace credits, or relay your private local Magpie from TON 618 Desktop at $0."
+          ? "Relay your private local Magpie from Galaxia Desktop at $0."
+          : "Use the platform Official Gateway billed to workspace credits, or relay your private local Magpie from Galaxia Desktop at $0."
       }
     >
       <div className="flex flex-col gap-3">
-        {/* Card 1: TON 618 Official Gateway */}
+        {/* Card 1: Galaxia Official Gateway */}
         {!officialOff && (
           <SettingsCard>
             <div className="flex items-center gap-3 px-4 py-3.5">
               <span className="flex size-9 shrink-0 items-center justify-center">
-                <Ton618Mark size={16} className="text-foreground" />
+                <GalaxiaMark size={16} className="text-foreground" />
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-label font-medium text-foreground">
-                  TON 618 Official Gateway
+                  Galaxia Official Gateway
                 </span>
                 <span className="text-caption text-muted-foreground-2">
                   {gatewayQuery.isLoading
@@ -221,7 +221,7 @@ export function GatewaySection(): React.JSX.Element {
                       : officialConfigured
                         ? (status?.officialReason ??
                           "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
-                        : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
+                        : "Official gateway not configured: the server admin sets GALAXIA_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
                 </span>
               </div>
               <ConnectionStatusPill
@@ -344,7 +344,7 @@ export function GatewaySection(): React.JSX.Element {
                 {magpieDisconnected
                   ? "Disconnected — local Magpie models are hidden until you reconnect."
                   : available && !isDesktop
-                    ? "Relaying local Magpie through your TON 618 Desktop app · $0 fee · Owner-only."
+                    ? "Relaying local Magpie through your Galaxia Desktop app · $0 fee · Owner-only."
                     : "$0 platform fee · Strictly private to your account — never shared with teammates."}
               </span>
             </div>
@@ -376,7 +376,7 @@ export function GatewaySection(): React.JSX.Element {
               <div className="flex items-start gap-2.5 rounded-xl bg-secondary/45 px-3.5 py-2.5 text-caption text-muted-foreground-1">
                 <Laptop className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
                 <span>
-                  Install or open TON 618 Desktop to relay your local Magpie.
+                  Install or open Galaxia Desktop to relay your local Magpie.
                   Subscriptions and tokens never leave your machine.
                 </span>
               </div>

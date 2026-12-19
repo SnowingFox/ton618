@@ -10,7 +10,7 @@ import {
   OpenRouterLogo,
   QwenLogo,
   ZaiLogo,
-} from "@ton618/ui/icons/logos"
+} from "@galaxia/ui/icons/logos"
 
 import { MiniModelPicker } from "@/components/site/mini-ui"
 import { Section, SectionHeader } from "@/components/site/primitives"
@@ -56,7 +56,7 @@ export function Models() {
         eyebrow="Models"
         title="Bring your agents and your models."
         muted="Swap either per thread."
-        lead="TON 618 doesn't rebuild the agent loop. It drives the real CLIs over their own protocols, so your tools, skills and MCP servers keep working."
+        lead="Galaxia doesn't rebuild the agent loop. It drives the real CLIs over their own protocols, so your tools, skills and MCP servers keep working."
         link={{ href: docs("get-started/models"), label: "Set up models" }}
       />
 

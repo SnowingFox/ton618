@@ -864,7 +864,7 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// If the caller is an agent (the Captain itself or its crew running `ton bots release` to
+	// If the caller is an agent (the Captain itself or its crew running `galaxia bots release` to
 	// retire finished work), archive the crew thread while keeping its captainId instead of
 	// detaching it into the owner's personal sidebar. Only an explicit human owner action
 	// (e.g. "Remove from crew" in the UI) detaches a thread back into the user's thread list.

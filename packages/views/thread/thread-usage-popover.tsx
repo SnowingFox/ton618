@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCaptainCrewUsage, type Thread } from "@ton618/core";
+import { useCaptainCrewUsage, type Thread } from "@galaxia/core";
 import {
   Popover,
   PopoverContent,
@@ -7,7 +7,7 @@ import {
   Skeleton,
   cn,
   ModelName,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatTokens } from "../common/format";
 import { useNavigation } from "../navigation";
 import {

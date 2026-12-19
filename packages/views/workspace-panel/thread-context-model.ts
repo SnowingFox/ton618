@@ -1,4 +1,4 @@
-import type { Issue, PullRequestInfo } from "@ton618/core";
+import type { Issue, PullRequestInfo } from "@galaxia/core";
 import {
   extractPullRequestRefsFromText,
   resolvePullRequestRefs,
@@ -7,7 +7,7 @@ import {
 
 /**
  * Issues bound to a thread: the ones assigned to it first (the first is its primary issue,
- * the one `$TON618_ISSUE_CODE` names), then the ones that only link it. Input order is kept
+ * the one `$GALAXIA_ISSUE_CODE` names), then the ones that only link it. Input order is kept
  * within each group and duplicates are dropped.
  */
 export function orderThreadIssues(issues: readonly Issue[], threadId: string): Issue[] {

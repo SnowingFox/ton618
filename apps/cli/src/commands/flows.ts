@@ -7,7 +7,7 @@ import type {
   FlowStepSpec,
   FlowStepStatus,
   UpdateFlowStepInput,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -19,7 +19,7 @@ import {
   resolveCaptainRef,
   resolveCurrentThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { formatRelativeTime, truncate, visibleLength } from '../ui/format';
 import { readTextFile } from './captains';
@@ -139,7 +139,7 @@ const normalizeStatus = (raw: string | undefined): string | undefined => {
 /** A flow ref: FL-n, an id, or a bare number (FL-<n>). */
 const flowRef = (raw: string | undefined, usage: string): string => {
   const v = raw?.trim();
-  if (!v) throw new SilentError(`Usage: ton flows ${usage}`);
+  if (!v) throw new SilentError(`Usage: galaxia flows ${usage}`);
   return /^\d+$/.test(v) ? `FL-${v}` : v;
 };
 
@@ -155,7 +155,7 @@ const palette = (colorize: boolean): Palette =>
     ? { dim: pc.dim, bold: pc.bold, red: pc.red, green: pc.green, yellow: pc.yellow, magenta: pc.magenta, cyan: pc.cyan }
     : { dim: (s) => s, bold: (s) => s, red: (s) => s, green: (s) => s, yellow: (s) => s, magenta: (s) => s, cyan: (s) => s };
 
-/** Same glyph family as `ton issues` (issue status rings). */
+/** Same glyph family as `galaxia issues` (issue status rings). */
 const GLYPH: Record<FlowStepStatus, string> = {
   needs_you: '!',
   todo: '○',
@@ -423,16 +423,16 @@ const describeEvent = (ev: FlowEvent): string => {
 /* Command                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const hints = (ref?: string) => ({ feature: 'flows', noun: 'flow', ref, listCommand: 'ton flows list' });
+const hints = (ref?: string) => ({ feature: 'flows', noun: 'flow', ref, listCommand: 'galaxia flows list' });
 
-/** The captain to scope to: --captain, $TON618_BOT_ID / $TON618_CAPTAIN_ID; crew fall back to the server. */
-const defaultCaptain = (runtime: TonCommandRuntime, options: FlowsCommandOptions): string | undefined =>
-  options.captain?.trim() || runtime.env.TON618_BOT_ID?.trim() || runtime.env.TON618_CAPTAIN_ID?.trim() || undefined;
+/** The captain to scope to: --captain, $GALAXIA_BOT_ID / $GALAXIA_CAPTAIN_ID; crew fall back to the server. */
+const defaultCaptain = (runtime: GalaxiaCommandRuntime, options: FlowsCommandOptions): string | undefined =>
+  options.captain?.trim() || runtime.env.GALAXIA_BOT_ID?.trim() || runtime.env.GALAXIA_CAPTAIN_ID?.trim() || undefined;
 
 export const runFlowsCommand = async (
   args: string[],
   options: FlowsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -482,7 +482,7 @@ export const runFlowsCommand = async (
     case 'create':
     case 'new': {
       const title = rest.join(' ').trim() || optString(options.title);
-      if (!title) throw new SilentError("Usage: ton flows create '<title>' --step key:'Title' [--step 'next<key:Title']");
+      if (!title) throw new SilentError("Usage: galaxia flows create '<title>' --step key:'Title' [--step 'next<key:Title']");
       const steps = asList(options.step).map(parseStepSpec);
       const seen = new Set<string>();
       for (const s of steps) {
@@ -513,7 +513,7 @@ export const runFlowsCommand = async (
     case 'apply': {
       const ref = flowRef(rest[0], 'apply <FL-n> <spec.json|->');
       const file = rest[1];
-      if (!file) throw new SilentError('Usage: ton flows apply <FL-n> <spec.json|->');
+      if (!file) throw new SilentError('Usage: galaxia flows apply <FL-n> <spec.json|->');
       let spec: { title?: string; summary?: string; steps?: FlowStepSpec[]; prune?: boolean };
       try {
         spec = JSON.parse(readTextFile(file, runtime));
@@ -540,7 +540,7 @@ export const runFlowsCommand = async (
         case 'add': {
           const ref = flowRef(rawRef, "step add <FL-n> <key>:'<title>' [--after a,b] [--before c]");
           const specText = [rawKey, ...more].filter(Boolean).join(' ');
-          if (!specText) throw new SilentError("Usage: ton flows step add <FL-n> <key>:'<title>'");
+          if (!specText) throw new SilentError("Usage: galaxia flows step add <FL-n> <key>:'<title>'");
           const spec = parseStepSpec(specText);
           const after = optList(options.after);
           const before = optList(options.before);
@@ -561,7 +561,7 @@ export const runFlowsCommand = async (
         case 'update': {
           const ref = flowRef(rawRef, 'step set <FL-n> <key> [--status ...] [--note ...]');
           const key = rawKey?.trim().toLowerCase();
-          if (!key) throw new SilentError('Usage: ton flows step set <FL-n> <key> [--status|--note|--issue|--thread|--title|--after]');
+          if (!key) throw new SilentError('Usage: galaxia flows step set <FL-n> <key> [--status|--note|--issue|--thread|--title|--after]');
           const patch: UpdateFlowStepInput = {};
           const status = normalizeStatus(options.status);
           if (status) patch.status = status;
@@ -584,7 +584,7 @@ export const runFlowsCommand = async (
           const ref = flowRef(rawRef, "step note <FL-n> <key> '<one line>'");
           const key = rawKey?.trim().toLowerCase();
           const text = more.join(' ').trim();
-          if (!key || !text) throw new SilentError("Usage: ton flows step note <FL-n> <key> '<one line>'");
+          if (!key || !text) throw new SilentError("Usage: galaxia flows step note <FL-n> <key> '<one line>'");
           const flow = await withApiHints(hints(ref), () => client.updateFlowStep(ref, key, { note: text }));
           return printFlow(flow, `Noted on [${key}] in`);
         }
@@ -593,12 +593,12 @@ export const runFlowsCommand = async (
         case 'delete': {
           const ref = flowRef(rawRef, 'step rm <FL-n> <key>');
           const key = rawKey?.trim().toLowerCase();
-          if (!key) throw new SilentError('Usage: ton flows step rm <FL-n> <key>');
+          if (!key) throw new SilentError('Usage: galaxia flows step rm <FL-n> <key>');
           const flow = await withApiHints(hints(ref), () => client.removeFlowStep(ref, key));
           return printFlow(flow, `Removed [${key}] from`);
         }
         default:
-          throw new SilentError('Usage: ton flows step add|set|rm <FL-n> <key> ...');
+          throw new SilentError('Usage: galaxia flows step add|set|rm <FL-n> <key> ...');
       }
     }
 
@@ -606,7 +606,7 @@ export const runFlowsCommand = async (
     case 'summary': {
       const ref = flowRef(rest[0], "note <FL-n> '<one line>'");
       const text = rest.slice(1).join(' ').trim();
-      if (!text) throw new SilentError("Usage: ton flows note <FL-n> '<one line>'");
+      if (!text) throw new SilentError("Usage: galaxia flows note <FL-n> '<one line>'");
       const flow = await withApiHints(hints(ref), () => client.updateFlow(ref, { summary: text }));
       return printFlow(flow, 'Noted on');
     }
@@ -614,7 +614,7 @@ export const runFlowsCommand = async (
     case 'rename': {
       const ref = flowRef(rest[0], "rename <FL-n> '<title>'");
       const text = rest.slice(1).join(' ').trim();
-      if (!text) throw new SilentError("Usage: ton flows rename <FL-n> '<title>'");
+      if (!text) throw new SilentError("Usage: galaxia flows rename <FL-n> '<title>'");
       const flow = await withApiHints(hints(ref), () => client.updateFlow(ref, { title: text }));
       return printFlow(flow, 'Renamed');
     }
@@ -630,7 +630,7 @@ export const runFlowsCommand = async (
     case 'propose': {
       const ref = flowRef(rest[0], "propose <FL-n> '<what>' [--detail '<why>'] [--step <key>] [--kind add|split|reorder|drop]");
       const summary = rest.slice(1).join(' ').trim();
-      if (!summary) throw new SilentError("Usage: ton flows propose <FL-n> '<what>' [--detail '<why>'] [--step <key>]");
+      if (!summary) throw new SilentError("Usage: galaxia flows propose <FL-n> '<what>' [--detail '<why>'] [--step <key>]");
       let spec: { steps: FlowStepSpec[]; prune?: boolean } | undefined;
       const specFile = optString(options.spec);
       if (specFile) {
@@ -655,7 +655,7 @@ export const runFlowsCommand = async (
         return 0;
       }
       writeLine(runtime, `Proposed on ${ref} (${proposal.id.slice(0, 8)}): ${proposal.summary}`);
-      writeLine(runtime, 'The captain decides with `ton flows accept|decline ' + ref + ' ' + proposal.id.slice(0, 8) + '`.');
+      writeLine(runtime, 'The captain decides with `galaxia flows accept|decline ' + ref + ' ' + proposal.id.slice(0, 8) + '`.');
       return 0;
     }
 
@@ -663,7 +663,7 @@ export const runFlowsCommand = async (
     case 'decline': {
       const ref = flowRef(rest[0], `${subcommand} <FL-n> <proposal-id>`);
       const pid = rest[1]?.trim();
-      if (!pid) throw new SilentError(`Usage: ton flows ${subcommand} <FL-n> <proposal-id> (see \`ton flows show ${ref}\`)`);
+      if (!pid) throw new SilentError(`Usage: galaxia flows ${subcommand} <FL-n> <proposal-id> (see \`galaxia flows show ${ref}\`)`);
       const proposal = await withApiHints(hints(ref), () => client.decideFlowProposal(ref, pid, subcommand === 'accept'));
       if (isJsonMode(options)) {
         writeJson(runtime, proposal);
@@ -671,7 +671,7 @@ export const runFlowsCommand = async (
       }
       writeLine(runtime, `${subcommand === 'accept' ? 'Accepted' : 'Declined'}: ${proposal.summary}`);
       if (subcommand === 'accept' && !proposal.spec) {
-        writeLine(runtime, 'It carried no spec: apply the change yourself with `ton flows step add|set|rm`.');
+        writeLine(runtime, 'It carried no spec: apply the change yourself with `galaxia flows step add|set|rm`.');
       }
       return 0;
     }
@@ -699,11 +699,11 @@ export const runFlowsCommand = async (
     }
 
     default:
-      throw new SilentError(`Unknown flows subcommand "${subcommand}". Run \`ton flows -h\`.`);
+      throw new SilentError(`Unknown flows subcommand "${subcommand}". Run \`galaxia flows -h\`.`);
   }
 };
 
-export const registerFlowsCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
+export const registerFlowsCommand = (cli: CAC, runtime: GalaxiaCommandRuntime): void => {
   cli
     .command('flows [...args]', 'Flows: the plan graph for a request (steps, who is on each, what waits on what)')
     .alias('flow')

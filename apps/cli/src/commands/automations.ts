@@ -6,7 +6,7 @@ import type {
   CreateAutomationInput,
   ThreadWakeup,
   UpdateAutomationInput,
-} from '@ton618/core/protocol';
+} from '@galaxia/core/protocol';
 import { createHash } from 'node:crypto';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
@@ -20,7 +20,7 @@ import {
   resolveCurrentThreadId,
   resolveThreadId,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { formatRelativeTime, truncate } from '../ui/format';
 import { readTextFile } from './captains';
@@ -32,7 +32,7 @@ import { readTextFile } from './captains';
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /** The caller's IANA zone (the default for new triggers). */
-export const localZone = (runtime: TonCommandRuntime): string => {
+export const localZone = (runtime: GalaxiaCommandRuntime): string => {
   const env = runtime.env.TZ?.trim();
   if (env && env.includes('/')) return env;
   try {
@@ -92,7 +92,7 @@ export const everyToCron = (every: string, at: string | undefined, on: string | 
 /** Trigger list from schedule flags; undefined when none were given. */
 export const triggersFromFlags = (
   options: AutomationsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): AutomationTriggerInput[] | undefined => {
   const tz = optString(options.tz) ?? localZone(runtime);
   const cron = optString(options.cron);
@@ -216,7 +216,7 @@ const usd = (v: number): string => (v > 0 ? `$${v.toFixed(2)}` : '$0');
 
 export const formatAutomationList = (list: readonly Automation[], now: Date, colorize: boolean): string => {
   const p = palette(colorize);
-  if (list.length === 0) return 'No automations. Create one with `ton automations create --name ... --instructions ... --every weekday --at 09:00`.';
+  if (list.length === 0) return 'No automations. Create one with `galaxia automations create --name ... --instructions ... --every weekday --at 09:00`.';
   return list
     .map((a) => {
       const state = stateWord(a);
@@ -259,7 +259,7 @@ export const formatAutomationShow = (d: AutomationDetail, now: Date, colorize: b
   lines.push('', p.dim('Instructions'), a.instructions, '', p.dim(`Runs (${a.runs30d} in 30 days, ${usd(a.costUsd30d)})`));
   if (d.runs.length === 0) lines.push('No runs yet.');
   for (const r of d.runs.slice(0, 10)) lines.push(formatRunLine(r, now, colorize));
-  if (d.runs.length > 10) lines.push(p.dim(`… ${d.runs.length - 10} more (ton automations runs ${a.id.slice(0, 8)})`));
+  if (d.runs.length > 10) lines.push(p.dim(`… ${d.runs.length - 10} more (galaxia automations runs ${a.id.slice(0, 8)})`));
   return lines.join('\n');
 };
 
@@ -305,16 +305,16 @@ export type AutomationsCommandOptions = GlobalCliOptions & {
   enabled?: string;
 };
 
-const hints = (ref?: string) => ({ feature: 'automations', noun: 'automation', ref, listCommand: 'ton automations list' });
+const hints = (ref?: string) => ({ feature: 'automations', noun: 'automation', ref, listCommand: 'galaxia automations list' });
 
 /** An automation ref: a full id or an unambiguous id prefix / exact name. */
 const resolveAutomationRef = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>,
   raw: string | undefined,
   usage: string
 ): Promise<string> => {
   const v = raw?.trim();
-  if (!v) throw new SilentError(`Usage: ton automations ${usage}`);
+  if (!v) throw new SilentError(`Usage: galaxia automations ${usage}`);
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(v) && v.length >= 36) return v;
   const list = await client.listAutomations({ limit: 500 });
   const lower = v.toLowerCase();
@@ -334,19 +334,19 @@ const modeOf = (raw: string | undefined): 'new' | 'single' | undefined => {
   throw new SilentError('--mode must be new (a thread per run) or single (one standing thread)');
 };
 
-const instructionsOf = (options: AutomationsCommandOptions, runtime: TonCommandRuntime): string | undefined => {
+const instructionsOf = (options: AutomationsCommandOptions, runtime: GalaxiaCommandRuntime): string | undefined => {
   const file = optString(options.instructionsFile);
   if (file) return readTextFile(file, runtime).trim();
   return optString(options.instructions);
 };
 
-const defaultCaptain = (runtime: TonCommandRuntime, options: AutomationsCommandOptions): string | undefined =>
-  options.captain?.trim() || runtime.env.TON618_BOT_ID?.trim() || runtime.env.TON618_CAPTAIN_ID?.trim() || undefined;
+const defaultCaptain = (runtime: GalaxiaCommandRuntime, options: AutomationsCommandOptions): string | undefined =>
+  options.captain?.trim() || runtime.env.GALAXIA_BOT_ID?.trim() || runtime.env.GALAXIA_CAPTAIN_ID?.trim() || undefined;
 
 export const runAutomationsCommand = async (
   args: string[],
   options: AutomationsCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
@@ -358,7 +358,7 @@ export const runAutomationsCommand = async (
       writeJson(runtime, a);
       return 0;
     }
-    const state = a.approval === 'pending' ? 'waits for your owner to approve it in ton618 (it stays off until then)' : stateWord(a);
+    const state = a.approval === 'pending' ? 'waits for your owner to approve it in galaxia (it stays off until then)' : stateWord(a);
     writeLine(runtime, `${verb} ${a.name} (${a.id.slice(0, 8)}): ${a.whenSummary || 'On demand'} · ${state}`);
     if (a.enabled && a.nextRunAt) writeLine(runtime, `Next run ${untilLabel(a.nextRunAt, now)} (${a.nextRunAt}).`);
     return 0;
@@ -405,7 +405,7 @@ export const runAutomationsCommand = async (
       const instructions = instructionsOf(options, runtime);
       if (!name || !instructions) {
         throw new SilentError(
-          "Usage: ton automations create --name '...' --instructions '...' [--captain <id|me> | --project <id>] [--every weekday --at 09:00 | --cron '0 9 * * 1-5' | --once <time>] [--tz <IANA>]"
+          "Usage: galaxia automations create --name '...' --instructions '...' [--captain <id|me> | --project <id>] [--every weekday --at 09:00 | --cron '0 9 * * 1-5' | --once <time>] [--tz <IANA>]"
         );
       }
       const projectRaw = optString(options.project);
@@ -539,12 +539,12 @@ export const runAutomationsCommand = async (
     }
 
     default:
-      throw new SilentError(`Unknown automations subcommand "${subcommand}". Run \`ton automations -h\`.`);
+      throw new SilentError(`Unknown automations subcommand "${subcommand}". Run \`galaxia automations -h\`.`);
   }
 };
 
 /* -------------------------------------------------------------------------- */
-/* ton wake                                                                   */
+/* galaxia wake                                                                   */
 /* -------------------------------------------------------------------------- */
 
 export type WakeCommandOptions = GlobalCliOptions & {
@@ -559,18 +559,18 @@ const MAX_WAKE_MS = 7 * 86_400_000;
 export const runWakeCommand = async (
   args: string[],
   options: WakeCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
   const now = runtime.now();
-  const wakeHints = (ref?: string) => ({ feature: 'wake-ups', noun: 'wake-up', ref, listCommand: 'ton wake list' });
+  const wakeHints = (ref?: string) => ({ feature: 'wake-ups', noun: 'wake-up', ref, listCommand: 'galaxia wake list' });
 
   const threadOf = async (): Promise<string> => {
     const raw = optString(options.thread);
     if (raw) return resolveThreadId(client, raw, runtime, options);
     const self = resolveCurrentThreadId(runtime);
-    if (!self) throw new SilentError('Run this inside a ton618 thread, or pass --thread <TH-n|id>.');
+    if (!self) throw new SilentError('Run this inside a galaxia thread, or pass --thread <TH-n|id>.');
     return self;
   };
 
@@ -580,7 +580,7 @@ export const runWakeCommand = async (
       const when = rest.join(' ').trim();
       const message = optString(options.message);
       if (!when || !message) {
-        throw new SilentError(`Usage: ton wake ${subcommand} ${subcommand === 'in' ? '<2h|30m|1d>' : '<HH:MM|RFC3339>'} --message '<what to do then>'`);
+        throw new SilentError(`Usage: galaxia wake ${subcommand} ${subcommand === 'in' ? '<2h|30m|1d>' : '<HH:MM|RFC3339>'} --message '<what to do then>'`);
       }
       const fireAt =
         subcommand === 'in'
@@ -641,11 +641,11 @@ export const runWakeCommand = async (
     }
 
     default:
-      throw new SilentError(`Unknown wake subcommand "${subcommand}". Use: ton wake in|at|list|cancel.`);
+      throw new SilentError(`Unknown wake subcommand "${subcommand}". Use: galaxia wake in|at|list|cancel.`);
   }
 };
 
-export const registerAutomationsCommands = (cli: CAC, runtime: TonCommandRuntime): void => {
+export const registerAutomationsCommands = (cli: CAC, runtime: GalaxiaCommandRuntime): void => {
   cli
     .command('automations [...args]', 'Automations: stored prompts that run on a schedule or on demand')
     .alias('automation')

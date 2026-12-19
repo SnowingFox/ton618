@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
+import { GalaxiaMark } from "@galaxia/ui/icons/galaxia-mark"
 
 import { Container, Rule, TextLink } from "@/components/site/primitives"
 import { ThemeToggle } from "@/components/site/theme-toggle"
@@ -81,7 +81,7 @@ export function SiteFooter() {
         <div className="flex flex-col gap-3 border-b border-border py-5 text-[14px] leading-6 sm:flex-row sm:items-baseline sm:justify-between sm:gap-8">
           <p className="min-w-0 text-pretty">
             <span className="font-medium">Scripting the fleet?</span>{" "}
-            <span className="text-muted-foreground">Everything in the app is in the ton CLI.</span>
+            <span className="text-muted-foreground">Everything in the app is in the galaxia CLI.</span>
           </p>
           <div className="flex shrink-0 items-center gap-x-6">
             <TextLink href={docs("cli")}>CLI</TextLink>
@@ -90,9 +90,9 @@ export function SiteFooter() {
         </div>
         <div className="grid gap-x-8 gap-y-10 pt-10 lg:grid-cols-[minmax(0,1.3fr)_1px_minmax(0,4fr)]">
           <div className="flex flex-col gap-5">
-            <Link href="/" className="inline-flex items-center gap-2.5" aria-label="TON 618 home">
-              <Ton618Mark size={22} />
-              <span className="text-[15px] font-semibold tracking-[-0.03em]">TON 618</span>
+            <Link href="/" className="inline-flex items-center gap-2.5" aria-label="Galaxia home">
+              <GalaxiaMark size={22} />
+              <span className="text-[15px] font-semibold tracking-[-0.03em]">Galaxia</span>
             </Link>
             <p className="max-w-[28ch] text-[14px] leading-6 text-muted-foreground">
               The open-source workbench for fleets of coding agents.
@@ -121,7 +121,7 @@ export function SiteFooter() {
           </div>
         </div>
         <div className="mt-12 flex flex-col justify-between gap-2 border-t border-border pt-6 text-[13px] text-faint sm:flex-row">
-          <span>© 2026 ton618 contributors · MIT License</span>
+          <span>© 2026 galaxia contributors · MIT License</span>
           <span>Named after one of the most massive black holes known.</span>
         </div>
       </Container>

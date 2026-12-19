@@ -20,13 +20,13 @@ import (
 
 // TestCloudSmoke is the service-level smoke (scripts/cloud-smoke.sh) against a real
 // E2B-compatible endpoint: the real Service, state machine and database (a throwaway one),
-// short timeouts. It needs TON618_CLOUD_SMOKE=1 and the E2B_* variables. The agent inside is
+// short timeouts. It needs GALAXIA_CLOUD_SMOKE=1 and the E2B_* variables. The agent inside is
 // started for real (bootstrap prepare + background exec) but its connection is not awaited:
 // a sandbox on a remote endpoint can't dial a server on this computer (docs/cloud/LOCAL.md).
 // It logs request ids only, never endpoint URLs or keys.
 func TestCloudSmoke(t *testing.T) {
-	if os.Getenv("TON618_CLOUD_SMOKE") != "1" || strings.TrimSpace(os.Getenv("E2B_API_KEY")) == "" {
-		t.Skip("cloud smoke: set TON618_CLOUD_SMOKE=1 and the E2B_* variables")
+	if os.Getenv("GALAXIA_CLOUD_SMOKE") != "1" || strings.TrimSpace(os.Getenv("E2B_API_KEY")) == "" {
+		t.Skip("cloud smoke: set GALAXIA_CLOUD_SMOKE=1 and the E2B_* variables")
 	}
 	ctx := context.Background()
 	store := openStore(t) // migrated throwaway database
@@ -35,14 +35,14 @@ func TestCloudSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl := firstSet(os.Getenv("TON618_E2B_TEMPLATE"), "base")
+	tpl := firstSet(os.Getenv("GALAXIA_E2B_TEMPLATE"), "base")
 	cfg, err := sandbox.LoadConfig(os.Getenv)
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
 	cfg.Template = tpl
 	// The sandboxes can't reach a server on this computer: the agent comes from the release.
-	cfg.AgentURL = firstSet(os.Getenv("TON618_CLOUD_AGENT_URL"), "https://github.com/SnowingFox/ton618/releases/latest/download/ton618-daemon-linux-{arch}")
+	cfg.AgentURL = firstSet(os.Getenv("GALAXIA_CLOUD_AGENT_URL"), "https://github.com/SnowingFox/ton618/releases/latest/download/galaxia-daemon-linux-{arch}")
 	cfg.IdleAction = sandbox.OnTimeoutPause
 	cfg.IdleAfter = 20 * time.Second
 	cfg.TurnLeaseTTL = 2 * time.Minute
@@ -55,12 +55,12 @@ func TestCloudSmoke(t *testing.T) {
 		var c protocol.CloudServiceE2BConfig
 		_ = json.Unmarshal(row.Config, &c)
 		return e2b.New(e2b.Config{APIKey: row.APIKey, APIURL: cfg.EnvE2B.APIURL, SandboxURL: cfg.EnvE2B.SandboxURL, Domain: cfg.EnvE2B.Domain,
-			MemorySnapshots: cfg.EnvE2B.MemorySnapshots, CAFile: cfg.EnvE2B.CAFile, Template: tpl, UserAgent: "ton618-smoke"})
+			MemorySnapshots: cfg.EnvE2B.MemorySnapshots, CAFile: cfg.EnvE2B.CAFile, Template: tpl, UserAgent: "galaxia-smoke"})
 	}
 	svc := sandbox.New(sandbox.Options{Store: store, Config: cfg, Scope: scope,
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderE2B: factory},
 		Tokens:    tokens{}, Nodes: &agentNodes{},
-		ServerWSURL: "wss://smoke.invalid/ws/nodes", ServerBaseURL: firstSet(os.Getenv("TON618_CLOUD_SERVER_URL"), "https://smoke.invalid"),
+		ServerWSURL: "wss://smoke.invalid/ws/nodes", ServerBaseURL: firstSet(os.Getenv("GALAXIA_CLOUD_SERVER_URL"), "https://smoke.invalid"),
 		AgentBinary: smokeAgent(t)})
 	if err := svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestCloudSmoke(t *testing.T) {
 	logRow("create", st.Row)
 	t.Logf("create+bootstrap took %s", time.Since(t0).Round(time.Millisecond))
 	release := svc.Hold(ctx, st, "turn-1", "turn-1")
-	res, err := svc.Exec(ctx, st, sandbox.ExecSpec{Cmd: []string{"/bin/bash", "-c", "mkdir -p /workspace && echo smoke > /workspace/marker && cat /workspace/marker && command -v ton618-daemon"}, Timeout: time.Minute})
+	res, err := svc.Exec(ctx, st, sandbox.ExecSpec{Cmd: []string{"/bin/bash", "-c", "mkdir -p /workspace && echo smoke > /workspace/marker && cat /workspace/marker && command -v galaxia-daemon"}, Timeout: time.Minute})
 	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, "smoke") {
 		t.Fatalf("turn exec: %v exit=%d out=%q err=%q", err, res.ExitCode, res.Stdout, res.Stderr)
 	}
@@ -204,16 +204,16 @@ func (n *agentNodes) Connected(id string) bool {
 	return was
 }
 
-// smokeAgent builds the linux agent once (TON618_SMOKE_AGENT = a prebuilt path skips the build),
+// smokeAgent builds the linux agent once (GALAXIA_SMOKE_AGENT = a prebuilt path skips the build),
 // uploaded into the sandbox like a server with a hosted build does.
 func smokeAgent(t *testing.T) func(arch string) ([]byte, error) {
 	t.Helper()
 	return func(arch string) ([]byte, error) {
-		if p := os.Getenv("TON618_SMOKE_AGENT"); p != "" {
+		if p := os.Getenv("GALAXIA_SMOKE_AGENT"); p != "" {
 			return os.ReadFile(p)
 		}
-		out := filepath.Join(t.TempDir(), "ton618-daemon")
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, "../../cmd/ton618-daemon")
+		out := filepath.Join(t.TempDir(), "galaxia-daemon")
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, "../../cmd/galaxia-daemon")
 		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("build agent: %v: %s", err, b)

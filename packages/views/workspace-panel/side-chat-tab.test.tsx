@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, type PlatformAdapter } from "@galaxia/core";
 import { getSideChatStore } from "./side-chat-store";
 import { SideChatTab, SideMessageItem } from "./side-chat-tab";
 

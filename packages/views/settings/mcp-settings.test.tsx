@@ -11,8 +11,8 @@ import {
   type MCPServer,
   type PlatformAdapter,
   type WorkspaceSkill,
-} from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+} from "@galaxia/core";
+import { TooltipProvider } from "@galaxia/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { McpSettings } from "./mcp-settings";
 

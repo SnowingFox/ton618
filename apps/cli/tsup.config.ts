@@ -11,7 +11,7 @@ export default defineConfig({
   banner: {
     js: '#!/usr/bin/env node\n',
   },
-  noExternal: ['@ton618/core'],
+  noExternal: ['@galaxia/core'],
   clean: true,
   dts: false,
   minify: true,

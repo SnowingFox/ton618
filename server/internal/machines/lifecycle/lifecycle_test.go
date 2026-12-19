@@ -23,11 +23,11 @@ func TestCreateProvisionsToReady(t *testing.T) {
 	if tgt.NodeID != machines.NodeIDFor(m.ID) || tgt.Kind != "local" || tgt.DefaultCwd != "/workspace" {
 		t.Fatalf("target: %+v", tgt)
 	}
-	if tgt.Env["TON618_API_URL"] != h.cfg.MachineBaseURL() || tgt.Env["TON618_MACHINE_ID"] != m.ID {
+	if tgt.Env["GALAXIA_API_URL"] != h.cfg.MachineBaseURL() || tgt.Env["GALAXIA_MACHINE_ID"] != m.ID {
 		t.Fatalf("target env: %+v", tgt.Env)
 	}
-	if tgt.Env["TON618_API_URL"] != "http://127.0.0.1:8628" {
-		t.Fatalf("target must use the machine listener, got %q", tgt.Env["TON618_API_URL"])
+	if tgt.Env["GALAXIA_API_URL"] != "http://127.0.0.1:8628" {
+		t.Fatalf("target must use the machine listener, got %q", tgt.Env["GALAXIA_API_URL"])
 	}
 
 	creates, _, _, _, _, _ := h.prov.snapshot()
@@ -35,14 +35,14 @@ func TestCreateProvisionsToReady(t *testing.T) {
 		t.Fatalf("creates: %d", len(creates))
 	}
 	req := creates[0]
-	if req.Generation != 1 || req.Image != "ton618/machine:test" || req.IdempotencyKey != m.ID+"/1" {
+	if req.Generation != 1 || req.Image != "galaxia/machine:test" || req.IdempotencyKey != m.ID+"/1" {
 		t.Fatalf("create request: %+v", req)
 	}
 	env := req.Env
 	want := map[string]string{
-		"TON618_SERVER_WS": h.cfg.MachineWSURL(), "TON618_NODE_TOKEN": "ton_nt_" + m.ID[:4] + "_1",
-		"CLAUDE_CONFIG_DIR": "/workspace/.ton618/claude", "TON618_NODE_ID": machines.NodeIDFor(m.ID),
-		"TON618_MACHINE_ID": m.ID, "TON618_MACHINE_GENERATION": "1", "TON618_WORKSPACE_ID": "default",
+		"GALAXIA_SERVER_WS": h.cfg.MachineWSURL(), "GALAXIA_NODE_TOKEN": "ton_nt_" + m.ID[:4] + "_1",
+		"CLAUDE_CONFIG_DIR": "/workspace/.ton618/claude", "GALAXIA_NODE_ID": machines.NodeIDFor(m.ID),
+		"GALAXIA_MACHINE_ID": m.ID, "GALAXIA_MACHINE_GENERATION": "1", "GALAXIA_WORKSPACE_ID": "default",
 		"NODE_ENV": "development",
 	}
 	for k, v := range want {
@@ -50,8 +50,8 @@ func TestCreateProvisionsToReady(t *testing.T) {
 			t.Fatalf("env %s = %q, want %q", k, env[k], v)
 		}
 	}
-	if env["TON618_SERVER_WS"] != "ws://127.0.0.1:8628/ws/nodes" {
-		t.Fatalf("server ws: %q", env["TON618_SERVER_WS"])
+	if env["GALAXIA_SERVER_WS"] != "ws://127.0.0.1:8628/ws/nodes" {
+		t.Fatalf("server ws: %q", env["GALAXIA_SERVER_WS"])
 	}
 	inst, ok := h.store.instance(m.ID, 1)
 	if !ok || inst.State != machines.InstanceRunning || inst.ProviderRef == "" || inst.VolumeRef != "vol-"+m.ID {
@@ -277,8 +277,8 @@ func TestWakeRecreatesOnServerWSChangeOrError(t *testing.T) {
 	if got.Generation != 2 || lastReq.VolumeRef != "vol-"+m.ID {
 		t.Fatalf("expected recreate keeping volume on port change: gen=%d req=%+v", got.Generation, lastReq)
 	}
-	if lastReq.Env["TON618_SERVER_WS"] != h.c.cfg.MachineWSURL() || got.Metadata[metaServerWS] != h.c.cfg.MachineWSURL() {
-		t.Fatalf("expected new server WS %q in env/metadata, got env=%q meta=%q", h.c.cfg.MachineWSURL(), lastReq.Env["TON618_SERVER_WS"], got.Metadata[metaServerWS])
+	if lastReq.Env["GALAXIA_SERVER_WS"] != h.c.cfg.MachineWSURL() || got.Metadata[metaServerWS] != h.c.cfg.MachineWSURL() {
+		t.Fatalf("expected new server WS %q in env/metadata, got env=%q meta=%q", h.c.cfg.MachineWSURL(), lastReq.Env["GALAXIA_SERVER_WS"], got.Metadata[metaServerWS])
 	}
 
 	// Simulate an errored machine with a stopped container: waking must recreate on gen+1

@@ -1,8 +1,8 @@
 import { ThreadEntityChip } from "../entities";
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
-import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
-import { Skeleton, cn, toast } from "@ton618/ui";
+import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@galaxia/core";
+import { Skeleton, cn, toast } from "@galaxia/ui";
 import {
   ISSUE_STATUS_LABEL,
   issueNeedsYou,

@@ -3,7 +3,7 @@
 // paired devices, this computer) are plain execution targets and never pass through here.
 //
 // Brain/hands: threads, events, credentials, model gateway and billing live in the control
-// plane. A machine runs ton618-daemon (machine mode), which dials /ws/nodes as node
+// plane. A machine runs galaxia-daemon (machine mode), which dials /ws/nodes as node
 // `machine-<id>`; the harness CLI for a turn is spawned on that node via a `local` target.
 package machines
 
@@ -205,7 +205,7 @@ type Checkpoint struct {
 	CreatedAt   time.Time      `json:"createdAt"`
 }
 
-// Policy holds lifecycle timers (configurable via TON618_MACHINE_* env vars).
+// Policy holds lifecycle timers (configurable via GALAXIA_MACHINE_* env vars).
 type Policy struct {
 	IdleSleepAfter    time.Duration // 2m: no active lease → checkpoint + sleep
 	WindDown          time.Duration // 2m: billed after every sleep

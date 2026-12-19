@@ -8,9 +8,9 @@ import type {
   MachineMetricSample,
   MachineMetricsRange,
   TelemetryEvent,
-} from "@ton618/core";
-import { useAdminEvents, useAdminMachine, useAdminMachineMetrics } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { useAdminEvents, useAdminMachine, useAdminMachineMetrics } from "@galaxia/core";
+import { Skeleton, cn } from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AppLink } from "../navigation";
 import {

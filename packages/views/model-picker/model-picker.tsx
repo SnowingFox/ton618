@@ -12,7 +12,7 @@ import {
   type ModelCatalogEntry,
   type ModelConnectTarget,
   type ModelGroupingMode,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AutoHeight,
   Popover,
@@ -27,7 +27,7 @@ import {
   TooltipTrigger,
   cn,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   HARNESS_META,
   formatUsdPer1M,
@@ -49,7 +49,7 @@ import { ModelDetailCard } from "./model-detail-card";
 import { matchQuotaForModel } from "./model-quota";
 
 /** Window event that opens the composer's model picker (see `openModelPicker`). */
-export const OPEN_MODEL_PICKER_EVENT = "ton618:open-model-picker";
+export const OPEN_MODEL_PICKER_EVENT = "galaxia:open-model-picker";
 
 /** Opens the composer's model picker, e.g. from an error block's "Pick another model". */
 export function openModelPicker(): void {

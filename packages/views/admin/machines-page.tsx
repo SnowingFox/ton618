@@ -1,7 +1,7 @@
 import * as React from "react";
-import type { MachineDetail } from "@ton618/core";
-import { useAdminMachines, useMachinesConfig } from "@ton618/core";
-import { DurationRoll } from "@ton618/ui";
+import type { MachineDetail } from "@galaxia/core";
+import { useAdminMachines, useMachinesConfig } from "@galaxia/core";
+import { DurationRoll } from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import {

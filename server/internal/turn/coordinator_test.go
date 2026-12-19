@@ -425,12 +425,22 @@ type stubTarget struct {
 	diffs *protocol.GitStatusAndDiff
 }
 
-func (t *stubTarget) Kind() string                                                    { return "local" }
-func (t *stubTarget) CheckHealth(context.Context) target.HealthStatus                 { return target.HealthStatus{Healthy: true} }
-func (t *stubTarget) ExecOnce(context.Context, target.ExecRequest) (*target.ExecResult, error) { return &target.ExecResult{}, nil }
-func (t *stubTarget) ExecStream(context.Context, target.ExecRequest) (*target.StreamProcess, error) { return nil, errors.New("unused") }
-func (t *stubTarget) ProbeHarnesses(context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo { return nil }
-func (t *stubTarget) ListFiles(context.Context, string, string, int) ([]string, error) { return nil, nil }
+func (t *stubTarget) Kind() string { return "local" }
+func (t *stubTarget) CheckHealth(context.Context) target.HealthStatus {
+	return target.HealthStatus{Healthy: true}
+}
+func (t *stubTarget) ExecOnce(context.Context, target.ExecRequest) (*target.ExecResult, error) {
+	return &target.ExecResult{}, nil
+}
+func (t *stubTarget) ExecStream(context.Context, target.ExecRequest) (*target.StreamProcess, error) {
+	return nil, errors.New("unused")
+}
+func (t *stubTarget) ProbeHarnesses(context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {
+	return nil
+}
+func (t *stubTarget) ListFiles(context.Context, string, string, int) ([]string, error) {
+	return nil, nil
+}
 func (t *stubTarget) ListDirs(context.Context, string, int) ([]protocol.DirEntry, error) {
 	return nil, nil
 }
@@ -452,13 +462,19 @@ type stubNodeRuntime struct {
 func (n *stubNodeRuntime) Info() protocol.NodeInfo {
 	return protocol.NodeInfo{ID: "local-node", Status: protocol.NodeStatusOnline}
 }
-func (n *stubNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) { return n.tgt, nil }
-func (n *stubNodeRuntime) ReadFile(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (n *stubNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error)        { return nil, 0, nil }
+func (n *stubNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
+	return n.tgt, nil
+}
+func (n *stubNodeRuntime) ReadFile(context.Context, string) ([]byte, error) { return nil, nil }
+func (n *stubNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error) {
+	return nil, 0, nil
+}
 func (n *stubNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *stubNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
+func (n *stubNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
+	return nil, nil
+}
 
 type stubNodeResolver struct {
 	rt node.NodeRuntime
@@ -489,9 +505,9 @@ type fakeActiveTurn struct {
 	err  error
 }
 
-func (a *fakeActiveTurn) Steer(context.Context, string) error  { return nil }
-func (a *fakeActiveTurn) Cancel(context.Context) error         { return nil }
-func (a *fakeActiveTurn) Wait() (*harness.TurnOutcome, error)  { <-a.done; return a.out, a.err }
+func (a *fakeActiveTurn) Steer(context.Context, string) error { return nil }
+func (a *fakeActiveTurn) Cancel(context.Context) error        { return nil }
+func (a *fakeActiveTurn) Wait() (*harness.TurnOutcome, error) { <-a.done; return a.out, a.err }
 
 func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 	store := newMemStore()
@@ -519,7 +535,7 @@ func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 			dur := int64(25)
 			cb.OnEvent(protocol.StreamEvent{Type: "thinking_done", TurnID: req.TurnID, DurationMS: &dur, Title: "Plan"})
 			cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: "Hello "})
-			cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: "ton618"})
+			cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: "galaxia"})
 			cb.OnEvent(protocol.StreamEvent{
 				Type:     "rate_limit_updated",
 				TurnID:   req.TurnID,
@@ -528,7 +544,7 @@ func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 			})
 			u := &protocol.TurnUsage{InputTokens: 100, OutputTokens: 50, TotalTokens: 150, CostUSD: 0.01}
 			cb.OnEvent(protocol.StreamEvent{Type: "turn_usage", TurnID: req.TurnID, Usage: u})
-			return &harness.TurnOutcome{SessionID: "sess-abc", FinalText: "Hello ton618", Usage: u}, nil
+			return &harness.TurnOutcome{SessionID: "sess-abc", FinalText: "Hello galaxia", Usage: u}, nil
 		},
 	})
 
@@ -565,7 +581,7 @@ func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 	for _, b := range blocks {
 		switch b.Kind {
 		case protocol.BlockKindText:
-			if b.Content == "Hello ton618" && b.Streaming != nil && !*b.Streaming {
+			if b.Content == "Hello galaxia" && b.Streaming != nil && !*b.Streaming {
 				foundText = true
 			}
 		case protocol.BlockKindThinking:
@@ -1463,12 +1479,12 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 			IdleCount:    1,
 			Threads: []protocol.FleetThreadStatus{
 				{
-					ThreadID:   "crew-99",
-					Title:      "Build API",
-					Status:     protocol.ThreadStatusRunning,
-					Harness:    protocol.HarnessCodex,
-					Branch:     "feat/api",
-					CaptainID:  "cap-1",
+					ThreadID:    "crew-99",
+					Title:       "Build API",
+					Status:      protocol.ThreadStatusRunning,
+					Harness:     protocol.HarnessCodex,
+					Branch:      "feat/api",
+					CaptainID:   "cap-1",
 					LastPreview: "Implementing router endpoints",
 				},
 			},
@@ -1482,20 +1498,20 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 		t.Fatalf("WaitThreadIdle failed: %v", err)
 	}
 
-	if captured.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || captured.ExtraEnv["TON618_CAPTAIN_ID"] != "cap-1" || captured.ExtraEnv["TON618_THREAD_ID"] != "cap-1" {
+	if captured.ExtraEnv["GALAXIA_API_URL"] != "http://127.0.0.1:8618" || captured.ExtraEnv["GALAXIA_CAPTAIN_ID"] != "cap-1" || captured.ExtraEnv["GALAXIA_THREAD_ID"] != "cap-1" {
 		t.Fatalf("expected captain env vars injected, got %+v", captured.ExtraEnv)
 	}
-	if captured.ExtraEnv["TON618_THREAD_ID"] != "cap-1" || captured.ExtraEnv["TON618_TARGET_ID"] != "ssh-devbox" {
+	if captured.ExtraEnv["GALAXIA_THREAD_ID"] != "cap-1" || captured.ExtraEnv["GALAXIA_TARGET_ID"] != "ssh-devbox" {
 		t.Fatalf("expected thread/target self-awareness env, got %+v", captured.ExtraEnv)
 	}
-	if _, ok := captured.ExtraEnv["TON618_WORKTREE_PATH"]; ok {
-		t.Fatalf("no worktree -> TON618_WORKTREE_PATH must be unset, got %+v", captured.ExtraEnv)
+	if _, ok := captured.ExtraEnv["GALAXIA_WORKTREE_PATH"]; ok {
+		t.Fatalf("no worktree -> GALAXIA_WORKTREE_PATH must be unset, got %+v", captured.ExtraEnv)
 	}
 
-	if !strings.Contains(captured.SystemInstructions, "ton fleet") || !strings.Contains(captured.SystemInstructions, "crew-99") {
-		t.Fatalf("expected captain coordinator brief (`ton` CLI) + live fleet snapshot in SystemInstructions, got %q", captured.SystemInstructions)
+	if !strings.Contains(captured.SystemInstructions, "galaxia fleet") || !strings.Contains(captured.SystemInstructions, "crew-99") {
+		t.Fatalf("expected captain coordinator brief (`galaxia` CLI) + live fleet snapshot in SystemInstructions, got %q", captured.SystemInstructions)
 	}
-	if strings.Contains(captured.SystemInstructions, "## Ton618 Workspace CLI") {
+	if strings.Contains(captured.SystemInstructions, "## Galaxia Workspace CLI") {
 		t.Fatalf("captain thread should receive Captain Coordinator Brief, not non-captain Workspace CLI brief")
 	}
 	if captured.RouteMeta.BaseURL != "http://10.0.0.5:8618/gateway" {
@@ -1510,7 +1526,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 		TargetID:     "ssh-devbox",
 		Cwd:          "/home/dev/repo",
 		Branch:       "feat/api",
-		WorktreePath: "/home/dev/.ton618/worktrees/repo/feat-api",
+		WorktreePath: "/home/dev/.galaxia/worktrees/repo/feat-api",
 		Title:        "Build API",
 		Harness:      protocol.HarnessClaudeCode,
 		ModelKey:     "auto/claude-opus-5-5",
@@ -1526,20 +1542,20 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 		t.Fatalf("WaitThreadIdle crew failed: %v", err)
 	}
 	want := map[string]string{
-		"TON618_API_URL":       "http://127.0.0.1:8618",
-		"TON618_THREAD_ID":     "crew-7",
-		"TON618_TARGET_ID":     "ssh-devbox",
-		"TON618_PROJECT_ID":    "proj-1",
-		"TON618_WORKTREE_PATH": "/home/dev/.ton618/worktrees/repo/feat-api",
-		"TON618_BRANCH":        "feat/api",
-		"TON618_CAPTAIN_ID":    "cap-1",
+		"GALAXIA_API_URL":       "http://127.0.0.1:8618",
+		"GALAXIA_THREAD_ID":     "crew-7",
+		"GALAXIA_TARGET_ID":     "ssh-devbox",
+		"GALAXIA_PROJECT_ID":    "proj-1",
+		"GALAXIA_WORKTREE_PATH": "/home/dev/.galaxia/worktrees/repo/feat-api",
+		"GALAXIA_BRANCH":        "feat/api",
+		"GALAXIA_CAPTAIN_ID":    "cap-1",
 	}
 	for k, v := range want {
 		if captured.ExtraEnv[k] != v {
 			t.Fatalf("crew env %s=%q, want %q (all: %+v)", k, captured.ExtraEnv[k], v, captured.ExtraEnv)
 		}
 	}
-	if !strings.Contains(captured.SystemInstructions, "ton worktree") || strings.Contains(captured.SystemInstructions, "ton fleet --attention") {
+	if !strings.Contains(captured.SystemInstructions, "galaxia worktree") || strings.Contains(captured.SystemInstructions, "galaxia fleet --attention") {
 		t.Fatalf("crew should get the short workspace brief, not the captain brief: %q", captured.SystemInstructions)
 	}
 	brief := strings.TrimSpace(strings.TrimSuffix(captured.SystemInstructions, turn.CommitAttributionNote))
@@ -1575,7 +1591,7 @@ func TestCoordinatorWorkspaceCLIInjectionForAllThreads(t *testing.T) {
 		Kind:       protocol.TargetKindDocker,
 		Status:     protocol.TargetStatusOnline,
 		DefaultCwd: "/workspace",
-		Env:        map[string]string{"TON618_API_URL": "http://custom.internal:9999"},
+		Env:        map[string]string{"GALAXIA_API_URL": "http://custom.internal:9999"},
 	}
 
 	store.threads["thr-local"] = protocol.Thread{
@@ -1632,39 +1648,39 @@ func TestCoordinatorWorkspaceCLIInjectionForAllThreads(t *testing.T) {
 		}
 	}
 
-	// 1. Regular local thread receives TON618_API_URL + TON618_THREAD_ID and appends concise Workspace CLI brief after project instructions.
+	// 1. Regular local thread receives GALAXIA_API_URL + GALAXIA_THREAD_ID and appends concise Workspace CLI brief after project instructions.
 	localReq := capturedByThread["thr-local"]
-	if localReq.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || localReq.ExtraEnv["TON618_THREAD_ID"] != "thr-local" {
+	if localReq.ExtraEnv["GALAXIA_API_URL"] != "http://127.0.0.1:8618" || localReq.ExtraEnv["GALAXIA_THREAD_ID"] != "thr-local" {
 		t.Fatalf("unexpected local thread env: %+v", localReq.ExtraEnv)
 	}
-	if _, hasCap := localReq.ExtraEnv["TON618_CAPTAIN_ID"]; hasCap {
-		t.Fatalf("non-captain thread must not set TON618_CAPTAIN_ID: %+v", localReq.ExtraEnv)
+	if _, hasCap := localReq.ExtraEnv["GALAXIA_CAPTAIN_ID"]; hasCap {
+		t.Fatalf("non-captain thread must not set GALAXIA_CAPTAIN_ID: %+v", localReq.ExtraEnv)
 	}
-	if !strings.HasPrefix(localReq.SystemInstructions, "Follow Go style guidelines.\n\n## Ton618 Workspace CLI") {
+	if !strings.HasPrefix(localReq.SystemInstructions, "Follow Go style guidelines.\n\n## Galaxia Workspace CLI") {
 		t.Fatalf("expected project instructions followed by Workspace CLI brief, got %q", localReq.SystemInstructions)
 	}
-	for _, want := range []string{"thr-local", "http://127.0.0.1:8618", "ton fleet", "ton threads list", "ton threads show", "ton tasks list", "ton projects list", "ton targets list", "curl", "![alt](/abs/path.png)"} {
+	for _, want := range []string{"thr-local", "http://127.0.0.1:8618", "galaxia fleet", "galaxia threads list", "galaxia threads show", "galaxia tasks list", "galaxia projects list", "galaxia targets list", "curl", "![alt](/abs/path.png)"} {
 		if !strings.Contains(localReq.SystemInstructions, want) {
 			t.Fatalf("expected %q in non-captain SystemInstructions, got %q", want, localReq.SystemInstructions)
 		}
 	}
-	if strings.Contains(localReq.SystemInstructions, "Ton618 Captain Coordinator Brief") {
+	if strings.Contains(localReq.SystemInstructions, "Galaxia Captain Coordinator Brief") {
 		t.Fatalf("non-captain thread should not receive full Captain brief")
 	}
 
-	// 2. Docker target rewrites localhost TON618_API_URL to host.docker.internal for non-captain threads too.
+	// 2. Docker target rewrites localhost GALAXIA_API_URL to host.docker.internal for non-captain threads too.
 	dockerReq := capturedByThread["thr-docker"]
-	if dockerReq.ExtraEnv["TON618_API_URL"] != "http://host.docker.internal:8618" || dockerReq.ExtraEnv["TON618_THREAD_ID"] != "thr-docker" {
+	if dockerReq.ExtraEnv["GALAXIA_API_URL"] != "http://host.docker.internal:8618" || dockerReq.ExtraEnv["GALAXIA_THREAD_ID"] != "thr-docker" {
 		t.Fatalf("unexpected docker thread env: %+v", dockerReq.ExtraEnv)
 	}
 	if !strings.Contains(dockerReq.SystemInstructions, "http://host.docker.internal:8618") {
 		t.Fatalf("expected rewritten docker API URL in SystemInstructions, got %q", dockerReq.SystemInstructions)
 	}
 
-	// 3. Explicit target TON618_API_URL override is respected.
+	// 3. Explicit target GALAXIA_API_URL override is respected.
 	customReq := capturedByThread["thr-custom"]
-	if customReq.ExtraEnv["TON618_API_URL"] != "http://custom.internal:9999" || customReq.ExtraEnv["TON618_THREAD_ID"] != "thr-custom" {
-		t.Fatalf("expected explicit target TON618_API_URL preserved, got %+v", customReq.ExtraEnv)
+	if customReq.ExtraEnv["GALAXIA_API_URL"] != "http://custom.internal:9999" || customReq.ExtraEnv["GALAXIA_THREAD_ID"] != "thr-custom" {
+		t.Fatalf("expected explicit target GALAXIA_API_URL preserved, got %+v", customReq.ExtraEnv)
 	}
 	if !strings.Contains(customReq.SystemInstructions, "http://custom.internal:9999") {
 		t.Fatalf("expected custom API URL in SystemInstructions, got %q", customReq.SystemInstructions)
@@ -1686,9 +1702,9 @@ func TestCoordinatorIgnoresProjectCwdFromAnotherTarget(t *testing.T) {
 	store.projects["proj-local"] = protocol.Project{
 		ID:          "proj-local",
 		WorkspaceID: "default",
-		Name:        "ton618",
+		Name:        "galaxia",
 		TargetID:    "local-target",
-		Cwd:         "/Users/dev/ton618",
+		Cwd:         "/Users/dev/galaxia",
 	}
 	store.targets["docker-devbox"] = protocol.ExecutionTarget{
 		ID:         "docker-devbox",
@@ -1703,7 +1719,7 @@ func TestCoordinatorIgnoresProjectCwdFromAnotherTarget(t *testing.T) {
 		WorkspaceID: "default",
 		ProjectID:   "proj-local",
 		TargetID:    "docker-devbox",
-		Cwd:         "/Users/dev/ton618",
+		Cwd:         "/Users/dev/galaxia",
 		Title:       "Cross target",
 		TitleSource: "user",
 		Harness:     protocol.HarnessClaudeCode,

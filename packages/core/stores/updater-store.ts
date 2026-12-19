@@ -6,7 +6,7 @@ import type {
   UpdateStatus,
 } from "../platform/types";
 
-const DISMISSED_VERSION_KEY = "ton618.updater.dismissedVersion";
+const DISMISSED_VERSION_KEY = "galaxia.updater.dismissedVersion";
 
 function readDismissedVersion(): string | null {
   if (typeof window === "undefined") return null;

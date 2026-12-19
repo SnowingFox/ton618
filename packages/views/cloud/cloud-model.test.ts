@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CloudSandbox, CloudSandboxEvent } from "@ton618/core";
+import type { CloudSandbox, CloudSandboxEvent } from "@galaxia/core";
 import {
   runtimeSwitchError,
   historyQueryStates,

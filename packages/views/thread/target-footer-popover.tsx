@@ -17,7 +17,7 @@ import {
   type PullRequestInfo,
   type Thread,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Popover,
   PopoverContent,
@@ -26,7 +26,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { projectCwdOnTarget } from "../projects/new-project-model";
 import { extraFoldersOnTarget } from "../projects/project-folders-model";
 import { compactPath } from "../common/format";

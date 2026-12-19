@@ -356,8 +356,8 @@ func createReq(t *testing.T, id string, gen int64) machines.CreateRequest {
 		Generation:     gen,
 		IdempotencyKey: fmt.Sprintf("%s/%d", id, gen),
 		Size:           size(t, "small"),
-		Env:            map[string]string{"TON618_NODE_ID": machines.NodeIDFor(id), "TON618_NODE_TOKEN": "ton_nt_secret"},
-		Labels:         map[string]string{"ton618.project": "p1"},
+		Env:            map[string]string{"GALAXIA_NODE_ID": machines.NodeIDFor(id), "GALAXIA_NODE_TOKEN": "ton_nt_secret"},
+		Labels:         map[string]string{"galaxia.project": "p1"},
 	}
 }
 
@@ -522,11 +522,11 @@ func TestCreateFromImage(t *testing.T) {
 	if inst := b["instance"].(map[string]any); inst["vcpu"].(float64) != 1 || inst["memoryMib"].(float64) != 4096 || inst["diskMb"].(float64) != 20000 {
 		t.Fatalf("instance = %v", inst)
 	}
-	if env := b["env"].(map[string]any); env["TON618_NODE_TOKEN"] != "ton_nt_secret" || env["TON618_NODE_ID"] != "machine-m1" {
+	if env := b["env"].(map[string]any); env["GALAXIA_NODE_TOKEN"] != "ton_nt_secret" || env["GALAXIA_NODE_ID"] != "machine-m1" {
 		t.Fatalf("env = %v", env)
 	}
 	labels := b["labels"].(map[string]any)
-	if labels["ton618.ws"] != "ws-1" || labels["ton618.size"] != "small" || labels["ton618.project"] != "p1" {
+	if labels["ton618.ws"] != "ws-1" || labels["ton618.size"] != "small" || labels["galaxia.project"] != "p1" {
 		t.Fatalf("labels = %v", labels)
 	}
 	if b["keepAliveUntil"] != fixedNow.Add(DefaultKeepAliveWindow).Format(time.RFC3339) {
@@ -564,7 +564,7 @@ func TestCreateFromSnapshotAndImageOverride(t *testing.T) {
 		t.Fatalf("default image not used: %v", b)
 	}
 	req3 := createReq(t, "m3", 1)
-	req3.Image = "registry.cloudflare.com/acct/ton618-machine@sha256:abc"
+	req3.Image = "registry.cloudflare.com/acct/galaxia-machine@sha256:abc"
 	if _, err := p.Create(context.Background(), req3); err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestStopSnapshotsThenStartRestores(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 	b := w.calls("POST", "/v1/machines/m1/stop")[0].Body
-	if b["snapshot"] != true || b["generation"].(float64) != 1 || b["snapshotName"] != "ton618-m1-g1-stop" || b["reuseSnapshotWithinMs"].(float64) != 60000 {
+	if b["snapshot"] != true || b["generation"].(float64) != 1 || b["snapshotName"] != "galaxia-m1-g1-stop" || b["reuseSnapshotWithinMs"].(float64) != 60000 {
 		t.Fatalf("stop body = %v", b)
 	}
 	st, err := p.Inspect(ctx, inst)
@@ -686,7 +686,7 @@ func TestSnapshotAndDeleteSnapshot(t *testing.T) {
 	if ref.Ref != "snap-1" || ref.SizeBytes != 4096 || ref.ExpiresAt == nil || !ref.ExpiresAt.Equal(time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("ref = %+v", ref)
 	}
-	if b := w.calls("POST", "/v1/machines/m1/snapshot")[1].Body; b["name"] != "ton618-m1-g1-snapshot" || b["generation"].(float64) != 1 {
+	if b := w.calls("POST", "/v1/machines/m1/snapshot")[1].Body; b["name"] != "galaxia-m1-g1-snapshot" || b["generation"].(float64) != 1 {
 		t.Fatalf("snapshot body = %v", b)
 	}
 

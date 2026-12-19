@@ -6,7 +6,7 @@ import {
   type ExecutionTarget,
   type Project,
   type ProjectFolder,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   CARD_CLASS,
@@ -23,7 +23,7 @@ import {
   cn,
   copyText,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { compactPath } from "../common/format";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";

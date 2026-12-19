@@ -16,7 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// SSH hosts (TON-160). A host is added from Add a device (or `ton devices add-ssh`) with only
+// SSH hosts (TON-160). A host is added from Add a device (or `galaxia devices add-ssh`) with only
 // its address, a login and a private key. The server tests the connection with that key,
 // shows the host key fingerprint for the person to confirm, pins it, and stores the key sealed
 // (write-only). Nothing is read from anyone's ~/.ssh/config or ssh-agent.

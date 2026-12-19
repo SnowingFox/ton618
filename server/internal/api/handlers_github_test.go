@@ -56,12 +56,16 @@ func (n *fakeNodeRuntime) Info() protocol.NodeInfo {
 func (n *fakeNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return n.tgt, nil
 }
-func (n *fakeNodeRuntime) ReadFile(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (n *fakeNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error)        { return nil, 0, nil }
+func (n *fakeNodeRuntime) ReadFile(context.Context, string) ([]byte, error) { return nil, nil }
+func (n *fakeNodeRuntime) HTTPGetLocal(context.Context, string) ([]byte, int, error) {
+	return nil, 0, nil
+}
 func (n *fakeNodeRuntime) ProxyHTTP(context.Context, node.ProxyHTTPRequest) (*node.ProxyHTTPResponse, error) {
 	return &node.ProxyHTTPResponse{StatusCode: 200}, nil
 }
-func (n *fakeNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) { return nil, nil }
+func (n *fakeNodeRuntime) DiscoverDocker(context.Context) ([]protocol.DockerContainerInfo, error) {
+	return nil, nil
+}
 
 func TestGitHubHandlers(t *testing.T) {
 	fakeTgt := &fakeGHTarget{
@@ -74,7 +78,7 @@ func TestGitHubHandlers(t *testing.T) {
 			}
 			if req.Command == "gh" && len(req.Args) >= 2 && req.Args[0] == "repo" && req.Args[1] == "list" {
 				payload := `[
-					{"nameWithOwner":"SnowingFox/ton618","name":"ton618","owner":{"login":"SnowingFox"},"description":"Universal coding agent UI","defaultBranchRef":{"name":"main"},"isPrivate":false,"url":"https://github.com/SnowingFox/ton618","sshUrl":"git@github.com:SnowingFox/ton618.git","updatedAt":"2026-12-09T00:00:00Z"},
+					{"nameWithOwner":"SnowingFox/ton618","name":"galaxia","owner":{"login":"SnowingFox"},"description":"Universal coding agent UI","defaultBranchRef":{"name":"main"},"isPrivate":false,"url":"https://github.com/SnowingFox/ton618","sshUrl":"git@github.com:SnowingFox/ton618.git","updatedAt":"2026-12-09T00:00:00Z"},
 					{"nameWithOwner":"SnowingFox/other","name":"other","owner":{"login":"SnowingFox"},"description":"Unrelated project","defaultBranchRef":{"name":"master"},"isPrivate":true,"url":"https://github.com/SnowingFox/other","sshUrl":"git@github.com:SnowingFox/other.git","updatedAt":"2026-12-08T00:00:00Z"}
 				]`
 				return &target.ExecResult{Stdout: payload, ExitCode: 0}, nil
@@ -105,9 +109,9 @@ func TestGitHubHandlers(t *testing.T) {
 		t.Fatalf("unexpected github status: %+v (err=%v)", st, err)
 	}
 
-	// 2. GET /api/github/repos?q=ton618
+	// 2. GET /api/github/repos?q=galaxia
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/github/repos?q=ton618", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/github/repos?q=galaxia", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/github/repos: status=%d body=%s", rec.Code, rec.Body.String())
 	}

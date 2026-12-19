@@ -1,8 +1,8 @@
-import type { Ton618DesktopAPI } from "../shared/ipc-types";
+import type { GalaxiaDesktopAPI } from "../shared/ipc-types";
 
 declare global {
   interface Window {
-    ton618Desktop?: Ton618DesktopAPI;
+    galaxiaDesktop?: GalaxiaDesktopAPI;
   }
 }
 

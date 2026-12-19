@@ -8,7 +8,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
-// ErrorCodeCloudNoRoute: a cloud turn whose thread has no ton618 model route the sandbox can use
+// ErrorCodeCloudNoRoute: a cloud turn whose thread has no galaxia model route the sandbox can use
 // (TON-209). The user picks a model; the harness never falls back to its own provider.
 const ErrorCodeCloudNoRoute = "cloud_no_route"
 

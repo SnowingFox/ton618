@@ -36,7 +36,7 @@ import {
   type ExecutionTarget,
   type Thread,
   type TurnRecord,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -52,7 +52,7 @@ import {
   TextShimmer,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";

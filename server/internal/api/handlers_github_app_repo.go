@@ -234,7 +234,7 @@ func (s *Server) writeAppError(w http.ResponseWriter, err error) {
 			"pullRequest": exists.Existing})
 	case errors.Is(err, errNoAppRepo):
 		writeError(w, http.StatusConflict, "github_app_missing",
-			"The ton618 GitHub App doesn't cover this repository. Connect GitHub or add the repository to the installation in Settings → Integrations → GitHub.")
+			"The galaxia GitHub App doesn't cover this repository. Connect GitHub or add the repository to the installation in Settings → Integrations → GitHub.")
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "thread not found")
 	case errors.Is(err, errThreadReadOnly):

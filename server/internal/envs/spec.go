@@ -1,5 +1,5 @@
 // Package envs implements per-project dev environments: versioned
-// specs with rollback, `.ton618/setup.json` sync from the repository, boot plans (prebuild
+// specs with rollback, `.galaxia/setup.json` sync from the repository, boot plans (prebuild
 // snapshot or base image), boot hooks (clone/initialize, fetch/refresh, startup tasks) and the
 // prebuild builder with its hourly input check.
 package envs
@@ -29,8 +29,11 @@ const (
 	MaxScriptBytes    = 64 << 10
 	MaxSetupFileBytes = 256 << 10
 	WorkspaceRoot     = "/workspace"
-	SetupFilePath     = ".ton618/setup.json"
-	CurrentFormat     = 1
+	SetupFilePath     = ".galaxia/setup.json"
+	// LegacySetupFilePath is the pre-rename (TON-187) setup file: repositories that have not
+	// moved it yet are still read (the new path wins when both exist).
+	LegacySetupFilePath = ".ton618/setup.json"
+	CurrentFormat       = 1
 )
 
 // ErrInvalidSpec wraps every validation failure (the API maps it to 400).
@@ -286,8 +289,8 @@ func Validate(spec machines.EnvironmentSpec) error {
 		}
 	}
 	for k := range spec.EnvVars {
-		if !envKeyRe.MatchString(k) || strings.HasPrefix(k, "TON618_") {
-			add("env %q must be a shell variable name and not start with TON618_", k)
+		if !envKeyRe.MatchString(k) || strings.HasPrefix(strings.ToUpper(k), "GALAXIA_") || strings.HasPrefix(strings.ToUpper(k), "TON618_") {
+			add("env %q must be a shell variable name and not start with GALAXIA_", k)
 		}
 	}
 	if len(probs) > 0 {
@@ -355,7 +358,7 @@ func DefaultSpec(repoURL, branch string) machines.EnvironmentSpec {
 	return spec
 }
 
-// SetupFile is `.ton618/setup.json`: one repository's entry, without
+// SetupFile is `.galaxia/setup.json`: one repository's entry, without
 // the repository URL and branch. Machine size and env vars stay in the app.
 type SetupFile struct {
 	Schema        string                  `json:"$schema,omitempty"`

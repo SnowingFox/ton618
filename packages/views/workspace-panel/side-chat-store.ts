@@ -4,12 +4,12 @@ import {
   type BtwAnswer,
   type BtwQuestionInput,
   type TurnAttachment,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 
-export const SIDE_CHAT_PERSIST_KEY = "ton618.side-chats";
+export const SIDE_CHAT_PERSIST_KEY = "galaxia.side-chats";
 export const SIDE_CHAT_MAX_PER_THREAD = 20;
 export const SIDE_CHAT_MAX_THREADS = 100;
 export const SIDE_CHAT_MAX_MESSAGES = 60;

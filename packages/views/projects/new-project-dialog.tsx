@@ -33,7 +33,7 @@ import {
   type ExecutionTarget,
   type GitHubIntegrationRepo,
   type Project,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   AutoHeight,
   Dialog,
@@ -51,7 +51,7 @@ import {
   SpinningLoader,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { compactPath, formatRelativeTimeAgo } from "../common/format";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind, getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
@@ -98,8 +98,8 @@ import {
  * (Projects page "Add a machine"). ↵ opens, Esc goes back, ⌘↵ selects / creates.
  */
 
-/** ton618's own clones on a device live here (TON-77); ~ is expanded on the device. */
-export const WORKBENCH_ROOT = "~/.ton618/workbench";
+/** galaxia's own clones on a device live here (TON-77); ~ is expanded on the device. */
+export const WORKBENCH_ROOT = "~/.galaxia/workbench";
 
 /** Where a GitHub project runs: "cloud" (any cloud machine; nothing to clone now) or a device. */
 export const CLOUD_PROJECT_TARGET = "cloud";
@@ -109,7 +109,7 @@ export function basenameOf(path: string): string {
 }
 
 /**
- * Where a repository is cloned on the chosen device: ~/.ton618/workbench/<owner>/<repo>
+ * Where a repository is cloned on the chosen device: ~/.galaxia/workbench/<owner>/<repo>
  * (a docker target keeps /workspace/<repo>).
  */
 export function defaultCloneDir(
@@ -536,7 +536,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
 
   /* ---------------- render ---------------- */
 
-  const stepClass = direction === "forward" ? "ton-step-forward" : "ton-step-back";
+  const stepClass = direction === "forward" ? "galaxia-step-forward" : "galaxia-step-back";
   const machineFor = (id?: string) => (id === CLOUD_PROJECT_TARGET ? undefined : targetById(id));
 
   let body: React.ReactNode;

@@ -198,7 +198,7 @@ export interface BotPullRequestsResponse {
 
 /**
  * One branch's place in a stacked-diff chain, read from git metadata
- * (`branch.<name>.ton-parent` / `ton-landed`) on the checkout that holds it.
+ * (`branch.<name>.galaxia-parent` / `galaxia-landed`) on the checkout that holds it.
  */
 export interface BranchLayer {
   branch: string;
@@ -209,7 +209,7 @@ export interface BranchLayer {
   /** Commits relative to `parent`; `behind > 0` means the parent moved since the last restack. */
   ahead: number;
   behind: number;
-  /** Set once `ton prs land` merged the layer into that branch. */
+  /** Set once `galaxia prs land` merged the layer into that branch. */
   landedInto?: string;
 }
 
@@ -268,12 +268,12 @@ export interface GatewayRelayStatus {
   magpieUrl?: string;
   relayBaseUrl: string;
   officialAvailable: boolean;
-  /** The server has an Official gateway upstream configured (TON618_OFFICIAL_UPSTREAM_URL). */
+  /** The server has an Official gateway upstream configured (GALAXIA_OFFICIAL_UPSTREAM_URL). */
   officialConfigured?: boolean;
   /** Why Official can't serve requests ("Official gateway not configured"). */
   officialReason?: string;
   /**
-   * The server has no Official provider at all (TON618_OFFICIAL_ROUTES=off): hide every Official
+   * The server has no Official provider at all (GALAXIA_OFFICIAL_ROUTES=off): hide every Official
    * surface instead of showing it unavailable.
    */
   officialOff?: boolean;
@@ -444,7 +444,7 @@ export interface BtwAnswer {
 }
 
 // ---------------------------------------------------------------------------
-// Thread activity (GET /api/threads/{id}/activity, `ton threads peek`)
+// Thread activity (GET /api/threads/{id}/activity, `galaxia threads peek`)
 // ---------------------------------------------------------------------------
 
 export interface ThreadActivityTurn {
@@ -534,7 +534,7 @@ export interface ThreadActivity {
   pr?: ThreadActivityPR;
 }
 
-/** A thread that matters to another one (GET /api/threads/{id}/related, `ton threads related`). */
+/** A thread that matters to another one (GET /api/threads/{id}/related, `galaxia threads related`). */
 export interface RelatedThread {
   threadId: string;
   code?: string;

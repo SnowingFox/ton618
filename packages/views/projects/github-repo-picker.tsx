@@ -10,8 +10,8 @@ import {
   type GitHubIntegration,
   type GitHubIntegrationRepo,
   type GitHubRepo,
-} from "@ton618/core";
-import { Button, GitHubLogo, Skeleton, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, GitHubLogo, Skeleton, cn, toast } from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useListCursor } from "./combobox";
@@ -162,7 +162,7 @@ export interface GitHubRepoPickerProps {
 }
 
 /**
- * Repositories the workspace's ton618 GitHub App installations reach (installation tokens on
+ * Repositories the workspace's galaxia GitHub App installations reach (installation tokens on
  * the server; no gh CLI, no device). Not connected: one "Connect GitHub" button. A repository
  * missing: "Add repositories on GitHub" opens the installation settings and re-syncs on return.
  */
@@ -446,15 +446,15 @@ function GitHubConnectNotice({
     state.kind === "unavailable"
       ? {
           title: "GitHub isn’t set up on this server",
-          body: state.problem || "An admin registers the ton618 GitHub App in Settings → Integrations → GitHub.",
+          body: state.problem || "An admin registers the galaxia GitHub App in Settings → Integrations → GitHub.",
         }
       : state.kind === "connect"
         ? {
             title: state.reconnect ? "Reconnect GitHub" : "Connect GitHub",
-            body: "Pick a repository to run in the cloud. You choose which repositories the ton618 app can reach.",
+            body: "Pick a repository to run in the cloud. You choose which repositories the galaxia app can reach.",
           }
         : {
-            title: "Install the ton618 app on your repositories",
+            title: "Install the galaxia app on your repositories",
             body: `Signed in as @${state.login ?? "you"}. Choose the repositories the app may reach on GitHub.`,
           };
   return (
@@ -475,7 +475,7 @@ function GitHubConnectNotice({
         <div className="flex items-center gap-2 pl-11">
           <Button variant="outline" type="button" size="sm" onClick={onConnect} disabled={pending}>
             <GitHubLogo size={12} />
-            <span className={pending ? "ton-shimmer" : undefined}>
+            <span className={pending ? "galaxia-shimmer" : undefined}>
               {state.kind === "install" ? "Add repositories on GitHub" : copy.title}
             </span>
           </Button>

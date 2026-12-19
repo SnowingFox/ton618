@@ -1,4 +1,4 @@
-import type { CodexDeviceStatus } from "@ton618/core";
+import type { CodexDeviceStatus } from "@galaxia/core";
 
 /**
  * Which ChatGPT prerequisite a failed Codex device sign-in points at, if any.

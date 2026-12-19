@@ -1,4 +1,4 @@
-import type { SkillEntry, TurnAttachment, TurnIntent } from "@ton618/core";
+import type { SkillEntry, TurnAttachment, TurnIntent } from "@galaxia/core";
 import {
   MENTION_ICON_SLOT,
   findMentions,
@@ -57,7 +57,7 @@ export type ComposerTextSegment =
     }
   /**
    * An @-mention (TON-186): a composer chip (`@` + icon slot + name), a sent token
-   * (`@captain:ton618`, or `@TH-74` before tokens), or a hand-typed `@kind:value`.
+   * (`@captain:galaxia`, or `@TH-74` before tokens), or a hand-typed `@kind:value`.
    */
   | {
       kind: "mention";
@@ -411,7 +411,7 @@ export function splitMentionSegments(
 
 /**
  * Mention strings to find for the mention attachments of a draft (`composer`: its chips) or of
- * a sent message (`message`: `@captain:ton618`, or the old `@TH-74` form).
+ * a sent message (`message`: `@captain:galaxia`, or the old `@TH-74` form).
  */
 export function mentionTokensFromAttachments(
   attachments: readonly TurnAttachment[] | undefined,

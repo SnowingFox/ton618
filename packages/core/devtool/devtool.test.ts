@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { Ton618ApiClient } from "../api/client";
+import { GalaxiaApiClient } from "../api/client";
 import { addApiRequestListener, type ApiRequestEvent } from "../api/request-listeners";
 import { createMemoryStorage, getCoreStorageAdapter, setCoreStorageAdapter } from "../platform/storage";
 import type { StorageAdapter } from "../platform/types";
@@ -53,7 +53,7 @@ describe("devtool store", () => {
     assert.equal(clampDevToolTop(Number.NaN), DEVTOOL_DEFAULT_TOP);
   });
 
-  it("persists open, top and closed folders under ton618.devtool", () => {
+  it("persists open, top and closed folders under galaxia.devtool", () => {
     const s = useDevToolStore.getState();
     s.setOpen(true);
     s.setTop(5);
@@ -113,7 +113,7 @@ describe("devtool request log", () => {
   });
 
   it("records real client requests only while started, without changing them", async () => {
-    const client = new Ton618ApiClient({
+    const client = new GalaxiaApiClient({
       baseUrl: "http://ton.test",
       fetch: (async (input: string | URL | Request) => {
         const url = String(input);
@@ -121,7 +121,7 @@ describe("devtool request log", () => {
         if (url.includes("/api/auth/me")) {
           return new Response(JSON.stringify({ ok: true }), {
             status: 200,
-            headers: { "X-Ton618-Mock-Session": "1" },
+            headers: { "X-Galaxia-Mock-Session": "1" },
           });
         }
         return new Response(JSON.stringify({ code: "nope" }), { status: 404 });
@@ -157,7 +157,7 @@ describe("devtool request log", () => {
     const off = addApiRequestListener(() => {
       throw new Error("observer bug");
     });
-    const client = new Ton618ApiClient({
+    const client = new GalaxiaApiClient({
       baseUrl: "http://ton.test",
       fetch: (async () => new Response(JSON.stringify({ ok: true, status: "ok" }))) as unknown as typeof fetch,
     });
@@ -171,12 +171,12 @@ describe("devtool request log", () => {
 
 describe("mock helpers", () => {
   it("forces the reserved mock domain like the server", () => {
-    assert.equal(forceMockEmail("alice@example.com"), "alice@mock.ton618.test");
-    assert.equal(forceMockEmail("Bob"), "bob@mock.ton618.test");
-    assert.equal(forceMockEmail("", "Carol Danvers"), "carol-danvers@mock.ton618.test");
-    assert.equal(forceMockEmail(""), "mock-user@mock.ton618.test");
-    assert.equal(forceMockEmail("../../etc@evil.com"), "etc@mock.ton618.test");
-    assert.equal(forceMockEmail("a+b@c.d"), "a+b@mock.ton618.test");
+    assert.equal(forceMockEmail("alice@example.com"), "alice@mock.galaxia.test");
+    assert.equal(forceMockEmail("Bob"), "bob@mock.galaxia.test");
+    assert.equal(forceMockEmail("", "Carol Danvers"), "carol-danvers@mock.galaxia.test");
+    assert.equal(forceMockEmail(""), "mock-user@mock.galaxia.test");
+    assert.equal(forceMockEmail("../../etc@evil.com"), "etc@mock.galaxia.test");
+    assert.equal(forceMockEmail("a+b@c.d"), "a+b@mock.galaxia.test");
   });
 
   it("shows the devtool only in Vite dev or on dev-auth servers", () => {

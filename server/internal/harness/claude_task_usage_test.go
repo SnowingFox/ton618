@@ -122,7 +122,7 @@ func TestClaudeSubagentCapturesModelAndHarness(t *testing.T) {
 				"description": "Search", "prompt": "Find widgets", "subagent_type": "Explore"}},
 		}}},
 		map[string]any{"type": "assistant", "parent_tool_use_id": "call_m", "message": map[string]any{
-			"model": "claude-haiku-5-5",
+			"model":   "claude-haiku-5-5",
 			"content": []any{map[string]any{"type": "text", "text": "found 3"}},
 		}},
 	)

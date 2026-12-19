@@ -29,7 +29,7 @@ import {
   type GitFileStatus,
   type MachineDisplayStatus,
   type MachineView,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   CodeViewer,
@@ -49,7 +49,7 @@ import {
   sanitizeSvg,
   toast,
   type LineHighlightRange,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { isMachineAsleep, resolveDisplayStatus } from "../machines/machine-model";
 import { detectCodeLanguage, formatFileSize } from "../projects/project-ui";
 import {

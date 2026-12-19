@@ -521,7 +521,7 @@ func (s *Service) freshCodex(ctx context.Context, r db.ModelConnectionRow, t Cod
 }
 
 // Materialize prepares a credential on the run's target and returns the env to add to the run.
-// Codex gets a private CODEX_HOME per connection (~/.ton618/codex-subscriptions/<id>, mode 700)
+// Codex gets a private CODEX_HOME per connection (~/.galaxia/codex-subscriptions/<id>, mode 700)
 // holding auth.json, with the user's own config.toml, AGENTS.md and skills linked in when they
 // exist; session files stay there, so resuming a thread on the same connection keeps working.
 func Materialize(ctx context.Context, tgt target.ExecutionTarget, cred *Credential) (map[string]string, error) {
@@ -538,7 +538,7 @@ func Materialize(ctx context.Context, tgt target.ExecutionTarget, cred *Credenti
 	if tgt == nil {
 		return nil, errors.New("no target to place the Codex sign-in on")
 	}
-	dir := `"$HOME/.ton618/codex-subscriptions/` + shellSafe(cred.ConnectionID) + `"`
+	dir := `"$HOME/.galaxia/codex-subscriptions/` + shellSafe(cred.ConnectionID) + `"`
 	script := strings.Join([]string{
 		"set -e",
 		"umask 077",
@@ -570,7 +570,7 @@ func Unplace(ctx context.Context, tgt target.ExecutionTarget, cred *Credential) 
 	if tgt == nil || cred == nil || len(cred.CodexAuth) == 0 {
 		return nil
 	}
-	dir := `"$HOME/.ton618/codex-subscriptions/` + shellSafe(cred.ConnectionID) + `"`
+	dir := `"$HOME/.galaxia/codex-subscriptions/` + shellSafe(cred.ConnectionID) + `"`
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "rm -f " + dir + "/auth.json " + dir + "/auth.json.tmp", Shell: true, Timeout: 15 * time.Second})
 	if err != nil {
 		return fmt.Errorf("remove codex sign-in: %w", err)

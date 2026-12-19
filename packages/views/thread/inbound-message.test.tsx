@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, type PlatformAdapter } from "@galaxia/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
   crewStackNote,
@@ -40,7 +40,7 @@ function render(element: React.ReactElement): string {
 
 const CREW_TEXT = [
   "[crew update]",
-  '- TH-78 "README refresh (TON-57)" [completed] TON-57 in_progress (branch: ton618/ton-57-readme) — - Mark #37 ready and wait for your go before merging.',
+  '- TH-78 "README refresh (TON-57)" [completed] TON-57 in_progress (branch: galaxia/ton-57-readme) — - Mark #37 ready and wait for your go before merging.',
   '- TH-80 "Docs \\"site\\"" [failed]',
 ].join("\n");
 
@@ -62,7 +62,7 @@ describe("resolveInboundMessage", () => {
       status: "completed",
       issueCode: "TON-57",
       issueStatus: "in_progress",
-      branch: "ton618/ton-57-readme",
+      branch: "galaxia/ton-57-readme",
       summary: "- Mark #37 ready and wait for your go before merging.",
     });
     expect(msg?.items[1]).toMatchObject({ threadCode: "TH-80", title: 'Docs "site"', status: "failed" });
@@ -77,18 +77,18 @@ describe("resolveInboundMessage", () => {
   });
 
   test("parses a thread message and strips the header", () => {
-    const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nTON-57 is ready.\nSecond line.');
+    const msg = resolveInboundMessage('[message from TH-74 "galaxia"]\nTON-57 is ready.\nSecond line.');
     expect(msg).toMatchObject({
       kind: "thread",
       threadCode: "TH-74",
-      title: "ton618",
+      title: "galaxia",
       body: "TON-57 is ready.\nSecond line.",
     });
   });
 
   test("parses an issue comment and drops the reply hint", () => {
     const text =
-      '[issue comment] TON-57 "README refresh" (status: in_review) — Local Owner commented:\nLooks good, ship it.\n\nReply directly on the issue with `ton issues comment TON-57 "..."` (and update its status if needed).';
+      '[issue comment] TON-57 "README refresh" (status: in_review) — Local Owner commented:\nLooks good, ship it.\n\nReply directly on the issue with `galaxia issues comment TON-57 "..."` (and update its status if needed).';
     const msg = resolveInboundMessage(text);
     expect(msg).toMatchObject({
       kind: "issue_comment",
@@ -116,13 +116,13 @@ describe("resolveInboundMessage", () => {
       kind: "thread",
       threadId: "bot-1",
       threadCode: "TH-74",
-      title: "ton618",
+      title: "galaxia",
       isBot: true,
     });
     expect(msg).toMatchObject({
       kind: "thread",
       threadId: "bot-1",
-      title: "ton618",
+      title: "galaxia",
       isBot: true,
       body: "hello",
     });
@@ -141,11 +141,11 @@ describe("resolveInboundMessage", () => {
 
 describe("InboundMessageBubble", () => {
   test("shows only the sender line; the message lives in the sender's hover card (one card)", () => {
-    const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
+    const msg = resolveInboundMessage('[message from TH-74 "galaxia"]\nping', {
       kind: "thread",
       threadId: "bot-1",
       threadCode: "TH-74",
-      title: "ton618",
+      title: "galaxia",
     })!;
     const html = render(<InboundMessageBubble message={msg} />);
     expect(html).toContain('data-variant="line"');
@@ -233,17 +233,17 @@ describe("crew update stack signal", () => {
 
 describe("MessageFromLine sender", () => {
   test("a Captain sender shows its pixel avatar and name", () => {
-    const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
+    const msg = resolveInboundMessage('[message from TH-74 "galaxia"]\nping', {
       kind: "thread",
       threadId: "bot-1",
       threadCode: "TH-74",
-      title: "ton618",
+      title: "galaxia",
       isBot: true,
     })!;
     const html = render(<InboundMessageBubble message={msg} />);
     expect(html).toContain('data-sender="captain"');
     expect(html).toContain('data-slot="captain-avatar"');
-    expect(html).toContain("ton618");
+    expect(html).toContain("galaxia");
     expect(html).toContain('href="/bots/bot-1"');
   });
 

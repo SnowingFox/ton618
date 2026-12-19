@@ -1,4 +1,4 @@
-import { MAX_PROJECT_FOLDERS, type Project, type ProjectFolder } from "@ton618/core";
+import { MAX_PROJECT_FOLDERS, type Project, type ProjectFolder } from "@galaxia/core";
 import { basenameOfPath, projectLocations } from "./new-project-model";
 
 /*

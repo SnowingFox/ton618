@@ -286,7 +286,7 @@ export interface CreateGitHubPullInput {
 export interface CreateGitHubPullResult {
   pullRequest: GitHubAppPull;
   repo: string;
-  /** Whose token opened it: the user's own GitHub sign-in, or the ton618 app installation. */
+  /** Whose token opened it: the user's own GitHub sign-in, or the galaxia app installation. */
   via: "user" | "app" | (string & {});
 }
 
@@ -540,7 +540,7 @@ export interface TurnAttachment {
   /** Mentioned entity: thread/captain code, issue code, PR URL, device id, task id or email. */
   ref?: string;
   /**
-   * A mention's token as written in the message, without `@` (TON-186): `captain:ton618`,
+   * A mention's token as written in the message, without `@` (TON-186): `captain:galaxia`,
    * `thread:TH-74`, `issue:TON-57`, `pr:37`, `person:ada`, `file:src/app.ts`.
    */
   token?: string;
@@ -726,7 +726,7 @@ export interface CheckoutSandboxInfo {
   snapshotBuilding?: boolean;
   /** The snapshot was missing (evicted) or broken; set up from scratch. */
   snapshotUnavailable?: boolean;
-  /** The restored snapshot: provider name ("ton618-acme-web-1a2b3c:main"), size and when taken. */
+  /** The restored snapshot: provider name ("galaxia-acme-web-1a2b3c:main"), size and when taken. */
   snapshotName?: string;
   snapshotBytes?: number;
   snapshotAt?: string;
@@ -761,11 +761,11 @@ export type MessageSourceKind =
   | "connector"
   /** A scheduled (or Run now) automation woke the thread (TON-168). */
   | "automation"
-  /** A wake-up the agent set for itself with `ton wake` (TON-168). */
+  /** A wake-up the agent set for itself with `galaxia wake` (TON-168). */
   | "timer"
   /** A scheduled outcome check, or an outcome decision (TON-169). */
   | "outcome"
-  /** Flow steps sat idle and ton618 nudged their captain (TON-205); `title` holds the FL codes. */
+  /** Flow steps sat idle and galaxia nudged their captain (TON-205); `title` holds the FL codes. */
   | "flow";
 
 /** One crew thread in a `crew_update` message. */

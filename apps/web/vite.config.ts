@@ -6,32 +6,41 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type ProxyOptions } from "vite";
 
 /**
- * `make dev-mock-web` (TON618_DEV_MOCK=1): the proxy targets the developer mock sign-in server
+ * `make dev-mock-web` (GALAXIA_DEV_MOCK=1): the proxy targets the developer mock sign-in server
  * (`make dev-mock`, default 127.0.0.1:8628) and never adds the local owner secret, so the
  * browser has to sign in (mock personas or real providers) like on a deployed server.
  */
-const devMock = /^(1|true|yes)$/i.test(process.env.TON618_DEV_MOCK?.trim() ?? "");
+// TON-187: the TON618_* names are still read as a fallback (GALAXIA_* wins when both are set).
+const devMock = /^(1|true|yes)$/i.test((process.env.GALAXIA_DEV_MOCK ?? process.env.TON618_DEV_MOCK)?.trim() ?? "");
 
-const apiTarget = process.env.TON618_API_TARGET ?? (devMock ? "http://127.0.0.1:8628" : "http://127.0.0.1:8618");
+const apiTarget =
+  process.env.GALAXIA_API_TARGET ??
+  process.env.TON618_API_TARGET ??
+  (devMock ? "http://127.0.0.1:8628" : "http://127.0.0.1:8618");
 
 /**
- * The local owner secret ton618-server writes to `$TON618_LOCAL_SECRET_FILE` (default
- * `~/.ton618/local-secret`). With machines enabled the server only trusts loopback callers
+ * The local owner secret galaxia-server writes to `$GALAXIA_LOCAL_SECRET_FILE` (default
+ * `~/.galaxia/local-secret`). With machines enabled the server only trusts loopback callers
  * that present it, so the dev proxy (which runs on this computer) adds it to proxied /api and
  * /ws requests; the browser never sees it. Read per request: the server creates the file on
  * its first boot, possibly after Vite started.
  */
 function localSecret(): string | undefined {
-  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim();
-  const file = configured
-    ? configured.replace(/^~(?=$|\/)/, homedir())
-    : path.join(homedir(), ".ton618", "local-secret");
-  try {
-    const secret = readFileSync(file, "utf8").trim();
-    return secret.startsWith("ton_ls_") ? secret : undefined;
-  } catch {
-    return undefined;
+  const configured =
+    process.env.GALAXIA_LOCAL_SECRET_FILE?.trim() || process.env.TON618_LOCAL_SECRET_FILE?.trim();
+  const files = configured
+    ? [configured.replace(/^~(?=$|\/)/, homedir())]
+    : [path.join(homedir(), ".galaxia", "local-secret"), path.join(homedir(), ".ton618", "local-secret")];
+  for (const file of files) {
+    try {
+      const secret = readFileSync(file, "utf8").trim();
+      // Secrets minted before TON-187 start with ton_ls_: still accepted.
+      if (secret.startsWith("galaxia_ls_") || secret.startsWith("ton_ls_")) return secret;
+    } catch {
+      // try the next location
+    }
   }
+  return undefined;
 }
 
 /** Only targets on this computer get the secret. */
@@ -47,9 +56,9 @@ function isLocalTarget(target: string): boolean {
 const injectSecret = !devMock && isLocalTarget(apiTarget);
 
 /**
- * Adds `Authorization: Bearer ton_ls_…` unless the request already carries a token.
+ * Adds `Authorization: Bearer galaxia_ls_…` unless the request already carries a token.
  * Also normalizes same-origin LAN dev requests (e.g. phone browsing `http://192.168.1.x:5178`)
- * to `apiTarget` Origin so `ton618-server`'s strict WebSocket/CSRF origin check allows them
+ * to `apiTarget` Origin so `galaxia-server`'s strict WebSocket/CSRF origin check allows them
  * while still rejecting cross-site origins whose host differs from Vite's own Host header.
  */
 const withLocalSecret: ProxyOptions["configure"] = (proxy) => {

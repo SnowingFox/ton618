@@ -28,7 +28,7 @@ type GitHubAppRow struct {
 	WebhookSecretEnc []byte
 	PrivateKeyEnc    []byte
 	Permissions      map[string]string
-	BaseURL          string // browser-facing ton618 URL the manifest's callbacks point at
+	BaseURL          string // browser-facing galaxia URL the manifest's callbacks point at
 	CreatedBy        string
 	CreatedAt        time.Time
 }
@@ -106,7 +106,7 @@ func (d *DB) DeleteGitHubApp(ctx context.Context) error {
 
 // --- GitHub users and their tokens ---
 
-// GitHubUserRow is a ton618 user linked to a GitHub account.
+// GitHubUserRow is a galaxia user linked to a GitHub account.
 type GitHubUserRow struct {
 	UserID      string
 	WorkspaceID string

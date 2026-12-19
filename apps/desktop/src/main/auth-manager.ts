@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { parseTon618DeepLink } from "./security";
+import { parseGalaxiaDeepLink } from "./security";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import type { PlatformDesktopConnection } from "@ton618/core";
+import type { PlatformDesktopConnection } from "@galaxia/core";
 import type { DaemonStatus, DesktopSignOutResult } from "../shared/ipc-types";
 import { DESKTOP_PROFILE } from "../shared/profile";
 
@@ -130,10 +130,11 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-export function isTon618AuthCallbackUrl(rawUrl: string): boolean {
+export function isGalaxiaAuthCallbackUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "ton618:") return false;
+    // ton618: is the pre-rename scheme, still accepted for this release (TON-187).
+    if (parsed.protocol !== "galaxia:" && parsed.protocol !== "ton618:") return false;
     const host = parsed.hostname.toLowerCase();
     const path = parsed.pathname.replace(/\/+$/, "");
     return host === "auth" && path === "/callback";
@@ -226,7 +227,7 @@ export class AuthManager extends EventEmitter {
     this.daemonManager = options.daemonManager;
     this.defaultRemoteUrl =
       normalizeHttpUrl(
-        options.defaultRemoteUrl ?? process.env.TON618_REMOTE_URL,
+        options.defaultRemoteUrl ?? process.env.GALAXIA_REMOTE_URL,
       ) ?? DEFAULT_REMOTE_URL;
     this.safeStorage = options.safeStorage ?? loadElectronSafeStorage();
     this.openExternal = options.openExternal ?? loadElectronOpenExternal();
@@ -250,7 +251,7 @@ export class AuthManager extends EventEmitter {
         return `enc:${encrypted.toString("base64")}`;
       }
     } catch (err) {
-      console.warn("[ton618:auth] safeStorage encryption failed; using fallback:", err);
+      console.warn("[galaxia:auth] safeStorage encryption failed; using fallback:", err);
     }
     return `plain:${Buffer.from(plaintext, "utf8").toString("base64")}`;
   }
@@ -282,7 +283,7 @@ export class AuthManager extends EventEmitter {
         return decrypted || undefined;
       }
     } catch (err) {
-      console.warn("[ton618:auth] failed to decrypt stored token:", err);
+      console.warn("[galaxia:auth] failed to decrypt stored token:", err);
     }
     return undefined;
   }
@@ -297,7 +298,7 @@ export class AuthManager extends EventEmitter {
           parsed = candidate as Partial<StoredConnectionConfig>;
         }
       } catch (err) {
-        console.warn("[ton618:auth] failed to read connection.json:", err);
+        console.warn("[galaxia:auth] failed to read connection.json:", err);
       }
     }
 
@@ -358,7 +359,7 @@ export class AuthManager extends EventEmitter {
         // Windows does not enforce POSIX chmod modes.
       }
     } catch (err) {
-      console.warn("[ton618:auth] failed to save connection.json:", err);
+      console.warn("[galaxia:auth] failed to save connection.json:", err);
     }
   }
 
@@ -542,7 +543,7 @@ export class AuthManager extends EventEmitter {
 
   /**
    * In-app sign-in (TON-190): the app's own sign-in page (password, email code) asks for a
-   * nonce, sends it with the credentials, and hands the `ton618://auth/callback` URL the server
+   * nonce, sends it with the credentials, and hands the `galaxia://auth/callback` URL the server
    * answers back through completeInAppSignIn. Same one-time code + nonce exchange as the
    * browser flow, without leaving the app or needing the URL scheme registered.
    */
@@ -559,12 +560,12 @@ export class AuthManager extends EventEmitter {
   }
 
   async handleDeepLink(rawUrl: string): Promise<DeepLinkHandleResult> {
-    if (!isTon618AuthCallbackUrl(rawUrl)) {
+    if (!isGalaxiaAuthCallbackUrl(rawUrl)) {
       return { handled: false, ok: false };
     }
 
     // Strict shape check (TON-115): exactly `code` and `nonce`, token characters only.
-    const link = parseTon618DeepLink(rawUrl);
+    const link = parseGalaxiaDeepLink(rawUrl);
     if (!link) {
       return { handled: true, ok: false, error: "Invalid callback URL" };
     }
@@ -671,7 +672,7 @@ export class AuthManager extends EventEmitter {
       try {
         await this.startSavedRelayOrEnroll();
       } catch (err) {
-        console.warn("[ton618:auth] relay start failed:", err);
+        console.warn("[galaxia:auth] relay start failed:", err);
       }
 
       this.emit("auth-changed");
@@ -730,7 +731,7 @@ export class AuthManager extends EventEmitter {
       this.save();
       return adopted.nodeId;
     } catch (err) {
-      console.warn("[ton618:auth] adopting the CLI service failed:", err);
+      console.warn("[galaxia:auth] adopting the CLI service failed:", err);
       return null;
     }
   }
@@ -903,7 +904,7 @@ export class AuthManager extends EventEmitter {
 
     await this.daemonManager.stop();
     await this.daemonManager.removeService?.().catch((err: unknown) => {
-      console.warn("[ton618:auth] removing the background service failed:", err);
+      console.warn("[galaxia:auth] removing the background service failed:", err);
     });
     this.emit("auth-changed");
     return error ? { revoked, error } : { revoked };

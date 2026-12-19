@@ -1,8 +1,8 @@
 import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
 import { Plus } from "lucide-react";
-import { usePrefetchIssue, type Issue, type Thread } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { usePrefetchIssue, type Issue, type Thread } from "@galaxia/core";
+import { cn } from "@galaxia/ui";
 import { InlineIssueComposer } from "../issue-composer";
 import { isIssueAssignedToCrew, isIssueClosed } from "../issue-model";
 import {

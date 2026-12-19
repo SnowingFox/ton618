@@ -26,9 +26,9 @@ describe("api key scopes", () => {
 
 describe("official API snippet", () => {
   test("base URLs for Anthropic and OpenAI clients", () => {
-    expect(gatewayBaseUrls("https://ton.example.com/")).toEqual([
-      { label: "Anthropic base URL", url: "https://ton.example.com/gateway/official" },
-      { label: "OpenAI base URL", url: "https://ton.example.com/gateway/official/v1" },
+    expect(gatewayBaseUrls("https://galaxia.example.com/")).toEqual([
+      { label: "Anthropic base URL", url: "https://galaxia.example.com/gateway/official" },
+      { label: "OpenAI base URL", url: "https://galaxia.example.com/gateway/official/v1" },
     ]);
   });
 
@@ -42,20 +42,20 @@ describe("official API snippet", () => {
 describe("device pairing command", () => {
   test("uses the server's HTTP origin, with --pool for VPS pools", () => {
     expect(resolveServerUrl("http://127.0.0.1:8618/")).toBe("http://127.0.0.1:8618");
-    expect(resolvePairCommand("https://ton.example.com")).toBe(
-      "ton618-daemon pair --server https://ton.example.com",
+    expect(resolvePairCommand("https://galaxia.example.com")).toBe(
+      "galaxia-daemon pair --server https://galaxia.example.com",
     );
-    expect(resolvePairCommand("https://ton.example.com", true)).toBe(
-      "ton618-daemon pair --server https://ton.example.com --pool",
+    expect(resolvePairCommand("https://galaxia.example.com", true)).toBe(
+      "galaxia-daemon pair --server https://galaxia.example.com --pool",
     );
   });
 
   test("carries the setup key before --pool", () => {
-    expect(resolvePairCommand("https://ton.example.com/", false, "ton_dk_abc")).toBe(
-      "ton618-daemon pair --server https://ton.example.com --key ton_dk_abc",
+    expect(resolvePairCommand("https://galaxia.example.com/", false, "ton_dk_abc")).toBe(
+      "galaxia-daemon pair --server https://galaxia.example.com --key ton_dk_abc",
     );
-    expect(resolvePairCommand("https://ton.example.com", true, " ton_dk_abc ")).toBe(
-      "ton618-daemon pair --server https://ton.example.com --key ton_dk_abc --pool",
+    expect(resolvePairCommand("https://galaxia.example.com", true, " ton_dk_abc ")).toBe(
+      "galaxia-daemon pair --server https://galaxia.example.com --key ton_dk_abc --pool",
     );
   });
 });

@@ -35,7 +35,7 @@ func (r *recordingIssuer) RevokeTurnToken(_ context.Context, tok string) {
 }
 
 // Official routes need a credential on every target: the coordinator issues a turn token,
-// points the harness at the server's official gateway, exports TON618_TOKEN for the `ton`
+// points the harness at the server's official gateway, exports GALAXIA_TOKEN for the `galaxia`
 // CLI and revokes the token when the turn ends.
 func TestOfficialRouteIssuesTurnTokenOnLocalAndDockerTargets(t *testing.T) {
 	for _, tc := range []struct {
@@ -82,8 +82,8 @@ func TestOfficialRouteIssuesTurnTokenOnLocalAndDockerTargets(t *testing.T) {
 		if req.RouteMeta.BaseURL != tc.wantBase || req.RouteMeta.APIKey != tok || req.RouteMeta.Headers != nil {
 			t.Fatalf("%s: route meta %+v", tc.kind, req.RouteMeta)
 		}
-		if req.ExtraEnv["TON618_TOKEN"] != tok {
-			t.Fatalf("%s: TON618_TOKEN = %q", tc.kind, req.ExtraEnv["TON618_TOKEN"])
+		if req.ExtraEnv["GALAXIA_TOKEN"] != tok {
+			t.Fatalf("%s: GALAXIA_TOKEN = %q", tc.kind, req.ExtraEnv["GALAXIA_TOKEN"])
 		}
 		env := harness.BuildRouteEnv(protocol.HarnessClaudeCode, req)
 		if env["ANTHROPIC_BASE_URL"] != tc.wantBase || env["ANTHROPIC_AUTH_TOKEN"] != tok {
@@ -126,13 +126,13 @@ func TestMagpieRouteOnLocalTargetGetsNoTurnToken(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if captured.RouteMeta.BaseURL != "http://127.0.0.1:3425" || captured.ExtraEnv["TON618_TOKEN"] != "" || len(issuer.issued) != 0 {
+	if captured.RouteMeta.BaseURL != "http://127.0.0.1:3425" || captured.ExtraEnv["GALAXIA_TOKEN"] != "" || len(issuer.issued) != 0 {
 		t.Fatalf("magpie local: %+v env=%v issued=%v", captured.RouteMeta, captured.ExtraEnv, issuer.issued)
 	}
 }
 
 // Machine turns reach the server through the machine listener (SetMachineServerURL), never
-// the main listener: the gateway base and TON618_API_URL both use it.
+// the main listener: the gateway base and GALAXIA_API_URL both use it.
 func TestMachineTurnUsesMachineListener(t *testing.T) {
 	for _, tc := range []struct {
 		route, wantGateway string
@@ -180,7 +180,7 @@ func TestMachineTurnUsesMachineListener(t *testing.T) {
 		if req.RouteMeta.BaseURL != tc.wantGateway || req.RouteMeta.APIKey != tok {
 			t.Fatalf("%s: route meta %+v", tc.route, req.RouteMeta)
 		}
-		if req.ExtraEnv["TON618_API_URL"] != "http://host.docker.internal:8664" || req.ExtraEnv["TON618_TOKEN"] != tok {
+		if req.ExtraEnv["GALAXIA_API_URL"] != "http://host.docker.internal:8664" || req.ExtraEnv["GALAXIA_TOKEN"] != tok {
 			t.Fatalf("%s: env %v", tc.route, req.ExtraEnv)
 		}
 		if strings.Contains(req.SystemInstructions, ":8654") {
@@ -194,7 +194,7 @@ func TestMachineTurnUsesMachineListener(t *testing.T) {
 	}
 }
 
-// Containers are not the local owner, so the `ton` CLI on a docker target gets a turn token
+// Containers are not the local owner, so the `galaxia` CLI on a docker target gets a turn token
 // even when the model route needs none; that token has no model route (no gateway access).
 func TestDockerTargetGetsRoutelessCLIToken(t *testing.T) {
 	store := newMemStore()
@@ -227,7 +227,7 @@ func TestDockerTargetGetsRoutelessCLIToken(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	tok := "ton_tt_" + res.ID
-	if captured.ExtraEnv["TON618_TOKEN"] != tok || captured.ExtraEnv["TON618_API_URL"] != "http://host.docker.internal:8654" {
+	if captured.ExtraEnv["GALAXIA_TOKEN"] != tok || captured.ExtraEnv["GALAXIA_API_URL"] != "http://host.docker.internal:8654" {
 		t.Fatalf("docker env %v", captured.ExtraEnv)
 	}
 	if captured.RouteMeta.APIKey == tok {
@@ -250,8 +250,8 @@ func (r identityResolver) Identity(id string) (node.NodeIdentity, bool) {
 	return node.NodeIdentity{NodeID: id, Kind: r.kind, WorkspaceID: "default"}, r.kind != ""
 }
 
-// TON-140 regression: a captain on a paired device of a jwt server (prod TH-2) ran its `ton` CLI
-// with TON618_API_URL = the server and no TON618_TOKEN, so every call reached the server with no
+// TON-140 regression: a captain on a paired device of a jwt server (prod TH-2) ran its `galaxia` CLI
+// with GALAXIA_API_URL = the server and no GALAXIA_TOKEN, so every call reached the server with no
 // credentials and got 401. Every turn on a jwt server, and every turn on a paired device or
 // pool host, now gets a routeless turn token for the CLI (revoked when the turn ends); a local
 // server's turns on its own computer keep the local owner secret.
@@ -270,7 +270,7 @@ func TestDeviceAndJWTTurnsGetCLIToken(t *testing.T) {
 	} {
 		mem := newMemStore()
 		mem.targets["dev"] = protocol.ExecutionTarget{ID: "dev", NodeID: "device-1", Name: "Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: "/w"}
-		mem.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "default", TargetID: "dev", Title: "ton618", Harness: protocol.HarnessClaudeCode,
+		mem.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "default", TargetID: "dev", Title: "galaxia", Harness: protocol.HarnessClaudeCode,
 			ModelKey: "codex/gpt-6.3-astra", RouteID: "magpie", Status: protocol.ThreadStatusIdle, IsCaptain: true, Cwd: "/w", CreatedByUserID: "owner"}
 		// The device's row: the owner's personal device (strict tenancy checks it).
 		store := &nodeRowStore{memStore: mem, nodes: map[string]protocol.NodeInfo{
@@ -290,11 +290,11 @@ func TestDeviceAndJWTTurnsGetCLIToken(t *testing.T) {
 		}
 		nodes := identityResolver{stubNodeResolver: stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, kind: tc.kind}
 		coord := turn.NewCoordinator(store, nodes, reg, nil, resolver)
-		coord.SetCaptainConfig("https://ton618.example", nil)
+		coord.SetCaptainConfig("https://galaxia.example", nil)
 		coord.SetStrictNodeTenancy(tc.strict)
 		issuer := &recordingIssuer{}
 		coord.SetTurnTokenIssuer(issuer)
-		res, err := coord.StartTurn(context.Background(), "cap", turn.StartTurnInput{Message: "ton fleet"})
+		res, err := coord.StartTurn(context.Background(), "cap", turn.StartTurnInput{Message: "galaxia fleet"})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -306,8 +306,8 @@ func TestDeviceAndJWTTurnsGetCLIToken(t *testing.T) {
 		mu.Unlock()
 		tok := "ton_tt_" + res.ID
 		if tc.want {
-			if env["TON618_TOKEN"] != tok || env["TON618_API_URL"] != "https://ton618.example" {
-				t.Errorf("%s: env TON618_TOKEN=%q TON618_API_URL=%q, want the turn token for the server", tc.name, env["TON618_TOKEN"], env["TON618_API_URL"])
+			if env["GALAXIA_TOKEN"] != tok || env["GALAXIA_API_URL"] != "https://galaxia.example" {
+				t.Errorf("%s: env GALAXIA_TOKEN=%q GALAXIA_API_URL=%q, want the turn token for the server", tc.name, env["GALAXIA_TOKEN"], env["GALAXIA_API_URL"])
 			}
 			if captured.RouteMeta.APIKey == tok || captured.RouteMeta.BaseURL != "http://127.0.0.1:3425" {
 				t.Errorf("%s: a CLI token must not reroute the model: %+v", tc.name, captured.RouteMeta)
@@ -317,8 +317,8 @@ func TestDeviceAndJWTTurnsGetCLIToken(t *testing.T) {
 				t.Errorf("%s: issued %v revoked %v, want one routeless token revoked at turn end", tc.name, issuer.routes, issuer.revoked)
 			}
 			issuer.mu.Unlock()
-		} else if env["TON618_TOKEN"] != "" || len(issuer.issued) != 0 {
-			t.Errorf("%s: got a turn token %q; the local secret serves the server's own computer", tc.name, env["TON618_TOKEN"])
+		} else if env["GALAXIA_TOKEN"] != "" || len(issuer.issued) != 0 {
+			t.Errorf("%s: got a turn token %q; the local secret serves the server's own computer", tc.name, env["GALAXIA_TOKEN"])
 		}
 		coord.Shutdown(context.Background())
 	}

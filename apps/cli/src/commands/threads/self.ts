@@ -1,4 +1,4 @@
-import type { Thread, ThreadGitInfo } from '@ton618/core/protocol';
+import type { Thread, ThreadGitInfo } from '@galaxia/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
@@ -6,16 +6,16 @@ import { SilentError } from '../../errors';
 import {
   resolveCurrentThreadId,
   resolveThreadId,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../../runtime';
 import { formatStatus } from '../../ui/format';
 import { formatThreadGitText } from '../../ui/git';
 import type { ThreadsGitOptions } from './types';
 
 const NOT_IN_THREAD =
-  'Not inside a ton618 thread: $TON618_THREAD_ID is unset. Pass --thread <id> to inspect another thread.';
+  'Not inside a galaxia thread: $GALAXIA_THREAD_ID is unset. Pass --thread <id> to inspect another thread.';
 
-/** Text for `ton threads whoami`: identity, role, and where the thread works. */
+/** Text for `galaxia threads whoami`: identity, role, and where the thread works. */
 export const formatWhoamiText = (
   thread: Thread,
   git: ThreadGitInfo | undefined,
@@ -50,13 +50,13 @@ export const formatWhoamiText = (
 };
 
 /**
- * `ton threads whoami`: who the calling agent is ($TON618_THREAD_ID or --thread)
+ * `galaxia threads whoami`: who the calling agent is ($GALAXIA_THREAD_ID or --thread)
  * and where it works (cwd, branch, worktree).
  */
 export const runThreadsWhoamiCommand = async (
   rawId: string | undefined,
   options: ThreadsGitOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const ref = rawId?.trim() || options.thread?.trim();
   const client = runtime.createClient(options);
@@ -80,7 +80,7 @@ export const runThreadsWhoamiCommand = async (
     ? thread.id
     : thread.captainId ||
       (threadId === resolveCurrentThreadId(runtime)
-        ? runtime.env.TON618_CAPTAIN_ID?.trim() || undefined
+        ? runtime.env.GALAXIA_CAPTAIN_ID?.trim() || undefined
         : undefined);
 
   if (isJsonMode(options)) {
@@ -94,11 +94,11 @@ export const runThreadsWhoamiCommand = async (
   return 0;
 };
 
-/** `ton threads git <id|me>`: branch, effective cwd, worktree, and dirty state of a thread. */
+/** `galaxia threads git <id|me>`: branch, effective cwd, worktree, and dirty state of a thread. */
 export const runThreadsGitCommand = async (
   rawId: string | undefined,
   options: ThreadsGitOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const ref = rawId?.trim() || options.thread?.trim();
   const client = runtime.createClient(options);
@@ -109,7 +109,7 @@ export const runThreadsGitCommand = async (
     threadId = resolveCurrentThreadId(runtime);
   }
   if (!threadId) {
-    throw new SilentError('Usage: ton threads git <threadId|me>');
+    throw new SilentError('Usage: galaxia threads git <threadId|me>');
   }
 
   const git = await client.getThreadGit(threadId);

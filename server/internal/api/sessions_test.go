@@ -72,7 +72,7 @@ func newSessionFixture(t *testing.T) *sessionFixture {
 	clock := &now
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
-	cfg.PublicURL = "https://ton618.example.com"
+	cfg.PublicURL = "https://galaxia.example.com"
 	kvMem := kv.NewMemory()
 	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{Now: func() time.Time { return *clock }})
 	authSvc.SetSessionStore(store)
@@ -93,7 +93,7 @@ func (f *sessionFixture) session(ws, uid, kind string) string {
 type sessReq struct {
 	method, path string
 	bearer       string // Authorization: Bearer
-	cookie       string // ton618_session cookie (a browser)
+	cookie       string // galaxia_session cookie (a browser)
 	csrf         string
 	ws           string
 	body         any
@@ -107,7 +107,7 @@ func (f *sessionFixture) do(q sessReq) *httptest.ResponseRecorder {
 	}
 	req := httptest.NewRequest(q.method, q.path, &buf)
 	req.RemoteAddr = "203.0.113.7:40000"
-	req.Host = "ton618.example.com"
+	req.Host = "galaxia.example.com"
 	if q.method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -116,7 +116,7 @@ func (f *sessionFixture) do(q sessReq) *httptest.ResponseRecorder {
 	}
 	if q.cookie != "" {
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: q.cookie})
-		req.Header.Set("Origin", "https://ton618.example.com")
+		req.Header.Set("Origin", "https://galaxia.example.com")
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
 	if q.csrf != "" {
@@ -152,8 +152,8 @@ func sessionCookieFrom(rec *httptest.ResponseRecorder) string {
 	return ""
 }
 
-// TestBearerLogoutRevokesSession is the TON-118 (A2) regression: `ton logout` and the desktop
-// app sign out with `Authorization: Bearer ton_ss_…`; the token must stop working, and the
+// TestBearerLogoutRevokesSession is the TON-118 (A2) regression: `galaxia logout` and the desktop
+// app sign out with `Authorization: Bearer galaxia_ss_…`; the token must stop working, and the
 // server says it ended a session only when it did.
 func TestBearerLogoutRevokesSession(t *testing.T) {
 	f := newSessionFixture(t)

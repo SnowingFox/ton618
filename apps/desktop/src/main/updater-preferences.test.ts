@@ -14,7 +14,7 @@ describe("updater-preferences", () => {
   const dirs: string[] = [];
 
   function makeTempDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), "ton618-updater-prefs-"));
+    const dir = mkdtempSync(join(tmpdir(), "galaxia-updater-prefs-"));
     dirs.push(dir);
     return dir;
   }

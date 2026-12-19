@@ -5,8 +5,8 @@ import {
   useAnswerQuestion,
   type QuestionAnswers,
   type QuestionBlock,
-} from "@ton618/core";
-import { CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+} from "@galaxia/core";
+import { CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@galaxia/ui";
 import {
   EMPTY_DRAFT,
   allowsOther,

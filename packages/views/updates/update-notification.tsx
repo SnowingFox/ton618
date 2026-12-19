@@ -13,8 +13,8 @@ import {
   usePlatform,
   useUpdaterStore,
   type UpdateStatus,
-} from "@ton618/core";
-import { Button, cn } from "@ton618/ui";
+} from "@galaxia/core";
+import { Button, cn } from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 
 function versionOf(status: UpdateStatus): string | null {
@@ -203,7 +203,7 @@ export function UpdateNotification(): React.JSX.Element | null {
               Downloading update
             </p>
             <p className="mt-0.5 text-caption text-muted-foreground-2 tabular-nums">
-              TON 618 v{status.version} · {pct}%
+              Galaxia v{status.version} · {pct}%
             </p>
             <div
               role="progressbar"
@@ -256,8 +256,8 @@ export function UpdateNotification(): React.JSX.Element | null {
             </p>
             <p className="mt-0.5 text-caption text-muted-foreground-2">
               {status.manualOnly
-                ? `TON 618 v${status.version} is available.`
-                : `Downloading TON 618 v${status.version} in the background…`}
+                ? `Galaxia v${status.version} is available.`
+                : `Downloading Galaxia v${status.version} in the background…`}
             </p>
             <div className="mt-2.5 flex items-center gap-1.5">
               <Button

@@ -1,4 +1,4 @@
-import type { DevicePairing, MachineDetail, PairedDevice } from '@ton618/core/protocol';
+import type { DevicePairing, MachineDetail, PairedDevice } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -8,7 +8,7 @@ import { optString } from '../cli/args';
 import { confirmDestructive } from '../cli/confirm';
 import { isFullId, matchByPrefix, resolveDeviceNodeId } from '../cli/resolve';
 import { SilentError } from '../errors';
-import type { TonCommandRuntime } from '../runtime';
+import type { GalaxiaCommandRuntime } from '../runtime';
 import { paint } from '../ui/cloud';
 import {
   formatRelativeTime,
@@ -47,11 +47,11 @@ export type DevicesCommandOptions = MachinesCommandOptions & {
 };
 
 const USAGE =
-  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args]';
+  'galaxia devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|setup-key|add-ssh|ssh-key|pairings|approve|reject|revoke|rm> [...args]';
 
 const ADD_SSH_USAGE =
-  'ton devices add-ssh --host <host> --user <user> --key <private-key-file> [--port 22] [--name <name>] [--shared] [--yes]';
-const SSH_KEY_USAGE = 'ton devices ssh-key <device> --key <private-key-file> [--yes]';
+  'galaxia devices add-ssh --host <host> --user <user> --key <private-key-file> [--port 22] [--name <name>] [--shared] [--yes]';
+const SSH_KEY_USAGE = 'galaxia devices ssh-key <device> --key <private-key-file> [--yes]';
 
 /** Subcommands that are cloud machine lifecycle operations (handled by the machines runner). */
 const MACHINE_SUBCOMMANDS = new Set([
@@ -114,7 +114,7 @@ export const formatDeviceListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (devices.length === 0) {
-    return `${bold(`${heading} (0):`)}\n  (none yet; add one from Add a device, or \`ton devices add-ssh\` for an SSH host)`;
+    return `${bold(`${heading} (0):`)}\n  (none yet; add one from Add a device, or \`galaxia devices add-ssh\` for an SSH host)`;
   }
   const rows = devices.map((d) => {
     return [
@@ -147,8 +147,8 @@ export const formatDeviceDetailText = (d: PairedDevice, colorize: boolean, now: 
       `  key:       ${d.ssh?.keyFingerprint || (d.ssh?.needsKey ? 'none' : '-')}`,
       `  access:    ${d.access === 'shared' ? 'shared with the workspace' : 'personal'}`,
       word === 'Needs a key' || word === 'Key not accepted' || word === 'Host key changed'
-        ? `  Add a key with \`ton devices ssh-key ${d.nodeId} --key <file>\`.`
-        : `  Remove with \`ton devices rm ${d.nodeId}\`.`,
+        ? `  Add a key with \`galaxia devices ssh-key ${d.nodeId} --key <file>\`.`
+        : `  Remove with \`galaxia devices rm ${d.nodeId}\`.`,
     ].join('\n');
   }
   const status = d.revokedAt ? 'revoked' : d.online ? 'online' : 'offline';
@@ -159,12 +159,12 @@ export const formatDeviceDetailText = (d: PairedDevice, colorize: boolean, now: 
     `  platform:  ${d.os}/${d.arch}   host: ${d.hostname || '-'}`,
     `  access:    ${d.access === 'shared' ? 'shared with the workspace' : 'personal'}`,
     `  paired:    ${formatRelativeTime(d.createdAt, now)}${d.revokedAt ? `   revoked ${formatRelativeTime(d.revokedAt, now)}` : ''}`,
-    `  Paired devices have no sleep, wake or keep-awake; revoke with \`ton devices revoke ${d.nodeId}\`.`,
+    `  Paired devices have no sleep, wake or keep-awake; revoke with \`galaxia devices revoke ${d.nodeId}\`.`,
   ].join('\n');
 };
 
 /**
- * `ton devices list`: cloud machines and paired devices in one view (as on the web Devices
+ * `galaxia devices list`: cloud machines and paired devices in one view (as on the web Devices
  * page). A side the server does not offer (404) or the caller may not read (401/403) is left
  * out instead of failing the command.
  */
@@ -180,11 +180,11 @@ export const formatDevicesOverviewText = (
   return parts.join('\n\n');
 };
 
-/** The public one-line installer for `ton618-daemon` (apps/site/public/install.sh). */
+/** The public one-line installer for `galaxia-daemon` (apps/site/public/install.sh). */
 export const INSTALL_COMMAND = 'curl -fsSL https://ton618.ai-skills.sh/install.sh | sh';
 
 /**
- * One line that installs ton618-daemon from the key's own server (it serves /install.sh with
+ * One line that installs galaxia-daemon from the key's own server (it serves /install.sh with
  * its own downloads, TON-190) and pairs with the key.
  */
 export const formatInstallAndPairCommand = (serverUrl: string, key: string): string => {
@@ -193,7 +193,7 @@ export const formatInstallAndPairCommand = (serverUrl: string, key: string): str
 };
 
 export const formatPairCommand = (serverUrl: string, key: string): string =>
-  `ton618-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}`;
+  `galaxia-daemon pair --server ${serverUrl.replace(/\/+$/, '')} --key ${key.trim()}`;
 
 export const formatSetupKeyText = (
   command: string,
@@ -220,7 +220,7 @@ export const formatPairingListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (pairings.length === 0) {
-    return `${bold('Pending pairings (0):')}\n  (none; a device starts one with \`ton618-daemon pair --server <url>\`)`;
+    return `${bold('Pending pairings (0):')}\n  (none; a device starts one with \`galaxia-daemon pair --server <url>\`)`;
   }
   const rows = pairings.map((p) => [
     paint(p.code, 'good', colorize),
@@ -239,7 +239,7 @@ export const formatPairingListText = (
       rows,
       colorize
     ),
-    'Approve with `ton devices approve <code> [--name <name>] [--shared]`.',
+    'Approve with `galaxia devices approve <code> [--name <name>] [--shared]`.',
   ].join('\n');
 };
 
@@ -251,7 +251,7 @@ const PAIR_CODE = /^[A-HJKMNP-Z]{4}[2-9]{4}$/;
 
 /** Resolve a pairing by its short code (as shown on the device) or by id / id prefix. */
 const resolvePairing = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>,
   input: string
 ): Promise<DevicePairing> => {
   const pairings = await client.listDevicePairings();
@@ -278,7 +278,7 @@ const resolvePairing = async (
   const id = matchByPrefix(
     pairings.map((p) => ({ id: p.id, label: `${p.code} ${p.hostname}` })),
     input,
-    { noun: 'pending pairing', listCommand: 'ton devices pairings' }
+    { noun: 'pending pairing', listCommand: 'galaxia devices pairings' }
   );
   return pairings.find((p) => p.id === id)!;
 };
@@ -306,12 +306,12 @@ type ResolvedDevice =
   | { kind: 'paired'; device: PairedDevice };
 
 /**
- * Resolve `ton devices show <ref>` against cloud machines (id, prefix, name) and paired devices
+ * Resolve `galaxia devices show <ref>` against cloud machines (id, prefix, name) and paired devices
  * (node id, prefix, name, hostname): exact id, then a unique exact name, then a unique id prefix.
  * A ref that fits several devices is an error listing them.
  */
 const resolveAnyDevice = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
+  client: ReturnType<GalaxiaCommandRuntime['createClient']>,
   input: string
 ): Promise<ResolvedDevice> => {
   const ref = input.trim();
@@ -350,13 +350,13 @@ const resolveAnyDevice = async (
       throw new SilentError(`Ambiguous device "${ref}" matches ${tier.length}: ${sample}. Use a longer id.`);
     }
   }
-  throw new SilentError(`No device matches "${ref}". Run \`ton devices list\` to see valid ids.`);
+  throw new SilentError(`No device matches "${ref}". Run \`galaxia devices list\` to see valid ids.`);
 };
 
 export const runDevicesCommand = async (
   args: string[],
   options: DevicesCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   if (subcommand !== undefined && MACHINE_SUBCOMMANDS.has(subcommand)) {
@@ -379,8 +379,8 @@ export const runDevicesCommand = async (
       if (options.machines === true || (optString(options.project) && options.paired !== true)) {
         return runMachinesCommand(['list'], options, runtime);
       }
-      // Cloud machines are no longer devices (TON-201): `ton devices` lists paired computers and
-      // SSH hosts. Cloud sandboxes are `ton cloud`; machines stay reachable with --machines (admins).
+      // Cloud machines are no longer devices (TON-201): `galaxia devices` lists paired computers and
+      // SSH hosts. Cloud sandboxes are `galaxia cloud`; machines stay reachable with --machines (admins).
       return withApiHints({ feature: 'device pairing' }, async () => {
         const devices = await client.listDevices();
         if (json) {
@@ -394,9 +394,9 @@ export const runDevicesCommand = async (
 
     case 'show':
     case 'get': {
-      if (!ref?.trim()) throw new SilentError('Usage: ton devices show <id|name>');
+      if (!ref?.trim()) throw new SilentError('Usage: galaxia devices show <id|name>');
       return withApiHints(
-        { feature: 'devices', noun: 'device', ref, listCommand: 'ton devices list' },
+        { feature: 'devices', noun: 'device', ref, listCommand: 'galaxia devices list' },
         async () => {
           const found = await resolveAnyDevice(client, ref);
           if (found.kind === 'machine') {
@@ -419,16 +419,16 @@ export const runDevicesCommand = async (
   if (subcommand === 'ssh-key') {
     if (!ref?.trim()) throw new SilentError(`Usage: ${SSH_KEY_USAGE}`);
     return withApiHints(
-      { feature: 'SSH hosts', noun: 'device', ref, listCommand: 'ton devices list' },
+      { feature: 'SSH hosts', noun: 'device', ref, listCommand: 'galaxia devices list' },
       () => setSshKey(ref, options, runtime)
     );
   }
 
   if (subcommand === 'rm') {
     // `rm` removes whatever the ref names: a cloud machine is deleted, a paired device revoked.
-    if (!ref?.trim()) throw new SilentError('Usage: ton devices rm <id|name> [--yes]');
+    if (!ref?.trim()) throw new SilentError('Usage: galaxia devices rm <id|name> [--yes]');
     const found = await withApiHints(
-      { feature: 'devices', noun: 'device', ref, listCommand: 'ton devices list' },
+      { feature: 'devices', noun: 'device', ref, listCommand: 'galaxia devices list' },
       () => resolveAnyDevice(client, ref)
     );
     if (found.kind === 'machine') return runMachinesCommand(['delete', found.id], options, runtime);
@@ -449,7 +449,7 @@ export const runDevicesCommand = async (
   }
 
   return withApiHints(
-    { feature: 'device pairing', noun: 'device', ref, listCommand: 'ton devices list' },
+    { feature: 'device pairing', noun: 'device', ref, listCommand: 'galaxia devices list' },
     async () => {
       switch (subcommand) {
         case 'setup-key':
@@ -457,7 +457,7 @@ export const runDevicesCommand = async (
           if (options.pool === true) {
             // Pool hosts ran the retired docker machines (TON-207); a shared device covers the rest.
             throw new SilentError(
-              'Pool hosts are retired with the docker machines. Use `ton devices setup-key --shared` for a shared computer; cloud work runs in Cloud sandboxes (`ton cloud`).',
+              'Pool hosts are retired with the docker machines. Use `galaxia devices setup-key --shared` for a shared computer; cloud work runs in Cloud sandboxes (`galaxia cloud`).',
             );
           }
           // Headless computers (TON-146): the web dialog leads with the desktop app, so the
@@ -488,7 +488,7 @@ export const runDevicesCommand = async (
         case 'approve': {
           if (!ref) {
             throw new SilentError(
-              'Usage: ton devices approve <code|pairingId> [--name <name>] [--shared]'
+              'Usage: galaxia devices approve <code|pairingId> [--name <name>] [--shared]'
             );
           }
           const pairing = await resolvePairing(client, ref);
@@ -513,7 +513,7 @@ export const runDevicesCommand = async (
 
         case 'reject':
         case 'deny': {
-          if (!ref) throw new SilentError('Usage: ton devices reject <code|pairingId>');
+          if (!ref) throw new SilentError('Usage: galaxia devices reject <code|pairingId>');
           const pairing = await resolvePairing(client, ref);
           await client.rejectPairing(pairing.id);
           if (json) {
@@ -525,7 +525,7 @@ export const runDevicesCommand = async (
         }
 
         case 'revoke': {
-          if (!ref) throw new SilentError('Usage: ton devices revoke <nodeId> [--yes]');
+          if (!ref) throw new SilentError('Usage: galaxia devices revoke <nodeId> [--yes]');
           const nodeId = await resolveDeviceNodeId(client, ref);
           await confirmDestructive(
             runtime,
@@ -550,7 +550,7 @@ export const runDevicesCommand = async (
 };
 
 /** Read the private key file the user named; never ~/.ssh/config or an agent. */
-const readKeyFile = (runtime: TonCommandRuntime, path: string | undefined, usage: string): string => {
+const readKeyFile = (runtime: GalaxiaCommandRuntime, path: string | undefined, usage: string): string => {
   const file = optString(path);
   if (!file) throw new SilentError(`--key <private-key-file> is required. Usage: ${usage}`);
   let text: string;
@@ -568,7 +568,7 @@ const readKeyFile = (runtime: TonCommandRuntime, path: string | undefined, usage
 
 /** The host key confirmation: `--yes` (scripts), else an interactive yes/no. */
 const confirmHostKey = async (
-  runtime: TonCommandRuntime,
+  runtime: GalaxiaCommandRuntime,
   options: DevicesCommandOptions,
   fingerprint: string,
   where: string,
@@ -586,8 +586,8 @@ const confirmHostKey = async (
   );
 };
 
-/** `ton devices add-ssh`: test with the key, confirm the host key, store it (TON-160). */
-const addSshHost = async (options: DevicesCommandOptions, runtime: TonCommandRuntime): Promise<number> => {
+/** `galaxia devices add-ssh`: test with the key, confirm the host key, store it (TON-160). */
+const addSshHost = async (options: DevicesCommandOptions, runtime: GalaxiaCommandRuntime): Promise<number> => {
   const host = optString(options.host);
   const user = optString(options.user);
   if (!host || !user) throw new SilentError(`--host and --user are required. Usage: ${ADD_SSH_USAGE}`);
@@ -620,8 +620,8 @@ const addSshHost = async (options: DevicesCommandOptions, runtime: TonCommandRun
   return 0;
 };
 
-/** `ton devices ssh-key <device> --key <file>`: add or replace an SSH host's key. */
-const setSshKey = async (ref: string, options: DevicesCommandOptions, runtime: TonCommandRuntime): Promise<number> => {
+/** `galaxia devices ssh-key <device> --key <file>`: add or replace an SSH host's key. */
+const setSshKey = async (ref: string, options: DevicesCommandOptions, runtime: GalaxiaCommandRuntime): Promise<number> => {
   const privateKey = readKeyFile(runtime, options.key, SSH_KEY_USAGE);
   const client = runtime.createClient(options);
   const nodeId = await resolveDeviceNodeId(client, ref);
@@ -649,14 +649,14 @@ const setSshKey = async (ref: string, options: DevicesCommandOptions, runtime: T
   return 0;
 };
 
-/** Flags shared by `ton devices` and its `ton machines` alias. */
+/** Flags shared by `galaxia devices` and its `galaxia machines` alias. */
 const deviceOptions = (command: ReturnType<CAC['command']>) =>
   command
     .option('--machines', 'Operators and admins: legacy cloud machines (list)')
     .option('--paired', 'Only paired devices (list; the default)')
     .option('--name <name>', 'Machine name (create) or device name (approve)')
     .option('--project <id>', 'Project ID or name (list: cloud machines of a project; create)')
-    .option('--size <id>', 'Machine size (create; see `ton devices sizes`)')
+    .option('--size <id>', 'Machine size (create; see `galaxia devices sizes`)')
     .option('--provider <id>', 'Provider: cloudflare | aws (create)')
     .option('--no-start', 'Create without starting (create)')
     .option('--wait', 'Block until the machine is ready (wake)')
@@ -674,17 +674,17 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('-y, --yes', 'Skip delete/revoke and host key confirmation (required with --ai)');
 
 /**
- * `ton devices` (alias `device`) is the primary noun for everything on the web Devices page:
- * cloud machines (lifecycle) and paired devices (pairing). `ton machines` (aliases `machine`,
+ * `galaxia devices` (alias `device`) is the primary noun for everything on the web Devices page:
+ * cloud machines (lifecycle) and paired devices (pairing). `galaxia machines` (aliases `machine`,
  * `m`) stays as an alias for scripts and old prompts; with no subcommand or `list` it keeps
  * listing cloud machines only. Server routes (/api/machines, /api/devices) are unchanged.
  */
-export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+export const registerDevicesCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   deviceOptions(
     cli
       .command(
         'devices [...args]',
-        'Devices: paired computers and SSH hosts (cloud sandboxes are `ton cloud`; legacy cloud machines for operators)'
+        'Devices: paired computers and SSH hosts (cloud sandboxes are `galaxia cloud`; legacy cloud machines for operators)'
       )
       .alias('device')
       .usage(USAGE)
@@ -694,10 +694,10 @@ export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => 
 
   deviceOptions(
     cli
-      .command('machines [...args]', 'Operators and admins: alias of `ton devices` for legacy cloud machines')
+      .command('machines [...args]', 'Operators and admins: alias of `galaxia devices` for legacy cloud machines')
       .alias('machine')
       .alias('m')
-      .usage(MACHINES_USAGE.replace('ton devices', 'ton machines'))
+      .usage(MACHINES_USAGE.replace('galaxia devices', 'galaxia machines'))
   ).action((args: string[] | undefined, options: DevicesCommandOptions) => {
     const list = (args ?? []).map(String);
     const [sub] = list;

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAuthMe, useAuthProviders } from "@ton618/core";
-import { DotGridLoader, Ton618Mark } from "@ton618/ui";
+import { useAuthMe, useAuthProviders } from "@galaxia/core";
+import { DotGridLoader, GalaxiaMark } from "@galaxia/ui";
 import {
   DISMISSED_INVITES_STORAGE_KEY,
   InvitationsPage,
@@ -31,7 +31,7 @@ function hasDismissedInvitations(): boolean {
 function AuthCheckSplash(): React.JSX.Element {
   return (
     <div className="flex min-h-dvh w-full flex-col items-center justify-center gap-4 bg-bg text-foreground">
-      <Ton618Mark size={32} className="text-foreground" />
+      <GalaxiaMark size={32} className="text-foreground" />
       <DotGridLoader size={14} label="Checking session" />
     </div>
   );

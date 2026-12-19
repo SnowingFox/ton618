@@ -1,9 +1,9 @@
 /** The reserved domain of every developer mock user (server: config.MockEmailDomain). */
-export const MOCK_EMAIL_DOMAIN = "mock.ton618.test";
+export const MOCK_EMAIL_DOMAIN = "mock.galaxia.test";
 
 /**
  * What the server will turn a requested address into (server: api.ForceMockEmail): the local
- * part, lowercased and stripped to [a-z0-9._+-], always in @mock.ton618.test. The devtool
+ * part, lowercased and stripped to [a-z0-9._+-], always in @mock.galaxia.test. The devtool
  * shows it as a preview next to the editable field.
  */
 export function forceMockEmail(raw: string, fallback = ""): string {

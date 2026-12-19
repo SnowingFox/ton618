@@ -1,4 +1,4 @@
-import type { ApiKeyScope } from "@ton618/core";
+import type { ApiKeyScope } from "@galaxia/core";
 
 export const API_KEY_SCOPE_OPTIONS: readonly {
   id: ApiKeyScope;

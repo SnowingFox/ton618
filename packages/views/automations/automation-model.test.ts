@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Automation } from "@ton618/core";
+import type { Automation } from "@galaxia/core";
 import { cronProblem, cronToDraft, describeDraft, draftToCron, formatUsd, sameTriggers } from "./automation-model";
 import {
   AUTOMATION_TEMPLATES,
@@ -17,7 +17,7 @@ const base: Automation = {
   instructions: "x",
   targetKind: "captain",
   captainId: "cap",
-  captainTitle: "ton618",
+  captainTitle: "galaxia",
   threadMode: "single",
   runAs: { userId: "u-me" },
   createdByUserId: "u-me",

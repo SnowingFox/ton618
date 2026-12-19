@@ -7,7 +7,7 @@ import {
   useUpdateOutcome,
   type Outcome,
   type OutcomeBudgetPeriod,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Dialog,
@@ -22,7 +22,7 @@ import {
   SegmentedControlItem,
   Textarea,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useOptionalNavigation } from "../navigation";
 import type { OutcomeDetailAction } from "./outcome-detail";
 import { formatMetricValue } from "./outcome-model";

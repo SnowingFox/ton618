@@ -1,10 +1,10 @@
 # Auth, Cloudflare (`ton618.ai-skills.sh`), and Platform Magpie Setup
 
-This guide documents how to run TON 618 in full multi-tenant auth mode locally (`make dev-auth`) and in production on `ton618.ai-skills.sh`.
+This guide documents how to run Galaxia in full multi-tenant auth mode locally (`make dev-auth`) and in production on `ton618.ai-skills.sh`.
 
 ## 1. Local Full Auth Mode (`make dev-auth`)
 
-Local development continues to default to `TON618_AUTH_MODE=local` (`make server`, zero-friction single-user local owner).
+Local development continues to default to `GALAXIA_AUTH_MODE=local` (`make server`, zero-friction single-user local owner).
 To test full multi-provider Sign-In, 6-step Onboarding, Multi-Workspace RBAC, Private Threads, and Billing locally:
 
 ```bash
@@ -15,22 +15,22 @@ make dev-web
 ```
 
 In `dev-auth` mode:
-- **Email 6-digit OTP** works out of the box using `TON618_EMAIL_PROVIDER=dev_log` (the 6-digit login code is printed to server stderr). `make dev-auth` sets `TON618_EMAIL_SIGNIN=on` for that; see "Email sign-in" below.
+- **Email 6-digit OTP** works out of the box using `GALAXIA_EMAIL_PROVIDER=dev_log` (the 6-digit login code is printed to server stderr). `make dev-auth` sets `GALAXIA_EMAIL_SIGNIN=on` for that; see "Email sign-in" below.
 - **GitHub Sign-In** works via either:
-  1. Platform GitHub App (`ton github-app create` — supports both Sign-In and repo installation tokens), OR
-  2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
+  1. Platform GitHub App (`galaxia github-app create` — supports both Sign-In and repo installation tokens), OR
+  2. Standalone GitHub OAuth App (`GALAXIA_GITHUB_CLIENT_ID` + `GALAXIA_GITHUB_CLIENT_SECRET`), callback URL:
      - Local: `http://localhost:5178/api/auth/github/callback`
      - Production: `https://ton618.ai-skills.sh/api/auth/github/callback`
 - **Settings → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
-  - `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`
-  - `TON618_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`
-  - `TON618_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*
+  - `GALAXIA_GITHUB_APP_ID`, `GALAXIA_GITHUB_APP_SLUG`, `GALAXIA_GITHUB_APP_CLIENT_ID`, `GALAXIA_GITHUB_APP_CLIENT_SECRET`
+  - `GALAXIA_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `GALAXIA_GITHUB_APP_PRIVATE_KEY_FILE`
+  - `GALAXIA_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*
   - On the app: callback URL `https://<host>/api/auth/github/callback`, setup URL `https://<host>/api/integrations/github/callback` (enable *Redirect on update*), expiring user tokens on.
-- **Google Sign-In** activates automatically when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set, callback URL:
+- **Google Sign-In** activates automatically when `GALAXIA_GOOGLE_CLIENT_ID` and `GALAXIA_GOOGLE_CLIENT_SECRET` are set, callback URL:
   - Local: `http://localhost:5178/api/auth/google/callback`
   - Production: `https://ton618.ai-skills.sh/api/auth/google/callback`
 
-### Email sign-in (`TON618_EMAIL_SIGNIN`)
+### Email sign-in (`GALAXIA_EMAIL_SIGNIN`)
 
 | Value | Email-code sign-in |
 | --- | --- |
@@ -38,8 +38,8 @@ In `dev-auth` mode:
 | `on` | On with a real provider, or with `dev_log` on a loopback developer server (`make dev-auth`, `make dev-mock`). Still refused with `dev_log` on an internet-facing server. |
 | `off` | Never. Production runs this way (sign-in is GitHub + Google). |
 
-An internet-facing server is one with `TON618_ENV=production`, a non-loopback `TON618_ADDR`, or
-a `TON618_PUBLIC_URL` whose host isn't loopback. When email sign-in is off the server doesn't
+An internet-facing server is one with `GALAXIA_ENV=production`, a non-loopback `GALAXIA_ADDR`, or
+a `GALAXIA_PUBLIC_URL` whose host isn't loopback. When email sign-in is off the server doesn't
 build the code service at all: `GET /api/auth/providers` reports `"email": false` and no
 `emailProvider`, `POST /api/auth/email/start` and `/verify` answer 404, and no code is generated,
 stored or logged. The sign-in page then shows only GitHub and Google. The server logs its
@@ -56,25 +56,25 @@ never used to link. A GitHub account without a verified primary address gets its
 the `…@users.noreply.github.com` address, and a verified sign-in never takes over an existing
 account whose own address was never verified (`/signin?error=email_in_use`).
 
-### Password sign-in, for testing (`TON618_PASSWORD_SIGNIN`)
+### Password sign-in, for testing (`GALAXIA_PASSWORD_SIGNIN`)
 
 A testing convenience for a self-hosted server that has no other way to sign several people in
 (no GitHub App, Google client or mail provider). It is not a production sign-in method and is off
 by default; the hosted server never turns it on.
 
-- `TON618_PASSWORD_SIGNIN=1` mounts `POST /api/auth/password/login` and `/change`, reports
+- `GALAXIA_PASSWORD_SIGNIN=1` mounts `POST /api/auth/password/login` and `/change`, reports
   `"password": true` from `GET /api/auth/providers`, and shows a username + password form on the
   sign-in page, marked *Test sign-in*. Without it the routes answer 404 and the form is hidden.
-  Use it with `TON618_AUTH_MODE=jwt` so each person gets their own user and personal workspace.
-- `TON618_PASSWORD_ALLOWLIST=alice,bob` (optional) lets only those usernames sign in. Other
+  Use it with `GALAXIA_AUTH_MODE=jwt` so each person gets their own user and personal workspace.
+- `GALAXIA_PASSWORD_ALLOWLIST=alice,bob` (optional) lets only those usernames sign in. Other
   password accounts get the same error as a wrong password.
 - There is no sign-up. Accounts are created on the server host, against the server's database:
 
   ```sh
-  ton618-server password-user create --username alice [--email alice@example.com]   # prints a random password once
-  ton618-server password-user reset --username alice [--password-stdin]               # new password, ends all sessions
-  ton618-server password-user disable --username alice                                # or enable
-  ton618-server password-user list
+  galaxia-server password-user create --username alice [--email alice@example.com]   # prints a random password once
+  galaxia-server password-user reset --username alice [--password-stdin]               # new password, ends all sessions
+  galaxia-server password-user disable --username alice                                # or enable
+  galaxia-server password-user list
   ```
 
   A signed-in user changes their own password under Settings → Account (their other sessions end).
@@ -105,30 +105,30 @@ workspace), `out-of-credits` (Free, $0) and `invited` (pending invitation to Moc
 
 | Setting | Meaning |
 | --- | --- |
-| `TON618_DEV_AUTH=1` | Mounts `/api/dev/auth/*` (`personas`, `login`, `reset-onboarding`, `logout-all-mock`, `mock-data`). |
+| `GALAXIA_DEV_AUTH=1` | Mounts `/api/dev/auth/*` (`personas`, `login`, `reset-onboarding`, `logout-all-mock`, `mock-data`). |
 | `DEV_MOCK_ADDR`, `DEV_MOCK_DATABASE_URL`, `DEV_MOCK_WEB_PORT` | Make variables (defaults `127.0.0.1:8628`, `…/ton618_dev`, `5179`); `DATABASE_URL` overrides the database. |
-| `TON618_DEV_MOCK=1` | Vite only: proxy to `TON618_API_TARGET` (default `http://127.0.0.1:8628`) without the local secret. |
+| `GALAXIA_DEV_MOCK=1` | Vite only: proxy to `GALAXIA_API_TARGET` (default `http://127.0.0.1:8628`) without the local secret. |
 
 Mock sign-in is strictly separated from real auth:
 
-- **Startup guard.** With `TON618_DEV_AUTH=1` the server exits (status 2) unless
-  `TON618_AUTH_MODE=jwt`, `TON618_ADDR` binds a loopback address, `TON618_PUBLIC_URL` (if set)
-  is a loopback URL, `TON618_ENV` is not `production`, and the database is not the live `ton618`
+- **Startup guard.** With `GALAXIA_DEV_AUTH=1` the server exits (status 2) unless
+  `GALAXIA_AUTH_MODE=jwt`, `GALAXIA_ADDR` binds a loopback address, `GALAXIA_PUBLIC_URL` (if set)
+  is a loopback URL, `GALAXIA_ENV` is not `production`, and the database is not the live `ton618`
   database. Machines are switched off on this server (its reconciler would otherwise reap the
   live server's containers on the shared Docker daemon).
 - **Off means gone.** Without dev auth every `/api/dev/*` path is 404 (and always on the machine
   listener), and the auth resolver rejects mock sessions and mock users' API keys with 401, so a
   database that once held mock data can never be signed into with it.
-- **Reserved identities.** Mock users always have an `@mock.ton618.test` email (`.test` is
+- **Reserved identities.** Mock users always have an `@mock.galaxia.test` email (`.test` is
   reserved; any requested email is rewritten into it), `users.is_mock`, and only
   `mock_github` / `mock_google` / `mock_email` identities. Migration `020` enforces this in the
   database: a mock user cannot get a real identity or a GitHub link, and no user can move into
   or out of the mock domain. Real GitHub, Google and email sign-in refuse that domain.
-- **Own cookie.** Mock sessions use `ton618_mock_session` (`sessions.is_mock`), which servers
+- **Own cookie.** Mock sessions use `galaxia_mock_session` (`sessions.is_mock`), which servers
   without dev auth never read; browsers share cookies across ports, so the real
-  `ton618_session` is never overwritten.
+  `galaxia_session` is never overwritten.
 - **Visible.** `/api/auth/me` returns `isMock: true`, every response to a mock session carries
-  `X-Ton618-Mock-Session: 1`, and the app shows a **MOCK SESSION** marker.
+  `X-Galaxia-Mock-Session: 1`, and the app shows a **MOCK SESSION** marker.
 - **Disposable.** `DELETE /api/dev/auth/mock-data` (devtool → *Clear all mock data*) deletes every
   mock user and the workspaces they own; real rows are never touched.
 
@@ -144,26 +144,26 @@ To send live transactional OTP & workspace invite emails from `noreply@ton618.ai
 2. Create a least-privilege Cloudflare API token scoped **only** to `Account → Email Sending → Edit`.
 3. Export:
    ```bash
-   export TON618_EMAIL_PROVIDER=cf_email
-   export TON618_EMAIL_FROM=noreply@ton618.ai-skills.sh
-   export TON618_CF_EMAIL_ACCOUNT_ID=587c03d9e8e4bfd3f69f492700086cf7
-   export TON618_CF_EMAIL_API_TOKEN="<scoped-email-token>"
+   export GALAXIA_EMAIL_PROVIDER=cf_email
+   export GALAXIA_EMAIL_FROM=noreply@ton618.ai-skills.sh
+   export GALAXIA_CF_EMAIL_ACCOUNT_ID=587c03d9e8e4bfd3f69f492700086cf7
+   export GALAXIA_CF_EMAIL_API_TOKEN="<scoped-email-token>"
    ```
-   (Resend `TON618_EMAIL_PROVIDER=resend` + `RESEND_API_KEY` and generic SMTP `TON618_EMAIL_PROVIDER=smtp` are also supported.)
+   (Resend `GALAXIA_EMAIL_PROVIDER=resend` + `RESEND_API_KEY` and generic SMTP `GALAXIA_EMAIL_PROVIDER=smtp` are also supported.)
 
 ## 3. Platform Official Magpie vs Personal Desktop Relay
 
 - **Platform Official Gateway (`/gateway/official/v1/*`)**:
-  - Backed by headless Magpie (`docker compose --profile platform-magpie up -d` or `TON618_OFFICIAL_UPSTREAM_URL` + `TON618_OFFICIAL_UPSTREAM_KEY`).
+  - Backed by headless Magpie (`docker compose --profile platform-magpie up -d` or `GALAXIA_OFFICIAL_UPSTREAM_URL` + `GALAXIA_OFFICIAL_UPSTREAM_KEY`).
   - Imports platform Codex / Grok / OpenCode quotas; all calls are metered and billed to workspace credits (`included_model` → `balance`).
-  - **Turning Official off (`TON618_OFFICIAL_ROUTES=off`)**, for a server with no Official gateway whose members run only on their own subscriptions, API keys or Magpie. The server stops listing the Official provider and catalog in every models/providers API (`/api/models`, `/api/bootstrap`, `ton models`), `/gateway/official/*` returns 404, and Official is refused as a route with `official_unavailable` ("Official models are not offered on this server"): thread, captain, project and preference picks, and turns of older threads still on Official. Inherited Official defaults (project, captain crew config, saved default model, favorites) are dropped, so new threads fall back to the first runnable model. `/api/gateway/status` reports `officialOff: true`, and the web app hides the Official gateway card and the Official API section. Unset (default) keeps Official as before.
+  - **Turning Official off (`GALAXIA_OFFICIAL_ROUTES=off`)**, for a server with no Official gateway whose members run only on their own subscriptions, API keys or Magpie. The server stops listing the Official provider and catalog in every models/providers API (`/api/models`, `/api/bootstrap`, `galaxia models`), `/gateway/official/*` returns 404, and Official is refused as a route with `official_unavailable` ("Official models are not offered on this server"): thread, captain, project and preference picks, and turns of older threads still on Official. Inherited Official defaults (project, captain crew config, saved default model, favorites) are dropped, so new threads fall back to the first runnable model. `/api/gateway/status` reports `officialOff: true`, and the web app hides the Official gateway card and the Official API section. Unset (default) keeps Official as before.
 - **Personal Local Magpie Relay (`/gateway/r/magpie/v1/*`)**:
   - **Desktop only** (`$0` platform fee, strictly owner-only — never accessible to teammates or other workspaces).
-  - Signed-in TON 618 Desktop automatically enrolls via `POST /api/devices/enroll` and streams local `127.0.0.1:3425` Magpie responses over `/ws/nodes` with chunked SSE framing.
+  - Signed-in Galaxia Desktop automatically enrolls via `POST /api/devices/enroll` and streams local `127.0.0.1:3425` Magpie responses over `/ws/nodes` with chunked SSE framing.
 
 ## 4. Stripe Billing (Optional)
 
-Without Stripe keys, self-serve checkout grants nothing: `POST /api/billing/checkout/{credits,plan}` returns `503 billing_unavailable` (moving to Free still works) and Settings → Billing / `FundingSheet` show a "Payments aren't set up yet" notice. For local development only, `TON618_BILLING_INSTANT_TOPUP=1` grants immediately; the server ignores it when `TON618_ENV=production`, `TON618_ADDR` binds beyond loopback or `TON618_PUBLIC_URL` is not loopback. Manual grants are operator-only (`/api/admin/billing/*`; jwt mode: `TON618_OFFICIAL_OWNER_USER_ID`). To enable live Stripe Checkout, Billing Portal, and Webhooks:
+Without Stripe keys, self-serve checkout grants nothing: `POST /api/billing/checkout/{credits,plan}` returns `503 billing_unavailable` (moving to Free still works) and Settings → Billing / `FundingSheet` show a "Payments aren't set up yet" notice. For local development only, `GALAXIA_BILLING_INSTANT_TOPUP=1` grants immediately; the server ignores it when `GALAXIA_ENV=production`, `GALAXIA_ADDR` binds beyond loopback or `GALAXIA_PUBLIC_URL` is not loopback. Manual grants are operator-only (`/api/admin/billing/*`; jwt mode: `GALAXIA_OFFICIAL_OWNER_USER_ID`). To enable live Stripe Checkout, Billing Portal, and Webhooks:
 
 ```bash
 export STRIPE_SECRET_KEY="sk_live_..."

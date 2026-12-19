@@ -4,7 +4,7 @@ export const WORKTREE_GROUP_COMMAND: HelpCommand = {
   name: 'worktree',
   description:
     'List, create, switch, and remove git worktrees; move a thread onto a branch or isolated worktree',
-  usageText: 'ton worktree <list|current|create|switch|rm> [...args] [options]',
+  usageText: 'galaxia worktree <list|current|create|switch|rm> [...args] [options]',
   subcommands: [
     ['worktree list', 'Worktrees of the repo with branch, HEAD, flags, and the threads in each'],
     ['worktree current', 'Where this thread (or $PWD) sits: branch, worktree, repo root, dirty'],
@@ -15,12 +15,12 @@ export const WORKTREE_GROUP_COMMAND: HelpCommand = {
   ],
   optionGroups: [
     {
-      title: 'Context (default: the calling thread, $TON618_THREAD_ID)',
+      title: 'Context (default: the calling thread, $GALAXIA_THREAD_ID)',
       options: [
-        ['--thread <id|me>', 'Thread whose effective cwd selects the repo ("me" = $TON618_THREAD_ID)'],
+        ['--thread <id|me>', 'Thread whose effective cwd selects the repo ("me" = $GALAXIA_THREAD_ID)'],
         ['--project <id>', 'Project ID, slug, or name (its target + cwd)'],
         ['--target <id>', 'Execution target ID or name (with --cwd)'],
-        ['--cwd <path>', 'Repository directory on the target (alone: $TON618_TARGET_ID or default target)'],
+        ['--cwd <path>', 'Repository directory on the target (alone: $GALAXIA_TARGET_ID or default target)'],
       ],
     },
     {
@@ -39,25 +39,25 @@ export const WORKTREE_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Inside an agent thread',
       examples: [
-        ['ton wt current', 'Show your branch, effective cwd, worktree, and dirty state.'],
-        ['ton wt create feat/login --base main', 'Move yourself to an isolated worktree for feat/login, then `cd` to the printed path for this turn.'],
-        ['ton wt list', 'See every worktree of your repo and which threads run in each.'],
-        ['ton wt switch fix/typo', 'Switch your checkout to fix/typo in place (or join its existing worktree).'],
+        ['galaxia wt current', 'Show your branch, effective cwd, worktree, and dirty state.'],
+        ['galaxia wt create feat/login --base main', 'Move yourself to an isolated worktree for feat/login, then `cd` to the printed path for this turn.'],
+        ['galaxia wt list', 'See every worktree of your repo and which threads run in each.'],
+        ['galaxia wt switch fix/typo', 'Switch your checkout to fix/typo in place (or join its existing worktree).'],
       ],
     },
     {
       title: 'Bots & scripts',
       examples: [
-        ['ton wt create feat/api --thread 2e12067d', 'Give a crew thread its own worktree; its next turn starts there.'],
-        ['ton wt list --project ton618', 'Worktrees of a registered project.'],
-        ['ton wt create spike/x --target local-target --cwd ~/dev/repo --no-switch', 'Add a worktree without any thread.'],
-        ['ton wt rm feat/api', 'Remove the worktree checked out on feat/api.'],
+        ['galaxia wt create feat/api --thread 2e12067d', 'Give a crew thread its own worktree; its next turn starts there.'],
+        ['galaxia wt list --project galaxia', 'Worktrees of a registered project.'],
+        ['galaxia wt create spike/x --target local-target --cwd ~/dev/repo --no-switch', 'Add a worktree without any thread.'],
+        ['galaxia wt rm feat/api', 'Remove the worktree checked out on feat/api.'],
       ],
     },
   ],
   options: [],
   notes: [
-    'Aliases: "wt", "worktrees". Without a context flag, $TON618_THREAD_ID is used.',
+    'Aliases: "wt", "worktrees". Without a context flag, $GALAXIA_THREAD_ID is used.',
     'Moving a thread takes effect from its next turn; the agent running now should `cd` to the new path.',
     '`current` outside a thread inspects $PWD with the local git binary.',
   ],

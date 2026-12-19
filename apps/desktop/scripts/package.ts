@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { deepLinkSchemesFor } from "../src/main/security";
 import { profileProblems, updateFeedUrl, type DesktopProfile } from "../src/shared/profile";
 
 const here = resolve(dirname(new URL(import.meta.url).pathname), "..");
@@ -61,7 +62,8 @@ const cfg: Record<string, any> = {
   // Absolute paths: the generated config lives outside this folder.
   beforePack: resolve(here, base.beforePack ?? "./scripts/mac-update-floor.cjs"),
   extraMetadata: { productName: profile.productName, ...(version ? { version } : {}) },
-  protocols: profile.protocol ? [{ name: profile.productName, schemes: [profile.protocol] }] : [],
+  // The public galaxia build also registers the pre-rename ton618:// scheme (TON-187).
+  protocols: profile.protocol ? [{ name: profile.productName, schemes: deepLinkSchemesFor(profile.protocol) }] : [],
   mac: { ...base.mac, artifactName: `${prefix}-\${version}-mac-\${arch}.\${ext}` },
   dmg: { ...base.dmg, artifactName: `${prefix}-\${version}-mac-\${arch}.\${ext}` },
   linux: {

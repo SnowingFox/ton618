@@ -25,7 +25,7 @@ import {
   ADMIN_ONLY_HINT,
   type ProviderConfig,
   type QuotaWindow,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -49,7 +49,7 @@ import {
   toast,
   ModelName,
   buttonVariants,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
   AddConnectionSheet,

@@ -1,13 +1,13 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
-import type { ChatBlock, TurnAttachment } from "@ton618/core";
+import type { ChatBlock, TurnAttachment } from "@galaxia/core";
 import {
   TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { queuedForCheckoutHint } from "./checkout-status-model";
 import { InlineHighlightedText } from "./turn-view";
 

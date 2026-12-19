@@ -1,8 +1,8 @@
 -- 054_password_accounts.sql (TON-189): username + password sign-in, a testing convenience.
 --
--- Only used when the server runs with TON618_PASSWORD_SIGNIN=1 (off by default, off on the
+-- Only used when the server runs with GALAXIA_PASSWORD_SIGNIN=1 (off by default, off on the
 -- public hosted server). Accounts are created by whoever runs the server
--- (`ton618-server password-user create`); there is no self sign-up. The hash is an argon2id
+-- (`galaxia-server password-user create`); there is no self sign-up. The hash is an argon2id
 -- PHC string; the plain password is never stored or logged. disabled_at stops sign-in without
 -- deleting the user or their data.
 CREATE TABLE IF NOT EXISTS password_accounts (

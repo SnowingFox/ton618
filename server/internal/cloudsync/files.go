@@ -50,7 +50,7 @@ func Policy() Limits {
 // PolicyFrom reads folder upload caps using getenv (for deterministic tests).
 func PolicyFrom(getenv func(string) string) Limits {
 	get := func(k string, d int64) int64 {
-		if n, err := strconv.ParseInt(strings.TrimSpace(getenv("TON618_CLOUD_FOLDER_MAX_"+k)), 10, 64); err == nil && n > 0 {
+		if n, err := strconv.ParseInt(strings.TrimSpace(getenv("GALAXIA_CLOUD_FOLDER_MAX_"+k)), 10, 64); err == nil && n > 0 {
 			return n
 		}
 		return d
@@ -175,7 +175,7 @@ func secret(p string) bool {
 		// Secret directories and exact config/credential files anywhere in the path.
 		switch part {
 		case ".npmrc", ".netrc", ".pypirc", ".git-credentials",
-			".ssh", ".aws", ".gnupg", ".kube", ".docker", ".ton618", ".claude", ".codex",
+			".ssh", ".aws", ".gnupg", ".kube", ".docker", ".galaxia", ".ton618", ".claude", ".codex",
 			"auth.json", "secrets.json", "credentials", ".credentials",
 			"credentials.json", ".credentials.json",
 			"service-account.json", "application_default_credentials.json":
@@ -291,9 +291,9 @@ func (g git) run(input []byte, args ...string) (string, error) {
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_LITERAL_PATHSPECS=1",
 		"GIT_TERMINAL_PROMPT=0",
-		"GIT_AUTHOR_NAME=ton618",
+		"GIT_AUTHOR_NAME=galaxia",
 		"GIT_AUTHOR_EMAIL=noreply@ton618.dev",
-		"GIT_COMMITTER_NAME=ton618",
+		"GIT_COMMITTER_NAME=galaxia",
 		"GIT_COMMITTER_EMAIL=noreply@ton618.dev",
 	}, g.env...)
 	cmd.Stdin = bytes.NewReader(input)
@@ -391,9 +391,12 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 	}
 	g.env = []string{"GIT_DIR=" + tmp, "GIT_WORK_TREE=" + dir}
 	args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
-	// Optional root .ton618ignore (applied before defaults; secrets are still unconditionally denied below).
-	if st, err := os.Lstat(filepath.Join(dir, ".ton618ignore")); err == nil && st.Mode().IsRegular() {
-		args = append(args, "--exclude-from="+filepath.Join(dir, ".ton618ignore"))
+	// Optional root .galaxiaignore (and pre-rename .ton618ignore, TON-187; applied before defaults;
+	// secrets are still unconditionally denied below).
+	for _, name := range []string{".galaxiaignore", ".ton618ignore"} {
+		if st, err := os.Lstat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+			args = append(args, "--exclude-from="+filepath.Join(dir, name))
+		}
 	}
 	for _, pat := range defaultIgnorePatterns {
 		args = append(args, "--exclude="+pat)

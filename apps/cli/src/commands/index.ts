@@ -1,5 +1,5 @@
 import type { CAC } from 'cac';
-import type { TonCommandRuntime } from '../runtime';
+import type { GalaxiaCommandRuntime } from '../runtime';
 import { registerAdminCommand } from './admin';
 import { registerApiKeysCommands } from './api-keys';
 import { registerBillingCommand } from './billing';
@@ -32,10 +32,10 @@ import { registerThreadsCommand } from './threads';
 import { registerUpdateCommand } from './update';
 import { registerWorktreeCommand } from './worktree';
 
-/** Register all top-level `ton` CLI commands on the cac instance. */
+/** Register all top-level `galaxia` CLI commands on the cac instance. */
 export const registerCoreCommands = (
   cli: CAC,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): void => {
   registerHelpCommand(cli, runtime);
   registerLoginCommands(cli, runtime);

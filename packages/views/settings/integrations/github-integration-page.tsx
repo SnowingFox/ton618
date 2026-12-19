@@ -23,7 +23,7 @@ import {
   type GitHubIntegration,
   type GitHubIntegrationInstallation,
   type GitHubIntegrationRepo,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   Collapsible,
@@ -41,7 +41,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import { useNavigation } from "../../navigation";
 import { defaultManifestBaseUrl, submitManifestForm } from "../github-model";
 import { IntegrationIconTile, IntegrationStatusPill } from "./integration-row";
@@ -208,7 +208,7 @@ function AccountSection({ data }: { data: GitHubIntegration }): React.JSX.Elemen
                 })
               }
             >
-              <span className={disconnect.isPending ? "ton-shimmer" : undefined}>Disconnect</span>
+              <span className={disconnect.isPending ? "galaxia-shimmer" : undefined}>Disconnect</span>
             </Button>
           ) : (
             <Button size="xs" variant="outline" disabled={pending} onClick={() => open({ intent: "connect" })}>
@@ -241,12 +241,12 @@ function WorkspaceAppSection({
   return (
     <SettingsSection
       title="Workspace app"
-      description="Accounts and repositories this workspace can reach through the TON 618 GitHub App."
+      description="Accounts and repositories this workspace can reach through the Galaxia GitHub App."
       action={
         installations.length > 0 ? (
           <Button size="xs" variant="ghost" disabled={syncing} onClick={onSync}>
             <RefreshCw className="size-3.5" />
-            <span className={syncing ? "ton-shimmer" : undefined}>Refresh</span>
+            <span className={syncing ? "galaxia-shimmer" : undefined}>Refresh</span>
           </Button>
         ) : undefined
       }
@@ -259,10 +259,10 @@ function WorkspaceAppSection({
             </IntegrationIconTile>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-label font-medium text-foreground">
-                Install the {data.appName && data.appSource === "manifest" ? data.appName : "TON 618"} GitHub App
+                Install the {data.appName && data.appSource === "manifest" ? data.appName : "Galaxia"} GitHub App
               </span>
               <span className="truncate text-caption text-muted-foreground-2">
-                You choose which repositories TON 618 can reach
+                You choose which repositories Galaxia can reach
               </span>
             </div>
             <Button size="xs" variant="outline" disabled={installing} onClick={() => open({ intent: "install" })}>
@@ -281,7 +281,7 @@ function WorkspaceAppSection({
                 <span>Install on another account</span>
               </Button>
               {syncing && (
-                <span className="ml-auto text-micro text-muted-foreground-2 ton-shimmer">Checking GitHub…</span>
+                <span className="ml-auto text-micro text-muted-foreground-2 galaxia-shimmer">Checking GitHub…</span>
               )}
             </div>
           </>
@@ -485,7 +485,7 @@ function NotConfigured({ data }: { data: GitHubIntegration }): React.JSX.Element
             <span className="text-label font-medium text-foreground">GitHub App isn't configured on this server</span>
             <span className="text-caption text-muted-foreground-2">
               {data.canManage
-                ? "Set TON618_GITHUB_APP_* on the server, or register an app for this server below."
+                ? "Set GALAXIA_GITHUB_APP_* on the server, or register an app for this server below."
                 : "Ask a workspace owner or admin to set up the GitHub App."}
             </span>
           </div>
@@ -500,7 +500,7 @@ function NotConfigured({ data }: { data: GitHubIntegration }): React.JSX.Element
   );
 }
 
-/** Owners/admins on a server without TON618_GITHUB_APP_*: register an app via the manifest flow. */
+/** Owners/admins on a server without GALAXIA_GITHUB_APP_*: register an app via the manifest flow. */
 function SelfHostAppDisclosure(): React.JSX.Element {
   const create = useCreateGitHubAppManifest();
   const [open, setOpen] = React.useState(false);
@@ -528,7 +528,7 @@ function SelfHostAppDisclosure(): React.JSX.Element {
           <div className="flex flex-col gap-3 px-4 py-3">
             <p className="text-caption text-muted-foreground-2">
               Register a GitHub App owned by you for this server. GitHub asks you to confirm, then
-              returns here. Or run <code className="font-mono">ton github-app create</code>.
+              returns here. Or run <code className="font-mono">galaxia github-app create</code>.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-2 text-micro text-muted-foreground-2">
@@ -569,7 +569,7 @@ function GitHubIntegrationSkeleton(): React.JSX.Element {
       </SettingsSection>
       <SettingsSection
         title="Workspace app"
-        description="Accounts and repositories this workspace can reach through the TON 618 GitHub App."
+        description="Accounts and repositories this workspace can reach through the Galaxia GitHub App."
       >
         <SettingsCard>
           <div className="flex min-h-16 items-center gap-3 px-4 py-3" aria-hidden="true">

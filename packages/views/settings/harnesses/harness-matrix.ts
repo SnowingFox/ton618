@@ -4,7 +4,7 @@ import type {
   HarnessId,
   HarnessProbeInfo,
   QuotaAuthState,
-} from "@ton618/core";
+} from "@galaxia/core";
 
 /** How long a failed install keeps showing in the matrix before the cell falls back to "missing". */
 export const FAILED_JOB_TTL_MS = 10 * 60_000;

@@ -1,4 +1,4 @@
-import type { BotFilesResponse, BotMemory } from '@ton618/core/protocol';
+import type { BotFilesResponse, BotMemory } from '@galaxia/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -7,7 +7,7 @@ import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
   type GlobalCliOptions,
-  type TonCommandRuntime,
+  type GalaxiaCommandRuntime,
 } from '../runtime';
 import { formatBytes, renderTable } from '../ui/format';
 import { readTextFile } from './captains';
@@ -17,10 +17,10 @@ export type BotCommandOptions = GlobalCliOptions & {
   setFile?: string;
 };
 
-/** The bot this command is about: `--bot`, else `$TON618_BOT_ID` / `$TON618_CAPTAIN_ID` / `--captain`. */
+/** The bot this command is about: `--bot`, else `$GALAXIA_BOT_ID` / `$GALAXIA_CAPTAIN_ID` / `--captain`. */
 const resolveBotId = (
   options: BotCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<string> =>
   resolveCaptainRef(
     runtime.createClient(options),
@@ -30,7 +30,7 @@ const resolveBotId = (
     options
   );
 
-/** Text for `ton bot memory`: MEMORY.md, then the memory/ notes it keeps details in. */
+/** Text for `galaxia bot memory`: MEMORY.md, then the memory/ notes it keeps details in. */
 export const formatBotMemoryText = (
   memory: BotMemory,
   colorize: boolean
@@ -58,7 +58,7 @@ export const formatBotMemoryText = (
   return lines.join('\n');
 };
 
-/** Text for `ton bot files`: table of workspace files inside the bot's home folder. */
+/** Text for `galaxia bot files`: table of workspace files inside the bot's home folder. */
 export const formatBotFilesText = (
   res: BotFilesResponse,
   colorize: boolean
@@ -88,10 +88,10 @@ const runBotMarkdownFileSubcommand = async (
   filePath: string,
   rest: string[],
   options: BotCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const client = runtime.createClient(options);
-  const by = runtime.env.TON618_THREAD_ID?.trim() || undefined;
+  const by = runtime.env.GALAXIA_THREAD_ID?.trim() || undefined;
   const botId = await resolveBotId(options, runtime);
 
   if (options.setFile) {
@@ -111,7 +111,7 @@ const runBotMarkdownFileSubcommand = async (
 
   if (rest.length > 0) {
     throw new SilentError(
-      `Usage: ton bot ${subcommand} [--set-file <path>]  (pass the new ${filePath} as a file, not inline text)`
+      `Usage: galaxia bot ${subcommand} [--set-file <path>]  (pass the new ${filePath} as a file, not inline text)`
     );
   }
 
@@ -127,11 +127,11 @@ const runBotMarkdownFileSubcommand = async (
 export const runBotCommand = async (
   args: string[],
   options: BotCommandOptions,
-  runtime: TonCommandRuntime
+  runtime: GalaxiaCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
   const client = runtime.createClient(options);
-  const by = runtime.env.TON618_THREAD_ID?.trim() || undefined;
+  const by = runtime.env.GALAXIA_THREAD_ID?.trim() || undefined;
 
   switch (subcommand) {
     case 'soul': {
@@ -151,7 +151,7 @@ export const runBotCommand = async (
       }
       if (rest.length > 0) {
         throw new SilentError(
-          'Usage: ton bot soul [--set-file <path>]  (pass the new SOUL.md as a file, not inline text)'
+          'Usage: galaxia bot soul [--set-file <path>]  (pass the new SOUL.md as a file, not inline text)'
         );
       }
       const soul = await client.getBotSoul(botId);
@@ -180,12 +180,12 @@ export const runBotCommand = async (
       }
       if (action !== 'add') {
         throw new SilentError(
-          `Unknown bot memory action "${action}". Usage: ton bot memory [add "<fact>"]`
+          `Unknown bot memory action "${action}". Usage: galaxia bot memory [add "<fact>"]`
         );
       }
       const fact = factWords.join(' ').trim();
       if (!fact) {
-        throw new SilentError('Usage: ton bot memory add "<fact>"');
+        throw new SilentError('Usage: galaxia bot memory add "<fact>"');
       }
       const memory = await client.addBotMemory(botId, fact, { by });
       if (isJsonMode(options)) {
@@ -235,22 +235,22 @@ export const runBotCommand = async (
 
     case undefined:
       throw new SilentError(
-        'Usage: ton bot <soul|memory|crew-rules|notes|files> [...]  (bot id: --bot <id>, $TON618_BOT_ID or $TON618_CAPTAIN_ID)'
+        'Usage: galaxia bot <soul|memory|crew-rules|notes|files> [...]  (bot id: --bot <id>, $GALAXIA_BOT_ID or $GALAXIA_CAPTAIN_ID)'
       );
 
     default:
       throw new SilentError(
-        `Unknown bot subcommand "${subcommand}". Usage: ton bot <soul|memory|crew-rules|notes|files>; for the list of bots use ton bots.`
+        `Unknown bot subcommand "${subcommand}". Usage: galaxia bot <soul|memory|crew-rules|notes|files>; for the list of bots use galaxia bots.`
       );
   }
 };
 
-/** `ton bot soul|memory|crew-rules|notes|files`: the calling bot's (or `--bot <id>`'s) workspace files. */
-export const registerBotCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+/** `galaxia bot soul|memory|crew-rules|notes|files`: the calling bot's (or `--bot <id>`'s) workspace files. */
+export const registerBotCommand = (cli: CAC, runtime: GalaxiaCommandRuntime) => {
   cli
     .command('bot [...args]', "Read or update a bot's workspace files (SOUL.md, MEMORY.md, CREW.md, NOTES.md)")
-    .usage('ton bot <soul|memory|crew-rules|notes|files> [...args] [--bot <id>]')
-    .option('--bot <id>', 'Bot ID, prefix or name (default: $TON618_BOT_ID / $TON618_CAPTAIN_ID)')
+    .usage('galaxia bot <soul|memory|crew-rules|notes|files> [...args] [--bot <id>]')
+    .option('--bot <id>', 'Bot ID, prefix or name (default: $GALAXIA_BOT_ID / $GALAXIA_CAPTAIN_ID)')
     .option('--set-file <path>', 'Replace SOUL.md, CREW.md, or NOTES.md with this file ("-" reads stdin)')
     .action((args: string[] | undefined, options: BotCommandOptions) =>
       runBotCommand((args ?? []).map(String), options, runtime)

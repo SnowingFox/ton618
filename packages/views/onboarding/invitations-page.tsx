@@ -8,7 +8,7 @@ import {
   useDeclineInvitation,
   useLogout,
   usePendingInvitations,
-} from "@ton618/core";
+} from "@galaxia/core";
 import {
   Button,
   DotGridLoader,
@@ -17,7 +17,7 @@ import {
   Skeleton,
   cn,
   toast,
-} from "@ton618/ui";
+} from "@galaxia/ui";
 import {
   BARE_PANEL_CLASS,
   BareRouteBackdrop,
@@ -25,7 +25,7 @@ import {
   StepHeader,
 } from "./bare-route-chrome";
 
-export const DISMISSED_INVITES_STORAGE_KEY = "ton618.dismissedInvites";
+export const DISMISSED_INVITES_STORAGE_KEY = "galaxia.dismissedInvites";
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);

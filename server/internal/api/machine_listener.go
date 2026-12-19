@@ -11,7 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 )
 
-// MachineHandler serves the machine-facing listener (TON618_MACHINE_ADDR). Cloud machines are
+// MachineHandler serves the machine-facing listener (GALAXIA_MACHINE_ADDR). Cloud machines are
 // untrusted: they hold only their node token and per-turn tokens, so this listener
 //   - serves only what machines need: /ws/nodes, /gateway/* and /api/*; every other path
 //     (the SPA, /ws/threads, /ws/events, device pairing) is 404;
@@ -80,7 +80,7 @@ func isRelayPath(p string) bool {
 // allowMachineRelay admits a relay call on the machine listener only with a turn token of a
 // magpie route or an API key with the gateway scope (writes 401/403 otherwise). The relay is
 // not metered, so official and BYOK turn tokens are refused (they use the metered
-// /gateway/official and /gateway/r/{routeId}), and so are route-less turn tokens (the `ton`
+// /gateway/official and /gateway/r/{routeId}), and so are route-less turn tokens (the `galaxia`
 // CLI credential).
 func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool {
 	tok := auth.BearerToken(r)

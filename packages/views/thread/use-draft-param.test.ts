@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { useComposerStore } from "@ton618/core";
+import { useComposerStore } from "@galaxia/core";
 import { applyDraftParam } from "./use-draft-param";
 
 describe("?draft= (outcome Edit in chat, review #13)", () => {

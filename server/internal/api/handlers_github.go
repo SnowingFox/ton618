@@ -227,7 +227,7 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 
 	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
-		writeError(w, http.StatusConflict, "github_app_missing", "Add "+owner+"/"+repo+" to the ton618 GitHub App to list its branches.")
+		writeError(w, http.StatusConflict, "github_app_missing", "Add "+owner+"/"+repo+" to the galaxia GitHub App to list its branches.")
 		return
 	}
 

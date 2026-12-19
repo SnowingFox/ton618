@@ -13,7 +13,7 @@ import {
   useWorkspaceStore,
   useAuthMe,
   type HarnessId,
-} from "@ton618/core";
+} from "@galaxia/core";
 import { formatRelativeTime } from "../common/format";
 import { formatPRLabel } from "../git/pr-refs";
 import { collectThreadTasks, getSubagentDisplayName } from "../thread/transcript-model";
@@ -103,7 +103,7 @@ export function useMentionEntities(src: MentionSources): {
       } satisfies MentionEntity;
     });
 
-    // A captain is named by its slug (`@captain:ton618`), falling back to its code: also when
+    // A captain is named by its slug (`@captain:galaxia`), falling back to its code: also when
     // two captains share a slug, so a token always names one captain.
     const slugCount = new Map<string, number>();
     for (const c of captains.data ?? []) {

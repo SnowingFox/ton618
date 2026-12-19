@@ -1,4 +1,4 @@
-import type { RelatedThreads } from '@ton618/core/protocol';
+import type { RelatedThreads } from '@galaxia/core/protocol';
 import type { CAC, Command } from 'cac';
 import { findHelpGroup } from './help';
 import { getCliVersion } from './help-data/root';
@@ -44,13 +44,13 @@ export type AgentContextCommand = {
 
 export type AgentContextSchema = {
   schemaVersion: number;
-  cli: 'ton';
+  cli: 'galaxia';
   version: string;
   usage: string;
-  /** One-line "Your setup" summary, present when run inside a bot ($TON618_BOT_ID). */
+  /** One-line "Your setup" summary, present when run inside a bot ($GALAXIA_BOT_ID). */
   setup?: string;
   /**
-   * Inside a thread ($TON618_THREAD_ID): the threads that matter to it (captain, fellow crew,
+   * Inside a thread ($GALAXIA_THREAD_ID): the threads that matter to it (captain, fellow crew,
    * same/parent/child issues, same branch), running first. Best effort; absent on error.
    */
   related?: AgentContextRelated;
@@ -73,9 +73,9 @@ export type AgentContextRelated = {
 };
 
 export const RELATED_HINT =
-  'Before duplicating work or touching the same files, check peers: `ton threads related`, then `ton threads peek <code>`; message one with `ton threads tell <code> "..."`.';
+  'Before duplicating work or touching the same files, check peers: `galaxia threads related`, then `galaxia threads peek <code>`; message one with `galaxia threads tell <code> "..."`.';
 
-/** The compact `related` section of `ton agent-context` built from the related-threads API. */
+/** The compact `related` section of `galaxia agent-context` built from the related-threads API. */
 export const toAgentContextRelated = (related: RelatedThreads): AgentContextRelated => ({
   hint: RELATED_HINT,
   thread: related.code || related.threadId,
@@ -153,7 +153,7 @@ const describeCommand = (command: Command): AgentContextCommand => {
       return {
         command: name ? `${command.name} ${name}` : command.name,
         name,
-        usage: `ton ${usage.trim()}`,
+        usage: `galaxia ${usage.trim()}`,
         description,
       };
     })
@@ -163,7 +163,7 @@ const describeCommand = (command: Command): AgentContextCommand => {
     command: command.name,
     aliases: [...command.aliasNames],
     description: help?.description || command.description,
-    usage: help?.usageText || command.usageText || `ton ${command.rawName}`,
+    usage: help?.usageText || command.usageText || `galaxia ${command.rawName}`,
     arguments: command.args.map((a) => ({
       name: a.value,
       required: a.required,
@@ -182,26 +182,26 @@ const describeCommand = (command: Command): AgentContextCommand => {
 };
 
 /**
- * One line telling a bot who and where it is, from the env ton618 exports into its shell:
- * `$TON618_BOT_ID`, `$TON618_PROJECT_ID` and, on a cloud machine, `$TON618_MACHINE_ID`.
+ * One line telling a bot who and where it is, from the env galaxia exports into its shell:
+ * `$GALAXIA_BOT_ID`, `$GALAXIA_PROJECT_ID` and, on a cloud machine, `$GALAXIA_MACHINE_ID`.
  * Undefined outside a bot.
  */
 export const agentSetupLine = (
   env: Record<string, string | undefined>
 ): string | undefined => {
-  const botId = env.TON618_BOT_ID?.trim();
+  const botId = env.GALAXIA_BOT_ID?.trim();
   if (!botId) return undefined;
-  const projectId = env.TON618_PROJECT_ID?.trim();
-  const machineId = env.TON618_MACHINE_ID?.trim();
+  const projectId = env.GALAXIA_PROJECT_ID?.trim();
+  const machineId = env.GALAXIA_MACHINE_ID?.trim();
   const where = machineId ? `, on cloud machine ${machineId}` : '';
   if (!projectId) {
-    return `Your setup: bot ${botId}, no project set${where}. Work only in the project your owner names; never infer it from what is on disk. Details: \`ton bots show\`.`;
+    return `Your setup: bot ${botId}, no project set${where}. Work only in the project your owner names; never infer it from what is on disk. Details: \`galaxia bots show\`.`;
   }
-  return `Your setup: bot ${botId}, project ${projectId}${where}. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (\`ton threads create --crew\`) default to this project. Details: \`ton bots show\`.`;
+  return `Your setup: bot ${botId}, project ${projectId}${where}. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (\`galaxia threads create --crew\`) default to this project. Details: \`galaxia bots show\`.`;
 };
 
 /**
- * Build the machine-readable schema of every registered `ton` command: cac supplies the
+ * Build the machine-readable schema of every registered `galaxia` command: cac supplies the
  * commands, aliases, arguments and flags that actually parse; help-data adds subcommands,
  * long descriptions, examples and notes. With `env` from inside a bot it also carries a
  * one-line `setup` summary.
@@ -218,9 +218,9 @@ export const buildAgentContext = (
   const setup = agentSetupLine(env);
   return {
     schemaVersion: AGENT_CONTEXT_SCHEMA_VERSION,
-    cli: 'ton',
+    cli: 'galaxia',
     version: getCliVersion(),
-    usage: 'ton <command> [...args] [flags]',
+    usage: 'galaxia <command> [...args] [flags]',
     ...(setup ? { setup } : {}),
     ...(related ? { related: toAgentContextRelated(related) } : {}),
     globalFlags: cli.globalCommand.options

@@ -1,4 +1,4 @@
-import type { BranchList, Thread, WorktreeInfo } from "@ton618/core";
+import type { BranchList, Thread, WorktreeInfo } from "@galaxia/core";
 
 export interface BranchWorktreeItem {
   /** Branch name (e.g. `feat/worktree-ux`). */
