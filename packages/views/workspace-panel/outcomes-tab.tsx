@@ -278,7 +278,7 @@ export interface OutcomeDecision {
   key: string;
   code: string;
   title: string;
-  kind: "track" | "budget" | "paused" | "complete";
+  kind: "approve" | "track" | "budget" | "paused" | "complete";
   /** The decision's card in the captain's chat, when known (Needs you scrolls to it). */
   card?: { threadId: string; turnId: string };
 }
@@ -286,7 +286,7 @@ export interface OutcomeDecision {
 /** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
 export function useOutcomeDecisions(captainId: string): OutcomeDecision[] {
   // status=all (everything but dismissed): `open` leaves out `proposed`, and a proposal is
-  // exactly what the owner must answer (Track goal / Dismiss).
+  // exactly what the owner must answer (Approve goal / Dismiss).
   const query = useOutcomes({ captainId, status: "all" }, { enabled: Boolean(captainId) });
   return React.useMemo(() => outcomeDecisions(query.data ?? []), [query.data]);
 }
@@ -296,12 +296,23 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
   const out: OutcomeDecision[] = [];
   for (const o of list) {
     if (o.canManage === false) continue;
-    if (o.status === "proposed") out.push({ key: `${o.id}:track`, code: o.code, title: `Track ${o.metric}?`, kind: "track" });
+    const approval = o.pendingApproval;
+    if (approval || o.status === "proposed") {
+      const cardThread = approval?.threadId || o.proposedThreadId;
+      const cardTurn = approval?.turnId || o.proposedTurnId;
+      out.push({
+        key: `${o.id}:approve`,
+        code: o.code,
+        title: `Approve goal: ${o.title || o.metric}`,
+        kind: "approve",
+        card: cardThread && cardTurn ? { threadId: cardThread, turnId: cardTurn } : undefined,
+      });
+    }
     const req = o.budget.pendingRequest;
     const card = req?.threadId && req.turnId ? { threadId: req.threadId, turnId: req.turnId } : undefined;
     if (o.status === "paused_budget") {
       out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
-    } else if (req) {
+    } else if (req && !approval) {
       out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
     if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });

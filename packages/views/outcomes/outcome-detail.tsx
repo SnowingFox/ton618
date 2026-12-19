@@ -8,10 +8,12 @@ import {
   CircleSlash,
   CircleX,
   Clock,
+  Cloud,
   FileText,
   Flag,
   GitBranch,
   Gauge,
+  Laptop,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -56,6 +58,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
+import { InlineCodeText, PendingOutcomeApprovalCard } from "./outcome-action-card";
 import { BudgetFigures, DecisionActions, DecisionNote, useBudgetDecision } from "./budget-decision";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
@@ -205,6 +208,16 @@ export function OutcomeDetailView({
             <BudgetRing leftFraction={budgetLeftFraction(outcome.budget)} level={level} size={13} />
             {level === "none" ? "No budget" : budgetChipLabel(outcome.budget)}
           </PropertyChip>
+          {(outcome.machineLabel || outcome.machine) && (
+            <PropertyChip>
+              {(outcome.machine ?? "").toLowerCase().startsWith("local") ? (
+                <Laptop className="text-muted-foreground-2" />
+              ) : (
+                <Cloud className="text-muted-foreground-2" />
+              )}
+              <span className="truncate">{outcome.machineLabel || outcome.machine}</span>
+            </PropertyChip>
+          )}
         </div>
         {inlineActions && canManage && onAction && (
           <OutcomeHeaderActions outcome={outcome} onAction={onAction} pending={pendingAction} />
@@ -279,6 +292,12 @@ export function OutcomeDetailView({
               </span>
             </Figure>
           </div>
+          {outcome.proof && (
+            <div data-slot="outcome-proof" className="flex items-baseline gap-3 border-t-[0.5px] border-border-1 pt-3 text-caption">
+              <span className="shrink-0 text-muted-foreground-2">Proof</span>
+              <InlineCodeText text={outcome.proof} className="min-w-0 leading-[1.45] text-foreground" />
+            </div>
+          )}
         </div>
       </section>
 
@@ -584,10 +603,20 @@ export function OutcomeDecisionCards({
   pending: OutcomeDetailAction | null;
 }): React.JSX.Element | null {
   const cards: React.ReactNode[] = [];
+  if (outcome.pendingApproval) {
+    cards.push(
+      <PendingOutcomeApprovalCard
+        key="approve"
+        outcome={outcome}
+        approval={outcome.pendingApproval}
+        className="max-w-none"
+      />,
+    );
+  }
   const req = outcome.budget.pendingRequest;
-  if (req) {
+  if (req && !outcome.pendingApproval) {
     cards.push(<BudgetRequestRow key="budget" outcome={outcome} ask={req} />);
-  } else if (outcome.status === "paused_budget") {
+  } else if (outcome.status === "paused_budget" && !outcome.pendingApproval) {
     cards.push(
       <DecisionCallout
         key="paused"

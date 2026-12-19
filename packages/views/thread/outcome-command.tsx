@@ -82,7 +82,7 @@ export function OutcomeCommandStatus({
           <span className="font-mono tabular-nums">{outcome.code}</span> · {outcome.metric}
         </AppLink>
       ) : (
-        <span className="truncate">Outcome · {who} will propose a metric</span>
+        <span className="truncate">Outcome · {who} will research and propose a goal</span>
       )}
     </span>
   );

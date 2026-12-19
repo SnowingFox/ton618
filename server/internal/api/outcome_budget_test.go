@@ -163,6 +163,7 @@ func TestOutcomeTurnMayWrite(t *testing.T) {
 		}
 	}
 	refused := []struct{ method, path string }{
+		{"POST", "/api/outcomes/OC-1/approve"},
 		{"POST", "/api/outcomes/OC-1/track"},
 		{"POST", "/api/outcomes/OC-1/dismiss"},
 		{"POST", "/api/outcomes/OC-1/pause"},

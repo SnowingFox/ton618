@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Automation } from "@ton618/core";
-import { cronProblem, cronToDraft, describeDraft, draftToCron, formatUsd, sameTriggers } from "./automation-model";
+import { cronProblem, cronToDraft, describeDraft, draftToCron, formatUsd, runStatusLabel, sameTriggers, triggerKindLabel } from "./automation-model";
 import {
   AUTOMATION_TEMPLATES,
   activeAutomationFilterKinds,
@@ -56,6 +56,12 @@ describe("schedule presets", () => {
   test("money", () => {
     expect(formatUsd(0)).toBe("$0");
     expect(formatUsd(6.18)).toBe("$6.18");
+  });
+
+  test("quota retry run labels (TON-226)", () => {
+    expect(runStatusLabel({ status: "failed", triggerKind: "schedule", retryAt: "2026-12-19T11:16:30Z" })).toBe("Retrying");
+    expect(runStatusLabel({ status: "failed", triggerKind: "schedule" })).toBe("Failed");
+    expect(triggerKindLabel("retry")).toBe("Retry");
   });
 });
 

@@ -332,6 +332,11 @@ func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, triggers []A
 	if tag.RowsAffected() == 0 {
 		return AutomationRecord{}, ErrNotFound
 	}
+	if !a.Enabled {
+		if _, err := tx.Exec(ctx, `UPDATE automation_runs SET retry_at = NULL WHERE automation_id = $1 AND retry_at IS NOT NULL`, a.ID); err != nil {
+			return AutomationRecord{}, err
+		}
+	}
 	if triggers != nil {
 		if err := replaceTriggers(ctx, tx, a.ID, triggers); err != nil {
 			return AutomationRecord{}, err
@@ -352,8 +357,11 @@ func (d *DB) SetAutomationStandingThread(ctx context.Context, id, threadID strin
 // DisableAutomation turns an automation off with a visible reason (the scheduler, when its
 // run-as user lost access).
 func (d *DB) DisableAutomation(ctx context.Context, id, reason string) error {
-	_, err := d.pool.Exec(ctx, `UPDATE automations SET enabled = FALSE, disabled_reason = $2, updated_at = NOW() WHERE id = $1`, id, reason)
-	return err
+	if _, err := d.pool.Exec(ctx, `UPDATE automations SET enabled = FALSE, disabled_reason = $2, updated_at = NOW() WHERE id = $1`, id, reason); err != nil {
+		return err
+	}
+	_, _ = d.pool.Exec(ctx, `UPDATE automation_runs SET retry_at = NULL WHERE automation_id = $1 AND retry_at IS NOT NULL`, id)
+	return nil
 }
 
 // DeleteAutomation deletes an automation (triggers, runs and its wake-ups cascade).
@@ -448,11 +456,21 @@ type AutomationRunRow struct {
 	TurnID          string
 	StartedByUserID string
 	CostUSD         float64
+	RetryAt         *time.Time
+	RetryCount      int
 	CreatedAt       time.Time
 	StartedAt       *time.Time
 	FinishedAt      *time.Time
 	ThreadCode      string
 	ThreadTitle     string
+}
+
+// FinalizedAutomationRun is one run closed by FinalizeFinishedAutomationRuns along with the
+// ended turn's status and error code (so quota/429 failures can schedule a retry).
+type FinalizedAutomationRun struct {
+	AutomationRunRow
+	TurnStatus    string
+	TurnErrorCode string
 }
 
 // CreateAutomationRun records a run. A second run for the same (automation, scheduled time)
@@ -466,12 +484,12 @@ func (d *DB) CreateAutomationRun(ctx context.Context, r AutomationRunRow) (Autom
 	}
 	err := d.pool.QueryRow(ctx, `
 		INSERT INTO automation_runs (id, automation_id, workspace_id, trigger_id, trigger_kind, status, reason, folded,
-			scheduled_for, thread_id, turn_id, started_by_user_id, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			scheduled_for, thread_id, turn_id, started_by_user_id, retry_at, retry_count, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		RETURNING created_at
 	`, r.ID, r.AutomationID, r.WorkspaceID, nullableString(r.TriggerID), r.TriggerKind, r.Status, r.Reason, r.Folded,
 		r.ScheduledFor, nullableString(r.ThreadID), nullableString(r.TurnID), nullableString(r.StartedByUserID),
-		r.StartedAt, r.FinishedAt).Scan(&r.CreatedAt)
+		r.RetryAt, r.RetryCount, r.StartedAt, r.FinishedAt).Scan(&r.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -536,7 +554,7 @@ func (d *DB) FailStaleAutomationRuns(ctx context.Context, olderThan time.Time) (
 
 const runSelect = `SELECT r.id, r.automation_id, r.workspace_id, COALESCE(r.trigger_id, ''), r.trigger_kind, r.status,
 	r.reason, r.folded, r.scheduled_for, COALESCE(r.thread_id, ''), COALESCE(r.turn_id, ''),
-	COALESCE(r.started_by_user_id, ''), r.cost_usd, r.created_at, r.started_at, r.finished_at,
+	COALESCE(r.started_by_user_id, ''), r.cost_usd, r.retry_at, r.retry_count, r.created_at, r.started_at, r.finished_at,
 	COALESCE(t.code, ''), COALESCE(t.title, '')
 	FROM automation_runs r LEFT JOIN threads t ON t.id = r.thread_id`
 
@@ -544,7 +562,7 @@ func scanRun(row pgx.Row) (AutomationRunRow, error) {
 	var r AutomationRunRow
 	err := row.Scan(&r.ID, &r.AutomationID, &r.WorkspaceID, &r.TriggerID, &r.TriggerKind, &r.Status,
 		&r.Reason, &r.Folded, &r.ScheduledFor, &r.ThreadID, &r.TurnID,
-		&r.StartedByUserID, &r.CostUSD, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
+		&r.StartedByUserID, &r.CostUSD, &r.RetryAt, &r.RetryCount, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
 		&r.ThreadCode, &r.ThreadTitle)
 	return r, err
 }
@@ -579,12 +597,13 @@ func (d *DB) GetAutomationRun(ctx context.Context, id string) (AutomationRunRow,
 	return r, nil
 }
 
-// CountAutomationRunsSince counts runs that actually ran (not skipped) since from: the
-// max_runs_per_day cap.
+// CountAutomationRunsSince counts runs that actually ran (not skipped, and not automatic quota
+// retries of an already-counted run) since from: the max_runs_per_day cap.
 func (d *DB) CountAutomationRunsSince(ctx context.Context, automationID string, from time.Time) (int, error) {
 	var n int
 	err := d.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM automation_runs WHERE automation_id = $1 AND created_at >= $2 AND status <> 'skipped'
+		SELECT COUNT(*) FROM automation_runs
+		WHERE automation_id = $1 AND created_at >= $2 AND status <> 'skipped' AND trigger_kind <> 'retry'
 	`, automationID, from).Scan(&n)
 	return n, err
 }
@@ -977,7 +996,7 @@ func (d *DB) ListTriggersMissingNext(ctx context.Context) ([]AutomationTriggerRo
 // estimated cost (turn_usage): failed or cancelled turns fail the run with the turn's error; a
 // completed turn whose last text block starts with skipMarker (the preflight said no) is
 // skipped with the rest of that line as the reason; others are done.
-func (d *DB) FinalizeFinishedAutomationRuns(ctx context.Context, skipMarker string) ([]AutomationRunRow, error) {
+func (d *DB) FinalizeFinishedAutomationRuns(ctx context.Context, skipMarker string) ([]FinalizedAutomationRun, error) {
 	rows, err := d.pool.Query(ctx, `
 		WITH ended AS (
 			SELECT r.id, t.status AS turn_status, t.error_message, t.error_code,
@@ -1000,8 +1019,59 @@ func (d *DB) FinalizeFinishedAutomationRuns(ctx context.Context, skipMarker stri
 			finished_at = NOW(),
 			cost_usd = COALESCE((SELECT SUM(u.cost_usd) FROM turn_usage u WHERE u.turn_id = r.turn_id), 0)
 		FROM ended e WHERE r.id = e.id
-		RETURNING r.id, r.automation_id, r.workspace_id, COALESCE(r.thread_id, ''), COALESCE(r.turn_id, ''), r.status, r.reason, r.cost_usd
+		RETURNING r.id, r.automation_id, r.workspace_id, COALESCE(r.trigger_id, ''), r.trigger_kind,
+			COALESCE(r.thread_id, ''), COALESCE(r.turn_id, ''), r.status, r.reason, r.cost_usd,
+			r.retry_count, r.created_at, e.turn_status, e.error_code
 	`, strings.ToLower(skipMarker))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FinalizedAutomationRun
+	for rows.Next() {
+		var r FinalizedAutomationRun
+		if err := rows.Scan(&r.ID, &r.AutomationID, &r.WorkspaceID, &r.TriggerID, &r.TriggerKind,
+			&r.ThreadID, &r.TurnID, &r.Status, &r.Reason, &r.CostUSD,
+			&r.RetryCount, &r.CreatedAt, &r.TurnStatus, &r.TurnErrorCode); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ScheduleAutomationRunRetry marks a failed run to retry automatically at retryAt (TON-226).
+func (d *DB) ScheduleAutomationRunRetry(ctx context.Context, runID string, retryAt time.Time, reason string) error {
+	_, err := d.pool.Exec(ctx, `
+		UPDATE automation_runs SET retry_at = $2, reason = CASE WHEN $3 = '' THEN reason ELSE $3 END
+		WHERE id = $1 AND status = 'failed'
+	`, runID, retryAt.UTC(), reason)
+	return err
+}
+
+// ClaimDueAutomationRetries atomically claims failed runs whose retry_at has arrived for enabled,
+// approved automations by clearing retry_at (FOR UPDATE SKIP LOCKED) so each retry fires once.
+func (d *DB) ClaimDueAutomationRetries(ctx context.Context, now time.Time, limit int) ([]AutomationRunRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := d.pool.Query(ctx, `
+		WITH due AS (
+			SELECT r.id
+			FROM automation_runs r
+			JOIN automations a ON a.id = r.automation_id
+			WHERE r.retry_at IS NOT NULL AND r.retry_at <= $1
+				AND a.enabled AND a.approval IN ('', 'approved')
+			ORDER BY r.retry_at
+			LIMIT $2
+			FOR UPDATE OF r SKIP LOCKED
+		)
+		UPDATE automation_runs r SET retry_at = NULL
+		FROM due WHERE r.id = due.id
+		RETURNING r.id, r.automation_id, r.workspace_id, COALESCE(r.trigger_id, ''), r.trigger_kind, r.status,
+			r.reason, r.folded, r.scheduled_for, COALESCE(r.thread_id, ''), COALESCE(r.turn_id, ''),
+			COALESCE(r.started_by_user_id, ''), r.cost_usd, r.retry_at, r.retry_count, r.created_at, r.started_at, r.finished_at
+	`, now.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,10 +1079,31 @@ func (d *DB) FinalizeFinishedAutomationRuns(ctx context.Context, skipMarker stri
 	var out []AutomationRunRow
 	for rows.Next() {
 		var r AutomationRunRow
-		if err := rows.Scan(&r.ID, &r.AutomationID, &r.WorkspaceID, &r.ThreadID, &r.TurnID, &r.Status, &r.Reason, &r.CostUSD); err != nil {
+		if err := rows.Scan(&r.ID, &r.AutomationID, &r.WorkspaceID, &r.TriggerID, &r.TriggerKind, &r.Status,
+			&r.Reason, &r.Folded, &r.ScheduledFor, &r.ThreadID, &r.TurnID,
+			&r.StartedByUserID, &r.CostUSD, &r.RetryAt, &r.RetryCount, &r.CreatedAt, &r.StartedAt, &r.FinishedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ClearAutomationRetries cancels any pending quota retries for an automation (e.g. when disabled).
+func (d *DB) ClearAutomationRetries(ctx context.Context, automationID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE automation_runs SET retry_at = NULL WHERE automation_id = $1 AND retry_at IS NOT NULL`, automationID)
+	return err
+}
+
+// HasSucceededAutomationRunSince reports whether an automation has completed a run since since
+// (so a queued quota retry is skipped when a manual or subsequent run already succeeded).
+func (d *DB) HasSucceededAutomationRunSince(ctx context.Context, automationID string, since time.Time) (bool, error) {
+	var ok bool
+	err := d.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM automation_runs
+			WHERE automation_id = $1 AND status = 'done' AND created_at > $2
+		)
+	`, automationID, since.UTC()).Scan(&ok)
+	return ok, err
 }

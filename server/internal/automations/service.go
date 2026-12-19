@@ -203,6 +203,13 @@ func (s *Service) Tick(ctx context.Context) {
 			s.fireTrigger(ctx, t, now)
 		}
 	}
+	if retries, err := s.db.ClaimDueAutomationRetries(ctx, now, 50); err != nil {
+		s.logf("automations: claim due retries: %v", err)
+	} else {
+		for _, r := range retries {
+			s.fireRetry(ctx, r)
+		}
+	}
 	if wakes, err := s.db.ClaimDueWakeups(ctx, now, 50); err != nil {
 		s.logf("automations: claim wake-ups: %v", err)
 	} else {
@@ -309,6 +316,8 @@ type LaunchInput struct {
 	Folded int
 	// StartedByUserID is the person who pressed Run now / Test ("" for schedules).
 	StartedByUserID string
+	// RetryCount is how many quota/429 retries preceded this launch (0 for initial runs).
+	RetryCount int
 }
 
 // SkipReasonCap is the reason of a run skipped by max_runs_per_day.
@@ -339,9 +348,11 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 		Folded:          in.Folded,
 		ScheduledFor:    in.ScheduledFor,
 		StartedByUserID: in.StartedByUserID,
+		RetryCount:      in.RetryCount,
 	}
 	isTest := in.TriggerKind == "test"
-	if a.MaxRunsPerDay > 0 && !isTest {
+	isRetry := in.TriggerKind == "retry"
+	if a.MaxRunsPerDay > 0 && !isTest && !isRetry {
 		n, err := s.db.CountAutomationRunsSince(ctx, a.ID, startOfDay(now, dayZone(a)))
 		if err != nil {
 			return db.AutomationRunRow{}, err
@@ -363,9 +374,13 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 		return db.AutomationRunRow{}, err
 	}
 	run = created
-	fail := func(reason string) (db.AutomationRunRow, error) {
+	fail := func(reason string, allowRetry bool) (db.AutomationRunRow, error) {
 		_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunFailed), reason, run.ThreadID, run.TurnID)
 		run.Status, run.Reason = string(protocol.AutomationRunFailed), reason
+		if allowRetry && s.maybeScheduleQuotaRetry(ctx, a, &run, "") {
+			s.broadcastRun(ctx, a, run.ID)
+			return run, nil
+		}
 		s.broadcastRun(ctx, a, run.ID)
 		s.notifyFailure(ctx, a, run)
 		return run, nil
@@ -376,11 +391,11 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 			reason := err.Error()
 			_ = s.db.DisableAutomation(ctx, a.ID, reason)
 			s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
-			return fail(reason)
+			return fail(reason, false)
 		}
 	}
 	if s.hooks.Send == nil {
-		return fail("the runner is not available")
+		return fail("the runner is not available", false)
 	}
 
 	th, err := s.runThread(ctx, a, isTest)
@@ -392,7 +407,7 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 			s.broadcastRun(ctx, a, run.ID)
 			return run, nil
 		}
-		return fail(err.Error())
+		return fail(err.Error(), false)
 	}
 	run.ThreadID = th.ID
 	_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunQueued), "", th.ID, "")
@@ -426,7 +441,7 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 	}
 	res, err := s.hooks.Send(ctx, th.ID, input)
 	if err != nil {
-		return fail(SendFailureReason(err))
+		return fail(SendFailureReason(err), true)
 	}
 	turnID := ""
 	switch {
@@ -530,6 +545,8 @@ func FormatRunMessage(a db.AutomationRecord, in LaunchInput) string {
 		sb.WriteString(" · Run now")
 	case "test":
 		sb.WriteString(" · Test run")
+	case "retry":
+		sb.WriteString(" · retry after rate limit")
 	default:
 		if in.ScheduledFor != nil {
 			sb.WriteString(" · scheduled for " + in.ScheduledFor.UTC().Format("2006-01-02 15:04 MST"))
@@ -548,7 +565,8 @@ func FormatRunMessage(a db.AutomationRecord, in LaunchInput) string {
 }
 
 // finalizeRuns closes runs whose turn ended: done, failed (with the turn's error), or skipped
-// when the agent answered the preflight with `[skip] <reason>`.
+// when the agent answered the preflight with `[skip] <reason>`. Quota/429 failures on enabled
+// automations schedule an automatic retry after the provider's reset time instead of giving up.
 func (s *Service) finalizeRuns(ctx context.Context) {
 	rows, err := s.db.FinalizeFinishedAutomationRuns(ctx, SkipMarker)
 	if err != nil {
@@ -560,10 +578,79 @@ func (s *Service) finalizeRuns(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		s.broadcastRun(ctx, a, r.ID)
-		if r.Status == string(protocol.AutomationRunFailed) {
-			s.notifyFailure(ctx, a, r)
+		retrying := false
+		if r.Status == string(protocol.AutomationRunFailed) && r.TurnStatus == "failed" {
+			retrying = s.maybeScheduleQuotaRetry(ctx, a, &r.AutomationRunRow, r.TurnErrorCode)
 		}
+		s.broadcastRun(ctx, a, r.ID)
+		if r.Status == string(protocol.AutomationRunFailed) && !retrying {
+			s.notifyFailure(ctx, a, r.AutomationRunRow)
+		}
+	}
+}
+
+// maybeScheduleQuotaRetry schedules an automatic retry after the quota reset time when a run
+// failed due to quota/429 and has retry budget left. Returns true when a retry was scheduled.
+func (s *Service) maybeScheduleQuotaRetry(ctx context.Context, a db.AutomationRecord, run *db.AutomationRunRow, errorCode string) bool {
+	if !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
+		return false
+	}
+	if run.TriggerKind == "test" || run.RetryCount >= MaxQuotaRetries {
+		return false
+	}
+	if !IsQuotaOrRateLimitError(errorCode, run.Reason) {
+		return false
+	}
+	now := s.now().UTC()
+	retryAt, _ := ComputeQuotaRetryAt(run.Reason, run.RetryCount, now)
+	// Skip a duplicate retry if a regular scheduled fire is already about to happen at the same time
+	// AND will not be blocked by max_runs_per_day.
+	capBlocksNext := false
+	if a.MaxRunsPerDay > 0 {
+		if n, err := s.db.CountAutomationRunsSince(ctx, a.ID, startOfDay(retryAt, dayZone(a))); err == nil && n >= a.MaxRunsPerDay {
+			capBlocksNext = true
+		}
+	}
+	if !capBlocksNext {
+		for _, t := range a.Triggers {
+			if t.NextFireAt != nil {
+				diff := t.NextFireAt.Sub(retryAt)
+				if diff >= -2*time.Minute && diff <= 2*time.Minute {
+					return false
+				}
+			}
+		}
+	}
+	updatedReason := run.Reason
+	if updatedReason != "" && !strings.Contains(strings.ToLower(updatedReason), "retrying at") {
+		updatedReason += " · retrying at " + retryAt.UTC().Format("15:04 UTC")
+	}
+	if err := s.db.ScheduleAutomationRunRetry(ctx, run.ID, retryAt, updatedReason); err != nil {
+		s.logf("automations: schedule quota retry for run %s: %v", run.ID, err)
+		return false
+	}
+	run.RetryAt = &retryAt
+	run.Reason = updatedReason
+	if retryAt.Sub(now) < s.tick {
+		s.Kick()
+	}
+	return true
+}
+
+func (s *Service) fireRetry(ctx context.Context, prev db.AutomationRunRow) {
+	a, err := s.db.GetAutomationAnyWorkspace(ctx, prev.AutomationID)
+	if err != nil || !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
+		return
+	}
+	if done, err := s.db.HasSucceededAutomationRunSince(ctx, a.ID, prev.CreatedAt); err == nil && done {
+		return
+	}
+	if _, err := s.Launch(ctx, a, LaunchInput{
+		TriggerID:   prev.TriggerID,
+		TriggerKind: "retry",
+		RetryCount:  prev.RetryCount + 1,
+	}); err != nil && !errors.Is(err, db.ErrDuplicateRun) {
+		s.logf("automations: retry %s (attempt %d): %v", a.ID, prev.RetryCount+1, err)
 	}
 }
 
@@ -904,6 +991,9 @@ func (s *Service) SetEnabled(ctx context.Context, automationID string, on bool) 
 	}
 	if _, err := s.db.UpdateAutomation(ctx, row, trig); err != nil {
 		return err
+	}
+	if !on {
+		_ = s.db.ClearAutomationRetries(ctx, a.ID)
 	}
 	s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
 	return nil

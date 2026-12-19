@@ -71,10 +71,16 @@ type NewOutcome struct {
 	Target   *float64
 	Cadence  string
 	Status   protocol.OutcomeStatus
-	// Suggested budget, stored as a pending budget request when given with a proposal.
+	// Suggested budget, stored on the unified approval card (TON-226).
 	SuggestOneTime   float64
 	SuggestRecurring float64
 	SuggestPeriod    string
+	BudgetTiers      []protocol.OutcomeBudgetTier
+	Machine          string
+	MachineLabel     string
+	Models           string
+	Proof            string
+	Summary          string
 	// Card placement.
 	ThreadID string
 	TurnID   string
@@ -135,7 +141,8 @@ const outcomeCols = `o.id, o.workspace_id, o.captain_id, o.code, o.title, o.goal
 	o.budget_warned_at, o.report, o.created_by_kind, o.created_by_id, o.created_by_name,
 	o.approved_by_name, o.approved_at, o.created_at, o.updated_at, o.closed_at,
 	COALESCE(c.code, ''), COALESCE(c.title, ''), c.captain_avatar, COALESCE(c.status, ''),
-	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id, o.goal_kind`
+	o.kickoff_thread_id, o.kickoff_turn_id, o.kickoff_steer_id, o.goal_kind,
+	o.proof, o.machine, o.machine_label, o.models`
 
 const outcomeFrom = `FROM outcomes o LEFT JOIN threads c ON c.id = o.captain_id`
 
@@ -147,7 +154,8 @@ func scanOutcomeRow(row pgx.Row) (*outcomeRow, error) {
 		&r.flowID, &r.oneTime, &r.rec, &r.period, &r.budgetApprovedAt, &r.spendSince, &r.budgetWarnedAt,
 		&r.report, &r.createdByKind, &r.o.CreatedByID, &r.o.CreatedByName, &r.o.ApprovedByName, &r.approvedAt,
 		&r.createdAt, &r.updatedAt, &r.closedAt, &r.captainCode, &r.captainTitle, &r.captainAvatar, &r.captainStatus,
-		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID, &r.o.Kind)
+		&r.o.KickoffThreadID, &r.o.KickoffTurnID, &r.o.KickoffSteerID, &r.o.Kind,
+		&r.o.Proof, &r.o.Machine, &r.o.MachineLabel, &r.o.Models)
 	if err != nil {
 		return nil, err
 	}
@@ -524,12 +532,54 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 				}
 			}
 			r.o.PendingCompletion = rep
+		case "approve":
+			ar := &protocol.OutcomeApprovalRequest{
+				ID: rq.ID, RequestedByName: rq.FromName, RequestedAt: formatTS(rq.CreatedAt),
+				ThreadID: rq.ThreadID, TurnID: rq.TurnID,
+			}
+			ar.Tiers = decodeOutcomeBudgetTiers(rq.Payload["tiers"])
+			ar.RecurringUSD, _ = rq.Payload["recurringUsd"].(float64)
+			ar.RecurringPeriod, _ = rq.Payload["recurringPeriod"].(string)
+			ar.Summary, _ = rq.Payload["summary"].(string)
+			ar.Machine, _ = rq.Payload["machine"].(string)
+			ar.MachineLabel, _ = rq.Payload["machineLabel"].(string)
+			ar.Models, _ = rq.Payload["models"].(string)
+			ar.Proof, _ = rq.Payload["proof"].(string)
+			if len(ar.Tiers) == 0 {
+				one, _ := rq.Payload["oneTimeUsd"].(float64)
+				ar.Tiers = protocol.DefaultOutcomeBudgetTiers(one, ar.RecurringUSD, ar.RecurringPeriod)
+			}
+			r.o.PendingApproval = ar
+			r.o.ProposedThreadID = rq.ThreadID
+			r.o.ProposedTurnID = rq.TurnID
 		case "track":
 			r.o.ProposedThreadID = rq.ThreadID
 			r.o.ProposedTurnID = rq.TurnID
 		}
 	}
 	return nil
+}
+
+func decodeOutcomeBudgetTiers(raw any) []protocol.OutcomeBudgetTier {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	out := make([]protocol.OutcomeBudgetTier, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		t := protocol.OutcomeBudgetTier{}
+		t.OneTimeUSD, _ = m["oneTimeUsd"].(float64)
+		t.RecurringUSD, _ = m["recurringUsd"].(float64)
+		t.RecurringPeriod, _ = m["recurringPeriod"].(string)
+		t.Label, _ = m["label"].(string)
+		t.Suggested, _ = m["suggested"].(bool)
+		out = append(out, t)
+	}
+	return out
 }
 
 // fillOutcomeWeekChange sets Current, WeekChange and Progress per outcome from SQL.
@@ -679,6 +729,35 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if err := validAmount(in.SuggestRecurring); err != nil {
 		return OutcomeState{}, err
 	}
+	if in.SuggestRecurring > 0 && in.SuggestPeriod == "" {
+		in.SuggestPeriod = "monthly"
+	}
+	tiers, err := normalizeBudgetTiers(in.BudgetTiers, in.SuggestOneTime, in.SuggestRecurring, in.SuggestPeriod)
+	if err != nil {
+		return OutcomeState{}, err
+	}
+	in.Proof = strings.TrimSpace(in.Proof)
+	if len(in.Proof) > 1000 {
+		return OutcomeState{}, outcomeInvalid("proof is too long (1000 characters at most)")
+	}
+	in.Machine = strings.TrimSpace(in.Machine)
+	if len(in.Machine) > 120 {
+		return OutcomeState{}, outcomeInvalid("machine is too long")
+	}
+	in.MachineLabel = strings.TrimSpace(in.MachineLabel)
+	if in.MachineLabel == "" && in.Machine != "" {
+		in.MachineLabel = protocol.FormatOutcomeMachineLabel(in.Machine)
+	}
+	in.MachineLabel = truncateUTF8(in.MachineLabel, 160)
+	in.Models = strings.TrimSpace(in.Models)
+	if len(in.Models) > 200 {
+		return OutcomeState{}, outcomeInvalid("models is too long")
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		summary = strings.TrimSpace(in.Goal)
+	}
+	summary = truncateUTF8(summary, 2000)
 	if err := validNumber(in.Baseline, "baseline"); err != nil {
 		return OutcomeState{}, err
 	}
@@ -730,11 +809,13 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, goal, metric, unit, direction,
 			baseline, target, status, cadence, created_by_kind, created_by_id, created_by_name,
-			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at, goal_kind)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22,$23)`,
+			approved_by_id, approved_by_name, approved_at, spend_since, created_at, updated_at, goal_kind,
+			proof, machine, machine_label, models)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$22,$23,$24,$25,$26,$27)`,
 		id, in.WorkspaceID, in.CaptainID, code, num, title, strings.TrimSpace(in.Goal), in.Metric,
 		strings.TrimSpace(in.Unit), in.Direction, in.Baseline, in.Target, string(in.Status), in.Cadence,
-		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind); err != nil {
+		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind,
+		in.Proof, in.Machine, in.MachineLabel, in.Models); err != nil {
 		if isUniqueViolation(err) {
 			return OutcomeState{}, ErrOutcomeOpen
 		}
@@ -765,7 +846,20 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		return OutcomeState{}, err
 	}
 	if in.Status == protocol.OutcomeProposed {
-		payload := map[string]any{"metric": in.Metric, "unit": in.Unit, "direction": in.Direction, "kind": in.Kind}
+		suggested, _ := protocol.SuggestedOutcomeTier(tiers)
+		payload := map[string]any{
+			"metric":     in.Metric,
+			"unit":       in.Unit,
+			"direction":  in.Direction,
+			"kind":       in.Kind,
+			"tiers":      tiers,
+			"oneTimeUsd": suggested.OneTimeUSD,
+		}
+		// Only set top-level recurringUsd when it is a proposal-wide default (not from a single mixed tier).
+		if in.SuggestRecurring > 0 {
+			payload["recurringUsd"] = in.SuggestRecurring
+			payload["recurringPeriod"] = in.SuggestPeriod
+		}
 		if in.Baseline != nil {
 			payload["baseline"] = *in.Baseline
 		}
@@ -775,12 +869,22 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		if in.Cadence != "" {
 			payload["cadence"] = in.Cadence
 		}
-		if in.SuggestOneTime > 0 || in.SuggestRecurring > 0 {
-			payload["oneTimeUsd"] = in.SuggestOneTime
-			payload["recurringUsd"] = in.SuggestRecurring
-			payload["recurringPeriod"] = in.SuggestPeriod
+		if summary != "" {
+			payload["summary"] = summary
 		}
-		if _, err := insertRequestTx(ctx, tx, id, in.WorkspaceID, "track", payload, in.ThreadID, in.TurnID, actor); err != nil {
+		if in.Machine != "" {
+			payload["machine"] = in.Machine
+		}
+		if in.MachineLabel != "" {
+			payload["machineLabel"] = in.MachineLabel
+		}
+		if in.Models != "" {
+			payload["models"] = in.Models
+		}
+		if in.Proof != "" {
+			payload["proof"] = in.Proof
+		}
+		if _, err := insertRequestTx(ctx, tx, id, in.WorkspaceID, "approve", payload, in.ThreadID, in.TurnID, actor); err != nil {
 			return OutcomeState{}, err
 		}
 	}
@@ -790,11 +894,80 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	return d.GetOutcome(ctx, in.WorkspaceID, id)
 }
 
+func normalizeBudgetTiers(in []protocol.OutcomeBudgetTier, fallbackOneTime, fallbackRec float64, fallbackPeriod string) ([]protocol.OutcomeBudgetTier, error) {
+	if len(in) == 0 {
+		return protocol.DefaultOutcomeBudgetTiers(fallbackOneTime, fallbackRec, fallbackPeriod), nil
+	}
+	if len(in) > 3 {
+		return nil, outcomeInvalid("at most 3 budget tiers may be proposed (Custom is always option 4)")
+	}
+	out := make([]protocol.OutcomeBudgetTier, 0, len(in))
+	suggestedIdx := -1
+	for i, t := range in {
+		if err := validAmount(t.OneTimeUSD); err != nil {
+			return nil, err
+		}
+		if err := validAmount(t.RecurringUSD); err != nil {
+			return nil, err
+		}
+		rec := t.RecurringUSD
+		period := protocol.NormalizeBudgetPeriod(t.RecurringPeriod)
+		if period == "invalid" {
+			return nil, outcomeInvalid("tier %d: recurring period is weekly or monthly", i+1)
+		}
+		if rec == 0 && fallbackRec > 0 {
+			rec = fallbackRec
+			period = fallbackPeriod
+		}
+		if rec > 0 && period == "" {
+			period = "monthly"
+		}
+		if t.OneTimeUSD == 0 && rec == 0 {
+			return nil, outcomeInvalid("tier %d: budget amount must be greater than $0", i+1)
+		}
+		label := strings.TrimSpace(t.Label)
+		if label == "" {
+			label = fmt.Sprintf("Tier %d", i+1)
+		}
+		label = truncateUTF8(label, 100)
+		isSuggested := t.Suggested && suggestedIdx < 0
+		if isSuggested {
+			suggestedIdx = i
+		}
+		out = append(out, protocol.OutcomeBudgetTier{
+			OneTimeUSD:      t.OneTimeUSD,
+			RecurringUSD:    rec,
+			RecurringPeriod: period,
+			Label:           label,
+			Suggested:       isSuggested,
+		})
+	}
+	if suggestedIdx < 0 {
+		out[len(out)/2].Suggested = true
+	}
+	return out, nil
+}
+
 func validAmount(v float64) error {
 	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1_000_000 {
 		return outcomeInvalid("budget amounts are between $0 and $1,000,000")
 	}
 	return nil
+}
+
+// truncateUTF8 caps s at maxRunes Unicode code points without splitting multi-byte UTF-8 sequences.
+func truncateUTF8(s string, maxRunes int) string {
+	if maxRunes <= 0 || len(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }
 
 func validNumber(v *float64, name string) error {
@@ -964,16 +1137,20 @@ type OutcomeEventInput struct {
 
 // OutcomeUpdate is a partial update of an outcome's goal and lifecycle fields.
 type OutcomeUpdate struct {
-	Title      *string
-	Goal       *string
-	Metric     *string
-	Unit       *string
-	Direction  *string
-	Kind       *string
-	Baseline   *float64
-	Target     *float64
-	Cadence    *string
-	Status     *protocol.OutcomeStatus
+	Title        *string
+	Goal         *string
+	Metric       *string
+	Unit         *string
+	Direction    *string
+	Kind         *string
+	Baseline     *float64
+	Target       *float64
+	Cadence      *string
+	Proof        *string
+	Machine      *string
+	MachineLabel *string
+	Models       *string
+	Status       *protocol.OutcomeStatus
 	FlowID     *string
 	CheckID    *string
 	Report     *protocol.OutcomeReport
@@ -1067,6 +1244,31 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		}
 		set("cadence", c)
 	}
+	if u.Proof != nil {
+		p := strings.TrimSpace(*u.Proof)
+		if len(p) > 1000 {
+			return outcomeInvalid("proof is too long (1000 characters at most)")
+		}
+		set("proof", p)
+	}
+	if u.Machine != nil {
+		m := strings.TrimSpace(*u.Machine)
+		if len(m) > 120 {
+			return outcomeInvalid("machine is too long")
+		}
+		set("machine", m)
+	}
+	if u.MachineLabel != nil {
+		ml := truncateUTF8(strings.TrimSpace(*u.MachineLabel), 160)
+		set("machine_label", ml)
+	}
+	if u.Models != nil {
+		md := strings.TrimSpace(*u.Models)
+		if len(md) > 200 {
+			return outcomeInvalid("models is too long")
+		}
+		set("models", md)
+	}
 	if u.FlowID != nil {
 		set("flow_id", nullableString(*u.FlowID))
 	}
@@ -1100,13 +1302,17 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		set("budget_period", p)
 	}
 	actor := issueActorFromContext(ctx)
+	now := time.Now().UTC()
 	if u.BudgetApproved {
-		sets = append(sets, "budget_approved_at = COALESCE(budget_approved_at, NOW())")
+		args = append(args, now)
+		sets = append(sets, fmt.Sprintf("budget_approved_at = COALESCE(budget_approved_at, $%d)", len(args)))
 	}
 	if u.Approved {
 		set("approved_by_id", actor.ID)
 		set("approved_by_name", actor.Name)
-		sets = append(sets, "approved_at = NOW()", "spend_since = COALESCE(spend_since, NOW())")
+		args = append(args, now)
+		n := len(args)
+		sets = append(sets, fmt.Sprintf("approved_at = $%d", n), fmt.Sprintf("spend_since = COALESCE(spend_since, $%d)", n))
 	}
 	if u.WarnedNow {
 		sets = append(sets, "budget_warned_at = NOW()")
@@ -1137,12 +1343,141 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		}
 		return fmt.Errorf("update outcome: %w", err)
 	}
+	// Keep any pending unified approval request payload in sync with updated goal/proof/machine/models fields (TON-226).
+	if u.Status == nil {
+		patch := map[string]any{}
+		if u.Metric != nil {
+			patch["metric"] = strings.TrimSpace(*u.Metric)
+		}
+		if u.Unit != nil {
+			patch["unit"] = strings.TrimSpace(*u.Unit)
+		}
+		if u.Direction != nil {
+			patch["direction"] = protocol.NormalizeOutcomeDirection(*u.Direction)
+		}
+		if u.Kind != nil {
+			patch["kind"] = protocol.NormalizeOutcomeKind(*u.Kind)
+		}
+		if u.Baseline != nil {
+			patch["baseline"] = *u.Baseline
+		}
+		if u.Target != nil {
+			patch["target"] = *u.Target
+		}
+		if u.Cadence != nil {
+			patch["cadence"] = protocol.NormalizeOutcomeCadence(*u.Cadence)
+		}
+		if u.Goal != nil {
+			patch["summary"] = truncateUTF8(strings.TrimSpace(*u.Goal), 2000)
+		}
+		if u.Proof != nil {
+			patch["proof"] = strings.TrimSpace(*u.Proof)
+		}
+		if u.Machine != nil {
+			patch["machine"] = strings.TrimSpace(*u.Machine)
+		}
+		if u.MachineLabel != nil {
+			patch["machineLabel"] = truncateUTF8(strings.TrimSpace(*u.MachineLabel), 160)
+		}
+		if u.Models != nil {
+			patch["models"] = strings.TrimSpace(*u.Models)
+		}
+		if len(patch) > 0 {
+			rawPatch, _ := json.Marshal(patch)
+			if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET payload = payload || $2::jsonb
+				WHERE outcome_id = $1 AND kind = 'approve' AND state = 'pending'`, outcomeID, rawPatch); err != nil {
+				return fmt.Errorf("sync pending approval payload: %w", err)
+			}
+		}
+	}
 	for _, ev := range u.Events {
 		if err := emitOutcomeEventTx(ctx, tx, outcomeID, ws, actor, ev.Kind, ev.Summary, ev.Data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// DecideOutcomeTransition atomically checks the outcome's current status (and optional unapproved
+// budget requirement) under a row lock, decides the highest-priority pending request in
+// requestKinds, supersedes any sibling pending requests in cancelKinds, and applies u in one
+// transaction. Returns (false, nil) when a concurrent writer already transitioned the outcome.
+func (d *DB) DecideOutcomeTransition(
+	ctx context.Context,
+	outcomeID string,
+	allowedStatuses []protocol.OutcomeStatus,
+	requireUnapprovedBudget bool,
+	requestKinds []string,
+	cancelKinds []string,
+	accept bool,
+	decision map[string]any,
+	u OutcomeUpdate,
+) (bool, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	var budgetApprovedAt *time.Time
+	if err := tx.QueryRow(ctx, `SELECT status, budget_approved_at FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&status, &budgetApprovedAt); err != nil {
+		return false, mapNotFound(err)
+	}
+	allowed := false
+	for _, s := range allowedStatuses {
+		if string(s) == status {
+			allowed = true
+			break
+		}
+	}
+	if !allowed || (requireUnapprovedBudget && budgetApprovedAt != nil) {
+		return false, nil
+	}
+
+	actor := issueActorFromContext(ctx)
+	state := "declined"
+	if accept {
+		state = "accepted"
+	}
+	var raw []byte
+	if decision != nil {
+		raw, _ = json.Marshal(decision)
+	}
+	decidedID := ""
+	for _, kind := range requestKinds {
+		var rid string
+		err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $3, decision = $4, decided_by_id = $5,
+			decided_by_name = $6, decided_at = NOW()
+			WHERE id = (
+				SELECT id FROM outcome_requests
+				WHERE outcome_id = $1 AND kind = $2 AND state = 'pending'
+				ORDER BY created_at DESC LIMIT 1
+			)
+			RETURNING id`, outcomeID, kind, state, raw, actor.ID, actor.Name).Scan(&rid)
+		if err == nil {
+			decidedID = rid
+			break
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+	}
+	if len(cancelKinds) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
+			WHERE outcome_id = $1 AND state = 'pending' AND kind = ANY($2) AND id <> $3`,
+			outcomeID, cancelKinds, decidedID); err != nil {
+			return false, err
+		}
+	}
+	if err := updateOutcomeTx(ctx, tx, outcomeID, u); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // TransitionOutcome moves an outcome to `to` only while it is in one of `from` (a compare and set:

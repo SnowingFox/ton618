@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type {
+  ApproveOutcomeInput,
   CompleteOutcomeInput,
   CreateOutcomeInput,
   DecideOutcomeBudgetInput,
@@ -118,6 +119,13 @@ export function useOutcomeAction() {
   return useOutcomeMutation(
     ({ id, action, reason }: { id: string; action: OutcomeAction; reason?: string }) =>
       api.outcomeAction(id, action, reason ? { reason } : undefined),
+  );
+}
+
+export function useApproveOutcome() {
+  const api = useApi();
+  return useOutcomeMutation(({ id, input }: { id: string; input: ApproveOutcomeInput }) =>
+    api.approveOutcome(id, input),
   );
 }
 

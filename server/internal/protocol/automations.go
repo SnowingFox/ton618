@@ -146,7 +146,10 @@ type AutomationRun struct {
 	ThreadTitle  string  `json:"threadTitle,omitempty"`
 	TurnID       string  `json:"turnId,omitempty"`
 	CostUSD      float64 `json:"costUsd"`
-	CreatedAt    string  `json:"createdAt"`
+	// RetryAt is set when a quota/429 failure is scheduled to retry automatically (RFC3339).
+	RetryAt    string `json:"retryAt,omitempty"`
+	RetryCount int    `json:"retryCount,omitempty"`
+	CreatedAt  string `json:"createdAt"`
 	StartedAt    string  `json:"startedAt,omitempty"`
 	FinishedAt   string  `json:"finishedAt,omitempty"`
 }
