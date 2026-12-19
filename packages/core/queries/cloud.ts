@@ -236,6 +236,14 @@ export function useStartCloudDesktop() {
   });
 }
 
+/** Resize a running cloud machine's remote desktop to match the pane dimensions (TON-225). */
+export function useResizeCloudDesktop() {
+  const api = useApi();
+  return useMutation<CloudDesktopSession, Error, { id: string; width: number; height: number }>({
+    mutationFn: ({ id, width, height }) => api.resizeCloudSandboxDesktop(id, width, height),
+  });
+}
+
 // ==================== Snapshots (git-keyed, shared across projects on a repo) ====================
 
 /** The project's primary-repo snapshots, default branch first. */

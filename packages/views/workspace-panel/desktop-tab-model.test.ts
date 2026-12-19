@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { buildCloudSandboxWsUrl, type CloudConfig, type CloudProviderInfo } from "@ton618/core";
 import {
-  clampToolbarOffset,
+  clampDesktopGeometry,
   classifyDesktopError,
   desktopReconnectDelayMs,
   desktopStatusMeta,
   isDesktopMenuAvailable,
+  shouldResizeDesktop,
 } from "./desktop-tab-model";
 
 const DESKTOP_PROVIDER: CloudProviderInfo = {
@@ -43,7 +44,7 @@ const CLOUD_CONFIG: CloudConfig = {
 };
 
 describe("desktopStatusMeta", () => {
-  test("reports Live vs View only vs loading phases", () => {
+  test("reports shared Waking machine -> Connecting to desktop -> Live / View only states", () => {
     expect(desktopStatusMeta("live", false)).toEqual({
       label: "Live",
       loader: false,
@@ -54,10 +55,14 @@ describe("desktopStatusMeta", () => {
       loader: false,
       dotClass: "bg-muted-foreground-2",
     });
-    expect(desktopStatusMeta("connecting", false).loader).toBe(true);
+    expect(desktopStatusMeta("waking", false)).toEqual({
+      label: "Waking machine",
+      loader: true,
+      dotClass: "bg-muted-foreground-2",
+    });
+    expect(desktopStatusMeta("starting", false).label).toBe("Connecting to desktop");
     expect(desktopStatusMeta("connecting", false).label).toBe("Connecting to desktop");
-    expect(desktopStatusMeta("waking", false).label).toBe("Waking sandbox");
-    expect(desktopStatusMeta("starting", false).label).toBe("Starting desktop");
+    expect(desktopStatusMeta("connecting", false).loader).toBe(true);
     expect(desktopStatusMeta("reconnecting", false).loader).toBe(true);
     expect(desktopStatusMeta("disconnected", false).label).toBe("Disconnected");
   });
@@ -98,7 +103,7 @@ describe("isDesktopMenuAvailable", () => {
     ).toBe(false);
   });
 
-  test("hides Desktop for read-only viewers unless the sandbox is already running", () => {
+  test("hides Desktop for read-only viewers unless the machine is already running", () => {
     expect(
       isDesktopMenuAvailable({
         isCloud: true,
@@ -127,7 +132,7 @@ describe("isDesktopMenuAvailable", () => {
 });
 
 describe("classifyDesktopError", () => {
-  test("maps server error codes to restrained messages", () => {
+  test("maps server error codes to restrained machine wording", () => {
     expect(classifyDesktopError({ status: 501, code: "desktop_unsupported" })).toMatchObject({
       title: "Desktop is not available on this provider",
       canRetry: false,
@@ -137,7 +142,10 @@ describe("classifyDesktopError", () => {
       canRetry: true,
     });
     expect(classifyDesktopError({ status: 402, code: "out_of_credits" }).canRetry).toBe(false);
-    expect(classifyDesktopError({ status: 409, code: "sandbox_not_running" }).canRetry).toBe(true);
+    expect(classifyDesktopError({ status: 409, code: "sandbox_not_running" })).toMatchObject({
+      title: "Machine isn't running",
+      canRetry: true,
+    });
     expect(classifyDesktopError(new Error("network failed"))).toMatchObject({
       title: "Couldn't connect to desktop",
       detail: "network failed",
@@ -146,13 +154,19 @@ describe("classifyDesktopError", () => {
   });
 });
 
-describe("toolbar offset clamping and reconnect backoff", () => {
-  test("keeps top-right-anchored floating pill within viewport bounds on desktop and 390px mobile", () => {
-    expect(clampToolbarOffset({ x: 50, y: -20 }, 1000, 600, 140, 28, 12)).toEqual({ x: 0, y: 0 });
-    expect(clampToolbarOffset({ x: -2000, y: 2000 }, 390, 600, 140, 28, 12)).toEqual({
-      x: -(390 - 140 - 24),
-      y: 600 - 28 - 24,
-    });
+describe("pane geometry clamping and reconnect backoff", () => {
+  test("clamps pane geometry to even bounds including 390px mobile panes", () => {
+    expect(clampDesktopGeometry(0, 800)).toBeNull();
+    expect(clampDesktopGeometry(390, 800)).toEqual({ width: 390, height: 800 });
+    expect(clampDesktopGeometry(679, 855)).toEqual({ width: 678, height: 854 });
+    expect(clampDesktopGeometry(200, 200)).toEqual({ width: 320, height: 320 });
+    expect(clampDesktopGeometry(5000, 3000)).toEqual({ width: 3840, height: 2160 });
+  });
+
+  test("ignores sub-threshold resize jitter", () => {
+    expect(shouldResizeDesktop(null, { width: 680, height: 856 })).toBe(true);
+    expect(shouldResizeDesktop({ width: 680, height: 856 }, { width: 682, height: 856 })).toBe(false);
+    expect(shouldResizeDesktop({ width: 680, height: 856 }, { width: 688, height: 856 })).toBe(true);
   });
 
   test("computes bounded exponential reconnect delays", () => {

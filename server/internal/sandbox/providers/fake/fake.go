@@ -641,6 +641,8 @@ func (d *Driver) StartDesktop(ctx context.Context, meta sandbox.CallMeta, c sand
 			height = 800
 		}
 		b.vnc = NewFakeVNCServer(width, height)
+	} else if width > 0 && height > 0 {
+		b.vnc.Resize(width, height)
 	}
 	st := b.vnc.Stats()
 	port := d.opts.DesktopPort
@@ -725,9 +727,40 @@ func (d *Driver) PortTarget(c sandbox.Conn, meta sandbox.CallMeta, port int, pat
 	return sandbox.PortTarget{URL: strings.TrimRight(base, "/") + path, Headers: hdr}, nil
 }
 
+// ResizeDesktop implements sandbox.DesktopResizer for the fake provider.
+func (d *Driver) ResizeDesktop(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, width, height int) (sandbox.DesktopStatus, error) {
+	if !d.opts.Desktop {
+		return sandbox.DesktopStatus{}, sandbox.ErrDesktopUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b, ok := d.box[c.Ref]
+	if !ok {
+		return sandbox.DesktopStatus{}, &sandbox.ProviderError{Op: "resize desktop", Status: 404, Kind: sandbox.ErrNotFound}
+	}
+	if b.vnc == nil {
+		return sandbox.DesktopStatus{}, sandbox.ErrDesktopNotRunning
+	}
+	w, h := b.vnc.Resize(width, height)
+	port := d.opts.DesktopPort
+	if port <= 0 {
+		port = sandbox.DefaultDesktopPort
+	}
+	return sandbox.DesktopStatus{
+		Running: true,
+		Display: ":1",
+		VNCPort: 5900,
+		WSPort:  port,
+		WSPath:  sandbox.DefaultDesktopWSPath,
+		Width:   w,
+		Height:  h,
+	}, nil
+}
+
 var (
 	_ sandbox.Driver         = (*Driver)(nil)
 	_ sandbox.Snapshotter    = (*Driver)(nil)
 	_ sandbox.DesktopStarter = (*Driver)(nil)
+	_ sandbox.DesktopResizer = (*Driver)(nil)
 	_ sandbox.PortRouter     = (*Driver)(nil)
 )

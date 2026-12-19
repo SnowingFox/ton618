@@ -55,7 +55,7 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		// Viewers cannot start processes or resume paused sandboxes; they may attach read-only
 		// when the desktop stack is already up on a running sandbox.
 		if row.State != protocol.CloudSandboxRunning {
-			writeError(w, http.StatusForbidden, "forbidden", "Only people who can edit this thread can start the sandbox desktop.")
+			writeError(w, http.StatusForbidden, "forbidden", "Only people who can edit this thread can start the desktop.")
 			return
 		}
 		st, err = s.cloud.CheckDesktopStatus(r.Context(), row.ID)
@@ -69,7 +69,7 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
 			writeError(w, http.StatusNotImplemented, "desktop_unsupported", err.Error())
 		case errors.Is(err, db.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
+			writeError(w, http.StatusNotFound, "not_found", "machine not found")
 		case errors.Is(err, db.ErrConflict):
 			writeError(w, http.StatusConflict, "sandbox_not_running", err.Error())
 		default:
@@ -86,6 +86,57 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		Width:    st.Width,
 		Height:   st.Height,
 		ViewOnly: !canEdit,
+	})
+}
+
+// POST /api/cloud/sandboxes/{id}/desktop/resize: resizes the running remote desktop to follow
+// the user's pane dimensions (editors only; debounced on the client).
+func (s *Server) handleResizeCloudDesktop(w http.ResponseWriter, r *http.Request) {
+	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
+	row, _, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	if !ok {
+		return
+	}
+	if !canEdit {
+		writeError(w, http.StatusForbidden, "forbidden", "Only people who can edit this thread can resize the desktop.")
+		return
+	}
+	var in struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if in.Width <= 0 || in.Height <= 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "width and height must be positive")
+		return
+	}
+	st, err := s.cloud.ResizeDesktop(r.Context(), row.ID, in.Width, in.Height)
+	if err != nil {
+		switch {
+		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
+			writeError(w, http.StatusNotImplemented, "desktop_unsupported", err.Error())
+		case errors.Is(err, sandbox.ErrDesktopNotRunning):
+			writeError(w, http.StatusConflict, "desktop_not_running", err.Error())
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "machine not found")
+		case errors.Is(err, db.ErrConflict):
+			writeError(w, http.StatusConflict, "sandbox_not_running", err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, "desktop_resize_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.CloudDesktopSession{
+		Ready:    st.Running,
+		Port:     st.WSPort,
+		WSPath:   st.WSPath,
+		Display:  st.Display,
+		Width:    st.Width,
+		Height:   st.Height,
+		ViewOnly: false,
 	})
 }
 

@@ -386,6 +386,11 @@ type DesktopStarter interface {
 	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
 }
 
+// DesktopResizer is an optional interface for drivers that handle remote desktop resize directly.
+type DesktopResizer interface {
+	ResizeDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+}
+
 // CapabilityDisabler is implemented by drivers that can disable a capability at runtime when a
 // live operation reveals the endpoint doesn't support it (e.g. a proxy stripping WebSocket
 // upgrades and returning 404/426).

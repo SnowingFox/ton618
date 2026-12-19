@@ -888,6 +888,26 @@ func (s *Server) envd(w http.ResponseWriter, r *http.Request, body []byte) {
 				return
 			}
 			out := `{"running":true,"display":":1","vncPort":5900,"wsPort":6080,"wsPath":"/websockify","width":1440,"height":900}` + "\n"
+			if sub == "resize" {
+				if !running {
+					write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stderr": base64.StdEncoding.EncodeToString([]byte("desktop is not running\n"))}}}))
+					write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 1, "exited": true, "status": "exit status 1"}}}))
+					write(frame(2, map[string]any{}))
+					return
+				}
+				w, h := 1440, 900
+				if len(req.Process.Args) >= 2 {
+					if ws, hs, ok := strings.Cut(req.Process.Args[1], "x"); ok {
+						if wi, err := strconv.Atoi(ws); err == nil && wi > 0 {
+							w = wi
+						}
+						if hi, err := strconv.Atoi(hs); err == nil && hi > 0 {
+							h = hi
+						}
+					}
+				}
+				out = fmt.Sprintf(`{"running":true,"display":":1","vncPort":5900,"wsPort":6080,"wsPath":"/websockify","width":%d,"height":%d}`, w, h) + "\n"
+			}
 			write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stdout": base64.StdEncoding.EncodeToString([]byte(out))}}}))
 		}
 		write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 0, "exited": true, "status": "exit status 0"}}}))

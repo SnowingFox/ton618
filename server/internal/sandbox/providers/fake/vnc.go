@@ -30,6 +30,7 @@ type FakeVNCServer struct {
 	keyEvents     int
 	pointerEvents int
 	connections   int
+	resizeEvents  int
 	dirtyCh       chan struct{}
 	serverClipCh  chan string
 }
@@ -39,6 +40,7 @@ type FakeVNCStats struct {
 	Connections   int
 	KeyEvents     int
 	PointerEvents int
+	ResizeEvents  int
 	Clipboard     string
 	Typed         string
 	MenuOpen      bool
@@ -84,12 +86,41 @@ func (v *FakeVNCServer) Stats() FakeVNCStats {
 		Connections:   v.connections,
 		KeyEvents:     v.keyEvents,
 		PointerEvents: v.pointerEvents,
+		ResizeEvents:  v.resizeEvents,
 		Clipboard:     v.clipboard,
 		Typed:         v.typed,
 		MenuOpen:      v.menuOpen,
 		Width:         v.width,
 		Height:        v.height,
 	}
+}
+
+// Resize updates the virtual desktop resolution and triggers an ExtendedDesktopSize + redraw
+// for connected clients.
+func (v *FakeVNCServer) Resize(width, height int) (int, int) {
+	w := clampVNCSize(width, 320, 3840)
+	h := clampVNCSize(height, 320, 2160)
+	v.mu.Lock()
+	changed := v.width != w || v.height != h
+	v.width = w
+	v.height = h
+	if changed {
+		v.resizeEvents++
+	}
+	v.mu.Unlock()
+	if changed {
+		v.markDirty()
+	}
+	return w, h
+}
+
+func clampVNCSize(v, lo, hi int) int {
+	if v < lo {
+		v = lo
+	} else if v > hi {
+		v = hi
+	}
+	return v &^ 1
 }
 
 // PushClipboard sends a ServerCutText message to connected VNC clients (for clipboard sync tests).
@@ -252,25 +283,95 @@ func (v *FakeVNCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	const (
+		encDesktopSize         int32 = -223
+		encExtendedDesktopSize int32 = -308
+	)
 	var (
-		fbDirty atomic.Bool
-		incWait = make(chan struct{}, 1)
+		fbDirty              atomic.Bool
+		incWait              = make(chan struct{}, 1)
+		encMu                sync.Mutex
+		supportsExtSize      bool
+		supportsDesktopSize  bool
+		announcedExtSize     bool
+		lastSentW, lastSentH = width, height
+		pendingReason        uint16
+		pendingReasonSet     bool
 	)
 	fbDirty.Store(true)
+
+	encodeExtSizeRect := func(reason uint16, w, h int) []byte {
+		// ExtendedDesktopSize pseudo-rect (encoding -308):
+		// 12B rect header (x=reason, y=0 status OK, w, h, enc=-308) + 4B numScreens(1) + 16B screen.
+		rect := make([]byte, 12+4+16)
+		binary.BigEndian.PutUint16(rect[0:2], reason)
+		binary.BigEndian.PutUint16(rect[2:4], 0)
+		binary.BigEndian.PutUint16(rect[4:6], uint16(w))
+		binary.BigEndian.PutUint16(rect[6:8], uint16(h))
+		binary.BigEndian.PutUint32(rect[8:12], 0xFFFFFECC) // ExtendedDesktopSize (-308)
+		rect[12] = 1 // 1 screen
+		binary.BigEndian.PutUint32(rect[16:20], 1)
+		binary.BigEndian.PutUint16(rect[24:26], uint16(w))
+		binary.BigEndian.PutUint16(rect[26:28], uint16(h))
+		return rect
+	}
+
+	encodeDesktopSizeRect := func(w, h int) []byte {
+		rect := make([]byte, 12)
+		binary.BigEndian.PutUint16(rect[4:6], uint16(w))
+		binary.BigEndian.PutUint16(rect[6:8], uint16(h))
+		binary.BigEndian.PutUint32(rect[8:12], 0xFFFFFF21) // DesktopSize (-223)
+		return rect
+	}
+
 	sendFrame := func(curPF rfbPixelFormat) error {
 		v.mu.Lock()
 		w, h, menu, typed := v.width, v.height, v.menuOpen, v.typed
 		v.mu.Unlock()
+
+		encMu.Lock()
+		ext := supportsExtSize
+		dsize := supportsDesktopSize
+		needAnnounce := ext && !announcedExtSize
+		resized := w != lastSentW || h != lastSentH
+		reason := uint16(0)
+		if pendingReasonSet {
+			reason = pendingReason
+			pendingReasonSet = false
+		}
+		if needAnnounce {
+			announcedExtSize = true
+		}
+		lastSentW, lastSentH = w, h
+		encMu.Unlock()
+
 		pixels := renderDesktopFramebuffer(w, h, menu, typed, curPF)
-		msg := make([]byte, 4+12+len(pixels))
+		rawRect := make([]byte, 12+len(pixels))
+		binary.BigEndian.PutUint16(rawRect[4:6], uint16(w))
+		binary.BigEndian.PutUint16(rawRect[6:8], uint16(h))
+		binary.BigEndian.PutUint32(rawRect[8:12], 0) // Raw encoding
+		copy(rawRect[12:], pixels)
+
+		var rects [][]byte
+		if (needAnnounce || resized) && ext {
+			rects = append(rects, encodeExtSizeRect(reason, w, h))
+		} else if resized && dsize {
+			rects = append(rects, encodeDesktopSizeRect(w, h))
+		}
+		rects = append(rects, rawRect)
+
+		totalLen := 4
+		for _, r := range rects {
+			totalLen += len(r)
+		}
+		msg := make([]byte, totalLen)
 		msg[0] = 0 // FramebufferUpdate
-		binary.BigEndian.PutUint16(msg[2:4], 1)
-		binary.BigEndian.PutUint16(msg[4:6], 0)
-		binary.BigEndian.PutUint16(msg[6:8], 0)
-		binary.BigEndian.PutUint16(msg[8:10], uint16(w))
-		binary.BigEndian.PutUint16(msg[10:12], uint16(h))
-		binary.BigEndian.PutUint32(msg[12:16], 0) // Raw encoding
-		copy(msg[16:], pixels)
+		binary.BigEndian.PutUint16(msg[2:4], uint16(len(rects)))
+		off := 4
+		for _, r := range rects {
+			copy(msg[off:], r)
+			off += len(r)
+		}
 		return writeBin(msg)
 	}
 
@@ -333,9 +434,23 @@ func (v *FakeVNCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if count > 4096 {
 				return
 			}
-			if _, err := io.CopyN(io.Discard, br, int64(count)*4); err != nil {
+			rawEnc := make([]byte, count*4)
+			if _, err := io.ReadFull(br, rawEnc); err != nil {
 				return
 			}
+			var hasExt, hasDS bool
+			for i := 0; i < count; i++ {
+				enc := int32(binary.BigEndian.Uint32(rawEnc[i*4 : i*4+4]))
+				if enc == encExtendedDesktopSize {
+					hasExt = true
+				} else if enc == encDesktopSize {
+					hasDS = true
+				}
+			}
+			encMu.Lock()
+			supportsExtSize = hasExt
+			supportsDesktopSize = hasDS
+			encMu.Unlock()
 
 		case 3: // FramebufferUpdateRequest (9 remaining bytes)
 			var req [9]byte
@@ -446,10 +561,17 @@ func (v *FakeVNCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, err := io.ReadFull(br, hdr[:]); err != nil {
 				return
 			}
+			reqW := int(binary.BigEndian.Uint16(hdr[1:3]))
+			reqH := int(binary.BigEndian.Uint16(hdr[3:5]))
 			screens := int(hdr[5])
 			if _, err := io.CopyN(io.Discard, br, int64(screens)*16); err != nil {
 				return
 			}
+			encMu.Lock()
+			pendingReason = 1 // client-initiated SetDesktopSize
+			pendingReasonSet = true
+			encMu.Unlock()
+			v.Resize(reqW, reqH)
 
 		case 255: // QEMU extended message (sub-type 0 = ExtendedKeyEvent = 11 bytes)
 			sub, err := br.ReadByte()
@@ -542,67 +664,97 @@ func renderDesktopFramebuffer(w, h int, menuOpen bool, typed string, pf rfbPixel
 		}
 	}
 
-	// Browser window (Chromium) centered-right on the desktop.
-	bw := minInt(w-260, 820)
-	bh := minInt(h-140, 540)
-	if bw >= 320 && bh >= 220 {
-		bx := maxInt(210, (w-bw)/2+40)
-		by := maxInt(36, (h-bh-36)/2-10)
+	panelH := 32
+	py := h - panelH
+	narrow := w < 560
+
+	// Browser window (Chromium) adapting cleanly from 390px mobile panes up to 1440px+ fullscreens.
+	padX := 16
+	if !narrow {
+		padX = 36
+	}
+	leftOffset := padX
+	if !narrow && menuOpen && w >= 860 {
+		leftOffset = 210
+	}
+	bw := minInt(w-leftOffset-padX, 860)
+	bh := minInt(py-48, 560)
+	if bw >= 260 && bh >= 200 {
+		bx := leftOffset + maxInt(0, (w-leftOffset-padX-bw)/2)
+		by := maxInt(20, (py-bh)/2)
 		// Window shadow & frame.
-		c.fillRect(bx+3, by+4, bw, bh, 228, 231, 236)
+		c.fillRect(bx+2, by+3, bw, bh, 228, 231, 236)
 		c.fillRect(bx, by, bw, bh, 255, 255, 255)
 		c.strokeRect(bx, by, bw, bh, 209, 213, 219)
 		// Window title / tab strip.
 		c.fillRect(bx+1, by+1, bw-2, 34, 243, 244, 246)
 		c.fillRect(bx+1, by+35, bw-2, 1, 229, 231, 235)
 		// Active browser tab.
-		c.fillRect(bx+14, by+6, 190, 29, 255, 255, 255)
-		c.strokeRect(bx+14, by+6, 190, 29, 229, 231, 235)
-		c.drawText(bx+26, by+16, 1, "CHROME · LOCALHOST", 55, 65, 81)
+		tabW := minInt(190, bw-96)
+		c.fillRect(bx+12, by+6, tabW, 29, 255, 255, 255)
+		c.strokeRect(bx+12, by+6, tabW, 29, 229, 231, 235)
+		c.drawText(bx+22, by+16, 1, "CHROME · LOCALHOST", 55, 65, 81)
 		// Window buttons (right).
-		c.fillRect(bx+bw-66, by+12, 10, 10, 209, 213, 219)
-		c.fillRect(bx+bw-48, by+12, 10, 10, 209, 213, 219)
-		c.fillRect(bx+bw-30, by+12, 10, 10, 209, 213, 219)
+		c.fillRect(bx+bw-60, by+12, 9, 9, 209, 213, 219)
+		c.fillRect(bx+bw-44, by+12, 9, 9, 209, 213, 219)
+		c.fillRect(bx+bw-28, by+12, 9, 9, 209, 213, 219)
 		// Address bar.
 		c.fillRect(bx+1, by+36, bw-2, 34, 255, 255, 255)
 		c.fillRect(bx+1, by+70, bw-2, 1, 229, 231, 235)
-		c.fillRect(bx+16, by+42, bw-32, 22, 243, 244, 246)
-		c.strokeRect(bx+16, by+42, bw-32, 22, 229, 231, 235)
-		c.drawText(bx+26, by+50, 1, "HTTP://LOCALHOST:3000", 107, 114, 128)
+		c.fillRect(bx+14, by+42, bw-28, 22, 243, 244, 246)
+		c.strokeRect(bx+14, by+42, bw-28, 22, 229, 231, 235)
+		c.drawText(bx+24, by+50, 1, "HTTP://LOCALHOST:3000", 107, 114, 128)
 		// Web page body.
-		c.drawText(bx+32, by+100, 2, "SANDBOX DESKTOP", 24, 24, 27)
-		c.drawText(bx+32, by+128, 1, "UBUNTU 24.04 · XFCE4 · CHROMIUM", 113, 113, 122)
-		// Two preview cards inside the browser page.
-		cardW := (bw - 80) / 2
-		if cardW > 120 {
-			c.fillRect(bx+32, by+156, cardW, 110, 250, 250, 251)
-			c.strokeRect(bx+32, by+156, cardW, 110, 228, 228, 231)
-			c.drawText(bx+46, by+174, 1, "WORKSPACE /WORKSPACE", 39, 39, 42)
-			c.drawText(bx+46, by+196, 1, "DISPLAY :1  VNC 5900", 113, 113, 122)
-			c.fillRect(bx+48+cardW, by+156, cardW, 110, 250, 250, 251)
-			c.strokeRect(bx+48+cardW, by+156, cardW, 110, 228, 228, 231)
-			c.drawText(bx+62+cardW, by+174, 1, "DEV SERVER READY", 39, 39, 42)
-			c.drawText(bx+62+cardW, by+196, 1, "PORT 6080 WEBSOCKIFY", 113, 113, 122)
+		bodyPad := 20
+		if !narrow {
+			bodyPad = 32
 		}
+		titleScale := 2
+		if narrow {
+			titleScale = 1
+		}
+		c.drawText(bx+bodyPad, by+94, titleScale, "CLOUD DESKTOP", 24, 24, 27)
+		c.drawText(bx+bodyPad, by+94+titleScale*12+6, 1, "UBUNTU 24.04 · XFCE4 · CHROMIUM", 113, 113, 122)
+
+		cardTop := by + 144
+		if narrow {
+			// Stack compact info card inside narrow 390px pane.
+			cardW := bw - bodyPad*2
+			c.fillRect(bx+bodyPad, cardTop, cardW, 74, 250, 250, 251)
+			c.strokeRect(bx+bodyPad, cardTop, cardW, 74, 228, 228, 231)
+			c.drawText(bx+bodyPad+14, cardTop+16, 1, "WORKSPACE /WORKSPACE", 39, 39, 42)
+			c.drawText(bx+bodyPad+14, cardTop+36, 1, "DISPLAY :1  VNC 5900", 113, 113, 122)
+		} else {
+			cardW := (bw - bodyPad*2 - 16) / 2
+			if cardW > 120 {
+				c.fillRect(bx+bodyPad, cardTop, cardW, 96, 250, 250, 251)
+				c.strokeRect(bx+bodyPad, cardTop, cardW, 96, 228, 228, 231)
+				c.drawText(bx+bodyPad+14, cardTop+18, 1, "WORKSPACE /WORKSPACE", 39, 39, 42)
+				c.drawText(bx+bodyPad+14, cardTop+40, 1, "DISPLAY :1  VNC 5900", 113, 113, 122)
+				c.fillRect(bx+bodyPad+16+cardW, cardTop, cardW, 96, 250, 250, 251)
+				c.strokeRect(bx+bodyPad+16+cardW, cardTop, cardW, 96, 228, 228, 231)
+				c.drawText(bx+bodyPad+30+cardW, cardTop+18, 1, "DEV SERVER READY", 39, 39, 42)
+				c.drawText(bx+bodyPad+30+cardW, cardTop+40, 1, "PORT 6080 WEBSOCKIFY", 113, 113, 122)
+			}
+		}
+
 		// Mini terminal strip at bottom of browser window showing live typed echo.
-		if bh >= 360 {
-			ty := by + bh - 120
-			c.fillRect(bx+32, ty, bw-64, 92, 24, 24, 27)
-			c.strokeRect(bx+32, ty, bw-64, 92, 63, 63, 70)
-			c.drawText(bx+44, ty+14, 1, "USER@SANDBOX:/WORKSPACE$ UNAME -A", 161, 161, 170)
-			c.drawText(bx+44, ty+32, 1, "LINUX SANDBOX 6.8 UBUNTU 24.04 X86_64", 134, 239, 172)
-			prompt := "USER@SANDBOX:/WORKSPACE$ " + typed
-			c.drawText(bx+44, ty+56, 1, prompt, 244, 244, 245)
-			cursorX := bx + 44 + len(prompt)*6
-			if cursorX+6 < bx+bw-40 {
-				c.fillRect(cursorX+1, ty+55, 6, 9, 244, 244, 245)
+		if bh >= 340 {
+			ty := by + bh - 112
+			c.fillRect(bx+bodyPad, ty, bw-bodyPad*2, 88, 24, 24, 27)
+			c.strokeRect(bx+bodyPad, ty, bw-bodyPad*2, 88, 63, 63, 70)
+			c.drawText(bx+bodyPad+12, ty+14, 1, "USER@CLOUD:/WORKSPACE$ UNAME -A", 161, 161, 170)
+			c.drawText(bx+bodyPad+12, ty+32, 1, "LINUX CLOUD 6.8 UBUNTU 24.04 X86_64", 134, 239, 172)
+			prompt := "USER@CLOUD:/WORKSPACE$ " + typed
+			c.drawText(bx+bodyPad+12, ty+54, 1, prompt, 244, 244, 245)
+			cursorX := bx + bodyPad + 12 + len(prompt)*6
+			if cursorX+6 < bx+bw-bodyPad-8 {
+				c.fillRect(cursorX+1, ty+53, 6, 9, 244, 244, 245)
 			}
 		}
 	}
 
 	// Bottom XFCE panel bar.
-	panelH := 32
-	py := h - panelH
 	c.fillRect(0, py, w, panelH, 243, 244, 246)
 	c.fillRect(0, py, w, 1, 209, 213, 219)
 	// Applications button pill.
@@ -610,10 +762,12 @@ func renderDesktopFramebuffer(w, h int, menuOpen bool, typed string, pf rfbPixel
 	c.strokeRect(8, py+5, 114, 22, 196, 200, 208)
 	c.drawText(18, py+12, 1, "APPLICATIONS", 31, 41, 55)
 	// Right clock.
-	c.drawText(w-116, py+12, 1, "SAT 19 DEC 09:55", 107, 114, 128)
+	if w >= 280 {
+		c.drawText(w-116, py+12, 1, "SAT 19 DEC 09:55", 107, 114, 128)
+	}
 
-	// XFCE Applications popup menu (bottom-left).
-	if menuOpen && h > 280 {
+	// XFCE Applications popup menu (bottom-left; shown on desktop widths so narrow mobile stays clean).
+	if menuOpen && !narrow && h > 280 {
 		items := []string{
 			"RUN PROGRAM...",
 			"TERMINAL EMULATOR",

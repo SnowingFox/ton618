@@ -3,6 +3,11 @@ export {
   type WorkspacePanelProps,
 } from "./workspace-panel";
 export {
+  MACHINE_STATE_COPY,
+  MachineConnectingState,
+  type MachineConnectingStateProps,
+} from "./machine-state";
+export {
   OverviewTab,
   type OverviewTabProps,
   type PendingNeedsYou,

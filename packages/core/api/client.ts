@@ -3528,6 +3528,18 @@ export class Ton618ApiClient {
     });
   }
 
+  /** Resize a running cloud machine's remote desktop to match the pane dimensions (TON-225). */
+  resizeCloudSandboxDesktop(
+    id: string,
+    width: number,
+    height: number,
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/resize`, {
+      method: "POST",
+      body: { width, height },
+    });
+  }
+
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
     return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
   }

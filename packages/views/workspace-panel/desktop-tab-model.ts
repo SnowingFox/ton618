@@ -1,8 +1,9 @@
 import type { CloudConfig, CloudProviderInfo, CloudSandbox } from "@ton618/core";
+import { MACHINE_STATE_COPY } from "./machine-state";
 
 /**
- * Pure view model for the Cloud Sandbox Desktop tab (TON-225): connection state machine,
- * capability gating, error wording, reconnect backoff, and draggable toolbar clamping.
+ * Pure view model for the Cloud Machine Desktop tab (TON-225): connection state machine,
+ * capability gating, error wording, reconnect backoff, and pane geometry clamping.
  */
 
 export type DesktopPhase =
@@ -25,11 +26,14 @@ export interface DesktopStatusMeta {
 export function desktopStatusMeta(phase: DesktopPhase, viewOnly: boolean): DesktopStatusMeta {
   switch (phase) {
     case "waking":
-      return { label: "Waking sandbox", loader: true, dotClass: "bg-muted-foreground-2" };
+      return { label: MACHINE_STATE_COPY.waking, loader: true, dotClass: "bg-muted-foreground-2" };
     case "starting":
-      return { label: "Starting desktop", loader: true, dotClass: "bg-muted-foreground-2" };
     case "connecting":
-      return { label: "Connecting to desktop", loader: true, dotClass: "bg-muted-foreground-2" };
+      return {
+        label: MACHINE_STATE_COPY.connectingDesktop,
+        loader: true,
+        dotClass: "bg-muted-foreground-2",
+      };
     case "reconnecting":
       return { label: "Reconnecting", loader: true, dotClass: "bg-warning-fg/70" };
     case "live":
@@ -49,7 +53,7 @@ export interface DesktopErrorView {
   canRetry: boolean;
 }
 
-/** Map server/network failures to calm, restrained copy without raw stack traces. */
+/** Map server/network failures to calm, restrained copy without raw stack traces or "sandbox" jargon. */
 export function classifyDesktopError(err: unknown): DesktopErrorView {
   const e = err as { status?: number; code?: string; message?: string } | null;
   const code = e?.code ?? "";
@@ -59,7 +63,7 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
   if (code === "desktop_unsupported" || status === 501) {
     return {
       title: "Desktop is not available on this provider",
-      detail: raw || "The sandbox provider doesn't support Desktop WebSocket streaming.",
+      detail: raw || "This cloud machine doesn't support remote desktop.",
       canRetry: false,
     };
   }
@@ -80,14 +84,14 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
   if (code === "out_of_credits" || status === 402) {
     return {
       title: "Out of cloud credits",
-      detail: raw || "Add credits to wake this sandbox.",
+      detail: raw || "Add credits to wake this machine.",
       canRetry: false,
     };
   }
   if (code === "limit_reached" || status === 429) {
     return {
-      title: "Running sandbox limit reached",
-      detail: raw || "End another running sandbox, then try again.",
+      title: "Running machine limit reached",
+      detail: raw || "Stop another running machine, then try again.",
       canRetry: true,
     };
   }
@@ -100,8 +104,8 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
   }
   if (code === "sandbox_not_running" || status === 409) {
     return {
-      title: "Sandbox isn't running",
-      detail: "Wake the sandbox to reconnect to its desktop.",
+      title: "Machine isn't running",
+      detail: "Wake the machine to reconnect to its desktop.",
       canRetry: true,
     };
   }
@@ -123,7 +127,7 @@ export function desktopReconnectDelayMs(attempt: number): number {
 /**
  * Whether `+` menu > Desktop should appear for a thread.
  * Provider-gated: hidden unless the thread runs in Cloud and the active service/provider supports
- * both `desktop` and `ports`. Read-only viewers only see it when a sandbox is already running.
+ * both `desktop` and `ports`. Read-only viewers only see it when a machine is already running.
  */
 export function isDesktopMenuAvailable(input: {
   isCloud: boolean;
@@ -140,26 +144,39 @@ export function isDesktopMenuAvailable(input: {
   return true;
 }
 
-export interface ToolbarOffset {
-  /** Horizontal offset from top-right anchor (<= 0 moves left). */
-  x: number;
-  /** Vertical offset from top-right anchor (>= 0 moves down). */
-  y: number;
+export interface DesktopGeometry {
+  width: number;
+  height: number;
 }
 
-/** Clamp a top-right-anchored floating pill inside its container with margin. */
-export function clampToolbarOffset(
-  offset: ToolbarOffset,
-  containerWidth: number,
-  containerHeight: number,
-  pillWidth: number,
-  pillHeight: number,
-  margin = 12,
-): ToolbarOffset {
-  const minX = Math.min(0, -(Math.max(0, containerWidth - pillWidth - margin * 2)));
-  const maxY = Math.max(0, containerHeight - pillHeight - margin * 2);
-  return {
-    x: Math.round(Math.max(minX, Math.min(0, offset.x))),
-    y: Math.round(Math.max(0, Math.min(maxY, offset.y))),
-  };
+export const DESKTOP_MIN_WIDTH = 320;
+export const DESKTOP_MAX_WIDTH = 3840;
+export const DESKTOP_MIN_HEIGHT = 320;
+export const DESKTOP_MAX_HEIGHT = 2160;
+export const DESKTOP_RESIZE_DEBOUNCE_MS = 250;
+export const DESKTOP_RESIZE_THRESHOLD_PX = 4;
+
+/**
+ * Clamp pane dimensions into even pixel bounds supported by Xtigervnc + `ton618-desktop resize`,
+ * allowing narrow mobile panes (390px) to fill edge-to-edge without letterboxing.
+ */
+export function clampDesktopGeometry(width: number, height: number): DesktopGeometry | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  const w = Math.min(DESKTOP_MAX_WIDTH, Math.max(DESKTOP_MIN_WIDTH, Math.floor(width))) & ~1;
+  const h = Math.min(DESKTOP_MAX_HEIGHT, Math.max(DESKTOP_MIN_HEIGHT, Math.floor(height))) & ~1;
+  return { width: w, height: h };
+}
+
+/** Whether a pane resize delta is large enough to request a remote framebuffer resize. */
+export function shouldResizeDesktop(
+  prev: DesktopGeometry | null,
+  next: DesktopGeometry,
+): boolean {
+  if (!prev) return true;
+  return (
+    Math.abs(prev.width - next.width) >= DESKTOP_RESIZE_THRESHOLD_PX ||
+    Math.abs(prev.height - next.height) >= DESKTOP_RESIZE_THRESHOLD_PX
+  );
 }

@@ -4,11 +4,8 @@ import {
   Clipboard,
   Copy,
   Eye,
-  GripVertical,
-  Keyboard,
   Maximize2,
   Minimize2,
-  Monitor,
   MoreHorizontal,
   RefreshCw,
   Scaling,
@@ -21,6 +18,7 @@ import {
   useApi,
   useCore,
   usePlatform,
+  useResizeCloudDesktop,
   useStartCloudDesktop,
   useWakeThreadSandbox,
   type CloudSandbox,
@@ -35,7 +33,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
-  TextShimmer,
   cn,
   copyText,
   toast,
@@ -43,41 +40,44 @@ import {
 import type RFB from "@novnc/novnc";
 import {
   DESKTOP_MAX_AUTO_RECONNECTS,
-  clampToolbarOffset,
+  DESKTOP_RESIZE_DEBOUNCE_MS,
+  clampDesktopGeometry,
   classifyDesktopError,
   desktopReconnectDelayMs,
   desktopStatusMeta,
+  shouldResizeDesktop,
   type DesktopErrorView,
+  type DesktopGeometry,
   type DesktopPhase,
-  type ToolbarOffset,
 } from "./desktop-tab-model";
+import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
 import { DESKTOP_PENDING_SANDBOX_ID } from "./workspace-panel-store";
 
 export interface DesktopTabProps {
   threadId: string;
-  /** Live sandbox id, or `"new"` before the thread's sandbox has woken. */
+  /** Live machine id, or `"new"` before the thread's machine has woken. */
   sandboxId: string;
-  /** Live sandbox record for this thread (tracks pause/kill transitions; null once ended). */
+  /** Live machine record for this thread (tracks pause/kill transitions; null once ended). */
   sandbox?: CloudSandbox | null;
-  /** True once the thread's live sandbox query has resolved (so `sandbox === null` means no live sandbox). */
+  /** True once the thread's live machine query has resolved (so `sandbox === null` means no live machine). */
   sandboxLoaded?: boolean;
   /** Whether the current user has edit access to the thread (false forces view-only). */
   canEdit?: boolean;
-  /** Called once wake creates/resumes a sandbox so the tab re-keys to `desktop:<id>`. */
+  /** Called once wake creates/resumes a machine so the tab re-keys to `desktop:<id>`. */
   onSandboxResolved?: (sandboxId: string) => void;
   /** Optional fullscreen expand toggle (when rendered inside a docked panel). */
   expanded?: boolean;
   onToggleExpand?: () => void;
 }
 
-const TOOLBAR_MARGIN = 12;
-
 /**
- * Remote desktop tab (`desktop:<sandboxId>`, TON-225): wakes the thread's cloud sandbox if needed,
- * starts the on-demand XFCE + TigerVNC + websockify stack via envd, and streams it through our
- * authenticated WebSocket proxy (`/ws/cloud/sandboxes/{id}/desktop`) into a lazy-loaded noVNC
- * client. Supports view-only toggle (enforced server-side for viewers), scale-to-fit, two-way
- * clipboard helper, reconnect, and a restrained draggable Live toolbar pill.
+ * Remote desktop tab (`desktop:<sandboxId>`, TON-225): wakes the thread's cloud machine if needed,
+ * starts the on-demand XFCE + TigerVNC + websockify stack, and streams it through our authenticated
+ * WebSocket proxy (`/ws/cloud/sandboxes/{id}/desktop`) into a lazy-loaded noVNC client.
+ *
+ * Follows the pane size edge-to-edge (no letterbox band on docked, fullscreen, or 390px mobile)
+ * via initial geometry + RFB `resizeSession` + debounced `POST /desktop/resize` (`ton618-desktop
+ * resize WxH`), keeping Scale-to-fit as the fallback when the remote cannot resize (e.g. view-only).
  */
 export function DesktopTab({
   threadId,
@@ -94,12 +94,15 @@ export function DesktopTab({
   const { queryClient } = useCore();
   const wakeSandbox = useWakeThreadSandbox();
   const startDesktop = useStartCloudDesktop();
+  const resizeDesktop = useResizeCloudDesktop();
 
   // Keep latest mutation & callback refs so the connection effect doesn't restart on identity churn.
   const wakeRef = React.useRef(wakeSandbox.mutateAsync);
   wakeRef.current = wakeSandbox.mutateAsync;
   const startRef = React.useRef(startDesktop.mutateAsync);
   startRef.current = startDesktop.mutateAsync;
+  const resizeRef = React.useRef(resizeDesktop.mutateAsync);
+  resizeRef.current = resizeDesktop.mutateAsync;
   const resolvedRef = React.useRef(onSandboxResolved);
   resolvedRef.current = onSandboxResolved;
   const platformRef = React.useRef(platform);
@@ -128,18 +131,11 @@ export function DesktopTab({
   const [clipboardDraft, setClipboardDraft] = React.useState("");
   const [remoteClipboard, setRemoteClipboard] = React.useState("");
 
-  // Draggable floating toolbar offset from top-right corner.
-  const [toolbarOffset, setToolbarOffset] = React.useState<ToolbarOffset>({ x: 0, y: 0 });
-  const [draggingPill, setDraggingPill] = React.useState(false);
-  const dragStartRef = React.useRef<{ pointerX: number; pointerY: number; startX: number; startY: number } | null>(
-    null,
-  );
-
-  const rootRef = React.useRef<HTMLDivElement>(null);
   const canvasHostRef = React.useRef<HTMLDivElement>(null);
-  const pillRef = React.useRef<HTMLDivElement>(null);
   const rfbRef = React.useRef<RFB | null>(null);
   const activeSessionSandboxRef = React.useRef<string>("");
+  const lastRemoteGeomRef = React.useRef<DesktopGeometry | null>(null);
+  const resizeDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = React.useRef(0);
   const reconnectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const hadLiveFrameRef = React.useRef(false);
@@ -165,6 +161,7 @@ export function DesktopTab({
     const rfb = rfbRef.current;
     if (!rfb) return;
     rfb.viewOnly = effectiveViewOnly;
+    rfb.resizeSession = !effectiveViewOnly;
   }, [effectiveViewOnly]);
 
   React.useEffect(() => {
@@ -174,31 +171,45 @@ export function DesktopTab({
     rfb.clipViewport = !scaleToFit;
   }, [scaleToFit]);
 
-  // Re-clamp floating pill offset whenever the desktop viewport resizes.
+  // Follow the pane size cleanly via debounced `ton618-desktop resize WxH` (paired with noVNC's
+  // native RFB `resizeSession`), so docked panels, fullscreen, and 390px mobile fill edge-to-edge
+  // with zero letterbox bands.
   React.useEffect(() => {
-    const root = rootRef.current;
-    if (!root || typeof ResizeObserver === "undefined") return;
-    const reclamp = () => {
-      const pill = pillRef.current;
-      if (!pill) return;
-      setToolbarOffset((prev) =>
-        clampToolbarOffset(
-          prev,
-          root.clientWidth,
-          root.clientHeight,
-          pill.offsetWidth,
-          pill.offsetHeight,
-          TOOLBAR_MARGIN,
-        ),
-      );
-    };
-    const ro = new ResizeObserver(reclamp);
-    ro.observe(root);
-    return () => ro.disconnect();
-  }, []);
+    const host = canvasHostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    if (phase !== "live" || effectiveViewOnly) return;
 
-  // React calmly when the underlying sandbox pauses, ends, or disappears (nextThreadSandbox sets
-  // `sandbox` to null when a sandbox hits idle kill or fails).
+    const scheduleResize = () => {
+      const targetId = activeSessionSandboxRef.current;
+      if (!targetId) return;
+      const geom = clampDesktopGeometry(host.clientWidth, host.clientHeight);
+      if (!geom || !shouldResizeDesktop(lastRemoteGeomRef.current, geom)) return;
+      if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+      resizeDebounceRef.current = setTimeout(() => {
+        resizeDebounceRef.current = null;
+        const fresh = clampDesktopGeometry(host.clientWidth, host.clientHeight);
+        if (!fresh || !shouldResizeDesktop(lastRemoteGeomRef.current, fresh)) return;
+        lastRemoteGeomRef.current = fresh;
+        void resizeRef.current({ id: targetId, width: fresh.width, height: fresh.height }).catch(() => {
+          // If the remote cannot resize, scaleViewport keeps the framebuffer cleanly fitted.
+        });
+      }, DESKTOP_RESIZE_DEBOUNCE_MS);
+    };
+
+    const ro = new ResizeObserver(scheduleResize);
+    ro.observe(host);
+    scheduleResize();
+    return () => {
+      ro.disconnect();
+      if (resizeDebounceRef.current) {
+        clearTimeout(resizeDebounceRef.current);
+        resizeDebounceRef.current = null;
+      }
+    };
+  }, [phase, effectiveViewOnly]);
+
+  // React calmly when the underlying machine pauses, ends, or disappears (nextThreadSandbox sets
+  // `sandbox` to null when a machine hits idle stop or fails).
   const sandboxState = sandbox?.state;
   const sandboxMatchesSession = Boolean(
     sandbox &&
@@ -221,18 +232,19 @@ export function DesktopTab({
       }
       hadLiveFrameRef.current = false;
       activeSessionSandboxRef.current = "";
+      lastRemoteGeomRef.current = null;
       setDisconnectNote(note);
       setPhase("disconnected");
     };
     if (sandboxLoaded && !sandbox && hadLiveFrameRef.current) {
-      disconnectFor("Sandbox ended");
+      disconnectFor("Machine ended");
       return;
     }
     if (!sandboxMatchesSession || !sandboxState) return;
     if (sandboxState === "paused" || sandboxState === "pausing") {
-      disconnectFor("Sandbox paused");
+      disconnectFor("Machine sleeping");
     } else if (sandboxState === "killed" || sandboxState === "killing" || sandboxState === "failed") {
-      disconnectFor(sandboxState === "failed" ? "Sandbox failed" : "Sandbox ended");
+      disconnectFor(sandboxState === "failed" ? "Machine unavailable" : "Machine ended");
     }
   }, [sandboxLoaded, sandbox, sandboxMatchesSession, sandboxState]);
 
@@ -242,13 +254,14 @@ export function DesktopTab({
       reconnectTimerRef.current = null;
     }
     activeSessionSandboxRef.current = "";
+    lastRemoteGeomRef.current = null;
     reconnectAttemptsRef.current = 0;
     setErrorView(null);
     setConnectTarget(sandboxId);
     setConnectEpoch((n) => n + 1);
   }, [sandboxId]);
 
-  // Main lifecycle: wake (if needed) -> start desktop -> lazy-load noVNC -> connect WS.
+  // Main lifecycle: wake (if needed) -> start desktop at exact pane geometry -> lazy-load noVNC -> connect WS.
   React.useEffect(() => {
     let cancelled = false;
     const clearTimer = () => {
@@ -279,8 +292,8 @@ export function DesktopTab({
       setErrorView(null);
 
       try {
-        // 1. Resolve a running sandbox id: if the live sandbox query shows none (e.g. after idle
-        // kill) or a non-running state, wake/create a fresh sandbox instead of retrying a dead id.
+        // 1. Resolve a running machine id: if the live query shows none (e.g. after idle stop) or
+        // a non-running state, wake/start a fresh machine instead of retrying a dead id.
         const liveRunningId = sandbox?.state === "running" ? sandbox.id : "";
         let targetSandboxId =
           liveRunningId ||
@@ -290,8 +303,8 @@ export function DesktopTab({
         const wakeFresh = async () => {
           if (!canEdit) {
             setErrorView({
-              title: "Sandbox isn't running",
-              detail: "Ask someone who can edit this thread to wake the sandbox first.",
+              title: "Machine isn't running",
+              detail: "Ask someone who can edit this thread to wake the machine first.",
               canRetry: true,
             });
             setPhase("error");
@@ -318,22 +331,36 @@ export function DesktopTab({
           }
         }
 
-        // 2. Start on-demand desktop stack inside the sandbox (idempotent). If the sandbox just
-        // ended between check and start (409/404), editors automatically wake a replacement once.
+        // 2. Measure the exact pane geometry so the remote desktop launches edge-to-edge on frame 1.
+        const hostEl = canvasHostRef.current;
+        const paneGeom = hostEl
+          ? clampDesktopGeometry(hostEl.clientWidth, hostEl.clientHeight)
+          : null;
+
+        // Start on-demand desktop stack inside the machine (idempotent). If the machine just ended
+        // between check and start (409/404), editors automatically wake a replacement once.
         setPhase("starting");
         let session;
         try {
-          session = await startRef.current({ id: targetSandboxId });
+          session = await startRef.current({
+            id: targetSandboxId,
+            width: paneGeom?.width,
+            height: paneGeom?.height,
+          });
         } catch (startErr) {
           const se = startErr as { status?: number; code?: string } | null;
-          const staleSandbox =
+          const staleMachine =
             se?.status === 409 || se?.status === 404 || se?.code === "sandbox_not_running";
-          if (staleSandbox && canEdit) {
+          if (staleMachine && canEdit) {
             const wokenId = await wakeFresh();
             if (!wokenId || cancelled) return;
             targetSandboxId = wokenId;
             setPhase("starting");
-            session = await startRef.current({ id: targetSandboxId });
+            session = await startRef.current({
+              id: targetSandboxId,
+              width: paneGeom?.width,
+              height: paneGeom?.height,
+            });
           } else {
             throw startErr;
           }
@@ -341,6 +368,28 @@ export function DesktopTab({
         if (cancelled) return;
         if (session.viewOnly) {
           setForcedViewOnly(true);
+        }
+        if (session.width && session.height) {
+          lastRemoteGeomRef.current = { width: session.width, height: session.height };
+        }
+
+        // If desktop was already running at a different size (e.g. reopened at 390px or docked width),
+        // resize it before connecting so the initial framebuffer fills the pane with zero letterbox.
+        const canResizeNow = canEdit && !session.viewOnly && !userViewOnly;
+        if (canResizeNow && paneGeom && shouldResizeDesktop(lastRemoteGeomRef.current, paneGeom)) {
+          try {
+            const resized = await resizeRef.current({
+              id: targetSandboxId,
+              width: paneGeom.width,
+              height: paneGeom.height,
+            });
+            if (cancelled) return;
+            if (resized.width && resized.height) {
+              lastRemoteGeomRef.current = { width: resized.width, height: resized.height };
+            }
+          } catch {
+            // Fall back to scaleViewport when remote resize isn't supported.
+          }
         }
 
         // 3. Connect noVNC over our authenticated WebSocket proxy.
@@ -358,14 +407,15 @@ export function DesktopTab({
           { getAuthToken: platformRef.current.getAuthToken },
         );
 
+        const isViewOnly = !canEdit || session.viewOnly || userViewOnly;
         const rfb = new RFBCtor(host, wsUrl, {
           shared: true,
           wsProtocols: ["binary"],
         });
         rfb.scaleViewport = scaleToFit;
         rfb.clipViewport = !scaleToFit;
-        rfb.resizeSession = false;
-        rfb.viewOnly = !canEdit || session.viewOnly || userViewOnly;
+        rfb.resizeSession = !isViewOnly;
+        rfb.viewOnly = isViewOnly;
         rfb.focusOnClick = true;
         rfb.background = "transparent";
         rfbRef.current = rfb;
@@ -418,7 +468,7 @@ export function DesktopTab({
                   });
                   setErrorView({
                     title: "Desktop is not available on this provider",
-                    detail: "The sandbox provider did not accept a WebSocket upgrade.",
+                    detail: "The cloud provider did not accept a WebSocket upgrade.",
                     canRetry: false,
                   });
                   setPhase("error");
@@ -454,7 +504,6 @@ export function DesktopTab({
           if (cancelled || rfbRef.current !== rfb) return;
           const text = ev.detail?.text ?? "";
           setRemoteClipboard(text);
-          // Best-effort silent mirror to browser clipboard when permitted by document focus.
           if (text && typeof document !== "undefined" && document.hasFocus()) {
             void copyText(text);
           }
@@ -480,55 +529,10 @@ export function DesktopTab({
       clearTimer();
       teardownRFB();
     };
-    // Intentionally excludes scaleToFit/userViewOnly (applied live on rfbRef) and sandbox state
-    // transitions (handled by the dedicated sandbox lifecycle effect above).
+    // Intentionally excludes scaleToFit/userViewOnly (applied live on rfbRef) and machine state
+    // transitions (handled by the dedicated lifecycle effect above).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, connectTarget, canEdit, connectEpoch]);
-
-  // Drag handlers for the floating toolbar pill.
-  const handleGripPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDraggingPill(true);
-    dragStartRef.current = {
-      pointerX: e.clientX,
-      pointerY: e.clientY,
-      startX: toolbarOffset.x,
-      startY: toolbarOffset.y,
-    };
-  };
-
-  const handleGripPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const start = dragStartRef.current;
-    const root = rootRef.current;
-    const pill = pillRef.current;
-    if (!start || !root || !pill) return;
-    const next = clampToolbarOffset(
-      {
-        x: start.startX + (e.clientX - start.pointerX),
-        y: start.startY + (e.clientY - start.pointerY),
-      },
-      root.clientWidth,
-      root.clientHeight,
-      pill.offsetWidth,
-      pill.offsetHeight,
-      TOOLBAR_MARGIN,
-    );
-    setToolbarOffset(next);
-  };
-
-  const handleGripPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (dragStartRef.current) {
-      dragStartRef.current = null;
-      setDraggingPill(false);
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-    }
-  };
 
   const handleSendClipboard = () => {
     const rfb = rfbRef.current;
@@ -559,15 +563,16 @@ export function DesktopTab({
   const status = desktopStatusMeta(phase, effectiveViewOnly);
   const showCanvas = phase === "live" || phase === "reconnecting";
   const showConnecting = phase === "waking" || phase === "starting" || phase === "connecting";
+  const connectingLabel =
+    phase === "waking" ? MACHINE_STATE_COPY.waking : MACHINE_STATE_COPY.connectingDesktop;
 
   return (
     <div
-      ref={rootRef}
       data-slot="desktop-tab"
       data-desktop-phase={phase}
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-1 select-none"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-panel select-none"
     >
-      {/* noVNC canvas mount target: always mounted so RFB attaches cleanly without layout shift */}
+      {/* noVNC canvas mount target: fills pane edge-to-edge without letterbox bands */}
       <div
         ref={canvasHostRef}
         data-slot="desktop-canvas-host"
@@ -575,44 +580,27 @@ export function DesktopTab({
           if (clipboardOpen) setClipboardOpen(false);
         }}
         className={cn(
-          "flex min-h-0 flex-1 items-center justify-center transition-opacity duration-200 motion-reduce:transition-none",
+          "flex h-full min-h-0 w-full flex-1 transition-opacity duration-150 ease-out motion-reduce:transition-none",
           scaleToFit ? "overflow-hidden" : "overflow-auto",
           showCanvas ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       />
 
-      {/* Connecting / Waking / Starting calm overlay (Capy desktop anatomy, ton618 visual tokens) */}
+      {/* Shared waking / connecting overlay (UI-REVIEW A8: loader + one line, no icon tile, no "sandbox") */}
       {showConnecting && (
-        <div
-          data-slot="desktop-connecting"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-1 px-6 text-center"
-        >
-          <div className="flex size-12 items-center justify-center rounded-xl border-[0.5px] border-border-2 bg-card/70 text-muted-foreground-1 shadow-xs">
-            <Monitor className="size-5 stroke-[1.6]" aria-hidden />
-          </div>
-          <div className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-            <DotGridLoader size={10} label={status.label} className="shrink-0 text-foreground/75" />
-            <TextShimmer tone="primary">{status.label}</TextShimmer>
-          </div>
-          <p className="max-w-[260px] text-caption text-muted-foreground-2">
-            {phase === "waking"
-              ? "Starting the cloud sandbox for this thread."
-              : phase === "starting"
-                ? "Launching the desktop environment on demand."
-                : "Opening an encrypted VNC stream."}
-          </p>
-        </div>
+        <MachineConnectingState
+          label={connectingLabel}
+          dataSlot="desktop-connecting"
+          className="absolute inset-0 bg-panel"
+        />
       )}
 
-      {/* Disconnected / Error calm state */}
+      {/* Disconnected / Error calm state (no icon tile, restrained one-line + action) */}
       {(phase === "disconnected" || phase === "error") && (
         <div
           data-slot={phase === "error" ? "desktop-error" : "desktop-disconnected"}
-          className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-1 px-6 text-center"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center"
         >
-          <div className="flex size-11 items-center justify-center rounded-xl border-[0.5px] border-border-2 bg-card/70 text-muted-foreground-2">
-            <Monitor className="size-5 stroke-[1.6]" aria-hidden />
-          </div>
           <div className="flex max-w-[300px] flex-col gap-1">
             <p className="text-[13px] font-medium text-foreground">
               {phase === "error" ? (errorView?.title ?? "Couldn't connect to desktop") : disconnectNote}
@@ -620,42 +608,31 @@ export function DesktopTab({
             {phase === "error" && errorView?.detail && (
               <p className="text-caption text-muted-foreground-2">{errorView.detail}</p>
             )}
-            {phase === "disconnected" && (
-              <p className="text-caption text-muted-foreground-2">
-                {disconnectNote === "Sandbox paused" || disconnectNote === "Sandbox ended"
-                  ? "Wake the sandbox to resume the remote desktop."
-                  : "Reconnect to resume viewing this sandbox desktop."}
-              </p>
-            )}
           </div>
           {(() => {
-            const sandboxStopped =
-              disconnectNote === "Sandbox paused" ||
-              disconnectNote === "Sandbox ended" ||
-              disconnectNote === "Sandbox failed";
+            const machineStopped =
+              disconnectNote === "Machine sleeping" ||
+              disconnectNote === "Machine ended" ||
+              disconnectNote === "Machine unavailable";
             const canRetryAction =
               phase === "disconnected"
-                ? canEdit || !sandboxStopped
+                ? canEdit || !machineStopped
                 : errorView?.canRetry !== false;
             if (!canRetryAction) return null;
             return (
               <Button variant="outline" size="sm" onClick={handleReconnect}>
                 <RefreshCw className="size-3.5" />
-                {phase === "disconnected" && sandboxStopped ? "Wake & connect" : "Reconnect"}
+                {phase === "disconnected" && machineStopped ? "Wake machine" : "Reconnect"}
               </Button>
             );
           })()}
         </div>
       )}
 
-      {/* Floating top-right Live status + controls pill (draggable within viewport) */}
+      {/* Clean floating top-right Live status + options pill (no drag handle) */}
       {showCanvas && (
         <div
-          ref={pillRef}
           data-slot="desktop-toolbar"
-          style={{
-            transform: `translate3d(${toolbarOffset.x}px, ${toolbarOffset.y}px, 0)`,
-          }}
           className="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5"
         >
           <div className="flex h-7 items-center gap-0.5 rounded-lg border-[0.5px] border-border-2 bg-popover/95 pl-2.5 pr-1 text-[12px] font-medium text-foreground shadow-sm backdrop-blur-sm">
@@ -715,40 +692,12 @@ export function DesktopTab({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
-                {!effectiveViewOnly && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      rfbRef.current?.sendCtrlAltDel();
-                      toast.info("Sent Ctrl+Alt+Del");
-                    }}
-                  >
-                    <Keyboard aria-hidden />
-                    <span className="min-w-0 flex-1">Send Ctrl+Alt+Del</span>
-                  </DropdownMenuItem>
-                )}
                 <DropdownMenuItem onClick={handleReconnect}>
                   <RefreshCw aria-hidden />
                   <span className="min-w-0 flex-1">Reconnect</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
-            <button
-              type="button"
-              aria-label="Drag desktop toolbar (double-click to reset)"
-              title="Drag to move · double-click to reset"
-              onPointerDown={handleGripPointerDown}
-              onPointerMove={handleGripPointerMove}
-              onPointerUp={handleGripPointerUp}
-              onPointerCancel={handleGripPointerUp}
-              onDoubleClick={() => setToolbarOffset({ x: 0, y: 0 })}
-              className={cn(
-                "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground",
-                draggingPill ? "cursor-grabbing text-foreground" : "cursor-grab",
-              )}
-            >
-              <GripVertical className="size-3" />
-            </button>
           </div>
 
           {/* Compact inline Clipboard sync drawer */}

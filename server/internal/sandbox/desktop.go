@@ -259,13 +259,13 @@ func clampGeometry(width, height int) (int, int, bool) {
 	if width <= 0 || height <= 0 {
 		return 0, 0, false
 	}
-	if width < 640 {
-		width = 640
+	if width < 320 {
+		width = 320
 	} else if width > 3840 {
 		width = 3840
 	}
-	if height < 480 {
-		height = 480
+	if height < 320 {
+		height = 320
 	} else if height > 2160 {
 		height = 2160
 	}
@@ -435,6 +435,73 @@ func (s *Service) CheckDesktopStatus(ctx context.Context, id string) (DesktopSta
 		return parsed, nil
 	}
 	return DesktopStatus{}, ErrDesktopNotRunning
+}
+
+// ResizeDesktop resizes an already-running remote desktop to match the user's pane dimensions
+// (calling `ton618-desktop resize <W>x<H>` via envd, or DesktopResizer on the fake provider).
+func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height int) (DesktopStatus, error) {
+	w, h, ok := clampGeometry(width, height)
+	if !ok {
+		return DesktopStatus{}, errors.New("width and height must be positive")
+	}
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return DesktopStatus{}, err
+	}
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return DesktopStatus{}, errors.New(s.serviceProblem(e))
+	}
+	caps := e.driver.Capabilities()
+	if !caps.Desktop || !caps.Ports {
+		return DesktopStatus{}, ErrDesktopUnsupported
+	}
+	if r.State != protocol.CloudSandboxRunning {
+		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	}
+	conn, err := s.ensureConn(ctx, r, e)
+	if err != nil {
+		return DesktopStatus{}, err
+	}
+	port := desktopPortOf(caps)
+	if dr, ok := e.driver.(DesktopResizer); ok {
+		st, rerr := dr.ResizeDesktop(ctx, CallMeta{RequestID: r.RequestID}, conn, w, h)
+		if rerr != nil {
+			return DesktopStatus{}, rerr
+		}
+		if st.WSPort <= 0 {
+			st.WSPort = port
+		}
+		if st.WSPath == "" {
+			st.WSPath = DefaultDesktopWSPath
+		}
+		return st, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	res, eerr := e.driver.Exec(cctx, CallMeta{RequestID: r.RequestID}, conn, ExecSpec{
+		Cmd:     []string{DesktopCommand, "resize", fmt.Sprintf("%dx%d", w, h)},
+		Cwd:     "/workspace",
+		User:    "user",
+		Timeout: 15 * time.Second,
+	})
+	cancel()
+	if eerr != nil {
+		return DesktopStatus{}, eerr
+	}
+	if res.ExitCode == 127 {
+		return DesktopStatus{}, ErrDesktopUnsupported
+	}
+	if res.ExitCode != 0 {
+		if strings.Contains(strings.ToLower(res.Stderr), "not running") {
+			return DesktopStatus{}, ErrDesktopNotRunning
+		}
+		msg := lastLine(firstNonEmpty(res.Stderr, res.Stdout, fmt.Sprintf("exit %d", res.ExitCode)))
+		return DesktopStatus{}, fmt.Errorf("resize desktop: %s", msg)
+	}
+	if parsed, ok := parseDesktopStatusJSON(res.Stdout, port); ok {
+		return parsed, nil
+	}
+	return DesktopStatus{Running: true, WSPort: port, WSPath: DefaultDesktopWSPath, Width: w, Height: h}, nil
 }
 
 // PortTarget resolves how the server reaches an arbitrary port inside a running sandbox.

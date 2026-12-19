@@ -1061,7 +1061,7 @@ export function WorkspacePanel({
             ))}
 
           {activeDesktopId && (
-            <ErrorBoundary resetKeys={[threadId]} title="Couldn't show sandbox desktop">
+            <ErrorBoundary resetKeys={[threadId]} title="Couldn't show desktop">
               <DesktopTab
                 key={`${threadId}:desktop`}
                 threadId={threadId}

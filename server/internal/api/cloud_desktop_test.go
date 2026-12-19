@@ -173,7 +173,7 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 		t.Fatalf("desktop start response leaked traffic token: %s", rec.Body.String())
 	}
 
-	// Once running, viewer gets viewOnly=true from /desktop/start.
+	// Once running, viewer gets viewOnly=true from /desktop/start, and cannot resize (403).
 	rec = f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("viewer attach desktop: %d %s", rec.Code, rec.Body)
@@ -182,6 +182,20 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &viewerSess)
 	if !viewerSess.Ready || !viewerSess.ViewOnly {
 		t.Fatalf("expected viewer desktop session viewOnly=true, got %+v", viewerSess)
+	}
+	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/resize", map[string]any{"width": 390, "height": 800}); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer resized desktop: %d %s", rec.Code, rec.Body)
+	}
+
+	// Editor can resize desktop to follow pane dimensions (including 390px mobile!).
+	rec = f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/resize", map[string]any{"width": 390, "height": 800})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("editor resize desktop: %d %s", rec.Code, rec.Body)
+	}
+	var resizedSess protocol.CloudDesktopSession
+	_ = json.Unmarshal(rec.Body.Bytes(), &resizedSess)
+	if !resizedSess.Ready || resizedSess.Width != 390 || resizedSess.Height != 800 {
+		t.Fatalf("expected resized 390x800 desktop session, got %+v", resizedSess)
 	}
 
 	// Unauthenticated WebSocket upgrade is rejected (401).
