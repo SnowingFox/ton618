@@ -17,6 +17,8 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  IconButton,
+  Input,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -240,13 +242,15 @@ function FlatList({
         <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
       ))}
       {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={() => setShowAll((v) => !v)}
-          className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+          className="ml-6 h-7 w-fit rounded-md px-2 text-caption text-muted-foreground-2 hover:bg-secondary hover:text-foreground tabular-nums"
         >
           {showAll ? "Show less" : `Show ${hidden} more`}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -271,11 +275,13 @@ function StatusGroup({
   const hidden = pullRequests.length - visible.length;
   return (
     <section data-slot="pr-status-group" className="flex flex-col gap-0.5">
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
+        className="h-8 w-full justify-start gap-1.5 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground hover:bg-secondary/90"
       >
         <span>{label}</span>
         <span className="text-caption text-muted-foreground-2 tabular-nums">{pullRequests.length}</span>
@@ -286,20 +292,22 @@ function StatusGroup({
             !open && "-rotate-90",
           )}
         />
-      </button>
+      </Button>
       {open && (
         <div className="flex flex-col">
           {visible.map((pr) => (
             <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
           ))}
           {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => setShowAll((v) => !v)}
-              className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+              className="ml-6 h-7 w-fit rounded-md px-2 text-caption text-muted-foreground-2 hover:bg-secondary hover:text-foreground tabular-nums"
             >
               {showAll ? "Show less" : `Show ${hidden} more`}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -351,9 +359,11 @@ export function PRStacksSection({
           .map((chip) => {
             const active = filter === chip.id;
             return (
-              <button
+              <Button
                 key={chip.id}
                 type="button"
+                variant="ghost"
+                size="sm"
                 aria-pressed={active}
                 onClick={() => setFilter(chip.id)}
                 className={cn(
@@ -365,7 +375,7 @@ export function PRStacksSection({
               >
                 <span>{chip.label}</span>
                 <span className="text-muted-foreground-2 tabular-nums">{counts[chip.id]}</span>
-              </button>
+              </Button>
             );
           })}
       </div>
@@ -386,7 +396,7 @@ export function PRStacksSection({
   const search = showFilters && searchOpen && (
     <div className="relative flex items-center">
       <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-      <input
+      <Input
         autoFocus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -398,17 +408,18 @@ export function PRStacksSection({
         }}
         placeholder="Search pull requests…"
         aria-label="Search pull requests"
-        className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+        className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
       />
       {query && (
-        <button
+        <IconButton
           type="button"
-          aria-label="Clear search"
+          label="Clear search"
+          size="icon-xs"
           onClick={() => setQuery("")}
-          className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
+          className="absolute right-1.5 size-4 rounded-sm px-0 text-muted-foreground-3 hover:text-foreground"
         >
           <X className="size-3" />
-        </button>
+        </IconButton>
       )}
     </div>
   );
@@ -510,9 +521,11 @@ export function PRStacksSection({
       <div className="flex items-center justify-between gap-2">
         <CollapsibleTrigger
           render={
-            <button
+            <Button
               type="button"
-              className="group/prhead inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-micro font-medium text-muted-foreground-1 outline-none transition-colors hover:text-foreground"
+              variant="ghost"
+              size="sm"
+              className="group/prhead min-h-0 min-w-0 flex-1 justify-start gap-1.5 rounded-md py-0.5 text-left text-micro font-medium text-muted-foreground-1 hover:text-foreground"
             />
           }
         >
