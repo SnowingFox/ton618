@@ -270,3 +270,104 @@ func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
 		t.Fatalf("got %d template deletes, want one per generation", deletes)
 	}
 }
+
+// Multiple projects sharing one repo with multiple branch snapshots: deleting one project
+// preserves every branch snapshot at the service; deleting the last project deletes all of them.
+// Also confirms an orphan delete targeting a permanently deleted service row clears cleanly.
+func TestSharedRepoMultiBranchSnapshotsAndDeletedServiceCleanup(t *testing.T) {
+	e := newEnv(t, func(c *sandbox.Config) { c.SnapshotExpireAfter = time.Hour }, "a")
+	ctx := context.Background()
+	srv := e2btest.New(e2btest.Options{APIKey: "k", NoTagDelete: true, Exec: e2btest.ExecRecord})
+	t.Cleanup(srv.Close)
+	driver, err := e2b.New(e2b.Config{APIURL: srv.URL, SandboxURL: srv.URL, APIKey: "k", Template: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Nodes: &nodes{up: map[string]bool{"*": true}},
+		Tokens: tokens{}, Scope: "test-" + e.ws, ServerWSURL: "ws://test/ws/nodes", NoPrepare: true,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+			if e.drivers[r.ID] == nil {
+				return nil, errors.New("unrelated service")
+			}
+			return driver, nil
+		}}})
+	t.Cleanup(e.svc.Stop)
+	if err := e.svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.SetSetupRunner(&stepRunner{})
+
+	repo := "github.com/acme/multi-" + e.thread.ID[:6]
+	p1, err := e.store.CreateProject(ctx, protocol.Project{WorkspaceID: e.ws, Name: "m1-" + e.thread.ID[:6],
+		TargetID: db.DefaultLocalTargetID, Cwd: "/tmp/m1", RepoURL: "https://" + repo + ".git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.store.DeleteProject(context.Background(), p1.ID) })
+	p2, err := e.store.CreateProject(ctx, protocol.Project{WorkspaceID: e.ws, Name: "m2-" + e.thread.ID[:6],
+		TargetID: db.DefaultLocalTargetID, Cwd: "/tmp/m2", RepoURL: "git@github.com:acme/multi-" + e.thread.ID[:6] + ".git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.store.DeleteProject(context.Background(), p2.ID) })
+
+	info := sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
+	mainRow, err := e.svc.RebuildSnapshot(ctx, p1.ID, e.ws, info, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, e, mainRow.ID, "ready")
+	featRow, err := e.svc.RebuildSnapshot(ctx, p2.ID, e.ws, info, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, e, featRow.ID, "ready")
+	if len(srv.Snapshots()) != 2 {
+		t.Fatalf("snapshots at service = %v, want 2", srv.Snapshots())
+	}
+
+	// Deleting p1 leaves p2 on the same repo: both branch rows and provider templates stay.
+	if err := e.store.DeleteProject(ctx, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	if len(srv.Snapshots()) != 2 {
+		t.Fatalf("deleting first shared project dropped provider snapshots: %v", srv.Snapshots())
+	}
+	for _, id := range []string{mainRow.ID, featRow.ID} {
+		if _, err := e.store.GetCloudSnapshot(ctx, id); err != nil {
+			t.Fatalf("snapshot %s disappeared while p2 still owns the repo: %v", id, err)
+		}
+	}
+
+	// Deleting p2 removes the last owner: both rows and both provider templates go.
+	if err := e.store.DeleteProject(ctx, p2.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	if len(srv.Snapshots()) != 0 {
+		t.Fatalf("last project deleted, provider still holds %v", srv.Snapshots())
+	}
+	for _, id := range []string{mainRow.ID, featRow.ID} {
+		if _, err := e.store.GetCloudSnapshot(ctx, id); !errors.Is(err, db.ErrNotFound) {
+			t.Fatalf("snapshot %s still exists after last project deleted: %v", id, err)
+		}
+	}
+
+	// An orphan delete for a service permanently deleted from cloud_services clears instead of
+	// retrying forever.
+	const goneSvc = "svc_permanently_deleted"
+	if err := e.store.QueueOrphanSnapshotDelete(ctx, e.ws, goneSvc, "sandbox/dead:main"); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	dels, err := e.store.ListOrphanSnapshotDeletes(ctx, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dels {
+		if d.ServiceID == goneSvc {
+			t.Fatalf("orphan delete for permanently removed service stayed queued: %+v", d)
+		}
+	}
+}

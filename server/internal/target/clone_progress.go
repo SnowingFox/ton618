@@ -108,6 +108,7 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 		auth = " -c credential.helper= -c credential.helper=" + ShellQuote(helper)
 	}
 	return fmt.Sprintf(`%sdest=%s
+while [ "$dest" != "/" ] && [ "${dest%%/}" != "$dest" ]; do dest="${dest%%/}"; done
 if [ -e "$dest/.git" ]; then
   cd -- "$dest" && pwd -P
   exit 0
@@ -116,8 +117,24 @@ if [ -e "$dest" ]; then
   echo "destination exists and is not a git repository: $dest" >&2
   exit 2
 fi
-mkdir -p -- "$(dirname -- "$dest")" || exit 1
-GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$dest" >/dev/null || exit $?
+parent=$(dirname -- "$dest")
+mkdir -p -- "$parent" || exit 1
+tmp=$(mktemp -d "${parent%%/}/.ton618-clone-XXXXXX") || exit 1
+cleanup() { chmod -R u+w -- "$tmp" 2>/dev/null || true; rm -rf -- "$tmp" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 129' HUP
+GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$tmp/repo" >/dev/null || exit $?
+if [ -e "$dest/.git" ]; then
+  cd -- "$dest" && pwd -P
+  exit 0
+fi
+if [ -e "$dest" ]; then
+  echo "destination exists and is not a git repository: $dest" >&2
+  exit 2
+fi
+mv -- "$tmp/repo" "$dest" || exit $?
 cd -- "$dest" && pwd -P
 `, read, shellExprForPath(dest), GitAllowProtocol, auth, flags, ShellQuote(repoURL)), nil
 }
@@ -152,6 +169,9 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	if err != nil || proc == nil {
 		// No streaming on this target: one buffered exec, no progress.
 		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
+		if cctx.Err() != nil && ctx.Err() == nil {
+			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
+		}
 		return cloneResult(res, err, "", req.Dest)
 	}
 	if proc.Stdin != nil {

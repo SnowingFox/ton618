@@ -35,19 +35,36 @@ const (
 var checkoutRetryBackoff = 2 * time.Second
 
 // reTransientGit matches git and transport errors worth one more try: a relay or proxy that
-// dropped the connection or answered 5xx. Auth and missing-repository errors never retry
-// (transientGitError checks them first).
-var reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|connection reset|reset by peer|timed out|rpc failed|unexpected disconnect|transfer closed|returned error: 50[0234]|unexpected eof`)
+// dropped the connection, timed out, or answered 5xx. Auth, client 4xx, host-key and
+// missing-repository errors never retry (transientGitError checks them first).
+var (
+	reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|unexpected eof|unexpected disconnect|connection reset|reset by peer|broken pipe|timed out|deadline exceeded|transfer closed|recv failure|empty reply from server|http/2 stream .* not closed cleanly|gnutls recv error|openssl ssl_read|(?:returned error:|http)\s+5\d\d\b`)
+	reClientHTTP   = regexp.MustCompile(`(?i)(?:returned error:|http)\s+4\d\d\b`)
+	reHostKey      = regexp.MustCompile(`(?i)host key verification failed`)
+)
+
+// fetchExecError preserves full stderr for transient/auth classification while keeping logs
+// bounded to summary.
+type fetchExecError struct {
+	full    string
+	summary string
+}
+
+func (e *fetchExecError) Error() string { return e.summary }
 
 // transientGitError reports whether a clone or fetch failure is worth one retry. Never an
-// authentication failure or a missing repository or branch, and never a clone that ran out its
-// own time budget (that would just wait as long again).
+// authentication, host-key, client 4xx, disk-full or missing-repository error, and never a
+// clone that ran out its own time budget (that would just wait as long again).
 func transientGitError(err error) bool {
 	if err == nil || errors.Is(err, target.ErrCloneTimeout) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	msg := err.Error()
-	if reAuthFailed.MatchString(msg) || reNotFound.MatchString(msg) || reDiskFull.MatchString(msg) {
+	var fe *fetchExecError
+	if errors.As(err, &fe) && fe.full != "" {
+		msg = fe.full
+	}
+	if reAuthFailed.MatchString(msg) || reHostKey.MatchString(msg) || reClientHTTP.MatchString(msg) || reNotFound.MatchString(msg) || reDiskFull.MatchString(msg) {
 		return false
 	}
 	return reTransientGit.MatchString(msg)
@@ -573,7 +590,11 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) err
 	case err != nil:
 		return err
 	case res == nil || res.ExitCode != 0:
-		return errors.New(execFailure(res))
+		full := ""
+		if res != nil {
+			full = strings.TrimSpace(res.Stderr)
+		}
+		return &fetchExecError{full: full, summary: execFailure(res)}
 	}
 	return nil
 }

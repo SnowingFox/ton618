@@ -404,6 +404,11 @@ func (s *Service) deleteSnapshotAt(ctx context.Context, serviceID, ref string) e
 	}
 	e := s.entry(serviceID)
 	if e == nil {
+		// If the service row itself was deleted from the DB, nothing remains to contact.
+		// Otherwise LoadServices has not loaded it yet (or DB failed): retain the obligation.
+		if _, err := s.db.GetCloudService(ctx, serviceID); errors.Is(err, db.ErrNotFound) {
+			return nil
+		}
 		return errors.New("snapshot service unavailable")
 	}
 	if e.driver == nil || !s.reachable(e, s.now()) {

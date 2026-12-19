@@ -1375,7 +1375,7 @@ func queueSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, workspaceID string, 
 			continue
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id, attempts = EXCLUDED.attempts, last_error = EXCLUDED.last_error`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
 			return err
 		}
 	}
@@ -1412,6 +1412,7 @@ func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, oldURL
 	var refs []CloudSnapshotDelete
 	_, err = pgx.ForEachRow(rows, []any{&row.ServiceID, &row.SnapshotRef, &row.PendingDeletes}, func() error {
 		refs = append(refs, snapshotRefs(row)...)
+		row = CloudSnapshotRow{}
 		return nil
 	})
 	if err != nil {
@@ -1428,7 +1429,7 @@ func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, service
 	}
 	// A worker acknowledging a previous obligation must not consume this one.
 	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref)
-		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id`, workspaceID, serviceID, ref)
+		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id, attempts = 0, last_error = ''`, workspaceID, serviceID, ref)
 	return err
 }
 

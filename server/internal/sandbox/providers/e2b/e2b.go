@@ -653,8 +653,9 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 // DeleteSnapshot is the standalone, single-ref operation. Prefer removing only the named tag
 // when the caller has no inventory of sibling tags.
 func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string) error {
+	ref = strings.TrimSpace(ref)
 	name, tag, _ := strings.Cut(ref, ":")
-	if tag != "" && !strings.EqualFold(tag, "default") {
+	if name != "" && tag != "" && !strings.EqualFold(tag, "default") {
 		err := d.deleteTag(ctx, meta, name, tag)
 		if !errors.Is(err, sandbox.ErrUnsupported) && !isRouteMissing(err, name) {
 			return err
@@ -666,10 +667,14 @@ func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref 
 // DeleteReleasedSnapshot uses the reconciler's inventory. When a legacy sibling still uses
 // this template, even an endpoint without tag deletion must never fall back to deleting it.
 func (d *Driver) DeleteReleasedSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string, shared bool) error {
+	ref = strings.TrimSpace(ref)
 	if !shared {
 		return d.deleteTemplate(ctx, meta, ref)
 	}
 	name, tag, _ := strings.Cut(ref, ":")
+	if name == "" {
+		return d.deleteTemplate(ctx, meta, ref)
+	}
 	if tag == "" {
 		tag = "default"
 	}
