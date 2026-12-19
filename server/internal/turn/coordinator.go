@@ -1402,7 +1402,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.mu.Lock()
 		l.m.runNode = cl.tgtCfg.NodeID
 		c.mu.Unlock()
-		if isSide && cloudSideCanAttach(ctx, cl, owner) {
+		if isSide && c.cloudSideCanAttach(ctx, cl, owner) {
 			// Main sandbox is already running with its workspace ready: attach directly in the
 			// parent's live cwd without re-running git fetch/checkout/env/setup/startup or mutating
 			// the parent thread.
@@ -2052,6 +2052,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + harness.ReadOnlySideThreadNote)
 		if cloud != nil {
 			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudSideThreadNote)
+			if cloud.folderMode && cloud.folderBrief != "" {
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + cloud.folderBrief)
+			}
 			if cloud.codeNote != "" {
 				systemInstructions = strings.TrimSpace(systemInstructions + "\n" + cloud.codeNote)
 			}

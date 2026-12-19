@@ -1140,6 +1140,12 @@ func (s *Service) markPaused(ctx context.Context, id, mode string, actor Actor, 
 
 // Kill ends a sandbox for good.
 func (s *Service) Kill(ctx context.Context, id string, actor Actor, reason string) (db.CloudSandboxRow, error) {
+	// Refuse busy idle kills BEFORE running saveWorkBeforeKill (e.g. POST /pause falling back to
+	// Kill on a provider without pause) so a refused kill never mutates/saves work mid-turn.
+	if reason == protocol.CloudEndIdle && s.Busy(id) {
+		r, _ := s.db.GetCloudSandbox(ctx, id)
+		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
+	}
 	// Save user work before taking lockSandboxOp so up to 90s of network I/O never blocks
 	// concurrent lease transitions on this sandbox (TON-213 + TON-217).
 	if reason != protocol.CloudEndThreadDeleted && actor.Kind == protocol.CloudActorUser {

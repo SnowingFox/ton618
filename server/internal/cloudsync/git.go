@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -306,6 +307,15 @@ func overlay(ctx context.Context, dir, file string, q Request) error {
 	if _, err = g.cmd("read-tree", work+"^"); err != nil {
 		return err
 	}
-	_, err = g.cmd("update-ref", "HEAD", head, work)
-	return err
+	if _, err = g.cmd("update-ref", "HEAD", head, work); err != nil {
+		return err
+	}
+	gitDir, err := g.cmd("rev-parse", "--git-dir")
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	return os.WriteFile(filepath.Join(gitDir, "cloud-overlay.json"), []byte(`{"applied":true}`), 0600)
 }

@@ -500,11 +500,14 @@ func cloudGitBranchMatches(ctx context.Context, tgt target.ExecutionTarget, dir,
 	return err == nil && res != nil && res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == wantBranch
 }
 
-func cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) bool {
+func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) bool {
 	if cl == nil || !cl.reused {
 		return false
 	}
 	if cl.project == nil || strings.TrimSpace(cl.project.RepoURL) == "" {
+		if _, _, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder {
+			return onDisk
+		}
 		return true
 	}
 	if wp := strings.TrimSpace(owner.WorktreePath); wp != "" {
@@ -527,23 +530,31 @@ func cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, owner protocol.Thr
 // (TON-217): resolves the parent's live cwd without re-running git fetch/checkout/env/setup/startup
 // and without mutating the parent's Cwd, WorktreePath, git identity, skills, or session.
 func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thread, owner protocol.Thread, res *turnResources) error {
-	if note := c.cloudNoCodeReason(ctx, cl.project, &owner); note.skip != "" {
-		cl.codeNote = note.brief
-	}
-	hasRepo := cl.project != nil && strings.TrimSpace(cl.project.RepoURL) != ""
-	checkDir := cloudDirExists
-	if hasRepo {
-		checkDir = cloudGitCheckoutExists
-	}
-	if wp := strings.TrimSpace(owner.WorktreePath); wp != "" && checkDir(ctx, cl.exec, wp) {
-		cl.worktree = wp
-		if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
-			cl.repoPath = cw
-		}
-	} else if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
-		cl.root = cw
+	folderDir, folderBrief, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner)
+	if isFolder && onDisk {
+		cl.codeNote = ""
+		cl.folderMode = true
+		cl.folderBrief = folderBrief
+		cl.repoPath = folderDir
 	} else {
-		cl.root = sandboxWorkspaceRoot(ctx, cl.exec)
+		if note := c.cloudNoCodeReason(ctx, cl.project, &owner); note.skip != "" {
+			cl.codeNote = note.brief
+		}
+		hasRepo := cl.project != nil && strings.TrimSpace(cl.project.RepoURL) != ""
+		checkDir := cloudDirExists
+		if hasRepo {
+			checkDir = cloudGitCheckoutExists
+		}
+		if wp := strings.TrimSpace(owner.WorktreePath); wp != "" && checkDir(ctx, cl.exec, wp) {
+			cl.worktree = wp
+			if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
+				cl.repoPath = cw
+			}
+		} else if cw := strings.TrimSpace(owner.Cwd); cw != "" && checkDir(ctx, cl.exec, cw) {
+			cl.root = cw
+		} else {
+			cl.root = sandboxWorkspaceRoot(ctx, cl.exec)
+		}
 	}
 	cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
 	t0 := time.Now()

@@ -629,3 +629,261 @@ func TestCloudSyncGitBundleOverlayThroughCoordinator(t *testing.T) {
 		t.Fatalf("captured git patch missing expected changes:\n%s", pbuf.String())
 	}
 }
+
+// TON-213 x TON-217 bug #1: a side thread cold-starting a git-imported main thread's shared sandbox
+// must restore the owner's carried git bundle from the server blob store (never lose carried work or
+// let main's next reused turn overwrite the server blob without the carried commits). Also verifies
+// that reused sandboxes check the overlay marker instead of blindly trusting reused=true.
+func TestCloudSyncSideColdStartPreservesCarriedGitOverlay(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudSyncEnv(t)
+
+	remote := bareRemote(t)
+	devRepo := filepath.Join(t.TempDir(), "dev-repo-side")
+	runGit(t, filepath.Dir(devRepo), "clone", "-q", remote, devRepo)
+
+	writeFile(t, devRepo, "carried.txt", "unpushed carried commit\n")
+	runGit(t, devRepo, "add", "carried.txt")
+	runGit(t, devRepo, "commit", "-qm", "carried local commit")
+	deviceHead := runGit(t, devRepo, "rev-parse", "HEAD")
+	writeFile(t, devRepo, "untracked_note.txt", "carried untracked\n")
+
+	proj, err := e.pg.CreateProject(ctx, protocol.Project{
+		WorkspaceID: e.wsID, TargetID: e.devTgt.ID, Name: "demo-repo-side", Cwd: devRepo,
+		RepoURL: remote, DefaultBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainTh, err := e.pg.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
+		Branch: "ton618/carry-side", Title: "Carry git main", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideTh, err := e.pg.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
+		ParentThreadID: mainTh.ID, Branch: mainTh.Branch,
+		Title: "Side chat", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.UpsertCloudThreadSync(ctx, db.CloudThreadSyncRow{
+		ThreadID: mainTh.ID, WorkspaceID: e.wsID, ProjectID: proj.ID, Mode: "git_overlay",
+		HandoffPending: true, HandoffSourceTargetID: e.devTgt.ID, HandoffSourceDeviceName: e.devTgt.Name,
+		HandoffSourcePath: devRepo, HandoffSourceBranch: "main",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Main turn 1 imports the local git bundle and captures it to server blobs.
+	if _, err := e.coord.StartTurn(ctx, mainTh.ID, turn.StartTurnInput{Message: "main turn 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, mainTh.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Idle-kill sandbox 1 and spin up a completely fresh sandbox filesystem (device goes offline too).
+	live1, err := e.pg.GetLiveThreadSandbox(ctx, mainTh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Kill(ctx, live1.ID, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
+		t.Fatal(err)
+	}
+	// Destroy sandbox 1's filesystem so sandbox 2 is genuinely a fresh empty container.
+	_ = os.RemoveAll(e.sbHome)
+	e.resolver.setOnline(e.devTgt.NodeID, nil)
+	sbHome2, _ := filepath.EvalSymlinks(t.TempDir())
+	e.resolver.sandbox = &syncNodeRuntime{id: "sandbox-2", tgt: &machineShellTarget{home: sbHome2}, ep: &cloudsync.Endpoint{}, sandbox: true}
+
+	// Side thread cold-starts the shared sandbox: must restore main's carried commit + untracked file.
+	var sideHead, sideUntracked string
+	e.onTurn = func(req harness.TurnRequest) {
+		sideHead = runGit(t, req.Cwd, "rev-parse", "HEAD")
+		if b, rerr := os.ReadFile(filepath.Join(req.Cwd, "untracked_note.txt")); rerr == nil {
+			sideUntracked = string(b)
+		}
+	}
+	if _, err := e.coord.StartTurn(ctx, sideTh.ID, turn.StartTurnInput{Message: "side inspect"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, sideTh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sideHead != deviceHead {
+		turns, _ := e.pg.ListTurns(ctx, sideTh.ID)
+		t.Fatalf("side cold start HEAD = %s, want carried %s (turns=%+v)", sideHead, deviceHead, turns)
+	}
+	if sideUntracked != "carried untracked\n" {
+		t.Fatalf("side cold start untracked_note.txt = %q, want carried untracked", sideUntracked)
+	}
+
+	// Main turn 2 reuses sandbox 2 and still sees the carried commit + untracked file.
+	var mainHead2, mainUntracked2 string
+	e.onTurn = func(req harness.TurnRequest) {
+		mainHead2 = runGit(t, req.Cwd, "rev-parse", "HEAD")
+		if b, rerr := os.ReadFile(filepath.Join(req.Cwd, "untracked_note.txt")); rerr == nil {
+			mainUntracked2 = string(b)
+		}
+	}
+	if _, err := e.coord.StartTurn(ctx, mainTh.ID, turn.StartTurnInput{Message: "main turn 2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, mainTh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mainHead2 != deviceHead || mainUntracked2 != "carried untracked\n" {
+		t.Fatalf("main turn 2 lost carried work: HEAD=%s untracked=%q", mainHead2, mainUntracked2)
+	}
+
+	// Also verify marker check on reused sandbox: reset checkout to remote base and delete
+	// cloud-overlay.json -> main turn 3 must NOT blindly skip and must restore from server blob.
+	latestMain, err := e.pg.GetThread(ctx, mainTh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := latestMain.WorktreePath
+	if wt == "" {
+		wt = latestMain.Cwd
+	}
+	gitDir := runGit(t, wt, "rev-parse", "--git-dir")
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(wt, gitDir)
+	}
+	_ = os.Remove(filepath.Join(gitDir, "cloud-overlay.json"))
+	runGit(t, wt, "reset", "--hard", "origin/main")
+	runGit(t, wt, "clean", "-fd")
+
+	var mainHead3, mainUntracked3 string
+	e.onTurn = func(req harness.TurnRequest) {
+		mainHead3 = runGit(t, req.Cwd, "rev-parse", "HEAD")
+		if b, rerr := os.ReadFile(filepath.Join(req.Cwd, "untracked_note.txt")); rerr == nil {
+			mainUntracked3 = string(b)
+		}
+	}
+	if _, err := e.coord.StartTurn(ctx, mainTh.ID, turn.StartTurnInput{Message: "main turn 3 after marker removed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, mainTh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mainHead3 != deviceHead || mainUntracked3 != "carried untracked\n" {
+		t.Fatalf("reused sandbox without marker skipped restore: HEAD=%s untracked=%q", mainHead3, mainUntracked3)
+	}
+}
+
+// TON-213 x TON-217 bugs #1 (folder) & #2: side threads on a folder-mode main thread must
+// (a) when attaching to the running main sandbox, run in /workspace/<folder> with the folder brief
+// and NEVER receive the "code is only on <device>... Don't guess" no-code note; and
+// (b) when cold-starting the shared sandbox after a kill, unpack the owner's folder from server blobs.
+func TestCloudSyncSideThreadOnFolderMainSeesFolderAndBrief(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudSyncEnv(t)
+
+	localDir := filepath.Join(t.TempDir(), "local-folder")
+	writeFile(t, localDir, "README.md", "folder readme\n")
+	writeFile(t, localDir, "src/app.txt", "hello folder\n")
+
+	proj, err := e.pg.CreateProject(ctx, protocol.Project{
+		WorkspaceID: e.wsID, TargetID: e.devTgt.ID, Name: "local-folder", Cwd: localDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainTh, err := e.pg.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
+		Title: "Folder main", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideTh, err := e.pg.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
+		ParentThreadID: mainTh.ID,
+		Title:          "Folder side", TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.UpsertCloudThreadSync(ctx, db.CloudThreadSyncRow{
+		ThreadID: mainTh.ID, WorkspaceID: e.wsID, ProjectID: proj.ID, Mode: "folder",
+		HandoffPending: true, HandoffSourceTargetID: e.devTgt.ID, HandoffSourceDeviceName: e.devTgt.Name,
+		HandoffSourcePath: localDir, FolderName: "local-folder",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Main turn 1 unpacks the folder into the sandbox.
+	if _, err := e.coord.StartTurn(ctx, mainTh.ID, turn.StartTurnInput{Message: "main turn 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, mainTh.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) Side turn attaches to running main sandbox: sees README.md, gets folder brief, NO "code is only on" note.
+	var attachReq harness.TurnRequest
+	var attachReadme string
+	e.onTurn = func(req harness.TurnRequest) {
+		attachReq = req
+		if b, rerr := os.ReadFile(filepath.Join(req.Cwd, "README.md")); rerr == nil {
+			attachReadme = string(b)
+		}
+	}
+	if _, err := e.coord.StartTurn(ctx, sideTh.ID, turn.StartTurnInput{Message: "side attach"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, sideTh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if attachReadme != "folder readme\n" {
+		t.Fatalf("side attach README.md = %q, want folder readme", attachReadme)
+	}
+	if strings.Contains(attachReq.SystemInstructions, "its code is only on") || strings.Contains(attachReq.SystemInstructions, "Don't guess") {
+		t.Fatalf("side attach on folder-mode main falsely told code is missing:\n%s", attachReq.SystemInstructions)
+	}
+	if !strings.Contains(attachReq.SystemInstructions, "contains a copy of") {
+		t.Fatalf("side attach on folder-mode main missing folder brief:\n%s", attachReq.SystemInstructions)
+	}
+
+	// (b) Kill sandbox -> side thread cold-starts sandbox 2 (device offline): must unpack owner's folder!
+	live, err := e.pg.GetLiveThreadSandbox(ctx, mainTh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Kill(ctx, live.ID, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(e.sbHome)
+	e.resolver.setOnline(e.devTgt.NodeID, nil)
+	sbHome2, _ := filepath.EvalSymlinks(t.TempDir())
+	e.resolver.sandbox = &syncNodeRuntime{id: "sandbox-2", tgt: &machineShellTarget{home: sbHome2}, ep: &cloudsync.Endpoint{}, sandbox: true}
+
+	var coldReq harness.TurnRequest
+	var coldApp string
+	e.onTurn = func(req harness.TurnRequest) {
+		coldReq = req
+		if b, rerr := os.ReadFile(filepath.Join(req.Cwd, "src/app.txt")); rerr == nil {
+			coldApp = string(b)
+		}
+	}
+	if _, err := e.coord.StartTurn(ctx, sideTh.ID, turn.StartTurnInput{Message: "side cold start"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, sideTh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if coldApp != "hello folder\n" {
+		t.Fatalf("side cold start src/app.txt = %q, want hello folder", coldApp)
+	}
+	if strings.Contains(coldReq.SystemInstructions, "its code is only on") || strings.Contains(coldReq.SystemInstructions, "Don't guess") {
+		t.Fatalf("side cold start on folder-mode main falsely told code is missing:\n%s", coldReq.SystemInstructions)
+	}
+	if !strings.Contains(coldReq.SystemInstructions, "contains a copy of") {
+		t.Fatalf("side cold start on folder-mode main missing folder brief:\n%s", coldReq.SystemInstructions)
+	}
+}

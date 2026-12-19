@@ -255,3 +255,88 @@ func TestConcurrentEnsureColdStartCreatesOneSandbox(t *testing.T) {
 		t.Fatalf("cloud_sandboxes rows for owner thread = %d, want 1", len(rows))
 	}
 }
+
+type noPauseDriver struct {
+	sandbox.Driver
+}
+
+func (d noPauseDriver) Capabilities() sandbox.Capabilities {
+	c := d.Driver.Capabilities()
+	c.Pause = false
+	return c
+}
+
+type countWorkSaver struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (string, string, error) {
+	w.mu.Lock()
+	w.calls++
+	w.mu.Unlock()
+	return "ton618/wip", "abc1234", nil
+}
+
+// TON-213 x TON-217 risk #3: POST /pause on a provider without pause falls back to Kill(..., user, CloudEndIdle).
+// When the sandbox is busy with an active turn, Pause/Kill must return db.ErrConflict BEFORE running
+// saveWorkBeforeKill so WIP commit/capture never runs against the live checkout mid-turn.
+func TestBusyUserPauseFallbackKillNeverSavesWorkMidTurn(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, nil, "a")
+	var svcRow db.CloudServiceRow
+	var err error
+	for id := range e.drivers {
+		svcRow, err = e.store.GetCloudService(ctx, id)
+		break
+	}
+	if err != nil {
+		t.Fatalf("GetCloudService: %v", err)
+	}
+	noPauseSvc := sandbox.New(sandbox.Options{
+		Store:  e.store,
+		Config: e.cfg,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				if d, ok := e.drivers[row.ID]; ok {
+					return noPauseDriver{Driver: d}, nil
+				}
+				return nil, errors.New("not a test service")
+			},
+		},
+		Billing:     e.bill,
+		Tokens:      tokens{},
+		Nodes:       &nodes{up: map[string]bool{"*": true}},
+		Scope:       svcRow.Name,
+		ServerWSURL: "ws://test/ws/nodes",
+	})
+	if err := noPauseSvc.LoadServices(ctx); err != nil {
+		t.Fatalf("LoadServices: %v", err)
+	}
+	ws := &countWorkSaver{}
+	noPauseSvc.SetWorkSaver(ws)
+
+	st, err := noPauseSvc.Ensure(ctx, sandbox.StartRequest{
+		WorkspaceID: e.ws,
+		OwnerUserID: "u1",
+		ThreadID:    e.thread.ID,
+		Kind:        protocol.CloudSandboxKindThread,
+		TurnID:      "trn_busy",
+	})
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	release := noPauseSvc.Hold(ctx, st, "trn_busy", "trn_busy")
+	defer release(ctx)
+
+	_, err = noPauseSvc.Pause(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest)
+	if !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("Pause on busy no-pause sandbox err = %v, want db.ErrConflict", err)
+	}
+	ws.mu.Lock()
+	calls := ws.calls
+	ws.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("SaveWork called %d times on refused busy kill, want 0", calls)
+	}
+}
