@@ -6,11 +6,13 @@ icon: Server
 
 Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
 
-<Callout title="Cloud machines are retired">
-Cloud work now runs in **Cloud sandboxes**: pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The docker machine provider is gone; the rest of cloud machines stays operator-only (`TON618_MACHINES_ENABLED`, off by default) for one more release.
+<Callout title="Cloud sandboxes are the default">
+Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
 </Callout>
 
 <Screenshot src="machines.webp" alt="The Devices page: Your devices, with this computer (demo-mac) and an SSH host (build-box), and Add a device" />
+<Screenshot src="devices-fl20-light.webp" alt="The Devices page with a cloud target and its hostname and platform details" caption="Devices and Cloud targets share one target picker." />
+<Screenshot src="devices-fl20-dark.webp" alt="The Devices page in dark mode with a cloud target and its hostname and platform details" caption="The target list in dark mode." />
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
@@ -106,6 +108,18 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 
 Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants). A [cloud project](/docs/workspace/projects#adding-a-project) is checked out on each machine under `/workspace/<name>` the first time a thread runs there; no device and no `gh` login are involved. See [GitHub](/docs/integrations/github#credentials-for-git-on-machines).
 
+## Ubuntu cloud template and tabs
+
+The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with a `user` account, passwordless `sudo`, `/workspace`, Chrome, Playwright dependencies and the common development toolchain. The template advertises its capabilities to the provider, so a server can hide controls when a provider does not support them.
+
+| Capability | What it provides | How it starts |
+| --- | --- | --- |
+| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Shell** in the thread panel. A sleeping sandbox wakes first. |
+| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Desktop**. The tab shows **Connecting** and then **Live**. |
+| **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
+
+The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action. Cloud sandboxes still follow the normal lifecycle and credential rules. They receive short-lived gateway and git credentials through the server and do not store provider keys.
+
 ## Add an SSH host
 
 **Devices → Add a device → SSH host**: host, port, user and a private key. The server tests the connection, shows the host key to trust, and stores the key encrypted. It never reads `~/.ssh/config` or uses an ssh-agent. See [Devices › SSH hosts](/docs/workspace/devices#ssh-hosts).
@@ -137,6 +151,5 @@ The computer running the server is always available as the **embedded local node
 - Keep-awake holds a machine for 1 to 4 hours, for example while you test a preview.
 - `machine_asleep` (HTTP 409) means wake it first; `out_of_credits` (HTTP 402) means check `ton billing`.
 - Cloud machines never hold provider keys or GitHub tokens.
-
 
 Full references: [`ton devices`](/docs/cli/devices) (`ton machines` is an alias), [`ton targets`](/docs/cli/targets).

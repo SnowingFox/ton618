@@ -74,7 +74,7 @@ for (const [file, body] of bodies) {
     const [path, hash] = target.split("#")
     const url = (path || here).replace(/\/$/, "")
     if (!url.startsWith("/docs")) {
-      if (!["/llms.txt"].includes(url)) errors.push(`${rel}: link outside /docs: ${target}`)
+      if (!["/llms.txt"].includes(url) && !url.startsWith("/api/drive/")) errors.push(`${rel}: link outside /docs: ${target}`)
       continue
     }
     const anchors = pages.get(url)

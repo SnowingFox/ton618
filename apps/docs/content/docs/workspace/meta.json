@@ -1,1 +1,12 @@
-{ "title": "Workspace", "pages": ["projects", "machines", "environments", "devices", "browser"] }
+{
+  "title": "Workspace",
+  "pages": [
+    "projects",
+    "machines",
+    "environments",
+    "devices",
+    "browser",
+    "drive",
+    "storage"
+  ]
+}

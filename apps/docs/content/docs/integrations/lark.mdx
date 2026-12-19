@@ -83,6 +83,22 @@ Linking only confirms who is writing. It doesn't add anyone to your workspace: i
 
 The server checks every message, in order: group chats allowed, account linked, still a workspace member, then access. A change applies to the next message. Someone the bot turns away gets a short reply saying they're not on the list.
 
+## Workstream group bindings
+
+A Workstream can bind to exactly one Lark or Feishu group. The binding is separate from a captain's direct-message integration and is shown in the Workstream Overview under **Chat group**.
+
+<Screenshot src="workstreams-fl20-light.webp" alt="A Workstream chat with Lark-origin messages marked from Lark beside a large team conversation" caption="The Lark mark and from Lark label stay visible in the Workstream transcript." />
+<Screenshot src="workstreams-fl20-dark.webp" alt="The Workstream Lark-origin messages in dark mode" caption="The same Lark-bound conversation in dark mode." />
+
+Bind the group with its `oc_…` chat id. The Workstream responds only when the bot is @mentioned. Every inbound mention appears in the Workstream chat with the Lark mark and the label **from Lark**. Replies from the captain go back to that group. Messages without a mention remain in Lark and do not wake the Workstream.
+
+```bash
+ton workstreams bind-lark ws_123 oc_456 --name 'Payments migration'
+ton workstreams bind-lark ws_123 --unbind
+```
+
+Only one group can be active at a time. Binding a new group replaces the previous group. Unbinding keeps the Workstream and its history, but stops new group messages. The group does not grant access to people who are not Workstream members. Invite collaborators in ton618, and use the Lark integration's account-linking flow when a sender must be identified.
+
 ## Conversations
 
 Lark traffic never fills the captain's main chat. Each conversation runs in its own **integration thread**, owned by the captain:

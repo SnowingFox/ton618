@@ -1,0 +1,41 @@
+---
+title: Captain Drive
+description: Shared, versioned artifacts for captains, Workstreams and Cloud sandboxes.
+icon: HardDrive
+---
+
+**Captain Drive** is the shared file area for a captain and its crew. It stores screenshots, reports, plans, PDFs and other artifacts behind the configured storage provider. Files are content-addressed and versioned, so a Cloud sandbox can be reclaimed without losing the work.
+
+<Screenshot src="drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" caption="Drive files stay visible beside the team conversation." />
+<Screenshot src="drive-fl20-dark.webp" alt="The Workstream Drive tab in dark mode with shared plans, a file list and quota" caption="The same Drive view in dark mode." />
+
+## What Drive provides
+
+- **One workspace Drive per captain.** The captain and its crew use the same namespace. Workstreams use their captain's Drive.
+- **Paths and folders.** Organize files with folders, move or rename paths, and list recursively.
+- **Versions.** An overwrite creates a new version with its SHA-256, size, author, timestamp and optional note. Restore a previous revision as the latest version.
+- **Previews and links.** The Drive tab previews images, Markdown, PDF and text. `ton drive link` prints a Markdown-ready API URL.
+- **Cloud sync.** Cloud sandboxes sync `/workspace/.drive` at turn start, turn end and before idle reclaim. Keep durable artifacts there or upload them explicitly.
+- **Quota and limits.** The Overview card shows used quota. A single file is limited to 100 MiB.
+
+## Use the CLI
+
+```bash
+# Upload a render and make a Markdown link.
+ton drive put ./report.webp reports/report.webp --note 'Q4 review'
+ton drive link reports/report.webp --markdown --alt 'Q4 review'
+
+# Inspect versions and restore revision 2.
+ton drive history reports/report.webp
+ton drive restore reports/report.webp --rev 2
+
+# Download a file and remove an obsolete folder.
+ton drive get reports/report.webp -o ./report.webp
+ton drive rm reports/old -r
+```
+
+The full command reference is [`ton drive`](/docs/cli/drive). Set `TON618_CAPTAIN_ID` or `TON618_BOT_ID` inside a captain or crew thread to select the shared Drive explicitly.
+
+## Storage and access
+
+Drive metadata lives in PostgreSQL. File bytes use the unified [storage provider](/docs/workspace/storage), which defaults to local content-addressed files and can use an S3-compatible endpoint such as R2 or S3. Links are served through the API with ETags and short-lived presigning when enabled. The server keeps credentials in its environment and does not pass them to agent processes.

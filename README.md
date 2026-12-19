@@ -26,7 +26,7 @@
   <img src="docs/images/captain.webp" alt="A captain thread: wake rows for crew updates, a scheduled automation and an outcome check above its replies, with its panel showing crew threads, issues and pull requests" width="960" />
 </p>
 
-ton618 runs the agent CLIs you already use, Claude Code, Codex and OpenCode, as a fleet, and streams every turn into one workspace. Long-lived **captains** own the work: they file it as **issues**, start a **crew** thread per piece, and ship it as **stacked pull requests**. A captain can own a measurable **outcome** with a budget you approve, run on a schedule with **automations**, and wake itself up later. You review only what needs you: plans, approvals, questions and budgets.
+ton618 runs the agent CLIs you already use, Claude Code, Codex and OpenCode, as a fleet, and streams every turn into one workspace. Long-lived **captains** own the work: they file it as **issues**, start a **crew** thread per piece, and ship it as **stacked pull requests**. A captain can own a measurable **outcome** with one approval card, run on a schedule with **automations**, and wake itself up later. **Workstreams** add a shared room for several people, while **Captain Drive** keeps their reports and screenshots available after Cloud sandboxes reclaim. You review only what needs you: plans, approvals, questions and budgets.
 
 Threads run where your code is: on your own devices (the desktop app, a computer paired from the CLI, or an SSH host added with its key) or in Cloud: disposable sandboxes on an E2B-compatible endpoint. Everything in the UI is also in the `ton` CLI, so agents can coordinate each other.
 
@@ -42,7 +42,7 @@ A captain is a long-lived agent with its own home (<code>SOUL.md</code>, <code>M
 <td width="50%" valign="top">
 <img src="docs/images/outcomes.webp" alt="The Outcomes board: four outcome cards with a chart against the target, budget left and status" />
 <h3>Outcomes</h3>
-Give a captain a number to move, such as CI time, flaky tests or open bugs. It measures a baseline, proposes a target, a plan and a budget, and starts work only after you approve. It keeps checking after the target is met. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
+Give a captain a number to move, such as CI time, flaky tests or open bugs. It researches a baseline, then proposes the target, three budget tiers, machine, models and proof on one card. Work starts only after you approve. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
 </td>
 </tr>
 <tr>
@@ -91,6 +91,56 @@ Add a computer with the desktop app, pair a headless one with <code>ton618-daemo
 <img src="docs/images/fleet.webp" alt="The Fleet board: threads grouped into Needs you, Working, Waiting and Idle, with captains and background tasks" />
 <h3>The fleet at a glance</h3>
 Every thread grouped by what it needs: working, waiting, idle, and the ones that need you, with captains and background tasks such as subagents and shells. <a href="https://docs-ton618.ai-skills.sh/docs/agent/fleet">Fleet →</a>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<h3>Workstreams for teams</h3>
+Invite a team to one captain-led room. Every human message gets a response, crew runs on the selected Cloud machine or device, avatars keep authors clear, and Drive gives the room shared context. Bind one Lark group when the team wants to work through @mentions. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
+</td>
+<td width="50%" valign="top">
+<h3>Captain Drive</h3>
+Store screenshots, reports and plans in a versioned, content-addressed Drive. Cloud sandboxes sync <code>/workspace/.drive</code>, so artifacts survive reclaim and remain linked from the transcript. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3>Cloud Shell and Desktop</h3>
+Cloud sandboxes use an Ubuntu 24.04 template with Chrome and a full toolchain. Open an authenticated PTY in **Shell** or a live XFCE desktop in **Desktop** when the provider advertises those capabilities. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/machines#ubuntu-cloud-template-and-tabs">Cloud tools →</a>
+</td>
+<td width="50%" valign="top">
+<h3>Unified storage</h3>
+Attachments, checkpoints and Drive use one provider interface. Local files are the default, with Cloudflare R2, AWS S3 and other S3-compatible endpoints available through <code>TON618_STORAGE_*</code>. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/storage">Storage →</a>
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with a seven-person team, Lark-origin messages, crew progress and shared Drive files" />
+<h3>Workstreams for teams</h3>
+One captain-led room gives a team shared chat, avatars, crew progress and Drive context. Messages from a bound Lark group stay marked <strong>from Lark</strong>. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" />
+<h3>Captain Drive</h3>
+Versioned, content-addressed files survive Cloud sandbox reclaim. Use <code>/workspace/.drive</code> for automatic sync, or the <code>ton drive</code> CLI for uploads, history and restore. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/outcomes-fl20-light.webp" alt="One proposed outcome approval card with budget tiers, a Cloud machine, models and proof" />
+<h3>One-card outcomes</h3>
+The captain proposes the goal, tiers, machine, models and proof in one card. A person chooses the budget and approves before work starts. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/storage-fl20-light.webp" alt="The Admin Overview showing healthy local object storage and storage metrics" />
+<h3>Self-host storage</h3>
+Attachments, checkpoints and Drive share one provider. Local files are the default. Configure R2, S3 or another compatible endpoint with <code>TON618_STORAGE_*</code>. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/storage">Storage →</a>
 </td>
 </tr>
 </table>
@@ -149,6 +199,22 @@ make link-cli       # build `ton` and link it to ~/.local/bin/ton
 ```
 
 `make help` lists every target. `make dev-auth` runs the server with multi-user sign-in ([auth setup](docs/auth-and-product-setup.md)). The [self-hosting guide](https://docs-ton618.ai-skills.sh/docs/get-started/self-host) covers production.
+
+### Self-host storage
+
+Attachments, checkpoints and Captain Drive use one content-addressed storage provider. Local files are the default. To use an S3-compatible endpoint, configure the server with `TON618_STORAGE_*` variables in a `0600` environment file:
+
+```bash
+TON618_STORAGE_DRIVER=s3
+TON618_STORAGE_S3_ENDPOINT=https://s3.example.test
+TON618_STORAGE_S3_REGION=auto
+TON618_STORAGE_S3_BUCKET=ton618-blobs
+TON618_STORAGE_S3_PREFIX=prod/
+TON618_STORAGE_S3_ACCESS_KEY_ID=...
+TON618_STORAGE_S3_SECRET_ACCESS_KEY=...
+```
+
+Cloudflare R2 uses the same S3 fields, with `TON618_R2_ACCOUNT_ID` available to derive its endpoint. The older `TON618_BLOB_*`, `TON618_S3_*` and `TON618_R2_*` names remain compatibility fallbacks. Check or migrate the provider with `ton618-server storage health` and `ton618-server storage migrate`. See the [Storage providers guide](https://docs-ton618.ai-skills.sh/docs/workspace/storage) for all options and caching guidance.
 
 <details>
 <summary>One domain for the site, the app and the API</summary>
@@ -274,12 +340,26 @@ ton browser open http://localhost:5178 && ton browser snapshot
 
 `--ai` gives plain, non-interactive output and `--json` gives structured output. Full reference: [CLI docs](https://docs-ton618.ai-skills.sh/docs/cli) or `ton help --tree`.
 
+FL-20 commands include shared context and team rooms:
+
+```bash
+ton drive put ./report.webp reports/report.webp
+ton drive link reports/report.webp --markdown
+ton workstreams create --name "Release room" --goal "Ship the migration safely" --member teammate@example.test
+ton workstreams bind-lark ws_123 oc_456
+ton outcomes propose --metric "PR required-CI p90" --unit min --direction lower \
+  --baseline 7.9 --target 5 --budget-tiers "20:Pilot,60:Full:suggested,150:Extended" \
+  --machine cloud:medium --proof "p90 over 14 days, n>=30"
+ton outcomes approve OC-1 --tier 2
+```
+
+See [Captain Drive](https://docs-ton618.ai-skills.sh/docs/workspace/drive), [Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) and [Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes) for the UI and lifecycle.
+
 ## Roadmap
 
 ton618 is under active development. Not in `main` yet:
 
 - Webhook and GitHub-event triggers for automations.
-- Terminal tabs and port previews on cloud sandboxes.
 - More connectors: Slack, Discord, Linear.
 - A signed and notarized macOS app, and a Windows build.
 
