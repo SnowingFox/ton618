@@ -6,8 +6,8 @@ icon: Server
 
 Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
 
-<Callout title="Cloud machines are retired">
-Cloud work now runs in **Cloud sandboxes**: pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The docker machine provider is gone; the rest of cloud machines stays operator-only (`TON618_MACHINES_ENABLED`, off by default) for one more release.
+<Callout title="Cloud sandboxes are the default">
+Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
 </Callout>
 
 <Screenshot src="machines.webp" alt="The Devices page: Your devices, with this computer (demo-mac) and an SSH host (build-box), and Add a device" />
@@ -105,6 +105,30 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 ### Credentials
 
 Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants). A [cloud project](/docs/workspace/projects#adding-a-project) is checked out on each machine under `/workspace/<name>` the first time a thread runs there; no device and no `gh` login are involved. See [GitHub](/docs/integrations/github#credentials-for-git-on-machines).
+
+## Ubuntu cloud template and tabs
+
+The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with a `user` account, passwordless `sudo`, `/workspace`, Chrome, Playwright dependencies and the common development toolchain. The template advertises its capabilities to the provider, so a server can hide controls when a provider does not support them.
+
+<Screenshot src="template-light.webp" alt="Cloud provider settings showing the Ubuntu 24.04 template and PTY, Desktop and Ports capabilities" caption="Provider capabilities make the Ubuntu template and its Shell/Desktop controls explicit." />
+
+<Screenshot src="template-dark.webp" alt="The Cloud provider template settings in dark mode" caption="The same template settings in dark mode." />
+
+| Capability | What it provides | How it starts |
+| --- | --- | --- |
+| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Shell** in the thread panel. A sleeping sandbox wakes first. |
+| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Desktop**. The tab shows **Connecting** and then **Live**. |
+| **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
+
+<Screenshot src="shell-light.webp" alt="A Workstream Shell tab connected to an Ubuntu Cloud sandbox at workspace" caption="Shell opens a real PTY in the Cloud sandbox." />
+
+<Screenshot src="shell-dark.webp" alt="The Shell tab in dark mode with a live prompt and command output" caption="Shell in dark mode." />
+
+<Screenshot src="desktop-light.webp" alt="A live remote desktop tab showing the Ubuntu Cloud desktop with Chrome" caption="Desktop streams the sandbox desktop and exposes a Live state." />
+
+<Screenshot src="desktop-dark.webp" alt="The remote desktop tab in dark mode" caption="Desktop in dark mode." />
+
+The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action. Cloud sandboxes still follow the normal lifecycle and credential rules. They receive short-lived gateway and git credentials through the server and do not store provider keys.
 
 ## Add an SSH host
 

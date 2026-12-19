@@ -1,0 +1,68 @@
+---
+title: Storage providers
+description: Configure local or S3-compatible storage for attachments, checkpoints and Captain Drive.
+icon: Database
+---
+
+Attachments, portable checkpoints and Captain Drive share one content-addressed storage interface. The default provider is local files. Set `TON618_STORAGE_DRIVER=s3` for Cloudflare R2, AWS S3 or another S3-compatible service.
+
+<Screenshot src="storage-light.webp" alt="Admin Overview showing the configured local object storage provider and a healthy status" caption="The Admin Overview reports the active provider and health." />
+
+<Screenshot src="storage-dark.webp" alt="Admin Overview storage provider status in dark mode" caption="Storage status in dark mode." />
+
+## Local storage
+
+Local mode needs no bucket or credentials. Bytes are stored under `~/.ton618/blobs` by default. Set a different root when the server's data volume is mounted elsewhere:
+
+```bash
+TON618_STORAGE_DRIVER=local
+TON618_STORAGE_LOCAL_DIR=/var/lib/ton618/blobs
+```
+
+`TON618_BLOB_DRIVER` and `TON618_BLOB_DIR` remain accepted as fallbacks for older deployments. `local` is the safe default for a self-hosted server.
+
+## S3-compatible storage
+
+Use the unified `TON618_STORAGE_*` names for new deployments. The endpoint, bucket and credentials are required for an S3 provider. R2 can derive its endpoint from `TON618_R2_ACCOUNT_ID`, or you can provide an explicit endpoint.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `TON618_STORAGE_DRIVER` | `local` or `s3` | `local` |
+| `TON618_STORAGE_LOCAL_DIR` | Local blob root | `~/.ton618/blobs` |
+| `TON618_STORAGE_S3_ENDPOINT` | S3 or R2 endpoint | Derived for R2 when an account id is set |
+| `TON618_STORAGE_S3_REGION` | S3 region | Provider default |
+| `TON618_STORAGE_S3_BUCKET` | Bucket name | None |
+| `TON618_STORAGE_S3_PREFIX` | Key prefix | Empty |
+| `TON618_STORAGE_S3_ACCESS_KEY_ID` | Access key | None |
+| `TON618_STORAGE_S3_SECRET_ACCESS_KEY` | Secret key | None |
+| `TON618_STORAGE_S3_SESSION_TOKEN` | Temporary session token | None |
+| `TON618_STORAGE_S3_FORCE_PATH_STYLE` | Force path-style requests | R2/custom endpoint default `true` |
+| `TON618_STORAGE_S3_PART_SIZE_MB` | Multipart part size | 8 MiB, minimum 5 MiB |
+| `TON618_STORAGE_PRESIGN_TTL` | Presigned download lifetime | 5 minutes, capped at 1 hour |
+| `TON618_STORAGE_PRESIGN_REDIRECT` | Redirect downloads to a presigned URL | `false` |
+
+The older `TON618_S3_*` and `TON618_R2_*` names are read as compatibility fallbacks. Keep credentials in a mode `0600` environment file and outside source control. They are stripped from child agent environments.
+
+## Health and migration
+
+Check the provider before moving traffic:
+
+```bash
+ton618-server storage health
+ton618-server storage health --json
+```
+
+Migrate local blobs to the configured S3 destination with a resumable state file. The command is idempotent and verifies content-addressed SHA-256 keys by default:
+
+```bash
+ton618-server storage migrate \
+  --from-dir ~/.ton618/blobs \
+  --state-file ~/.ton618/storage-migrate.state \
+  --concurrency 4
+```
+
+Use `--dry-run` to plan, `--prefix` to scope keys and `--delete-source` only after a verified transfer. The Admin Overview and Settings diagnostics show the provider and latest health result.
+
+## Cost and caching
+
+Content-addressed keys deduplicate identical bytes and can be served with immutable cache headers. R2 has no egress charge, while object operation classes still matter. Keep a lifecycle policy for abandoned objects and prefer ETag/304 responses or a short presigned redirect for downloads.

@@ -118,6 +118,10 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 | `TON618_TELEMETRY_RETENTION_DAYS` | `30` | Days of telemetry kept. |
 | `TON618_OTLP_ENDPOINT` | None | Also export telemetry over OTLP/HTTP. |
 
+### Object storage
+
+Attachments, checkpoints and [Captain Drive](/docs/workspace/drive) use the same provider. Local files are the default. For Cloudflare R2, AWS S3 or another S3-compatible endpoint, set `TON618_STORAGE_DRIVER=s3` and the `TON618_STORAGE_S3_*` variables in [Storage providers](/docs/workspace/storage). The older `TON618_BLOB_*`, `TON618_S3_*` and `TON618_R2_*` names remain compatibility fallbacks. Run `ton618-server storage health` after changing providers and use `ton618-server storage migrate` for existing local blobs.
+
 ## Production
 
 `ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. The README section [One domain for the site, the app and the API](https://github.com/SnowingFox/ton618#one-domain-for-the-site-the-app-and-the-api) and [`apps/site/ROUTING.md`](https://github.com/SnowingFox/ton618/blob/main/apps/site/ROUTING.md) have the route table and a `cloudflared` example.
