@@ -79,6 +79,12 @@ const GROUPS: Group[] = [
     guide: { href: "/docs/agent/bots", label: "Bots" },
   },
   {
+    slug: "drive",
+    title: "ton drive",
+    description: "Captain Drive: shared, versioned artifacts (images, reports) that survive cloud sandbox reclaim.",
+    commands: ["drive"],
+  },
+  {
     slug: "issues",
     title: "ton issues",
     description: "The native ton618 issue tracker.",

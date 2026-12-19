@@ -48,6 +48,7 @@ type Config struct {
 	TelemetryRetentionDays int    // TON618_TELEMETRY_RETENTION_DAYS (default 30)
 	BlobDriver             string // TON618_STORAGE_DRIVER (fallback TON618_BLOB_DRIVER): local (default) | s3
 	BlobDir                string // TON618_STORAGE_LOCAL_DIR (fallback TON618_BLOB_DIR): local blob root (default ~/.ton618/blobs)
+	DriveQuotaBytes        int64  // TON618_DRIVE_QUOTA_BYTES: default per-workspace Drive quota (default 10 GiB)
 	R2                     R2Config
 	Storage                StorageConfig
 	Machines               MachinesConfig
@@ -522,6 +523,7 @@ func Load() Config {
 	cfg.Storage = LoadStorageConfig(os.Getenv)
 	cfg.BlobDriver = cfg.Storage.Driver
 	cfg.BlobDir = cfg.Storage.LocalDir
+	cfg.DriveQuotaBytes = envInt64("TON618_DRIVE_QUOTA_BYTES", 10<<30)
 	cfg.R2 = R2Config{
 		AccountID:       strings.TrimSpace(os.Getenv("TON618_R2_ACCOUNT_ID")),
 		AccessKeyID:     strings.TrimSpace(os.Getenv("TON618_R2_ACCESS_KEY_ID")),
@@ -863,6 +865,18 @@ func envInt(key string, fallback int) int {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func envInt64(key string, fallback int64) int64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
 		return fallback
 	}
 	return n

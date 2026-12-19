@@ -1,0 +1,641 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+const driveMultipartOverhead int64 = 1 << 20
+
+func (s *Server) broadcastDriveUpdated(workspaceID, captainID string) {
+	if s.realtimeHub == nil || workspaceID == "" || captainID == "" {
+		return
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		WorkspaceID: workspaceID,
+		Type:        protocol.DriveUpdatedEvent,
+		ThreadID:    captainID,
+		TS:          time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
+func (s *Server) turnThreadOwnsCaptainDrive(r *http.Request, captainID string) bool {
+	p := auth.FromContext(r.Context())
+	if p.Kind != auth.PrincipalTurn || p.ThreadID == "" || s.db == nil {
+		return false
+	}
+	if p.ThreadID == captainID {
+		return true
+	}
+	own, err := s.db.GetThread(r.Context(), p.ThreadID)
+	if err != nil {
+		return false
+	}
+	return own.CaptainID == captainID || own.IntegrationBotID == captainID
+}
+
+// loadDriveBot loads captain {captainId} (UUID or TH-n code) and enforces Drive access rules:
+//   - humans: canAccessThread for reads; canWriteThread for writes;
+//   - turn tokens: own captain, integration thread, or crew of that captain for writes (and reads).
+func (s *Server) loadDriveBot(w http.ResponseWriter, r *http.Request, write bool) (protocol.Thread, bool) {
+	if s.drive == nil || !s.drive.Ready() || s.db == nil {
+		writeError(w, http.StatusServiceUnavailable, "drive_unavailable", "Drive storage is not configured")
+		return protocol.Thread{}, false
+	}
+	ref := strings.TrimSpace(chi.URLParam(r, "captainId"))
+	if ref == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "captainId is required")
+		return protocol.Thread{}, false
+	}
+	wsID := s.callerWorkspaceID(r)
+	bot, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, ref)
+	if err != nil {
+		handleDBError(w, err, "captain not found")
+		return protocol.Thread{}, false
+	}
+	p := auth.FromContext(r.Context())
+	if !bot.IsCaptain || !s.inCallerWorkspace(p, bot.WorkspaceID) {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return protocol.Thread{}, false
+	}
+	if p.Kind == auth.PrincipalTurn {
+		owns := s.turnThreadOwnsCaptainDrive(r, bot.ID)
+		if write {
+			if !owns {
+				s.auditDenied(r, p, "turn token writing another captain's drive "+bot.ID)
+				writeError(w, http.StatusForbidden, "forbidden", "agents may only write to their own captain's Drive")
+				return protocol.Thread{}, false
+			}
+			return bot, true
+		}
+		if !owns && !s.canAccessThread(p, bot) {
+			writeError(w, http.StatusNotFound, "not_found", "captain not found")
+			return protocol.Thread{}, false
+		}
+		return bot, true
+	}
+	if !s.canAccessThread(p, bot) {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return protocol.Thread{}, false
+	}
+	if write && !s.canWriteThread(r.Context(), writerPrincipal(r), bot) {
+		// Allow local-owner agent CLI calls acting on behalf of a crew thread of this captain.
+		if acting, ok := s.actingThread(r); ok && (acting.ID == bot.ID || acting.CaptainID == bot.ID || acting.IntegrationBotID == bot.ID) {
+			return bot, true
+		}
+		writeReadOnly(w)
+		return protocol.Thread{}, false
+	}
+	return bot, true
+}
+
+func (s *Server) driveAuthorFromRequest(r *http.Request) db.DriveAuthor {
+	p := auth.FromContext(r.Context())
+	if acting, isAgent := s.actingThread(r); isAgent {
+		name := strings.TrimSpace(acting.Code)
+		if name == "" {
+			name = strings.TrimSpace(acting.Title)
+		}
+		if name == "" {
+			name = acting.ID
+		}
+		return db.DriveAuthor{
+			Kind:     "agent",
+			ID:       acting.ID,
+			Name:     name,
+			ThreadID: acting.ID,
+		}
+	}
+	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
+		name := p.ThreadID
+		if s.db != nil {
+			if th, err := s.db.GetThread(r.Context(), p.ThreadID); err == nil {
+				if strings.TrimSpace(th.Code) != "" {
+					name = strings.TrimSpace(th.Code)
+				} else if strings.TrimSpace(th.Title) != "" {
+					name = strings.TrimSpace(th.Title)
+				}
+			}
+		}
+		return db.DriveAuthor{
+			Kind:     "agent",
+			ID:       p.ThreadID,
+			Name:     name,
+			ThreadID: p.ThreadID,
+		}
+	}
+	uid := s.callerUserID(r)
+	name := ""
+	if uid != "" && s.db != nil {
+		if u, err := s.db.GetUser(r.Context(), uid); err == nil {
+			name = strings.TrimSpace(u.Name)
+			if name == "" {
+				name = strings.TrimSpace(u.Email)
+			}
+		}
+	}
+	return db.DriveAuthor{
+		Kind: "user",
+		ID:   uid,
+		Name: name,
+	}
+}
+
+func writeDriveError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, drive.ErrStorageUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "drive_unavailable", err.Error())
+	case errors.Is(err, drive.ErrInvalidPath):
+		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
+	case errors.Is(err, drive.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
+	case errors.Is(err, drive.ErrQuotaExceeded):
+		writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded", "Workspace Drive storage quota exceeded")
+	case errors.Is(err, db.ErrNotFound), errors.Is(err, blobstore.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "drive entry not found")
+	case errors.Is(err, db.ErrDrivePathConflict):
+		writeError(w, http.StatusConflict, "path_conflict", err.Error())
+	case errors.Is(err, db.ErrDriveAlreadyExists):
+		writeError(w, http.StatusConflict, "already_exists", err.Error())
+	case errors.Is(err, db.ErrDriveDirNotEmpty):
+		writeError(w, http.StatusConflict, "dir_not_empty", "folder is not empty; pass recursive=true to delete it")
+	default:
+		writeError(w, http.StatusInternalServerError, "drive_error", err.Error())
+	}
+}
+
+// handleGetDriveSummary returns Overview stats and recent files for a captain's Drive.
+// Route: GET /api/drive/{captainId}/summary
+func (s *Server) handleGetDriveSummary(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, false)
+	if !ok {
+		return
+	}
+	summary, err := s.drive.Summary(r.Context(), bot.WorkspaceID, bot.ID)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+// handleListDriveEntries lists entries in a Drive folder (or recursively / filtered).
+// Route: GET /api/drive/{captainId}/entries?path=&recursive=&q=&limit=
+func (s *Server) handleListDriveEntries(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, false)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	rawPath := q.Get("path")
+	recursive := q.Get("recursive") == "true" || q.Get("recursive") == "1"
+	search := q.Get("q")
+	limit := 0
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	res, err := s.drive.ListEntries(r.Context(), bot.WorkspaceID, bot.ID, rawPath, recursive, search, limit)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleStatDriveEntry returns metadata and version history for one Drive path.
+// Route: GET /api/drive/{captainId}/stat?path=
+func (s *Server) handleStatDriveEntry(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, false)
+	if !ok {
+		return
+	}
+	stat, err := s.drive.Stat(r.Context(), bot.ID, r.URL.Query().Get("path"))
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stat)
+}
+
+// handleListDriveVersions lists immutable versions of a Drive file.
+// Route: GET /api/drive/{captainId}/versions?path=
+func (s *Server) handleListDriveVersions(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, false)
+	if !ok {
+		return
+	}
+	rawPath := r.URL.Query().Get("path")
+	versions, err := s.drive.ListVersions(r.Context(), bot.ID, rawPath)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	cleanPath, _ := drive.NormalizePath(rawPath, false)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"captainId": bot.ID,
+		"path":      cleanPath,
+		"versions":  versions,
+	})
+}
+
+// driveWildcardPath extracts and percent-unescapes each segment of chi's `*` wildcard param.
+// When JS encodeURIComponent encodes characters Go's URL.EscapedPath leaves raw (e.g. `:`, `+`,
+// `@`, `,`, `=`), net/http populates r.URL.RawPath and chi returns raw percent-encoded segments.
+func driveWildcardPath(r *http.Request) (string, error) {
+	raw := chi.URLParam(r, "*")
+	if raw == "" {
+		return "", nil
+	}
+	parts := strings.Split(raw, "/")
+	for i, seg := range parts {
+		unesc, err := url.PathUnescape(seg)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid percent-encoding in path", drive.ErrInvalidPath)
+		}
+		parts[i] = unesc
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// handleGetDriveFile streams a Drive file with ETag/304 revalidation and XSS-safe headers.
+// Route: GET|HEAD /api/drive/{captainId}/files/*
+func (s *Server) handleGetDriveFile(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, false)
+	if !ok {
+		return
+	}
+	rawPath, err := driveWildcardPath(r)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	version := 0
+	if rawV := strings.TrimSpace(r.URL.Query().Get("v")); rawV != "" {
+		v, err := strconv.Atoi(rawV)
+		if err != nil || v <= 0 {
+			writeError(w, http.StatusBadRequest, "validation_error", "v must be a positive integer")
+			return
+		}
+		version = v
+	}
+	meta, err := s.drive.LookupFileMeta(r.Context(), bot.ID, rawPath, version)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	s.streamDriveFileMeta(w, r, meta)
+}
+
+func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, meta drive.FileMeta) {
+	download := r.URL.Query().Get("download") == "1" || r.URL.Query().Get("download") == "true"
+
+	mediaType := strings.ToLower(strings.TrimSpace(meta.MimeType))
+	if parsed, _, err := mime.ParseMediaType(mediaType); err == nil && parsed != "" {
+		mediaType = strings.ToLower(parsed)
+	}
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	safeName := drive.SanitizeFilename(meta.Name)
+	switch {
+	case download:
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": safeName}); cd != "" {
+			w.Header().Set("Content-Disposition", cd)
+		} else {
+			w.Header().Set("Content-Disposition", "attachment")
+		}
+	case drive.SafeRasterImageMIMEs[mediaType]:
+		w.Header().Set("Content-Type", mediaType)
+	case mediaType == "image/svg+xml":
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	case mediaType == "application/pdf":
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; object-src 'self'")
+		if cd := mime.FormatMediaType("inline", map[string]string{"filename": safeName}); cd != "" {
+			w.Header().Set("Content-Disposition", cd)
+		}
+	case drive.IsPreviewableTextMIME(mediaType):
+		// Never serve HTML or active script types inline as text/html.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	default:
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": safeName}); cd != "" {
+			w.Header().Set("Content-Disposition", cd)
+		} else {
+			w.Header().Set("Content-Disposition", "attachment")
+		}
+	}
+
+	etag := ""
+	if isSHA256Hex(meta.SHA256) {
+		etag = strongETag(meta.SHA256)
+	}
+	cc := cacheRevalidatePrivate
+	if meta.Pinned {
+		cc = cacheImmutablePrivate
+	}
+	setCacheHeaders(w, cc, etag, meta.ModTime)
+	if requestNotModified(r, etag, meta.ModTime) {
+		writeNotModified(w)
+		return
+	}
+
+	rc, err := s.drive.OpenBlob(r.Context(), meta.BlobKey)
+	if err != nil {
+		forbidCaching(w.Header())
+		writeDriveError(w, err)
+		return
+	}
+	defer rc.Close()
+
+	if rs, ok := rc.(io.ReadSeeker); ok {
+		http.ServeContent(noStoreOnError{w}, r, "", meta.ModTime, rs)
+		return
+	}
+	if meta.SizeBytes >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, rc)
+	}
+}
+
+// handleUploadDriveFile streams a multipart file upload into a captain's Drive (up to 100 MiB).
+// Route: POST /api/drive/{captainId}/upload
+func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	if r.ContentLength > drive.MaxFileBytes+driveMultipartOverhead {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, drive.MaxFileBytes+driveMultipartOverhead)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_multipart", "expected multipart/form-data upload")
+		return
+	}
+
+	var (
+		targetPath   = strings.TrimSpace(r.URL.Query().Get("path"))
+		declaredMIME = strings.TrimSpace(r.URL.Query().Get("mimeType"))
+		note         = strings.TrimSpace(r.URL.Query().Get("note"))
+		uploaded     bool
+		entry        protocol.DriveEntry
+		unchanged    bool
+	)
+	author := s.driveAuthorFromRequest(r)
+
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+				return
+			}
+			if r.Context().Err() != nil {
+				return
+			}
+			writeError(w, http.StatusBadRequest, "invalid_multipart", "could not read upload stream")
+			return
+		}
+
+		field := part.FormName()
+		if field != "file" {
+			valBytes, _ := io.ReadAll(io.LimitReader(part, 4096))
+			_ = part.Close()
+			val := strings.TrimSpace(string(valBytes))
+			switch field {
+			case "path":
+				targetPath = val
+			case "mimeType":
+				declaredMIME = val
+			case "note":
+				note = val
+			}
+			continue
+		}
+
+		if uploaded {
+			_ = part.Close()
+			continue
+		}
+
+		fileName := drive.SanitizeFilename(part.FileName())
+		destPath := targetPath
+		if destPath == "" {
+			destPath = fileName
+		} else if strings.HasSuffix(destPath, "/") {
+			destPath = destPath + fileName
+		}
+		partMIME := declaredMIME
+		if partMIME == "" {
+			partMIME = part.Header.Get("Content-Type")
+		}
+
+		var putErr error
+		entry, unchanged, putErr = s.drive.PutFile(r.Context(), drive.PutFileInput{
+			WorkspaceID:  bot.WorkspaceID,
+			CaptainID:    bot.ID,
+			Path:         destPath,
+			DeclaredMIME: partMIME,
+			Author:       author,
+			Note:         note,
+			Body:         part,
+		})
+		_ = part.Close()
+		if putErr != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(putErr, &maxErr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+				return
+			}
+			if r.Context().Err() != nil {
+				return
+			}
+			writeDriveError(w, putErr)
+			return
+		}
+		uploaded = true
+	}
+
+	if !uploaded {
+		writeError(w, http.StatusBadRequest, "missing_file", "multipart field \"file\" is required")
+		return
+	}
+	status := http.StatusCreated
+	if unchanged || entry.Version > 1 {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, protocol.DriveUploadResponse{Entry: entry, Unchanged: unchanged})
+}
+
+// handlePutDriveFile streams a raw request body directly into a Drive path.
+// Route: PUT /api/drive/{captainId}/files/*
+func (s *Server) handlePutDriveFile(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	if r.ContentLength > drive.MaxFileBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, drive.MaxFileBytes+1)
+	rawPath, err := driveWildcardPath(r)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	declaredMIME := strings.TrimSpace(r.URL.Query().Get("mimeType"))
+	if declaredMIME == "" {
+		declaredMIME = strings.TrimSpace(r.Header.Get("Content-Type"))
+	}
+	note := strings.TrimSpace(r.URL.Query().Get("note"))
+
+	entry, unchanged, err := s.drive.PutFile(r.Context(), drive.PutFileInput{
+		WorkspaceID:  bot.WorkspaceID,
+		CaptainID:    bot.ID,
+		Path:         rawPath,
+		DeclaredMIME: declaredMIME,
+		Author:       s.driveAuthorFromRequest(r),
+		Note:         note,
+		Body:         r.Body,
+	})
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
+			return
+		}
+		writeDriveError(w, err)
+		return
+	}
+	status := http.StatusCreated
+	if unchanged || entry.Version > 1 {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, protocol.DriveUploadResponse{Entry: entry, Unchanged: unchanged})
+}
+
+// handleCreateDriveFolder creates a folder (and any missing ancestor folders) in a captain's Drive.
+// Route: POST /api/drive/{captainId}/folders
+func (s *Server) handleCreateDriveFolder(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Path string `json:"path"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	entry, err := s.drive.CreateFolder(r.Context(), bot.WorkspaceID, bot.ID, in.Path, s.driveAuthorFromRequest(r))
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, entry)
+}
+
+// handleMoveDriveEntry moves or renames a Drive file or folder.
+// Route: POST /api/drive/{captainId}/move
+func (s *Server) handleMoveDriveEntry(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		From      string `json:"from"`
+		To        string `json:"to"`
+		Overwrite bool   `json:"overwrite"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	entry, err := s.drive.Move(r.Context(), bot.WorkspaceID, bot.ID, in.From, in.To, in.Overwrite, s.driveAuthorFromRequest(r))
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// handleRestoreDriveVersion restores a historical file revision as a new latest version.
+// Route: POST /api/drive/{captainId}/restore
+func (s *Server) handleRestoreDriveVersion(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	var in struct {
+		Path    string `json:"path"`
+		Version int    `json:"version"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	entry, err := s.drive.RestoreVersion(r.Context(), bot.WorkspaceID, bot.ID, in.Path, in.Version, s.driveAuthorFromRequest(r))
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// handleDeleteDriveEntry removes a file or folder from a captain's Drive.
+// Route: DELETE /api/drive/{captainId}/files/*
+func (s *Server) handleDeleteDriveEntry(w http.ResponseWriter, r *http.Request) {
+	bot, ok := s.loadDriveBot(w, r, true)
+	if !ok {
+		return
+	}
+	rawPath, err := driveWildcardPath(r)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" {
+		rawPath = strings.TrimSpace(r.URL.Query().Get("path"))
+	}
+	recursive := r.URL.Query().Get("recursive") == "true" || r.URL.Query().Get("recursive") == "1"
+	deleted, err := s.drive.Delete(r.Context(), bot.WorkspaceID, bot.ID, rawPath, recursive)
+	if err != nil {
+		writeDriveError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.DriveDeleteResponse{Deleted: deleted})
+}

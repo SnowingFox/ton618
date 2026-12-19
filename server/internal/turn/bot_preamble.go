@@ -321,6 +321,9 @@ const BotOutcomesTool = "- Outcomes: for a measurable goal or `New outcome:`, me
 	"(\"cut in half\"=one-time, \"keep <2%\"=ongoing); owner tracks & approves budget. " +
 	"In `ton outcomes set-tasks`, mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
 
+// BotDriveTool is the Tools entry for Captain Drive: shared artifacts that survive sandbox reclaim (TON-222).
+const BotDriveTool = "- Drive (shared artifacts surviving sandbox reclaim): `ton drive put <local> [<path>]`, `ton drive ls|get|rm|mv|link <path>`. Put renders/reports for your owner in Drive and embed `/api/drive/...` links."
+
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.
 const BotConnectorTool = "- Lark & GitHub connectors: `ton connectors list`, `ton connectors reply <conversationId> '...' [--file <path>] [--attach <path>]`, `ton connectors file <conversationId> <key> [-o <path>]` (chat apps reach you, not crew)."
@@ -340,6 +343,7 @@ func botTools(hasConnectors bool) []string {
 		BotOutcomesTool,
 		"- PRs & stacks: `ton prs list|create|stack|restack|land|track` (`ton prs create` links `$TON618_ISSUE_CODE` and moves it to `in_review`; `--base <branch>` to stack; `ton help prs`).",
 		"- Your files & bots: `ton bot soul|memory|crew-rules|notes|files` (`ton bot memory add '<fact>'`), `ton bots list|create|update|show`.",
+		BotDriveTool,
 		"- Desktop browser: `ton browser open|goto|tabs|snapshot|click|fill|type|press|read|eval|screenshot|close` (`--tab <id>`, `ton help browser`).",
 	}
 	if hasConnectors {

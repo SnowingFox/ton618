@@ -447,34 +447,39 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
       "files",
     ]);
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
-      .toEqual(["overview", "flows", "outcomes", "issues", "integrations", "issue:TON-3"]);
+      .toEqual(["overview", "flows", "outcomes", "issues", "drive", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("Outcomes is always resident after Flows on a captain panel, and never closes", () => {
-    // With or without an outcome, and for layouts saved before it was resident (TON-176).
+  test("Outcomes and Drive are always resident on a captain panel, and never close", () => {
+    // With or without an outcome, and for layouts saved before they were resident (TON-176, TON-222).
     expect(visiblePanelTabs(["overview", "issues"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
     ]);
-    expect(visiblePanelTabs(["overview", "issues", "outcomes"], true)).toEqual([
+    expect(visiblePanelTabs(["overview", "issues", "outcomes", "drive"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
     ]);
     const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "outcomes");
     expect(closeWorkspacePanelTabState(opened, "outcomes")).toBe(opened);
+    const openedDrive = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "drive");
+    expect(closeWorkspacePanelTabState(openedDrive, "drive")).toBe(openedDrive);
     // Never on a plain thread.
-    expect(visiblePanelTabs(["overview", "outcomes"], false)).toEqual(["overview"]);
+    expect(visiblePanelTabs(["overview", "outcomes", "drive"], false)).toEqual(["overview"]);
   });
 
   test("Automations opens as a closable captain-only tab after the resident ones", () => {
@@ -485,6 +490,7 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
       "automations",
     ]);
@@ -504,6 +510,7 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "subagent",
       "integrations",
       "files",

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { panelAddMenuEntries, type PanelAddMenuInput } from "./panel-add-menu-model";
 
-const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "integrations"];
+const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
 function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   return {

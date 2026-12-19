@@ -93,6 +93,8 @@ export type TonCommandRuntime = {
   cwd: string;
   env: Record<string, string | undefined>;
   stdout: (chunk: string) => void;
+  /** Optional binary stdout writer used by commands that stream raw bytes (`ton drive get -o -`). */
+  stdoutBytes?: (chunk: Uint8Array) => void;
   stderr: (chunk: string) => void;
   isTTY: boolean;
   now: () => Date;
@@ -363,6 +365,9 @@ export const createTonCommandRuntime = (
     cwd,
     env,
     stdout: overrides.stdout ?? ((chunk: string) => {
+      process.stdout.write(chunk);
+    }),
+    stdoutBytes: overrides.stdoutBytes ?? (overrides.stdout ? undefined : (chunk: Uint8Array) => {
       process.stdout.write(chunk);
     }),
     stderr: overrides.stderr ?? ((chunk: string) => {

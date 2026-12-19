@@ -26,6 +26,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
@@ -56,6 +57,7 @@ type Server struct {
 	cfg              config.Config
 	db               *db.DB
 	blobs            blobstore.Store
+	drive            *drive.Service
 	storageMu        sync.Mutex
 	storageLast      blobstore.HealthResult
 	storageAt        time.Time
@@ -306,11 +308,20 @@ func NewServer(deps Dependencies) *Server {
 		s.realtimeHub.SetEventScoper(s.scopeWorkspaceEvent)
 		s.realtimeHub.SetThreadWriteAuthorizer(s.authorizeThreadWriteWS)
 	}
+	if deps.DB != nil && deps.BlobStore != nil {
+		s.drive = drive.NewService(deps.DB, deps.BlobStore, drive.Options{
+			DefaultWorkspaceQuotaBytes: deps.Config.DriveQuotaBytes,
+			OnChanged:                  s.broadcastDriveUpdated,
+		})
+	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
+		if s.drive != nil {
+			s.coordinator.SetDriveSyncer(s.drive)
+		}
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
@@ -873,6 +884,21 @@ func (s *Server) Router() http.Handler {
 		api.Get("/attachments/{id}", s.handleGetUploadedAttachment)
 		api.Head("/attachments/{id}", s.handleGetUploadedAttachment)
 		api.Delete("/attachments/{id}", s.handleDeleteUploadedAttachment)
+
+		// Captain Drive (TON-222): workspace-scoped, captain-owned shared artifact storage
+		api.Get("/drive/{captainId}/summary", s.handleGetDriveSummary)
+		api.Get("/drive/{captainId}/entries", s.handleListDriveEntries)
+		api.Get("/drive/{captainId}/stat", s.handleStatDriveEntry)
+		api.Get("/drive/{captainId}/versions", s.handleListDriveVersions)
+		api.Get("/drive/{captainId}/files/*", s.handleGetDriveFile)
+		api.Head("/drive/{captainId}/files/*", s.handleGetDriveFile)
+		api.Put("/drive/{captainId}/files/*", s.handlePutDriveFile)
+		api.Delete("/drive/{captainId}/files/*", s.handleDeleteDriveEntry)
+		api.Delete("/drive/{captainId}/files", s.handleDeleteDriveEntry)
+		api.Post("/drive/{captainId}/upload", s.handleUploadDriveFile)
+		api.Post("/drive/{captainId}/folders", s.handleCreateDriveFolder)
+		api.Post("/drive/{captainId}/move", s.handleMoveDriveEntry)
+		api.Post("/drive/{captainId}/restore", s.handleRestoreDriveVersion)
 
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)

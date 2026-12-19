@@ -60,6 +60,11 @@ func TestRequiredAccess(t *testing.T) {
 		{"PATCH", "/api/issues/TON-1", Access{Scope: auth.ScopeThreads}},
 		{"DELETE", "/api/issues/TON-1", Access{Scope: auth.ScopeThreads}},
 		{"POST", "/api/issues/TON-1/comments", Access{Scope: auth.ScopeThreads}},
+		{"GET", "/api/drive/b1/summary", Access{Scope: auth.ScopeRead}},
+		{"GET", "/api/drive/b1/files/renders/home.png", Access{Scope: auth.ScopeRead}},
+		{"POST", "/api/drive/b1/upload", Access{Scope: auth.ScopeThreads}},
+		{"PUT", "/api/drive/b1/files/renders/home.png", Access{Scope: auth.ScopeThreads}},
+		{"DELETE", "/api/drive/b1/files/renders/home.png", Access{Scope: auth.ScopeThreads}},
 		{"POST", "/api/issuesx", Access{Scope: auth.ScopeAll}},
 		{"POST", "/api/machines", Access{Scope: auth.ScopeMachines}},
 		{"POST", "/api/machines/m1/wake", Access{Scope: auth.ScopeMachines}},
@@ -81,11 +86,12 @@ func TestRequiredAccess(t *testing.T) {
 func TestTurnTokenMayCall(t *testing.T) {
 	// The token's thread is th-own on target tg1 (machine m1); th-crew is its crew.
 	sc := TurnScope{
-		ThreadID: "th-own",
-		Target:   func() string { return "tg1" },
-		Machine:  func() string { return "m1" },
-		Controls: func(id string) bool { return id == "th-crew" },
-		Teammate: func(id string) bool { return id == "th-captain" || id == "th-sibling" },
+		ThreadID:    "th-own",
+		Target:      func() string { return "tg1" },
+		Machine:     func() string { return "m1" },
+		Controls:    func(id string) bool { return id == "th-crew" },
+		Teammate:    func(id string) bool { return id == "th-captain" || id == "th-sibling" },
+		DriveAccess: func(id string) bool { return id == "th-captain" },
 	}
 	noMachine := sc
 	noMachine.Machine = func() string { return "" }
@@ -227,6 +233,14 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"PATCH", "/api/machines/m1", sc, false},
 		{"DELETE", "/api/machines/m1", sc, false},
 		{"POST", "/api/machines", sc, false},
+		// Captain Drive (TON-222): read workspace drives, write only own captain's Drive.
+		{"GET", "/api/drive/th-captain/summary", sc, true},
+		{"GET", "/api/drive/th-captain/files/renders/a.png", sc, true},
+		{"POST", "/api/drive/th-captain/upload", sc, true},
+		{"PUT", "/api/drive/th-own/files/renders/a.png", sc, true},
+		{"DELETE", "/api/drive/th-captain/files/renders/a.png", sc, true},
+		{"POST", "/api/drive/th-other/upload", sc, false},
+		{"DELETE", "/api/drive/th-other/files/a.png", sc, false},
 		// Configuration, credentials, billing, devices, environments: never.
 		{"POST", "/api/api-keys", sc, false},
 		{"DELETE", "/api/api-keys/k1", sc, false},

@@ -664,6 +664,12 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A captain's Drive changed (upload, folder, move, restore, delete, or sandbox sync) (TON-222). */
+      type: "drive.updated";
+      threadId?: string;
+      ts?: string;
+    }
+  | {
       /** A provider service changed (health, priority, enabled). Operator only. */
       type: "cloud_service.updated";
       cloudService?: import("./cloud").CloudService;

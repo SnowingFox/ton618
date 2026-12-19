@@ -85,6 +85,8 @@ const workspaceEventEnvelopeSchema = z.object({
     "outcome.created",
     "outcome.updated",
     "outcome.deleted",
+    // Captain Drive (Overview card, Drive tab) (TON-222).
+    "drive.updated",
     // Keepalive reply to our ping, not a workspace event (see the pong deadline below).
     "pong",
   ]),

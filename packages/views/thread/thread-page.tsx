@@ -37,6 +37,7 @@ import {
   useSteerTurn,
   useTargetGit,
   useTargets,
+  useThread,
   useThreadSandbox,
   useCloudConfig,
   useCloudSandboxes,
@@ -185,10 +186,19 @@ export function ThreadPage({
 }: ThreadPageProps = {}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const api = useApi();
-  // Local image paths in agent Markdown (`![shot](/tmp/shot.png)`) load through the thread image endpoint
+  const threadQuery = useThread(threadId);
+  const captainId = React.useMemo(() => {
+    const t = threadQuery.data?.thread;
+    if (t?.isCaptain) return t.id;
+    if (t?.integrationBotId) return t.integrationBotId;
+    if (t?.captainId) return t.captainId;
+    return isBotRoute ? threadId : undefined;
+  }, [threadQuery.data?.thread, isBotRoute, threadId]);
+  // Local image paths (`![shot](/tmp/shot.png)`) load through the thread image endpoint;
+  // Captain Drive URLs (`![shot](/api/drive/...)` or `drive://...`) resolve straight to Drive.
   const resolveMarkdownImage = React.useCallback(
-    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src) : null),
-    [api.baseUrl, threadId],
+    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src, captainId) : null),
+    [api.baseUrl, threadId, captainId],
   );
   // Images that failed while the server was down reload once the workspace socket reconnects
   const wsStatus = useWorkspaceWsStatus();

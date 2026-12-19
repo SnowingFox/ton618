@@ -15,6 +15,7 @@ import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
+import type { DriveListParams } from "../protocol/drive";
 import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
@@ -117,6 +118,17 @@ export const queryKeys = {
     all: ["flows"] as const,
     list: (params?: ListFlowsParams) => ["flows", "list", params ?? {}] as const,
     detail: (idOrCode: string) => ["flows", "detail", idOrCode] as const,
+  },
+  drive: {
+    all: ["drive"] as const,
+    captain: (captainId: string) => ["drive", captainId] as const,
+    summary: (captainId: string) => ["drive", captainId, "summary"] as const,
+    entries: (captainId: string, params?: DriveListParams) =>
+      ["drive", captainId, "entries", params ?? {}] as const,
+    stat: (captainId: string, path: string) => ["drive", captainId, "stat", path] as const,
+    versions: (captainId: string, path: string) => ["drive", captainId, "versions", path] as const,
+    text: (captainId: string, path: string, version?: number) =>
+      ["drive", captainId, "text", path, version ?? 0] as const,
   },
   outcomes: {
     all: ["outcomes"] as const,
@@ -927,6 +939,15 @@ export function applyWorkspaceEventToQueryClient(
 
     case "wakeup.changed": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.wakeups.all });
+      break;
+    }
+
+    case "drive.updated": {
+      if (event.threadId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.captain(event.threadId) });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.all });
+      }
       break;
     }
 

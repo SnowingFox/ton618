@@ -1,0 +1,227 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DriveEntry, DriveListResponse, DriveStatResponse } from '@ton618/core/protocol';
+import { runCli } from '../cli/app';
+import { createTestRuntime, type MockRouteHandler } from '../../tests/unit/helpers';
+import { formatDriveMarkdownLink, isDriveImage } from './drive';
+
+const CAP_ID = '22222222-2222-4222-8222-222222222222';
+
+const SAMPLE_ENTRY: DriveEntry = {
+  id: 'drv-1',
+  workspaceId: 'ws-1',
+  scope: 'captain',
+  captainId: CAP_ID,
+  path: 'renders/home.png',
+  parentPath: 'renders',
+  name: 'home.png',
+  kind: 'file',
+  sha256: 'a'.repeat(64),
+  sizeBytes: 2048,
+  mimeType: 'image/png',
+  version: 2,
+  authorKind: 'agent',
+  authorId: 'th-1',
+  authorName: 'TH-9',
+  threadId: 'th-1',
+  url: `/api/drive/${CAP_ID}/files/renders/home.png`,
+  createdAt: '2026-12-19T10:00:00Z',
+  updatedAt: '2026-12-19T10:05:00Z',
+};
+
+describe('drive helpers', () => {
+  test('isDriveImage & formatDriveMarkdownLink', () => {
+    expect(isDriveImage('home.png')).toBe(true);
+    expect(isDriveImage('report.md', 'text/markdown')).toBe(false);
+    expect(formatDriveMarkdownLink('home.png', '/api/drive/c/files/home.png', 'image/png')).toBe(
+      '![home.png](/api/drive/c/files/home.png)',
+    );
+    expect(formatDriveMarkdownLink('audit.md', '/api/drive/c/files/audit.md', 'text/markdown', 'Audit Report')).toBe(
+      '[Audit Report](/api/drive/c/files/audit.md)',
+    );
+  });
+});
+
+describe('ton drive commands', () => {
+  test('put, ls, link, get, mv, rm, history, restore round-trip through Ton618ApiClient', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ton-drive-cli-'));
+    try {
+      const localFile = join(dir, 'home.png');
+      writeFileSync(localFile, Buffer.from('\x89PNG\r\n\x1a\nfake'));
+
+      const handler: MockRouteHandler = (req) => {
+        if (req.method === 'POST' && req.path === `/api/drive/${CAP_ID}/upload`) {
+          return { status: 201, body: { entry: SAMPLE_ENTRY, unchanged: false } };
+        }
+        if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/entries`) {
+          const res: DriveListResponse = {
+            captainId: CAP_ID,
+            path: req.query.get('path') || '',
+            entries: [SAMPLE_ENTRY],
+            usedBytes: 2048,
+            workspaceUsedBytes: 2048,
+            quotaBytes: 10 * 1024 * 1024 * 1024,
+            maxFileBytes: 100 * 1024 * 1024,
+          };
+          return { body: res };
+        }
+        if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/stat`) {
+          const res: DriveStatResponse = {
+            entry: SAMPLE_ENTRY,
+            versions: [
+              {
+                id: 'drvv-2',
+                entryId: 'drv-1',
+                workspaceId: 'ws-1',
+                captainId: CAP_ID,
+                version: 2,
+                sha256: 'a'.repeat(64),
+                sizeBytes: 2048,
+                mimeType: 'image/png',
+                authorName: 'TH-9',
+                note: 'retina',
+                createdAt: '2026-12-19T10:05:00Z',
+              },
+            ],
+          };
+          return { body: res };
+        }
+        if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/files/renders/home.png`) {
+          return new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+            headers: { 'Content-Type': 'image/png' },
+          });
+        }
+        if (req.method === 'POST' && req.path === `/api/drive/${CAP_ID}/move`) {
+          return { body: { ...SAMPLE_ENTRY, path: 'archive/home.png', parentPath: 'archive' } };
+        }
+        if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/versions`) {
+          return {
+            body: {
+              captainId: CAP_ID,
+              path: 'renders/home.png',
+              versions: [
+                {
+                  id: 'drvv-2',
+                  entryId: 'drv-1',
+                  workspaceId: 'ws-1',
+                  captainId: CAP_ID,
+                  version: 2,
+                  sha256: 'a'.repeat(64),
+                  sizeBytes: 2048,
+                  mimeType: 'image/png',
+                  authorName: 'TH-9',
+                  note: 'retina',
+                  createdAt: '2026-12-19T10:05:00Z',
+                },
+              ],
+            },
+          };
+        }
+        if (req.method === 'POST' && req.path === `/api/drive/${CAP_ID}/restore`) {
+          return { body: { ...SAMPLE_ENTRY, version: 3 } };
+        }
+        if (req.method === 'DELETE' && req.path === `/api/drive/${CAP_ID}/files/archive/home.png`) {
+          return { body: { deleted: 1 } };
+        }
+        return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
+      };
+
+      const run = async (argv: string[]) => {
+        const harness = createTestRuntime(handler, {
+          cwd: dir,
+          env: { TON618_CAPTAIN_ID: CAP_ID },
+        });
+        const code = await runCli(['node', 'ton', ...argv], dir, harness.runtime);
+        return { code, out: harness.output.stdout, err: harness.output.stderr, requests: harness.requests };
+      };
+
+      const putRes = await run(['drive', 'put', 'home.png', 'renders/', '--ai']);
+      expect(putRes.code).toBe(0);
+      expect(putRes.out).toContain('Uploaded renders/home.png');
+      expect(putRes.out).toContain(`![home.png](/api/drive/${CAP_ID}/files/renders/home.png)`);
+
+      const lsRes = await run(['drive', 'ls', '-r', '--ai']);
+      expect(lsRes.code).toBe(0);
+      expect(lsRes.out).toContain('renders/home.png');
+      expect(lsRes.out).toContain('v2');
+
+      const linkUrl = await run(['drive', 'link', 'renders/home.png', '--ai']);
+      expect(linkUrl.code).toBe(0);
+      expect(linkUrl.out.trim()).toBe(`/api/drive/${CAP_ID}/files/renders/home.png`);
+
+      const linkMd = await run(['drive', 'link', 'renders/home.png', '--markdown', '--rev', '1', '--ai']);
+      expect(linkMd.code).toBe(0);
+      expect(linkMd.out.trim()).toBe(`![home.png](/api/drive/${CAP_ID}/files/renders/home.png?v=1)`);
+
+      const outPath = join(dir, 'downloaded.png');
+      const getRes = await run(['drive', 'get', 'renders/home.png', '-o', outPath, '--rev', '1', '--ai']);
+      expect(getRes.code).toBe(0);
+      expect(Array.from(readFileSync(outPath))).toEqual([1, 2, 3, 4]);
+      expect(getRes.requests[0]?.query).toContain('v=1');
+
+      const mvRes = await run(['drive', 'mv', 'renders/home.png', 'archive/', '--ai']);
+      expect(mvRes.code).toBe(0);
+      expect(mvRes.out).toContain('Moved renders/home.png -> archive/home.png');
+      expect(mvRes.requests[0]?.body).toEqual({ from: 'renders/home.png', to: 'archive/home.png', overwrite: false });
+
+      const histRes = await run(['drive', 'history', 'renders/home.png', '--ai']);
+      expect(histRes.code).toBe(0);
+      expect(histRes.out).toContain('retina');
+
+      const restoreRes = await run(['drive', 'restore', 'renders/home.png', '--rev', '1', '--ai']);
+      expect(restoreRes.code).toBe(0);
+      expect(restoreRes.out).toContain('as v3');
+
+      const rmRes = await run(['drive', 'rm', 'archive/home.png', '-r', '--ai']);
+      expect(rmRes.code).toBe(0);
+      expect(rmRes.out).toContain('Removed archive/home.png (1 item)');
+      expect(rmRes.requests[0]?.query).toContain('recursive=1');
+
+      // Binary `-o -` writes raw bytes via stdoutBytes without UTF-8 corruption.
+      const binaryChunks: Uint8Array[] = [];
+      const binHarness = createTestRuntime(handler, {
+        cwd: dir,
+        env: { TON618_CAPTAIN_ID: CAP_ID },
+        stdoutBytes: (chunk) => binaryChunks.push(chunk),
+      });
+      const binCode = await runCli(['node', 'ton', 'drive', 'get', 'renders/home.png', '-o', '-', '--ai'], dir, binHarness.runtime);
+      expect(binCode).toBe(0);
+      expect(Array.from(binaryChunks[0] ?? [])).toEqual([1, 2, 3, 4]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('resolves --captain by captain name via listCaptains', async () => {
+    const handler: MockRouteHandler = (req) => {
+      if (req.method === 'GET' && req.path === '/api/captains') {
+        return {
+          body: [
+            { id: CAP_ID, threadId: CAP_ID, name: 'Atlas', title: 'Atlas', isCaptain: true },
+          ],
+        };
+      }
+      if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/entries`) {
+        return {
+          body: {
+            captainId: CAP_ID,
+            path: '',
+            entries: [SAMPLE_ENTRY],
+            usedBytes: 2048,
+            workspaceUsedBytes: 2048,
+            quotaBytes: 10 * 1024 * 1024 * 1024,
+            maxFileBytes: 100 * 1024 * 1024,
+          },
+        };
+      }
+      return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
+    };
+    const harness = createTestRuntime(handler, { env: {} });
+    const code = await runCli(['node', 'ton', 'drive', 'ls', '--captain', 'Atlas', '--ai'], '/tmp', harness.runtime);
+    expect(code).toBe(0);
+    expect(harness.output.stdout).toContain('renders/home.png');
+  });
+});

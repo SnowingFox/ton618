@@ -1,4 +1,19 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
+import {
+  buildDriveFilePath,
+  type DeleteDriveEntryInput,
+  type DriveDeleteResponse,
+  type DriveEntry,
+  type DriveListParams,
+  type DriveListResponse,
+  type DriveStatResponse,
+  type DriveSummary,
+  type DriveUploadResponse,
+  type DriveVersionsResponse,
+  type MoveDriveEntryInput,
+  type RestoreDriveVersionInput,
+  type UploadDriveFileInput,
+} from "../protocol/drive";
 import type {
   CloudAdminOverview,
   CloudConfig,
@@ -4438,5 +4453,244 @@ export class Ton618ApiClient {
 
   unlinkMyLinkedAccount(id: string): Promise<void> {
     return this.request<void>(`/api/connectors/lark/linked-accounts/${enc(id)}`, { method: "DELETE" });
+  }
+
+  // ==================== Captain Drive (TON-222) ====================
+
+  driveFileUrl(
+    captainId: string,
+    filePath: string,
+    options?: { version?: number; download?: boolean },
+  ): string {
+    return this.buildUrl(buildDriveFilePath(captainId, filePath, options));
+  }
+
+  getDriveSummary(captainId: string, signal?: AbortSignal): Promise<DriveSummary> {
+    return this.request<DriveSummary>(`/api/drive/${enc(captainId)}/summary`, { signal });
+  }
+
+  async listDriveEntries(
+    captainId: string,
+    params?: DriveListParams,
+    signal?: AbortSignal,
+  ): Promise<DriveListResponse> {
+    const data = await this.request<DriveListResponse>(`/api/drive/${enc(captainId)}/entries`, {
+      query: {
+        path: params?.path || undefined,
+        recursive: params?.recursive ? "1" : undefined,
+        q: params?.q || undefined,
+        limit: params?.limit,
+      },
+      signal,
+    });
+    return { ...data, entries: asArray<DriveEntry>(data?.entries) };
+  }
+
+  statDriveEntry(captainId: string, path: string, signal?: AbortSignal): Promise<DriveStatResponse> {
+    return this.request<DriveStatResponse>(`/api/drive/${enc(captainId)}/stat`, {
+      query: { path },
+      signal,
+    });
+  }
+
+  listDriveVersions(captainId: string, path: string, signal?: AbortSignal): Promise<DriveVersionsResponse> {
+    return this.request<DriveVersionsResponse>(`/api/drive/${enc(captainId)}/versions`, {
+      query: { path },
+      signal,
+    });
+  }
+
+  /** Fetch raw bytes of a Drive file (for CLI `ton drive get` and text/markdown preview). */
+  async fetchDriveFileBytes(
+    captainId: string,
+    filePath: string,
+    options?: { version?: number; signal?: AbortSignal },
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
+    const url = this.driveFileUrl(captainId, filePath, { version: options?.version });
+    const headers: Record<string, string> = {
+      ...this.defaultHeaders,
+    };
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const response = await this.fetchImpl(url, {
+      method: "GET",
+      headers,
+      credentials: "include",
+      signal: options?.signal,
+    });
+    if (!response.ok) {
+      let code: string | undefined;
+      let message = `Failed to read Drive file (${response.status})`;
+      try {
+        const text = await response.text();
+        if (text) {
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (typeof parsed.code === "string") code = parsed.code;
+          if (typeof parsed.error === "string") message = parsed.error;
+          else if (typeof parsed.message === "string") message = parsed.message;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new Ton618ApiError(message, { status: response.status, code });
+    }
+    const buf = await response.arrayBuffer();
+    return {
+      bytes: new Uint8Array(buf),
+      contentType: response.headers.get("Content-Type") || "application/octet-stream",
+    };
+  }
+
+  /** Stream a file upload into a captain's Drive (multipart/form-data, up to 100 MiB). */
+  async uploadDriveFile(input: UploadDriveFileInput): Promise<DriveUploadResponse> {
+    const { captainId, file, path, name, mimeType, note, onProgress, signal } = input;
+    const apiPath = `/api/drive/${enc(captainId)}/upload`;
+    const url = this.buildUrl(apiPath);
+    const filename =
+      name ||
+      (typeof File !== "undefined" && file instanceof File ? file.name : "") ||
+      (path ? path.replace(/\/+$/, "").split("/").pop() || "file" : "file");
+
+    const form = new FormData();
+    if (path) form.append("path", path);
+    const resolvedMime = mimeType || file.type;
+    if (resolvedMime) form.append("mimeType", resolvedMime);
+    if (note) form.append("note", note);
+    form.append("file", file, filename);
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+      ...this.defaultHeaders,
+    };
+    delete headers["Content-Type"];
+    delete headers["content-type"];
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const csrfToken = getCsrfToken();
+    if (csrfToken) headers["X-Ton618-CSRF"] = csrfToken;
+
+    if (typeof XMLHttpRequest !== "undefined" && onProgress) {
+      return new Promise<DriveUploadResponse>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        let settled = false;
+        const onAbort = () => {
+          if (!settled) xhr.abort();
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        const done = () => signal?.removeEventListener("abort", onAbort);
+
+        xhr.open("POST", url, true);
+        xhr.withCredentials = true;
+        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress(Math.min(0.99, ev.loaded / ev.total));
+          }
+        };
+        xhr.onload = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              onProgress(1);
+              resolve(JSON.parse(text) as DriveUploadResponse);
+            } catch {
+              reject(new Ton618ApiError("Invalid upload response from server", { status: xhr.status }));
+            }
+            return;
+          }
+          let code: string | undefined = xhr.status === 413 ? "payload_too_large" : undefined;
+          let message = xhr.status === 413 ? "File exceeds the 100 MiB Drive limit." : `Upload failed (${xhr.status})`;
+          try {
+            if (text) {
+              const parsed = JSON.parse(text) as Record<string, unknown>;
+              if (typeof parsed.code === "string") code = parsed.code;
+              if (typeof parsed.error === "string") message = parsed.error;
+              else if (typeof parsed.message === "string") message = parsed.message;
+            }
+          } catch {
+            // Non-JSON error body
+          }
+          reject(new Ton618ApiError(message, { status: xhr.status, code }));
+        };
+        xhr.onerror = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          reject(new Error("Upload failed — check your connection."));
+        };
+        xhr.onabort = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          const err = new Error("Upload cancelled");
+          err.name = "AbortError";
+          reject(err);
+        };
+        xhr.send(form);
+      });
+    }
+
+    const response = await this.fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: form,
+      credentials: "include",
+      signal,
+    });
+    if (!response.ok) {
+      let code: string | undefined = response.status === 413 ? "payload_too_large" : undefined;
+      let message = response.status === 413 ? "File exceeds the 100 MiB Drive limit." : `Upload failed (${response.status})`;
+      try {
+        const text = await response.text();
+        if (text) {
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (typeof parsed.code === "string") code = parsed.code;
+          if (typeof parsed.error === "string") message = parsed.error;
+          else if (typeof parsed.message === "string") message = parsed.message;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new Ton618ApiError(message, { status: response.status, code });
+    }
+    onProgress?.(1);
+    return (await response.json()) as DriveUploadResponse;
+  }
+
+  createDriveFolder(captainId: string, path: string): Promise<DriveEntry> {
+    return this.request<DriveEntry>(`/api/drive/${enc(captainId)}/folders`, {
+      method: "POST",
+      body: { path },
+    });
+  }
+
+  moveDriveEntry(input: MoveDriveEntryInput): Promise<DriveEntry> {
+    return this.request<DriveEntry>(`/api/drive/${enc(input.captainId)}/move`, {
+      method: "POST",
+      body: { from: input.from, to: input.to, overwrite: input.overwrite ?? false },
+    });
+  }
+
+  restoreDriveVersion(input: RestoreDriveVersionInput): Promise<DriveEntry> {
+    return this.request<DriveEntry>(`/api/drive/${enc(input.captainId)}/restore`, {
+      method: "POST",
+      body: { path: input.path, version: input.version },
+    });
+  }
+
+  deleteDriveEntry(input: DeleteDriveEntryInput): Promise<DriveDeleteResponse> {
+    const fileUrl = buildDriveFilePath(input.captainId, input.path);
+    return this.request<DriveDeleteResponse>(fileUrl, {
+      method: "DELETE",
+      query: { recursive: input.recursive ? "1" : undefined },
+    });
   }
 }

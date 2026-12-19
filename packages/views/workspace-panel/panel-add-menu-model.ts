@@ -22,7 +22,7 @@ export interface PanelAddMenuInput {
 }
 
 /** Tabs that cannot be closed: once in the strip they never need a menu row. */
-const RESIDENT_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "integrations"];
+const RESIDENT_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
 function withCount(id: PanelAddMenuPage, n: number): PanelAddMenuEntry {
   return n > 0 ? { id, count: n } : { id };

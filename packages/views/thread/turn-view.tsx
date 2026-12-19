@@ -10,9 +10,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  useApi,
   useComposerStore,
   useEditTurn,
   usePlatform,
+  useShellStore,
   useThread,
   useRewindTurn,
   type RewindTurnResult,
@@ -38,6 +40,8 @@ import {
   cn,
   computeExplorationCounts,
   copyText,
+  isServerAssetSrc,
+  parseDriveFileHref,
   toast,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
@@ -58,6 +62,7 @@ import {
   tokenizeComposerText,
 } from "../composer/composer-logic";
 import { isFileCardAttachment } from "../composer/mention-tokens";
+import { getWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
 import { MentionChip } from "../composer/mention-chip";
 import {
   BypassPermissionNotice,
@@ -771,11 +776,21 @@ export const TurnView = React.memo(function TurnView({
     }
   };
 
+  const api = useApi();
   const handleUrlClick = React.useCallback(
     (url: string) => {
-      void platform.openExternal(url);
+      const driveRef = parseDriveFileHref(url);
+      if (driveRef && driveRef.captainId === threadId) {
+        getWorkspacePanelStore().openDriveFile(threadId, driveRef.path, { isBot: true });
+        useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
+        return;
+      }
+      const resolved = isServerAssetSrc(url)
+        ? `${api.baseUrl.replace(/\/+$/, "")}${url}`
+        : url;
+      void platform.openExternal(resolved);
     },
-    [platform],
+    [api.baseUrl, platform, threadId],
   );
 
   const handleFileClick = React.useCallback(

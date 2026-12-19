@@ -1,0 +1,513 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// Service manages Captain Drive entries, version history, workspace quotas, content-addressed
+// storage, and cloud sandbox bidirectional sync.
+type Service struct {
+	db           *db.DB
+	blobs        blobstore.Store
+	defaultQuota int64
+	onChanged    func(workspaceID, captainID string)
+
+	// blobLocks serializes blob writes + DB commits against orphan blob GC per content key so a
+	// concurrent delete can never remove a blob out from under an in-flight PutFile.
+	blobLocksMu sync.Mutex
+	blobLocks   map[string]*blobLockEntry
+}
+
+type blobLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (s *Service) lockBlobKey(key string) func() {
+	s.blobLocksMu.Lock()
+	if s.blobLocks == nil {
+		s.blobLocks = make(map[string]*blobLockEntry)
+	}
+	entry, ok := s.blobLocks[key]
+	if !ok {
+		entry = &blobLockEntry{}
+		s.blobLocks[key] = entry
+	}
+	entry.refs++
+	s.blobLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.blobLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(s.blobLocks, key)
+		}
+		s.blobLocksMu.Unlock()
+	}
+}
+
+// Options configures a Drive Service.
+type Options struct {
+	DefaultWorkspaceQuotaBytes int64
+	OnChanged                  func(workspaceID, captainID string)
+}
+
+// NewService creates a Drive service backed by Postgres and the configured storage provider.
+func NewService(store *db.DB, blobs blobstore.Store, opts Options) *Service {
+	quota := opts.DefaultWorkspaceQuotaBytes
+	if quota <= 0 {
+		quota = DefaultWorkspaceQuotaBytes
+	}
+	return &Service{
+		db:           store,
+		blobs:        blobs,
+		defaultQuota: quota,
+		onChanged:    opts.OnChanged,
+	}
+}
+
+// Ready reports whether both DB and storage provider are available.
+func (s *Service) Ready() bool {
+	return s != nil && s.db != nil && s.blobs != nil
+}
+
+// StorageKind returns the active storage provider kind ("local" or "s3").
+func (s *Service) StorageKind() string {
+	if s == nil || s.blobs == nil {
+		return ""
+	}
+	return s.blobs.Kind()
+}
+
+func (s *Service) notifyChanged(workspaceID, captainID string) {
+	if s != nil && s.onChanged != nil && workspaceID != "" && captainID != "" {
+		s.onChanged(workspaceID, captainID)
+	}
+}
+
+// WorkspaceQuotaBytes returns the effective Drive storage quota for workspaceID.
+func (s *Service) WorkspaceQuotaBytes(ctx context.Context, workspaceID string) int64 {
+	if s == nil || s.db == nil {
+		return DefaultWorkspaceQuotaBytes
+	}
+	if override, err := s.db.GetWorkspaceDriveQuota(ctx, workspaceID); err == nil && override != nil && *override > 0 {
+		return *override
+	}
+	return s.defaultQuota
+}
+
+// PutFileInput describes a streaming Drive file write.
+type PutFileInput struct {
+	WorkspaceID    string
+	CaptainID      string
+	Path           string
+	DeclaredMIME   string
+	Author         db.DriveAuthor
+	Note           string
+	ExpectedSHA256 string // optional: abort before commit if streamed bytes don't match
+	Body           io.Reader
+}
+
+// PutFile streams Body to a temp spool, enforces the 100 MiB file limit and workspace quota,
+// deduplicates content-addressed blobs on the storage provider, and appends a new version in Postgres.
+func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveEntry, bool, error) {
+	if !s.Ready() {
+		return protocol.DriveEntry{}, false, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(in.Path, false)
+	if err != nil {
+		return protocol.DriveEntry{}, false, err
+	}
+	if in.Body == nil {
+		return protocol.DriveEntry{}, false, fmt.Errorf("%w: file body is required", ErrInvalidPath)
+	}
+
+	sp, err := spoolUpload(in.Body, MaxFileBytes)
+	if err != nil {
+		return protocol.DriveEntry{}, false, err
+	}
+	defer sp.cleanup()
+
+	if want := strings.ToLower(strings.TrimSpace(in.ExpectedSHA256)); want != "" && sp.sha256 != want {
+		return protocol.DriveEntry{}, false, fmt.Errorf("drive upload checksum mismatch: got %s want %s", sp.sha256, want)
+	}
+
+	mimeType := DetectMIME(cleanPath, in.DeclaredMIME, sp.head)
+
+	// Enforce workspace storage quota (deduplicated bytes already stored in the workspace cost 0).
+	quota := s.WorkspaceQuotaBytes(ctx, in.WorkspaceID)
+	if quota > 0 && sp.size > 0 {
+		alreadyHeld, err := s.db.WorkspaceHasDriveSHA256(ctx, in.WorkspaceID, sp.sha256)
+		if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+		if !alreadyHeld {
+			used, err := s.db.WorkspaceDriveUsedBytes(ctx, in.WorkspaceID)
+			if err != nil {
+				return protocol.DriveEntry{}, false, err
+			}
+			if used+sp.size > quota {
+				return protocol.DriveEntry{}, false, fmt.Errorf("%w: %d + %d exceeds %d bytes", ErrQuotaExceeded, used, sp.size, quota)
+			}
+		}
+	}
+
+	blobKey := DriveBlobKey(in.WorkspaceID, sp.sha256)
+	unlockBlob := s.lockBlobKey(blobKey)
+	if _, err := storeSpooled(ctx, s.blobs, blobKey, sp); err != nil {
+		unlockBlob()
+		return protocol.DriveEntry{}, false, fmt.Errorf("store drive blob: %w", err)
+	}
+
+	entry, unchanged, err := s.db.UpsertDriveFile(ctx, db.DrivePutParams{
+		WorkspaceID: in.WorkspaceID,
+		Scope:       protocol.DriveScopeCaptain,
+		CaptainID:   in.CaptainID,
+		Path:        cleanPath,
+		SHA256:      sp.sha256,
+		BlobKey:     blobKey,
+		SizeBytes:   sp.size,
+		MimeType:    mimeType,
+		Author:      in.Author,
+		Note:        in.Note,
+	})
+	unlockBlob()
+	if err != nil {
+		// Clean up newly uploaded blob if DB write failed and nothing references it.
+		s.cleanupOrphanBlobs(context.Background(), []string{blobKey})
+		return protocol.DriveEntry{}, false, err
+	}
+	hydrateEntryURL(&entry)
+	if !unchanged {
+		s.notifyChanged(in.WorkspaceID, in.CaptainID)
+	}
+	return entry, unchanged, nil
+}
+
+// CreateFolder creates a folder (and any missing parent folders) inside a captain's Drive.
+func (s *Service) CreateFolder(ctx context.Context, workspaceID, captainID, rawPath string, author db.DriveAuthor) (protocol.DriveEntry, error) {
+	if !s.Ready() {
+		return protocol.DriveEntry{}, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	entry, err := s.db.EnsureDriveFolder(ctx, db.DriveFolderParams{
+		WorkspaceID: workspaceID,
+		Scope:       protocol.DriveScopeCaptain,
+		CaptainID:   captainID,
+		Path:        cleanPath,
+		Author:      author,
+	})
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	s.notifyChanged(workspaceID, captainID)
+	return entry, nil
+}
+
+// Summary returns the Overview summary for a captain's Drive.
+func (s *Service) Summary(ctx context.Context, workspaceID, captainID string) (protocol.DriveSummary, error) {
+	if !s.Ready() {
+		return protocol.DriveSummary{}, ErrStorageUnavailable
+	}
+	stats, err := s.db.CaptainDriveStats(ctx, captainID)
+	if err != nil {
+		return protocol.DriveSummary{}, err
+	}
+	wsUsed, err := s.db.WorkspaceDriveUsedBytes(ctx, workspaceID)
+	if err != nil {
+		return protocol.DriveSummary{}, err
+	}
+	recent, err := s.db.ListRecentDriveFiles(ctx, captainID, 8)
+	if err != nil {
+		return protocol.DriveSummary{}, err
+	}
+	for i := range recent {
+		hydrateEntryURL(&recent[i])
+	}
+	return protocol.DriveSummary{
+		CaptainID:          captainID,
+		FileCount:          stats.FileCount,
+		FolderCount:        stats.FolderCount,
+		UsedBytes:          stats.UsedBytes,
+		WorkspaceUsedBytes: wsUsed,
+		QuotaBytes:         s.WorkspaceQuotaBytes(ctx, workspaceID),
+		MaxFileBytes:       MaxFileBytes,
+		Recent:             recent,
+	}, nil
+}
+
+// ListEntries returns entries in folder rawPath (or recursively) along with usage stats.
+func (s *Service) ListEntries(ctx context.Context, workspaceID, captainID, rawPath string, recursive bool, query string, limit int) (protocol.DriveListResponse, error) {
+	if !s.Ready() {
+		return protocol.DriveListResponse{}, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, true)
+	if err != nil {
+		return protocol.DriveListResponse{}, err
+	}
+	if cleanPath != "" {
+		parent, err := s.db.GetDriveEntryByPath(ctx, captainID, cleanPath)
+		if err != nil {
+			return protocol.DriveListResponse{}, err
+		}
+		if parent.Kind != protocol.DriveEntryKindFolder {
+			return protocol.DriveListResponse{}, fmt.Errorf("%w: %q is not a folder", db.ErrDrivePathConflict, cleanPath)
+		}
+	}
+	entries, err := s.db.ListDriveEntries(ctx, captainID, cleanPath, recursive, query, limit)
+	if err != nil {
+		return protocol.DriveListResponse{}, err
+	}
+	for i := range entries {
+		hydrateEntryURL(&entries[i])
+	}
+	stats, err := s.db.CaptainDriveStats(ctx, captainID)
+	if err != nil {
+		return protocol.DriveListResponse{}, err
+	}
+	wsUsed, err := s.db.WorkspaceDriveUsedBytes(ctx, workspaceID)
+	if err != nil {
+		return protocol.DriveListResponse{}, err
+	}
+	return protocol.DriveListResponse{
+		CaptainID:          captainID,
+		Path:               cleanPath,
+		Entries:            entries,
+		UsedBytes:          stats.UsedBytes,
+		WorkspaceUsedBytes: wsUsed,
+		QuotaBytes:         s.WorkspaceQuotaBytes(ctx, workspaceID),
+		MaxFileBytes:       MaxFileBytes,
+	}, nil
+}
+
+// Stat returns one Drive entry and (for files) its version history.
+func (s *Service) Stat(ctx context.Context, captainID, rawPath string) (protocol.DriveStatResponse, error) {
+	if !s.Ready() {
+		return protocol.DriveStatResponse{}, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return protocol.DriveStatResponse{}, err
+	}
+	entry, err := s.db.GetDriveEntryByPath(ctx, captainID, cleanPath)
+	if err != nil {
+		return protocol.DriveStatResponse{}, err
+	}
+	hydrateEntryURL(&entry)
+	var versions []protocol.DriveEntryVersion
+	if entry.Kind == protocol.DriveEntryKindFile {
+		versions, err = s.db.ListDriveVersions(ctx, captainID, cleanPath)
+		if err != nil {
+			return protocol.DriveStatResponse{}, err
+		}
+		for i := range versions {
+			versions[i].URL = VersionContentURL(captainID, cleanPath, versions[i].Version)
+		}
+	} else {
+		versions = []protocol.DriveEntryVersion{}
+	}
+	return protocol.DriveStatResponse{Entry: entry, Versions: versions}, nil
+}
+
+// ListVersions returns all versions of a Drive file, newest first.
+func (s *Service) ListVersions(ctx context.Context, captainID, rawPath string) ([]protocol.DriveEntryVersion, error) {
+	if !s.Ready() {
+		return nil, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.db.ListDriveVersions(ctx, captainID, cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	for i := range versions {
+		versions[i].URL = VersionContentURL(captainID, cleanPath, versions[i].Version)
+	}
+	return versions, nil
+}
+
+// FileMeta describes a specific Drive file revision ready to be streamed or validated for 304.
+type FileMeta struct {
+	Path      string
+	Name      string
+	Version   int
+	Pinned    bool // true when a specific ?v=N was requested (immutable cache policy)
+	SHA256    string
+	BlobKey   string
+	SizeBytes int64
+	MimeType  string
+	ModTime   time.Time
+}
+
+// LookupFileMeta resolves the metadata of the latest or pinned version of a Drive file
+// without opening its blob (so HTTP handlers can answer 304 Not Modified at zero storage cost).
+func (s *Service) LookupFileMeta(ctx context.Context, captainID, rawPath string, version int) (FileMeta, error) {
+	if !s.Ready() {
+		return FileMeta{}, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return FileMeta{}, err
+	}
+	if version > 0 {
+		entry, ver, err := s.db.GetDriveEntryVersion(ctx, captainID, cleanPath, version)
+		if err != nil {
+			return FileMeta{}, err
+		}
+		var mod time.Time
+		if t, err := time.Parse(time.RFC3339Nano, ver.CreatedAt); err == nil {
+			mod = t
+		}
+		return FileMeta{
+			Path:      entry.Path,
+			Name:      entry.Name,
+			Version:   ver.Version,
+			Pinned:    true,
+			SHA256:    ver.SHA256,
+			BlobKey:   ver.BlobKey,
+			SizeBytes: ver.SizeBytes,
+			MimeType:  ver.MimeType,
+			ModTime:   mod,
+		}, nil
+	}
+	entry, err := s.db.GetDriveEntryByPath(ctx, captainID, cleanPath)
+	if err != nil {
+		return FileMeta{}, err
+	}
+	if entry.Kind != protocol.DriveEntryKindFile {
+		return FileMeta{}, db.ErrNotFound
+	}
+	var mod time.Time
+	if t, err := time.Parse(time.RFC3339Nano, entry.UpdatedAt); err == nil {
+		mod = t
+	}
+	return FileMeta{
+		Path:      entry.Path,
+		Name:      entry.Name,
+		Version:   entry.Version,
+		Pinned:    false,
+		SHA256:    entry.SHA256,
+		BlobKey:   entry.BlobKey,
+		SizeBytes: entry.SizeBytes,
+		MimeType:  entry.MimeType,
+		ModTime:   mod,
+	}, nil
+}
+
+// OpenBlob opens the underlying content-addressed blob from the storage provider.
+func (s *Service) OpenBlob(ctx context.Context, blobKey string) (io.ReadCloser, error) {
+	if !s.Ready() {
+		return nil, ErrStorageUnavailable
+	}
+	return s.blobs.Get(ctx, blobKey)
+}
+
+// Move renames or moves a Drive file or folder (with all descendants).
+func (s *Service) Move(ctx context.Context, workspaceID, captainID, rawFrom, rawTo string, overwrite bool, author db.DriveAuthor) (protocol.DriveEntry, error) {
+	if !s.Ready() {
+		return protocol.DriveEntry{}, ErrStorageUnavailable
+	}
+	fromPath, err := NormalizePath(rawFrom, false)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	toPath, err := NormalizePath(rawTo, false)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	moved, candidateBlobs, err := s.db.MoveDriveEntry(ctx, captainID, fromPath, toPath, overwrite, author)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	s.cleanupOrphanBlobs(ctx, candidateBlobs)
+	hydrateEntryURL(&moved)
+	s.notifyChanged(workspaceID, captainID)
+	return moved, nil
+}
+
+// RestoreVersion creates a new latest version pointing at an earlier historical revision.
+func (s *Service) RestoreVersion(ctx context.Context, workspaceID, captainID, rawPath string, version int, author db.DriveAuthor) (protocol.DriveEntry, error) {
+	if !s.Ready() {
+		return protocol.DriveEntry{}, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	if version <= 0 {
+		return protocol.DriveEntry{}, fmt.Errorf("%w: version must be positive", ErrInvalidPath)
+	}
+	restored, err := s.db.RestoreDriveVersion(ctx, captainID, cleanPath, version, author)
+	if err != nil {
+		return protocol.DriveEntry{}, err
+	}
+	hydrateEntryURL(&restored)
+	s.notifyChanged(workspaceID, captainID)
+	return restored, nil
+}
+
+// Delete deletes a Drive file or folder (requiring recursive=true for non-empty folders)
+// and garbage-collects any blobs no longer referenced by any Drive entry or version.
+func (s *Service) Delete(ctx context.Context, workspaceID, captainID, rawPath string, recursive bool) (int, error) {
+	if !s.Ready() {
+		return 0, ErrStorageUnavailable
+	}
+	cleanPath, err := NormalizePath(rawPath, false)
+	if err != nil {
+		return 0, err
+	}
+	deleted, candidateBlobs, err := s.db.DeleteDriveEntry(ctx, captainID, cleanPath, recursive)
+	if err != nil {
+		return 0, err
+	}
+	s.cleanupOrphanBlobs(ctx, candidateBlobs)
+	if deleted > 0 {
+		s.notifyChanged(workspaceID, captainID)
+	}
+	return deleted, nil
+}
+
+func (s *Service) cleanupOrphanBlobs(ctx context.Context, keys []string) {
+	if len(keys) == 0 || !s.Ready() {
+		return
+	}
+	for _, k := range keys {
+		unlock := s.lockBlobKey(k)
+		unref, err := s.db.FindUnreferencedDriveBlobKeys(ctx, []string{k})
+		if err != nil {
+			unlock()
+			log.Printf("drive: check unreferenced blob %s: %v", k, err)
+			continue
+		}
+		if len(unref) > 0 {
+			if err := s.blobs.Delete(ctx, k); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
+				log.Printf("drive: delete unreferenced blob %s: %v", k, err)
+			}
+		}
+		unlock()
+	}
+}
+
+func hydrateEntryURL(e *protocol.DriveEntry) {
+	if e != nil && e.Kind == protocol.DriveEntryKindFile && strings.TrimSpace(e.Path) != "" {
+		e.URL = ContentURL(e.CaptainID, e.Path)
+	}
+}

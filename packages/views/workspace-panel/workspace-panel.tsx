@@ -11,6 +11,7 @@ import {
   GitFork,
   GitPullRequest,
   Globe,
+  HardDrive,
   LayoutGrid,
   PanelRightClose,
   Play,
@@ -74,6 +75,7 @@ import {
 } from "../machines/machine-model";
 import { handleTabArrowKey } from "../common/tab-keys";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
+import { CaptainDriveTab } from "../drive";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
@@ -280,6 +282,7 @@ const TAB_META: Record<
   flows: { label: "Flows", Icon: Workflow },
   outcomes: { label: "Outcomes", Icon: Target },
   issues: { label: "Issues", Icon: CircleDot },
+  drive: { label: "Drive", Icon: HardDrive },
   integrations: { label: "Integrations", Icon: Plug },
   automations: { label: "Automations", Icon: CalendarClock },
   files: { label: "Files", Icon: FolderTree },
@@ -292,7 +295,7 @@ const TAB_META: Record<
 const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
 
 /** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
-const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "integrations"];
+const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
 /** Space kept beside a tab scrolled into view, so it clears the strip's edge fade. */
 const TAB_SCROLL_MARGIN = 24;
@@ -336,6 +339,8 @@ export function WorkspacePanel({
   const closeTab = useWorkspacePanelStore((s) => s.closeTab);
   const openBotFile = useWorkspacePanelStore((s) => s.openBotFile);
   const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
+  const openDriveFile = useWorkspacePanelStore((s) => s.openDriveFile);
+  const setFocusedDrivePath = useWorkspacePanelStore((s) => s.setFocusedDrivePath);
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
@@ -812,6 +817,10 @@ export function WorkspacePanel({
                   setOutcomeFocus(ref ?? null);
                   openTab(threadId, "outcomes", defaults);
                 }}
+                onOpenDrive={(path) => {
+                  if (path) openDriveFile(threadId, path, defaults);
+                  else openTab(threadId, "drive", defaults);
+                }}
                 onJumpToRequest={handleJumpToRequest}
               />
             </div>
@@ -862,6 +871,15 @@ export function WorkspacePanel({
                 onOpenIssue={handleOpenIssue}
               />
             </div>
+          )}
+
+          {activeTab === "drive" && isBot && (
+            <CaptainDriveTab
+              captainId={threadId}
+              initialPath={panelState.focusedDrivePath}
+              onInitialPathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
+              canEdit={access.canEdit}
+            />
           )}
 
           {activeTab === "automations" && isBot && (

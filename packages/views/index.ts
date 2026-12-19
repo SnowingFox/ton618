@@ -75,6 +75,12 @@ export {
 } from "./captains";
 export * from "./outcomes";
 export {
+  DriveOverviewCard,
+  CaptainDriveTab,
+  type DriveOverviewCardProps,
+  type CaptainDriveTabProps,
+} from "./drive";
+export {
   FloatingJobsIndicator,
   JobProgressBar,
   JobProgressRing,
