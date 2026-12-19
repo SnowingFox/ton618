@@ -15,6 +15,7 @@ import (
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -420,5 +421,46 @@ func TestConnectorBoundGroupValidationAndListGroups(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
 	if updated.Lark == nil || updated.Lark.BoundGroupID != "" || updated.Lark.BoundGroupName != "" {
 		t.Fatalf("expected cleared bound group, got %+v", updated.Lark)
+	}
+}
+
+func TestConnectorAttachmentSaverPersistsAndServesInboundFiles(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatalf("blobstore: %v", err)
+	}
+	saver := NewConnectorAttachmentSaver(store, blobs)
+	if saver == nil {
+		t.Fatal("expected non-nil attachment saver")
+	}
+
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Payments Workstream", Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatalf("create thread: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+
+	rec, err := saver.SaveAttachment(ctx, db.DefaultWorkspaceID, db.DefaultUserID, "spec.pdf", "application/pdf", []byte("%PDF-1.7 test"))
+	if err != nil {
+		t.Fatalf("SaveAttachment: %v", err)
+	}
+	if err := saver.BindAttachmentToThread(ctx, rec.ID, bot.ID); err != nil {
+		t.Fatalf("BindAttachmentToThread: %v", err)
+	}
+
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, BlobStore: blobs})
+	req := httptest.NewRequest(http.MethodGet, "/api/attachments/"+rec.ID, nil)
+	rr := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || rr.Body.String() != "%PDF-1.7 test" {
+		t.Fatalf("GET /api/attachments/%s = %d %q", rec.ID, rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("expected attachment Content-Disposition for PDF, got %q", rr.Header().Get("Content-Disposition"))
 	}
 }
