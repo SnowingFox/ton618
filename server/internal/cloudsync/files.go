@@ -278,6 +278,7 @@ func (g git) run(input []byte, args ...string) (string, error) {
 		"-c", "core.fsmonitor=false",
 		"-c", "core.autocrlf=false",
 		"-c", "pack.threads=1",
+		"-c", "safe.directory=*",
 	}, args...)...)
 	cmd.Dir = g.dir
 	cmd.Env = append([]string{

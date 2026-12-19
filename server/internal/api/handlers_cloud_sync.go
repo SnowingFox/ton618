@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -98,9 +99,11 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 }
 
 // returnCloudThreadToDevice captures the live sandbox's latest change set synchronously before
-// ending the sandbox, then applies it file-by-file to the destination device when online (or
-// queues PendingReturnTargetID if the device is offline).
-func (s *Server) returnCloudThreadToDevice(ctx context.Context, before, updated protocol.Thread) {
+// ending the sandbox (skipping duplicate SaveWork in EndThread for sync-managed threads so it
+// never runs against the device's updated Cwd or races with ApplyCloudChangesToDevice), then
+// applies folder changes file-by-file to the destination device.
+func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) {
+	capturedSync := false
 	if s.coordinator != nil && s.cloud != nil && s.db != nil {
 		if live, err := s.db.GetLiveThreadSandbox(ctx, updated.ID); err == nil && live.State == protocol.CloudSandboxRunning {
 			workdir := strings.TrimSpace(before.WorktreePath)
@@ -108,16 +111,22 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, before, updated 
 				workdir = strings.TrimSpace(before.Cwd)
 			}
 			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if _, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir); cerr != nil {
+			handled, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
+			cancel()
+			capturedSync = handled
+			if cerr != nil {
 				log.Printf("cloud sync: capture before move off cloud for thread %s: %v", updated.ID, cerr)
 			}
-			cancel()
 		}
 	}
-	s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndMoved)
+	if capturedSync && s.cloud != nil {
+		go s.cloud.EndThreadNoSave(context.WithoutCancel(ctx), updated.ID, protocol.CloudEndMoved)
+	} else {
+		s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndMoved)
+	}
 	if s.coordinator != nil {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, updated.TargetID, updated.Cwd); err != nil {
+		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, updated.Cwd); err != nil {
 			log.Printf("cloud sync: apply back to device for thread %s: %v", updated.ID, err)
 		}
 		cancel()
@@ -277,6 +286,7 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 		return
 
 	case "git_overlay":
+		// ChangesetBlobKey stores the self-contained unified diff captured from the sandbox.
 		rc, err := s.blobs.Get(r.Context(), row.ChangesetBlobKey)
 		if err != nil {
 			if errors.Is(err, blobstore.ErrNotFound) {
@@ -287,10 +297,9 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 			return
 		}
 		defer rc.Close()
-		baseSHA := firstNonEmpty(row.ChangesetSummary.Base, row.HandoffSummary.Base)
-		patchBytes, err := cloudsync.GitBundlePatch(r.Context(), rc, baseSHA, limits)
+		patchBytes, err := io.ReadAll(io.LimitReader(rc, limits.WireLimit()))
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "patch_failed", "failed to extract patch: "+err.Error())
+			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read patch")
 			return
 		}
 		if format == "patch" {
@@ -343,7 +352,7 @@ func (s *Server) handleApplyThreadCloudChanges(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "coordinator unavailable")
 		return
 	}
-	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, th.TargetID, th.Cwd)
+	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, s.callerUserID(r), th.TargetID, th.Cwd)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "apply_failed", err.Error())
 		return
@@ -436,25 +445,37 @@ func (s *Server) CleanupExpiredCloudSync(ctx context.Context, now time.Time) (in
 	}
 	deletedBlobs := 0
 	if s.blobs != nil {
-		active, err := s.db.ActiveCloudSyncBlobKeys(ctx)
-		if err != nil {
-			return copies + uploads + threads, fmt.Errorf("list active cloud sync blobs: %w", err)
-		}
-		// Protect every active uploading session's directory prefix so concurrent PutPart writes aren't reaped.
-		activeUploadPrefixes := map[string]bool{}
-		if rows, qerr := s.db.Pool().Query(ctx, `SELECT id FROM cloud_sync_uploads WHERE status = 'uploading'`); qerr == nil {
-			for rows.Next() {
-				var id string
-				if rows.Scan(&id) == nil && id != "" {
-					activeUploadPrefixes["cloud-sync/uploads/"+id+"/"] = true
-				}
-			}
-			rows.Close()
-		}
+		// List blobs BEFORE querying Postgres active keys so any blob written concurrently
+		// after List() is never considered for deletion, and any blob written before List()
+		// already has its DB row (including pre-assigned final BlobKey on cloud_sync_uploads).
 		keys, err := s.blobs.List(ctx, "cloud-sync")
 		if err != nil {
 			return copies + uploads + threads, fmt.Errorf("list cloud sync blobs: %w", err)
 		}
+		active, err := s.db.ActiveCloudSyncBlobKeys(ctx)
+		if err != nil {
+			return copies + uploads + threads, fmt.Errorf("list active cloud sync blobs: %w", err)
+		}
+		activeUploadPrefixes := map[string]bool{}
+		rows, qerr := s.db.Pool().Query(ctx, `SELECT id FROM cloud_sync_uploads WHERE status = 'uploading'`)
+		if qerr != nil {
+			return copies + uploads + threads, fmt.Errorf("list active cloud sync uploads: %w", qerr)
+		}
+		for rows.Next() {
+			var id string
+			if serr := rows.Scan(&id); serr != nil {
+				rows.Close()
+				return copies + uploads + threads, fmt.Errorf("scan active cloud sync upload: %w", serr)
+			}
+			if id != "" {
+				activeUploadPrefixes["cloud-sync/uploads/"+id+"/"] = true
+			}
+		}
+		if rerr := rows.Err(); rerr != nil {
+			rows.Close()
+			return copies + uploads + threads, fmt.Errorf("iterate active cloud sync uploads: %w", rerr)
+		}
+		rows.Close()
 		for _, k := range keys {
 			if active[k] {
 				continue

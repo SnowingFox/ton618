@@ -3,11 +3,9 @@ package cloudsync
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -192,58 +190,6 @@ func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
 		}
 	}
 	return zw.Close()
-}
-
-// GitBundlePatch extracts a unified diff from a saved git overlay bundle (work tree vs base).
-func GitBundlePatch(ctx context.Context, bundleReader io.Reader, baseSHA string, l Limits) ([]byte, error) {
-	l = l.Normalized()
-	tmp, err := os.MkdirTemp("", "cloud-gitpatch-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	bf := filepath.Join(tmp, "overlay.bundle")
-	f, err := os.OpenFile(bf, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return nil, err
-	}
-	_, copyErr := io.Copy(f, io.LimitReader(bundleReader, l.WireLimit()))
-	closeErr := f.Close()
-	if err := firstErr(copyErr, closeErr); err != nil {
-		return nil, err
-	}
-	repoDir := filepath.Join(tmp, "repo.git")
-	g := git{ctx: ctx, dir: tmp}
-	if _, err := g.cmd("init", "-q", "--bare", "--template=", repoDir); err != nil {
-		return nil, err
-	}
-	rg := git{ctx: ctx, dir: repoDir}
-	if _, err := rg.cmd("fetch", "--no-tags", bf, overlayRef); err != nil {
-		return nil, err
-	}
-	work, err := rg.cmd("rev-parse", "FETCH_HEAD")
-	if err != nil {
-		return nil, err
-	}
-	if baseSHA != "" {
-		if out, err := rg.cmd("diff", "--binary", baseSHA, work); err == nil {
-			return []byte(out + "\n"), nil
-		}
-	}
-	out, err := rg.cmd("diff-tree", "--root", "-p", "--binary", work)
-	if err != nil {
-		return nil, err
-	}
-	return []byte(out + "\n"), nil
-}
-
-func firstErr(errs ...error) error {
-	for _, e := range errs {
-		if e != nil {
-			return e
-		}
-	}
-	return nil
 }
 
 func looksBinary(b []byte) bool {

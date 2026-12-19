@@ -380,7 +380,7 @@ func TestCloudSyncFolderUploadBaselineRebuildAndConflictApply(t *testing.T) {
 
 	// User edits README.md locally -> Continue on device applies changeset with conflict!
 	writeFile(t, localDir, "README.md", "local conflicting edit\n")
-	res, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, e.devTgt.ID, localDir)
+	res, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", e.devTgt.ID, localDir)
 	if err != nil || !applied || res == nil {
 		t.Fatalf("ApplyCloudChangesToDevice: applied=%v res=%+v err=%v", applied, res, err)
 	}
@@ -603,5 +603,29 @@ func TestCloudSyncGitBundleOverlayThroughCoordinator(t *testing.T) {
 		!strings.Contains(lcStep.Detail, "1 secret file skipped") ||
 		!strings.Contains(lcStep.Detail, "1 large file skipped") {
 		t.Fatalf("local_changes step = %+v", lcStep)
+	}
+	// End-of-turn capture stored a self-contained downloadable patch (no prerequisite fetch needed!).
+	ts, err := e.pg.GetCloudThreadSync(ctx, th.ID)
+	if err != nil || ts.ChangesetBlobKey == "" {
+		t.Fatalf("expected git_overlay downloadable patch captured: %+v err=%v", ts, err)
+	}
+	rc, err := e.blobs.Get(ctx, ts.ChangesetBlobKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pbuf strings.Builder
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := rc.Read(buf)
+		if n > 0 {
+			pbuf.Write(buf[:n])
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	_ = rc.Close()
+	if !strings.Contains(pbuf.String(), "unstaged modification") || !strings.Contains(pbuf.String(), "staged content") || !strings.Contains(pbuf.String(), "fresh file") {
+		t.Fatalf("captured git patch missing expected changes:\n%s", pbuf.String())
 	}
 }

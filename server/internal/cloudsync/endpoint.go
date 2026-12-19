@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	Folder  = "folder"
-	Changes = "changes"
-	Git     = "git"
+	Folder   = "folder"
+	Changes  = "changes"
+	Git      = "git"
+	GitPatch = "git_patch"
 	// PartSize is the resumable chunk size stored in the server's blob store (16 MB),
 	// well under edge 100 MB request limits.
 	PartSize = 16 << 20
@@ -103,16 +104,16 @@ func rootDir(path string) (string, error) {
 func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Response, error) {
 	var out Response
 	if q.Action == "pack" || q.Action == "receive" {
-		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git {
+		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch {
 			return out, errors.New("unknown archive kind")
 		}
 		// Enforce direction invariants:
 		// - A device may pack(Folder), pack(Git), or receive(Changes). It NEVER runs receive(Git) or receive(Folder).
-		// - A sandbox may pack(Changes), pack(Git), receive(Folder), or receive(Git). It NEVER runs pack(Folder) or receive(Changes).
-		if q.Action == "pack" && ((sandbox && q.Kind == Folder) || (!sandbox && q.Kind == Changes)) {
+		// - A sandbox may pack(Changes), pack(Git), pack(GitPatch), receive(Folder), or receive(Git). It NEVER runs pack(Folder) or receive(Changes).
+		if q.Action == "pack" && ((sandbox && q.Kind == Folder) || (!sandbox && (q.Kind == Changes || q.Kind == GitPatch))) {
 			return out, errors.New("handoff direction not allowed")
 		}
-		if q.Action == "receive" && ((!sandbox && q.Kind != Changes) || (sandbox && q.Kind == Changes)) {
+		if q.Action == "receive" && (q.Kind == GitPatch || (!sandbox && q.Kind != Changes) || (sandbox && q.Kind == Changes)) {
 			return out, errors.New("handoff direction not allowed")
 		}
 		q.Limits = q.Limits.Normalized()
@@ -138,7 +139,7 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 				}
 				return out, err
 			}
-			if out.Summary.Empty && q.Kind == Git {
+			if out.Summary.Empty && (q.Kind == Git || q.Kind == GitPatch) {
 				_ = os.RemoveAll(tmp)
 				out.ID = ""
 				return out, nil
@@ -238,7 +239,7 @@ func (ep *Endpoint) CloseAll() {
 }
 
 func (t *transfer) pack(ctx context.Context, q Request, s *Summary) error {
-	if q.Kind == Git {
+	if q.Kind == Git || q.Kind == GitPatch {
 		return bundle(ctx, q.Dir, t.file(false), q, s)
 	}
 	var base manifest

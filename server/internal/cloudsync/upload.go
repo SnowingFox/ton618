@@ -166,8 +166,12 @@ func (u *Uploader) Start(ctx context.Context, in StartUploadInput) (UploadSessio
 		}
 	}
 	now := u.now()
+	uploadID := "csu_" + uuid.NewString()
+	// Pre-assign the final blob key on the upload row so a concurrent retention sweep protects
+	// finalKey in ActiveCloudSyncBlobKeys before the first byte of assembly is written.
+	finalKey := fmt.Sprintf("cloud-sync/archives/%s/%s-%s", safeKeySeg(in.WorkspaceID), in.Kind, uploadID)
 	sess := UploadSession{
-		ID:           "csu_" + uuid.NewString(),
+		ID:           uploadID,
 		WorkspaceID:  in.WorkspaceID,
 		ProjectID:    in.ProjectID,
 		ThreadID:     in.ThreadID,
@@ -180,6 +184,7 @@ func (u *Uploader) Start(ctx context.Context, in StartUploadInput) (UploadSessio
 		PartCount:    partCount,
 		Parts:        []PartRecord{},
 		Status:       "uploading",
+		BlobKey:      finalKey,
 		Summary:      in.Summary,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -269,29 +274,40 @@ func (u *Uploader) Complete(ctx context.Context, uploadID, finalKey, expectedSHA
 	}
 
 	// Stream parts sequentially through a pipe so only one part is open at a time.
+	if finalKey == "" {
+		finalKey = sess.BlobKey
+	}
+	if finalKey == "" {
+		finalKey = fmt.Sprintf("cloud-sync/archives/%s/%s-%s", safeKeySeg(sess.WorkspaceID), sess.Kind, sess.ID)
+	}
 	pr, pw := io.Pipe()
 	totalHash := sha256.New()
-	var writeErr error
+	writeErrCh := make(chan error, 1)
 	go func() {
-		defer pw.Close()
+		var werr error
+		defer func() {
+			if werr != nil {
+				_ = pw.CloseWithError(werr)
+			} else {
+				_ = pw.Close()
+			}
+			writeErrCh <- werr
+		}()
 		for _, p := range ordered {
 			rc, err := u.Blobs.Get(ctx, p.BlobKey)
 			if err != nil {
-				writeErr = fmt.Errorf("read part %d: %w", p.Index, err)
-				_ = pw.CloseWithError(writeErr)
+				werr = fmt.Errorf("read part %d: %w", p.Index, err)
 				return
 			}
 			partHash := sha256.New()
 			n, cerr := io.Copy(io.MultiWriter(pw, totalHash, partHash), rc)
 			_ = rc.Close()
 			if cerr != nil {
-				writeErr = fmt.Errorf("stream part %d: %w", p.Index, cerr)
-				_ = pw.CloseWithError(writeErr)
+				werr = fmt.Errorf("stream part %d: %w", p.Index, cerr)
 				return
 			}
 			if n != p.Size || hex.EncodeToString(partHash.Sum(nil)) != p.SHA256 {
-				writeErr = fmt.Errorf("part %d corrupted", p.Index)
-				_ = pw.CloseWithError(writeErr)
+				werr = fmt.Errorf("part %d corrupted", p.Index)
 				return
 			}
 		}
@@ -299,6 +315,7 @@ func (u *Uploader) Complete(ctx context.Context, uploadID, finalKey, expectedSHA
 
 	written, putErr := u.Blobs.Put(ctx, finalKey, pr)
 	_ = pr.Close()
+	writeErr := <-writeErrCh
 	if putErr != nil {
 		_ = u.Blobs.Delete(ctx, finalKey)
 		if writeErr != nil {
@@ -484,7 +501,7 @@ func PullFromNode(ctx context.Context, call Call, uploader *Uploader, req PullRe
 
 	finalKey := req.FinalKey
 	if finalKey == "" {
-		finalKey = fmt.Sprintf("cloud-sync/archives/%s/%s-%s", safeKeySeg(req.WorkspaceID), packReq.Kind, uuid.NewString())
+		finalKey = sess.BlobKey
 	}
 	done, err := uploader.Complete(ctx, sess.ID, finalKey, resp.ArchiveSHA256)
 	if err != nil {

@@ -875,11 +875,21 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 // A running sandbox first saves uncommitted work as a WIP commit on the thread's branch (moved,
 // archived); a deleted thread has nowhere to keep it.
 func (s *Service) EndThread(ctx context.Context, threadID, reason string) {
+	s.endThread(ctx, threadID, reason, reason != protocol.CloudEndThreadDeleted)
+}
+
+// EndThreadNoSave ends a thread's live sandbox without running saveWorkBeforeKill (used when
+// the caller already captured the sandbox's work synchronously before mutating the thread).
+func (s *Service) EndThreadNoSave(ctx context.Context, threadID, reason string) {
+	s.endThread(ctx, threadID, reason, false)
+}
+
+func (s *Service) endThread(ctx context.Context, threadID, reason string, saveFirst bool) {
 	live, err := s.db.GetLiveThreadSandbox(ctx, threadID)
 	if err != nil {
 		return
 	}
-	if reason != protocol.CloudEndThreadDeleted {
+	if saveFirst {
 		s.saveWorkBeforeKill(ctx, live)
 	}
 	if _, err := s.Kill(ctx, live.ID, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {

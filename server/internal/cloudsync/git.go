@@ -95,7 +95,19 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	if err != nil || strings.ContainsAny(obj, ":\n") {
 		return errors.New("invalid Git object directory")
 	}
-	g := git{ctx: ctx, dir: dir, env: []string{"GIT_DIR=" + tmp, "GIT_WORK_TREE=" + dir, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + obj}}
+	// Pin synthetic commit timestamps to HEAD's committer timestamp so interrupted chunked
+	// uploads produce identical SHAs and ManifestHash on retry and resume from saved parts.
+	headDate, err := src.cmd("show", "-s", "--format=%ct +0000", head)
+	if err != nil || strings.TrimSpace(headDate) == "" {
+		headDate = "0 +0000"
+	}
+	g := git{ctx: ctx, dir: dir, env: []string{
+		"GIT_DIR=" + tmp,
+		"GIT_WORK_TREE=" + dir,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + obj,
+		"GIT_AUTHOR_DATE=" + headDate,
+		"GIT_COMMITTER_DATE=" + headDate,
+	}}
 	if _, err = g.cmd("read-tree", head); err != nil {
 		return err
 	}
@@ -222,6 +234,25 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 
 	if _, err = g.cmd("update-ref", overlayRef, work); err != nil {
 		return err
+	}
+	if q.Kind == GitPatch {
+		var diffOut string
+		if base != "" {
+			diffOut, err = g.cmd("diff", "--binary", base, work)
+		} else {
+			diffOut, err = g.cmd("diff-tree", "--root", "-p", "--binary", work)
+		}
+		if err != nil {
+			return err
+		}
+		if diffOut != "" && !strings.HasSuffix(diffOut, "\n") {
+			diffOut += "\n"
+		}
+		if err := os.WriteFile(file, []byte(diffOut), 0600); err != nil {
+			return err
+		}
+		s.Bytes = int64(len(diffOut))
+		return nil
 	}
 	if _, err = g.cmd(append([]string{"bundle", "create", file, overlayRef}, revs[1:]...)...); err != nil {
 		return err

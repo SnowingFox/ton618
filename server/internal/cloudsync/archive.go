@@ -208,18 +208,31 @@ func restore(ctx context.Context, dir string, in io.Reader, l Limits) error {
 	return restoreWithChanges(ctx, dir, in, nil, l)
 }
 
-// restoreWithChanges unpacks base into dir, creates the sandbox-only baseline commit and
-// .git/cloud-base.json, and then overlays changes (if non-nil) on top so a fresh sandbox
-// for a follow-up cloud turn resumes with all prior thread edits still diffable against base.
+// restoreWithChanges unpacks base into an atomic sibling staging directory, creates the
+// sandbox-only baseline commit and .git/cloud-base.json, replays optional changes on top,
+// and only renames into dir on full success (so a partial failure never leaves a broken dir).
 func restoreWithChanges(ctx context.Context, dir string, baseIn, changesIn io.Reader, l Limits) error {
 	l = l.Normalized()
-	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if _, err := os.Lstat(dir); err == nil {
+		return os.ErrExist
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	r, err := os.OpenRoot(dir)
+	stage, err := os.MkdirTemp(parent, ".cloud-restore-*")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	r, err := os.OpenRoot(stage)
 	if err != nil {
 		return err
 	}
@@ -228,7 +241,7 @@ func restoreWithChanges(ctx context.Context, dir string, baseIn, changesIn io.Re
 	if err != nil {
 		return err
 	}
-	g := git{ctx: ctx, dir: dir}
+	g := git{ctx: ctx, dir: stage}
 	if _, err = g.cmd("init", "--template=", "-q"); err != nil {
 		return err
 	}
@@ -250,6 +263,11 @@ func restoreWithChanges(ctx context.Context, dir string, baseIn, changesIn io.Re
 			return err
 		}
 	}
+	_ = r.Close()
+	if err := os.Rename(stage, dir); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 

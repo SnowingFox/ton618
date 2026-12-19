@@ -442,6 +442,23 @@ func TestGitBundleOverlayAndLinkedWorktree(t *testing.T) {
 	if err := bundle(context.Background(), d, file, packReq, &s); err != nil {
 		t.Fatal(err)
 	}
+	// Deterministic synthetic commit timestamps yield identical ManifestHash on retry (resumable upload).
+	var sRetry Summary
+	if err := bundle(context.Background(), d, file+".retry", packReq, &sRetry); err != nil {
+		t.Fatal(err)
+	}
+	if s.ManifestHash == "" || s.ManifestHash != sRetry.ManifestHash {
+		t.Fatalf("non-deterministic git overlay ManifestHash: %q vs %q", s.ManifestHash, sRetry.ManifestHash)
+	}
+	// Self-contained GitPatch produces a unified diff covering committed + staged + unstaged + untracked.
+	patchFile := filepath.Join(t.TempDir(), "local.patch")
+	if err := bundle(context.Background(), d, patchFile, Request{Kind: GitPatch, Default: "main", Branch: "main", Base: base, Limits: Policy()}, &Summary{}); err != nil {
+		t.Fatalf("GitPatch failed: %v", err)
+	}
+	patchStr, err := os.ReadFile(patchFile)
+	if err != nil || !strings.Contains(string(patchStr), "work") || !strings.Contains(string(patchStr), "untracked") {
+		t.Fatalf("unexpected GitPatch content: err=%v body=%s", err, string(patchStr))
+	}
 	if s.Commits != 1 || s.Files != 4 || s.Secrets != 1 || strings.Join(s.Skipped, ",") != "huge.bin" || s.Base != base {
 		t.Fatalf("unexpected bundle summary: %+v", s)
 	}

@@ -41,7 +41,7 @@ func (c *Coordinator) cloudSyncReady() (CloudSyncStore, blobstore.Store, *clouds
 	return ss, blobs, &cloudsync.Uploader{Blobs: blobs, Store: ss}, true
 }
 
-func (c *Coordinator) resolveDeviceSyncNode(ctx context.Context, thread protocol.Thread, targetID string) (node.CloudSyncRuntime, protocol.ExecutionTarget, bool) {
+func (c *Coordinator) resolveDeviceSyncNode(ctx context.Context, thread protocol.Thread, actorUserID, targetID string) (node.CloudSyncRuntime, protocol.ExecutionTarget, bool) {
 	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
 		return nil, protocol.ExecutionTarget{}, false
@@ -50,19 +50,24 @@ func (c *Coordinator) resolveDeviceSyncNode(ctx context.Context, thread protocol
 	if err != nil {
 		return nil, protocol.ExecutionTarget{}, false
 	}
+	actor := strings.TrimSpace(actorUserID)
+	if actor == "" {
+		actor = strings.TrimSpace(thread.CreatedByUserID)
+	}
+	authThread := thread
+	authThread.CreatedByUserID = actor
 	// Check senderDeviceCheck if wired (TON-120 personal device guard).
 	c.cfgMu.RLock()
 	check := c.senderDeviceCheck
 	c.cfgMu.RUnlock()
 	if check != nil {
-		probeThread := thread
+		probeThread := authThread
 		probeThread.TargetID = tgt.ID
-		actor := strings.TrimSpace(thread.CreatedByUserID)
 		if !check(ctx, probeThread, actor) {
 			return nil, tgt, false
 		}
 	}
-	rt, err := c.resolveThreadNode(ctx, thread, tgt.NodeID)
+	rt, err := c.resolveThreadNode(ctx, authThread, tgt.NodeID)
 	if err != nil {
 		return nil, tgt, false
 	}
@@ -133,10 +138,10 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	}
 	const folderKey = "primary"
 
-	// Reused or resumed sandbox: keep the unpacked folder already inside the sandbox.
+	// Reused or resumed sandbox: only skip unpacking when the baseline marker actually exists.
 	if (in.cl.reused || in.cl.started.Resumed) && !row.HandoffPending {
 		checkRes, cerr := in.cl.exec.ExecOnce(ctx, target.ExecRequest{
-			Command: `test -d ` + target.ShellQuote(sandboxDir),
+			Command: `test -f ` + target.ShellQuote(sandboxDir+"/.git/cloud-base.json"),
 			Shell:   true,
 			Timeout: 15 * time.Second,
 		})
@@ -158,13 +163,12 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 		summary         cloudsync.Summary
 		uploadedAt      *time.Time
 		usedOfflineCopy bool
+		pendingPersist  *db.CloudThreadSyncRow
 	)
 
 	if row.HandoffPending {
 		// Verify sender owns the source personal device before reading anything from it.
-		authThread := *in.thread
-		authThread.CreatedByUserID = actingUser
-		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, authThread, sourceTargetID)
+		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, *in.thread, actingUser, sourceTargetID)
 		if online && tgt.Name != "" {
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
@@ -261,9 +265,8 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 			row.ChangesetAt = nil
 			row.ChangesetAppliedAt = nil
 			row.ExpiresAt = &exp
-			if _, serr := ss.UpsertCloudThreadSync(ctx, row); serr != nil {
-				return true, serr
-			}
+			rowCopy := row
+			pendingPersist = &rowCopy
 			baseKey = pull.BlobKey
 			summary = pull.Summary
 			uploadedAt = &now
@@ -300,7 +303,8 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 					row.BaseSourceDeviceName = deviceName
 					row.BaseSourcePath = firstNonEmptyStr(cp.SourcePath, sourcePath)
 					row.ExpiresAt = &exp
-					_, _ = ss.UpsertCloudThreadSync(ctx, row)
+					rowCopy := row
+					pendingPersist = &rowCopy
 					stepDetail = fmt.Sprintf("Folder copy from %s ago (device offline)", formatAge(time.Since(cp.CreatedAt)))
 				}
 			}
@@ -348,7 +352,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 			}
 		}
 		// Check if source device is currently offline for accurate copy-age copy.
-		_, _, online := c.resolveDeviceSyncNode(ctx, *in.thread, sourceTargetID)
+		_, _, online := c.resolveDeviceSyncNode(ctx, *in.thread, actingUser, sourceTargetID)
 		age := "recently"
 		if uploadedAt != nil {
 			age = formatAge(time.Since(*uploadedAt)) + " ago"
@@ -363,11 +367,12 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 		}
 		exp := now.Add(db.DefaultCloudSyncRetention)
 		row.ExpiresAt = &exp
-		_, _ = ss.UpsertCloudThreadSync(ctx, row)
+		rowCopy := row
+		pendingPersist = &rowCopy
 	}
 
 	// Unpack base archive (+ optional latest thread change set) into /workspace/<folderName>
-	// with a sandbox-only git baseline commit.
+	// with a sandbox-only git baseline commit. Only clear HandoffPending after unpack succeeds!
 	sbSync, err := c.resolveSandboxSyncNode(ctx, *in.thread, in.cl.started.NodeID)
 	if err != nil {
 		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
@@ -381,6 +386,11 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	}); err != nil {
 		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
 		return true, err
+	}
+	if pendingPersist != nil {
+		if _, serr := ss.UpsertCloudThreadSync(ctx, *pendingPersist); serr != nil {
+			return true, serr
+		}
 	}
 
 	rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
@@ -428,9 +438,10 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 
 	now := time.Now().UTC()
 	var (
-		bundleKey  string
-		summary    cloudsync.Summary
-		stepDetail string
+		bundleKey      string
+		summary        cloudsync.Summary
+		stepDetail     string
+		pendingPersist *db.CloudThreadSyncRow
 	)
 
 	if row.HandoffPending {
@@ -439,9 +450,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 		if row.HandoffRequestedBy != "" && actingUser != "" && actingUser != row.HandoffRequestedBy {
 			sourceTargetID = ""
 		}
-		authThread := *in.thread
-		authThread.CreatedByUserID = actingUser
-		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, authThread, sourceTargetID)
+		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, *in.thread, actingUser, sourceTargetID)
 		if online && tgt.Name != "" {
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
@@ -462,8 +471,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 				},
 			})
 			if perr != nil {
-				row.HandoffPending = false
-				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				// Keep HandoffPending = true on transient upload errors so retries resume from saved parts!
 				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, perr.Error(), "", "")
 				return perr
 			}
@@ -488,7 +496,8 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			row.HandoffSummary = pull.Summary
 			row.HandoffAt = &now
 			row.ExpiresAt = &exp
-			_, _ = ss.UpsertCloudThreadSync(ctx, row)
+			rowCopy := row
+			pendingPersist = &rowCopy
 			stepDetail = formatGitOverlayDetail(pull.Summary, deviceName)
 		} else if row.HandoffBlobKey != "" {
 			if ok, _ := blobs.Exists(ctx, row.HandoffBlobKey); ok {
@@ -499,7 +508,8 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 					age = formatAge(time.Since(*row.HandoffAt)) + " ago"
 				}
 				row.HandoffPending = false
-				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				rowCopy := row
+				pendingPersist = &rowCopy
 				stepDetail = fmt.Sprintf("from %s · %s (device offline)", deviceName, age)
 			}
 		} else {
@@ -510,11 +520,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 		}
 	} else if row.GitImported {
 		// Rebuilding a fresh sandbox for a git-imported thread after an idle kill.
-		bundleKey = firstNonEmptyStr(row.ChangesetBlobKey, row.HandoffBlobKey)
-		summary = row.ChangesetSummary
-		if row.ChangesetBlobKey == "" {
-			summary = row.HandoffSummary
-		}
+		// HandoffBlobKey holds the latest git bundle (ChangesetBlobKey holds the downloadable patch).
+		bundleKey = row.HandoffBlobKey
+		summary = row.HandoffSummary
 		if bundleKey != "" {
 			if ok, _ := blobs.Exists(ctx, bundleKey); !ok {
 				bundleKey = ""
@@ -543,6 +551,11 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 	}); err != nil {
 		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, err.Error(), "", "")
 		return err
+	}
+	if pendingPersist != nil {
+		if _, serr := ss.UpsertCloudThreadSync(ctx, *pendingPersist); serr != nil {
+			return serr
+		}
 	}
 
 	rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepCompleted, stepDetail, "", "")
@@ -613,32 +626,55 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		return true, err
 	}
 
-	// Git-imported thread: capture updated bundle without pushing unapproved branches to origin.
-	pull, perr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
+	// Git-imported thread: capture updated bundle (for rebuilding fresh sandboxes) AND a
+	// self-contained unified patch (for offline Download changes, without needing base on server).
+	baseSHA := firstNonEmptyStr(row.HandoffSummary.Base, row.ChangesetSummary.Base)
+	pullBundle, perr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
 		WorkspaceID: thread.WorkspaceID,
 		ProjectID:   thread.ProjectID,
 		ThreadID:    thread.ID,
 		UserID:      thread.CreatedByUserID,
-		FolderKey:   "git-changes",
+		FolderKey:   "git-bundle",
 		NodeReq: cloudsync.Request{
 			Kind:   cloudsync.Git,
 			Dir:    workdir,
 			Branch: strings.TrimSpace(thread.Branch),
-			Base:   firstNonEmptyStr(row.ChangesetSummary.Base, row.HandoffSummary.Base),
+			Base:   baseSHA,
 			Limits: cloudsync.Policy(),
 		},
 	})
 	if perr != nil {
 		return true, perr
 	}
-	if pull.Empty {
+	if pullBundle.Empty {
 		return true, nil
 	}
-	row.ChangesetBlobKey = pull.BlobKey
-	row.ChangesetSHA256 = pull.ArchiveSHA256
-	row.ChangesetBytes = pull.ArchiveBytes
-	row.ChangesetSummary = pull.Summary
-	row.ChangesetAt = &now
+	row.HandoffBlobKey = pullBundle.BlobKey
+	row.HandoffSHA256 = pullBundle.ArchiveSHA256
+	row.HandoffSummary = pullBundle.Summary
+	row.HandoffAt = &now
+
+	pullPatch, patchErr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
+		WorkspaceID: thread.WorkspaceID,
+		ProjectID:   thread.ProjectID,
+		ThreadID:    thread.ID,
+		UserID:      thread.CreatedByUserID,
+		FolderKey:   "git-patch",
+		NodeReq: cloudsync.Request{
+			Kind:   cloudsync.GitPatch,
+			Dir:    workdir,
+			Branch: strings.TrimSpace(thread.Branch),
+			Base:   baseSHA,
+			Limits: cloudsync.Policy(),
+		},
+	})
+	if patchErr == nil && !pullPatch.Empty {
+		row.ChangesetBlobKey = pullPatch.BlobKey
+		row.ChangesetSHA256 = pullPatch.ArchiveSHA256
+		row.ChangesetBytes = pullPatch.ArchiveBytes
+		row.ChangesetSummary = pullPatch.Summary
+		row.ChangesetAt = &now
+	}
 	row.ExpiresAt = &exp
 	_, err = ss.UpsertCloudThreadSync(ctx, row)
 	return true, err
@@ -646,8 +682,9 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 
 // ApplyCloudChangesToDevice downloads the thread's latest folder change set and applies it
 // file-by-file onto targetID at destPath (unchanged files overwritten, conflicts written as
-// <name>.cloud). If the device is offline, queues PendingReturnTargetID so it applies later.
-func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread protocol.Thread, targetID, destPath string) (*protocol.CloudApplyResult, bool, error) {
+// <name>.cloud). actorUserID is the caller/acting user checked against personal-device ownership.
+// If the device is offline, queues PendingReturnTargetID so it applies later.
+func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread protocol.Thread, actorUserID, targetID, destPath string) (*protocol.CloudApplyResult, bool, error) {
 	ss, blobs, _, ok := c.cloudSyncReady()
 	if !ok {
 		return nil, false, nil
@@ -662,11 +699,22 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 	if strings.TrimSpace(destPath) == "" && targetID == row.BaseSourceTargetID {
 		destPath = row.BaseSourcePath
 	}
+	tgt, _ := c.store.GetTarget(ctx, targetID)
+	deviceName := firstNonEmptyStr(strings.TrimSpace(tgt.Name), row.BaseSourceDeviceName, "device")
 	if strings.TrimSpace(destPath) == "" {
+		row.PendingReturnTargetID = targetID
+		_, _ = ss.UpsertCloudThreadSync(ctx, row)
+		msg := fmt.Sprintf("no local folder recorded on %s · download changes from the Cloud menu", deviceName)
+		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes not applied", msg)
 		return nil, false, errors.New("destination folder path on device is unknown")
 	}
-	devSync, tgt, online := c.resolveDeviceSyncNode(ctx, thread, targetID)
-	deviceName := firstNonEmptyStr(strings.TrimSpace(tgt.Name), row.BaseSourceDeviceName, "device")
+	devSync, devTgt, online := c.resolveDeviceSyncNode(ctx, thread, actorUserID, targetID)
+	if devTgt.ID != "" {
+		tgt = devTgt
+	}
+	if strings.TrimSpace(tgt.Name) != "" {
+		deviceName = strings.TrimSpace(tgt.Name)
+	}
 	if !online {
 		row.PendingReturnTargetID = targetID
 		_, _ = ss.UpsertCloudThreadSync(ctx, row)
@@ -680,6 +728,9 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 		Limits: cloudsync.Policy(),
 	})
 	if err != nil {
+		row.PendingReturnTargetID = targetID
+		_, _ = ss.UpsertCloudThreadSync(ctx, row)
+		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepError, "Cloud changes not applied", err.Error()+" · download changes anytime")
 		return nil, false, err
 	}
 	now := time.Now().UTC()
@@ -702,7 +753,7 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 
 // maybeApplyPendingCloudChanges applies a queued cloud change set when a thread starts a turn
 // back on its device after the device reconnects.
-func (c *Coordinator) maybeApplyPendingCloudChanges(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, cwd string) {
+func (c *Coordinator) maybeApplyPendingCloudChanges(ctx context.Context, thread protocol.Thread, actorUserID string, tgtCfg protocol.ExecutionTarget, cwd string) {
 	ss, _, _, ok := c.cloudSyncReady()
 	if !ok {
 		return
@@ -711,7 +762,7 @@ func (c *Coordinator) maybeApplyPendingCloudChanges(ctx context.Context, thread 
 	if err != nil || row.PendingReturnTargetID == "" || row.PendingReturnTargetID != tgtCfg.ID || row.ChangesetBlobKey == "" || row.ChangesetAppliedAt != nil {
 		return
 	}
-	if _, _, err := c.ApplyCloudChangesToDevice(ctx, thread, tgtCfg.ID, cwd); err != nil {
+	if _, _, err := c.ApplyCloudChangesToDevice(ctx, thread, actorUserID, tgtCfg.ID, cwd); err != nil {
 		log.Printf("cloud sync: deferred apply for thread %s on %s: %v", thread.ID, tgtCfg.ID, err)
 	}
 }

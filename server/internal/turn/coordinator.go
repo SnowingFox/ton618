@@ -1575,7 +1575,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if ctx.Err() == nil {
 				rep.ready(effectiveCwd)
 			}
-			c.maybeApplyPendingCloudChanges(ctx, thread, tgtCfg, effectiveCwd)
+			c.maybeApplyPendingCloudChanges(ctx, thread, TurnActingUser(thread, input.UserID), tgtCfg, effectiveCwd)
 			folders = c.projectFolders(ctx, execTarget, tgtCfg, proj, effectiveCwd)
 		}
 	}

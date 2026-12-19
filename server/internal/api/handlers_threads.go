@@ -1244,7 +1244,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
 			// Moved off the cloud: capture folder/overlay changes first, end sandbox, apply to device (TON-213).
-			s.returnCloudThreadToDevice(r.Context(), before, updated)
+			s.returnCloudThreadToDevice(r.Context(), r, before, updated)
 		} else if !isCloudTargetID(before.TargetID) && isCloudTargetID(updated.TargetID) {
 			// Explicit user-initiated Continue in cloud from a device (TON-213).
 			wantCarry := in.CarryLocal == nil || *in.CarryLocal
