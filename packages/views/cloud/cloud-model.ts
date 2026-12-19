@@ -780,6 +780,7 @@ export function cloudFooterState(
     return { label: sandbox.state === "resuming" ? "Resuming…" : "Starting…", live: true, dotClass: meta.dotClass };
   }
   if (meta.tone === "ended" || meta.tone === "failed") return null;
+  if (!meta.label?.trim()) return null;
   return { label: meta.label, live: false, dotClass: meta.dotClass };
 }
 

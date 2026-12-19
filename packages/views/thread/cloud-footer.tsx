@@ -69,6 +69,39 @@ import { useNavigation } from "../navigation";
 import { useNow } from "../machines/use-live-ui";
 import { useThreadReadOnly } from "./thread-read-only";
 
+export interface CloudFooterSegment {
+  key: "cloud" | "state" | "branch";
+  label: string;
+  live?: boolean;
+}
+
+/**
+ * Ordered, non-empty footer segments for `CloudTargetFooter` (joined with `·`).
+ * Drops empty or whitespace-only state/branch values so adjacent middots (`· ·`) never render.
+ */
+export function cloudFooterSegments(input: {
+  state?: { label?: string | null; live?: boolean } | null;
+  failedStage?: boolean;
+  branch?: string | null;
+}): CloudFooterSegment[] {
+  const segments: CloudFooterSegment[] = [{ key: "cloud", label: "Cloud" }];
+  const stateLabel = input.failedStage
+    ? "Couldn't start"
+    : (input.state?.label ?? "").trim();
+  if (stateLabel) {
+    segments.push({
+      key: "state",
+      label: stateLabel,
+      live: !input.failedStage && Boolean(input.state?.live),
+    });
+  }
+  const branchLabel = (input.branch ?? "").trim();
+  if (branchLabel) {
+    segments.push({ key: "branch", label: branchLabel });
+  }
+  return segments;
+}
+
 /**
  * The composer footer for a thread in the cloud (TON-204, design §8.1): "☁ Cloud · Running ˄"
  * with the sandbox's live state, and an upward popover with what it runs on, how long it ran,
@@ -111,6 +144,11 @@ export function CloudTargetFooter({
   if (sandboxQuery.isLoading && !sandboxStatus) return <CloudFooterSkeleton />;
 
   const effectiveBranch = branch || thread.branch;
+  const segments = cloudFooterSegments({
+    state,
+    failedStage,
+    branch: effectiveBranch,
+  });
 
   return (
     <Popover
@@ -131,34 +169,33 @@ export function CloudTargetFooter({
         }
       >
         <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-        <span className="font-medium text-foreground/85">Cloud</span>
-        {(state || failedStage) && (
-          <>
-            <span className="text-muted-foreground-3" aria-hidden="true">
-              ·
-            </span>
-            {state?.live ? (
-              <TextShimmer data-slot="footer-cloud-state" tone="secondary" className="shrink-0">
-                {state.label}
-              </TextShimmer>
-            ) : (
-              <span data-slot="footer-cloud-state" className="shrink-0 text-muted-foreground-1">
-                {failedStage ? "Couldn't start" : state?.label}
+        {segments.map((seg, idx) => (
+          <React.Fragment key={seg.key}>
+            {idx > 0 && (
+              <span className="text-muted-foreground-3" aria-hidden="true">
+                ·
               </span>
             )}
-          </>
-        )}
-        {effectiveBranch && (
-          <>
-            <span className="text-muted-foreground-3" aria-hidden="true">
-              ·
-            </span>
-            <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-micro text-muted-foreground-1">
-              <GitBranch className="size-3 shrink-0 text-muted-foreground-3" />
-              <span className="truncate">{effectiveBranch}</span>
-            </span>
-          </>
-        )}
+            {seg.key === "cloud" ? (
+              <span className="font-medium text-foreground/85">{seg.label}</span>
+            ) : seg.key === "state" ? (
+              seg.live ? (
+                <TextShimmer data-slot="footer-cloud-state" tone="secondary" className="shrink-0">
+                  {seg.label}
+                </TextShimmer>
+              ) : (
+                <span data-slot="footer-cloud-state" className="shrink-0 text-muted-foreground-1">
+                  {seg.label}
+                </span>
+              )
+            ) : (
+              <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-micro text-muted-foreground-1">
+                <GitBranch className="size-3 shrink-0 text-muted-foreground-3" />
+                <span className="truncate">{seg.label}</span>
+              </span>
+            )}
+          </React.Fragment>
+        ))}
         <span className="inline-flex size-3 shrink-0 items-center justify-center">
           {state?.live ? (
             <DotGridLoader size={9} label={state.label} className="text-muted-foreground-1" />

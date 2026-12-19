@@ -14,7 +14,7 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { cloudFooterRows } from "../cloud/cloud-model";
-import { CloudFooterSummary } from "./cloud-footer";
+import { CloudFooterSummary, CloudTargetFooter, cloudFooterSegments } from "./cloud-footer";
 
 // TON-209 (owner: 「这个我发现重新激活 sandbox 这里并不好更新哎」): the Cloud popover follows the
 // thread's current sandbox from cloud_sandbox.updated events, ticks, says when a sandbox ended
@@ -175,5 +175,49 @@ describe("Cloud popover follows the thread's current sandbox (TON-209)", () => {
     // Viewers: no cost on the thread row.
     const viewer = cloudFooterRows({ live, usage: { sandboxes: 2, costMicros: 0, showsCost: false }, now: NOW });
     expect(viewer.find((r) => r.key === "thread")!.text).toBe("2 sandboxes");
+  });
+
+  test("cloudFooterSegments drops empty state or branch segments so adjacent middots never render", () => {
+    expect(
+      cloudFooterSegments({ state: null, branch: "ton618/ton-219-right-pane" }).map((s) => s.label),
+    ).toEqual(["Cloud", "ton618/ton-219-right-pane"]);
+
+    expect(
+      cloudFooterSegments({ state: { label: "   ", live: false }, branch: "main" }).map((s) => s.label),
+    ).toEqual(["Cloud", "main"]);
+
+    expect(
+      cloudFooterSegments({ state: { label: undefined, live: false }, branch: "main" }).map((s) => s.label),
+    ).toEqual(["Cloud", "main"]);
+
+    expect(
+      cloudFooterSegments({ state: { label: "Running", live: false }, branch: "main" }).map((s) => s.label),
+    ).toEqual(["Cloud", "Running", "main"]);
+
+    expect(
+      cloudFooterSegments({ state: { label: "Starting…", live: true }, branch: "  " }).map((s) => s.label),
+    ).toEqual(["Cloud", "Starting…"]);
+
+    expect(
+      cloudFooterSegments({ state: null, failedStage: true, branch: "main" }).map((s) => s.label),
+    ).toEqual(["Cloud", "Couldn't start", "main"]);
+
+    // Rendered CloudTargetFooter omits empty state segment even when sandbox lacks `display`.
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.cloud.thread("th1"), {
+      id: "sbx_nodisplay",
+      threadId: "th1",
+      state: "running",
+    } as unknown as CloudSandbox);
+    const html = renderToStaticMarkup(
+      <CoreProvider platform={PLATFORM} queryClient={qc} autoConnectWorkspaceEvents={false}>
+        <NavigationProvider adapter={NAV}>
+          <CloudTargetFooter thread={THREAD} branch="ton618/ton-219-right-pane" />
+        </NavigationProvider>
+      </CoreProvider>,
+    );
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    expect(text).toBe("Cloud · ton618/ton-219-right-pane");
+    expect(text).not.toContain("· ·");
   });
 });
