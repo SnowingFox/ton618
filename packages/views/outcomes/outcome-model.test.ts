@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { Outcome, OutcomeReading } from "@ton618/core";
 import {
   budgetLevel,
+  buildMachineOptions,
   chartRange,
+  extractApprovalTiers,
   formatBudgetShape,
+  formatMachineLabel,
   formatMetricValue,
   formatPeriodChange,
   isTargetMet,
@@ -14,6 +17,7 @@ import {
   periodChange,
   rangeOptions,
   readingsInRange,
+  suggestedTierIndex,
   formatBudgetSpent,
   outcomeKindLabel,
 } from "./outcome-model";
@@ -109,7 +113,7 @@ describe("board stages and needs-you", () => {
     expect(outcomeStage("paused_budget")).toBe("running");
     expect(outcomeStage("met_monitoring")).toBe("running");
     expect(outcomeStage("stopped")).toBe("completed");
-    expect(outcomeStage("proposed")).toBe("scoping");
+    expect(outcomeStage("proposed")).toBe("awaiting_approval");
     expect(outcomeStage("dismissed")).toBeNull();
   });
   test("a pending budget request or a paused outcome needs the owner", () => {
@@ -170,18 +174,87 @@ describe("/outcomes", () => {
   });
 });
 
-describe("Needs you (review #2)", () => {
-  test("a proposed outcome asks Track goal; paused and pending budget ask to approve", async () => {
+describe("Needs you (TON-226 unified approval)", () => {
+  test("a proposed outcome asks Approve goal (one card); paused and pending budget ask to approve", async () => {
     const { outcomeDecisions } = await import("../workspace-panel/outcomes-tab");
     const budget = { approved: false, totalUsd: 0, spentUsd: 0, leftUsd: 0, oneTimeUsd: 0 };
     const mk = (over: Partial<Outcome>): Outcome =>
-      ({ id: over.code, code: "OC-1", metric: "CI p90", status: "running", budget, readings: [], links: [], tasks: [], ...over }) as Outcome;
+      ({ id: over.code, code: "OC-1", title: "Cut CI p90", metric: "CI p90", status: "running", budget, readings: [], links: [], tasks: [], ...over }) as Outcome;
     const got = outcomeDecisions([
-      mk({ code: "OC-1", status: "proposed" }),
+      mk({
+        code: "OC-1",
+        status: "proposed",
+        pendingApproval: {
+          id: "req-1",
+          tiers: [{ oneTimeUsd: 45, label: "Full", suggested: true }],
+          requestedAt: "2026-12-19T00:00:00Z",
+          threadId: "cap-1",
+          turnId: "turn-1",
+        },
+      }),
       mk({ code: "OC-2", status: "paused_budget" }),
       mk({ code: "OC-3", budget: { ...budget, approved: true, pendingRequest: { id: "r", oneTimeUsd: 80, requestedAt: "" } } }),
       mk({ code: "OC-4", status: "proposed", canManage: false }),
     ]);
-    expect(got.map((d) => `${d.code}:${d.kind}`)).toEqual(["OC-1:track", "OC-2:paused", "OC-3:budget"]);
+    expect(got.map((d) => `${d.code}:${d.kind}`)).toEqual(["OC-1:approve", "OC-2:paused", "OC-3:budget"]);
+    expect(got[0]?.card).toEqual({ threadId: "cap-1", turnId: "turn-1" });
+  });
+
+  test("approval tiers & machine options (TON-226)", () => {
+    const tiers = extractApprovalTiers([
+      { oneTimeUsd: 15, label: "Pilot" },
+      { oneTimeUsd: 45, label: "Full sweep", suggested: true },
+      { oneTimeUsd: 120, label: "Extended" },
+    ]);
+    expect(tiers).toHaveLength(3);
+    expect(suggestedTierIndex(tiers)).toBe(1);
+
+    const defaults = extractApprovalTiers(undefined, 60);
+    expect(defaults).toHaveLength(3);
+    expect(defaults[1]).toMatchObject({ oneTimeUsd: 60, suggested: true });
+
+    // Recurring-only fallback preserves oneTimeUsd = 0 and scales recurringUsd.
+    const recurringOnly = extractApprovalTiers(undefined, 0, 20, "monthly");
+    expect(recurringOnly.map((t) => [t.oneTimeUsd, t.recurringUsd])).toEqual([
+      [0, 10],
+      [0, 20],
+      [0, 40],
+    ]);
+
+    // Small base (< $10) keeps pilot strictly below suggested.
+    const smallBase = extractApprovalTiers(undefined, 4);
+    expect(smallBase[0]!.oneTimeUsd).toBeLessThan(smallBase[1]!.oneTimeUsd);
+
+    // Mixed tiers keep one-time-only tier free of recurringUsd.
+    const mixed = extractApprovalTiers(
+      [
+        { oneTimeUsd: 15, label: "Pilot" },
+        { oneTimeUsd: 45, recurringUsd: 8, recurringPeriod: "monthly", label: "Full", suggested: true },
+      ],
+      45,
+      8,
+      "monthly",
+    );
+    expect(mixed[0]!.recurringUsd).toBeUndefined();
+    expect(mixed[1]!.recurringUsd).toBe(8);
+
+    expect(formatMachineLabel("cloud:xlarge")).toBe("Cloud · XL");
+    expect(formatMachineLabel("cloud:medium")).toBe("Cloud · Medium");
+    expect(formatMachineLabel("local")).toBe("Local machine");
+
+    const opts = buildMachineOptions({
+      proposedValue: "cloud:medium",
+      cloudEnabled: true,
+      cloudSizes: [
+        { id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 },
+        { id: "medium", label: "Medium", vcpu: 4, memoryMb: 8192, diskMb: 40960 },
+      ],
+      devices: [{ id: "dev-1", name: "MacBook Pro", kind: "local" }],
+    });
+    expect(opts.map((o) => `${o.value}:${o.proposed ? "P" : ""}`)).toEqual([
+      "cloud:small:",
+      "cloud:medium:P",
+      "local:dev-1:",
+    ]);
   });
 });

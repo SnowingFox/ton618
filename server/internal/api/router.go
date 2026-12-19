@@ -843,6 +843,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/outcomes/{id}", s.handleGetOutcome)
 		api.Patch("/outcomes/{id}", s.handleUpdateOutcome)
 		api.Delete("/outcomes/{id}", s.handleDeleteOutcome)
+		api.Post("/outcomes/{id}/approve", s.handleApproveOutcome)
 		api.Post("/outcomes/{id}/track", s.handleOutcomeAction("track"))
 		api.Post("/outcomes/{id}/dismiss", s.handleOutcomeAction("dismiss"))
 		api.Post("/outcomes/{id}/pause", s.handleOutcomeAction("pause"))

@@ -415,6 +415,7 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Kind: in.Kind, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
+		BudgetTiers: in.BudgetTiers, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models, Proof: in.Proof, Summary: in.Summary,
 		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff,
 	})
 	if err != nil {
@@ -424,7 +425,7 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	if status == protocol.OutcomeProposed {
 		if reqs, err := s.db.ListOutcomeRequests(ctx, st.Outcome.ID); err == nil {
 			for _, rq := range reqs {
-				if rq.Kind == "track" && rq.State == "pending" {
+				if (rq.Kind == "approve" || rq.Kind == "track") && rq.State == "pending" {
 					s.emitOutcomeCard(ctx, threadID, st.Outcome, rq)
 				}
 			}
@@ -470,7 +471,12 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
-		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence}
+		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence,
+		Proof: in.Proof, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models}
+	if in.Machine != nil && in.MachineLabel == nil {
+		ml := protocol.FormatOutcomeMachineLabel(*in.Machine)
+		u.MachineLabel = &ml
+	}
 	data := map[string]any{}
 	if in.Target != nil {
 		data["target"] = *in.Target
@@ -499,7 +505,7 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.respondOutcome(w, r, st.Outcome.ID, &captain, func(o protocol.Outcome) {
-		if in.Cadence != nil {
+		if in.Cadence != nil || in.Proof != nil {
 			s.syncOutcomeCheck(r.Context(), r, o)
 		}
 	})
@@ -565,8 +571,232 @@ func (s *Server) broadcastOutcomeByID(ctx context.Context, r *http.Request, id s
 }
 
 /* -------------------------------------------------------------------------- */
-/* Lifecycle: track, dismiss, pause, resume, stop, complete                    */
+/* Lifecycle: approve (unified), track, dismiss, pause, resume, stop, complete */
 /* -------------------------------------------------------------------------- */
+
+// handleApproveOutcome is POST /api/outcomes/{id}/approve (TON-226): the owner approves the goal
+// and its budget in one decision (picking one of the 3 AI-proposed tiers or a custom limit, and
+// optionally adjusting the machine). Works for newly proposed outcomes as well as legacy unapproved
+// outcomes whose pending track/budget request was migrated to `approve`.
+func (s *Server) handleApproveOutcome(w http.ResponseWriter, r *http.Request) {
+	st, captain, ok := s.loadOutcome(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+		return
+	}
+	var in protocol.ApproveOutcomeRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+			return
+		}
+	}
+	o := st.Outcome
+	canApprove := o.Status == protocol.OutcomeProposed ||
+		((o.Status == protocol.OutcomeScoping || o.Status == protocol.OutcomeAwaitingApproval) && !o.Budget.Approved)
+	if !canApprove {
+		writeError(w, http.StatusConflict, "not_proposed", o.Code+" is already "+string(o.Status))
+		return
+	}
+	note := strings.Join(strings.Fields(in.Note), " ")
+	if len(note) > 280 {
+		writeError(w, http.StatusBadRequest, "validation_error", "keep the note to one line (280 characters)")
+		return
+	}
+
+	// Pick the base tier (explicit tierIndex, else the suggested tier, else legacy pending budget).
+	var oneTime, rec float64
+	var period string
+	var chosenTierIdx *int
+	if ap := o.PendingApproval; ap != nil && len(ap.Tiers) > 0 {
+		if in.TierIndex != nil {
+			idx := *in.TierIndex
+			if idx < 0 || idx >= len(ap.Tiers) {
+				writeError(w, http.StatusBadRequest, "validation_error", "tierIndex out of range")
+				return
+			}
+			t := ap.Tiers[idx]
+			oneTime, rec, period = t.OneTimeUSD, t.RecurringUSD, t.RecurringPeriod
+			chosenTierIdx = &idx
+		} else if in.OneTimeUSD == nil {
+			t, idx := protocol.SuggestedOutcomeTier(ap.Tiers)
+			oneTime, rec, period = t.OneTimeUSD, t.RecurringUSD, t.RecurringPeriod
+			chosenTierIdx = &idx
+		} else if ap.RecurringUSD > 0 {
+			// Custom amount on a proposal with a proposal-wide recurring default.
+			rec = ap.RecurringUSD
+			period = ap.RecurringPeriod
+		}
+	} else if req := o.Budget.PendingRequest; req != nil {
+		oneTime, rec, period = req.OneTimeUSD, req.RecurringUSD, req.RecurringPeriod
+	}
+	if in.OneTimeUSD != nil {
+		oneTime = *in.OneTimeUSD
+		chosenTierIdx = nil
+	}
+	if in.RecurringUSD != nil {
+		rec = *in.RecurringUSD
+	}
+	if strings.TrimSpace(in.RecurringPeriod) != "" {
+		p := protocol.NormalizeBudgetPeriod(in.RecurringPeriod)
+		if p == "invalid" {
+			writeError(w, http.StatusBadRequest, "validation_error", "recurring period is weekly or monthly")
+			return
+		}
+		period = p
+	}
+	if rec > 0 && period == "" {
+		period = "monthly"
+	}
+	if math.IsNaN(oneTime) || math.IsInf(oneTime, 0) || math.IsNaN(rec) || math.IsInf(rec, 0) ||
+		oneTime < 0 || rec < 0 || oneTime > 1_000_000 || rec > 1_000_000 || (oneTime == 0 && rec == 0) {
+		writeError(w, http.StatusBadRequest, "validation_error", "approve a budget greater than $0 and at most $1,000,000")
+		return
+	}
+
+	proposedMachine := o.Machine
+	if proposedMachine == "" && o.PendingApproval != nil {
+		proposedMachine = o.PendingApproval.Machine
+	}
+	machine := firstNonEmpty(in.Machine, proposedMachine)
+	machineLabel := strings.TrimSpace(in.MachineLabel)
+	if strings.TrimSpace(in.Machine) != "" && machineLabel == "" {
+		machineLabel = protocol.FormatOutcomeMachineLabel(machine)
+	}
+	if machineLabel == "" {
+		var apLabel string
+		if o.PendingApproval != nil {
+			apLabel = o.PendingApproval.MachineLabel
+		}
+		machineLabel = firstNonEmpty(o.MachineLabel, apLabel, protocol.FormatOutcomeMachineLabel(machine))
+	}
+	var apModels string
+	if o.PendingApproval != nil {
+		apModels = o.PendingApproval.Models
+	}
+	models := firstNonEmpty(in.Models, o.Models, apModels)
+
+	next := protocol.OutcomeRunning
+	if o.Current != nil && protocol.OutcomeTargetMet(o.Direction, o.Target, o.Current) {
+		next = protocol.OutcomeMetMonitoring
+	}
+	newOneTime := o.Budget.OneTimeUSD + oneTime
+	approvedData := map[string]any{
+		"oneTimeUsd":      oneTime,
+		"recurringUsd":    rec,
+		"recurringPeriod": period,
+	}
+	if machine != "" {
+		approvedData["machine"] = machine
+		approvedData["machineLabel"] = machineLabel
+	}
+	u := db.OutcomeUpdate{
+		Status:          &next,
+		Approved:        o.ApprovedAt == "",
+		BudgetOneTime:   &newOneTime,
+		BudgetRecurring: &rec,
+		BudgetPeriod:    &period,
+		BudgetApproved:  true,
+		ClearWarned:     true,
+		Events: []db.OutcomeEventInput{
+			{Kind: "approved", Summary: note, Data: approvedData},
+			{Kind: "budget_approved", Summary: note, Data: approvedData},
+		},
+	}
+	if machine != "" {
+		u.Machine = &machine
+		u.MachineLabel = &machineLabel
+	}
+	if models != "" {
+		u.Models = &models
+	}
+	decision := map[string]any{
+		"oneTimeUsd":      oneTime,
+		"recurringUsd":    rec,
+		"recurringPeriod": period,
+	}
+	if chosenTierIdx != nil {
+		decision["tierIndex"] = *chosenTierIdx
+	}
+	if machine != "" {
+		decision["machine"] = machine
+		decision["machineLabel"] = machineLabel
+	}
+	if models != "" {
+		decision["models"] = models
+	}
+	if note != "" {
+		decision["note"] = note
+	}
+
+	ctx := s.issueActorContext(r)
+	applied, err := s.db.DecideOutcomeTransition(
+		ctx,
+		o.ID,
+		[]protocol.OutcomeStatus{protocol.OutcomeProposed, protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval},
+		true,
+		[]string{"approve", "track", "budget"},
+		[]string{"approve", "track", "budget"},
+		true,
+		decision,
+		u,
+	)
+	if err != nil {
+		writeOutcomeError(w, err, "outcome not found")
+		return
+	}
+	if !applied {
+		writeError(w, http.StatusConflict, "not_proposed", o.Code+" was already decided")
+		return
+	}
+	if o.Baseline != nil && len(o.Readings) == 0 {
+		baseNote := firstNonEmpty(o.Proof, "baseline")
+		_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, baseNote, "baseline", time.Now().UTC())
+	}
+
+	wake := approveGoalWake(o.Code, o.Metric, oneTime, rec, period, machineLabel, proposedMachine, machine, o.Proof, note)
+	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
+		s.syncOutcomeCheck(r.Context(), r, out)
+		if out.Status == protocol.OutcomeMetMonitoring {
+			s.offerOutcomeCompletion(r.Context(), r, out)
+		}
+		s.wakeCaptainForOutcome(r, out, wake)
+	})
+}
+
+func approveGoalWake(code, metric string, oneTime, rec float64, period, machineLabel, proposedMachine, chosenMachine, proof, note string) string {
+	budget := fmt.Sprintf("$%.0f", oneTime)
+	if rec > 0 {
+		unit := "mo"
+		if period == "weekly" {
+			unit = "wk"
+		}
+		if oneTime > 0 {
+			budget += fmt.Sprintf(" + $%.0f/%s", rec, unit)
+		} else {
+			budget = fmt.Sprintf("$%.0f/%s", rec, unit)
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString("The owner approved " + code + " (" + metric + ") with a " + budget + " budget.")
+	if machineLabel != "" {
+		sb.WriteString(" Machines: " + machineLabel)
+		if proposedMachine != "" && chosenMachine != "" && !strings.EqualFold(proposedMachine, chosenMachine) {
+			sb.WriteString(" (changed by the owner)")
+		}
+		sb.WriteString(".")
+	}
+	if strings.TrimSpace(proof) != "" {
+		sb.WriteString(" Agreed measuring method: " + strings.TrimSpace(proof) + ".")
+	}
+	if note != "" {
+		sb.WriteString(" Their note: \"" + note + "\".")
+	}
+	sb.WriteString(" Start working toward the target now: set the task plan (`ton outcomes set-tasks`) if not set yet and start crew (`ton threads create --crew --flow <FL> --step <key>`).")
+	return sb.String()
+}
 
 func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -593,32 +823,66 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 			}
 			next := protocol.OutcomeScoping
 			u := db.OutcomeUpdate{Status: &next, Approved: true, Events: []db.OutcomeEventInput{{Kind: "tracked"}}}
-			if err := s.decidePending(ctx, o.ID, "track", true, nil, u); err != nil {
+			applied, err := s.db.DecideOutcomeTransition(
+				ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeProposed}, false,
+				[]string{"track", "approve"}, []string{"track", "approve"}, true, nil, u,
+			)
+			if err != nil {
 				writeOutcomeError(w, err, "outcome not found")
+				return
+			}
+			if !applied {
+				writeError(w, http.StatusConflict, "not_proposed", o.Code+" was already decided")
 				return
 			}
 			// The baseline starts the history when the captain hasn't recorded any readings yet
 			// (a reading it already took is the history; re-adding the baseline would become the
 			// newest value).
 			if o.Baseline != nil && len(o.Readings) == 0 {
-				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, "baseline", "baseline", time.Now().UTC())
+				_, _ = s.db.RecordOutcomeReading(ctx, o.ID, *o.Baseline, firstNonEmpty(o.Proof, "baseline"), "baseline", time.Now().UTC())
 			}
 			wake = "The owner clicked Track goal on " + o.Code + " (" + o.Metric + "). Measure and plan now: set the target, the task plan " +
 				"(`ton outcomes set-tasks`) and send the goal and budget for approval (`ton outcomes budget " + o.Code + " request <usd>`). " +
 				"No crew work until the budget is approved."
 		case "dismiss":
-			if o.Status != protocol.OutcomeProposed {
+			if o.Status == protocol.OutcomeProposed {
+				next := protocol.OutcomeDismissed
+				u := db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "dismissed", Summary: in.Reason}}}
+				applied, err := s.db.DecideOutcomeTransition(
+					ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeProposed}, false,
+					[]string{"approve", "track"}, []string{"approve", "track", "budget"}, false, nil, u,
+				)
+				if err != nil {
+					writeOutcomeError(w, err, "outcome not found")
+					return
+				}
+				if !applied {
+					writeError(w, http.StatusConflict, "not_proposed", o.Code+" was already decided")
+					return
+				}
+				_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "dismissed")
+				wake = "The owner dismissed the proposed outcome " + o.Code + " (" + o.Metric + "). Don't propose it again unless asked."
+			} else if (o.Status == protocol.OutcomeScoping || o.Status == protocol.OutcomeAwaitingApproval) && !o.Budget.Approved && o.PendingApproval != nil {
+				// Migrated unapproved outcome with a pending unified approval request: decline back to scoping.
+				next := protocol.OutcomeScoping
+				u := db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "budget_rejected", Summary: in.Reason}}}
+				applied, err := s.db.DecideOutcomeTransition(
+					ctx, o.ID, []protocol.OutcomeStatus{protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval}, true,
+					[]string{"approve", "budget"}, []string{"approve", "budget"}, false, nil, u,
+				)
+				if err != nil {
+					writeOutcomeError(w, err, "outcome not found")
+					return
+				}
+				if !applied {
+					writeError(w, http.StatusConflict, "not_proposed", o.Code+" was already decided")
+					return
+				}
+				wake = "The owner declined the approval request on " + o.Code + ". Don't start crew work for it; re-plan or ask for less."
+			} else {
 				writeError(w, http.StatusConflict, "not_proposed", o.Code+" is already "+string(o.Status))
 				return
 			}
-			next := protocol.OutcomeDismissed
-			u := db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "dismissed", Summary: in.Reason}}}
-			if err := s.decidePending(ctx, o.ID, "track", false, nil, u); err != nil {
-				writeOutcomeError(w, err, "outcome not found")
-				return
-			}
-			_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "dismissed")
-			wake = "The owner dismissed the proposed outcome " + o.Code + " (" + o.Metric + "). Don't propose it again unless asked."
 		case "pause":
 			if !protocol.MayStartCrewWork(o.Status) {
 				writeError(w, http.StatusConflict, "not_running", o.Code+" is not running")
@@ -695,14 +959,22 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 // decidePending decides the pending request of kind (if any) and applies u; without one it just
 // applies u.
 func (s *Server) decidePending(ctx context.Context, outcomeID, kind string, accept bool, decision map[string]any, u db.OutcomeUpdate) error {
+	return s.decideFirstPending(ctx, outcomeID, []string{kind}, accept, decision, u)
+}
+
+// decideFirstPending decides the first pending request matching one of kinds (in priority order)
+// and applies u; without one it applies u directly.
+func (s *Server) decideFirstPending(ctx context.Context, outcomeID string, kinds []string, accept bool, decision map[string]any, u db.OutcomeUpdate) error {
 	reqs, err := s.db.ListOutcomeRequests(ctx, outcomeID)
 	if err != nil {
 		return err
 	}
-	for _, rq := range reqs {
-		if rq.Kind == kind && rq.State == "pending" {
-			_, err := s.db.DecideOutcomeRequest(ctx, rq.ID, accept, decision, u)
-			return err
+	for _, kind := range kinds {
+		for _, rq := range reqs {
+			if rq.Kind == kind && rq.State == "pending" {
+				_, err := s.db.DecideOutcomeRequest(ctx, rq.ID, accept, decision, u)
+				return err
+			}
 		}
 	}
 	return s.db.UpdateOutcome(ctx, outcomeID, u)
@@ -1442,8 +1714,8 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef string)
 		return ""
 	}
 	switch st.Outcome.Status {
-	case protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval:
-		return st.Outcome.Code + " has no approved budget yet: measure and plan only, then `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+	case protocol.OutcomeProposed, protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval:
+		return st.Outcome.Code + " has no approved budget yet: research, measure and propose only; wait for the owner to approve the goal and budget"
 	case protocol.OutcomePausedBudget:
 		return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
 	case protocol.OutcomePaused:
@@ -1551,10 +1823,14 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 
 // OutcomeCheckPrompt is what the scheduled check tells the captain. Neutral on purpose (TON-179):
 // how fast to move is the captain's call (its preamble says what is wrong); the check asks for the
-// reading and leaves the next step to its judgment. TON-192: measured the same way as the previous
-// readings, with the window and sample size in the note, so the numbers compare. Migration 055
-// rewrote the older prompts to this.
+// reading and leaves the next step to its judgment. TON-192 / TON-226: measured using the fixed
+// proof method (or same window and statistic as earlier readings), noting window and sample size.
 func OutcomeCheckPrompt(o protocol.Outcome) string {
+	if proof := strings.TrimSpace(o.Proof); proof != "" {
+		return "Outcome check for " + o.Code + " (" + o.Metric + "): measure using the agreed method (" + proof + ") " +
+			"and note the window and sample size: `ton outcomes measure " + o.Code +
+			" <value> --note '<how; window; sample size>'`. Then decide what, if anything, to do next."
+	}
 	return "Outcome check for " + o.Code + " (" + o.Metric + "): measure it the same way as the previous readings " +
 		"(same window and statistic) and note the window and sample size: `ton outcomes measure " + o.Code +
 		" <value> --note '<how; window; sample size>'`. Then decide what, if anything, to do next."

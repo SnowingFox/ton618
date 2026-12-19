@@ -3738,6 +3738,13 @@ export class Ton618ApiClient {
     });
   }
 
+  approveOutcome(idOrCode: string, input: import("../protocol/outcomes").ApproveOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/approve`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
   completeOutcome(idOrCode: string, input: CompleteOutcomeInput): Promise<Outcome> {
     return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/complete`, { method: "POST", body: input });
   }

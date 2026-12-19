@@ -86,7 +86,7 @@ export function NewOutcomeDialog({
         <DialogHeader>
           <DialogTitle>New outcome</DialogTitle>
           <DialogDescription>
-            Say what to move. The captain proposes a metric and baseline in its chat.
+            Say what to move. The captain researches it, fixes the measuring method, and proposes a goal and budget in its chat.
           </DialogDescription>
         </DialogHeader>
         <Textarea

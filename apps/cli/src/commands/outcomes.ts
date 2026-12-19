@@ -1,5 +1,6 @@
 import type {
   Outcome,
+  OutcomeBudgetTier,
   OutcomeDetail,
   OutcomeEvent,
   OutcomeReading,
@@ -26,6 +27,11 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   title?: string;
   cadence?: string;
   budget?: string;
+  budgetTiers?: string | string[];
+  tier?: string | string[];
+  machine?: string;
+  models?: string;
+  proof?: string;
   oneTime?: string | number;
   recurring?: string | number;
   period?: string;
@@ -55,30 +61,32 @@ const USAGE = `outcomes <command> [options]
 
 An outcome is one measurable goal a captain owns: a metric with a baseline and a target,
 readings it records on its own cadence, a USD budget and a task plan. One-time goals are reached
-once, then completed; ongoing goals are reached, then held. The owner decides on cards in the
-captain's chat: Track goal, then the goal and budget. Nothing is created or spent before those
-clicks.
+once, then completed; ongoing goals are reached, then held. Research first and fix the measuring
+method before proposing; the owner approves the goal and budget on one card in the captain's chat.
+Nothing is spent before that click.
 
 Commands (the captain's sequence):
-  propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N] [--target N]
-          [--kind one-time|ongoing] [--cadence daily] [--budget 240+8/mo]   Track goal / Dismiss card
-  measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (the first is the baseline)
+  propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N
+          [--kind one-time|ongoing] [--cadence daily] [--summary '<one plain sentence of what approving starts>']
+          --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:large|local
+          [--models 'Opus 5.5, Sonnet 5.5'] --proof '<method, window, sample>'   Approve goal card
+  measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (same method every time)
   set-goal <OC-n> --target N                      Set or move the target
   set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]   The plan (a flow; crew join
           with --flow --step). Mark only real dependencies; independent tasks run in parallel.
-  propose-budget <OC-n> --one-time 240 [--recurring 8 --period monthly] [--reason '...']
   request-budget <OC-n> --amount N --reason '...'   More budget (paused, or running low)
   complete <OC-n> --report '...' [--evidence <url|path> ...]   Acceptance report (the owner confirms)
   readings <OC-n> [--edit <id> <value>] [--delete <id>]
   link <OC-n> --thread <TH-n> | --issue <code> [--unlink]
-  update <OC-n> [--title] [--unit] [--kind] [--cadence] [--summary '<plan change>']
+  update <OC-n> [--title] [--unit] [--kind] [--cadence] [--proof] [--machine] [--models]
 
 Read:
   list [--captain <id|me>] [--status <s>] [--mine|--others]
   show <OC-n> [--range 7d|30d|90d|all]
 
 People (cards do the same in the UI):
-  track | dismiss | pause | resume | stop <OC-n>`;
+  approve <OC-n> [--amount N | --tier 1|2|3] [--machine <spec>] [--note '...']
+  dismiss | pause | resume | stop <OC-n>`;
 
 const STATUSES = ['proposed', 'scoping', 'awaiting_approval', 'running', 'met_monitoring', 'paused_budget', 'paused', 'completed', 'stopped', 'open', 'closed', 'all'];
 
@@ -140,6 +148,90 @@ export const parseBudget = (
     }
   }
   return { oneTimeUsd: oneTime, recurringUsd: recurring, recurringPeriod: period };
+};
+
+/**
+ * `--budget-tiers '15:Pilot wave,45:Full sweep:suggested,120:Sweep plus follow-up'` (or JSON array,
+ * or repeatable `--tier '15:Pilot wave'`). Supports `$`, `*` for suggested, and `45+8/mo`.
+ */
+export const parseBudgetTiers = (
+  tiersFlag: string | string[] | undefined,
+  tierFlag: string | string[] | undefined
+): OutcomeBudgetTier[] | undefined => {
+  const toRawList = (v: string | string[] | undefined): string[] =>
+    (Array.isArray(v) ? v : v !== undefined ? [v] : []).map((x) => String(x).trim()).filter(Boolean);
+
+  const rawItems: string[] = [];
+  for (const trimmed of toRawList(tiersFlag)) {
+    if (trimmed.startsWith('[')) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        throw new SilentError('--budget-tiers: invalid JSON array');
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 3) {
+        throw new SilentError('--budget-tiers: provide 1 to 3 tiers');
+      }
+      const tiers = parsed.map((item, i) => {
+        if (!item || typeof item !== 'object') throw new SilentError(`--budget-tiers[${i}]: expected an object`);
+        const rec = item as Record<string, unknown>;
+        const oneTimeUsd = Number(rec.oneTimeUsd ?? rec.amount ?? 0);
+        const recurringUsd = rec.recurringUsd !== undefined ? Number(rec.recurringUsd) : undefined;
+        const recurringPeriod = typeof rec.recurringPeriod === 'string' ? (rec.recurringPeriod as 'weekly' | 'monthly') : undefined;
+        const label = String(rec.label ?? `Tier ${i + 1}`).trim() || `Tier ${i + 1}`;
+        if (!Number.isFinite(oneTimeUsd) || oneTimeUsd < 0) throw new SilentError(`--budget-tiers[${i}]: invalid oneTimeUsd`);
+        return {
+          oneTimeUsd,
+          ...(recurringUsd && Number.isFinite(recurringUsd) ? { recurringUsd, recurringPeriod: recurringPeriod ?? 'monthly' } : {}),
+          label,
+          ...(rec.suggested ? { suggested: true } : {}),
+        };
+      });
+      if (!tiers.some((t) => t.suggested)) tiers[Math.floor(tiers.length / 2)]!.suggested = true;
+      return tiers;
+    }
+    const sep = trimmed.includes(';') ? ';' : ',';
+    for (const part of trimmed.split(sep)) {
+      if (part.trim()) rawItems.push(part.trim());
+    }
+  }
+  for (const trimmed of toRawList(tierFlag)) {
+    rawItems.push(trimmed);
+  }
+  if (rawItems.length === 0) return undefined;
+  if (rawItems.length > 3) throw new SilentError('--budget-tiers: provide at most 3 tiers (Custom is always option 4)');
+  const defaultLabels = ['Pilot', 'Suggested', 'Extended'];
+  const out: OutcomeBudgetTier[] = rawItems.map((item, i) => {
+    let text = item;
+    let suggested = false;
+    if (text.startsWith('*')) {
+      suggested = true;
+      text = text.slice(1).trim();
+    }
+    const parts = text.split(':').map((p) => p.trim());
+    const budgetSpec = parts[0] ?? '';
+    const budget = parseBudget(budgetSpec);
+    if (!budget || (budget.oneTimeUsd <= 0 && !(budget.recurringUsd && budget.recurringUsd > 0))) {
+      throw new SilentError(`--budget-tiers "${item}": start with a dollar amount like '45:Full sweep:suggested'`);
+    }
+    let restParts = parts.slice(1);
+    if (restParts.length > 0 && /^(suggested|default|recommended|\*)$/i.test(restParts[restParts.length - 1]!)) {
+      suggested = true;
+      restParts = restParts.slice(0, -1);
+    }
+    const label = restParts.join(':').trim() || defaultLabels[i] || `Tier ${i + 1}`;
+    return {
+      oneTimeUsd: budget.oneTimeUsd,
+      ...(budget.recurringUsd ? { recurringUsd: budget.recurringUsd, recurringPeriod: budget.recurringPeriod } : {}),
+      label,
+      ...(suggested ? { suggested: true } : {}),
+    };
+  });
+  if (!out.some((t) => t.suggested)) {
+    out[Math.floor(out.length / 2)]!.suggested = true;
+  }
+  return out;
 };
 
 /**
@@ -228,11 +320,14 @@ export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
     const text = `${arrow}${fmtNum(Math.abs(o.weekChange))} wk`;
     change = ` ${towards(o.weekChange, o.direction) ? p.green(text) : p.dim(text)}`;
   }
+  const suggestedTier = o.pendingApproval?.tiers.find((t) => t.suggested) ?? o.pendingApproval?.tiers[0];
   const budget = o.budget.approved
     ? `spent ${fmtUsd(o.budget.spentUsd)} of ${fmtUsd(o.budget.totalUsd)}`
-    : o.budget.pendingRequest
-      ? `budget ${fmtUsd(o.budget.pendingRequest.oneTimeUsd)} requested`
-      : 'no budget';
+    : o.pendingApproval
+      ? `awaiting approval (${fmtUsd(suggestedTier?.oneTimeUsd)} suggested)`
+      : o.budget.pendingRequest
+        ? `budget ${fmtUsd(o.budget.pendingRequest.oneTimeUsd)} requested`
+        : 'no budget';
   const captain = o.captain?.title ? p.dim(` · ${o.captain.title}`) : '';
   return `${p.bold(o.code.padEnd(6))} ${truncate(o.metric, 34).padEnd(34)} ${value}${target}${change}  ${p.dim(status)} · ${budget}${captain}`;
 };
@@ -290,9 +385,17 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
       ? `Budget: spent ${fmtUsd(b.spentUsd)} of ${fmtUsd(b.totalUsd)}` +
           (b.recurringUsd ? ` · +${fmtUsd(b.recurringUsd)}/${b.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : '') +
           (b.nextResetAt ? ` · resets ${b.nextResetAt.slice(0, 10)}` : '')
-      : 'Budget: none approved (measure and plan only)'
+      : 'Budget: none approved (research and propose only)'
   );
-  if (b.pendingRequest) {
+  if (o.machineLabel || o.machine) lines.push(`Machines: ${o.machineLabel || o.machine}`);
+  if (o.models) lines.push(`Models: ${o.models}`);
+  if (o.proof) lines.push(`Proof: ${o.proof}`);
+  if (o.pendingApproval) {
+    const tiers = o.pendingApproval.tiers
+      .map((t) => `${fmtUsd(t.oneTimeUsd)} ${t.label}${t.suggested ? ' (suggested)' : ''}`)
+      .join(' · ');
+    lines.push(p.yellow(`  Waiting for the owner: ${tiers}`));
+  } else if (b.pendingRequest) {
     lines.push(
       p.yellow(`  Waiting for the owner: ${fmtUsd(b.pendingRequest.oneTimeUsd)}${b.pendingRequest.recurringUsd ? ` + ${fmtUsd(b.pendingRequest.recurringUsd)}/${b.pendingRequest.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : ''}${b.pendingRequest.reason ? ` · ${b.pendingRequest.reason}` : ''}`)
     );
@@ -410,10 +513,11 @@ export const runOutcomesCommand = async (
     case 'track-metric':
     case 'create': {
       const metric = optString(options.metric) ?? (rest.join(' ').trim() || undefined);
-      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher [--baseline N]");
+      if (!metric) throw new SilentError("Usage: ton outcomes propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N --budget-tiers '...' --machine cloud:medium|local --proof '...'");
       const direction = optString(options.direction) ?? 'lower';
       if (!['lower', 'higher', 'down', 'up'].includes(direction)) throw new SilentError('--direction is lower or higher');
       const budget = parseBudget(optString(options.budget));
+      const budgetTiers = parseBudgetTiers(options.budgetTiers, options.tier);
       const captainRaw = optString(options.captain);
       const captainId = captainRaw ? await resolveCaptainRef(client, captainRaw, runtime, options) : undefined;
       const created = await withApiHints(hints(), () =>
@@ -428,9 +532,14 @@ export const runOutcomesCommand = async (
           cadence: optString(options.cadence) as never,
           title: optString(options.title),
           goal: optString(options.goal),
+          summary: optString(options.summary),
           budgetOneTimeUsd: budget?.oneTimeUsd,
           budgetRecurringUsd: budget?.recurringUsd,
           budgetRecurringPeriod: budget?.recurringPeriod,
+          budgetTiers,
+          machine: optString(options.machine),
+          models: optString(options.models),
+          proof: optString(options.proof),
         })
       );
       if (isJsonMode(options)) {
@@ -440,11 +549,33 @@ export const runOutcomesCommand = async (
       writeLine(
         runtime,
         created.status === 'proposed'
-          ? `Proposed ${created.code}: a Track goal / Dismiss card is in the chat. Nothing is tracked until the owner clicks Track goal.`
+          ? `Proposed ${created.code}: an Approve goal card is in the chat. Nothing is spent until the owner approves.`
           : `Tracking ${created.code}.`
       );
       writeLine(runtime, formatOutcomeLine(created, colorize));
       return 0;
+    }
+
+    case 'approve': {
+      const ref = outcomeRef(rest[0], 'approve <OC-n> [--amount N | --tier 1|2|3] [--machine <spec>] [--note ...]');
+      const amount = parseNumber(options.amount ?? options.oneTime ?? rest[1], '--amount');
+      const tierRaw = optString(Array.isArray(options.tier) ? options.tier[0] : options.tier);
+      let tierIndex: number | undefined;
+      if (tierRaw) {
+        const n = Number(tierRaw);
+        if (!Number.isInteger(n) || n < 1 || n > 3) throw new SilentError('--tier must be 1, 2 or 3');
+        tierIndex = n - 1;
+      }
+      const o = await withApiHints(hints(ref), () =>
+        client.approveOutcome(ref, {
+          ...(amount !== undefined ? { oneTimeUsd: amount } : {}),
+          ...(tierIndex !== undefined ? { tierIndex } : {}),
+          ...(optString(options.machine) ? { machine: optString(options.machine) } : {}),
+          ...(optString(options.models) ? { models: optString(options.models) } : {}),
+          ...(optString(options.note) ? { note: optString(options.note) } : {}),
+        })
+      );
+      return print(o, 'Approved');
     }
 
     case 'measure':
@@ -580,7 +711,7 @@ export const runOutcomesCommand = async (
 
     case 'update':
     case 'adjust': {
-      const ref = outcomeRef(rest[0], 'update <OC-n> [--title] [--metric] [--unit] [--kind] [--cadence] [--target] [--baseline]');
+      const ref = outcomeRef(rest[0], 'update <OC-n> [--title] [--metric] [--unit] [--kind] [--cadence] [--target] [--baseline] [--proof] [--machine] [--models]');
       const patch = {
         title: optString(options.title),
         metric: optString(options.metric),
@@ -591,6 +722,9 @@ export const runOutcomesCommand = async (
         target: parseNumber(options.target, '--target'),
         baseline: parseNumber(options.baseline, '--baseline'),
         goal: optString(options.goal),
+        proof: optString(options.proof),
+        machine: optString(options.machine),
+        models: optString(options.models),
       };
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       if (Object.keys(clean).length === 0 && !optString(options.summary)) {
@@ -647,7 +781,12 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--goal <text>', "The owner's goal in their words (propose)")
     .option('--title <text>', 'Short title (propose, update)')
     .option('--cadence <c>', 'Check cadence: hourly | daily | weekly')
-    .option('--budget <spec>', 'Suggested budget on the proposal: 240, 240+8/mo, 240+20/wk')
+    .option('--budget <spec>', 'Suggested budget on the proposal: 240, 240+8/mo, 240+20/wk (auto-builds 3 tiers)')
+    .option('--budget-tiers <spec>', "3 AI-proposed budget tiers: '15:Pilot,45:Full:suggested,120:Extended' (or JSON array)")
+    .option('--tier <spec>', "One budget tier (repeatable on propose: '45:Full:suggested'; or 1|2|3 on approve)")
+    .option('--machine <spec>', 'AI-proposed execution machine: cloud:large, cloud:xlarge, local, …')
+    .option('--models <text>', "Models label on the approval card (e.g. 'Opus 5.5, Sonnet 5.5' or 'Recommended')")
+    .option('--proof <text>', 'Fixed measuring method, window and sample size (propose, update)')
     .option('--one-time <usd>', 'One-time amount (propose-budget)')
     .option('--recurring <usd>', 'Recurring amount per period (propose-budget)')
     .option('--period <p>', 'monthly | weekly (propose-budget)')
@@ -658,7 +797,7 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')
     .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost', or 'key<dep:Title:...' when it waits on another task (set-tasks)")
     .option('--after <spec>', 'Dependency, repeatable: <task-key>=<key>[,<key>] (set-tasks)')
-    .option('--summary <text>', 'Plan change summary / report (set-tasks, complete)')
+    .option('--summary <text>', 'One plain sentence of what approving starts, no implementation jargon (propose); or plan change summary (set-tasks)')
     .option('--report <text>', 'Acceptance report (complete)')
     .option('--evidence <ref>', 'Evidence link or screenshot path, repeatable (complete)')
     .option('--thread <id>', 'Thread TH-n / id (link)')

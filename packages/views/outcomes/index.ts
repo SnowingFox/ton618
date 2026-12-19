@@ -1,4 +1,5 @@
 export { CaptainsPage, CaptainsCanvas, OutcomesBoard, type CaptainsTab } from "./captains-page";
+export { ApproveGoalCard, OutcomeActionCard, PendingOutcomeApprovalCard } from "./outcome-action-card";
 export { OutcomeCard, OutcomeCardSkeleton, StatusDot } from "./outcome-card";
 export { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 export {

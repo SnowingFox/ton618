@@ -8,6 +8,7 @@ import {
   formatOutcomeLine,
   formatOutcomeShow,
   parseBudget,
+  parseBudgetTiers,
   parseAfterSpecs,
   parseKind,
   parseTaskSpec,
@@ -63,6 +64,23 @@ describe('parsing', () => {
     expect(parseBudget('240+8/mo')).toEqual({ oneTimeUsd: 240, recurringUsd: 8, recurringPeriod: 'monthly' });
     expect(parseBudget('$120 + 20/wk')).toEqual({ oneTimeUsd: 120, recurringUsd: 20, recurringPeriod: 'weekly' });
     expect(() => parseBudget('lots')).toThrow();
+  });
+  test('budget tiers specs (TON-226)', () => {
+    expect(parseBudgetTiers('15:Pilot wave,45:Full sweep:suggested,120:Sweep plus follow-up', undefined)).toEqual([
+      { oneTimeUsd: 15, label: 'Pilot wave' },
+      { oneTimeUsd: 45, label: 'Full sweep', suggested: true },
+      { oneTimeUsd: 120, label: 'Sweep plus follow-up' },
+    ]);
+    expect(parseBudgetTiers(undefined, ['20:Pilot', '*60+8/mo:Full', '150:Extended'])).toEqual([
+      { oneTimeUsd: 20, label: 'Pilot' },
+      { oneTimeUsd: 60, recurringUsd: 8, recurringPeriod: 'monthly', label: 'Full', suggested: true },
+      { oneTimeUsd: 150, label: 'Extended' },
+    ]);
+    expect(parseBudgetTiers('[{"oneTimeUsd":10,"label":"Small"},{"oneTimeUsd":30,"label":"Med","suggested":true}]', undefined)).toEqual([
+      { oneTimeUsd: 10, label: 'Small' },
+      { oneTimeUsd: 30, label: 'Med', suggested: true },
+    ]);
+    expect(() => parseBudgetTiers('10:A,20:B,30:C,40:D', undefined)).toThrow('at most 3 tiers');
   });
   test('goal kinds', () => {
     expect(parseKind('one-time')).toBe('one_time');
@@ -143,8 +161,61 @@ describe('ton outcomes', () => {
       metric: 'PR required-CI p90', unit: 'min', direction: 'lower', baseline: 7.9, target: 5, cadence: 'daily',
       budgetOneTimeUsd: 240, budgetRecurringUsd: 8, budgetRecurringPeriod: 'monthly',
     });
-    expect(stripAnsi(output.stdout)).toContain('Proposed OC-1: a Track goal / Dismiss card is in the chat');
+    expect(stripAnsi(output.stdout)).toContain('Proposed OC-1: an Approve goal card is in the chat');
     expect(post?.body).not.toHaveProperty('kind'); // the server defaults to one-time
+  });
+
+  test('propose sends budget tiers, machine, models, proof and summary in one call; approve hits /approve (TON-226)', async () => {
+    const { runtime, requests } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'POST' && path === '/api/outcomes') return { status: 201, body: { ...OUTCOME, status: 'proposed', budget: { ...OUTCOME.budget, approved: false } } };
+        if (method === 'POST' && path === '/api/outcomes/OC-1/approve') return { status: 200, body: OUTCOME };
+        return { status: 404, body: { message: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    expect(
+      await runCli(
+        [
+          'node', 'ton', 'outcomes', 'propose',
+          '--title', 'Tests for 6 untested Go packages',
+          '--metric', 'Go packages with tests',
+          '--unit', 'packages',
+          '--direction', 'higher',
+          '--baseline', '42',
+          '--target', '48',
+          '--summary', '6 packages lack tests; one crew thread per package.',
+          '--budget-tiers', '15:Pilot wave,45:Full sweep:suggested,120:Sweep plus follow-up',
+          '--machine', 'cloud:medium',
+          '--models', 'Opus 5.5, Gemini 4 Neon',
+          '--proof', 'go list ./... TestGoFiles non-empty and make test-go passes',
+          '--ai',
+        ],
+        '/repo',
+        runtime
+      )
+    ).toBe(0);
+    expect(requests.find((r) => r.method === 'POST' && r.path === '/api/outcomes')?.body).toMatchObject({
+      title: 'Tests for 6 untested Go packages',
+      metric: 'Go packages with tests',
+      baseline: 42,
+      target: 48,
+      summary: '6 packages lack tests; one crew thread per package.',
+      machine: 'cloud:medium',
+      models: 'Opus 5.5, Gemini 4 Neon',
+      proof: 'go list ./... TestGoFiles non-empty and make test-go passes',
+      budgetTiers: [
+        { oneTimeUsd: 15, label: 'Pilot wave' },
+        { oneTimeUsd: 45, label: 'Full sweep', suggested: true },
+        { oneTimeUsd: 120, label: 'Sweep plus follow-up' },
+      ],
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', 'approve', 'OC-1', '--tier', '2', '--machine', 'cloud:large', '--ai'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/api/outcomes/OC-1/approve',
+      body: { tierIndex: 1, machine: 'cloud:large' },
+    });
   });
 
   test('--kind one-time|ongoing on propose and update', async () => {
