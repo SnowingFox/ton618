@@ -285,6 +285,7 @@ export const queryKeys = {
       ["admin", "gateway", q.apiKeyId ?? "", q.limit ?? 0] as const,
     audit: (q: AuditLogQuery) =>
       ["admin", "audit", q.action ?? "", q.limit ?? 0] as const,
+    storage: () => ["admin", "storage"] as const,
   },
   bots: {
     soul: (botId: string) => ["bots", botId, "soul"] as const,

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -45,9 +46,10 @@ type Config struct {
 	TelemetryDatabaseURL   string // TON618_TELEMETRY_DATABASE_URL: default <DatabaseURL db>_telemetry
 	TelemetryOTLPEndpoint  string // TON618_OTLP_ENDPOINT: optional OTLP/HTTP export in addition to PG
 	TelemetryRetentionDays int    // TON618_TELEMETRY_RETENTION_DAYS (default 30)
-	BlobDriver             string // TON618_BLOB_DRIVER: local (default) | r2
-	BlobDir                string // TON618_BLOB_DIR: local blob root (default ~/.ton618/blobs)
+	BlobDriver             string // TON618_STORAGE_DRIVER (fallback TON618_BLOB_DRIVER): local (default) | s3
+	BlobDir                string // TON618_STORAGE_LOCAL_DIR (fallback TON618_BLOB_DIR): local blob root (default ~/.ton618/blobs)
 	R2                     R2Config
+	Storage                StorageConfig
 	Machines               MachinesConfig
 	Cloudflare             CloudflareConfig
 	OfficialGateway        OfficialGatewayConfig
@@ -277,13 +279,129 @@ const (
 	LocalTrustLoopback = "loopback"
 )
 
-// R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
+// R2Config configures the Cloudflare R2 (S3-compatible) blob driver (legacy view; prefer Storage.S3).
 type R2Config struct {
 	AccountID       string // TON618_R2_ACCOUNT_ID
 	AccessKeyID     string // TON618_R2_ACCESS_KEY_ID
 	SecretAccessKey string // TON618_R2_SECRET_ACCESS_KEY
 	Bucket          string // TON618_R2_BUCKET
 	Endpoint        string // TON618_R2_ENDPOINT (override, e.g. a local MinIO)
+}
+
+// StorageConfig configures the unified object storage provider used by attachments,
+// portable checkpoints, and Captain Drive (TON-221).
+type StorageConfig struct {
+	Driver          string        // TON618_STORAGE_DRIVER (fallback: TON618_BLOB_DRIVER): local (default) | s3
+	LocalDir        string        // TON618_STORAGE_LOCAL_DIR (fallback: TON618_BLOB_DIR, default ~/.ton618/blobs)
+	S3              S3StorageConfig
+	PresignTTL      time.Duration // TON618_STORAGE_PRESIGN_TTL (default 5m)
+	PresignRedirect bool          // TON618_STORAGE_PRESIGN_REDIRECT (default false)
+}
+
+// S3StorageConfig configures the S3-compatible storage driver (Cloudflare R2, AWS S3, MinIO, etc.).
+// Credentials are read exclusively from TON618_* env vars (stripped from spawned agent environments).
+type S3StorageConfig struct {
+	Endpoint        string // TON618_STORAGE_S3_ENDPOINT | TON618_S3_ENDPOINT | TON618_R2_ENDPOINT
+	Region          string // TON618_STORAGE_S3_REGION | TON618_S3_REGION | TON618_R2_REGION
+	Bucket          string // TON618_STORAGE_S3_BUCKET | TON618_S3_BUCKET | TON618_R2_BUCKET
+	KeyPrefix       string // TON618_STORAGE_S3_PREFIX | TON618_S3_PREFIX | TON618_R2_PREFIX
+	AccessKeyID     string // TON618_STORAGE_S3_ACCESS_KEY_ID | TON618_S3_ACCESS_KEY_ID | TON618_R2_ACCESS_KEY_ID
+	SecretAccessKey string // TON618_STORAGE_S3_SECRET_ACCESS_KEY | TON618_S3_SECRET_ACCESS_KEY | TON618_R2_SECRET_ACCESS_KEY
+	SessionToken    string // TON618_STORAGE_S3_SESSION_TOKEN | TON618_S3_SESSION_TOKEN | TON618_R2_SESSION_TOKEN
+	ForcePathStyle  bool   // TON618_STORAGE_S3_FORCE_PATH_STYLE | TON618_S3_FORCE_PATH_STYLE (default true for R2/custom endpoint)
+	PartSizeBytes   int64  // TON618_STORAGE_S3_PART_SIZE_MB (default 8 MiB, min 5 MiB)
+	AccountID       string // TON618_R2_ACCOUNT_ID (derives https://<account>.r2.cloudflarestorage.com when Endpoint is empty)
+}
+
+// LoadStorageConfig reads TON618_STORAGE_* with TON618_BLOB_*, TON618_S3_*, and TON618_R2_*
+// fallbacks through getenv (os.Getenv in Load; tests inject their own).
+func LoadStorageConfig(getenv func(string) string) StorageConfig {
+	first := func(keys ...string) string {
+		for _, k := range keys {
+			if v := strings.TrimSpace(getenv(k)); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+
+	driver := strings.ToLower(first("TON618_STORAGE_DRIVER", "TON618_BLOB_DRIVER"))
+	if driver == "" {
+		driver = "local"
+	}
+	localDir := first("TON618_STORAGE_LOCAL_DIR", "TON618_BLOB_DIR")
+	if localDir == "" {
+		localDir = "~/.ton618/blobs"
+	}
+	localDir = ExpandHome(localDir)
+
+	accountID := first("TON618_R2_ACCOUNT_ID")
+	endpoint := first("TON618_STORAGE_S3_ENDPOINT", "TON618_S3_ENDPOINT", "TON618_R2_ENDPOINT")
+	region := first("TON618_STORAGE_S3_REGION", "TON618_S3_REGION", "TON618_R2_REGION")
+	bucket := first("TON618_STORAGE_S3_BUCKET", "TON618_S3_BUCKET", "TON618_R2_BUCKET")
+	keyPrefix := first("TON618_STORAGE_S3_PREFIX", "TON618_S3_PREFIX", "TON618_R2_PREFIX")
+	accessKeyID := first("TON618_STORAGE_S3_ACCESS_KEY_ID", "TON618_S3_ACCESS_KEY_ID", "TON618_R2_ACCESS_KEY_ID")
+	secretAccessKey := first("TON618_STORAGE_S3_SECRET_ACCESS_KEY", "TON618_S3_SECRET_ACCESS_KEY", "TON618_R2_SECRET_ACCESS_KEY")
+	sessionToken := first("TON618_STORAGE_S3_SESSION_TOKEN", "TON618_S3_SESSION_TOKEN", "TON618_R2_SESSION_TOKEN")
+
+	// Default ForcePathStyle: true for Cloudflare R2 and custom S3-compatible endpoints;
+	// false for standard AWS S3 (virtual-host style). Explicit env overrides either way.
+	defaultPathStyle := accountID != "" || (endpoint != "" && !strings.Contains(strings.ToLower(endpoint), ".amazonaws.com"))
+	forcePathStyle := defaultPathStyle
+	if raw := first("TON618_STORAGE_S3_FORCE_PATH_STYLE", "TON618_S3_FORCE_PATH_STYLE"); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			forcePathStyle = b
+		}
+	}
+
+	partSizeBytes := int64(8 * 1024 * 1024)
+	if raw := first("TON618_STORAGE_S3_PART_SIZE_MB"); raw != "" {
+		if mb, err := strconv.Atoi(raw); err == nil && mb > 0 {
+			if mb < 5 {
+				mb = 5
+			}
+			partSizeBytes = int64(mb) * 1024 * 1024
+		}
+	}
+
+	presignTTL := 5 * time.Minute
+	if raw := first("TON618_STORAGE_PRESIGN_TTL"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			if d < time.Second {
+				d = time.Second
+			}
+			if d > time.Hour {
+				d = time.Hour
+			}
+			presignTTL = d
+		}
+	}
+
+	presignRedirect := false
+	if raw := first("TON618_STORAGE_PRESIGN_REDIRECT"); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			presignRedirect = b
+		}
+	}
+
+	return StorageConfig{
+		Driver:          driver,
+		LocalDir:        localDir,
+		PresignTTL:      presignTTL,
+		PresignRedirect: presignRedirect,
+		S3: S3StorageConfig{
+			Endpoint:        endpoint,
+			Region:          region,
+			Bucket:          bucket,
+			KeyPrefix:       keyPrefix,
+			AccessKeyID:     accessKeyID,
+			SecretAccessKey: secretAccessKey,
+			SessionToken:    sessionToken,
+			ForcePathStyle:  forcePathStyle,
+			PartSizeBytes:   partSizeBytes,
+			AccountID:       accountID,
+		},
+	}
 }
 
 // MachinesConfig configures the machine control plane.
@@ -401,8 +519,9 @@ func Load() Config {
 	cfg.TelemetryDatabaseURL = strings.TrimSpace(os.Getenv("TON618_TELEMETRY_DATABASE_URL"))
 	cfg.TelemetryOTLPEndpoint = strings.TrimSpace(os.Getenv("TON618_OTLP_ENDPOINT"))
 	cfg.TelemetryRetentionDays = envInt("TON618_TELEMETRY_RETENTION_DAYS", 30)
-	cfg.BlobDriver = envOr("TON618_BLOB_DRIVER", "local")
-	cfg.BlobDir = ExpandHome(envOr("TON618_BLOB_DIR", "~/.ton618/blobs"))
+	cfg.Storage = LoadStorageConfig(os.Getenv)
+	cfg.BlobDriver = cfg.Storage.Driver
+	cfg.BlobDir = cfg.Storage.LocalDir
 	cfg.R2 = R2Config{
 		AccountID:       strings.TrimSpace(os.Getenv("TON618_R2_ACCOUNT_ID")),
 		AccessKeyID:     strings.TrimSpace(os.Getenv("TON618_R2_ACCESS_KEY_ID")),
