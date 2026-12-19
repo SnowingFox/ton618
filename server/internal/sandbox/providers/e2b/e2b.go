@@ -654,8 +654,15 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 // when the caller has no inventory of sibling tags.
 func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string) error {
 	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
 	name, tag, _ := strings.Cut(ref, ":")
-	if name != "" && tag != "" && !strings.EqualFold(tag, "default") {
+	name, tag = strings.TrimSpace(name), strings.TrimSpace(tag)
+	if name == "" {
+		return nil
+	}
+	if tag != "" && !strings.EqualFold(tag, "default") {
 		err := d.deleteTag(ctx, meta, name, tag)
 		if !errors.Is(err, sandbox.ErrUnsupported) && !isRouteMissing(err, name) {
 			return err
@@ -668,12 +675,16 @@ func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref 
 // this template, even an endpoint without tag deletion must never fall back to deleting it.
 func (d *Driver) DeleteReleasedSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string, shared bool) error {
 	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
 	if !shared {
 		return d.deleteTemplate(ctx, meta, ref)
 	}
 	name, tag, _ := strings.Cut(ref, ":")
+	name, tag = strings.TrimSpace(name), strings.TrimSpace(tag)
 	if name == "" {
-		return d.deleteTemplate(ctx, meta, ref)
+		return nil
 	}
 	if tag == "" {
 		tag = "default"
@@ -693,8 +704,11 @@ func (d *Driver) deleteTag(ctx context.Context, meta sandbox.CallMeta, name, tag
 func (d *Driver) deleteTemplate(ctx context.Context, meta sandbox.CallMeta, ref string) error {
 	// DELETE /templates/{templateID} takes the template id or alias without :tag.
 	target := strings.TrimSpace(ref)
-	if name, _, found := strings.Cut(target, ":"); found && name != "" {
-		target = name
+	if name, _, found := strings.Cut(target, ":"); found {
+		target = strings.TrimSpace(name)
+	}
+	if target == "" {
+		return nil
 	}
 	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(target), nil, nil, "", nil)
 	if errors.Is(err, sandbox.ErrNotFound) {

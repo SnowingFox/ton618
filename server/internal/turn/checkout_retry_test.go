@@ -81,6 +81,7 @@ func TestTransientGitError(t *testing.T) {
 		{"fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 504", true},
 		{"fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 520", true},
 		{"HTTP 502 Bad Gateway: upstream node not found", true},
+		{"fatal: unable to access 'https://github.com/acme/my-repository.git/': HTTP 502 Bad Gateway: upstream node not found", true},
 		{"HTTP/2 503 Service Unavailable", true},
 		{"HTTP/1.1 520 Origin Error", true},
 		{"error: RPC failed; curl 18 transfer closed with outstanding read data remaining", true},

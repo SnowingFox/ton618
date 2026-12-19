@@ -251,24 +251,41 @@ func TestCloneRepoWithProgressBufferedTimeoutReturnsErrCloneTimeout(t *testing.T
 	}
 }
 
-type targetTimeoutBuffered struct{ ExecutionTarget }
+type targetTimeoutBuffered struct {
+	ExecutionTarget
+	delay time.Duration
+}
 
 func (targetTimeoutBuffered) ExecStream(context.Context, ExecRequest) (*StreamProcess, error) {
 	return nil, errors.New("streaming unsupported")
 }
 
-func (targetTimeoutBuffered) ExecOnce(context.Context, ExecRequest) (*ExecResult, error) {
+func (t targetTimeoutBuffered) ExecOnce(context.Context, ExecRequest) (*ExecResult, error) {
+	if t.delay > 0 {
+		time.Sleep(t.delay)
+	}
 	return nil, fmt.Errorf("remote exec failed: %w", context.DeadlineExceeded)
 }
 
 func TestCloneRepoWithProgressTargetDeadlineReturnsErrCloneTimeout(t *testing.T) {
-	_, err := CloneRepoWithProgress(context.Background(), targetTimeoutBuffered{}, CloneRequest{
+	// A target deadline firing right at the clone budget wraps ErrCloneTimeout (not retried).
+	_, err := CloneRepoWithProgress(context.Background(), targetTimeoutBuffered{delay: 25 * time.Millisecond}, CloneRequest{
+		RepoURL: "https://github.com/acme/web.git",
+		Dest:    "/workspace/web",
+		Timeout: 25 * time.Millisecond,
+	}, nil)
+	if !errors.Is(err, ErrCloneTimeout) {
+		t.Fatalf("full-budget err = %v, want ErrCloneTimeout", err)
+	}
+	// A short transport deadline well below the clone budget must NOT be wrapped as ErrCloneTimeout
+	// so transient transport timeouts remain retryable.
+	_, err = CloneRepoWithProgress(context.Background(), targetTimeoutBuffered{}, CloneRequest{
 		RepoURL: "https://github.com/acme/web.git",
 		Dest:    "/workspace/web",
 		Timeout: time.Minute,
 	}, nil)
-	if !errors.Is(err, ErrCloneTimeout) {
-		t.Fatalf("err = %v, want ErrCloneTimeout", err)
+	if err == nil || errors.Is(err, ErrCloneTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("short-deadline err = %v, want non-ErrCloneTimeout DeadlineExceeded", err)
 	}
 }
 

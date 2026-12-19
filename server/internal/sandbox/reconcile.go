@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -445,6 +446,7 @@ func errString(err error) string {
 // A missing service or driver is not a confirmed provider delete. Keep the obligation until
 // the service recovers. A ref still owned by any branch is not ours to delete.
 func (s *Service) deleteSnapshotAt(ctx context.Context, serviceID, ref string) error {
+	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil
 	}

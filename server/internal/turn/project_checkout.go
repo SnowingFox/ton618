@@ -40,7 +40,7 @@ var checkoutRetryBackoff = 2 * time.Second
 var (
 	reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|unexpected eof|unexpected disconnect|connection reset|reset by peer|broken pipe|timed out|deadline exceeded|transfer closed|recv failure|empty reply from server|http/2 stream .* not closed cleanly|gnutls recv error|openssl ssl_read|(?:returned error:|http(?:/[0-9.]+)?)\s+5\d\d\b`)
 	reClientHTTP   = regexp.MustCompile(`(?i)(?:returned error:|http(?:/[0-9.]+)?)\s+4\d\d\b`)
-	reRepoNotFound = regexp.MustCompile(`(?i)repository not found|repository .* not found|does not appear to be a git repository|not found in upstream|returned error:\s*404\b`)
+	reRepoNotFound = regexp.MustCompile(`(?i)repository not found|repository\s+'[^']+'\s+not found|does not appear to be a git repository|remote branch\s+\S+\s+not found in upstream|returned error:\s*404\b`)
 	reHostKey      = regexp.MustCompile(`(?i)host key verification failed`)
 )
 

@@ -1270,8 +1270,9 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 	status := string(protocol.CloudSnapshotFailed)
 	if r.OK {
 		status = string(protocol.CloudSnapshotReady)
-		if oldRef != "" && !(oldRef == r.SnapshotRef && oldService == r.ServiceID) {
-			pend = append(pend, CloudSnapshotDelete{ServiceID: oldService, Ref: oldRef})
+		r.SnapshotRef = strings.TrimSpace(r.SnapshotRef)
+		if old := strings.TrimSpace(oldRef); old != "" && !(canonicalSnapshotRef(old) == canonicalSnapshotRef(r.SnapshotRef) && oldService == r.ServiceID) {
+			pend = append(pend, CloudSnapshotDelete{ServiceID: oldService, Ref: old})
 		}
 	}
 	pendJSON := marshalDeletes(pend)
@@ -1433,6 +1434,20 @@ func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, service
 	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref)
 		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id, attempts = 0, last_error = ''`, workspaceID, serviceID, ref)
 	return err
+}
+
+// canonicalSnapshotRef normalizes a provider snapshot ref: trimmed, lowercased, and with an
+// omitted or empty tag treated as ":default" (matching sqlCanonicalSnapshotRef).
+func canonicalSnapshotRef(ref string) string {
+	s := strings.ToLower(strings.TrimSpace(ref))
+	if s == "" {
+		return ""
+	}
+	name, tag, found := strings.Cut(s, ":")
+	if !found || tag == "" {
+		return strings.TrimSpace(name) + ":default"
+	}
+	return s
 }
 
 // sqlCanonicalSnapshotRef normalizes a provider snapshot ref in SQL: trimmed, lowercased, and

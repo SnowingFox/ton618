@@ -133,19 +133,32 @@ trap 'cleanup; exit 129' HUP
 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$tmp/repo" >/dev/null || exit $?
 lk="${dest}.ton618-lock"
 i=0
-while ! mkdir -- "$lk" 2>/dev/null; do
+while :; do
+  if mkdir -- "$lk" 2>/dev/null; then
+    lock="$lk"
+    break
+  fi
   if [ -e "$dest/.git" ]; then
     cd -- "$dest" && pwd -P
     exit 0
   fi
+  if [ ! -e "$lk" ]; then
+    # mkdir failed for a reason other than EEXIST (e.g. ENOSPC/EACCES): surface real stderr.
+    mkdir -- "$lk" || exit $?
+    lock="$lk"
+    break
+  fi
+  if find "$lk" -maxdepth 0 -mmin +1 2>/dev/null | grep -q .; then
+    rmdir -- "$lk" 2>/dev/null || true
+    continue
+  fi
   i=$((i + 1))
   if [ "$i" -ge 50 ]; then
-    echo "timed out waiting to publish clone at $dest" >&2
+    echo "could not acquire publish lock for $dest" >&2
     exit 2
   fi
   sleep 0.1 2>/dev/null || sleep 1
 done
-lock="$lk"
 if [ -e "$dest/.git" ]; then
   cd -- "$dest" && pwd -P
   exit 0
@@ -187,14 +200,35 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	if token != "" {
 		stdin = []byte(token + "\n")
 	}
+	started := time.Now()
+	hitCloneBudget := func(err error) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if cctx.Err() != nil {
+			return true
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			grace := min(time.Second, req.Timeout/10)
+			return time.Since(started) >= req.Timeout-grace
+		}
+		return false
+	}
+
 	proc, err := t.ExecStream(cctx, ExecRequest{Command: script, Shell: true, Timeout: req.Timeout})
 	if err != nil || proc == nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if cctx.Err() != nil {
+			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
+		}
 		// No streaming on this target: one buffered exec, no progress.
 		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
 		if err == nil && res != nil && res.ExitCode == 0 {
 			return cloneResult(res, nil, "", req.Dest)
 		}
-		if ctx.Err() == nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
+		if hitCloneBudget(err) {
 			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 		}
 		return cloneResult(res, err, "", req.Dest)
@@ -246,7 +280,7 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	if waitErr == nil {
 		return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
 	}
-	if ctx.Err() == nil && (cctx.Err() != nil || errors.Is(waitErr, context.DeadlineExceeded)) {
+	if hitCloneBudget(waitErr) {
 		return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 	}
 	msg := strings.TrimSpace(strings.Join(tail, "\n"))
