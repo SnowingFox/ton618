@@ -8,7 +8,6 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Cloud,
-  Compass,
   FolderGit2,
   FolderTree,
   GitBranch,
@@ -20,9 +19,7 @@ import {
   Pin,
   PinOff,
   Plus,
-  Radar,
   Search,
-  Server,
   Settings,
   Trash2,
   Users,
@@ -84,7 +81,6 @@ import {
   toast,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
-import { SidebarWorkstreamsSection } from "../workstreams/workstream-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
@@ -95,6 +91,7 @@ import { usePinnedProjects } from "../projects/project-ui";
 import { PullRequestBadge } from "../git/pr-badge";
 import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
+import { SIDEBAR_PRIMARY_NAV } from "./sidebar-primary-nav";
 import { CreateWorkspaceDialog, SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
 import { SidebarSetupCard } from "../setup/setup-checklist";
@@ -112,36 +109,6 @@ import {
 
 import { SIDEBAR_ALL_THREADS_PARAMS, SIDEBAR_MY_THREADS_PARAMS } from "./sidebar-params";
 export { SIDEBAR_ALL_THREADS_PARAMS, SIDEBAR_MY_THREADS_PARAMS };
-
-interface SidebarNavItem {
-  to: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  match: (pathname: string) => boolean;
-}
-
-// The pages used every day (TON-161). Threads, Issues and Projects are small icons in the
-// bottom row (SidebarFooterNav); Captains have their own section under the nav.
-const NAV_ITEMS: readonly SidebarNavItem[] = [
-  {
-    to: "/devices",
-    label: "Devices",
-    icon: Server,
-    match: (p) => p.startsWith("/devices") || p.startsWith("/machines") || p.startsWith("/devboxes"),
-  },
-  {
-    to: "/fleet",
-    label: "Fleet",
-    icon: Radar,
-    match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/captains",
-    label: "Captains",
-    icon: Compass,
-    match: (p) => p === "/captains" || p.startsWith("/captains/outcomes") || p.startsWith("/captains/automations"),
-  },
-];
 
 interface ThreadRowProps {
   thread: Thread;
@@ -1235,7 +1202,7 @@ export function MainSidebar({
 
       {/* Navigation Links */}
       <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2 pb-2.5">
-        {NAV_ITEMS.map((item) => {
+        {SIDEBAR_PRIMARY_NAV.map((item) => {
           const Icon = item.icon;
           const active = item.match(nav.pathname);
           const badge = item.to === "/fleet" ? fleetBadge : null;
@@ -1276,10 +1243,6 @@ export function MainSidebar({
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
-        <SectionErrorBoundary>
-          <SidebarWorkstreamsSection threads={threads} onNavigate={onCloseMobile} />
-        </SectionErrorBoundary>
-
         {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
             the order of ids: live status updates never measure anything. */}
         <FlipGroup signature={sidebarFlipSignature} className="flex flex-col gap-3">

@@ -76,6 +76,7 @@ export {
 export {
   NewWorkstreamDialogHost,
   SidebarWorkstreamsSection,
+  WorkstreamsPage,
   WorkstreamOverviewHeader,
   openNewWorkstreamDialog,
   registerWorkstreamChatCard,

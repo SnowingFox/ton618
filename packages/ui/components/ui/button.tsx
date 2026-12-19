@@ -33,10 +33,10 @@ const OUTLINE =
 const buttonVariants = cva(
   [
     "ton-button group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-transparent bg-clip-padding font-medium whitespace-nowrap outline-none select-none",
-    "active:not-aria-[haspopup]:scale-[.97] active:not-aria-[haspopup]:brightness-97",
+    "active:not-aria-[haspopup]:scale-[.97] active:not-aria-[haspopup]:brightness-97 active:shadow-none",
     "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55",
     "data-[loading=true]:cursor-wait data-[loading=true]:active:scale-100 data-[loading=true]:active:brightness-100",
-    "motion-reduce:active:not-aria-[haspopup]:scale-100",
+    "motion-reduce:active:not-aria-[haspopup]:scale-100 motion-reduce:transition-none",
     "aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20",
     "pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-sm)",
@@ -68,7 +68,7 @@ const buttonVariants = cva(
       /** Corner shape: pill by default. `square` is available for rare legacy compact controls. */
       shape: {
         default: "",
-        pill: "rounded-full px-3.5 md:px-3.5",
+        pill: "rounded-full",
         square: "rounded-(--radius-button)",
       },
       size: {
@@ -145,7 +145,7 @@ function Button({
       data-intent={intent === "danger" ? "danger" : undefined}
       data-variant={variant ?? "default"}
       aria-busy={loading || undefined}
-      className={cn(buttonVariants({ variant, size, shape, className }))}
+      className={cn(buttonVariants({ variant, size, shape, className }), shape === "pill" && size === "sm" ? "px-3.5 md:px-3.5" : undefined)}
       {...props}
     >
       {renderedChildren}

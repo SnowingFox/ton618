@@ -1,10 +1,9 @@
 import * as React from "react";
-import { Cloud, LogOut, MoreHorizontal, Pencil, UserMinus, UserPlus } from "lucide-react";
+import { LogOut, MoreHorizontal, UserMinus, UserPlus } from "lucide-react";
 import {
   useAuthMe,
   useLeaveWorkstream,
   useSetWorkstreamMembers,
-  useUpdateWorkstreamGoal,
   useWorkspaceMembers,
   useWorkstream,
   type WorkstreamDetail,
@@ -16,13 +15,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  IconButton,
   LarkLogo,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Skeleton,
   cn,
-  fieldFocus,
   toast,
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
@@ -31,7 +30,7 @@ import { useNavigation } from "../navigation";
 import { MemberSearchList } from "./workstream-members";
 
 /**
- * A workstream's Overview header (TON-228): its goal, the people in it and its Drive, above the
+ * A workstream's Overview header (TON-228): the people in it and its Drive, above the
  * captain's work in progress (crew, flows, PRs) that BotOverview draws below.
  */
 
@@ -98,118 +97,10 @@ export function WorkstreamOverviewHeader({
   const Chat = chatCard;
   return (
     <div data-slot="workstream-overview" className="flex flex-col gap-3">
-      <GoalCard ws={ws} />
       <PeopleCard ws={ws} />
       {Drive && <Drive captainId={ws.id} onOpenDrive={onOpenDrive} />}
       {ws.chat?.available && (Chat ? <Chat workstream={ws} /> : <ChatGroupPlaceholder ws={ws} />)}
     </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Goal                                                                        */
-/* -------------------------------------------------------------------------- */
-
-function GoalCard({ ws }: { ws: WorkstreamDetail }) {
-  const [expanded, setExpanded] = React.useState(false);
-  const [editing, setEditing] = React.useState(false);
-  const [draft, setDraft] = React.useState(ws.goal ?? "");
-  const update = useUpdateWorkstreamGoal();
-  const goal = (ws.goal ?? "").trim();
-  const long = goal.length > 220 || goal.split("\n").length > 3;
-
-  const save = () => {
-    const next = draft.trim();
-    if (!next || next === goal) {
-      setEditing(false);
-      return;
-    }
-    update.mutate(
-      { id: ws.id, goal: next },
-      {
-        onSuccess: () => setEditing(false),
-        onError: (err) => toast.error(err.message || "Could not save the goal"),
-      },
-    );
-  };
-
-  return (
-    <section data-section="workstream-goal" className={CARD}>
-      <CardHead
-        title="Goal"
-        right={
-          <span className="flex items-center gap-1.5 text-micro text-muted-foreground-3">
-            <Cloud className="size-3" aria-hidden="true" />
-            Cloud
-            {!editing && (
-              <button
-                type="button"
-                aria-label="Edit goal"
-                onClick={() => {
-                  setDraft(ws.goal ?? "");
-                  setEditing(true);
-                }}
-                className="ml-0.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                <Pencil className="size-3" />
-              </button>
-            )}
-          </span>
-        }
-      />
-      {editing ? (
-        <div className="flex flex-col gap-2">
-          <textarea
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                save();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setEditing(false);
-              }
-            }}
-            rows={4}
-            aria-label="Goal"
-            className={cn(
-              "w-full resize-y rounded-lg border-[0.5px] border-border-2 bg-transparent px-2.5 py-2 text-caption leading-relaxed text-foreground outline-none",
-              fieldFocus,
-            )}
-          />
-          <div className="flex justify-end gap-1.5">
-            <Button type="button" variant="ghost" size="xs" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-            <Button type="button" variant="outline" size="xs" disabled={update.isPending || !draft.trim()} onClick={save}>
-              {update.isPending ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <p
-            className={cn(
-              "whitespace-pre-wrap break-words text-caption leading-relaxed text-foreground/90",
-              !expanded && "line-clamp-3",
-            )}
-          >
-            {(expanded ? goal : goal.replace(/\n{2,}/g, "\n")) || <span className="text-muted-foreground-3">No goal yet</span>}
-          </p>
-          {long && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="-ml-1 w-fit cursor-pointer rounded-sm px-1 text-micro text-muted-foreground-2 transition-colors hover:text-foreground"
-            >
-              {expanded ? "Show less" : "Show all"}
-            </button>
-          )}
-        </>
-      )}
-    </section>
   );
 }
 
@@ -324,10 +215,12 @@ function MemberRow({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <button
+              <IconButton
                 type="button"
-                aria-label={`Options for ${member.name}`}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 transition-opacity duration-150 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/member:opacity-100 data-[popup-open]:opacity-100"
+                size="icon-xs"
+                variant="ghost"
+                label={`Options for ${member.name}`}
+                className="size-6 rounded-md text-muted-foreground-3 opacity-0 transition-opacity duration-150 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/member:opacity-100 data-[popup-open]:opacity-100"
               />
             }
           >

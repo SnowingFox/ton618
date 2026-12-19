@@ -16,6 +16,8 @@ export interface WorkstreamConfig {
   goal?: string;
   /** The template it was created from ("custom" for now). */
   template?: string;
+  /** Selected runtime for new workstreams. Empty keeps legacy Cloud behavior. */
+  runOn?: "cloud" | "target";
 }
 
 /** A member's message waiting for another member's turn to end. */
@@ -92,6 +94,9 @@ export interface CreateWorkstreamInput {
     routeId?: string;
     effort?: string;
   };
+  targetId?: string;
+  machineId?: string;
+  runOn?: "cloud" | "target";
 }
 
 /** A send to a workstream while another member's turn runs: it waits (202 `{queued}`). */

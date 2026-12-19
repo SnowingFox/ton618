@@ -1,4 +1,5 @@
 export { SidebarWorkstreamsSection } from "./workstream-sidebar-section";
+export { WorkstreamsPage } from "./workstreams-page";
 export { NewWorkstreamDialogHost, NewWorkstreamForm } from "./new-workstream-dialog";
 export { openNewWorkstreamDialog, closeNewWorkstreamDialog } from "./workstream-dialog-store";
 export {

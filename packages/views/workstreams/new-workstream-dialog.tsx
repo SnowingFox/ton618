@@ -1,16 +1,19 @@
 import * as React from "react";
-import { Check, ChevronRight, Cloud, UserPlus, X } from "lucide-react";
+import { Check, ChevronRight, Cloud, Laptop, UserPlus, X } from "lucide-react";
 import {
   useAuthMe,
   useCloudConfig,
   useComposerStore,
   useCreateWorkstream,
+  useMachines,
   useProjects,
+  useTargets,
   useWorkspaceMembers,
   type CaptainAvatar as CaptainAvatarValue,
   type EffortLevel,
   type HarnessId,
   type WorkspaceMember,
+  type ExecutionTarget,
 } from "@ton618/core";
 import {
   Button,
@@ -19,12 +22,18 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  IconButton,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Switch,
   cn,
-  fieldFocus,
   toast,
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
@@ -36,7 +45,7 @@ import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { MemberSearchList } from "./workstream-members";
 
-const GOAL_MAX = 8000;
+const NO_PROJECT = "__no_project__";
 
 /** Mounted once in the shell; opened with `openNewWorkstreamDialog()`. */
 export function NewWorkstreamDialogHost(): React.JSX.Element {
@@ -54,8 +63,8 @@ export function NewWorkstreamDialogHost(): React.JSX.Element {
 }
 
 /**
- * New Workstream (TON-228): only the Custom template for now. One step: name + icon, the goal,
- * where it runs (Cloud, fixed), who's in it, and the models under Advanced.
+ * New Workstream (TON-228): only the Custom template for now. One step: name + icon, runtime,
+ * who's in it, and the models under Advanced.
  */
 export function NewWorkstreamForm(): React.JSX.Element {
   const nav = useNavigation();
@@ -65,14 +74,16 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const membersQuery = useWorkspaceMembers(workspaceId, { staleTime: 60_000 });
   const cloud = useCloudConfig();
   const projects = (useProjects().data ?? []).filter((p) => !p.archived);
+  const targets = useTargets().data ?? [];
+  const machines = useMachines().data ?? [];
   const composer = useComposerStore();
   const create = useCreateWorkstream();
 
   const [name, setName] = React.useState("");
-  const [goal, setGoal] = React.useState("");
+  const [runtime, setRuntime] = React.useState<"cloud" | string>("cloud");
   const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(null);
   const [memberIds, setMemberIds] = React.useState<string[]>([]);
-  const [projectId, setProjectId] = React.useState<string>("");
+  const [projectId, setProjectId] = React.useState<string>(NO_PROJECT);
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [harness, setHarness] = React.useState<HarnessId>(composer.harness);
   const [modelKey, setModelKey] = React.useState(composer.modelKey);
@@ -85,11 +96,12 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const advancedId = React.useId();
 
   const trimmedName = name.trim();
-  const trimmedGoal = goal.trim();
   const previewAvatar = avatar ?? defaultCaptainAvatar(trimmedName || "workstream");
   const cloudOn = cloud.data?.enabled ?? false;
   const cloudLoading = cloud.isLoading;
-  const canCreate = Boolean(trimmedName && trimmedGoal && cloudOn && !create.isPending);
+  const selectedMachine = runtime.startsWith("machine:") ? machines.find((machine) => machine.id === runtime.slice("machine:".length)) : undefined;
+  const selectedTarget = runtime.startsWith("target:") ? targets.find((target) => target.id === runtime.slice("target:".length)) : selectedMachine?.targetId ? targets.find((target) => target.id === selectedMachine.targetId) : undefined;
+  const canCreate = Boolean(trimmedName && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending);
 
   const others = React.useMemo(
     () => (membersQuery.data ?? []).filter((m) => m.userId !== viewerId),
@@ -108,22 +120,25 @@ export function NewWorkstreamForm(): React.JSX.Element {
       {
         name: trimmedName,
         avatar: previewAvatar,
-        goal: trimmedGoal,
+        // The server still needs an initial message. Seed it from the name while setup stays focused.
+        goal: trimmedName,
         template: "custom",
         memberUserIds: memberIds,
-        projectId: projectId || undefined,
+        projectId: projectId === NO_PROJECT ? undefined : projectId,
         harness,
         modelKey,
         routeId,
         effort,
         agentModel: sameForAgents ? undefined : { harness, modelKey: agentModelKey, routeId: agentRouteId, effort: agentEffort },
+        runOn: runtime === "cloud" ? "cloud" : "target",
+        targetId: runtime === "cloud" ? undefined : selectedTarget?.id,
+        machineId: selectedMachine?.id,
       },
       {
         onSuccess: (detail) => {
           closeNewWorkstreamDialog();
           nav.push(`/bots/${detail.id}`);
-          // Created, but the goal couldn't start (e.g. a model the cloud can't use): say why;
-          // the goal stays in the Overview to resend once fixed.
+          // Created, but the first turn couldn't start (for example, an unavailable model).
           if (detail.startError) toast.error(`Created, but it couldn't start: ${detail.startError}`);
         },
         onError: (err) => toast.error(err.message || "Could not create the workstream"),
@@ -134,7 +149,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
   return (
     <form onSubmit={submit} className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col max-sm:h-full max-sm:max-h-none">
       <DialogDescription className="sr-only">
-        Create a workstream: a shared captain that the people you invite chat with, running on Cloud machines.
+        Create a workstream: a shared captain that the people you invite chat with, running on your selected runtime.
       </DialogDescription>
       <div className="flex min-h-0 flex-1">
         {/* Left: a quiet dotted canvas with a live preview of the room */}
@@ -146,6 +161,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           youFallbackName={me.data?.name}
           youFallbackAvatar={me.data?.avatarUrl}
           members={chosen}
+          runtimeLabel={runtime === "cloud" ? "Cloud" : selectedMachine?.name ?? selectedTarget?.name ?? "Device"}
         />
 
         {/* Right: the form */}
@@ -174,62 +190,44 @@ export function NewWorkstreamForm(): React.JSX.Element {
             <div className="flex items-center gap-3">
               <AvatarEditor avatar={previewAvatar} name={trimmedName} onChange={setAvatar} size={44} />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <input
+                <Input
                   autoFocus
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Name this workstream"
                   aria-label="Workstream name"
                   maxLength={80}
-                  className="h-8 w-full bg-transparent text-[20px] font-medium tracking-[-0.015em] text-foreground outline-none placeholder:text-muted-foreground-3"
+                  className="h-8 w-full border-0 bg-transparent px-0 text-[20px] font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus-visible:ring-0"
                 />
-                <span className="text-micro text-muted-foreground-3">Custom · describe your own goal and set it up from scratch</span>
+                <span className="text-micro text-muted-foreground-3">Custom · set it up from scratch</span>
               </div>
             </div>
 
-            <Field label="Goal" hint="What it should get done: a requirement, a migration, something to own">
-              <textarea
-                value={goal}
-                onChange={(e) => setGoal(e.target.value.slice(0, GOAL_MAX))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-                rows={4}
-                aria-label="Goal"
-                placeholder="Move every account from Billing v1 to v2: map coupons, reconcile invoices, then retire v1."
-                className={cn(
-                  "min-h-[96px] w-full resize-y rounded-lg border-[0.5px] border-border-2 bg-transparent px-3 py-2 text-caption leading-relaxed text-foreground outline-none placeholder:text-muted-foreground-3",
-                  fieldFocus,
-                )}
-              />
-            </Field>
-
             <Field label="Where it runs">
-              <div className="flex h-9 items-center gap-2 rounded-lg border-[0.5px] border-border-2 bg-section/60 px-3">
-                <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" aria-hidden="true" />
-                <span className="text-caption font-medium text-foreground">Cloud</span>
-                <span className="ml-auto truncate text-micro text-muted-foreground-3">
-                  {cloudLoading ? "" : cloudOn ? "Its own machine; crew run in the cloud too" : "Cloud is off on this server"}
-                </span>
-              </div>
+              <Select value={runtime} onValueChange={(value) => value && setRuntime(value)}>
+                <SelectTrigger aria-label="Where it runs" className="w-full justify-start border-border-2 bg-section/60 px-3">
+                  <SelectValue>
+                    {runtime === "cloud" ? <span className="flex items-center gap-2"><Cloud className="size-3.5" />Cloud</span> : <span className="flex items-center gap-2"><Laptop className="size-3.5" />{selectedMachine?.name ?? selectedTarget?.name ?? "Device"}</span>}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cloud" disabled={!cloudOn}><span className="flex items-center gap-2"><Cloud className="size-3.5" />Cloud{!cloudOn ? " · unavailable" : ""}</span></SelectItem>
+                  {machines.filter((machine) => machine.state !== "deleted" && machine.state !== "deleting").map((machine) => <SelectItem key={machine.id} value={`machine:${machine.id}`}><span className="flex items-center gap-2"><Laptop className="size-3.5" />{machine.name}</span></SelectItem>)}
+                  {targets.filter((target) => !target.machineId && target.kind !== "cloud").map((target: ExecutionTarget) => <SelectItem key={target.id} value={`target:${target.id}`}><span className="flex items-center gap-2"><Laptop className="size-3.5" />{target.name}</span></SelectItem>)}
+                </SelectContent>
+              </Select>
               {projects.length > 0 && (
                 <label className="mt-2 flex items-center gap-2 text-micro text-muted-foreground-2">
                   <span className="shrink-0">Project</span>
-                  <select
-                    value={projectId}
-                    onChange={(e) => setProjectId(e.target.value)}
-                    className="h-7 min-w-0 flex-1 cursor-pointer rounded-md border-[0.5px] border-border-2 bg-transparent px-2 text-caption text-foreground outline-none"
-                  >
-                    <option value="">No project</option>
+                  <Select value={projectId} onValueChange={(value) => setProjectId(value ?? NO_PROJECT)}>
+                    <SelectTrigger size="sm" aria-label="Project" className="h-7 min-w-0 flex-1 border-border-2 bg-transparent text-caption"><SelectValue placeholder="No project" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_PROJECT}>No project</SelectItem>
                     {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
+                      <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                     ))}
-                  </select>
+                    </SelectContent>
+                  </Select>
                 </label>
               )}
             </Field>
@@ -247,8 +245,10 @@ export function NewWorkstreamForm(): React.JSX.Element {
 
             {/* Advanced: models */}
             <div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 aria-expanded={advancedOpen}
                 aria-controls={advancedId}
                 onClick={() => setAdvancedOpen((v) => !v)}
@@ -259,7 +259,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   aria-hidden="true"
                   className={cn("size-3.5 text-muted-foreground-2 transition-transform duration-150 motion-reduce:transition-none", advancedOpen && "rotate-90")}
                 />
-              </button>
+              </Button>
               <div
                 id={advancedId}
                 className="ton-collapse-grid"
@@ -310,7 +310,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                       />
                     </ModelRow>
                     <p className="text-micro text-muted-foreground-3">
-                      Cloud machines use models from your own routes (Magpie, API keys or Official), never a subscription sign-in.
+                      Cloud machines use your configured routes or API keys, never a subscription sign-in.
                     </p>
                   </div>
                 </div>
@@ -325,12 +325,12 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 "min-w-0 flex-1 text-micro text-muted-foreground-3",
                 // The Cloud-off reason always shows (it explains the disabled button); the
                 // plain hint gives way to the buttons on phones.
-                !cloudLoading && !cloudOn ? "line-clamp-2" : "truncate max-sm:hidden",
+                !cloudLoading && !cloudOn && runtime === "cloud" ? "line-clamp-2" : "truncate max-sm:hidden",
               )}
             >
-              {!cloudLoading && !cloudOn
-                ? "Workstreams run only on Cloud machines. Ask an admin to turn Cloud on."
-                : "Your goal is its first message; it starts right away."}
+              {!cloudLoading && !cloudOn && runtime === "cloud"
+                ? "Cloud is off. Choose a device or ask an admin to turn Cloud on."
+                : "Your workstream is ready for its first message."}
             </span>
             <Button type="button" variant="ghost" size="sm" className="max-sm:ml-auto" onClick={closeNewWorkstreamDialog}>
               Cancel
@@ -424,14 +424,16 @@ function PersonChip({ name, avatarUrl, seed, onRemove }: { name: string; avatarU
       <PersonAvatar url={avatarUrl} seed={seed} size={20} />
       <span className={cn("truncate", !onRemove && "pr-1.5")}>{name}</span>
       {onRemove && (
-        <button
+        <IconButton
           type="button"
+          size="icon-xs"
+          variant="ghost"
           onClick={onRemove}
-          aria-label={`Remove ${name}`}
+          label={`Remove ${name}`}
           className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <X className="size-3" />
-        </button>
+        </IconButton>
       )}
     </span>
   );
@@ -439,7 +441,7 @@ function PersonChip({ name, avatarUrl, seed, onRemove }: { name: string; avatarU
 
 /**
  * The left canvas: a dotted field with the room taking shape: the captain in the middle, the
- * people above it, and the Cloud machine below. Decorative; hidden on phones.
+ * people above it, and the selected runtime below. Decorative; hidden on phones.
  */
 function WorkstreamPreview({
   name,
@@ -449,6 +451,7 @@ function WorkstreamPreview({
   youFallbackName,
   youFallbackAvatar,
   members,
+  runtimeLabel,
 }: {
   name: string;
   avatar: CaptainAvatarValue;
@@ -457,6 +460,7 @@ function WorkstreamPreview({
   youFallbackName?: string;
   youFallbackAvatar?: string;
   members: readonly WorkspaceMember[];
+  runtimeLabel: string;
 }) {
   const people = [
     { id: you?.userId || "you", name: you?.name || youFallbackName || "You", avatarUrl: you?.avatarUrl || youFallbackAvatar },
@@ -471,7 +475,7 @@ function WorkstreamPreview({
       className="relative hidden w-[300px] shrink-0 border-r-[0.5px] border-border-1 bg-section/60 bg-[radial-gradient(circle,var(--color-border-2)_1px,transparent_1.2px)] bg-[length:14px_14px] sm:block"
     >
       <span className="absolute top-4 left-4 rounded-md border-[0.5px] border-border-2 bg-card px-2 py-0.5 font-mono text-[11px] text-muted-foreground-2">
-        cloud
+        {runtimeLabel}
       </span>
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-0">
         {/* People */}
@@ -492,13 +496,13 @@ function WorkstreamPreview({
           <span className="min-w-0 truncate text-caption font-medium text-foreground">{name}</span>
         </div>
         <span className="h-7 border-l border-dashed border-border-3" />
-        {/* Crew on Cloud */}
+        {/* Crew on the selected runtime */}
         <div className="flex items-center gap-1.5">
           {[0, 1, 2].map((i) => (
             <span key={i} className="h-6 w-10 rounded-md border-[0.5px] border-dashed border-border-3 bg-card/60" />
           ))}
         </div>
-        <span className="mt-2 text-[11px] text-muted-foreground-3">crew on Cloud machines</span>
+        <span className="mt-2 text-[11px] text-muted-foreground-3">crew on {runtimeLabel}</span>
       </div>
       <span className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-dashed border-border-3 bg-card/80 px-2 py-1 text-[11px] text-muted-foreground-2">
         {people.length === 1 ? "Private · only you" : `Shared · ${people.length} people`}
