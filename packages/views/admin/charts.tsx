@@ -1,5 +1,6 @@
 import * as React from "react";
-import { Skeleton, cn } from "@ton618/ui";
+import {
+  Button, Skeleton, cn } from "@ton618/ui";
 import {
   buildAreaPath,
   buildLinePath,
@@ -406,13 +407,13 @@ export function BarList({
         </div>
       ))}
       {rows.length > limit && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => setShowAll((v) => !v)}
           className="w-fit cursor-pointer text-caption text-muted-foreground-2 hover:text-foreground"
         >
           {showAll ? "Show less" : `Show ${rows.length - limit} more`}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -123,7 +123,7 @@ function SoulSection({ botId }: { botId: string }): React.JSX.Element {
         meta={soul?.starter ? "starter, written after the first exchange" : undefined}
         action={
           !editing && soul ? (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => setDraft(soul.soul)}
               aria-label="Edit SOUL.md"
@@ -131,7 +131,7 @@ function SoulSection({ botId }: { botId: string }): React.JSX.Element {
             >
               <Pencil className="size-3" />
               Edit
-            </button>
+            </Button>
           ) : null
         }
       />
@@ -254,7 +254,7 @@ function NoteRow({ note }: { note: BotMemoryNote }): React.JSX.Element {
     <Collapsible className="group/note">
       <CollapsibleTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-secondary"
           />

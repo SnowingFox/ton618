@@ -51,14 +51,14 @@ export function AdminGatewayPage(): React.JSX.Element {
       className: "w-[152px]",
       cell: (r) =>
         r.apiKeyId ? (
-          <button
+          <Button variant="ghost"
             type="button"
             title={`Only show ${r.apiKeyId}`}
             onClick={() => setApiKeyId(r.apiKeyId ?? "")}
             className="max-w-full cursor-pointer truncate font-mono text-[11px] text-foreground underline-offset-2 hover:underline"
           >
             {r.apiKeyId}
-          </button>
+          </Button>
         ) : r.turnId ? (
           <CellLink to={`/admin/runs/${r.turnId}`} className="text-muted-foreground-1">
             {principalLabel(r)}
