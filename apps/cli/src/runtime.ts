@@ -447,13 +447,23 @@ export const resolveThreadRef = async (
   const trimmed = input.trim();
   if (!trimmed) throw new SilentError('Thread ID is required.');
   if (trimmed === 'me') {
-    const selfId = resolveCurrentThreadId(runtime) || runtime.resolveCaptainId(options);
-    if (!selfId) {
+    const envSelf = resolveCurrentThreadId(runtime);
+    if (envSelf) {
+      return isThreadCode(envSelf) ? envSelf.toUpperCase() : envSelf;
+    }
+    const capId = runtime.resolveCaptainId(options);
+    if (!capId) {
       throw new SilentError(
         'Cannot resolve "me": not inside a ton618 thread ($TON618_THREAD_ID is unset) and no captain is set (--captain <id> or $TON618_CAPTAIN_ID).'
       );
     }
-    return isThreadCode(selfId) ? selfId.toUpperCase() : selfId;
+    if (UUID_RE.test(capId)) return capId;
+    if (isThreadCode(capId)) return capId.toUpperCase();
+    const fromFlag = options?.captain?.trim();
+    if (fromFlag && fromFlag.toLowerCase() !== 'me') {
+      return resolveCaptainFromList(client, capId, true);
+    }
+    return capId;
   }
   if (UUID_RE.test(trimmed)) return trimmed;
   if (isThreadCode(trimmed)) return trimmed.toUpperCase();
@@ -464,6 +474,7 @@ export const resolveThreadRef = async (
   const limit = 500;
   const seen = new Set<string>();
   const matches: Array<{ id: string; code?: string; title?: string }> = [];
+  let matchCount = 0;
   for (let offset = 0; ; offset += limit) {
     const page = await client.listThreads({ archived: true, automations: 'shown', limit, offset });
     let fresh = 0;
@@ -475,20 +486,20 @@ export const resolveThreadRef = async (
       const isPrefix = t.id.toLowerCase().startsWith(lower);
       const isTitle = (t.title ?? '').trim().toLowerCase() === lower;
       if (!isPrefix && !isTitle) continue;
-      matches.push(t);
-      if (matches.length > 1) {
-        const sample = matches
-          .slice(0, 5)
-          .map((m) => `${m.code || m.id.slice(0, 8)} (${m.title || 'untitled'})`)
-          .join(', ');
-        throw new SilentError(
-          `Ambiguous thread "${trimmed}" matches multiple threads: ${sample}. Use a thread code (TH-n) or full ID.`
-        );
-      }
+      matchCount += 1;
+      if (matches.length < 5) matches.push(t);
     }
     if (page.length < limit || fresh === 0) break;
   }
-  if (matches.length === 0) {
+  if (matchCount > 1) {
+    const sample = matches
+      .map((m) => `${m.code || m.id.slice(0, 8)} (${m.title || 'untitled'})`)
+      .join(', ');
+    throw new SilentError(
+      `Ambiguous thread "${trimmed}" matches ${matchCount} threads: ${sample}. Use a thread code (TH-n) or full ID.`
+    );
+  }
+  if (matchCount === 0) {
     throw new SilentError(`Thread "${trimmed}" not found. Run \`ton threads list\` to see threads.`);
   }
   return matches[0]!.id;
@@ -504,6 +515,11 @@ const resolveThreadCode = async (client: Ton618ApiClient, ref: string, botOnly =
       return act.threadId;
     }
   } catch (error) {
+    if (error instanceof Ton618ApiError && error.status === 403 && error.code === 'insufficient_scope') {
+      // A write-only (threads-scoped) API key cannot call GET /activity, but the server
+      // accepts TH-n directly on thread write routes and captainId bodies and enforces scope/visibility there.
+      return code;
+    }
     if (!(error instanceof Ton618ApiError) || error.status !== 404) throw error;
   }
   const noun = botOnly ? 'Bot' : 'Thread';
@@ -521,31 +537,24 @@ export const resolveThreadId = async (
   return isThreadCode(ref) ? resolveThreadCode(client, ref) : ref;
 };
 
-/**
- * Resolve a captain reference (thread code, explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
- */
-export const resolveCaptainRef = async (
+const resolveCaptainFromList = async (
   client: Ton618ApiClient,
-  input: string | undefined,
-  runtime: TonCommandRuntime,
-  options?: GlobalCliOptions
+  raw: string,
+  tolerateListUnavailable = false
 ): Promise<string> => {
-  const raw = input?.trim();
-  if (!raw || raw === 'me') {
-    const capId = runtime.resolveCaptainId(options);
-    if (!capId) {
-      throw new SilentError(
-        'Bot ID is required (pass <botId>, --captain <id>, or set $TON618_BOT_ID / $TON618_CAPTAIN_ID).'
-      );
+  let captains: Awaited<ReturnType<Ton618ApiClient['listCaptains']>>;
+  try {
+    captains = await client.listCaptains();
+  } catch (error) {
+    if (
+      tolerateListUnavailable &&
+      error instanceof Ton618ApiError &&
+      (error.status === 404 || (error.status === 403 && error.code === 'insufficient_scope'))
+    ) {
+      return raw;
     }
-    return isThreadCode(capId) ? resolveThreadCode(client, capId, true) : capId;
+    throw error;
   }
-  if (isThreadCode(raw)) return resolveThreadCode(client, raw, true);
-  if (UUID_RE.test(raw)) {
-    return raw;
-  }
-
-  const captains = await client.listCaptains();
   const lower = raw.toLowerCase();
 
   const exact = captains.find((c) => c.id.toLowerCase() === lower);
@@ -568,6 +577,39 @@ export const resolveCaptainRef = async (
   }
 
   return raw;
+};
+
+/**
+ * Resolve a captain reference (thread code, explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
+ */
+export const resolveCaptainRef = async (
+  client: Ton618ApiClient,
+  input: string | undefined,
+  runtime: TonCommandRuntime,
+  options?: GlobalCliOptions
+): Promise<string> => {
+  const raw = input?.trim();
+  if (!raw || raw === 'me') {
+    const capId = runtime.resolveCaptainId(options);
+    if (!capId) {
+      throw new SilentError(
+        'Bot ID is required (pass <botId>, --captain <id>, or set $TON618_BOT_ID / $TON618_CAPTAIN_ID).'
+      );
+    }
+    if (UUID_RE.test(capId)) return capId;
+    if (isThreadCode(capId)) return resolveThreadCode(client, capId, true);
+    const fromFlag = options?.captain?.trim();
+    if (fromFlag && fromFlag.toLowerCase() !== 'me') {
+      return resolveCaptainFromList(client, capId, true);
+    }
+    return capId;
+  }
+  if (isThreadCode(raw)) return resolveThreadCode(client, raw, true);
+  if (UUID_RE.test(raw)) {
+    return raw;
+  }
+
+  return resolveCaptainFromList(client, raw);
 };
 
 /**

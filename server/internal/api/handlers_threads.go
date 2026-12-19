@@ -56,7 +56,7 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 	}
 	if threadCodeRe.MatchString(filter.CaptainID) {
 		th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), filter.CaptainID)
-		if !ok {
+		if !ok || !th.IsCaptain {
 			writeJSON(w, http.StatusOK, []protocol.Thread{})
 			return
 		}
@@ -220,7 +220,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	botLookupID := strings.TrimSpace(in.CaptainID)
 	if threadCodeRe.MatchString(botLookupID) {
 		th, ok := s.lookupThreadCode(ctx, auth.FromContext(ctx), botLookupID)
-		if !ok {
+		if !ok || !th.IsCaptain {
 			threadCodeNotFound(w, botLookupID)
 			return
 		}
@@ -1202,7 +1202,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		capRef := strings.TrimSpace(*in.CaptainID)
 		if threadCodeRe.MatchString(capRef) {
 			th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), capRef)
-			if !ok {
+			if !ok || !th.IsCaptain {
 				threadCodeNotFound(w, capRef)
 				return
 			}

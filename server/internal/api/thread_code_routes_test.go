@@ -32,14 +32,16 @@ func TestThreadCodeSegments(t *testing.T) {
 	}{
 		{"/api/threads/TH-12", "/api/threads/ID12"},
 		{"/api/threads/th-12/messages", "/api/threads/ID12/messages"},
+		{"/api/threads/TH%2D12/messages", "/api/threads/ID12/messages"},
 		{"/api/threads/TH-12/turns/tu-1/edit", "/api/threads/ID12/turns/tu-1/edit"},
 		{"/api/bots/TH-3/crew/th-12", "/api/bots/ID3/crew/ID12"},
 		{"/api/captains/TH-3/crew/TH-12", "/api/captains/ID3/crew/ID12"},
 		{"/api/captains/TH-3", "/api/captains/ID3"},
-		// Not thread ids: left alone.
+		// Not thread ids or encoded-slash smuggling: left alone.
 		{"/api/threads", "/api/threads"},
 		{"/api/threads/abe88bb5-1234", "/api/threads/abe88bb5-1234"},
 		{"/api/threads/TH-12x", "/api/threads/TH-12x"},
+		{"/api/bots/TH-3%2Fcrew%2FTH-12", "/api/bots/TH-3%2Fcrew%2FTH-12"},
 		{"/api/issues/TH-12", "/api/issues/TH-12"},
 		{"/api/threads/ID3/turns/TH-12/edit", "/api/threads/ID3/turns/TH-12/edit"},
 		{"/api/bots/ID3/soul", "/api/bots/ID3/soul"},
@@ -104,8 +106,9 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 		return d.Thread
 	}
 
-	// show: GET /threads/{code}, any case.
-	for _, code := range []string{crew.Code, strings.ToLower(crew.Code)} {
+	// show: GET /threads/{code}, any case, and percent-encoded hyphen.
+	encodedCrewCode := strings.Replace(crew.Code, "-", "%2D", 1)
+	for _, code := range []string{crew.Code, strings.ToLower(crew.Code), encodedCrewCode} {
 		rec := f.do(f.creatorTok, f.teamWS.ID, "GET", "/api/threads/"+code, nil)
 		if rec.Code != http.StatusOK || threadOf(rec.Body).ID != crew.ID {
 			t.Fatalf("GET /threads/%s: %d %s", code, rec.Code, rec.Body)
@@ -237,7 +240,53 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 	notFound("viewer spawns under private code", f.viewerTok, "POST", "/api/threads", private.Code, map[string]any{
 		"targetId": "tgt-" + f.teamWS.ID, "captainId": private.Code, "title": "x",
 	})
+	notFound("spawn under non-captain thread code", f.creatorTok, "POST", "/api/threads", crew.Code, map[string]any{
+		"targetId": "tgt-" + f.teamWS.ID, "captainId": crew.Code, "title": "x",
+	})
+	notFound("patch captainId to non-captain thread code", f.creatorTok, "PATCH", "/api/threads/"+loose.Code, crew.Code, map[string]any{
+		"captainId": crew.Code,
+	})
 	notFound("recruit an unknown code", botTok, "POST", "/api/bots/"+bot.ID+"/crew", "TH-99999999", map[string]any{"threadId": "TH-99999999"})
+
+	// Encoded-slash smuggling and unconditionally forbidden turn-token routes must return 403
+	// (audited), never route to DELETE /bots/{id} or leak 404.
+	if rec := f.do(botTok, "", "DELETE", "/api/bots/"+bot.Code+"%2Fcrew%2F"+sibling.Code, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("bot encoded-slash delete: %d %s, want 403", rec.Code, rec.Body)
+	}
+	if _, err := f.store.GetThread(f.ctx, bot.ID); err != nil {
+		t.Fatalf("bot must still exist after encoded-slash attempt: %v", err)
+	}
+	for _, tc := range []struct {
+		name, tok, method, path string
+		body                    any
+	}{
+		{"crew delete unknown code", crewTok, "DELETE", "/api/threads/TH-99999999", nil},
+		{"crew approve private code", crewTok, "POST", "/api/threads/" + private.Code + "/approvals/a1/decide", map[string]any{"decision": "approve"}},
+		{"crew release by code", crewTok, "DELETE", "/api/bots/" + bot.Code + "/crew/" + sibling.Code, nil},
+	} {
+		if rec := f.do(tc.tok, "", tc.method, tc.path, tc.body); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d %s, want 403", tc.name, rec.Code, rec.Body)
+		}
+	}
+
+	// Private thread cannot be probed through GET /api/issues?mentions= or ?assignee=.
+	secretIss, err := f.store.CreateIssue(f.ctx, protocol.Issue{
+		WorkspaceID: f.teamWS.ID, Title: "Mentions secret title", Description: "cc @editor's private",
+		AssignedThreadID: private.ID, Status: protocol.IssueStatusTodo, Priority: protocol.IssuePriorityNormal,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"mentions=" + private.Code, "assignee=" + private.Code} {
+		rec = f.do(f.viewerTok, f.teamWS.ID, "GET", "/api/issues?"+query, nil)
+		var leaked []protocol.Issue
+		_ = json.Unmarshal(rec.Body.Bytes(), &leaked)
+		for _, item := range leaked {
+			if item.ID == secretIss.ID {
+				t.Fatalf("viewer probed private thread via /api/issues?%s: got %+v", query, leaked)
+			}
+		}
+	}
 
 	// API keys lacking the route's scope get 403 before thread code lookup (no 404 existence oracle).
 	ownerP := auth.Principal{
@@ -487,12 +536,14 @@ func TestCrewTellAndSteerByCodeDeliversToExactRecipient(t *testing.T) {
 		}
 	}
 
-	// 1. Crew tells its captain by lowercase code -> 201 and exact delivery to captain.ID.
-	if rec := do(crewTok, "POST", "/api/threads/"+strings.ToLower(captain.Code)+"/messages", map[string]any{"message": "ping captain"}); rec.Code != http.StatusCreated {
-		t.Fatalf("crew tell captain: %d %s", rec.Code, rec.Body)
+	// 1. Crew tells its captain by lowercase code and percent-encoded hyphen -> 201 and exact delivery to captain.ID.
+	for _, code := range []string{strings.ToLower(captain.Code), strings.Replace(captain.Code, "-", "%2D", 1)} {
+		if rec := do(crewTok, "POST", "/api/threads/"+code+"/messages", map[string]any{"message": "ping captain"}); rec.Code != http.StatusCreated {
+			t.Fatalf("crew tell captain (%s): %d %s", code, rec.Code, rec.Body)
+		}
+		expectEvent("turn", captain.ID, "[message from "+crew.Code+` "crew-a"]`+"\nping captain")
+		_ = coord.WaitThreadIdle(ctx, captain.ID)
 	}
-	expectEvent("turn", captain.ID, "[message from "+crew.Code+` "crew-a"]`+"\nping captain")
-	_ = coord.WaitThreadIdle(ctx, captain.ID)
 
 	// 2. Crew tells sibling crew by high code (TH-2661) -> 201 and exact delivery to sibling.ID.
 	if rec := do(crewTok, "POST", "/api/threads/"+sibling.Code+"/messages", map[string]any{"message": "sync branch"}); rec.Code != http.StatusCreated {

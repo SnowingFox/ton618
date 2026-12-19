@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -16,46 +17,59 @@ import (
 // allocates codes as TH-<n>. A UUID or UUID prefix never matches: hex has no T or H.
 var threadCodeRe = regexp.MustCompile(`^(?i)th-[0-9]+$`)
 
-// threadCodeSegments returns the indexes of the segments of an /api path (split after "/api/")
-// that hold a thread code where the route takes a thread id: {id} of /threads/{id}...,
+// threadCodeSegValue decodes one raw (escaped) path segment and returns its uppercase thread
+// code when it matches threadCodeRe. Segments containing encoded slashes (%2F) or invalid
+// escapes are never treated as thread codes so authorization and chi routing stay in lockstep.
+func threadCodeSegValue(rawSeg string) (string, bool) {
+	unescaped, err := url.PathUnescape(rawSeg)
+	if err != nil || strings.Contains(unescaped, "/") || !threadCodeRe.MatchString(unescaped) {
+		return "", false
+	}
+	return strings.ToUpper(unescaped), true
+}
+
+// threadCodeSegments returns the indexes of the raw path segments (split after "/api/") that
+// hold a thread code where the route takes a thread id: {id} of /threads/{id}...,
 // /bots/{id}... and /captains/{id}..., and {threadId} of /bots|captains/{id}/crew/{threadId}.
-func threadCodeSegments(seg []string) []int {
-	if len(seg) < 2 {
+func threadCodeSegments(rawSegs []string) []int {
+	if len(rawSegs) < 2 {
 		return nil
 	}
 	var at []int
-	switch seg[0] {
+	switch rawSegs[0] {
 	case "threads", "bots", "captains":
 		at = append(at, 1)
 	default:
 		return nil
 	}
-	if seg[0] != "threads" && len(seg) >= 4 && seg[2] == "crew" {
+	if rawSegs[0] != "threads" && len(rawSegs) >= 4 && rawSegs[2] == "crew" {
 		at = append(at, 3)
 	}
 	out := at[:0]
 	for _, i := range at {
-		if threadCodeRe.MatchString(seg[i]) {
+		if _, ok := threadCodeSegValue(rawSegs[i]); ok {
 			out = append(out, i)
 		}
 	}
 	return out
 }
 
-// swapThreadCodes replaces the thread codes of p (an /api/... path, or the same path relative
-// to /api as chi's RoutePath holds it) with the ids in ids (keyed by upper-case code).
+// swapThreadCodes replaces the thread codes in p (an escaped /api/... path, or the same path
+// relative to /api as chi's RoutePath holds it) with the ids in ids (keyed by upper-case code).
 func swapThreadCodes(p string, ids map[string]string) string {
 	prefix := ""
 	if rest, ok := strings.CutPrefix(p, "/api/"); ok {
 		prefix, p = "/api", "/"+rest
 	}
-	seg := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	for _, i := range threadCodeSegments(seg) {
-		if id, ok := ids[strings.ToUpper(seg[i])]; ok {
-			seg[i] = id
+	rawSegs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for _, i := range threadCodeSegments(rawSegs) {
+		if code, ok := threadCodeSegValue(rawSegs[i]); ok {
+			if id, found := ids[code]; found {
+				rawSegs[i] = id
+			}
 		}
 	}
-	return prefix + "/" + strings.Join(seg, "/")
+	return prefix + "/" + strings.Join(rawSegs, "/")
 }
 
 // lookupThreadCode resolves a thread code in p's workspace to a thread p may see. ok is false
@@ -78,30 +92,67 @@ func threadCodeNotFound(w http.ResponseWriter, code string) {
 	writeError(w, http.StatusNotFound, "not_found", "thread "+strings.ToUpper(code)+" not found")
 }
 
+// turnRouteShapeMayMatch reports whether TurnTokenMayCall can ever permit method+escapedPath for
+// p (ignoring which specific thread ID the code resolves to). Routes that turn tokens can never
+// call (e.g. DELETE /threads/{code}, approvals/plans/questions, or captain-only routes called by
+// a crew token) return false so authorizeAPI audits and rejects them with 403 before any code
+// lookup.
+func (s *Server) turnRouteShapeMayMatch(ctx context.Context, method, escapedPath string, p auth.Principal) bool {
+	rest, ok := strings.CutPrefix(escapedPath, "/api/")
+	if !ok {
+		return true
+	}
+	rawSegs := strings.Split(rest, "/")
+	if len(threadCodeSegments(rawSegs)) == 0 {
+		return true
+	}
+	realScope := s.turnScope(ctx, p)
+	permissive := TurnScope{
+		Target:    realScope.Target,
+		Machine:   realScope.Machine,
+		Captain:   realScope.Captain,
+		Controls:  func(string) bool { return true },
+		Teammate:  func(string) bool { return true },
+		OwnsIssue: func(string) bool { return true },
+	}
+	if rawSegs[0] == "bots" || rawSegs[0] == "captains" {
+		permissive.ThreadID = rawSegs[1]
+	}
+	return TurnTokenMayCall(method, escapedPath, permissive)
+}
+
 // resolveThreadCodeRoute lets every thread route take a thread code where it takes an id
 // (TON-211): /api/threads/TH-12/messages is rewritten to /api/threads/<id>/messages before the
 // route is matched, so handlers, the turn-token allowlist (a crew's captain and fellow crew) and
 // audit logs all see the id. Codes resolve in the caller's workspace, to threads the caller may
-// see; anything else is threadCodeNotFound. It runs after the caller's workspace is known and
-// before authorizeAPI. ok=false: the 404 is written.
+// see; anything else is threadCodeNotFound.
+//
+// For non-turn callers it runs after authorizeAPI, checkCSRF, and rateLimiter so under-scoped
+// keys and cross-site requests cannot probe thread codes. For turn tokens it runs before
+// authorizeAPI (after turnRouteShapeMayMatch rejects unconditionally forbidden routes) so
+// TurnTokenMayCall checks the resolved UUID. ok=false: the 404 is written.
 func (s *Server) resolveThreadCodeRoute(w http.ResponseWriter, r *http.Request, p auth.Principal) (*http.Request, bool) {
 	switch p.Kind {
 	case auth.PrincipalLocalOwner, auth.PrincipalUser, auth.PrincipalTurn:
 	default:
 		return r, true // node tokens open no REST routes: authorizeAPI refuses them as they are
 	}
-	rest, ok := strings.CutPrefix(r.URL.Path, "/api/")
+	escaped := r.URL.EscapedPath()
+	rest, ok := strings.CutPrefix(escaped, "/api/")
 	if !ok {
 		return r, true
 	}
-	seg := strings.Split(rest, "/")
-	at := threadCodeSegments(seg)
+	rawSegs := strings.Split(rest, "/")
+	at := threadCodeSegments(rawSegs)
 	if len(at) == 0 {
 		return r, true
 	}
 	ids := make(map[string]string, len(at))
 	for _, i := range at {
-		code := strings.ToUpper(seg[i])
+		code, ok := threadCodeSegValue(rawSegs[i])
+		if !ok {
+			continue
+		}
 		if _, done := ids[code]; done {
 			continue
 		}
@@ -112,17 +163,23 @@ func (s *Server) resolveThreadCodeRoute(w http.ResponseWriter, r *http.Request, 
 		}
 		ids[code] = th.ID
 	}
+	newEscaped := swapThreadCodes(escaped, ids)
+	newPath, err := url.PathUnescape(newEscaped)
+	if err != nil {
+		newPath = newEscaped
+	}
 	u := *r.URL
-	u.Path = swapThreadCodes(u.Path, ids)
-	if u.RawPath != "" {
-		u.RawPath = swapThreadCodes(u.RawPath, ids)
+	u.Path = newPath
+	u.RawPath = ""
+	if u.EscapedPath() != newEscaped {
+		u.RawPath = newEscaped
 	}
 	out := r.WithContext(r.Context())
 	out.URL = &u
 	// Under r.Route("/api", ...) chi has already set the sub-router's RoutePath from the
-	// original URL; the route is matched on it.
+	// original URL; keep it aligned with the rewritten escaped path relative to /api.
 	if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.RoutePath != "" {
-		rctx.RoutePath = swapThreadCodes(rctx.RoutePath, ids)
+		rctx.RoutePath = strings.TrimPrefix(newEscaped, "/api")
 	}
 	return out, true
 }

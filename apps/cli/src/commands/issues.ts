@@ -722,9 +722,23 @@ export const runIssuesCommand = async (
         : undefined;
 
       const mentionsRaw = optString(options.mentions);
-      const mentions = mentionsRaw
-        ? await resolveThreadId(client, mentionsRaw, runtime, options)
-        : undefined;
+      let mentions: string | undefined;
+      if (mentionsRaw) {
+        if (mentionsRaw.trim() === 'me') {
+          mentions = await resolveThreadId(client, 'me', runtime, options);
+        } else {
+          try {
+            mentions = await resolveThreadId(client, mentionsRaw, runtime, options);
+          } catch (error) {
+            if (error instanceof SilentError && /not found/i.test(error.message)) {
+              // GET /api/issues?mentions= also matches arbitrary @<value> tokens and deleted thread codes.
+              mentions = isThreadCode(mentionsRaw) ? mentionsRaw.trim().toUpperCase() : mentionsRaw.trim();
+            } else {
+              throw error;
+            }
+          }
+        }
+      }
 
       const issues = await client.listIssues({
         projectId,

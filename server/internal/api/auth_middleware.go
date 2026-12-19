@@ -98,9 +98,13 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if p.Kind == auth.PrincipalTurn {
-			// Turn-token route authorization checks the resolved thread id against TurnScope.
-			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
-				return
+			// Reject unconditionally forbidden route shapes before DB lookup so auditDenied runs
+			// and callers get 403 instead of 404. Otherwise resolve codes first so TurnTokenMayCall
+			// checks the canonical UUID against TurnScope.
+			if s.turnRouteShapeMayMatch(r.Context(), r.Method, r.URL.EscapedPath(), p) {
+				if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+					return
+				}
 			}
 			if p, ok = s.authorizeAPI(w, r, p); !ok {
 				return
@@ -223,7 +227,7 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	case auth.PrincipalLocalOwner:
 		return p, true
 	case auth.PrincipalTurn:
-		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnScope(r.Context(), p)) {
+		if TurnTokenMayCall(r.Method, r.URL.EscapedPath(), s.turnScope(r.Context(), p)) {
 			return p, true
 		}
 		s.auditDenied(r, p, "turn token outside its API allowlist")

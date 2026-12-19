@@ -231,6 +231,87 @@ describe('thread codes in every thread verb', () => {
     expect(JSON.parse(meCaptain.ctx.output.stdout).thread.id).toBe(CAPTAIN_ID);
   });
 
+  test('--captain fallback resolves bot name and prefix; exact ID beats earlier duplicate titles', async () => {
+    const bots = [{ id: CAPTAIN_ID, code: 'TH-74', title: 'ton618', status: 'running', targetId: 't', isCaptain: true }];
+    const byName = run(
+      ['threads', 'release', 'TH-2660', '--captain', 'ton618'],
+      (req) => {
+        if (req.method === 'GET' && req.path === '/api/captains') return { body: bots };
+        if (req.method === 'DELETE' && req.path === `/api/captains/${CAPTAIN_ID}/crew/${CREW_ID}`) return { status: 204 };
+        return fixture(req);
+      },
+      {}
+    );
+    expect(await byName.exit).toBe(0);
+    expect(byName.ctx.requests.at(-1)?.path).toBe(`/api/captains/${CAPTAIN_ID}/crew/${CREW_ID}`);
+
+    const mePrefix = run(
+      ['threads', 'show', 'me', '--captain', CAPTAIN_ID.slice(0, 8), '--json'],
+      (req) => {
+        if (req.method === 'GET' && req.path === '/api/captains') return { body: bots };
+        if (req.path === `/api/threads/${CAPTAIN_ID}`) {
+          return { body: { thread: THREADS[0], turns: [], blocks: [], pendingApprovals: [], pendingQuestions: [], tasks: [] } };
+        }
+        return notFound;
+      },
+      {}
+    );
+    expect(await mePrefix.exit).toBe(0);
+    expect(JSON.parse(mePrefix.ctx.output.stdout).thread.id).toBe(CAPTAIN_ID);
+
+    // Exact non-UUID ID appearing after two duplicate title matches still wins.
+    const exactWins = run(['threads', 'cancel', 'ops'], (req) => {
+      if (req.method === 'GET' && req.path === '/api/threads') {
+        return {
+          body: [
+            { id: '11111111-0000-4000-8000-000000000001', code: 'TH-1', title: 'ops' },
+            { id: '22222222-0000-4000-8000-000000000002', code: 'TH-2', title: 'ops' },
+            { id: 'ops', code: 'TH-3', title: 'main' },
+          ],
+        };
+      }
+      if (req.method === 'POST' && req.path === '/api/threads/ops/cancel') return { status: 204 };
+      return notFound;
+    });
+    expect(await exactWins.exit).toBe(0);
+    expect(exactWins.ctx.requests.at(-1)?.path).toBe('/api/threads/ops/cancel');
+  });
+
+  test('write-only API key (403 insufficient_scope on /activity) falls back to server-side TH-n code', async () => {
+    const { ctx, exit } = run(['threads', 'cancel', 'th-2660'], (req) => {
+      if (req.method === 'GET' && req.path === '/api/threads/TH-2660/activity') {
+        return { status: 403, body: { code: 'insufficient_scope', error: 'this API key lacks the read scope' } };
+      }
+      if (req.method === 'POST' && req.path === '/api/threads/TH-2660/cancel') return { status: 204 };
+      return notFound;
+    });
+    expect(await exit).toBe(0);
+    expect(ctx.requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/threads/TH-2660/cancel' });
+  });
+
+  test('issues list --mentions passes non-thread tokens and deleted codes to the server, while rejecting ambiguity', async () => {
+    for (const [input, want] of [['alice', 'alice'], ['th-999', 'TH-999']] as const) {
+      const { ctx, exit } = run(['issues', 'list', '--mentions', input, '--json'], (req) =>
+        req.path === '/api/issues' ? { body: [] } : fixture(req)
+      );
+      expect(await exit).toBe(0);
+      expect(new URLSearchParams(ctx.requests.at(-1)?.query).get('mentions')).toBe(want);
+    }
+
+    const ambig = run(['issues', 'list', '--mentions', 'ops'], (req) =>
+      req.path === '/api/threads'
+        ? {
+            body: [
+              { id: '11111111-0000-4000-8000-000000000001', code: 'TH-1', title: 'ops' },
+              { id: '22222222-0000-4000-8000-000000000002', code: 'TH-2', title: 'ops' },
+            ],
+          }
+        : notFound
+    );
+    expect(await ambig.exit).toBe(1);
+    expect(ambig.ctx.output.stderr).toContain('Ambiguous thread');
+  });
+
   test('ids, prefixes, titles and me still resolve as before', async () => {
     const tell = run(['threads', 'tell', 'me', 'x'], fixture);
     expect(await tell.exit).toBe(1);

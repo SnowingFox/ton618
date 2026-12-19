@@ -202,8 +202,9 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 			filter.ParentIssueID = parentRef
 		}
 	}
+	p := auth.FromContext(r.Context())
 	if threadRef := strings.TrimSpace(q.Get("threadId")); threadRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, threadRef); err == nil {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, threadRef); err == nil && s.canAccessThread(p, th) {
 			filter.LinkedThreadID = th.ID
 		} else {
 			filter.LinkedThreadID = threadRef
@@ -212,7 +213,7 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	// assignee=<thread id or code>: issues assigned to that thread. For a bot this also
 	// matches the issues it owns (captainId) that nobody is assigned to yet.
 	if assigneeRef := strings.TrimSpace(q.Get("assignee")); assigneeRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, assigneeRef); err == nil {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, assigneeRef); err == nil && s.canAccessThread(p, th) {
 			if th.IsCaptain {
 				filter.AssigneeBotID = th.ID
 			} else {
@@ -225,7 +226,7 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	// mentions=<thread id or code>: issues whose description or a comment contains
 	// @<thread title> or @<thread code>. An unknown value is matched as @<value>.
 	if mentionRef := strings.TrimSpace(q.Get("mentions")); mentionRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, mentionRef); err == nil {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, mentionRef); err == nil && s.canAccessThread(p, th) {
 			filter.MentionTokens = []string{th.Title, th.Code}
 		} else {
 			filter.MentionTokens = []string{strings.TrimPrefix(mentionRef, "@")}
