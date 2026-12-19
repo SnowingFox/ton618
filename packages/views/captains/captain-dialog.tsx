@@ -39,6 +39,7 @@ import {
   DialogDescription,
   DialogTitle,
   HarnessLogo,
+  IconButton,
   Input,
   Popover,
   PopoverContent,
@@ -51,6 +52,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  Textarea,
   cn,
   toast,
   ModelLogo,
@@ -176,8 +178,8 @@ export function AvatarEditor({
     <Popover>
       <PopoverTrigger
         render={
-          <button
-            type="button"
+          <Button
+            type="button" variant="ghost" shape="square"
             aria-label="Change avatar"
             className="group/avatar relative cursor-pointer rounded-[14px] transition-transform duration-150 outline-none hover:scale-[1.02] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
           />
@@ -200,9 +202,9 @@ export function AvatarEditor({
           {PIXEL_FACES.map((face) => {
             const selected = avatar.kind === "pixel" && avatar.value === face.id;
             return (
-              <button
+              <Button
                 key={face.id}
-                type="button"
+                type="button" variant="ghost" shape="square"
                 role="radio"
                 aria-checked={selected}
                 title={face.label}
@@ -219,7 +221,7 @@ export function AvatarEditor({
                   name={face.label}
                   size={28}
                 />
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -230,9 +232,9 @@ export function AvatarEditor({
             {CAPTAIN_BACKGROUNDS.map((bg) => {
               const selected = avatar.background === bg.value;
               return (
-                <button
+                <Button
                   key={bg.id}
-                  type="button"
+                  type="button" variant="ghost" shape="square"
                   role="radio"
                   aria-checked={selected}
                   title={bg.label}
@@ -247,7 +249,7 @@ export function AvatarEditor({
                     )}
                     style={{ background: bg.value }}
                   />
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -828,9 +830,7 @@ export function CaptainForm({
           <DialogClose
             render={
               <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
+                type="button" variant="ghost" size="icon-sm"
                 aria-label="Close"
                 className="-mr-1.5 text-muted-foreground-2 transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground"
               />
@@ -857,7 +857,7 @@ export function CaptainForm({
               name={trimmedName}
               onChange={setAvatar}
             />
-            <input
+            <Input
               autoFocus={!isEdit}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -871,7 +871,7 @@ export function CaptainForm({
           {/* Essential fields */}
           <div className="flex min-h-0 flex-col divide-y-[0.5px] divide-border-1/80 overflow-y-auto border-t-[0.5px] border-border-1/80 px-5 max-sm:overflow-visible max-sm:px-4">
             <DialogRow label="Description" hint="What it's for" align="start">
-              <textarea
+            <Textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 onKeyDown={(e) => {
@@ -888,8 +888,7 @@ export function CaptainForm({
               />
             </DialogRow>
 
-            <DialogRow
-              label="Project"
+            <DialogRow label="Project"
               hint={
                 noProjectsYet ? (
                   // 14px leading keeps the row at its 44px height with the hint.
@@ -1072,8 +1071,8 @@ export function CaptainForm({
             {/* Edit-mode collapsible Crew & Environment defaults */}
             {isEdit && (
               <div data-slot="crew-environment-section" className="py-2">
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" shape="square"
                   aria-expanded={crewSectionOpen}
                   aria-controls={crewPanelId}
                   onClick={() => setCrewSectionOpen((v) => !v)}
@@ -1092,7 +1091,7 @@ export function CaptainForm({
                   <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
                     {crewSummaryHint}
                   </span>
-                </button>
+                </Button>
                 <div
                   id={crewPanelId}
                   className="ton-collapse-grid"
@@ -1199,17 +1198,14 @@ export function CaptainForm({
                         </Select>
                       </DialogRow>
 
-                      <DialogRow
-                        label="Crew model"
+                      <DialogRow label="Crew model"
                         hint={crewModelInherited ? "Same as captain" : "Custom"}
                       >
                         <div className="flex min-w-0 items-center justify-end gap-1">
                           {/* Left of the picker, so the picker stays flush right like Model above. */}
                           {!crewModelInherited && crewHarness === SAME_AS_CAPTAIN && (
                             <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
+                              type="button" variant="ghost" size="icon-xs"
                               title="Same as captain"
                               aria-label="Use the captain's model for crew"
                               onClick={() => {
@@ -1283,8 +1279,7 @@ export function CaptainForm({
                         />
                       </DialogRow>
 
-                      <DialogRow
-                        label="Auto-wake on crew finish"
+                      <DialogRow label="Auto-wake on crew finish"
                         hint="Resume captain when a crew run settles"
                       >
                         <Switch
@@ -1316,9 +1311,7 @@ export function CaptainForm({
             confirmDelete ? (
               <div className="flex items-center gap-1.5">
                 <Button
-                  type="button"
-                  variant="destructive"
-                  size="xs"
+                  type="button" variant="destructive" size="xs"
                   disabled={deleteBot.isPending}
                   onClick={() =>
                     deleteBot.mutate(existing.id, {
@@ -1335,9 +1328,7 @@ export function CaptainForm({
                   {deleteBot.isPending ? "Deleting…" : "Confirm delete"}
                 </Button>
                 <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
+                  type="button" variant="ghost" size="xs"
                   onClick={() => setConfirmDelete(false)}
                 >
                   Cancel
@@ -1345,8 +1336,8 @@ export function CaptainForm({
               </div>
             ) : (
               <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" size="xs"
                   disabled={pending}
                   onClick={() =>
                     updateCaptain.mutate(
@@ -1366,9 +1357,9 @@ export function CaptainForm({
                   className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
                 >
                   Demote
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  type="button" variant="ghost" size="xs"
                   disabled={pending}
                   onClick={() =>
                     updateCaptain.mutate(
@@ -1386,23 +1377,22 @@ export function CaptainForm({
                   className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
                 >
                   Archive
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  type="button" variant="destructive" size="xs"
                   disabled={pending}
                   onClick={() => setConfirmDelete(true)}
                   className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive disabled:opacity-50"
                 >
                   Delete
-                </button>
+                </Button>
               </div>
             )
           ) : null}
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button
-              type="button"
-              variant="ghost"
+              type="button" variant="ghost"
               size="sm"
               onClick={closeCaptainDialog}
             >
