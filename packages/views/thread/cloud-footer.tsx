@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -51,6 +50,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
+import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
 import { useNavigation } from "../navigation";
 import { useThreadReadOnly } from "./thread-read-only";
@@ -130,7 +130,7 @@ export function CloudTargetFooter({
         sideOffset={8}
         className={cn(
           "gap-0 overflow-hidden p-0 transition-[width] duration-150 ease-out motion-reduce:transition-none",
-          view === "runtime" ? "w-80" : "w-72",
+          view === "runtime" ? "w-80" : "w-[300px]",
         )}
       >
         {view === "runtime" ? (
@@ -151,6 +151,7 @@ export function CloudTargetFooter({
             historyId={sandboxStatus?.sandboxId ?? sandbox?.id ?? usageQuery.data?.latest?.id}
             config={configQuery.data}
             branch={branch}
+            open={open}
             onSwitch={() => setView("runtime")}
             onClose={() => setOpen(false)}
           />
@@ -182,6 +183,7 @@ export function CloudFooterSummary({
   historyId,
   config,
   branch = thread.branch,
+  open = true,
   onSwitch,
   onClose,
 }: {
@@ -191,47 +193,53 @@ export function CloudFooterSummary({
   historyId?: string;
   config: CloudConfig | undefined;
   branch?: string;
+  open?: boolean;
   onSwitch: () => void;
   onClose: () => void;
 }): React.JSX.Element {
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
+  const hardware = cloudPopoverHardware(live, config);
+  const awake = Boolean(live) && (state.tone === "running" || state.tone === "idle");
+  const showMetrics = awake && config?.provider?.metrics !== false;
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b-[0.5px] border-border-1 px-3.5 py-3">
+      <div className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex min-w-0 items-center gap-2 text-label font-semibold text-foreground">
-            <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-            Cloud
+          <span className="truncate text-label font-semibold text-foreground">
+            {hardware.title}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-foreground/85">
-            {state.label}
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-caption">
+            <CloudStateMark meta={state} size={9} />
+            <span
+              className={cn(
+                "font-medium",
+                state.tone === "sleeping" ? "text-muted-foreground-2" : "text-foreground/85",
+              )}
+            >
+              {state.label}
+            </span>
             {live && !readOnly && <CloudOwnerMenu sandbox={live} config={config} />}
           </span>
         </div>
+        {hardware.spec && (
+          <span className="truncate text-caption text-muted-foreground-2 tabular-nums">
+            {hardware.spec}
+          </span>
+        )}
         {branch && (
-          <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground-2">
+          <span className="mt-0.5 flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground-3">
             <GitBranch className="size-3 shrink-0" />
             <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
       </div>
+      {showMetrics && live && (
+        <CloudMetricsPanel sandboxId={live.id} hardware={hardware} enabled={open} />
+      )}
       <div className="flex flex-col p-1.5">
-        <button
-          type="button"
-          data-slot="footer-cloud-history"
-          onClick={() => {
-            onClose();
-            nav.push(historyId ? `/devices/cloud/${encodeURIComponent(historyId)}` : "/devices/cloud");
-          }}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-        >
-          <History className="size-3.5 shrink-0 text-muted-foreground-2" />
-          <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
-          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-        </button>
         {!readOnly && (
           <button
             type="button"
@@ -239,11 +247,24 @@ export function CloudFooterSummary({
             onClick={onSwitch}
             className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
           >
-            <ArrowLeftRight className="size-3.5 shrink-0 text-muted-foreground-2" />
+            <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate">Continue on a device…</span>
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
           </button>
         )}
+        <button
+          type="button"
+          data-slot="footer-cloud-history"
+          onClick={() => {
+            onClose();
+            nav.push(historyId ? `/devices/cloud/${encodeURIComponent(historyId)}` : "/devices/cloud");
+          }}
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground"
+        >
+          <History className="size-3.5 shrink-0 text-muted-foreground-3" />
+          <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+        </button>
       </div>
     </div>
   );
