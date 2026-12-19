@@ -146,6 +146,12 @@ func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatal
 		if fam.Maker != "" {
 			e.Maker = fam.Maker
 		}
+		// A known model reads by its name ("Claude Opus 5.5"), like the same model on any other
+		// route; the provider's own id stays in Key / ProviderModelID. An exact id with a context
+		// suffix ("@272k") keeps the raw id so two sizes stay distinguishable.
+		if n := strings.TrimSpace(fam.Name); n != "" && !strings.Contains(mid, "@") {
+			e.Name = n
+		}
 	}
 	return e
 }

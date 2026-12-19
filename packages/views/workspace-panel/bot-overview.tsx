@@ -601,10 +601,16 @@ export function BotOverview({
   const cloudTargetIds = React.useMemo(() => {
     const set = new Set<string>();
     for (const t of targetsQuery.data ?? []) {
-      if (t.machineId || t.kind === "docker") set.add(t.id);
+      if (t.machineId || t.kind === "docker" || t.kind === "cloud") set.add(t.id);
     }
     return set;
   }, [targetsQuery.data]);
+  // A crew thread runs on Cloud when it is in a cloud sandbox (`runOn`, whose target GET /targets
+  // hides) or on a cloud machine: it shows the cloud glyph, never a laptop (TON-228 review).
+  const runsOnCloud = React.useCallback(
+    (t: Thread) => t.runOn === "cloud" || cloudTargetIds.has(t.targetId),
+    [cloudTargetIds],
+  );
 
   const issues = React.useMemo(() => issuesQuery.data ?? [], [issuesQuery.data]);
   const sections = React.useMemo(() => botOverviewSections(issues, crewList), [issues, crewList]);
@@ -735,7 +741,7 @@ export function BotOverview({
                 <NeedsYouThreadRow
                   key={member.id}
                   member={member}
-                  isCloud={cloudTargetIds.has(member.targetId)}
+                  isCloud={runsOnCloud(member)}
                   onNavigate={onNavigateThread}
                   onPrefetch={prefetchThread}
                 />
@@ -816,7 +822,7 @@ export function BotOverview({
                     key={member.id}
                     member={member}
                     usage={crewUsage.get(member.id)}
-                    isCloud={cloudTargetIds.has(member.targetId)}
+                    isCloud={runsOnCloud(member)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
                     onPrefetch={prefetchThread}
@@ -828,7 +834,7 @@ export function BotOverview({
                     key={member.id}
                     member={member}
                     usage={crewUsage.get(member.id)}
-                    isCloud={cloudTargetIds.has(member.targetId)}
+                    isCloud={runsOnCloud(member)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
                     onPrefetch={prefetchThread}
