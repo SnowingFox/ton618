@@ -316,30 +316,35 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 	}
 	_ = reConn.Close()
 
-	// 7. Audit events in GET /api/cloud/sandboxes/{id} include shell_opened and shell_closed!
-	// Wait briefly for defer audit writes to settle.
+	// 7. Audit events in GET /api/cloud/sandboxes/{id}: UI-REVIEW A2 — exactly ONE shell_opened and
+	// ONE shell_closed per shell session (2 sessions started: pid1 reconnected once then exited,
+	// pid2 terminated; viewer attach & editor reconnect must NOT create extra rows).
 	deadline := time.Now().Add(3 * time.Second)
 	var openedCount, closedCount int
+	var sawReconnectCount bool
 	for time.Now().Before(deadline) {
 		rec = f.do(f.creatorTok, f.teamWS.ID, "GET", "/api/cloud/sandboxes/"+sb.ID, nil)
 		var detail protocol.CloudSandboxDetail
 		_ = json.Unmarshal(rec.Body.Bytes(), &detail)
-		openedCount, closedCount = 0, 0
+		openedCount, closedCount, sawReconnectCount = 0, 0, false
 		for _, ev := range detail.Events {
 			if ev.Type == protocol.CloudEventShellOpened {
 				openedCount++
 			}
 			if ev.Type == protocol.CloudEventShellClosed {
 				closedCount++
+				if r, ok := ev.Data["reconnects"].(float64); ok && r == 1 {
+					sawReconnectCount = true
+				}
 			}
 		}
-		if openedCount >= 3 && closedCount >= 3 {
+		if openedCount == 2 && closedCount == 2 && sawReconnectCount {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if openedCount < 3 || closedCount < 3 {
-		t.Fatalf("expected >=3 shell_opened and shell_closed audit events, got opened=%d closed=%d", openedCount, closedCount)
+	if openedCount != 2 || closedCount != 2 || !sawReconnectCount {
+		t.Fatalf("UI-REVIEW A2: expected exactly 2 shell_opened and 2 shell_closed (with reconnects=1 on reattached session), got opened=%d closed=%d sawReconnectCount=%v", openedCount, closedCount, sawReconnectCount)
 	}
 
 	// 8. Regression: viewer cannot attach to arbitrary PIDs or tags outside tracked editor shells.

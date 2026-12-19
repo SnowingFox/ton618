@@ -61,47 +61,187 @@ type shellClientMsg struct {
 	Signal string `json:"signal,omitempty"`
 }
 
-type shellSessionTracker struct {
-	mu     sync.Mutex
-	byBox  map[string][]uint32 // sandboxID → active editor-started PIDs (newest last)
+const defaultShellDetachGrace = 30 * time.Second
+
+type shellSessionRecord struct {
+	sandboxID  string
+	pid        uint32
+	cwd        string
+	actorID    string
+	requestID  string
+	openedAt   time.Time
+	reconnects int
+	editorSubs int
+	closed     bool
+	closeTimer *time.Timer
 }
 
-func (t *shellSessionTracker) add(sandboxID string, pid uint32) {
+type shellSessionTracker struct {
+	mu    sync.Mutex
+	byBox map[string][]*shellSessionRecord // sandboxID → active editor-started sessions (newest last)
+}
+
+func (t *shellSessionTracker) findLocked(sandboxID string, pid uint32) (*shellSessionRecord, int) {
+	for i, rec := range t.byBox[sandboxID] {
+		if rec.pid == pid {
+			return rec, i
+		}
+	}
+	return nil, -1
+}
+
+// open registers a brand-new editor shell session and returns its record (caller logs one shell_opened event).
+func (t *shellSessionTracker) open(sandboxID string, pid uint32, cwd, actorID, requestID string) *shellSessionRecord {
+	rec := &shellSessionRecord{
+		sandboxID:  sandboxID,
+		pid:        pid,
+		cwd:        cwd,
+		actorID:    actorID,
+		requestID:  requestID,
+		openedAt:   time.Now(),
+		editorSubs: 1,
+	}
 	if sandboxID == "" || pid == 0 {
-		return
+		return rec
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byBox == nil {
-		t.byBox = map[string][]uint32{}
+		t.byBox = map[string][]*shellSessionRecord{}
 	}
-	cur := t.byBox[sandboxID]
-	for _, p := range cur {
-		if p == pid {
-			return
+	if existing, _ := t.findLocked(sandboxID, pid); existing != nil {
+		if existing.closeTimer != nil {
+			existing.closeTimer.Stop()
+			existing.closeTimer = nil
 		}
+		existing.editorSubs++
+		existing.reconnects++
+		return existing
 	}
-	t.byBox[sandboxID] = append(cur, pid)
+	t.byBox[sandboxID] = append(t.byBox[sandboxID], rec)
+	return rec
 }
 
-func (t *shellSessionTracker) remove(sandboxID string, pid uint32) {
+// reattach binds an editor reconnect to an existing tracked shell session, cancelling any pending
+// detach grace timer and incrementing reconnects without logging a second shell_opened row.
+func (t *shellSessionTracker) reattach(sandboxID string, pid uint32) (*shellSessionRecord, bool) {
+	if sandboxID == "" || pid == 0 {
+		return nil, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec, _ := t.findLocked(sandboxID, pid)
+	if rec == nil || rec.closed {
+		return nil, false
+	}
+	if rec.closeTimer != nil {
+		rec.closeTimer.Stop()
+		rec.closeTimer = nil
+	}
+	rec.editorSubs++
+	rec.reconnects++
+	return rec, true
+}
+
+// finish ends a shell session once (on process exit or explicit terminate) and returns a snapshot
+// for logging the single shell_closed audit row (nil if already closed).
+func (t *shellSessionTracker) finish(sandboxID string, pid uint32) *shellSessionRecord {
+	if sandboxID == "" || pid == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec, idx := t.findLocked(sandboxID, pid)
+	if rec == nil || rec.closed {
+		return nil
+	}
+	if rec.closeTimer != nil {
+		rec.closeTimer.Stop()
+		rec.closeTimer = nil
+	}
+	rec.closed = true
+	cp := *rec
+	cur := t.byBox[sandboxID]
+	cur = append(cur[:idx], cur[idx+1:]...)
+	if len(cur) == 0 {
+		delete(t.byBox, sandboxID)
+	} else {
+		t.byBox[sandboxID] = cur
+	}
+	return &cp
+}
+
+// detach decrements active editor connections for a running PTY after a transient WebSocket drop.
+// If no editor reconnects before grace expires, onExpire receives the closed session snapshot once.
+func (t *shellSessionTracker) detach(sandboxID string, pid uint32, grace time.Duration, onExpire func(*shellSessionRecord)) {
 	if sandboxID == "" || pid == 0 {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	cur := t.byBox[sandboxID]
-	out := cur[:0]
-	for _, p := range cur {
-		if p != pid {
-			out = append(out, p)
+	rec, _ := t.findLocked(sandboxID, pid)
+	if rec == nil || rec.closed {
+		return
+	}
+	if rec.editorSubs > 0 {
+		rec.editorSubs--
+	}
+	if rec.editorSubs > 0 {
+		return
+	}
+	if rec.closeTimer != nil {
+		rec.closeTimer.Stop()
+	}
+	if grace <= 0 {
+		grace = defaultShellDetachGrace
+	}
+	rec.closeTimer = time.AfterFunc(grace, func() {
+		t.mu.Lock()
+		curRec, idx := t.findLocked(sandboxID, pid)
+		if curRec == nil || curRec.closed || curRec.editorSubs > 0 {
+			t.mu.Unlock()
+			return
 		}
+		curRec.closed = true
+		curRec.closeTimer = nil
+		cp := *curRec
+		cur := t.byBox[sandboxID]
+		cur = append(cur[:idx], cur[idx+1:]...)
+		if len(cur) == 0 {
+			delete(t.byBox, sandboxID)
+		} else {
+			t.byBox[sandboxID] = cur
+		}
+		t.mu.Unlock()
+		if onExpire != nil {
+			onExpire(&cp)
+		}
+	})
+}
+
+// flushSandbox closes and returns all remaining tracked sessions for sandboxID (e.g. on kill/pause).
+func (t *shellSessionTracker) flushSandbox(sandboxID string) []*shellSessionRecord {
+	if sandboxID == "" {
+		return nil
 	}
-	if len(out) == 0 {
-		delete(t.byBox, sandboxID)
-	} else {
-		t.byBox[sandboxID] = out
+	t.mu.Lock()
+	list := t.byBox[sandboxID]
+	delete(t.byBox, sandboxID)
+	var out []*shellSessionRecord
+	for _, rec := range list {
+		if rec.closed {
+			continue
+		}
+		if rec.closeTimer != nil {
+			rec.closeTimer.Stop()
+			rec.closeTimer = nil
+		}
+		rec.closed = true
+		cp := *rec
+		out = append(out, &cp)
 	}
+	t.mu.Unlock()
+	return out
 }
 
 func (t *shellSessionTracker) latest(sandboxID string) uint32 {
@@ -111,7 +251,7 @@ func (t *shellSessionTracker) latest(sandboxID string) uint32 {
 	if len(cur) == 0 {
 		return 0
 	}
-	return cur[len(cur)-1]
+	return cur[len(cur)-1].pid
 }
 
 func (t *shellSessionTracker) contains(sandboxID string, pid uint32) bool {
@@ -120,12 +260,8 @@ func (t *shellSessionTracker) contains(sandboxID string, pid uint32) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, p := range t.byBox[sandboxID] {
-		if p == pid {
-			return true
-		}
-	}
-	return false
+	rec, _ := t.findLocked(sandboxID, pid)
+	return rec != nil && !rec.closed
 }
 
 // sanitizeShellCwd cleans a requested cwd (default "/workspace", must be absolute and clean).
@@ -166,6 +302,39 @@ func clampShellSize(cols, rows uint32) (uint32, uint32) {
 	return cols, rows
 }
 
+func (s *Server) recordShellClosed(rec *shellSessionRecord, ec *int, reason string) {
+	if rec == nil || s.db == nil {
+		return
+	}
+	auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer auditCancel()
+	data := map[string]any{
+		"pid":         rec.pid,
+		"duration_ms": time.Since(rec.openedAt).Milliseconds(),
+		"reason":      reason,
+	}
+	if ec != nil {
+		data["exit_code"] = *ec
+	}
+	if rec.reconnects > 0 {
+		data["reconnects"] = rec.reconnects
+	}
+	_ = s.db.AppendCloudSandboxEvent(auditCtx, db.CloudEventRow{
+		SandboxID: rec.sandboxID,
+		Type:      protocol.CloudEventShellClosed,
+		ActorKind: protocol.CloudActorUser,
+		ActorID:   rec.actorID,
+		RequestID: rec.requestID,
+		Data:      data,
+	})
+}
+
+func (s *Server) flushSandboxShellSessions(sandboxID, reason string) {
+	for _, rec := range s.shellSessions.flushSandbox(sandboxID) {
+		s.recordShellClosed(rec, nil, reason)
+	}
+}
+
 // GET /ws/cloud/sandboxes/{id}/shell
 func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Request) {
 	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
@@ -178,11 +347,11 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if row.State.Terminal() {
-		writeError(w, http.StatusConflict, "sandbox_ended", "this sandbox has ended")
+		writeError(w, http.StatusConflict, "sandbox_ended", "this machine has ended")
 		return
 	}
 	if (row.State == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing) && !canEdit {
-		writeError(w, http.StatusForbidden, "read_only", "sandbox is sleeping; only thread editors can wake it")
+		writeError(w, http.StatusForbidden, "read_only", "machine is sleeping; only thread editors can wake it")
 		return
 	}
 
@@ -333,25 +502,42 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	defer ptySess.Close()
 
 	pid := ptySess.PID()
-	if canEdit && pid != 0 {
-		s.shellSessions.add(row.ID, pid)
-	}
 
-	reqID := sandbox.NewRequestID()
-	openedAt := time.Now()
-	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
-		SandboxID: row.ID,
-		Type:      protocol.CloudEventShellOpened,
-		ActorKind: protocol.CloudActorUser,
-		ActorID:   caller.userID,
-		RequestID: reqID,
-		Data: map[string]any{
-			"pid":        pid,
-			"cwd":        cwd,
-			"read_only":  !canEdit,
-			"reattached": reattached,
-		},
-	})
+	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
+	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
+	if canEdit && pid != 0 {
+		if reattached {
+			if _, ok := s.shellSessions.reattach(row.ID, pid); !ok {
+				reqID := sandbox.NewRequestID()
+				s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID)
+				_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
+					SandboxID: row.ID,
+					Type:      protocol.CloudEventShellOpened,
+					ActorKind: protocol.CloudActorUser,
+					ActorID:   caller.userID,
+					RequestID: reqID,
+					Data: map[string]any{
+						"pid": pid,
+						"cwd": cwd,
+					},
+				})
+			}
+		} else {
+			reqID := sandbox.NewRequestID()
+			s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID)
+			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
+				SandboxID: row.ID,
+				Type:      protocol.CloudEventShellOpened,
+				ActorKind: protocol.CloudActorUser,
+				ActorID:   caller.userID,
+				RequestID: reqID,
+				Data: map[string]any{
+					"pid": pid,
+					"cwd": cwd,
+				},
+			})
+		}
+	}
 
 	var (
 		exitCodeMu  sync.Mutex
@@ -360,32 +546,24 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		terminated  bool
 	)
 	defer func() {
+		if !canEdit || pid == 0 {
+			return
+		}
 		exitCodeMu.Lock()
 		termFlag := terminated
 		ec := exitCode
 		reason := closeReason
 		exitCodeMu.Unlock()
-		if canEdit && pid != 0 && (termFlag || ec != nil) {
-			s.shellSessions.remove(row.ID, pid)
+		if termFlag || ec != nil {
+			if rec := s.shellSessions.finish(row.ID, pid); rec != nil {
+				s.recordShellClosed(rec, ec, reason)
+			}
+			return
 		}
-		auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer auditCancel()
-		data := map[string]any{
-			"pid":         pid,
-			"duration_ms": time.Since(openedAt).Milliseconds(),
-			"read_only":   !canEdit,
-			"reason":      reason,
-		}
-		if ec != nil {
-			data["exit_code"] = *ec
-		}
-		_ = s.db.AppendCloudSandboxEvent(auditCtx, db.CloudEventRow{
-			SandboxID: row.ID,
-			Type:      protocol.CloudEventShellClosed,
-			ActorKind: protocol.CloudActorUser,
-			ActorID:   caller.userID,
-			RequestID: reqID,
-			Data:      data,
+		// Transient WS disconnect (docked/fullscreen switch, reload, network blip): wait for
+		// grace window so an immediate reconnect doesn't split the session into multiple rows.
+		s.shellSessions.detach(row.ID, pid, defaultShellDetachGrace, func(rec *shellSessionRecord) {
+			s.recordShellClosed(rec, nil, "disconnected")
 		})
 	}()
 

@@ -94,40 +94,36 @@ export function canOpenCloudShell(input: {
 }
 
 /**
- * Derive a short, Capy-style tab title for a Shell tab:
- *   - While waking/connecting: "Shell" (or "Shell 2" for extra shells)
- *   - Once connected: basename of the cwd/OSC title (e.g. "workspace" from "user@host: /workspace")
+ * Tab label for a Shell tab (UI-REVIEW A1): always "Shell", "Shell 2", "Shell 3", ...
+ * Working directory lives only in the tab tooltip (`deriveShellTabTooltip`).
  */
-export function deriveShellTabTitle(
+export function deriveShellTabLabel(instance = 1): string {
+  return instance > 1 ? `Shell ${instance}` : "Shell";
+}
+
+/**
+ * Tab tooltip for a Shell tab (UI-REVIEW A1): shows the live working directory / OSC path
+ * when connected (e.g. "Shell · /workspace"), falling back to the plain tab label while waking.
+ */
+export function deriveShellTabTooltip(
   rawTitle: string | null | undefined,
   cwd: string | undefined,
   connected: boolean,
   instance = 1,
 ): string {
-  const suffix = instance > 1 ? ` ${instance}` : "";
-  if (!connected) {
-    return `Shell${suffix}`;
-  }
+  const label = deriveShellTabLabel(instance);
+  if (!connected) return label;
   const trimmed = rawTitle?.trim() ?? "";
   if (trimmed) {
     // Standard bash/zsh OSC title: "user@host: /path/to/dir" or "user@host:/path/to/dir"
     const hostSep = trimmed.match(/^[^:\s]+@[^:\s]+:\s*(.+)$/);
     if (hostSep && hostSep[1]) {
-      const base = pathBasename(hostSep[1].trim());
-      if (base) return `${base}${suffix}`;
+      return `${label} · ${hostSep[1].trim()}`;
     }
-    return trimmed.length > 24 ? `${trimmed.slice(0, 23)}…` : trimmed;
+    return `${label} · ${trimmed}`;
   }
-  const base = pathBasename(cwd || "/workspace");
-  return `${base || "Shell"}${suffix}`;
-}
-
-function pathBasename(rawPath: string): string {
-  const clean = rawPath.replace(/\/+$/, "");
-  if (!clean) return "/";
-  if (clean === "~") return "~";
-  const idx = clean.lastIndexOf("/");
-  return idx >= 0 ? clean.slice(idx + 1) || "/" : clean;
+  const cleanCwd = cwd?.trim();
+  return cleanCwd ? `${label} · ${cleanCwd}` : label;
 }
 
 export interface ShellKeyEventLike {

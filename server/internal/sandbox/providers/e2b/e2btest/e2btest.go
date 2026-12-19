@@ -794,7 +794,7 @@ func newFakePTY(pid uint32, tag, cwd string, cols, rows uint32, envs map[string]
 }
 
 func (p *fakePTY) prompt() string {
-	return fmt.Sprintf("\x1b]0;user@sandbox: %s\x07\x1b[32muser@sandbox\x1b[0m:\x1b[34m%s\x1b[0m$ ", p.cwd, p.cwd)
+	return fmt.Sprintf("\x1b]0;user@cloud: %s\x07\x1b[32muser@cloud\x1b[0m:\x1b[34m%s\x1b[0m$ ", p.cwd, p.cwd)
 }
 
 func (p *fakePTY) subscribe() (chan ptyChunk, bool) {

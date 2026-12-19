@@ -100,7 +100,7 @@ import { compactLastResidentTab } from "./tab-strip-fit";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
-import { canOpenCloudShell, deriveShellTabTitle } from "./shell-model";
+import { canOpenCloudShell, deriveShellTabLabel } from "./shell-model";
 import { ShellTab } from "./shell-tab";
 import { isLegacySideChatId, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
@@ -360,8 +360,8 @@ export function WorkspacePanel({
   const closeShellTab = useWorkspacePanelStore((s) => s.closeShellTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
-  /** Live tab titles reported by Shell tabs ("Shell" while waking -> "workspace" / OSC title), keyed by `${threadId}:${tabId}`. */
-  const [shellTitles, setShellTitles] = React.useState<Record<string, string>>({});
+  /** Live cwd tooltips reported by Shell tabs ("Shell · /workspace"), keyed by `${threadId}:${tabId}`. */
+  const [shellTooltips, setShellTooltips] = React.useState<Record<string, string>>({});
   /** Shell tabs activated at least once (`${threadId}:${tabId}`): inactive persisted tabs never wake sleeping sandboxes in the background. */
   const [activatedShellKeys, setActivatedShellKeys] = React.useState<Record<string, true>>({});
   /** Explicit terminate hooks invoked only when the user closes a Shell tab with X, keyed by `${threadId}:${tabId}`. */
@@ -469,10 +469,10 @@ export function WorkspacePanel({
     [replaceShellTab, threadId, defaults],
   );
 
-  const handleShellTitleChange = React.useCallback(
-    (tabId: ShellTabId, title: string) => {
+  const handleShellTooltipChange = React.useCallback(
+    (tabId: ShellTabId, tooltip: string) => {
       const k = `${threadId}:${tabId}`;
-      setShellTitles((prev) => (prev[k] === title ? prev : { ...prev, [k]: title }));
+      setShellTooltips((prev) => (prev[k] === tooltip ? prev : { ...prev, [k]: tooltip }));
     },
     [threadId],
   );
@@ -662,9 +662,8 @@ export function WorkspacePanel({
               issueRef || sideRef || flowRef || shellRef ? null : TAB_META[tab as WorkspacePanelTab];
             if (!issueRef && !sideRef && !flowRef && !shellRef && !meta) return null;
             const shellKey = `${threadId}:${tab}`;
-            const shellLabel = shellRef
-              ? (shellTitles[shellKey] ?? deriveShellTabTitle(null, undefined, false, shellRef.instance))
-              : null;
+            const shellLabel = shellRef ? deriveShellTabLabel(shellRef.instance) : null;
+            const shellTooltip = shellRef ? (shellTooltips[shellKey] ?? shellLabel ?? "Shell") : null;
             const label =
               meta?.label ?? issueRef ?? flowRef ?? shellLabel ?? (sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
@@ -707,7 +706,7 @@ export function WorkspacePanel({
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
                   ) : shellRef ? (
-                    <span className="flex max-w-[140px] items-center gap-1.5" title={shellLabel ?? "Shell"}>
+                    <span className="flex max-w-[140px] items-center gap-1.5" title={shellTooltip ?? "Shell"}>
                       <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
                       <span className="truncate whitespace-nowrap">{shellLabel}</span>
                     </span>
@@ -743,7 +742,7 @@ export function WorkspacePanel({
                         const k = `${threadId}:${tab}`;
                         shellTerminateRef.current.get(k)?.();
                         shellTerminateRef.current.delete(k);
-                        setShellTitles((prev) => {
+                        setShellTooltips((prev) => {
                           if (!(k in prev)) return prev;
                           const { [k]: _removed, ...rest } = prev;
                           return rest;
@@ -909,7 +908,7 @@ export function WorkspacePanel({
                 active={isCurrent}
                 readOnly={shellReadOnly}
                 onSandboxResolved={handleShellSandboxResolved}
-                onTitleChange={handleShellTitleChange}
+                onTooltipChange={handleShellTooltipChange}
                 onNewShell={shellAvailable && !shellReadOnly ? handleOpenShell : undefined}
                 onRegisterTerminate={handleRegisterShellTerminate}
               />

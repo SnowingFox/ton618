@@ -499,12 +499,10 @@ export function cloudTimeline(
       case "shell_opened": {
         label = "Shell opened";
         const readOnly = d?.read_only === true || d?.readOnly === true;
-        const reattached = d?.reattached === true;
         detail = join(
           byYou,
           dataString(d, "cwd"),
           readOnly ? "read-only" : undefined,
-          reattached ? "reconnected" : undefined,
         );
         break;
       }

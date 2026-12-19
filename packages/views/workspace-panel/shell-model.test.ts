@@ -4,7 +4,8 @@ import {
   buildShellTerminalTheme,
   canOpenCloudShell,
   classifyShellKeyEvent,
-  deriveShellTabTitle,
+  deriveShellTabLabel,
+  deriveShellTabTooltip,
   parseShellServerFrame,
 } from "./shell-model";
 
@@ -73,16 +74,21 @@ describe("buildShellTerminalTheme", () => {
   });
 });
 
-describe("deriveShellTabTitle", () => {
-  test("shows Shell while waking/connecting and cwd basename once connected", () => {
-    expect(deriveShellTabTitle(null, "/workspace", false, 1)).toBe("Shell");
-    expect(deriveShellTabTitle(null, "/workspace", false, 2)).toBe("Shell 2");
-    expect(deriveShellTabTitle(null, "/workspace", true, 1)).toBe("workspace");
-    expect(deriveShellTabTitle(null, "/workspace", true, 2)).toBe("workspace 2");
-    expect(deriveShellTabTitle("user@cox: /workspace", "/workspace", true, 1)).toBe("workspace");
-    expect(deriveShellTabTitle("user@cox: /workspace/packages/views", "/workspace", true, 1)).toBe("views");
-    expect(deriveShellTabTitle("user@cox: ~", "/workspace", true, 1)).toBe("~");
-    expect(deriveShellTabTitle("vim server.go", "/workspace", true, 1)).toBe("vim server.go");
+describe("deriveShellTabLabel and deriveShellTabTooltip (UI-REVIEW A1)", () => {
+  test("tabs stay titled Shell, Shell 2; cwd appears only in tooltip", () => {
+    expect(deriveShellTabLabel(1)).toBe("Shell");
+    expect(deriveShellTabLabel(2)).toBe("Shell 2");
+    expect(deriveShellTabLabel(3)).toBe("Shell 3");
+
+    expect(deriveShellTabTooltip(null, "/workspace", false, 1)).toBe("Shell");
+    expect(deriveShellTabTooltip(null, "/workspace", false, 2)).toBe("Shell 2");
+    expect(deriveShellTabTooltip(null, "/workspace", true, 1)).toBe("Shell · /workspace");
+    expect(deriveShellTabTooltip(null, "/workspace", true, 2)).toBe("Shell 2 · /workspace");
+    expect(deriveShellTabTooltip("user@cloud: /workspace/packages/views", "/workspace", true, 1)).toBe(
+      "Shell · /workspace/packages/views",
+    );
+    expect(deriveShellTabTooltip("user@cloud: ~", "/workspace", true, 1)).toBe("Shell · ~");
+    expect(deriveShellTabTooltip("vim server.go", "/workspace", true, 2)).toBe("Shell 2 · vim server.go");
   });
 });
 

@@ -9,7 +9,6 @@ import {
 import {
   Button,
   DotGridLoader,
-  TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -19,10 +18,11 @@ import {
 } from "@ton618/ui";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
+import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
 import {
   buildShellTerminalTheme,
   classifyShellKeyEvent,
-  deriveShellTabTitle,
+  deriveShellTabTooltip,
   parseShellServerFrame,
 } from "./shell-model";
 import type { ShellTabId } from "./workspace-panel-store";
@@ -90,8 +90,8 @@ export interface ShellTabProps {
   readOnly?: boolean;
   /** Called once wake resolves a sandbox id (re-keys pending or ended shell tab in place). */
   onSandboxResolved: (fromTab: ShellTabId, sandboxId: string) => void;
-  /** Called when tab label should update (e.g. "Shell" -> "workspace" or live OSC title). */
-  onTitleChange?: (tabId: ShellTabId, title: string) => void;
+  /** Called when the tab tooltip should update (e.g. "Shell · /workspace"; tab label stays "Shell" / "Shell 2"). */
+  onTooltipChange?: (tabId: ShellTabId, tooltip: string) => void;
   /** Open another shell tab on the same thread/sandbox. */
   onNewShell?: () => void;
   /** Register an explicit terminate hook invoked only when the user closes the tab (clicks X). */
@@ -111,7 +111,7 @@ export function ShellTab({
   active,
   readOnly = false,
   onSandboxResolved,
-  onTitleChange,
+  onTooltipChange,
   onNewShell,
   onRegisterTerminate,
 }: ShellTabProps): React.JSX.Element {
@@ -120,7 +120,7 @@ export function ShellTab({
 
   const [phase, setPhase] = React.useState<ShellPhase>(sandboxId ? "connecting" : "waking");
   const [statusMessage, setStatusMessage] = React.useState<string>(
-    sandboxId ? "Connecting to shell" : "Waking machine",
+    sandboxId ? MACHINE_STATE_COPY.connectingShell : MACHINE_STATE_COPY.waking,
   );
   const [errorCode, setErrorCode] = React.useState<string | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
@@ -155,8 +155,8 @@ export function ShellTab({
   readOnlyRef.current = effectiveReadOnly;
 
   // Keep latest callbacks in refs so effects don't reconnect unnecessarily.
-  const onTitleChangeRef = React.useRef(onTitleChange);
-  onTitleChangeRef.current = onTitleChange;
+  const onTooltipChangeRef = React.useRef(onTooltipChange);
+  onTooltipChangeRef.current = onTooltipChange;
   const onSandboxResolvedRef = React.useRef(onSandboxResolved);
   onSandboxResolvedRef.current = onSandboxResolved;
   const wakeMutateRef = React.useRef(wakeSandbox.mutateAsync);
@@ -173,11 +173,11 @@ export function ShellTab({
     };
   }, []);
 
-  const updateTitle = React.useCallback(
+  const updateTooltip = React.useCallback(
     (connected: boolean) => {
-      onTitleChangeRef.current?.(
+      onTooltipChangeRef.current?.(
         tabId,
-        deriveShellTabTitle(oscTitleRef.current, cwdRef.current, connected, instance),
+        deriveShellTabTooltip(oscTitleRef.current, cwdRef.current, connected, instance),
       );
     },
     [tabId, instance],
@@ -245,7 +245,8 @@ export function ShellTab({
       const term = new XTerm({
         fontFamily: SHELL_FONT_FAMILY,
         fontSize: 13,
-        lineHeight: 1.38,
+        // JetBrainsMono Nerd Font Mono carries ~1.25x native cell height; 1.05 yields ~17px rows (~1.3x, UI-REVIEW A4).
+        lineHeight: 1.05,
         letterSpacing: 0,
         cursorBlink: true,
         cursorStyle: "block",
@@ -312,7 +313,7 @@ export function ShellTab({
         oscTitleRef.current = title;
         const cached = shellSessionCache.get(sessionKey);
         if (cached) cached.oscTitle = title;
-        updateTitle(true);
+        updateTooltip(true);
       });
 
       term.onResize(({ cols, rows }) => {
@@ -374,7 +375,7 @@ export function ShellTab({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [updateTitle]);
+  }, [updateTooltip]);
 
   // Keep xterm disableStdin synced with readOnly changes.
   React.useEffect(() => {
@@ -413,11 +414,11 @@ export function ShellTab({
     wakeInFlightRef.current = true;
     pidRef.current = null;
     setPhase("waking");
-    setStatusMessage("Waking machine");
+    setStatusMessage(MACHINE_STATE_COPY.waking);
     setErrorCode(null);
     setErrorMessage(null);
     setExitCode(null);
-    updateTitle(false);
+    updateTooltip(false);
     try {
       const sb = await wakeMutateRef.current({ threadId });
       if (!mountedRef.current) return;
@@ -436,7 +437,7 @@ export function ShellTab({
     } finally {
       wakeInFlightRef.current = false;
     }
-  }, [readOnly, threadId, tabId, sandboxId, updateTitle]);
+  }, [readOnly, threadId, tabId, sandboxId, updateTooltip]);
 
   // Auto-wake pending shell tabs on mount.
   React.useEffect(() => {
@@ -460,7 +461,7 @@ export function ShellTab({
 
     if (reconnectAttemptRef.current === 0) {
       setPhase("connecting");
-      setStatusMessage("Connecting to shell");
+      setStatusMessage(MACHINE_STATE_COPY.connectingShell);
       setErrorCode(null);
       setErrorMessage(null);
       setExitCode(null);
@@ -515,9 +516,10 @@ export function ShellTab({
         case "status":
           setPhase(frame.stage === "waking" ? "waking" : "connecting");
           setStatusMessage(
-            frame.message || (frame.stage === "waking" ? "Waking machine" : "Connecting to shell"),
+            frame.message ||
+              (frame.stage === "waking" ? MACHINE_STATE_COPY.waking : MACHINE_STATE_COPY.connectingShell),
           );
-          updateTitle(false);
+          updateTooltip(false);
           break;
         case "ready": {
           reconnectAttemptRef.current = 0;
@@ -536,7 +538,7 @@ export function ShellTab({
           setPhase("connected");
           setErrorCode(null);
           setErrorMessage(null);
-          updateTitle(true);
+          updateTooltip(true);
           requestAnimationFrame(() => {
             try {
               fitRef.current?.fit();
@@ -593,11 +595,11 @@ export function ShellTab({
         return;
       }
 
-      // If we never reached connected on initial dial, the sandbox may have ended or be unavailable.
+      // If we never reached connected on initial dial, the machine may have ended or be unavailable.
       if (reconnectAttemptRef.current === 0 && !pidRef.current && ev.code !== 1000) {
         setPhase("disconnected");
         setErrorCode("connection_closed");
-        setErrorMessage("Couldn't connect to the sandbox shell.");
+        setErrorMessage("Couldn't connect to the machine shell.");
         return;
       }
 
@@ -639,7 +641,7 @@ export function ShellTab({
         // Ignore close errors.
       }
     };
-  }, [sandboxId, termReady, connectSeq, platform.wsBaseUrl, sessionKey, updateTitle]);
+  }, [sandboxId, termReady, connectSeq, platform.wsBaseUrl, sessionKey, updateTooltip]);
 
   const handleReconnect = React.useCallback(() => {
     if (reconnectTimerRef.current) {
@@ -690,39 +692,37 @@ export function ShellTab({
         )}
       />
 
-      {/* Centered Capy-style waking / connecting / initial error overlay */}
-      {showCenterOverlay && (
-        <div
-          data-slot="shell-overlay"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
-        >
-          {phase === "error" ? (
-            <>
-              <p className="max-w-xs text-[13px] text-muted-foreground-1">
-                {errorMessage || "Couldn't open shell"}
-              </p>
-              {!readOnly && errorCode !== "access_revoked" && (
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
-                    Wake machine
+      {/* Shared waking / connecting state (UI-REVIEW A8) or calm initial error */}
+      {showCenterOverlay &&
+        (phase === "error" ? (
+          <div
+            data-slot="shell-overlay"
+            className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
+          >
+            <p className="max-w-xs text-[13px] text-muted-foreground-1">
+              {errorMessage || "Couldn't open shell"}
+            </p>
+            {!readOnly && errorCode !== "access_revoked" && (
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
+                  Wake machine
+                </Button>
+                {sandboxId && errorCode !== "wake_failed" && (
+                  <Button variant="ghost" size="sm" onClick={handleReconnect}>
+                    <RotateCw className="size-3.5" />
+                    Retry
                   </Button>
-                  {sandboxId && errorCode !== "wake_failed" && (
-                    <Button variant="ghost" size="sm" onClick={handleReconnect}>
-                      <RotateCw className="size-3.5" />
-                      Retry
-                    </Button>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="flex items-center gap-2 text-[13px] text-muted-foreground-1">
-              <DotGridLoader size={11} label={statusMessage} className="text-muted-foreground-2" />
-              <TextShimmer tone="secondary">{statusMessage}</TextShimmer>
-            </div>
-          )}
-        </div>
-      )}
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <MachineConnectingState
+            label={statusMessage}
+            dataSlot="shell-overlay"
+            className="absolute inset-0"
+          />
+        ))}
 
       {/* Read-only pill for thread viewers */}
       {effectiveReadOnly && phase === "connected" && (

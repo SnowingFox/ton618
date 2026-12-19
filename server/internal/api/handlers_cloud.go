@@ -433,10 +433,16 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		switch action {
 		case "pause":
 			out, err = s.cloud.Pause(ctx, row.ID, actor, "user")
+			if err == nil {
+				s.flushSandboxShellSessions(row.ID, "paused")
+			}
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
 			out, err = s.cloud.Kill(ctx, row.ID, actor, protocol.CloudEndRequest)
+			if err == nil {
+				s.flushSandboxShellSessions(row.ID, "sandbox_ended")
+			}
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`
