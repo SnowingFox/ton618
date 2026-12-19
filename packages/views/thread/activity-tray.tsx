@@ -14,6 +14,9 @@ import {
   type BackgroundTask,
 } from "@ton618/core";
 import {
+  Button,
+  IconButton,
+  RowButton,
   DotGridLoader,
   DurationRoll,
   SubagentStatusIndicator,
@@ -153,8 +156,8 @@ export function ActivityPills({
   const view = presence.value;
 
   return (
-    <button
-      type="button"
+    <Button
+      type="button" variant="ghost" size="sm"
       data-slot="activity-pill"
       aria-expanded={false}
       aria-hidden={presence.leaving || undefined}
@@ -187,7 +190,7 @@ export function ActivityPills({
         </span>
       </span>
       <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-2" />
-    </button>
+    </Button>
   );
 }
 
@@ -228,13 +231,13 @@ function SubagentRow({
   const model = task.model?.trim();
 
   return (
-    <button
+    <RowButton
       type="button"
       data-slot="activity-subagent-row"
       data-nested={nested || undefined}
       onClick={() => openRightPanel({ kind: "subagent", threadId, taskId: task.taskId })}
       className={cn(
-        "flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover",
+        "min-h-0 flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0 text-left text-[13px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover [&>span]:contents",
         nested && "pl-6",
       )}
     >
@@ -272,7 +275,7 @@ function SubagentRow({
       <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
         <ElapsedLabel task={task} />
       </span>
-    </button>
+    </RowButton>
   );
 }
 
@@ -357,16 +360,14 @@ function ShellRow({
           <ElapsedLabel task={task} />
         </span>
         {active && !readOnly && (
-          <button
-            type="button"
+          <IconButton
+            type="button" label="Stop" tooltip="Stop" size="icon-xs"
             onClick={handleStop}
             disabled={stopTask.isPending}
-            aria-label="Stop"
-            title="Stop"
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary disabled:opacity-50"
+            className="size-5 shrink-0 rounded-sm px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground focus-visible:bg-secondary"
           >
             <Square className="size-2.5 fill-current" />
-          </button>
+          </IconButton>
         )}
       </div>
       {tail ? (
@@ -467,8 +468,8 @@ export function ActivityPanel({
     );
 
   const tabButton = (value: ActivityTab, label: string, count?: number) => (
-    <button
-      type="button"
+    <Button
+      type="button" variant="ghost" size="xs"
       role="tab"
       aria-selected={tab === value}
       onClick={() => onTabChange(value)}
@@ -483,7 +484,7 @@ export function ActivityPanel({
       {count !== undefined && count > 0 && (
         <span className="text-muted-foreground-3 tabular-nums">{count}</span>
       )}
-    </button>
+    </Button>
   );
 
   const isEmpty =
@@ -516,14 +517,13 @@ export function ActivityPanel({
           )}
         >
           {fullscreen && (
-            <button
-              type="button"
-              aria-label="Back"
+            <IconButton
+              type="button" label="Back" size="icon-sm"
               onClick={() => onTabChange(null)}
-              className="mr-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary"
+              className="mr-1 size-8 shrink-0 rounded-md px-0 text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:bg-secondary"
             >
               <ChevronLeft className="size-5" />
-            </button>
+            </IconButton>
           )}
           {tabButton("all", "All")}
           {hasSubagents && tabButton("working", "Subagents", summary.activeSubagents || summary.subagents.length)}
@@ -568,15 +568,15 @@ export function ActivityPanel({
 
       {/* Full-width bottom collapse handle */}
       {!fullscreen && (
-        <button
-          type="button"
+        <Button
+          type="button" variant="ghost" size="sm"
           aria-expanded={true}
           aria-label="Collapse activity details"
           onClick={() => onTabChange(null)}
-          className="flex h-7 w-full shrink-0 cursor-pointer items-center justify-center border-t-[0.5px] border-border-1/60 text-muted-foreground-2 outline-none transition-colors hover:bg-popover-hover/60 hover:text-foreground focus-visible:text-foreground"
+          className="h-7 w-full shrink-0 rounded-none border-t-[0.5px] border-border-1/60 text-muted-foreground-2 hover:bg-popover-hover/60 hover:text-foreground focus-visible:text-foreground"
         >
           <ChevronDown className="size-3.5" />
-        </button>
+        </Button>
       )}
     </div>
   );
