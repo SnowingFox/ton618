@@ -20,7 +20,7 @@ import (
 // Workstreams (TON-228): every member's message makes the team captain answer. While Alice's turn
 // runs, Bob's message waits on the server (never steering her turn) and starts its own turn as
 // Bob when hers ends; consecutive messages from one person merge; leavers never run; system
-// wakes continue for the last member who wrote; workstreams refuse devices.
+// wakes continue for the last member who wrote; workstreams can run on a selected device.
 
 // queueMemStore adds the workstream queue and the home snapshot to memStore.
 type queueMemStore struct {
@@ -339,15 +339,24 @@ func TestWorkstreamSystemWakeActsAsLastMember(t *testing.T) {
 	}
 }
 
-func TestWorkstreamRefusesDevices(t *testing.T) {
+func TestWorkstreamRunsOnDevices(t *testing.T) {
 	e := newWorkstreamEnv(t)
+	e.store.targets["local-target"] = protocol.ExecutionTarget{
+		ID: "local-target", WorkspaceID: "default", NodeID: "local-node", Name: "Device",
+		Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: "/tmp",
+	}
 	e.store.mu.Lock()
 	th := e.store.threads[wsThreadID]
 	th.TargetID = "local-target"
 	e.store.threads[wsThreadID] = th
 	e.store.mu.Unlock()
-	if _, err := e.coord.StartTurn(context.Background(), wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); !errors.Is(err, turn.ErrWorkstreamCloudOnly) {
+	if _, err := e.coord.StartTurn(context.Background(), wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); err != nil {
 		t.Fatalf("device turn = %v", err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	if err := e.coord.WaitThreadIdle(context.Background(), wsThreadID); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -37,8 +37,8 @@ var (
 	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
 	// that retry or queue until the thread is idle keep working.
 	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
-	// ErrWorkstreamCloudOnly: a workstream (or its crew) points at a device; workstreams run
-	// only on Cloud machines (TON-228).
+	// ErrWorkstreamCloudOnly is retained for legacy callers that still reject an old Cloud-only
+	// workstream path. New workstreams may run on a selected device.
 	ErrWorkstreamCloudOnly = errors.New(protocol.WorkstreamCloudOnlyMessage)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
@@ -1053,10 +1053,6 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
 	if protocol.IsWorkstream(thread) {
-		// Workstreams run only on Cloud machines (TON-228): never a device, whatever the row says.
-		if !db.IsCloudTargetID(thread.TargetID) {
-			return protocol.TurnRecord{}, ErrWorkstreamCloudOnly
-		}
 		// Only members run turns here: an explicit sender from a system path (an issue comment,
 		// a flow or outcome nudge, a resumed task) who is not a member never runs as themselves.
 		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {

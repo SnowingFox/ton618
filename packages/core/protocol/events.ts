@@ -613,6 +613,21 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A persisted turn reaction changed, scoped to viewers of the thread. */
+      type: "turn.reaction";
+      threadId: string;
+      turnId: string;
+      reaction?: {
+        turnId: string;
+        threadId: string;
+        userId: string;
+        emoji: string;
+        createdAt: string;
+        updatedAt: string;
+      };
+      ts?: string;
+    }
+  | {
       /** A thread's project checkout moved on (cloning → preparing → ready | error), or cleared on cancel. */
       type: "thread.checkout";
       threadId: string;

@@ -573,6 +573,8 @@ type WorkspaceEvent struct {
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
 	ThreadID   string           `json:"threadId,omitempty"`
+	TurnID     string           `json:"turnId,omitempty"`
+	Reaction   any              `json:"reaction,omitempty"`
 	TargetID   string           `json:"targetId,omitempty"`
 	Status     string           `json:"status,omitempty"`
 	Target     *ExecutionTarget `json:"target,omitempty"`

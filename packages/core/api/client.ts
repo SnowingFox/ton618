@@ -957,6 +957,20 @@ export interface CreateWorkspaceInput {
   allowPrivateThreads?: boolean;
 }
 
+export interface TurnReaction {
+  turnId: string;
+  threadId: string;
+  userId: string;
+  emoji: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TurnReactionsResponse {
+  reactions: TurnReaction[];
+  viewerEmoji?: string;
+}
+
 export type UpdateWorkspaceInput = Partial<{
   name: string;
   kind: "personal" | "team";
@@ -2246,6 +2260,24 @@ export class Ton618ApiClient {
       this.resolveAttachmentDataUrls([res], undefined);
     }
     return res;
+  }
+
+  listTurnReactions(threadId: string, turnId: string, signal?: AbortSignal): Promise<TurnReactionsResponse> {
+    return this.request<TurnReactionsResponse>(
+      `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
+      { signal },
+    );
+  }
+
+  setTurnReaction(
+    threadId: string,
+    turnId: string,
+    emoji: string | null,
+  ): Promise<TurnReactionsResponse> {
+    return this.request<TurnReactionsResponse>(
+      `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
+      { method: "PUT", body: { emoji: emoji ?? "" } },
+    );
   }
 
   /**

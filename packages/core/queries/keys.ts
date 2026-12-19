@@ -146,6 +146,9 @@ export const queryKeys = {
     prs: (id: string) => ["threads", "prs", id] as const,
     sideThreads: (id: string) => ["threads", "side", id] as const,
   },
+  reactions: {
+    turn: (threadId: string, turnId: string) => ["turn-reactions", threadId, turnId] as const,
+  },
   models: {
     all: ["models"] as const,
   },
@@ -563,6 +566,13 @@ export function applyWorkspaceEventToQueryClient(
         queryKeys.threads.detail(event.threadId),
         (prev) => (prev ? { ...prev, queuedMessages } : prev),
       );
+      break;
+    }
+
+    case "turn.reaction": {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.reactions.turn(event.threadId, event.turnId),
+      });
       break;
     }
 

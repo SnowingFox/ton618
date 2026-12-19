@@ -4,7 +4,7 @@ import type { MessageSource, TurnAttachment, TurnIntent } from "./targets";
 /**
  * Workstreams (TON-228): a workstream is a team captain. It is a captain thread with
  * `captainKind: "workstream"`; its creator and editors are its members, every member's message
- * makes it answer, and it (and its crew) run only on Cloud machines.
+ * makes it answer, and it runs on the selected Cloud or device runtime.
  */
 export type CaptainKind = "" | "workstream";
 
@@ -69,7 +69,7 @@ export interface WorkstreamDetail extends WorkstreamCard {
   goal?: string;
   /** The caller may invite and remove members (owner, workspace owners/admins). */
   canManageMembers?: boolean;
-  /** Cloud is on, so the workstream can run. */
+  /** Cloud is on, when the workstream is configured for Cloud. */
   cloudAvailable: boolean;
   chat?: WorkstreamChatBinding;
   /** Create only: the goal's first turn couldn't start (the workstream exists; fix and resend). */

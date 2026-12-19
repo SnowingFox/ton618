@@ -947,6 +947,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/threads/{id}", s.handleDeleteThread)
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
+		api.Get("/threads/{id}/turns/{turnId}/reactions", s.handleListTurnReactions)
+		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)

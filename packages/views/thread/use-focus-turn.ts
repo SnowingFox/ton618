@@ -110,4 +110,32 @@ export function useFocusTurn(
     const id = window.setTimeout(() => void run(detail), 400);
     return () => window.clearTimeout(id);
   }, [threadId, run]);
+
+  React.useEffect(() => {
+    if (!threadId) return;
+    const fromHash = (): FocusTurnDetail | null => {
+      const hash = window.location.hash;
+      if (!hash.startsWith("#turn-")) return null;
+      let turnId = hash.slice("#turn-".length);
+      try {
+        turnId = decodeURIComponent(turnId);
+      } catch {
+        return null;
+      }
+      return turnId ? { threadId, turnId } : null;
+    };
+    let timer: number | undefined;
+    const focusHash = () => {
+      const detail = fromHash();
+      if (!detail) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void run(detail), 400);
+    };
+    focusHash();
+    window.addEventListener("hashchange", focusHash);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener("hashchange", focusHash);
+    };
+  }, [threadId, run]);
 }
