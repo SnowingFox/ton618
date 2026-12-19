@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ThreadWSClient, WorkspaceWSClient, withWsToken } from "./ws-client";
+import {
+  ThreadWSClient,
+  WorkspaceWSClient,
+  buildCloudSandboxWsUrl,
+  withWsToken,
+} from "./ws-client";
 
 /** A WebSocket stand-in that records the URLs it was opened with. */
 const recordingSocket = () => {
@@ -32,6 +37,24 @@ describe("WebSocket auth token", () => {
     assert.equal(
       withWsToken("ws://h/ws/threads/t1?after_seq=3", () => "ton_tt_x"),
       "ws://h/ws/threads/t1?after_seq=3&token=ton_tt_x",
+    );
+  });
+
+  it("buildCloudSandboxWsUrl builds authenticated shell and desktop WS URLs", () => {
+    assert.equal(
+      buildCloudSandboxWsUrl(
+        "https://app.example.com/",
+        "sbx_abc",
+        "shell",
+        { cols: 100, rows: 30, cwd: "/workspace", pid: undefined },
+        () => "ton_sk_tok",
+        () => "ws_1",
+      ),
+      "wss://app.example.com/ws/cloud/sandboxes/sbx_abc/shell?cols=100&rows=30&cwd=%2Fworkspace&token=ton_sk_tok&workspaceId=ws_1",
+    );
+    assert.equal(
+      buildCloudSandboxWsUrl("http://127.0.0.1:8618", "sbx_1", "desktop", undefined, () => null, () => null),
+      "ws://127.0.0.1:8618/ws/cloud/sandboxes/sbx_1/desktop",
     );
   });
 

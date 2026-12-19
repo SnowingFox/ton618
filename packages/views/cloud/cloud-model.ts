@@ -473,6 +473,40 @@ export function cloudTimeline(
         tone = "muted";
         break;
       }
+      case "shell_opened": {
+        label = "Shell opened";
+        const readOnly = d?.read_only === true || d?.readOnly === true;
+        detail = join(
+          byYou,
+          dataString(d, "cwd"),
+          readOnly ? "read-only" : undefined,
+        );
+        break;
+      }
+      case "shell_closed": {
+        label = "Shell closed";
+        const dur = secs(dataNumber(d, "duration_ms", "durationMs"));
+        const exitCode = dataNumber(d, "exit_code", "exitCode");
+        detail = join(
+          byYou,
+          dur,
+          exitCode !== undefined && exitCode !== 0 ? `exit ${exitCode}` : undefined,
+        );
+        tone = "muted";
+        break;
+      }
+      case "desktop_opened": {
+        label = "Desktop opened";
+        const readOnly = d?.read_only === true || d?.readOnly === true;
+        detail = join(byYou, readOnly ? "view-only" : undefined);
+        break;
+      }
+      case "desktop_closed": {
+        label = "Desktop closed";
+        detail = join(byYou, secs(dataNumber(d, "duration_ms", "durationMs")));
+        tone = "muted";
+        break;
+      }
       case "service_unavailable":
         label = "Service unavailable";
         detail = dataString(d, "error", "problem");

@@ -79,7 +79,12 @@ export type CloudSandboxEventType =
   | "create_attempt_failed"
   /** The service the sandbox lives on went down / came back. */
   | "service_unavailable"
-  | "service_available";
+  | "service_available"
+  /** Interactive session audit events (TON-224 Shell, TON-225 Desktop). */
+  | "shell_opened"
+  | "shell_closed"
+  | "desktop_opened"
+  | "desktop_closed";
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 

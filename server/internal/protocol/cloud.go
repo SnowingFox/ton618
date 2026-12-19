@@ -193,6 +193,11 @@ const (
 	// came back. The sandbox keeps its state; the UI shows "Unavailable".
 	CloudEventUnavailable = "service_unavailable"
 	CloudEventAvailable   = "service_available"
+	// Interactive session audit events (TON-224 Shell, TON-225 Desktop).
+	CloudEventShellOpened   = "shell_opened"
+	CloudEventShellClosed   = "shell_closed"
+	CloudEventDesktopOpened = "desktop_opened"
+	CloudEventDesktopClosed = "desktop_closed"
 )
 
 // Actor kinds on events.
@@ -227,7 +232,7 @@ type CloudProviderInfo struct {
 	// "Public URL not set"); empty when available.
 	Problem   string `json:"problem,omitempty"`
 	Isolation string `json:"isolation"` // microvm | gvisor | container | none
-	// Capability flags the UI reads (pause, snapshots, metrics, logs, interactive features).
+	// Capability flags the UI reads (pause, snapshots, metrics, logs, pty, desktop, ports).
 	Pause          bool   `json:"pause"`
 	MemoryPause    bool   `json:"memoryPause"`
 	Snapshots      bool   `json:"snapshots"`

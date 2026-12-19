@@ -1,7 +1,7 @@
 import type { WorkspacePanelTab } from "./workspace-panel-store";
 
-/** A page the `+` menu opens: a panel tab, or the thread's live browser. */
-export type PanelAddMenuPage = WorkspacePanelTab | "browser";
+/** A page the `+` menu opens: a panel tab, the thread's live browser, or an interactive cloud shell. */
+export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "shell";
 
 export interface PanelAddMenuEntry {
   id: PanelAddMenuPage;
@@ -19,6 +19,8 @@ export interface PanelAddMenuInput {
   /** The thread has a git checkout (Changes has something to show). */
   hasCheckout: boolean;
   browserAvailable: boolean;
+  /** Cloud sandbox supports interactive PTY shell (TON-224; provider capability gated). */
+  shellAvailable?: boolean;
 }
 
 /** Tabs that cannot be closed: once in the strip they never need a menu row. */
@@ -37,6 +39,7 @@ function withCount(id: PanelAddMenuPage, n: number): PanelAddMenuEntry {
 export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry[] {
   const subagents = input.subagentCount > 0 ? [withCount("subagent", input.subagentCount)] : [];
   const changes = input.hasCheckout ? [withCount("changes", input.changedCount)] : [];
+  const shell = input.shellAvailable ? [{ id: "shell" as const }] : [];
   const entries: PanelAddMenuEntry[] = input.isBot
     ? [
         { id: "automations" },
@@ -44,6 +47,7 @@ export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry
         ...subagents,
         { id: "files" },
         ...changes,
+        ...shell,
         { id: "setup" },
       ]
     : [
@@ -53,6 +57,7 @@ export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry
         { id: "files" },
         ...changes,
         withCount("prs", input.openPRCount),
+        ...shell,
         ...(input.browserAvailable ? [{ id: "browser" as const }] : []),
       ];
   return entries.filter((e) => !(RESIDENT_TABS.includes(e.id) && input.visibleTabs.includes(e.id)));

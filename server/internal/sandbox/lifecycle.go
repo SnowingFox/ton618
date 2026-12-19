@@ -31,6 +31,9 @@ type StartRequest struct {
 	snapshot *db.CloudSnapshotRow
 	// Progress receives stage updates for the transcript.
 	Progress func(stage, message string, sb *db.CloudSandboxRow)
+	// SkipAgentBootstrap skips starting/waiting for the ton618-daemon over /ws/nodes (used by
+	// interactive wakes when the server has no inbound URL sandboxes can dial, e.g. local dev).
+	SkipAgentBootstrap bool
 }
 
 // Started is a ready sandbox: connected, daemon registered.
@@ -149,7 +152,7 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 	if !s.Enabled() {
 		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrCloudOff}
 	}
-	if s.serverWS == "" {
+	if s.serverWS == "" && !req.SkipAgentBootstrap {
 		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrNoServerURL}
 	}
 	if req.Kind == "" {
@@ -606,6 +609,9 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 // bootstrap makes sure the daemon inside is connected: start it (fresh sandbox or a resume that
 // lost processes) and wait for it to register.
 func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) error {
+	if req.SkipAgentBootstrap {
+		return s.ensureWorkspaceDir(ctx, st)
+	}
 	nodeID := st.NodeID
 	if s.nodes != nil && s.nodes.Connected(nodeID) {
 		return s.markAgent(ctx, st, false)
@@ -1344,6 +1350,126 @@ func (s *Service) Exec(ctx context.Context, st *Started, spec ExecSpec) (ExecRes
 		return ExecResult{}, errors.New(s.serviceProblem(e))
 	}
 	return e.driver.Exec(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, spec)
+}
+
+// ensureWorkspaceDir ensures /workspace exists and is writable by the sandbox user on bare
+// templates when interactive wake skips full agent bootstrap.
+func (s *Service) ensureWorkspaceDir(ctx context.Context, st *Started) error {
+	e := s.entry(st.Row.ServiceID)
+	if s.noPrepare || e == nil || e.driver == nil || e.driver.Capabilities().Isolation == IsolationNone {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	_, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, ExecSpec{
+		Cmd:     []string{"/bin/bash", "-c", `u=$(getent passwd 1000 | cut -d: -f1 || true); [ -n "$u" ] || u=user; mkdir -p /workspace && chown "$u:$u" /workspace 2>/dev/null || true`},
+		User:    "root",
+		Cwd:     "/",
+		Timeout: 20 * time.Second,
+	})
+	return err
+}
+
+// startIdleClock sets the provider and DB idle deadlines on a running sandbox that is not held
+// by a turn lease (e.g. after WakeForThread or ResumeForInteractive). It never shortens a
+// user-extended deadline or an active turn lease.
+func (s *Service) startIdleClock(ctx context.Context, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
+	if r.State != protocol.CloudSandboxRunning {
+		return r, nil
+	}
+	now := s.now()
+	if r.BusyHolder != "" {
+		// Active turn lease owns ExpiresAt and provider TTL; only record activity.
+		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
+	}
+	d := s.cfg.IdleAfter
+	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
+		left := s.cfg.MaxRun - now.Sub(*r.LastRunningAt)
+		if left <= 0 {
+			return r, nil
+		}
+		if left < d {
+			d = left
+		}
+	}
+	exp := now.Add(d)
+	if r.ExpiresAt != nil && r.ExpiresAt.After(exp) {
+		// Respect a longer user-extended deadline (e.g. +1h); only bump LastActiveAt.
+		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
+	}
+	providerTTL := d + s.idleGrace()
+	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
+		if left := s.cfg.MaxRun - now.Sub(*r.LastRunningAt); left > 0 && left < providerTTL {
+			providerTTL = left
+		}
+	}
+	if e := s.entry(r.ServiceID); e != nil && e.driver != nil && s.reachable(e, now) {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_, _ = e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, providerTTL)
+		cancel()
+	}
+	return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now}, nil)
+}
+
+// TouchInteractive refreshes a running sandbox's idle timer while an interactive session
+// (Shell or Desktop) is active, bounded by MaxRun.
+func (s *Service) TouchInteractive(ctx context.Context, id string) error {
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return err
+	}
+	if r.State != protocol.CloudSandboxRunning {
+		return nil
+	}
+	_, err = s.startIdleClock(ctx, r)
+	return err
+}
+
+// ResumeForInteractive wakes a paused (or pausing) sandbox for an interactive session (Shell / Desktop)
+// and starts its idle clock. If already running, it refreshes the idle clock and returns it.
+func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if r.State == protocol.CloudSandboxRunning {
+		return s.startIdleClock(ctx, r)
+	}
+	if r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxPausing {
+		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	}
+	req := StartRequest{
+		WorkspaceID:        r.WorkspaceID,
+		OwnerUserID:        actor.ID,
+		ThreadID:           r.ThreadID,
+		ProjectID:          r.ProjectID,
+		SkipAgentBootstrap: s.serverWS == "",
+	}
+	st, err := s.resume(ctx, req, r)
+	if err != nil {
+		return r, err
+	}
+	return s.startIdleClock(ctx, st.Row)
+}
+
+// WakeForThread ensures a thread has a running cloud sandbox for interactive use (Shell / Desktop):
+// verifies liveness of an existing sandbox (resuming if paused, retiring & recreating if externally
+// evicted at the provider), or starts a fresh one, and sets its idle clock.
+func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Actor) (db.CloudSandboxRow, error) {
+	if req.Kind == "" {
+		req.Kind = protocol.CloudSandboxKindThread
+	}
+	if req.OwnerUserID == "" {
+		req.OwnerUserID = actor.ID
+	}
+	if s.serverWS == "" {
+		req.SkipAgentBootstrap = true
+	}
+	st, err := s.Ensure(ctx, req)
+	if err != nil {
+		return db.CloudSandboxRow{}, err
+	}
+	return s.startIdleClock(ctx, st.Row)
 }
 
 // idleGrace is how long the provider's timeout trails ton618's idle deadline: enough for a few

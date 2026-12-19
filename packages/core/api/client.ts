@@ -3595,6 +3595,11 @@ export class Ton618ApiClient {
     return asArray<CloudFolderCopyInfo>(data?.copies);
   }
 
+  /** Wake a cloud thread's sleeping sandbox or start a fresh one for interactive Shell / Desktop. */
+  wakeThreadSandbox(threadId: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: {} });
+  }
+
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
     return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
   }

@@ -1329,6 +1329,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.SyncSideThreadSharing(r.Context(), updated); err != nil {
 			log.Printf("thread %s: sync side thread sharing: %v", updated.ID, err)
 		}
+		go s.recheckCloudWSThread(updated.ID)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -1477,6 +1478,7 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(existing.ParentThreadID) == "" {
 		s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	}
+	go s.recheckCloudWSThread(id)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: existing.WorkspaceID,

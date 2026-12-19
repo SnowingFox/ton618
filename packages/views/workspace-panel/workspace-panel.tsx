@@ -18,14 +18,17 @@ import {
   Plug,
   Plus,
   Settings2,
+  SquareTerminal,
   Target,
   Workflow,
   X,
 } from "lucide-react";
 import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
+  isCloudSandboxTerminal,
   useBotIntegrations,
   useBotPRs,
+  useCloudConfig,
   useFlow,
   useIssue,
   useIssues,
@@ -38,6 +41,7 @@ import {
   useThreadAccess,
   useThreadLiveStatus,
   useThreadPRs,
+  useThreadSandbox,
   useWakeMachine,
   type Flow,
   type PullRequestInfo,
@@ -98,20 +102,26 @@ import { compactLastResidentTab } from "./tab-strip-fit";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
+import { canOpenCloudShell, deriveShellTabLabel } from "./shell-model";
+import { ShellTab } from "./shell-tab";
 import { isLegacySideChatId, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import { SideThreadView } from "./side-thread-view";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
   isFlowTabId,
   isIssueTabId,
+  isShellTabId,
   isSideTabId,
   parseFlowTabId,
   parseIssueTabId,
+  parseShellTabId,
   parseSideTabId,
   useThreadWorkspacePanelState,
   type IssueTabRef,
+  type ShellTabId,
   useWorkspacePanelStore,
   type WorkspacePanelTab,
   type WorkspacePanelTabId,
@@ -293,6 +303,7 @@ const TAB_META: Record<
 };
 
 const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
+const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
 
 /** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
 const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
@@ -349,8 +360,17 @@ export function WorkspacePanel({
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
   const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
+  const openShellTab = useWorkspacePanelStore((s) => s.openShellTab);
+  const replaceShellTab = useWorkspacePanelStore((s) => s.replaceShellTab);
+  const closeShellTab = useWorkspacePanelStore((s) => s.closeShellTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** Live cwd tooltips reported by Shell tabs ("Shell · /workspace"), keyed by `${threadId}:${tabId}`. */
+  const [shellTooltips, setShellTooltips] = React.useState<Record<string, string>>({});
+  /** Shell tabs activated at least once (`${threadId}:${tabId}`): inactive persisted tabs never wake sleeping sandboxes in the background. */
+  const [activatedShellKeys, setActivatedShellKeys] = React.useState<Record<string, true>>({});
+  /** Explicit terminate hooks invoked only when the user closes a Shell tab with X, keyed by `${threadId}:${tabId}`. */
+  const shellTerminateRef = React.useRef<Map<string, () => void>>(new Map());
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const stripRef = React.useRef<HTMLDivElement>(null);
@@ -429,7 +449,55 @@ export function WorkspacePanel({
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
   const hasCheckout = gitQuery.data?.isRepo === true;
-  const access = useThreadAccess(isBot ? thread : undefined);
+  const access = useThreadAccess(thread);
+  const threadReadOnly = useThreadReadOnly();
+  const shellReadOnly = threadReadOnly || !access.canEdit;
+
+  const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
+  const cloudConfigQuery = useCloudConfig({ enabled: mounted && isCloudThread });
+  const threadSandboxQuery = useThreadSandbox(threadId, { enabled: mounted && isCloudThread });
+  const shellAvailable = canOpenCloudShell({
+    isCloud: isCloudThread,
+    cloudConfig: cloudConfigQuery.data,
+  });
+
+  const handleOpenShell = React.useCallback(() => {
+    const live = threadSandboxQuery.data;
+    const liveId = live && !isCloudSandboxTerminal(live.state) ? live.id : null;
+    openShellTab(threadId, liveId, defaults);
+  }, [threadSandboxQuery.data, openShellTab, threadId, defaults]);
+
+  const handleShellSandboxResolved = React.useCallback(
+    (fromTab: ShellTabId, sandboxId: string) => {
+      replaceShellTab(threadId, fromTab, sandboxId, defaults);
+    },
+    [replaceShellTab, threadId, defaults],
+  );
+
+  const handleShellTooltipChange = React.useCallback(
+    (tabId: ShellTabId, tooltip: string) => {
+      const k = `${threadId}:${tabId}`;
+      setShellTooltips((prev) => (prev[k] === tooltip ? prev : { ...prev, [k]: tooltip }));
+    },
+    [threadId],
+  );
+
+  const handleRegisterShellTerminate = React.useCallback(
+    (tabId: ShellTabId, fn: (() => void) | null) => {
+      const k = `${threadId}:${tabId}`;
+      if (fn) shellTerminateRef.current.set(k, fn);
+      else shellTerminateRef.current.delete(k);
+    },
+    [threadId],
+  );
+
+  // Mark a shell tab as activated only once the user selects it (prevents hidden persisted tabs
+  // from waking sleeping sandboxes on reload).
+  React.useEffect(() => {
+    if (!mounted || !isShellTabId(panelState.activeTab)) return;
+    const k = `${threadId}:${panelState.activeTab}`;
+    setActivatedShellKeys((prev) => (prev[k] ? prev : { ...prev, [k]: true }));
+  }, [mounted, threadId, panelState.activeTab]);
 
   // Same count the Overview's Subagents section shows (lineages collapsed).
   const subagentCount = React.useMemo(
@@ -517,6 +585,7 @@ export function WorkspacePanel({
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+  const openShellTabs = visibleTabs.filter(isShellTabId);
   const menuEntries = panelAddMenuEntries({
     isBot,
     visibleTabs,
@@ -525,10 +594,12 @@ export function WorkspacePanel({
     changedCount,
     hasCheckout,
     browserAvailable: browserAvailable && Boolean(onOpenBrowser),
+    shellAvailable,
   });
   const openMenuPage = (id: (typeof menuEntries)[number]["id"]) => {
     setMenuOpen(false);
     if (id === "browser") onOpenBrowser?.();
+    else if (id === "shell") handleOpenShell();
     else openTab(threadId, id, defaults);
   };
 
@@ -591,10 +662,15 @@ export function WorkspacePanel({
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
             const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
+            const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
             const meta =
-              issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !flowRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
+              issueRef || sideRef || flowRef || shellRef ? null : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !sideRef && !flowRef && !shellRef && !meta) return null;
+            const shellKey = `${threadId}:${tab}`;
+            const shellLabel = shellRef ? deriveShellTabLabel(shellRef.instance) : null;
+            const shellTooltip = shellRef ? (shellTooltips[shellKey] ?? shellLabel ?? "Shell") : null;
+            const label =
+              meta?.label ?? issueRef ?? flowRef ?? shellLabel ?? (sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
@@ -634,6 +710,11 @@ export function WorkspacePanel({
                     <SideTabLabel threadId={threadId} sideId={sideRef} />
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
+                  ) : shellRef ? (
+                    <span className="flex max-w-[140px] items-center gap-1.5" title={shellTooltip ?? "Shell"}>
+                      <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                      <span className="truncate whitespace-nowrap">{shellLabel}</span>
+                    </span>
                   ) : (
                     <>
                       {compact && meta && <meta.Icon className="size-(--icon-sm) shrink-0" aria-hidden />}
@@ -662,7 +743,22 @@ export function WorkspacePanel({
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
                       else if (sideRef) closeSideTab(threadId, sideRef, defaults);
                       else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
-                      else closeTab(threadId, tab, defaults);
+                      else if (shellRef && isShellTabId(tab)) {
+                        const k = `${threadId}:${tab}`;
+                        shellTerminateRef.current.get(k)?.();
+                        shellTerminateRef.current.delete(k);
+                        setShellTooltips((prev) => {
+                          if (!(k in prev)) return prev;
+                          const { [k]: _removed, ...rest } = prev;
+                          return rest;
+                        });
+                        setActivatedShellKeys((prev) => {
+                          if (!(k in prev)) return prev;
+                          const { [k]: _removed, ...rest } = prev;
+                          return rest;
+                        });
+                        closeShellTab(threadId, tab, defaults);
+                      } else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
@@ -712,7 +808,12 @@ export function WorkspacePanel({
                 </>
               )}
               {menuEntries.map((entry) => {
-                const meta = entry.id === "browser" ? BROWSER_MENU_META : TAB_META[entry.id];
+                const meta =
+                  entry.id === "browser"
+                    ? BROWSER_MENU_META
+                    : entry.id === "shell"
+                      ? SHELL_MENU_META
+                      : TAB_META[entry.id];
                 const Icon = meta.Icon;
                 return (
                   <DropdownMenuItem key={entry.id} data-page={entry.id} onClick={() => openMenuPage(entry.id)}>
@@ -783,7 +884,46 @@ export function WorkspacePanel({
         </Tooltip>
       </div>
 
+      {/* Live Shell tabs stay mounted once activated so scrollback and PTY sessions survive tab switches,
+          without waking sleeping sandboxes in the background for inactive persisted tabs. */}
+      {openShellTabs.map((tab) => {
+        const parsed = parseShellTabId(tab);
+        if (!parsed) return null;
+        const isCurrent = activeTab === tab;
+        const shellKey = `${threadId}:${tab}`;
+        if (!isCurrent && !activatedShellKeys[shellKey]) return null;
+        return (
+          <div
+            key={shellKey}
+            className={cn(
+              "min-h-0 flex-1 flex-col overflow-hidden",
+              isCurrent ? "ton-tab-enter flex" : "hidden",
+            )}
+          >
+            <ErrorBoundary
+              resetKeys={[threadId, tab]}
+              title="Couldn't render shell"
+              description="Something went wrong displaying this terminal."
+            >
+              <ShellTab
+                tabId={tab}
+                threadId={threadId}
+                sandboxId={parsed.pending ? null : parsed.sandboxId}
+                instance={parsed.instance}
+                active={isCurrent}
+                readOnly={shellReadOnly}
+                onSandboxResolved={handleShellSandboxResolved}
+                onTooltipChange={handleShellTooltipChange}
+                onNewShell={shellAvailable && !shellReadOnly ? handleOpenShell : undefined}
+                onRegisterTerminate={handleRegisterShellTerminate}
+              />
+            </ErrorBoundary>
+          </div>
+        );
+      })}
+
       {/* Tab Body */}
+      {!isShellTabId(activeTab) && (
       <ErrorBoundary
         resetKeys={[threadId, activeTab]}
         title="Couldn't render panel view"
@@ -1012,6 +1152,7 @@ export function WorkspacePanel({
             ))}
         </div>
       </ErrorBoundary>
+      )}
     </SideSheet>
   );
 }

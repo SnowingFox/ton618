@@ -105,6 +105,8 @@ type Sandbox struct {
 	Dir         string
 	Execs       [][]string
 	procs       []*exec.Cmd
+	nextPTY     uint32
+	ptys        map[uint32]*fakePTY
 }
 
 // Server is a running fake endpoint.
@@ -305,6 +307,10 @@ func killProcs(sb *Sandbox) {
 		}
 	}
 	sb.procs = nil
+	for _, p := range sb.ptys {
+		p.terminate(137, "signal: killed")
+	}
+	sb.ptys = nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -795,6 +801,262 @@ type startReq struct {
 		Envs map[string]string `json:"envs"`
 		Cwd  string            `json:"cwd"`
 	} `json:"process"`
+	PTY *struct {
+		Size struct {
+			Cols uint32 `json:"cols"`
+			Rows uint32 `json:"rows"`
+		} `json:"size"`
+	} `json:"pty,omitempty"`
+	Tag string `json:"tag,omitempty"`
+}
+
+type selectorWire struct {
+	PID uint32 `json:"pid"`
+	Tag string `json:"tag"`
+}
+
+type ptyChunk struct {
+	data     []byte
+	ended    bool
+	exitCode int
+	status   string
+}
+
+type fakePTY struct {
+	pid        uint32
+	tag        string
+	cwd        string
+	cols       uint32
+	rows       uint32
+	envs       map[string]string
+	mu         sync.Mutex
+	closed     bool
+	exitCode   int
+	exitStatus string
+	lineBuf    string
+	subs       map[chan ptyChunk]struct{}
+	resizes    [][2]uint32
+}
+
+func newFakePTY(pid uint32, tag, cwd string, cols, rows uint32, envs map[string]string) *fakePTY {
+	if cwd == "" {
+		cwd = "/workspace"
+	}
+	if cols == 0 {
+		cols = 80
+	}
+	if rows == 0 {
+		rows = 24
+	}
+	cp := map[string]string{}
+	for k, v := range envs {
+		cp[k] = v
+	}
+	return &fakePTY{pid: pid, tag: tag, cwd: cwd, cols: cols, rows: rows, envs: cp, subs: map[chan ptyChunk]struct{}{}}
+}
+
+func (p *fakePTY) prompt() string {
+	return fmt.Sprintf("\x1b]0;user@cloud: %s\x07\x1b[32muser@cloud\x1b[0m:\x1b[34m%s\x1b[0m$ ", p.cwd, p.cwd)
+}
+
+func (p *fakePTY) subscribe() (chan ptyChunk, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, false
+	}
+	ch := make(chan ptyChunk, 64)
+	p.subs[ch] = struct{}{}
+	return ch, true
+}
+
+func (p *fakePTY) unsubscribe(ch chan ptyChunk) {
+	p.mu.Lock()
+	delete(p.subs, ch)
+	p.mu.Unlock()
+}
+
+func (p *fakePTY) broadcastLocked(c ptyChunk) {
+	for ch := range p.subs {
+		select {
+		case ch <- c:
+		default:
+		}
+	}
+}
+
+func (p *fakePTY) resize(cols, rows uint32) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.cols, p.rows = cols, rows
+	p.resizes = append(p.resizes, [2]uint32{cols, rows})
+	return true
+}
+
+func (p *fakePTY) terminate(code int, status string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.closed = true
+	p.exitCode = code
+	p.exitStatus = status
+	p.broadcastLocked(ptyChunk{ended: true, exitCode: code, status: status})
+}
+
+func (p *fakePTY) feed(input []byte) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	var out bytes.Buffer
+	for _, b := range input {
+		switch b {
+		case 0x03: // Ctrl+C
+			p.lineBuf = ""
+			out.WriteString("^C\r\n" + p.prompt())
+		case 0x04: // Ctrl+D
+			if p.lineBuf == "" {
+				out.WriteString("exit\r\n")
+				if out.Len() > 0 {
+					p.broadcastLocked(ptyChunk{data: append([]byte(nil), out.Bytes()...)})
+					out.Reset()
+				}
+				p.closed = true
+				p.exitCode = 0
+				p.exitStatus = "exit status 0"
+				p.broadcastLocked(ptyChunk{ended: true, exitCode: 0, status: "exit status 0"})
+				return true
+			}
+		case 0x7f, 0x08: // Backspace
+			if len(p.lineBuf) > 0 {
+				p.lineBuf = p.lineBuf[:len(p.lineBuf)-1]
+				out.WriteString("\b \b")
+			}
+		case '\r', '\n':
+			out.WriteString("\r\n")
+			cmd := strings.TrimSpace(p.lineBuf)
+			p.lineBuf = ""
+			if cmd != "" {
+				if exited, code := p.runBuiltinLocked(cmd, &out); exited {
+					if out.Len() > 0 {
+						p.broadcastLocked(ptyChunk{data: append([]byte(nil), out.Bytes()...)})
+						out.Reset()
+					}
+					p.closed = true
+					p.exitCode = code
+					p.exitStatus = fmt.Sprintf("exit status %d", code)
+					p.broadcastLocked(ptyChunk{ended: true, exitCode: code, status: p.exitStatus})
+					return true
+				}
+			}
+			out.WriteString(p.prompt())
+		default:
+			p.lineBuf += string(b)
+			out.WriteByte(b)
+		}
+	}
+	if out.Len() > 0 {
+		p.broadcastLocked(ptyChunk{data: append([]byte(nil), out.Bytes()...)})
+	}
+	return true
+}
+
+func (p *fakePTY) runBuiltinLocked(cmd string, out *bytes.Buffer) (exited bool, code int) {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return false, 0
+	}
+	switch fields[0] {
+	case "pwd":
+		out.WriteString(p.cwd + "\r\n")
+	case "cd":
+		if len(fields) == 1 || fields[1] == "~" {
+			p.cwd = "/home/user"
+		} else if strings.HasPrefix(fields[1], "/") {
+			p.cwd = filepath.Clean(fields[1])
+		} else {
+			p.cwd = filepath.Clean(filepath.Join(p.cwd, fields[1]))
+		}
+	case "echo":
+		rest := strings.TrimSpace(strings.TrimPrefix(cmd, "echo"))
+		if strings.HasPrefix(rest, "$") && len(fields) == 2 {
+			out.WriteString(p.envs[strings.TrimPrefix(rest, "$")] + "\r\n")
+		} else {
+			out.WriteString(rest + "\r\n")
+		}
+	case "stty":
+		if len(fields) > 1 && fields[1] == "size" {
+			fmt.Fprintf(out, "%d %d\r\n", p.rows, p.cols)
+		}
+	case "ls", "ll":
+		out.WriteString("README.md  package.json  src/\r\n")
+	case "exit":
+		c := 0
+		if len(fields) > 1 {
+			c, _ = strconv.Atoi(fields[1])
+		}
+		return true, c
+	default:
+		out.WriteString("ok: " + cmd + "\r\n")
+	}
+	return false, 0
+}
+
+// PTYResizes returns all (cols, rows) resizes recorded on a fake PTY (tests).
+func (s *Server) PTYResizes(sandboxID string, pid uint32) [][2]uint32 {
+	s.mu.Lock()
+	sb := s.sandboxes[sandboxID]
+	var p *fakePTY
+	if sb != nil && sb.ptys != nil {
+		p = sb.ptys[pid]
+	}
+	s.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([][2]uint32(nil), p.resizes...)
+}
+
+// PTYAlive reports whether a fake PTY process is still running (tests).
+func (s *Server) PTYAlive(sandboxID string, pid uint32) bool {
+	s.mu.Lock()
+	sb := s.sandboxes[sandboxID]
+	var p *fakePTY
+	if sb != nil && sb.ptys != nil {
+		p = sb.ptys[pid]
+	}
+	s.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.closed
+}
+
+func (s *Server) findPTYLocked(sb *Sandbox, sel selectorWire) *fakePTY {
+	if sb == nil || sb.ptys == nil {
+		return nil
+	}
+	if sel.PID != 0 {
+		return sb.ptys[sel.PID]
+	}
+	if sel.Tag != "" {
+		for _, p := range sb.ptys {
+			if p.tag == sel.Tag {
+				return p
+			}
+		}
+	}
+	return nil
 }
 
 func frame(flags byte, v any) []byte {
@@ -833,10 +1095,23 @@ func (s *Server) envd(w http.ResponseWriter, r *http.Request, body []byte) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if r.URL.Path != "/process.Process/Start" {
+	switch r.URL.Path {
+	case "/process.Process/Start":
+		s.envdStart(w, r, id, body)
+	case "/process.Process/Connect":
+		s.envdConnect(w, r, id, body)
+	case "/process.Process/SendInput":
+		s.envdSendInput(w, id, body)
+	case "/process.Process/Update":
+		s.envdUpdate(w, id, body)
+	case "/process.Process/SendSignal":
+		s.envdSendSignal(w, id, body)
+	default:
 		http.Error(w, "unimplemented", http.StatusNotImplemented)
-		return
 	}
+}
+
+func (s *Server) envdStart(w http.ResponseWriter, r *http.Request, id string, body []byte) {
 	if len(body) < 5 {
 		http.Error(w, "bad envelope", http.StatusBadRequest)
 		return
@@ -848,8 +1123,24 @@ func (s *Server) envd(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 	argv := append([]string{req.Process.Cmd}, req.Process.Args...)
 	s.mu.Lock()
-	if sb, ok := s.sandboxes[id]; ok {
+	sb, ok := s.sandboxes[id]
+	if ok {
 		sb.Execs = append(sb.Execs, argv)
+	}
+	if ok && req.PTY != nil {
+		if sb.ptys == nil {
+			sb.ptys = map[uint32]*fakePTY{}
+		}
+		if sb.nextPTY == 0 {
+			sb.nextPTY = 1000
+		}
+		sb.nextPTY++
+		pid := sb.nextPTY
+		p := newFakePTY(pid, req.Tag, req.Process.Cwd, req.PTY.Size.Cols, req.PTY.Size.Rows, req.Process.Envs)
+		sb.ptys[pid] = p
+		s.mu.Unlock()
+		s.streamFakePTY(w, r, p, true)
+		return
 	}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/connect+json")
@@ -868,6 +1159,161 @@ func (s *Server) envd(w http.ResponseWriter, r *http.Request, body []byte) {
 		return
 	}
 	s.spawn(r.Context(), id, req, write)
+}
+
+func (s *Server) envdConnect(w http.ResponseWriter, r *http.Request, id string, body []byte) {
+	if len(body) < 5 {
+		http.Error(w, "bad envelope", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Process selectorWire `json:"process"`
+	}
+	if err := json.Unmarshal(body[5:], &req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	p := s.findPTYLocked(s.sandboxes[id], req.Process)
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/connect+json")
+	w.WriteHeader(http.StatusOK)
+	if p == nil {
+		_, _ = w.Write(frame(2, map[string]any{"error": map[string]any{"code": "not_found", "message": "process not found"}}))
+		return
+	}
+	s.streamFakePTY(w, r, p, false)
+}
+
+func (s *Server) streamFakePTY(w http.ResponseWriter, r *http.Request, p *fakePTY, sendPrompt bool) {
+	ch, ok := p.subscribe()
+	fl, _ := w.(http.Flusher)
+	write := func(b []byte) {
+		_, _ = w.Write(b)
+		if fl != nil {
+			fl.Flush()
+		}
+	}
+	if sendPrompt {
+		w.Header().Set("Content-Type", "application/connect+json")
+		w.WriteHeader(http.StatusOK)
+	}
+	if !ok {
+		write(frame(2, map[string]any{"error": map[string]any{"code": "not_found", "message": "process already exited"}}))
+		return
+	}
+	defer p.unsubscribe(ch)
+	write(frame(0, map[string]any{"event": map[string]any{"start": map[string]any{"pid": p.pid}}}))
+	if sendPrompt {
+		p.mu.Lock()
+		pr := p.prompt()
+		p.mu.Unlock()
+		write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"pty": base64.StdEncoding.EncodeToString([]byte(pr))}}}))
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case c := <-ch:
+			if len(c.data) > 0 {
+				write(frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"pty": base64.StdEncoding.EncodeToString(c.data)}}}))
+			}
+			if c.ended {
+				write(frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": c.exitCode, "exited": true, "status": c.status}}}))
+				write(frame(2, map[string]any{}))
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) envdSendInput(w http.ResponseWriter, id string, body []byte) {
+	var req struct {
+		Process selectorWire `json:"process"`
+		Input   struct {
+			PTY   string `json:"pty"`
+			Stdin string `json:"stdin"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_argument", "message": err.Error()})
+		return
+	}
+	s.mu.Lock()
+	p := s.findPTYLocked(s.sandboxes[id], req.Process)
+	s.mu.Unlock()
+	if p == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "message": "process not found"})
+		return
+	}
+	rawStr := req.Input.PTY
+	if rawStr == "" {
+		rawStr = req.Input.Stdin
+	}
+	raw, err := base64.StdEncoding.DecodeString(rawStr)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_argument", "message": "invalid base64"})
+		return
+	}
+	if !p.feed(raw) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "message": "process already exited"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+func (s *Server) envdUpdate(w http.ResponseWriter, id string, body []byte) {
+	var req struct {
+		Process selectorWire `json:"process"`
+		PTY     *struct {
+			Size struct {
+				Cols uint32 `json:"cols"`
+				Rows uint32 `json:"rows"`
+			} `json:"size"`
+		} `json:"pty"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_argument", "message": err.Error()})
+		return
+	}
+	s.mu.Lock()
+	p := s.findPTYLocked(s.sandboxes[id], req.Process)
+	s.mu.Unlock()
+	if p == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "message": "process not found"})
+		return
+	}
+	if req.PTY != nil {
+		if !p.resize(req.PTY.Size.Cols, req.PTY.Size.Rows) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "message": "process already exited"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+func (s *Server) envdSendSignal(w http.ResponseWriter, id string, body []byte) {
+	var req struct {
+		Process selectorWire `json:"process"`
+		Signal  any          `json:"signal"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_argument", "message": err.Error()})
+		return
+	}
+	s.mu.Lock()
+	p := s.findPTYLocked(s.sandboxes[id], req.Process)
+	s.mu.Unlock()
+	if p == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "message": "process not found"})
+		return
+	}
+	code, status := 143, "signal: terminated"
+	if ssig, ok := req.Signal.(string); ok && strings.Contains(strings.ToUpper(ssig), "KILL") {
+		code, status = 137, "signal: killed"
+	}
+	p.terminate(code, status)
+	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
 func (s *Server) spawn(ctx context.Context, id string, req startReq, write func([]byte)) {

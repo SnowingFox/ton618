@@ -39,6 +39,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/kill", s.handleCloudSandboxAction("kill"))
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
 	api.Get("/threads/{id}/sandbox", s.handleThreadSandbox)
+	api.Post("/threads/{id}/sandbox/wake", s.handleWakeThreadSandbox)
 	api.Get("/threads/{id}/cloud-usage", s.handleThreadCloudUsage)
 	api.Get("/threads/{id}/cloud-changes", s.handleGetThreadCloudChanges)
 	api.Get("/threads/{id}/cloud-changes/download", s.handleDownloadThreadCloudChanges)
@@ -492,10 +493,16 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		switch action {
 		case "pause":
 			out, err = s.cloud.Pause(ctx, row.ID, actor, "user")
+			if err == nil {
+				s.flushSandboxShellSessions(row.ID, "paused")
+			}
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
 			out, err = s.cloud.Kill(ctx, row.ID, actor, protocol.CloudEndRequest)
+			if err == nil {
+				s.flushSandboxShellSessions(row.ID, "sandbox_ended")
+			}
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`

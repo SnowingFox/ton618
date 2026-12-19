@@ -13,22 +13,36 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
-// envd speaks Connect-RPC. ton618 uses one call, process.Process/Start (server streaming), with
-// the JSON codec: each message is enveloped as [flags:1][len:4 big-endian][json]. Flag 0x02 marks
-// the end-of-stream message ({"error": {...}} on failure). Shapes follow
+// envd speaks Connect-RPC on port 49983. Streaming calls (process.Process/Start, Connect) use
+// application/connect+json where each message is enveloped as [flags:1][len:4 big-endian][json]
+// and flag 0x02 marks the end-of-stream message ({"error": {...}} on failure). Unary calls
+// (SendInput, Update, SendSignal) use application/json. Shapes follow
 // spec/envd/process/process.proto (proto3 JSON: lowerCamelCase, bytes as base64).
 
 const (
-	connectContentType = "application/connect+json"
-	envelopeEndStream  = 0x02
-	maxEnvelope        = 8 << 20
-	maxCapture         = 256 << 10
+	connectContentType     = "application/connect+json"
+	connectJSONContentType = "application/json"
+	envelopeEndStream      = 0x02
+	maxEnvelope            = 8 << 20
+	maxCapture             = 256 << 10
+	maxPTYInputChunk       = 4096
 )
+
+type ptySize struct {
+	Cols uint32 `json:"cols"`
+	Rows uint32 `json:"rows"`
+}
+
+type ptySpec struct {
+	Size ptySize `json:"size"`
+}
 
 type processConfig struct {
 	Cmd  string            `json:"cmd"`
@@ -39,7 +53,43 @@ type processConfig struct {
 
 type startRequest struct {
 	Process processConfig `json:"process"`
+	PTY     *ptySpec      `json:"pty,omitempty"`
 	Tag     string        `json:"tag,omitempty"`
+	Stdin   *bool         `json:"stdin,omitempty"`
+}
+
+type processSelector struct {
+	PID uint32 `json:"pid,omitempty"`
+	Tag string `json:"tag,omitempty"`
+}
+
+type connectRequest struct {
+	Process processSelector `json:"process"`
+}
+
+type processInput struct {
+	Stdin string `json:"stdin,omitempty"`
+	PTY   string `json:"pty,omitempty"`
+}
+
+type sendInputRequest struct {
+	Process processSelector `json:"process"`
+	Input   processInput    `json:"input"`
+}
+
+type updateRequest struct {
+	Process processSelector `json:"process"`
+	PTY     *ptySpec        `json:"pty,omitempty"`
+}
+
+type sendSignalRequest struct {
+	Process processSelector `json:"process"`
+	Signal  string          `json:"signal"`
+}
+
+type connectError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 type processEvent struct {
@@ -293,4 +343,462 @@ func (d *Driver) WriteFile(ctx context.Context, meta sandbox.CallMeta, c sandbox
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// envd PTY (TON-224): process.Process/{Start,Connect,SendInput,Update,SendSignal}
+// ---------------------------------------------------------------------------
+
+func clampPTYSize(cols, rows uint32) (uint32, uint32) {
+	if cols == 0 {
+		cols = 80
+	}
+	if rows == 0 {
+		rows = 24
+	}
+	if cols < 1 {
+		cols = 1
+	} else if cols > 500 {
+		cols = 500
+	}
+	if rows < 1 {
+		rows = 1
+	} else if rows > 200 {
+		rows = 200
+	}
+	return cols, rows
+}
+
+func connectErrKind(code string, status int) error {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "not_found":
+		return sandbox.ErrNotFound
+	case "unimplemented":
+		return sandbox.ErrUnsupported
+	case "unauthenticated", "permission_denied":
+		return sandbox.ErrAuth
+	case "unavailable", "resource_exhausted", "deadline_exceeded":
+		return sandbox.ErrRetryable
+	}
+	return kindFor(status)
+}
+
+func (d *Driver) envdUnary(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, op, path string, reqBody any, user string) error {
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return err
+	}
+	req, err := d.envdRequest(ctx, meta, c, http.MethodPost, path, raw, user)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", connectJSONContentType)
+	req.Header.Set("Connect-Protocol-Version", "1")
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return &sandbox.ProviderError{Op: op, Message: transportMessage(err), Kind: sandbox.ErrRetryable}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	var ce connectError
+	_ = json.Unmarshal(body, &ce)
+	msg := strings.TrimSpace(ce.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(string(body))
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+	}
+	if ce.Code != "" && msg != "" {
+		msg = ce.Code + ": " + msg
+	} else if ce.Code != "" {
+		msg = ce.Code
+	}
+	return &sandbox.ProviderError{
+		Op:                op,
+		Status:            resp.StatusCode,
+		Message:           msg,
+		ProviderRequestID: providerRequestID(resp.Header, meta.RequestID),
+		Kind:              connectErrKind(ce.Code, resp.StatusCode),
+	}
+}
+
+type ptySession struct {
+	d    *Driver
+	meta sandbox.CallMeta
+	conn sandbox.Conn
+	user string
+	tag  string
+
+	pid    atomic.Uint32
+	events chan sandbox.PTYEvent
+
+	cancel context.CancelFunc
+	body   io.ReadCloser
+
+	writeMu sync.Mutex
+
+	errMu   sync.Mutex
+	readErr error
+
+	closeOnce sync.Once
+}
+
+func (p *ptySession) PID() uint32                    { return p.pid.Load() }
+func (p *ptySession) Events() <-chan sandbox.PTYEvent { return p.events }
+
+func (p *ptySession) Err() error {
+	p.errMu.Lock()
+	defer p.errMu.Unlock()
+	return p.readErr
+}
+
+func (p *ptySession) setErr(err error) {
+	if err == nil {
+		return
+	}
+	p.errMu.Lock()
+	if p.readErr == nil {
+		p.readErr = err
+	}
+	p.errMu.Unlock()
+}
+
+func (p *ptySession) selector() processSelector {
+	if pid := p.pid.Load(); pid != 0 {
+		return processSelector{PID: pid}
+	}
+	return processSelector{Tag: p.tag}
+}
+
+// Write sends raw terminal bytes to envd via unary SendInput calls, serialized and chunked so
+// fast typing or large pastes never reorder or exceed frame limits.
+func (p *ptySession) Write(ctx context.Context, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	sel := p.selector()
+	if sel.PID == 0 && sel.Tag == "" {
+		return errors.New("pty write: process has no pid or tag")
+	}
+	for len(data) > 0 {
+		chunk := data
+		if len(chunk) > maxPTYInputChunk {
+			chunk = data[:maxPTYInputChunk]
+		}
+		data = data[len(chunk):]
+		req := sendInputRequest{
+			Process: sel,
+			Input:   processInput{PTY: base64.StdEncoding.EncodeToString(chunk)},
+		}
+		if err := p.d.envdUnary(ctx, p.meta, p.conn, "pty input", "/process.Process/SendInput", req, p.user); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Resize updates the PTY size via process.Process/Update.
+func (p *ptySession) Resize(ctx context.Context, cols, rows uint32) error {
+	cols, rows = clampPTYSize(cols, rows)
+	sel := p.selector()
+	if sel.PID == 0 && sel.Tag == "" {
+		return errors.New("pty resize: process has no pid or tag")
+	}
+	req := updateRequest{
+		Process: sel,
+		PTY:     &ptySpec{Size: ptySize{Cols: cols, Rows: rows}},
+	}
+	return p.d.envdUnary(ctx, p.meta, p.conn, "pty resize", "/process.Process/Update", req, p.user)
+}
+
+// Signal delivers SIGTERM or SIGKILL to the PTY process via process.Process/SendSignal.
+func (p *ptySession) Signal(ctx context.Context, sig string) error {
+	sel := p.selector()
+	if sel.PID == 0 && sel.Tag == "" {
+		return errors.New("pty signal: process has no pid or tag")
+	}
+	wire := "SIGNAL_SIGTERM"
+	switch strings.ToUpper(strings.TrimSpace(sig)) {
+	case "SIGKILL", "KILL", "9", "SIGNAL_SIGKILL":
+		wire = "SIGNAL_SIGKILL"
+	case "SIGTERM", "TERM", "15", "SIGNAL_SIGTERM", "":
+		wire = "SIGNAL_SIGTERM"
+	default:
+		return fmt.Errorf("pty signal: unsupported signal %q", sig)
+	}
+	req := sendSignalRequest{Process: sel, Signal: wire}
+	return p.d.envdUnary(ctx, p.meta, p.conn, "pty signal", "/process.Process/SendSignal", req, p.user)
+}
+
+func (p *ptySession) Close() error {
+	var err error
+	p.closeOnce.Do(func() {
+		if p.cancel != nil {
+			p.cancel()
+		}
+		if p.body != nil {
+			err = p.body.Close()
+		}
+	})
+	return err
+}
+
+func (d *Driver) openPTYStream(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, op, path string, reqPayload any, user string, initialPID uint32, tag string) (*ptySession, error) {
+	body, err := envelope(reqPayload)
+	if err != nil {
+		return nil, err
+	}
+	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := d.envdRequest(streamCtx, meta, c, http.MethodPost, path, body, user)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	req.Header.Set("Content-Type", connectContentType)
+	req.Header.Set("Connect-Protocol-Version", "1")
+
+	// Bound the initial HTTP dial + response headers + first envelope by caller's ctx.
+	done := make(chan struct{})
+	var stopCancelWatch sync.Once
+	finishInit := func() { stopCancelWatch.Do(func() { close(done) }) }
+	go func() {
+		select {
+		case <-ctx.Done():
+			cancel()
+		case <-done:
+		}
+	}()
+	resp, err := d.client.Do(req)
+	if err != nil {
+		finishInit()
+		cancel()
+		return nil, &sandbox.ProviderError{Op: op, Message: transportMessage(err), Kind: sandbox.ErrRetryable}
+	}
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		finishInit()
+		cancel()
+		return nil, &sandbox.ProviderError{
+			Op:                op,
+			Status:            resp.StatusCode,
+			Message:           strings.TrimSpace(string(raw)),
+			ProviderRequestID: providerRequestID(resp.Header, meta.RequestID),
+			Kind:              kindFor(resp.StatusCode),
+		}
+	}
+
+	br := bufio.NewReader(resp.Body)
+	sess := &ptySession{
+		d:      d,
+		meta:   meta,
+		conn:   c,
+		user:   user,
+		tag:    tag,
+		events: make(chan sandbox.PTYEvent, 64),
+		cancel: cancel,
+		body:   resp.Body,
+	}
+	if initialPID != 0 {
+		sess.pid.Store(initialPID)
+	}
+
+	// Read initial envelopes until we either see StartEvent (or Data/Keepalive) or an early
+	// EndStream error (e.g. Connect on a gone PID returns HTTP 200 + EndStream{not_found}).
+	var initialEvents []sandbox.PTYEvent
+	streamEnded := false
+	for {
+		flags, payload, rerr := readEnvelope(br)
+		if rerr != nil {
+			_ = resp.Body.Close()
+			finishInit()
+			cancel()
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("%s: %w", op, ctx.Err())
+			}
+			return nil, fmt.Errorf("%s: %w", op, rerr)
+		}
+		if flags&envelopeEndStream != 0 {
+			var eos endOfStream
+			_ = json.Unmarshal(payload, &eos)
+			if eos.Error != nil {
+				_ = resp.Body.Close()
+				finishInit()
+				cancel()
+				return nil, &sandbox.ProviderError{
+					Op:      op,
+					Message: eos.Error.Code + ": " + eos.Error.Message,
+					Kind:    connectErrKind(eos.Error.Code, http.StatusOK),
+				}
+			}
+			streamEnded = true
+			break
+		}
+		var msg startResponse
+		if json.Unmarshal(payload, &msg) != nil {
+			continue
+		}
+		ev := msg.Event
+		if ev.Start != nil {
+			if ev.Start.PID != 0 {
+				sess.pid.Store(ev.Start.PID)
+			}
+			break
+		}
+		if ev.Keepalive != nil {
+			// Some envd Connect versions emit keepalive right after attaching.
+			if sess.pid.Load() != 0 || tag != "" {
+				break
+			}
+			continue
+		}
+		if pe, ok := decodePTYEvent(ev, sess.pid.Load()); ok {
+			initialEvents = append(initialEvents, pe)
+			if pe.Exited {
+				streamEnded = true
+				break
+			}
+			if sess.pid.Load() != 0 || tag != "" {
+				break
+			}
+		}
+	}
+	finishInit()
+
+	// Pump remaining events until stream closes or Close() is called.
+	go func() {
+		defer close(sess.events)
+		defer cancel()
+		defer func() { _ = resp.Body.Close() }()
+		for _, ie := range initialEvents {
+			select {
+			case sess.events <- ie:
+			case <-streamCtx.Done():
+				return
+			}
+		}
+		if streamEnded {
+			return
+		}
+		for {
+			flags, payload, rerr := readEnvelope(br)
+			if rerr != nil {
+				if streamCtx.Err() == nil && !errors.Is(rerr, io.EOF) {
+					sess.setErr(rerr)
+				}
+				return
+			}
+			if flags&envelopeEndStream != 0 {
+				var eos endOfStream
+				_ = json.Unmarshal(payload, &eos)
+				if eos.Error != nil {
+					sess.setErr(&sandbox.ProviderError{
+						Op:      op,
+						Message: eos.Error.Code + ": " + eos.Error.Message,
+						Kind:    connectErrKind(eos.Error.Code, http.StatusOK),
+					})
+				}
+				return
+			}
+			var msg startResponse
+			if json.Unmarshal(payload, &msg) != nil {
+				continue
+			}
+			ev := msg.Event
+			if ev.Start != nil && ev.Start.PID != 0 {
+				sess.pid.Store(ev.Start.PID)
+				continue
+			}
+			if pe, ok := decodePTYEvent(ev, sess.pid.Load()); ok {
+				select {
+				case sess.events <- pe:
+				case <-streamCtx.Done():
+					return
+				}
+				if pe.Exited {
+					return
+				}
+			}
+		}
+	}()
+	return sess, nil
+}
+
+func decodePTYEvent(ev processEvent, pid uint32) (sandbox.PTYEvent, bool) {
+	switch {
+	case ev.Data != nil:
+		var raw []byte
+		switch {
+		case ev.Data.PTY != "":
+			raw, _ = base64.StdEncoding.DecodeString(ev.Data.PTY)
+		case ev.Data.Stdout != "":
+			raw, _ = base64.StdEncoding.DecodeString(ev.Data.Stdout)
+		case ev.Data.Stderr != "":
+			raw, _ = base64.StdEncoding.DecodeString(ev.Data.Stderr)
+		}
+		if len(raw) == 0 {
+			return sandbox.PTYEvent{}, false
+		}
+		return sandbox.PTYEvent{PID: pid, Data: raw}, true
+	case ev.End != nil:
+		return sandbox.PTYEvent{
+			PID:      pid,
+			Exited:   true,
+			ExitCode: ev.End.ExitCode,
+			Status:   ev.End.Status,
+			Error:    ev.End.Error,
+		}, true
+	}
+	return sandbox.PTYEvent{}, false
+}
+
+// StartPTY implements sandbox.PTYRunner: starts an interactive PTY process via envd
+// process.Process/Start with pty size.
+func (d *Driver) StartPTY(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, spec sandbox.PTYSpec) (sandbox.PTYSession, error) {
+	cmd := spec.Cmd
+	if len(cmd) == 0 {
+		cmd = []string{"/bin/bash", "-l"}
+	}
+	cwd := strings.TrimSpace(spec.Cwd)
+	if cwd == "" {
+		cwd = "/workspace"
+	}
+	user := strings.TrimSpace(spec.User)
+	if user == "" {
+		user = "user"
+	}
+	cols, rows := clampPTYSize(spec.Cols, spec.Rows)
+	envs := make(map[string]string, len(spec.Env)+2)
+	envs["TERM"] = "xterm-256color"
+	envs["COLORTERM"] = "truecolor"
+	for k, v := range spec.Env {
+		envs[k] = v
+	}
+	req := startRequest{
+		Process: processConfig{
+			Cmd:  cmd[0],
+			Args: cmd[1:],
+			Envs: envs,
+			Cwd:  cwd,
+		},
+		PTY: &ptySpec{Size: ptySize{Cols: cols, Rows: rows}},
+		Tag: spec.Tag,
+	}
+	return d.openPTYStream(ctx, meta, c, "start pty", "/process.Process/Start", req, user, 0, spec.Tag)
+}
+
+// ConnectPTY implements sandbox.PTYRunner: attaches to an existing PTY process via envd
+// process.Process/Connect.
+func (d *Driver) ConnectPTY(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, pid uint32, tag string) (sandbox.PTYSession, error) {
+	if pid == 0 && strings.TrimSpace(tag) == "" {
+		return nil, errors.New("connect pty: pid or tag is required")
+	}
+	req := connectRequest{Process: processSelector{PID: pid, Tag: strings.TrimSpace(tag)}}
+	return d.openPTYStream(ctx, meta, c, "connect pty", "/process.Process/Connect", req, "user", pid, strings.TrimSpace(tag))
 }

@@ -948,4 +948,5 @@ var (
 	_ sandbox.Snapshotter   = (*Driver)(nil)
 	_ sandbox.MetricsReader = (*Driver)(nil)
 	_ sandbox.LogReader     = (*Driver)(nil)
+	_ sandbox.PTYRunner     = (*Driver)(nil)
 )

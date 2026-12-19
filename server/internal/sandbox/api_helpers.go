@@ -25,11 +25,77 @@ func (s *Service) ProviderInfoFor(serviceID string) *protocol.CloudProviderInfo 
 	return &ci
 }
 
-// ErrNoMetrics / ErrNoLogs: the sandbox's service has no such reader.
+// ErrNoMetrics / ErrNoLogs / ErrNoPTY: the sandbox's service has no such capability.
 var (
 	ErrNoMetrics = errors.New("this sandbox's service has no metrics")
 	ErrNoLogs    = errors.New("this sandbox's service has no logs")
+	ErrNoPTY     = errors.New("this sandbox's service does not support interactive shell (PTY)")
 )
+
+// CanPTY reports whether the named service (or primary enabled service when empty) supports PTY.
+func (s *Service) CanPTY(serviceID string) bool {
+	if s == nil {
+		return false
+	}
+	if strings.TrimSpace(serviceID) != "" {
+		e := s.entry(serviceID)
+		if e == nil || e.driver == nil {
+			return false
+		}
+		_, ok := e.driver.(PTYRunner)
+		return ok && e.driver.Capabilities().PTY
+	}
+	info := s.PrimaryProviderInfo()
+	return info != nil && info.PTY
+}
+
+func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *svcEntry, error) {
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return Conn{}, nil, errors.New(s.serviceProblem(e))
+	}
+	c := s.conn(r)
+	if c.Ref == "" {
+		c.Ref = r.ProviderRef
+	}
+	if c.AccessToken == "" && c.Ref != "" {
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		conn, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, c.Ref, s.cfg.IdleAfter+s.idleGrace())
+		cancel()
+		if err != nil {
+			return Conn{}, e, err
+		}
+		c = conn
+		s.setConn(r.ID, c)
+	}
+	return c, e, nil
+}
+
+// StartPTY starts a new interactive PTY process inside a running sandbox.
+func (s *Service) StartPTY(ctx context.Context, r db.CloudSandboxRow, spec PTYSpec) (PTYSession, error) {
+	c, e, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	pr, ok := e.driver.(PTYRunner)
+	if !ok || !e.driver.Capabilities().PTY {
+		return nil, ErrNoPTY
+	}
+	return pr.StartPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, spec)
+}
+
+// ConnectPTY reattaches to an existing PTY process inside a running sandbox by PID or tag.
+func (s *Service) ConnectPTY(ctx context.Context, r db.CloudSandboxRow, pid uint32, tag string) (PTYSession, error) {
+	c, e, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	pr, ok := e.driver.(PTYRunner)
+	if !ok || !e.driver.Capabilities().PTY {
+		return nil, ErrNoPTY
+	}
+	return pr.ConnectPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, pid, tag)
+}
 
 // Metrics reads a sandbox's resource samples over the last rng.
 func (s *Service) Metrics(ctx context.Context, r db.CloudSandboxRow, rng time.Duration) ([]protocol.CloudSandboxMetric, error) {

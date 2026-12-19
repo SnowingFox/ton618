@@ -231,6 +231,21 @@ export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.paus
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id));
 export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id));
 
+/** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop. */
+export function useWakeThreadSandbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { threadId: string }>({
+    mutationFn: ({ threadId }) => api.wakeThreadSandbox(threadId),
+    onSuccess: (sb) => {
+      writeCloudSandbox(queryClient, sb);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    },
+  });
+}
+
 export function useExtendCloudSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
