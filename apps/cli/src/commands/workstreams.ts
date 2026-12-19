@@ -175,6 +175,13 @@ export const runWorkstreamsCommand = async (
           agentModel: agentModel ? { modelKey: agentModel, routeId: optString(options.agentRoute) } : undefined,
         })
       );
+      if (detail.startError) {
+        // Created, but the goal didn't start (a model the cloud can't use, a quota): say so and
+        // fail, so scripts notice. The workstream exists; fix it and resend from the chat.
+        if (isJsonMode(options)) writeJson(runtime, detail);
+        else writeLine(runtime, `Created ${detail.title} (${detail.id}), but it couldn't start: ${detail.startError}`);
+        return 1;
+      }
       return printDetail(detail, 'Started');
     }
     case 'invite':

@@ -46,6 +46,10 @@ var (
 	ErrSideThreadHarnessLocked = errors.New("a side thread uses its parent thread's agent")
 	// ErrParentThreadUnavailable: a side thread's parent thread is missing, deleted, or invalid (TON-217).
 	ErrParentThreadUnavailable = errors.New("parent thread is no longer available")
+	// ErrMessageRequired / ErrInvalidInput: a turn can never start as sent (no text and no
+	// attachments; an invalid attachment).
+	ErrMessageRequired = errors.New("message is required")
+	ErrInvalidInput    = errors.New("invalid turn input")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
 	ErrTaskNotFound = errors.New("task not found")
 )
@@ -1020,10 +1024,10 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 // with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
-		return protocol.TurnRecord{}, errors.New("message is required")
+		return protocol.TurnRecord{}, ErrMessageRequired
 	}
 	if err := harness.ValidateAttachments(input.Attachments); err != nil {
-		return protocol.TurnRecord{}, err
+		return protocol.TurnRecord{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 
 	thread, err := c.store.GetThread(ctx, threadID)

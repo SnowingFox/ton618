@@ -289,7 +289,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                     </ModelRow>
                     <label className="flex cursor-pointer items-center justify-between gap-3">
                       <span className="text-caption text-foreground/90">Use the same model for crew</span>
-                      <Switch checked={sameForAgents} onCheckedChange={setSameForAgents} aria-label="Use the same model for crew" />
+                      <Switch tone="neutral" checked={sameForAgents} onCheckedChange={setSameForAgents} aria-label="Use the same model for crew" />
                     </label>
                     <ModelRow label="Crew model" muted={sameForAgents}>
                       <ModelPicker

@@ -1271,7 +1271,7 @@ export function CaptainForm({
 
                       {!teamCaptain && (
                         <DialogRow label="Chat layout" hint="Avatars, steps folded after each answer">
-                          <Switch size="sm" checked={chatLayout} onCheckedChange={setChatLayout} />
+                          <Switch size="sm" tone="neutral" checked={chatLayout} onCheckedChange={setChatLayout} />
                         </DialogRow>
                       )}
 

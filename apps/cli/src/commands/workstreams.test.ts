@@ -123,3 +123,15 @@ describe('ton workstreams (TON-228)', () => {
     expect(requests.some((r) => r.method === 'DELETE' && r.path === '/api/workstreams/ws-1/chat-binding')).toBe(true);
   });
 });
+
+describe('ton workstreams create with a start error', () => {
+  test('reports it and exits non-zero', async () => {
+    const { runtime, output } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === '/api/workstreams') return { status: 201, body: { ...WS, startError: 'Pick a model for this thread' } };
+      return { status: 404, body: { code: 'not_found', message: 'nope' } };
+    });
+    const code = await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'X', '--goal', 'Y'], '/repo', runtime);
+    expect(code).toBe(1);
+    expect(output.stdout).toContain("couldn't start: Pick a model");
+  });
+});

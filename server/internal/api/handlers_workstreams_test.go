@@ -271,3 +271,32 @@ func TestWorkstreamSharedHistoryAndGoalNarrow(t *testing.T) {
 		t.Fatalf("after goal: session %q goal %q", got.HarnessSessionID, got.BotConfig.Workstream.Goal)
 	}
 }
+
+func TestWorkstreamThreadPatchAndRecruitGuards(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+	ws := f.teamWS.ID
+	if _, err := f.store.EnsureCloudTarget(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	th, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.CloudTargetID(ws), CreatedByUserID: f.creator.ID, Visibility: "private",
+		EditorUserIDs: []string{f.editor.ID}, Title: "WS", Harness: protocol.HarnessClaudeCode,
+		Status: protocol.ThreadStatusIdle, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It can't stop being a captain, and its people change only through the members route.
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+th.ID, map[string]any{"isCaptain": false}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("demote: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+th.ID, map[string]any{"editorUserIds": []string{}}); rec.Code != http.StatusBadRequest || codeOf(rec) != "workstream_members" {
+		t.Fatalf("editors via thread patch: %d %s", rec.Code, rec.Body)
+	}
+	// A device thread can't join its crew.
+	dev := f.thread("workspace", false)
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/captains/"+th.ID+"/crew", map[string]any{"threadId": dev.ID}); rec.Code != http.StatusBadRequest || codeOf(rec) != protocol.ErrCodeWorkstreamCloudOnly {
+		t.Fatalf("recruit device thread: %d %s", rec.Code, rec.Body)
+	}
+}
