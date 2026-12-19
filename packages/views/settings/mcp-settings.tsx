@@ -28,8 +28,7 @@ import {
   type MCPServerScope,
   type MCPTransport,
 } from "@ton618/core";
-import {
-  Badge,
+import { IconButton,  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -405,11 +404,11 @@ export function McpSettings(): React.JSX.Element {
                       }}
                     />
                     {!locked && (
-                      <Button
+                      <IconButton
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={`Delete ${skill.name}`}
+                        label={`Delete ${skill.name}`}
                         disabled={deleteSkill.isPending}
                         onClick={() =>
                           deleteSkill.mutate(skill.id, {
@@ -420,7 +419,7 @@ export function McpSettings(): React.JSX.Element {
                         }
                       >
                         <Trash2 className="size-3.5 text-destructive" />
-                      </Button>
+                      </IconButton>
                     )}
                   </div>
                 }
@@ -469,11 +468,11 @@ export function McpSettings(): React.JSX.Element {
                 }
                 control={
                   locked ? undefined : (
-                    <Button
+                    <IconButton
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={`Remove ${srv.name}`}
+                      label={`Remove ${srv.name}`}
                       onClick={() =>
                         deleteMcp.mutate(srv.id, {
                           onSuccess: () => toast.success(`Removed "${srv.name}"`),
@@ -482,7 +481,7 @@ export function McpSettings(): React.JSX.Element {
                       }
                     >
                       <Trash2 className="size-3.5 text-destructive" />
-                    </Button>
+                    </IconButton>
                   )
                 }
               />
@@ -614,15 +613,15 @@ export function McpSettings(): React.JSX.Element {
                     >
                       None
                     </Button>
-                    <Button
+                    <IconButton
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label="Rescan"
+                      label="Rescan"
                       onClick={runScan}
                     >
                       <RefreshCw className="size-3" />
-                    </Button>
+                    </IconButton>
                   </div>
                 </div>
 

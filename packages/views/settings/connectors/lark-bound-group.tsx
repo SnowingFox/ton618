@@ -9,8 +9,7 @@ import {
   type Connector,
   type WorkstreamDetail,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DotGridLoader,
   Input,
   LarkLogo,
@@ -167,17 +166,17 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
       <div className="flex items-center justify-between gap-2 px-4 pt-3">
         <h3 className="text-micro font-medium text-muted-foreground-2">Bound group</h3>
         {canManage && c.enabled && (
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="Refresh groups"
+            label="Refresh groups"
             disabled={groupsQuery.isFetching}
             onClick={() => void groupsQuery.refetch()}
             className="text-muted-foreground-2 hover:text-foreground"
           >
             <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
-          </Button>
+          </IconButton>
         )}
       </div>
 
@@ -255,17 +254,17 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
                       {selected ? (
                         <span className="flex shrink-0 items-center gap-1">
                           <Check className="size-3.5 text-foreground" aria-label="Bound" />
-                          <Button
+                          <IconButton
                             type="button"
                             variant="ghost"
                             size="icon-xs"
-                            aria-label="Unbind group"
+                            label="Unbind group"
                             disabled={mutating}
                             onClick={unbindGroup}
                             className="text-muted-foreground-3 hover:text-foreground"
                           >
                             <Unlink className="size-3" />
-                          </Button>
+                          </IconButton>
                         </span>
                       ) : (
                         <Button

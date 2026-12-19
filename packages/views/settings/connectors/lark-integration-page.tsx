@@ -12,8 +12,7 @@ import {
   type Connector,
   type ConnectorLinkedAccount,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DotGridLoader,
   EmptyState,
   LarkLogo,
@@ -221,12 +220,12 @@ function RowControls({
         {/* Fixed width so "Test" → "Testing…" never shifts the row. */}
         <span className="inline-block min-w-[6ch] text-left">{a.test.isPending ? "Testing…" : "Test"}</span>
       </Button>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${c.name}`} onClick={onEdit}>
+      <IconButton type="button" variant="ghost" size="icon-xs" label={`Edit ${c.name}`} onClick={onEdit}>
         <Pencil className="size-3.5" />
-      </Button>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${c.name}`} onClick={a.remove}>
+      </IconButton>
+      <IconButton type="button" variant="ghost" size="icon-xs" label={`Remove ${c.name}`} onClick={a.remove}>
         <Trash2 className="size-3.5 text-destructive" />
-      </Button>
+      </IconButton>
       <Switch
         checked={c.enabled}
         aria-label={c.enabled ? "Disable" : "Enable"}

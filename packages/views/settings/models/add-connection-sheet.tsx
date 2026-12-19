@@ -722,15 +722,15 @@ export function AddConnectionSheet({
               <SheetTitle className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                 Add a connection
               </SheetTitle>
-              <Button
+              <IconButton
                 type="button" variant="ghost"
                 size="icon-xs"
-                aria-label="Close"
+                label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </Button>
+              </IconButton>
             </div>
 
             <div className="shrink-0 px-6 pt-4 pb-2">
@@ -890,15 +890,15 @@ export function AddConnectionSheet({
           <>
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
-                <Button
+                <IconButton
                   type="button" variant="ghost"
                   size="icon-xs"
-                  aria-label="Back to providers"
+                  label="Back to providers"
                   onClick={() => setStep("picker")}
                   className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                 >
                   <ArrowLeft className="size-4" />
-                </Button>
+                </IconButton>
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider={selectedPreset.logo} size={16} mono />
                 </span>
@@ -906,15 +906,15 @@ export function AddConnectionSheet({
                   {selectedPreset.name}
                 </SheetTitle>
               </div>
-              <Button
+              <IconButton
                 type="button" variant="ghost"
                 size="icon-xs"
-                aria-label="Close"
+                label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </Button>
+              </IconButton>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
@@ -1099,15 +1099,15 @@ export function AddConnectionSheet({
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 {!initialPresetId && (
-                  <Button
+                  <IconButton
                     type="button" variant="ghost"
                     size="icon-xs"
-                    aria-label="Back to providers"
+                    label="Back to providers"
                     onClick={() => setStep("picker")}
                     className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                   >
                     <ArrowLeft className="size-4" />
-                  </Button>
+                  </IconButton>
                 )}
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider="magpie" size={16} />
@@ -1116,15 +1116,15 @@ export function AddConnectionSheet({
                   Magpie Gateway
                 </SheetTitle>
               </div>
-              <Button
+              <IconButton
                 type="button" variant="ghost"
                 size="icon-xs"
-                aria-label="Close"
+                label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </Button>
+              </IconButton>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
@@ -1305,10 +1305,10 @@ export function AddConnectionSheet({
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 {!isEdit && (
-                  <Button
+                  <IconButton
                     type="button" variant="ghost"
                     size="icon-xs"
-                    aria-label="Back to providers"
+                    label="Back to providers"
                     onClick={() =>
                       setStep(
                         selectedPreset?.id === "magpie" ? "magpie" : "picker",
@@ -1317,7 +1317,7 @@ export function AddConnectionSheet({
                     className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                   >
                     <ArrowLeft className="size-4" />
-                  </Button>
+                  </IconButton>
                 )}
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider={headerLogo} size={16} mono />
@@ -1326,15 +1326,15 @@ export function AddConnectionSheet({
                   {configureTitle}
                 </SheetTitle>
               </div>
-              <Button
+              <IconButton
                 type="button" variant="ghost"
                 size="icon-xs"
-                aria-label="Close"
+                label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </Button>
+              </IconButton>
             </div>
 
             {/* Scrollable Body: the key up front, everything else under "More options". */}
@@ -1667,15 +1667,15 @@ export function AddConnectionSheet({
                                   spellCheck={false}
                                 />
                               )}
-                              <Button
+                              <IconButton
                                 type="button" variant="ghost"
                                 size="icon-xs"
-                                aria-label="Remove header"
+                                label="Remove header"
                                 onClick={() => handleRemoveHeader(row.id)}
                                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                               >
                                 <X className="size-3.5" />
-                              </Button>
+                              </IconButton>
                             </div>
                           ))}
                         </div>

@@ -13,8 +13,7 @@ import {
   useThemeStore,
   useVerifyEmailOtp,
 } from "@ton618/core";
-import {
-  BayerDitherCanvas,
+import { IconButton,  BayerDitherCanvas,
   Button,
   DotGridLoader,
   GitHubLogo,
@@ -237,12 +236,12 @@ export function SignInPage(): React.JSX.Element {
     <div className="relative flex min-h-dvh w-full bg-bg text-foreground">
       {/* Top-left light/dark toggle, on the form column so it never sits on the art panel */}
       <div className="absolute top-4 left-4 z-20 sm:top-5 sm:left-5">
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-sm"
           onClick={toggleTheme}
-          aria-label={
+          label={
             resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
           }
           className="text-muted-foreground-1 hover:text-foreground"
@@ -252,7 +251,7 @@ export function SignInPage(): React.JSX.Element {
           ) : (
             <Moon className="size-3.5" />
           )}
-        </Button>
+        </IconButton>
       </div>
 
       {/* Left column: crisp monochrome auth form */}

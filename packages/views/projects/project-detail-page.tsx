@@ -35,8 +35,7 @@ import {
   type ProjectCommit,
   type Thread,
 } from "@ton618/core";
-import {
-  Badge,
+import { IconButton,  Badge,
   Button,
   CodeBlock,
   Dialog,
@@ -590,10 +589,10 @@ function ProjectSettingsTab({
                   {ACCENT_SWATCHES.map((swatch) => {
                     const selected = color === swatch;
                     return (
-                      <Button
+                      <IconButton
                         key={swatch || "neutral"}
                         type="button" variant="ghost" size="icon-xs"
-                        aria-label={swatch ? `Color ${swatch}` : "Neutral"}
+                        label={swatch ? `Color ${swatch}` : "Neutral"}
                         aria-pressed={selected}
                         onClick={() => setColor(swatch)}
                         style={swatch ? { backgroundColor: swatch } : undefined}
@@ -820,11 +819,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={pinned ? "Unpin project" : "Pin project"}
+                    label={pinned ? "Unpin project" : "Pin project"}
                     onClick={() => togglePin(project.id)}
                   />
                 }
@@ -843,11 +842,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Refresh project metadata"
+                    label="Refresh project metadata"
                     onClick={() => void overviewQuery.refetch()}
                   />
                 }
@@ -865,11 +864,11 @@ export function ProjectDetailPage(): React.JSX.Element {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Project settings"
+                    label="Project settings"
                     onClick={() => setTab("settings")}
                   />
                 }

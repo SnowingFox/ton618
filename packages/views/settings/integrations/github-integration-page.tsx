@@ -24,8 +24,7 @@ import {
   type GitHubIntegrationInstallation,
   type GitHubIntegrationRepo,
 } from "@ton618/core";
-import {
-  Input,
+import { IconButton,  Input,
   Button,
   Collapsible,
   CollapsibleContent,
@@ -335,7 +334,7 @@ function InstallationRow({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${inst.account}`} />}
+          render={<IconButton type="button" variant="ghost" size="icon-xs" label={`Actions for ${inst.account}`} />}
         >
           <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
         </DropdownMenuTrigger>
@@ -450,15 +449,15 @@ function RepoRow({ repo }: { repo: GitHubIntegrationRepo }): React.JSX.Element {
         </span>
       )}
       {href && (
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={`Open ${repo.fullName} on GitHub`}
+          label={`Open ${repo.fullName} on GitHub`}
           onClick={() => void platform.openExternal(href)}
         >
           <ExternalLink className="size-3.5 text-muted-foreground-2" />
-        </Button>
+        </IconButton>
       )}
     </div>
   );

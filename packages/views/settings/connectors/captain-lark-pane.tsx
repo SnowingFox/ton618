@@ -12,8 +12,7 @@ import {
   type Connector,
   type LarkDomain,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -304,7 +303,7 @@ export function LarkBotCard({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`${botName} actions`} data-slot="lark-bot-menu" />
+              <IconButton type="button" variant="ghost" size="icon-sm" label={`${botName} actions`} data-slot="lark-bot-menu" />
             }
           >
             <MoreHorizontal className="size-4" />

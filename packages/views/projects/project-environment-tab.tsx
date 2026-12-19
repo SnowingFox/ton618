@@ -20,8 +20,7 @@ import {
   type Environment,
   type Project,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Input,
   Label,
   Select,
@@ -486,16 +485,16 @@ function RemoveButton({
   hidden?: boolean;
 }): React.JSX.Element {
   return (
-    <Button
+    <IconButton
       type="button"
       size="icon-xs"
       variant="ghost"
-      aria-label={label}
+      label={label}
       onClick={onClick}
       className={cn("shrink-0 text-muted-foreground-2", hidden && "invisible")}
     >
       <Trash2 className="size-3.5" />
-    </Button>
+    </IconButton>
   );
 }
 

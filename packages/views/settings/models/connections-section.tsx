@@ -26,8 +26,7 @@ import {
   type ProviderConfig,
   type QuotaWindow,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -725,11 +724,11 @@ function SubscriptionConnectionRow({
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
-                      <Button
+                      <IconButton
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={`Actions for ${sub.label}`}
+                        label={`Actions for ${sub.label}`}
                       />
                     }
                   >
@@ -758,11 +757,11 @@ function SubscriptionConnectionRow({
                   </DropdownMenuContent>
                 </DropdownMenu>
                 {hasDetails && (
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={expanded ? "Collapse details" : "Expand details"}
+                    label={expanded ? "Collapse details" : "Expand details"}
                     aria-expanded={expanded}
                     onClick={onToggleExpand}
                   >
@@ -772,7 +771,7 @@ function SubscriptionConnectionRow({
                         expanded && "rotate-180",
                       )}
                     />
-                  </Button>
+                  </IconButton>
                 )}
               </>
             ) : (
@@ -809,11 +808,11 @@ function SubscriptionConnectionRow({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button
+                    <IconButton
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={`Actions for ${sub.label}`}
+                      label={`Actions for ${sub.label}`}
                     />
                   }
                 >
@@ -842,11 +841,11 @@ function SubscriptionConnectionRow({
                 </DropdownMenuContent>
               </DropdownMenu>
               {hasDetails ? (
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={expanded ? "Collapse details" : "Expand details"}
+                  label={expanded ? "Collapse details" : "Expand details"}
                   aria-expanded={expanded}
                   onClick={onToggleExpand}
                 >
@@ -856,7 +855,7 @@ function SubscriptionConnectionRow({
                       expanded && "rotate-180",
                     )}
                   />
-                </Button>
+                </IconButton>
               ) : (
                 <span className="size-6 shrink-0" aria-hidden="true" />
               )}
@@ -1025,11 +1024,11 @@ function ProviderConnectionRow({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`Actions for ${provider.name}`}
+                  label={`Actions for ${provider.name}`}
                 />
               }
             >
@@ -1074,11 +1073,11 @@ function ProviderConnectionRow({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={
+            label={
               expanded
                 ? `Hide details for ${provider.name}`
                 : `Show details for ${provider.name}`
@@ -1092,7 +1091,7 @@ function ProviderConnectionRow({
                 expanded && "rotate-180",
               )}
             />
-          </Button>
+          </IconButton>
         </div>
       </div>
 

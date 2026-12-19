@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { UsageTurnRow } from "@ton618/core";
-import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
+import { IconButton, Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";
@@ -216,26 +216,26 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 Load older
               </Button>
             )}
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-xs"
-              aria-label="Previous page"
+              label="Previous page"
               disabled={page === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
               <ChevronLeft className="size-3.5" />
-            </Button>
-            <Button
+            </IconButton>
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-xs"
-              aria-label="Next page"
+              label="Next page"
               disabled={page >= pageCount - 1}
               onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
             >
               <ChevronRight className="size-3.5" />
-            </Button>
+            </IconButton>
           </div>
         </div>
       )}

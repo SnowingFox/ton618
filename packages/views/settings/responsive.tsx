@@ -1,6 +1,6 @@
 import * as React from "react";
 import { X } from "lucide-react";
-import { Button, Dialog, DialogClose, DialogContent, DialogTitle, cn } from "@ton618/ui";
+import { IconButton, Button, Dialog, DialogClose, DialogContent, DialogTitle, cn } from "@ton618/ui";
 
 /** Tailwind `sm` is 640px: below it a screen counts as a phone. */
 export const PHONE_QUERY = "(max-width: 639.98px)";
@@ -82,7 +82,7 @@ export function PhoneSheet({
         className={cn(PHONE_SHEET, "gap-0 p-0 sm:max-w-md", className)}
       >
         <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border-1 px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
-          <DialogClose render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Close" />}>
+          <DialogClose render={<IconButton type="button" variant="ghost" size="icon-sm" label="Close" />}>
             <X className="size-4" />
           </DialogClose>
           <DialogTitle className="min-w-0 truncate text-label font-medium">{title}</DialogTitle>
