@@ -1,17 +1,15 @@
 # Checking Cloud from your own computer
 
-Cloud sandboxes run on an E2B-compatible endpoint somewhere else, and the agent inside each sandbox dials back to the ton618 server at `/ws/nodes`. **A server on your own computer cannot receive those connections.** Sandboxes never reach a local dev server, and we do not tunnel one to make them: Cloud is not set up with cloudflared or any other tunnel, and a tunnel to a local server would also hand its loopback trust (local auth mode) to the internet.
+The agent in each Cloud sandbox connects back to the server at `/ws/nodes`. **A local dev server cannot receive those connections.** For a real end-to-end check, use a staging server on a host the sandboxes can reach, with its own database, a real E2B endpoint and a model route you own.
 
 From your computer you can check two things:
 
 - the provider layer against a real endpoint, with no inbound connection (section 1);
 - the server's Cloud code paths with the `fake` provider, which runs every "sandbox" on this computer (section 2).
 
-For real end-to-end checks (a sandbox that connects back, runs a turn, pauses, resumes and snapshots), use a server the sandboxes can reach: a staging instance on a reachable host with its own database, a real E2B endpoint and a model route you own.
-
 ## What you need
 
-- The endpoint's `E2B_*` variables in a file outside the repo (mode 0600), for example `~/.ton618/secrets/e2b.env`:
+- For the provider check only: the endpoint's `E2B_*` variables in a file outside the repo (mode 0600), for example `~/.ton618/secrets/e2b.env`:
   - `E2B_API_KEY`, `E2B_DOMAIN`, and optionally `E2B_API_URL`, `E2B_SANDBOX_URL`, `E2B_MEMORY_SNAPSHOTS`.
 - For anything that starts a server: a throwaway one, with its own port, its own `HOME` and its own database. Never point it at your everyday server or its database.
 

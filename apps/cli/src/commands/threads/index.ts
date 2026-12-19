@@ -10,6 +10,7 @@ import {
   runThreadsTellCommand,
   runThreadsUpdateCommand,
 } from './control';
+import { runCaptainsCommand } from '../captains';
 import { runThreadsCreateCommand } from './create';
 import {
   runThreadsAnswerCommand,
@@ -35,7 +36,7 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
+    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
@@ -126,6 +127,21 @@ export const runThreadsCommand = async (
       return runThreadsCompactCommand(rest[0], options, runtime);
     case 'update':
       return runThreadsUpdateCommand(rest[0], options, runtime);
+    case 'recruit':
+    case 'release':
+      return runCaptainsCommand(
+        args,
+        {
+          ai: options.ai,
+          json: options.json,
+          apiUrl: options.apiUrl,
+          token: options.token,
+          captain: options.captain,
+          timeout: options.timeout,
+          tree: options.tree,
+        },
+        runtime
+      );
     case 'delete':
     case 'rm':
       return runThreadsDeleteCommand(rest[0], options, runtime);
@@ -140,7 +156,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
       );
   }
 };

@@ -16,7 +16,7 @@ import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { oneOf, optInt, optList, optString } from '../cli/args';
-import { isFullId, resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
+import { resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
@@ -594,25 +594,6 @@ const currentBotId = (runtime: TonCommandRuntime): string | undefined => {
   return captainId && captainId === threadId ? captainId : undefined;
 };
 
-/**
- * Resolve a thread filter (`--assignee`, `--mentions`): `me` is the calling thread (a bot's own
- * id inside a bot); full ids pass through; short id prefixes and titles resolve via the thread
- * list. Thread codes (`TH-12`) pass through when the server accepts them (`assignee`), else
- * they resolve to the thread's id (`mentions` takes an id).
- */
-const resolveThreadFilter = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
-  raw: string,
-  runtime: TonCommandRuntime,
-  options: IssuesCommandOptions,
-  codes: 'pass' | 'resolve'
-): Promise<string> => {
-  const trimmed = raw.trim();
-  if (isFullId(trimmed)) return trimmed;
-  if (codes === 'pass' && isThreadCode(trimmed)) return trimmed.toUpperCase();
-  return resolveThreadId(client, trimmed, runtime, options);
-};
-
 /** One-line result of an issue write: code, status, priority, assignee, title. */
 const formatIssueWriteLine = (verb: string, issue: Issue, colorize: boolean): string => {
   const assignee = issue.assignedThreadId ? formatIssueThreadCell(issue) : undefined;
@@ -737,12 +718,12 @@ export const runIssuesCommand = async (
 
       const assigneeRaw = optString(options.assignee);
       const assignee = assigneeRaw
-        ? await resolveThreadFilter(client, assigneeRaw, runtime, options, 'pass')
+        ? await resolveThreadRef(client, assigneeRaw, runtime, options)
         : undefined;
 
       const mentionsRaw = optString(options.mentions);
       const mentions = mentionsRaw
-        ? await resolveThreadFilter(client, mentionsRaw, runtime, options, 'resolve')
+        ? await resolveThreadId(client, mentionsRaw, runtime, options)
         : undefined;
 
       const issues = await client.listIssues({

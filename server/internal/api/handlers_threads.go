@@ -54,6 +54,14 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		Automations:  listAutomationsParam(q.Get("automations")),
 		AutomationID: strings.TrimSpace(q.Get("automationId")),
 	}
+	if threadCodeRe.MatchString(filter.CaptainID) {
+		th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), filter.CaptainID)
+		if !ok {
+			writeJSON(w, http.StatusOK, []protocol.Thread{})
+			return
+		}
+		filter.CaptainID = th.ID
+	}
 	// participant=me|<userId> (TON-161): threads that user created or may edit. Visibility is
 	// unchanged, so another member's private threads stay hidden whatever is asked.
 	if part := strings.TrimSpace(q.Get("participant")); part != "" {
@@ -210,6 +218,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// Load owning bot for crew inheritance when spawning under a bot/captain.
 	var owningBot *protocol.Thread
 	botLookupID := strings.TrimSpace(in.CaptainID)
+	if threadCodeRe.MatchString(botLookupID) {
+		th, ok := s.lookupThreadCode(ctx, auth.FromContext(ctx), botLookupID)
+		if !ok {
+			threadCodeNotFound(w, botLookupID)
+			return
+		}
+		botLookupID = th.ID
+		in.CaptainID = th.ID
+	}
 	// An integration thread (TON-75) acts as its captain: crew it starts are the captain's crew,
 	// with the integration thread recorded as their origin so updates go back there.
 	originThreadID := ""
@@ -1182,17 +1199,26 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.CaptainID != nil {
-		if !s.threadRefAccessible(r, *in.CaptainID) {
+		capRef := strings.TrimSpace(*in.CaptainID)
+		if threadCodeRe.MatchString(capRef) {
+			th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), capRef)
+			if !ok {
+				threadCodeNotFound(w, capRef)
+				return
+			}
+			capRef = th.ID
+		}
+		if !s.threadRefAccessible(r, capRef) {
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return
 		}
 		// Joining a captain's crew lets that captain's agent drive the thread and wakes it with
 		// crew events: the caller must be able to change the captain too (TON-116).
-		if c := strings.TrimSpace(*in.CaptainID); c != "" && c != existing.CaptainID && !s.threadRefWritable(r, c) {
+		if capRef != "" && capRef != existing.CaptainID && !s.threadRefWritable(r, capRef) {
 			writeReadOnly(w)
 			return
 		}
-		existing.CaptainID = strings.TrimSpace(*in.CaptainID)
+		existing.CaptainID = capRef
 	}
 	if in.CaptainDescription != nil {
 		existing.CaptainDescription = strings.TrimSpace(*in.CaptainDescription)

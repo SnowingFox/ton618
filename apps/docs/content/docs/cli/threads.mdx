@@ -34,6 +34,8 @@ Aliases: `thread`, `th`.
 | `ton threads cancel <id>` | Cancel the active turn on a thread |
 | `ton threads compact <id>` | Compact conversation context on a thread |
 | `ton threads update <id> [options]` | Update title, harness, model, effort, permission, pin, archive |
+| `ton threads recruit <id> [botId]` | Assign an existing thread to a bot (alias of bots recruit) |
+| `ton threads release <id> [botId]` | Release a crew thread from a bot (alias of bots release) |
 | `ton threads delete <id> [--yes]` | Delete a thread permanently |
 | `ton threads approve <id> <approvalId> <decision>` | Approve or deny a pending tool approval |
 | `ton threads answer <id> <questionId> [options]` | Answer or skip a pending question block |
@@ -143,7 +145,7 @@ ton threads plan <id> <planId> approve
 **Notes**
 
 - Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).
-- Every thread argument takes its code (TH-12, any case), a full ID or an unambiguous short hex prefix (e.g. first 8 chars), "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID), or an exact title.
+- Every thread argument takes its code (TH-12, any case), a full ID or an unambiguous short hex prefix (e.g. first 8 chars), "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID), or a unique exact title.
 - Before starting work or touching shared files, check peers: `ton threads related`, then `ton threads peek TH-n` for any that overlap.
 - `peek` reads only the latest turn (no tool outputs), so it is cheap to run often; use `show` for the full transcript.
 - Git worktrees and branch moves live under `ton worktree` (alias `wt`).

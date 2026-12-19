@@ -434,115 +434,10 @@ export const resolveCurrentThreadId = (
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * Resolve any thread reference to a full thread ID; every `ton threads` verb and every other
- * command that takes a thread goes through here (TON-211):
- * - `me`: the calling thread (`$TON618_THREAD_ID`), else the active captain (`--captain` or
- *   `$TON618_CAPTAIN_ID`) when run outside a thread;
- * - a full UUID: returned as-is;
- * - a thread code, any case (`TH-74`, `th-74`): looked up in the thread list, else a clear
- *   "Thread TH-74 not found" (unknown, another workspace's and private codes read the same);
- * - an unambiguous short hex prefix (`abe88bb5`), else an exact case-insensitive title.
- * Bare numbers (`74`) are read as id prefixes, not codes: `ton threads show 2026` must not
- * become TH-2026.
- */
-export const resolveThreadId = async (
-  client: Ton618ApiClient,
-  input: string,
-  runtime: TonCommandRuntime,
-  options?: GlobalCliOptions
-): Promise<string> => {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    throw new SilentError('Thread ID is required.');
-  }
-  if (trimmed === 'me') {
-    const selfId =
-      resolveCurrentThreadId(runtime) || runtime.resolveCaptainId(options);
-    if (!selfId) {
-      throw new SilentError(
-        'Cannot resolve "me": not inside a ton618 thread ($TON618_THREAD_ID is unset) and no captain is set (--captain <id> or $TON618_CAPTAIN_ID).'
-      );
-    }
-    return selfId;
-  }
-  if (UUID_RE.test(trimmed)) {
-    return trimmed;
-  }
-  if (isThreadCode(trimmed)) {
-    return resolveThreadCode(client, trimmed);
-  }
+// Only TH-n is reserved. Bare numbers can be ID prefixes, and e.g. deploy-2 is a title.
+export const isThreadCode = (input: string): boolean => /^th-\d+$/i.test(input.trim());
 
-  const threads = await client.listThreads({ archived: true, limit: 500 });
-  const lower = trimmed.toLowerCase();
-
-  const exact = threads.find((t) => t.id.toLowerCase() === lower);
-  if (exact) {
-    return exact.id;
-  }
-
-  const prefixMatches = threads.filter((t) =>
-    t.id.toLowerCase().startsWith(lower)
-  );
-  if (prefixMatches.length === 1) {
-    return prefixMatches[0]!.id;
-  }
-  if (prefixMatches.length > 1) {
-    const sample = prefixMatches
-      .slice(0, 5)
-      .map((t) => `${t.id.slice(0, 8)} (${t.title || 'untitled'})`)
-      .join(', ');
-    throw new SilentError(
-      `Ambiguous thread prefix "${trimmed}" matches ${prefixMatches.length} threads: ${sample}`
-    );
-  }
-
-  // Fallback: exact case-insensitive title match if unambiguous.
-  const titleMatches = threads.filter(
-    (t) => t.title.trim().toLowerCase() === lower
-  );
-  if (titleMatches.length === 1) {
-    return titleMatches[0]!.id;
-  }
-
-  // Return as-is so the server gives a clear 404 for unknown non-UUID IDs (e.g. custom IDs in tests).
-  return trimmed;
-};
-
-// Thread codes are `TH-<n>` (server CreateThread). Only that shape: a broader `<word>-<n>` would
-// also take partial UUIDs (`abe88bb5-1234`) and titles (`deploy-2`) for codes.
-const THREAD_CODE_RE = /^th-\d+$/i;
-
-/** True when `input` is a thread short code such as `TH-12` (any case). */
-export const isThreadCode = (input: string): boolean => THREAD_CODE_RE.test(input.trim());
-
-/**
- * A thread code (`TH-12`, any case) to the thread's id. The server's `q` filter matches codes
- * as substrings (TH-12 also finds TH-120), so the hit is the exact code. Lists leave out side
- * threads, so a miss asks the activity endpoint (it takes codes) before giving up. Throws a
- * {@link SilentError} naming the code when the caller can't see such a thread.
- */
-const resolveThreadCode = async (client: Ton618ApiClient, input: string): Promise<string> => {
-  const code = input.trim().toUpperCase();
-  const threads = await client.listThreads({ archived: true, automations: 'shown', q: code, limit: 500 });
-  const hit = threads.find((t) => t.code?.toUpperCase() === code);
-  if (hit) return hit.id;
-  try {
-    const act = await client.getThreadActivity(code);
-    if (act.threadId && act.code?.toUpperCase() === code) return act.threadId;
-  } catch (error) {
-    if (!(error instanceof Ton618ApiError) || error.status !== 404) throw error;
-  }
-  throw new SilentError(
-    `Thread ${code} not found (no thread with that code in this workspace that you can see). Run \`ton threads list\` to see thread codes.`
-  );
-};
-
-/**
- * Resolve a thread reference for endpoints that accept a thread id or code: codes (`TH-12`)
- * pass through uppercased without a list call, everything else goes through
- * {@link resolveThreadId} (`me`, full ids, short id prefixes, exact titles).
- */
+/** Resolve a thread argument once. Endpoints such as peek and related take the code directly. */
 export const resolveThreadRef = async (
   client: Ton618ApiClient,
   input: string,
@@ -550,12 +445,84 @@ export const resolveThreadRef = async (
   options?: GlobalCliOptions
 ): Promise<string> => {
   const trimmed = input.trim();
+  if (!trimmed) throw new SilentError('Thread ID is required.');
+  if (trimmed === 'me') {
+    const selfId = resolveCurrentThreadId(runtime) || runtime.resolveCaptainId(options);
+    if (!selfId) {
+      throw new SilentError(
+        'Cannot resolve "me": not inside a ton618 thread ($TON618_THREAD_ID is unset) and no captain is set (--captain <id> or $TON618_CAPTAIN_ID).'
+      );
+    }
+    return isThreadCode(selfId) ? selfId.toUpperCase() : selfId;
+  }
+  if (UUID_RE.test(trimmed)) return trimmed;
   if (isThreadCode(trimmed)) return trimmed.toUpperCase();
-  return resolveThreadId(client, trimmed, runtime, options);
+
+  // A prefix or title that looks unique on the first page may target someone else. Check
+  // every page, including archived threads, and don't guess between a prefix and a title.
+  const lower = trimmed.toLowerCase();
+  const limit = 500;
+  const seen = new Set<string>();
+  const matches: Array<{ id: string; code?: string; title?: string }> = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = await client.listThreads({ archived: true, automations: 'shown', limit, offset });
+    let fresh = 0;
+    for (const t of page) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      fresh += 1;
+      if (t.id.toLowerCase() === lower) return t.id;
+      const isPrefix = t.id.toLowerCase().startsWith(lower);
+      const isTitle = (t.title ?? '').trim().toLowerCase() === lower;
+      if (!isPrefix && !isTitle) continue;
+      matches.push(t);
+      if (matches.length > 1) {
+        const sample = matches
+          .slice(0, 5)
+          .map((m) => `${m.code || m.id.slice(0, 8)} (${m.title || 'untitled'})`)
+          .join(', ');
+        throw new SilentError(
+          `Ambiguous thread "${trimmed}" matches multiple threads: ${sample}. Use a thread code (TH-n) or full ID.`
+        );
+      }
+    }
+    if (page.length < limit || fresh === 0) break;
+  }
+  if (matches.length === 0) {
+    throw new SilentError(`Thread "${trimmed}" not found. Run \`ton threads list\` to see threads.`);
+  }
+  return matches[0]!.id;
+};
+
+// Activity has always accepted exact, workspace-scoped codes, even on older servers. Unlike
+// list search it includes side threads, has no page limit, and cannot match a lookalike title.
+const resolveThreadCode = async (client: Ton618ApiClient, ref: string, botOnly = false): Promise<string> => {
+  const code = ref.toUpperCase();
+  try {
+    const act = await client.getThreadActivity(code);
+    if (act.threadId && act.code?.toUpperCase() === code && (!botOnly || act.role === 'bot')) {
+      return act.threadId;
+    }
+  } catch (error) {
+    if (!(error instanceof Ton618ApiError) || error.status !== 404) throw error;
+  }
+  const noun = botOnly ? 'Bot' : 'Thread';
+  throw new SilentError(`${noun} ${code} not found (404). Run \`ton ${botOnly ? 'bots' : 'threads'} list\` to see available IDs.`);
+};
+
+/** ID-only operations (including tell's self check) need the canonical ID, not a code. */
+export const resolveThreadId = async (
+  client: Ton618ApiClient,
+  input: string,
+  runtime: TonCommandRuntime,
+  options?: GlobalCliOptions
+): Promise<string> => {
+  const ref = await resolveThreadRef(client, input, runtime, options);
+  return isThreadCode(ref) ? resolveThreadCode(client, ref) : ref;
 };
 
 /**
- * Resolve a captain reference (explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
+ * Resolve a captain reference (thread code, explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
  */
 export const resolveCaptainRef = async (
   client: Ton618ApiClient,
@@ -571,8 +538,9 @@ export const resolveCaptainRef = async (
         'Bot ID is required (pass <botId>, --captain <id>, or set $TON618_BOT_ID / $TON618_CAPTAIN_ID).'
       );
     }
-    return capId;
+    return isThreadCode(capId) ? resolveThreadCode(client, capId, true) : capId;
   }
+  if (isThreadCode(raw)) return resolveThreadCode(client, raw, true);
   if (UUID_RE.test(raw)) {
     return raw;
   }
@@ -583,18 +551,21 @@ export const resolveCaptainRef = async (
   const exact = captains.find((c) => c.id.toLowerCase() === lower);
   if (exact) return exact.id;
 
-  const prefix = captains.filter((c) => c.id.toLowerCase().startsWith(lower));
-  if (prefix.length === 1) return prefix[0]!.id;
-  if (prefix.length > 1) {
+  const matched = captains.filter(
+    (c) =>
+      c.id.toLowerCase().startsWith(lower) ||
+      (c.title ?? '').trim().toLowerCase() === lower
+  );
+  if (matched.length === 1) return matched[0]!.id;
+  if (matched.length > 1) {
+    const sample = matched
+      .slice(0, 5)
+      .map((c) => `${c.code || c.id.slice(0, 8)} (${c.title || 'untitled'})`)
+      .join(', ');
     throw new SilentError(
-      `Ambiguous bot prefix "${raw}": ${prefix.map((c) => `${c.id.slice(0, 8)} (${c.title})`).join(', ')}`
+      `Ambiguous bot "${raw}" matches ${matched.length} bots: ${sample}. Use a thread code (TH-n) or full ID.`
     );
   }
-
-  const byName = captains.filter(
-    (c) => c.title.trim().toLowerCase() === lower
-  );
-  if (byName.length === 1) return byName[0]!.id;
 
   return raw;
 };

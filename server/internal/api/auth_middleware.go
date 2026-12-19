@@ -97,11 +97,18 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
-		if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
-			return
-		}
-		if p, ok = s.authorizeAPI(w, r, p); !ok {
-			return
+		if p.Kind == auth.PrincipalTurn {
+			// Turn-token route authorization checks the resolved thread id against TurnScope.
+			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
+		} else {
+			if p, ok = s.authorizeAPI(w, r, p); !ok {
+				return
+			}
 		}
 		if !s.checkCSRF(w, r, p) {
 			return
@@ -110,6 +117,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
+		}
+		if p.Kind != auth.PrincipalTurn {
+			if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+				return
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})

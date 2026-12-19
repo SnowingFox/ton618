@@ -641,7 +641,7 @@ describe('ton issues command', () => {
     const { runtime, requests } = createTestRuntime(
       ({ path }) => {
         if (path === '/api/issues') return { body: [ISSUE_1] };
-        if (path === '/api/threads') return { body: [{ id: THREAD_ID, code: 'TH-7', title: 'Stack worker' }] };
+        if (path === '/api/threads/TH-7/activity') return { body: { threadId: THREAD_ID, code: 'TH-7' } };
         return notFound;
       },
       { env: { TON618_THREAD_ID: THREAD_ID, TON618_CAPTAIN_ID: BOT_ID } }

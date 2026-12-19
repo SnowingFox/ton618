@@ -966,11 +966,20 @@ func (s *Server) handleListWakeups(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	f := db.WakeupFilter{WorkspaceID: s.callerWorkspaceID(r), Status: r.URL.Query().Get("status")}
 	if tid := strings.TrimSpace(r.URL.Query().Get("threadId")); tid != "" {
-		th, ok := s.loadAccessibleThread(w, r, tid)
-		if !ok {
-			return
+		if threadCodeRe.MatchString(tid) {
+			th, ok := s.lookupThreadCode(r.Context(), p, tid)
+			if !ok {
+				threadCodeNotFound(w, tid)
+				return
+			}
+			f.ThreadID = th.ID
+		} else {
+			th, ok := s.loadAccessibleThread(w, r, tid)
+			if !ok {
+				return
+			}
+			f.ThreadID = th.ID
 		}
-		f.ThreadID = th.ID
 	} else if p.Kind == auth.PrincipalTurn {
 		f.ThreadID = p.ThreadID
 	}

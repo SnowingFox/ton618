@@ -186,6 +186,14 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 		RootOnly:    strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
 		Query:       strings.TrimSpace(q.Get("q")),
 	}
+	if threadCodeRe.MatchString(filter.CaptainID) {
+		id, ok := s.resolveCaptainRef(r, filter.CaptainID)
+		if !ok {
+			writeJSON(w, http.StatusOK, []protocol.Issue{})
+			return
+		}
+		filter.CaptainID = id
+	}
 
 	if parentRef := strings.TrimSpace(q.Get("parentIssueId")); parentRef != "" {
 		if parent, err := s.db.GetIssue(r.Context(), wsID, parentRef); err == nil {
