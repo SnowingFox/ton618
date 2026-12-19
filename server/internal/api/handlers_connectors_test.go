@@ -403,13 +403,30 @@ func TestConnectorBoundGroupValidationAndListGroups(t *testing.T) {
 		t.Fatalf("groups body = %s (%v)", rec.Body.String(), err)
 	}
 
-	// Missing im:chat:readonly scope returns 409 missing_scope with scopesUrl.
+	// Missing im:chat:readonly scope returns flat 409 missing_scope with top-level code/message/scopesUrl.
 	lark.mu.Lock()
 	lark.groupErr = connectors.ErrLarkChatScope
 	lark.mu.Unlock()
 	rec = do(http.MethodGet, "/api/connectors/"+created.ID+"/groups", "")
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "missing_scope") || !strings.Contains(rec.Body.String(), "scopesUrl") {
-		t.Fatalf("missing scope = %d %s, want 409 missing_scope", rec.Code, rec.Body.String())
+	var errBody struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		ScopesURL string `json:"scopesUrl"`
+	}
+	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &errBody) != nil ||
+		errBody.Code != "missing_scope" || errBody.Message == "" || !strings.Contains(errBody.ScopesURL, "im:chat:readonly") {
+		t.Fatalf("missing scope = %d %s, want flat 409 missing_scope", rec.Code, rec.Body.String())
+	}
+
+	// Changing boundGroupId without boundGroupName clears the stale previous group name.
+	rec = do(http.MethodPatch, "/api/connectors/"+created.ID, `{"lark":{"boundGroupId":"oc_team_2"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rebind group = %d %s", rec.Code, rec.Body.String())
+	}
+	var rebound protocol.Connector
+	_ = json.Unmarshal(rec.Body.Bytes(), &rebound)
+	if rebound.Lark == nil || rebound.Lark.BoundGroupID != "oc_team_2" || rebound.Lark.BoundGroupName != "" {
+		t.Fatalf("expected stale boundGroupName cleared on rebind, got %+v", rebound.Lark)
 	}
 
 	// Clearing boundGroupId clears boundGroupName too.

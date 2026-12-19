@@ -103,10 +103,12 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
 
   const groupsQuery = useConnectorGroups(c.id, canManage && picking && c.enabled);
   const groups = groupsQuery.data ?? [];
+  const groupsErr = groupsQuery.error as (Error & { code?: string }) | null;
   const missingScope =
-    groupsQuery.error instanceof Error &&
-    (groupsQuery.error.message.includes("im:chat:readonly") ||
-      groupsQuery.error.message.includes("missing_scope"));
+    Boolean(groupsErr) &&
+    (groupsErr?.code === "missing_scope" ||
+      groupsErr?.message?.includes("im:chat:readonly") ||
+      groupsErr?.message?.includes("missing_scope"));
 
   const bindGroup = (chatId: string, name?: string) => {
     update.mutate(
@@ -413,7 +415,7 @@ export function WorkstreamLarkCard({
           onClick={openManage}
           aria-label={
             summary.boundGroupId
-              ? `Lark group: ${summary.statusText}. Manage`
+              ? `Lark group: ${summary.boundGroupName || summary.boundGroupId}. Manage`
               : `Lark group: ${summary.statusText}`
           }
           className="group -mx-1.5 flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
@@ -421,7 +423,7 @@ export function WorkstreamLarkCard({
           <span className="flex min-w-0 items-center gap-2">
             <LarkLogo size={14} className="shrink-0" />
             <span className="truncate text-caption font-medium text-foreground">
-              {summary.boundGroupId ? summary.statusText : "Lark"}
+              {summary.boundGroupId ? summary.boundGroupName || summary.boundGroupId : "Lark"}
             </span>
           </span>
           <span className="flex min-w-0 shrink-0 items-center gap-1.5 text-caption text-muted-foreground-2">

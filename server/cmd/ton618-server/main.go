@@ -777,8 +777,8 @@ func main() {
 	})
 	// Bound-group Workstream turns started from chat mirror their final reply back to the group
 	// unless the captain already answered explicitly via `ton connectors reply` (TON-229).
-	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string) {
-		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText)
+	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource) {
+		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText, steerSources...)
 	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).

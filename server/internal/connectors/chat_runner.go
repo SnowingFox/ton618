@@ -748,7 +748,7 @@ func (m *Manager) commandConversationChat(ctx context.Context, p ChatProvider, c
 		meta = prev.Meta
 	}
 	threadID := c.BotID
-	if m.integrationsEnabled(c) {
+	if m.integrationsEnabled(ctx, c) {
 		threadID = ""
 	}
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
@@ -789,8 +789,14 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		return nil
 	}
 	if checker, ok := p.(ChatAccessChecker); ok {
-		if allowed, _ := checker.CheckAccess(ctx, c, userID, msg); !allowed {
-			r.replyNotice(ctx, msg, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
+		if msg.ChatKind != ChatKindDM {
+			if allowed, refusal := checker.AllowGroupChats(ctx, c); !allowed {
+				r.replyNotice(ctx, msg, firstNonEmpty(refusal, "I only answer direct messages here. Message me directly instead."))
+				return nil
+			}
+		}
+		if allowed, refusal := checker.CheckAccess(ctx, c, userID, msg); !allowed {
+			r.replyNotice(ctx, msg, firstNonEmpty(refusal, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you."))
 			return nil
 		}
 	}
@@ -944,7 +950,7 @@ func (m *Manager) hasOutboundReplySince(ctx context.Context, conversationID, sta
 		return false
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Direction != "out" {
+		if msgs[i].Direction != "out" || msgs[i].SenderKind == "owner" {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(msgs[i].CreatedAt)); err == nil && !t.Before(startTime) {
@@ -954,61 +960,133 @@ func (m *Manager) hasOutboundReplySince(ctx context.Context, conversationID, sta
 	return false
 }
 
-// NotifyTurnCompleted mirrors the final assistant answer of a connector-originated turn on a
-// bound-group / Workstream thread back to the bound external group, unless the agent already
-// replied explicitly via `ton connectors reply` (ReplyWith). Wire it to
+// NotifyTurnCompleted mirrors the final assistant answer of a connector-originated (or
+// connector-steered) turn on a bound-group / Workstream thread back to the bound external group,
+// unless the agent already replied explicitly via `ton connectors reply` (ReplyWith). Wire it to
 // turn.Coordinator.SetOnTurnCompleted.
 //
 // Personal-captain integration threads are skipped (they explicitly call `ton connectors reply`).
-func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string) {
-	if tr.Source == nil || tr.Source.Kind != protocol.MessageSourceConnector {
-		return
+func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources ...*protocol.MessageSource) {
+	type convTargets struct {
+		convID string
+		author string
+		msgIDs []string
 	}
-	convID := strings.TrimSpace(tr.Source.ConversationID)
-	if convID == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(m.baseCtx, 2*time.Minute)
-	defer cancel()
-	conv, err := m.deps.Store.GetExternalConversation(ctx, convID)
-	if err != nil {
-		return
-	}
-	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
-	if err != nil || !c.Enabled {
-		return
-	}
-	p, ok := m.provider(c.Kind)
-	if !ok {
-		return
-	}
-	// Only bound-group / Workstream threads auto-mirror replies to the group; personal captains
-	// running integration threads keep explicit `ton connectors reply`.
-	if boundID, _ := m.boundGroup(ctx, c); boundID == "" || conv.ThreadID != c.BotID || th.ID != c.BotID {
-		return
-	}
-	targetMsgID := firstNonEmpty(strings.TrimSpace(tr.Source.ExternalMessageID), conv.Meta.ReplyToMessageID)
-	if m.isConversationReplied(conv.ID, targetMsgID) || (tr.Source.ExternalMessageID == "" && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt)) {
-		return
-	}
-	switch status {
-	case protocol.TurnStatusCompleted:
-		reply := strings.TrimSpace(finalText)
-		if reply == "" {
-			m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
+	byConv := make(map[string]*convTargets)
+	var order []string
+	collect := func(src *protocol.MessageSource) {
+		if src == nil || src.Kind != protocol.MessageSourceConnector {
 			return
 		}
-		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: reply, ReplyToMessageID: targetMsgID}); err != nil {
-			m.log.Printf("connector %s: mirror workstream reply to %s: %v", c.ID, conv.ID, err)
+		convID := strings.TrimSpace(src.ConversationID)
+		if convID == "" {
+			return
 		}
-	case protocol.TurnStatusFailed:
-		reason := firstNonEmpty(tr.ErrorMessage, tr.ErrorCode, "turn failed")
-		author := cleanProviderName(p, tr.Source.Author)
-		m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" failed: "+reason)
-		if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); err != nil {
-			m.log.Printf("connector %s: send failure notice to %s: %v", c.ID, conv.ID, err)
+		entry, ok := byConv[convID]
+		if !ok {
+			entry = &convTargets{convID: convID}
+			byConv[convID] = entry
+			order = append(order, convID)
 		}
-	case protocol.TurnStatusCancelled:
-		m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
+		if a := strings.TrimSpace(src.Author); a != "" {
+			entry.author = a
+		}
+		if mid := strings.TrimSpace(src.ExternalMessageID); mid != "" {
+			dup := false
+			for _, existing := range entry.msgIDs {
+				if existing == mid {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				entry.msgIDs = append(entry.msgIDs, mid)
+			}
+		}
+	}
+	collect(tr.Source)
+	for _, src := range steerSources {
+		collect(src)
+	}
+	if len(order) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(m.baseCtx, 2*time.Minute)
+	defer cancel()
+
+	for _, convID := range order {
+		entry := byConv[convID]
+		conv, err := m.deps.Store.GetExternalConversation(ctx, convID)
+		if err != nil {
+			continue
+		}
+		c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+		if err != nil || !c.Enabled {
+			continue
+		}
+		p, ok := m.provider(c.Kind)
+		if !ok {
+			continue
+		}
+		// Only bound-group / Workstream threads whose conversation still matches the currently
+		// bound group auto-mirror replies; personal captains running integration threads keep
+		// explicit `ton connectors reply`, and rebinding never leaks into an old group.
+		boundID, _ := m.boundGroup(ctx, c)
+		if boundID == "" || strings.TrimSpace(conv.Meta.ChatID) != boundID || conv.ThreadID != c.BotID || th.ID != c.BotID {
+			for _, mid := range entry.msgIDs {
+				m.clearChatTypingForMessage(ctx, p, c, conv, mid)
+			}
+			continue
+		}
+		msgIDs := entry.msgIDs
+		hasExplicitIDs := len(msgIDs) > 0
+		if !hasExplicitIDs && strings.TrimSpace(conv.Meta.ReplyToMessageID) != "" {
+			msgIDs = []string{strings.TrimSpace(conv.Meta.ReplyToMessageID)}
+		}
+		alreadyReplied := false
+		for _, mid := range msgIDs {
+			if m.isConversationReplied(conv.ID, mid) {
+				alreadyReplied = true
+				break
+			}
+		}
+		if !alreadyReplied && !hasExplicitIDs && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
+			alreadyReplied = true
+		}
+		if alreadyReplied {
+			for _, mid := range msgIDs {
+				m.clearChatTypingForMessage(ctx, p, c, conv, mid)
+			}
+			continue
+		}
+		targetMsgID := ""
+		if len(msgIDs) > 0 {
+			targetMsgID = msgIDs[len(msgIDs)-1]
+			// Clear typing reactions on any earlier steered messages before replying to the latest one.
+			for _, earlier := range msgIDs[:len(msgIDs)-1] {
+				m.clearChatTypingForMessage(ctx, p, c, conv, earlier)
+			}
+		}
+		switch status {
+		case protocol.TurnStatusCompleted:
+			reply := strings.TrimSpace(finalText)
+			if reply == "" {
+				m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
+				continue
+			}
+			if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: reply, ReplyToMessageID: targetMsgID}); err != nil {
+				m.log.Printf("connector %s: mirror workstream reply to %s: %v", c.ID, conv.ID, err)
+			}
+		case protocol.TurnStatusFailed:
+			reason := firstNonEmpty(tr.ErrorMessage, tr.ErrorCode, "turn failed")
+			author := cleanProviderName(p, entry.author)
+			m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" failed: "+reason)
+			if _, err := m.ReplyWith(ctx, conv.ID, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); err != nil {
+				m.log.Printf("connector %s: send failure notice to %s: %v", c.ID, conv.ID, err)
+			}
+		case protocol.TurnStatusCancelled:
+			m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
+		}
 	}
 }

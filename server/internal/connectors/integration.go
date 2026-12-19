@@ -94,7 +94,11 @@ func (l *conversationLocks) lock(id string) func() {
 }
 
 // integrationsEnabled reports whether this manager routes c's conversations to integration threads.
-func (m *Manager) integrationsEnabled(c protocol.Connector) bool {
+// Bound-group (Workstream) connectors always route directly to their bot thread, never integration threads.
+func (m *Manager) integrationsEnabled(ctx context.Context, c protocol.Connector) bool {
+	if boundID, _ := m.boundGroup(ctx, c); boundID != "" {
+		return false
+	}
 	p, ok := m.provider(c.Kind)
 	if !ok || !p.Capabilities().SupportsIntegrationThreads {
 		return false
@@ -277,7 +281,7 @@ func (m *Manager) logMessage(ctx context.Context, msg protocol.ConversationMessa
 // own, so it shows up in the Integrations view and its next message lands there. Their earlier
 // history stays in the captain's main thread (ExternalConversation.LegacyThreadID).
 func (m *Manager) MigrateLegacyConversations(ctx context.Context, c protocol.Connector) {
-	if !m.integrationsEnabled(c) || !c.Enabled {
+	if !m.integrationsEnabled(ctx, c) || !c.Enabled {
 		return
 	}
 	lister, ok := m.deps.Store.(LegacyConversationLister)
@@ -573,10 +577,12 @@ func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRec
 	if err != nil || !c.Enabled {
 		return
 	}
-	// On a captain's own thread, only notify for bound-group connectors (Workstreams), never a
-	// personal captain's main thread.
+	// On a captain's own thread, only notify for bound-group connectors (Workstreams) whose
+	// conversation still matches the currently bound group, never a personal captain's main thread
+	// or a previously bound group after rebinding.
 	if th.IsCaptain {
-		if boundID, _ := m.boundGroup(ctx, c); boundID == "" || conv.ThreadID != th.ID {
+		boundID, _ := m.boundGroup(ctx, c)
+		if boundID == "" || strings.TrimSpace(conv.Meta.ChatID) != boundID || conv.ThreadID != th.ID {
 			return
 		}
 	}

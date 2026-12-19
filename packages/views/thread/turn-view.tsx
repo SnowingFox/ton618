@@ -681,9 +681,13 @@ export const TurnView = React.memo(function TurnView({
   // message with a small "from Lark" mark, not as an integration card.
   const chatPersonFromConnector = Boolean(room && chatOrigin?.via && turn.senderUserId);
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
+  const hasFileAttachments = Boolean(turn.attachments?.some((a) => a.kind === "file"));
   const inboundMessage = React.useMemo(
-    () => (chatPersonFromConnector ? null : resolveInboundMessage(turn.userMessage, turn.source)),
-    [turn.userMessage, turn.source, chatPersonFromConnector],
+    () =>
+      chatPersonFromConnector
+        ? null
+        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments),
+    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments],
   );
   const chatSender = React.useMemo(
     () => (room ? resolveChatPerson(turnSenderId(turn, room.viewerId), room.members, room.viewerId) : null),
@@ -1750,6 +1754,7 @@ export const TurnView = React.memo(function TurnView({
                   const inboundSteer = resolveInboundMessage(
                     steerText,
                     seg.steerAfter.source,
+                    steerAttachments.some((a) => a.kind === "file"),
                   );
                   if (inboundSteer) {
                     return (

@@ -298,10 +298,11 @@ describe("connector metadata stripping (TON-229)", () => {
       via: "lark",
       author: "Ada",
       title: "Payments",
-    });
-    expect(resolved?.body).toContain("Please check the attached spec.");
+    }, true);
+    expect(resolved?.body).toBe("Please check the attached spec.");
     expect(resolved?.body).not.toContain("[recent group messages");
     expect(resolved?.body).not.toContain("[lark ids:");
+    expect(resolved?.body).not.toContain("ton connectors file");
     expect(stripConnectorPromptMetadata(resolved!.body, true)).toBe("Please check the attached spec.");
   });
 });

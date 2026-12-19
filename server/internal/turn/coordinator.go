@@ -245,8 +245,9 @@ type managedTurn struct {
 	actingUser string
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
-	steerMu      sync.Mutex
-	steerSources map[string]*protocol.MessageSource
+	steerMu          sync.Mutex
+	steerSources     map[string]*protocol.MessageSource
+	steerSourceOrder []*protocol.MessageSource
 	// steerIntents maps a steer id to the command it was sent as (TON-176), like steerSources.
 	steerIntents map[string]protocol.TurnIntent
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
@@ -265,7 +266,32 @@ func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageS
 		m.steerSources = make(map[string]*protocol.MessageSource)
 	}
 	m.steerSources[steerID] = src
+	seen := false
+	for _, existing := range m.steerSourceOrder {
+		if existing == src {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		m.steerSourceOrder = append(m.steerSourceOrder, src)
+	}
 	m.steerMu.Unlock()
+}
+
+// allSteerSources returns every steer source recorded on this turn in arrival order.
+func (m *managedTurn) allSteerSources() []*protocol.MessageSource {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if len(m.steerSourceOrder) == 0 {
+		return nil
+	}
+	out := make([]*protocol.MessageSource, len(m.steerSourceOrder))
+	copy(out, m.steerSourceOrder)
+	return out
 }
 
 func (m *managedTurn) rememberSteerIntent(steerID string, intent protocol.TurnIntent) {
@@ -368,7 +394,7 @@ type Coordinator struct {
 	relayResolver       GatewayRelayURLResolver
 	onTurnStarted       func(threadID, turnID string)
 	onTurnFinished      func(threadID string)
-	onTurnCompleted     func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string)
+	onTurnCompleted     func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers               PeerProxy
 	tonProbe            tonCLIProbe
@@ -681,8 +707,9 @@ func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 
 // SetOnTurnCompleted registers a callback invoked after a turn ends (completed, failed, or
 // cancelled, excluding graceful server shutdown), receiving the thread, turn record, final status,
-// and assistant text (used by chat connectors to mirror replies to bound Workstream groups).
-func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string)) {
+// assistant text, and any steer sources collected while the turn ran (used by chat connectors to
+// mirror replies to bound Workstream groups).
+func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)) {
 	c.cfgMu.Lock()
 	c.onTurnCompleted = fn
 	c.cfgMu.Unlock()
@@ -1750,6 +1777,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Messages sent while the repository was being prepared run with this turn.
 	if pending := l.m.drainPending(); len(pending) > 0 {
+		for _, p := range pending {
+			l.m.rememberSteerSource(p.steerID, p.source)
+		}
 		foldPending(context.Background(), l.norm, l.turnRecord.ID, &input, pending)
 	}
 	prompt := input.Message
@@ -2364,7 +2394,7 @@ func (c *Coordinator) finishTurn(
 			if tr.ErrorMessage == "" && finalErr != "" {
 				tr.ErrorMessage = finalErr
 			}
-			onComp(thread, tr, completedStatus, completedText)
+			onComp(thread, tr, completedStatus, completedText, m.allSteerSources())
 		}
 		// Members who wrote while this turn ran are next (TON-228).
 		if !m.shutdown.Load() {

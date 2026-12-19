@@ -135,7 +135,7 @@ export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   return item;
 }
 
-function parseLegacy(text: string): InboundMessage | null {
+function parseLegacy(text: string, hasFileAttachments = false): InboundMessage | null {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return null;
   const { header, body } = splitHeader(trimmed);
@@ -211,7 +211,7 @@ function parseLegacy(text: string): InboundMessage | null {
   if (connector) {
     return {
       kind: "connector",
-      body: stripConnectorPromptMetadata(body),
+      body: stripConnectorPromptMetadata(body, hasFileAttachments),
       items: [],
       via: connector[1]!.trim(),
       author: connector[2]!.trim() || undefined,
@@ -229,13 +229,17 @@ function parseLegacy(text: string): InboundMessage | null {
 export function resolveInboundMessage(
   text: string,
   source?: MessageSource | null,
+  hasFileAttachments = false,
 ): InboundMessage | null {
-  const legacy = parseLegacy(text ?? "");
+  const legacy = parseLegacy(text ?? "", hasFileAttachments);
   if (!source) return legacy;
 
   const base: InboundMessage = {
     kind: source.kind,
-    body: legacy?.kind === source.kind ? legacy.body : stripAnyHeader(text ?? "", source.kind),
+    body:
+      legacy?.kind === source.kind
+        ? legacy.body
+        : stripAnyHeader(text ?? "", source.kind, hasFileAttachments),
     items:
       source.items && source.items.length > 0
         ? source.items
@@ -295,12 +299,12 @@ export function stripConnectorPromptMetadata(body: string, hasFileAttachments = 
   return out;
 }
 
-function stripAnyHeader(text: string, kind: MessageSourceKind): string {
+function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachments = false): string {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return text.trim();
   const { body } = splitHeader(trimmed);
   if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").trim();
-  if (kind === "connector") return stripConnectorPromptMetadata(body);
+  if (kind === "connector") return stripConnectorPromptMetadata(body, hasFileAttachments);
   return body.trim();
 }
 

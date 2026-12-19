@@ -360,3 +360,122 @@ func TestBoundLarkGroupQueuedConcurrentSendersReplyToExactMessages(t *testing.T)
 		t.Fatalf("expected 0 live typing reactions after both finished, got %d", h.api.liveReactions())
 	}
 }
+
+func TestBoundLarkGroupSteerOwnerReplyRebindAndIssueCommand(t *testing.T) {
+	sender := newSourceCaptureSender()
+	var is *integrationStore
+	ids := newMemIdentities()
+	ids.links["conn-lark|ou_ada"] = "user-ada"
+	ids.members["ws-1|user-ada"] = true
+	issues := &fakeIssues{}
+
+	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{
+		AppID:          "cli_ws",
+		AppSecret:      "sec_ws",
+		Domain:         "lark",
+		BoundGroupID:   "oc_bound",
+		BoundGroupName: "Payments Workstream",
+	}, func(d *Deps) {
+		ts := &threadStore{memStore: d.Store.(*memStore), threads: map[string]protocol.Thread{}}
+		is = &integrationStore{threadStore: ts}
+		d.Store = is
+		d.Sender = sender
+		d.Identities = ids
+		d.Issues = issues
+		d.PublicURL = "https://ton.example"
+	})
+	wsThread := protocol.Thread{ID: c.BotID, IsCaptain: true, Title: "Payments", WorkspaceID: "ws-1"}
+	is.setThread(wsThread)
+
+	stream := h.start(t)
+
+	// Finding #4: /issue before any chat message keeps conv.ThreadID == c.BotID (no integration thread).
+	stream.push(t, larkEvent("ev-iss", "om_iss", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 /issue Fix settlement"}`, botMentionJSON))
+	waitFor(t, "issue created", func() bool {
+		issues.mu.Lock()
+		defer issues.mu.Unlock()
+		return len(issues.calls) == 1
+	})
+	conv, ok := h.store.convByKey("lark:oc_bound")
+	if !ok || conv.ThreadID != c.BotID {
+		t.Fatalf("/issue conversation should stay bound to workstream thread %q, got %+v", c.BotID, conv)
+	}
+	h.m.MigrateLegacyConversations(context.Background(), c)
+	if fresh, _ := h.store.convByKey("lark:oc_bound"); fresh.ThreadID != c.BotID {
+		t.Fatalf("MigrateLegacyConversations detached bound group conversation: %+v", fresh)
+	}
+
+	// Finding #5: FromOwner manual message during a turn must NOT suppress NotifyTurnCompleted.
+	stream.push(t, larkEvent("ev-1", "om_1", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 check balance"}`, botMentionJSON))
+	got1 := sender.wait(t)
+	if _, err := h.m.ReplyWith(context.Background(), got1.input.Source.ConversationID, ReplyInput{
+		Text: "Looking into it", FromOwner: true, SenderName: "Owner",
+	}); err != nil {
+		t.Fatalf("owner reply: %v", err)
+	}
+	beforeMirror := h.api.replyCount()
+	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+		ID: "turn-1", ThreadID: wsThread.ID, Source: got1.input.Source,
+	}, protocol.TurnStatusCompleted, "Balance is reconciled.")
+	if h.api.replyCount() != beforeMirror+1 || !strings.Contains(h.api.lastReply(t).content, "Balance is reconciled.") {
+		t.Fatalf("FromOwner reply suppressed bot mirror: count=%d last=%+v", h.api.replyCount(), h.api.lastReply(t))
+	}
+
+	// Finding #2: web-started turn (Source == nil) steered from Lark mirrors reply and clears typing.
+	stream.push(t, larkEvent("ev-steer", "om_steer", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 also check Europe"}`, botMentionJSON))
+	gotSteer := sender.wait(t)
+	beforeSteer := h.api.replyCount()
+	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+		ID: "turn-web", ThreadID: wsThread.ID, Source: nil,
+	}, protocol.TurnStatusCompleted, "Europe looks clean.", gotSteer.input.Source)
+	if h.api.replyCount() != beforeSteer+1 || h.api.lastReply(t).messageID != "om_steer" {
+		t.Fatalf("steered Lark message was not mirrored: %+v", h.api.lastReply(t))
+	}
+	if h.api.liveReactions() != 0 {
+		t.Fatalf("steered typing reaction stuck: %d", h.api.liveReactions())
+	}
+
+	// Finding #6: rebinding to oc_new mid-turn prevents reply or launch failure leaking to oc_bound.
+	stream.push(t, larkEvent("ev-old", "om_old", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 run migration"}`, botMentionJSON))
+	gotOld := sender.wait(t)
+	rebound := c
+	larkCfg := *c.Lark
+	larkCfg.BoundGroupID = "oc_new"
+	larkCfg.BoundGroupName = "New Group"
+	rebound.Lark = &larkCfg
+	h.store.mu.Lock()
+	h.store.connectors[c.ID] = rebound
+	h.store.mu.Unlock()
+
+	beforeRebind := h.api.replyCount()
+	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+		ID: "turn-old", ThreadID: wsThread.ID, Source: gotOld.input.Source,
+	}, protocol.TurnStatusCompleted, "Secret output for old group")
+	h.m.NotifyTurnLaunchFailed(wsThread, protocol.TurnRecord{
+		ID: "turn-old", ThreadID: wsThread.ID, Source: gotOld.input.Source,
+	}, "err", errors.New("boom"))
+	if h.api.replyCount() != beforeRebind {
+		t.Fatalf("rebound connector leaked %d reply(ies) into previously bound group", h.api.replyCount()-beforeRebind)
+	}
+	if h.api.liveReactions() != 0 {
+		t.Fatalf("expected old typing reaction cleared on rebind skip, got %d", h.api.liveReactions())
+	}
+}
+
+func TestDeliverLinkedChatEnforcesGroupChatsSwitch(t *testing.T) {
+	h, c, _ := accessHarness(t, &protocol.LarkAccessPolicy{Mode: protocol.LarkAccessMembers, GroupChats: boolPtr(false)})
+	h.start(t)
+	held := ChatMessage{
+		Provider: protocol.ConnectorKindLark, MessageID: "om_g_held", ChatID: "oc_team",
+		ChatKind: ChatKindGroup, ChatType: "group", SenderID: "ou_ada", Text: "hi", MentionsBot: true,
+	}
+	if err := h.m.DeliverLinkedChat(context.Background(), c.ID, held, "user-ada"); err != nil {
+		t.Fatalf("DeliverLinkedChat: %v", err)
+	}
+	if h.sender.count() != 0 {
+		t.Fatal("held group message bypassed disabled GroupChats switch")
+	}
+	if !strings.Contains(replyText(t, h.api.lastReply(t)), "direct messages") {
+		t.Fatalf("expected DM-only notice, got %q", replyText(t, h.api.lastReply(t)))
+	}
+}

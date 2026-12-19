@@ -611,7 +611,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
 	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
 	directToBot := boundGroupID != ""
-	integration := !directToBot && m.integrationsEnabled(c)
+	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
 	if integration {
 		threadID = "" // linked to the conversation's integration thread below
@@ -620,16 +620,31 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	if convDisplayName == "" && boundGroupName != "" {
 		convDisplayName = boundGroupName
 	}
-	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
+	upsertInput := protocol.ExternalConversation{
 		ConnectorID: c.ID,
 		ExternalKey: in.externalKey,
 		ThreadID:    threadID,
 		Meta:        meta,
 		DisplayName: m.cleanName(c.Kind, convDisplayName),
 		AvatarURL:   strings.TrimSpace(in.avatarURL),
-	})
-	if err != nil {
-		return "", err
+	}
+	// On a bound-group Workstream thread where the conversation already exists, defer overwriting
+	// conv.Meta.ReplyToMessageID until SendOrSteer accepts this message so a second sender waiting
+	// in WaitThreadIdle never clobbers the running turn's reply target.
+	var conv protocol.ExternalConversation
+	var err error
+	deferredUpsert := false
+	if directToBot {
+		if existing, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
+			conv = existing
+			deferredUpsert = true
+		}
+	}
+	if !deferredUpsert {
+		conv, err = m.deps.Store.UpsertExternalConversation(ctx, upsertInput)
+		if err != nil {
+			return "", err
+		}
 	}
 	if meta.TypingMessageID != "" && meta.TypingReactionID != "" {
 		m.rememberTyping(conv.ID, ChatTypingHandle{MessageID: meta.TypingMessageID, ReactionID: meta.TypingReactionID})
@@ -702,6 +717,11 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			},
 		})
 		if err == nil {
+			if deferredUpsert {
+				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
+					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+				}
+			}
 			return conv.ID, nil
 		}
 		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
@@ -796,7 +816,9 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
 	}
-	m.markConversationReplied(conv.ID, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
+	if !in.FromOwner {
+		m.markConversationReplied(conv.ID, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
+	}
 	res.OK = true
 	res.ConversationID = conv.ID
 	logged := text

@@ -99,8 +99,9 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 				if gid != "" && (!strings.HasPrefix(gid, "oc_") || strings.ContainsAny(gid, " \t\r\n")) {
 					return errors.New("lark.boundGroupId must be a Lark group chat id (oc_…)")
 				}
+				prevGroupID := c.Lark.BoundGroupID
 				c.Lark.BoundGroupID = gid
-				if gid == "" {
+				if gid == "" || (gid != prevGroupID && l.BoundGroupName == nil) {
 					c.Lark.BoundGroupName = ""
 				}
 			}
@@ -492,17 +493,15 @@ func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		if errors.Is(err, connectors.ErrLarkChatScope) {
 			detail := "Grant im:chat:readonly to list the bot's Lark groups, or paste a group chat ID (oc_…) directly."
-			if cur.Lark != nil && cur.Lark.AppID != "" {
-				writeJSON(w, http.StatusConflict, map[string]any{
-					"error": map[string]any{
-						"code":      "missing_scope",
-						"message":   detail,
-						"scopesUrl": connectors.LarkScopeGrantURL(cur.Lark.Domain, cur.Lark.AppID, connectors.LarkProfileScopes),
-					},
-				})
-				return
+			payload := map[string]any{
+				"code":    "missing_scope",
+				"error":   detail,
+				"message": detail,
 			}
-			writeError(w, http.StatusConflict, "missing_scope", detail)
+			if cur.Lark != nil && cur.Lark.AppID != "" {
+				payload["scopesUrl"] = connectors.LarkScopeGrantURL(cur.Lark.Domain, cur.Lark.AppID, connectors.LarkProfileScopes)
+			}
+			writeJSON(w, http.StatusConflict, payload)
 			return
 		}
 		writeError(w, http.StatusBadGateway, "list_groups_failed", err.Error())
@@ -602,7 +601,7 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	// TON-133: the caller must see the captain (404 otherwise). A turn token speaks only in
 	// conversations of its own thread or captain; a person must also manage the captain's chat
 	// connections (owners/admins and the captain's owner), since a human reply goes out as the bot.
-	_, bot, ok := s.loadConversationForCaller(w, r)
+	conv, bot, ok := s.loadConversationForCaller(w, r)
 	if !ok {
 		return
 	}
@@ -621,12 +620,33 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	reply := connectors.ReplyInput{Text: in.Text, Files: files}
-	if p := auth.FromContext(r.Context()); p.Kind != auth.PrincipalTurn && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) == "" {
+	p := auth.FromContext(r.Context())
+	actingThreadID := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+	if p.Kind != auth.PrincipalTurn && actingThreadID == "" {
 		// A person replying from ton618 (the Integrations view), not a captain's turn.
 		reply.FromOwner = true
 		reply.SenderID = s.callerUserID(r)
 		if u, err := s.db.GetUser(r.Context(), reply.SenderID); err == nil {
 			reply.SenderName = strings.TrimSpace(u.Name)
+		}
+	} else if s.db != nil {
+		// Pin an explicit turn reply to that turn's triggering external message id so concurrent
+		// queued messages in a bound Workstream group never hijack the running turn's reply target.
+		turnID := strings.TrimSpace(p.TurnID)
+		if turnID == "" {
+			tid := firstNonBlank(p.ThreadID, actingThreadID)
+			if tid != "" {
+				if th, terr := s.db.GetThread(r.Context(), tid); terr == nil {
+					turnID = strings.TrimSpace(th.LastTurnID)
+				}
+			}
+		}
+		if turnID != "" {
+			if tr, terr := s.db.GetTurn(r.Context(), turnID); terr == nil &&
+				tr.Source != nil && tr.Source.ConversationID == conv.ID &&
+				strings.TrimSpace(tr.Source.ExternalMessageID) != "" {
+				reply.ReplyToMessageID = strings.TrimSpace(tr.Source.ExternalMessageID)
+			}
 		}
 	}
 	res, err := s.connectors.ReplyWith(ctx, chi.URLParam(r, "id"), reply)
