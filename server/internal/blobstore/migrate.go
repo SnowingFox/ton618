@@ -18,7 +18,7 @@ type MigrateOptions struct {
 	Prefix       string // optional logical prefix filter
 	Concurrency  int    // parallel copy workers (default 4, max 32)
 	DryRun       bool   // inspect and count work without writing to dst
-	VerifySHA256 bool   // for content-addressed keys, verify bytes match their key digest before Put
+	VerifySHA256 bool   // for content-addressed keys, verify bytes match their key digest before Put / DeleteSource
 	DeleteSource bool   // delete source object after verified transfer (never in DryRun)
 	StateFile    string // optional checkpoint file of completed keys for fast resume
 	OnProgress   func(MigrateProgress)
@@ -55,6 +55,7 @@ type MigrateReport struct {
 // without re-uploading.
 // Resumability: when opts.StateFile is set, each completed/verified key is appended to the
 // checkpoint file so a restarted run skips completed keys without even issuing HEAD requests.
+// OnProgress callbacks are serialized so callers do not need external synchronization.
 func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateReport, error) {
 	if src == nil || dst == nil {
 		return MigrateReport{}, fmt.Errorf("migrate: both source and destination stores are required")
@@ -96,10 +97,11 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 	close(jobs)
 
 	var (
-		mu       sync.Mutex
-		stateMu  sync.Mutex
-		doneCnt  int
-		wg       sync.WaitGroup
+		mu         sync.Mutex
+		stateMu    sync.Mutex
+		progressMu sync.Mutex
+		doneCnt    int
+		wg         sync.WaitGroup
 	)
 
 	recordState := func(key string) error {
@@ -115,9 +117,22 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 	}
 
 	emit := func(p MigrateProgress) {
-		if opts.OnProgress != nil {
-			opts.OnProgress(p)
+		if opts.OnProgress == nil {
+			return
 		}
+		progressMu.Lock()
+		opts.OnProgress(p)
+		progressMu.Unlock()
+	}
+
+	failKey := func(key string, err error) {
+		mu.Lock()
+		report.FailedKeys++
+		report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", key, err))
+		doneCnt++
+		d := doneCnt
+		mu.Unlock()
+		emit(MigrateProgress{Key: key, Action: "failed", Done: d, Total: report.TotalKeys, Err: err})
 	}
 
 	worker := func() {
@@ -128,15 +143,31 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 			}
 			key := item.key
 
-			// Fast path: key already recorded in resume state file (0 remote requests).
+			// Fast path: key already recorded in resume state file (0 remote requests unless DeleteSource is requested).
 			if _, seen := completed[key]; seen {
+				srcMeta, headErr := src.Head(ctx, key)
 				var sz int64
-				if meta, err := src.Head(ctx, key); err == nil {
-					sz = meta.Size
+				if headErr == nil {
+					sz = srcMeta.Size
+				}
+				deleted := false
+				if opts.DeleteSource && !opts.DryRun {
+					if headErr != nil {
+						failKey(key, fmt.Errorf("stat source before delete: %w", headErr))
+						continue
+					}
+					if err := verifyAndDeleteSource(ctx, src, dst, key, srcMeta, opts.VerifySHA256, false); err != nil {
+						failKey(key, err)
+						continue
+					}
+					deleted = true
 				}
 				mu.Lock()
 				report.SkippedKeys++
 				report.BytesSkipped += sz
+				if deleted {
+					report.DeletedKeys++
+				}
 				doneCnt++
 				d := doneCnt
 				mu.Unlock()
@@ -146,28 +177,33 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 
 			exists, existsErr := dst.Exists(ctx, key)
 			if existsErr != nil {
-				mu.Lock()
-				report.FailedKeys++
-				report.Errors = append(report.Errors, fmt.Sprintf("%s: check destination: %v", key, existsErr))
-				doneCnt++
-				d := doneCnt
-				mu.Unlock()
-				emit(MigrateProgress{Key: key, Action: "failed", Done: d, Total: report.TotalKeys, Err: existsErr})
+				failKey(key, fmt.Errorf("check destination: %w", existsErr))
 				continue
 			}
 
 			if exists {
+				srcMeta, headErr := src.Head(ctx, key)
 				var sz int64
-				if meta, err := src.Head(ctx, key); err == nil {
-					sz = meta.Size
-				}
-				if !opts.DryRun {
-					_ = recordState(key)
+				if headErr == nil {
+					sz = srcMeta.Size
 				}
 				deleted := false
 				if opts.DeleteSource && !opts.DryRun {
-					if delErr := src.Delete(ctx, key); delErr == nil {
-						deleted = true
+					if headErr != nil {
+						failKey(key, fmt.Errorf("stat source before delete: %w", headErr))
+						continue
+					}
+					if err := verifyAndDeleteSource(ctx, src, dst, key, srcMeta, opts.VerifySHA256, false); err != nil {
+						failKey(key, err)
+						continue
+					}
+					deleted = true
+				}
+				if !opts.DryRun {
+					if stErr := recordState(key); stErr != nil {
+						mu.Lock()
+						report.Errors = append(report.Errors, fmt.Sprintf("%s: persist state: %v", key, stErr))
+						mu.Unlock()
 					}
 				}
 				mu.Lock()
@@ -185,13 +221,7 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 
 			meta, headErr := src.Head(ctx, key)
 			if headErr != nil {
-				mu.Lock()
-				report.FailedKeys++
-				report.Errors = append(report.Errors, fmt.Sprintf("%s: stat source: %v", key, headErr))
-				doneCnt++
-				d := doneCnt
-				mu.Unlock()
-				emit(MigrateProgress{Key: key, Action: "failed", Done: d, Total: report.TotalKeys, Err: headErr})
+				failKey(key, fmt.Errorf("stat source: %w", headErr))
 				continue
 			}
 
@@ -208,13 +238,7 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 
 			n, copyErr := copyObject(ctx, src, dst, key, meta, opts.VerifySHA256)
 			if copyErr != nil {
-				mu.Lock()
-				report.FailedKeys++
-				report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", key, copyErr))
-				doneCnt++
-				d := doneCnt
-				mu.Unlock()
-				emit(MigrateProgress{Key: key, Action: "failed", Done: d, Total: report.TotalKeys, Err: copyErr})
+				failKey(key, copyErr)
 				continue
 			}
 
@@ -226,11 +250,13 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 
 			deleted := false
 			if opts.DeleteSource {
-				if ok, err := dst.Exists(ctx, key); err == nil && ok {
-					if delErr := src.Delete(ctx, key); delErr == nil {
-						deleted = true
-					}
+				copiedMeta := meta
+				copiedMeta.Size = n
+				if err := verifyAndDeleteSource(ctx, src, dst, key, copiedMeta, opts.VerifySHA256, true); err != nil {
+					failKey(key, err)
+					continue
 				}
+				deleted = true
 			}
 
 			mu.Lock()
@@ -259,6 +285,50 @@ func Migrate(ctx context.Context, src, dst Store, opts MigrateOptions) (MigrateR
 		return report, fmt.Errorf("migrate completed with %d failed object(s)", report.FailedKeys)
 	}
 	return report, nil
+}
+
+// verifyAndDeleteSource confirms the destination copy exists with matching byte length (and
+// sha256 integrity for content-addressed keys when verifySHA256 is enabled and the object was not
+// just uploaded and verified in this run) before deleting the source copy.
+func verifyAndDeleteSource(
+	ctx context.Context,
+	src, dst Store,
+	key string,
+	srcMeta ObjectMeta,
+	verifySHA256 bool,
+	justVerifiedCopy bool,
+) error {
+	dstMeta, err := dst.Head(ctx, key)
+	if err != nil {
+		return fmt.Errorf("verify destination before deleting source: %w", err)
+	}
+	if srcMeta.Size >= 0 && dstMeta.Size != srcMeta.Size {
+		return fmt.Errorf("refusing to delete source: destination size %d != source size %d", dstMeta.Size, srcMeta.Size)
+	}
+	if verifySHA256 && !justVerifiedCopy {
+		if wantDigest, ok := SHA256FromContentKey(key); ok {
+			rc, err := dst.Get(ctx, key)
+			if err != nil {
+				return fmt.Errorf("read destination to verify sha256 before delete: %w", err)
+			}
+			h := sha256.New()
+			_, copyErr := io.Copy(h, rc)
+			closeErr := rc.Close()
+			if copyErr != nil {
+				return fmt.Errorf("verify destination sha256 before delete: %w", copyErr)
+			}
+			if closeErr != nil {
+				return fmt.Errorf("verify destination sha256 close: %w", closeErr)
+			}
+			if got := hex.EncodeToString(h.Sum(nil)); got != wantDigest {
+				return fmt.Errorf("refusing to delete source: destination sha256 %s != expected %s", got, wantDigest)
+			}
+		}
+	}
+	if err := src.Delete(ctx, key); err != nil {
+		return fmt.Errorf("delete source: %w", err)
+	}
+	return nil
 }
 
 func copyObject(ctx context.Context, src, dst Store, key string, meta ObjectMeta, verifySHA256 bool) (int64, error) {

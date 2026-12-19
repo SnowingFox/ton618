@@ -3,6 +3,7 @@ package blobstore
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -115,5 +116,52 @@ func TestMigrateLocalToS3IdempotentAndResumable(t *testing.T) {
 	}
 	if ok, _ := remote.Exists(ctx, badKey); ok {
 		t.Fatalf("corrupt blob must not be uploaded to remote")
+	}
+	_ = local.Delete(ctx, badKey)
+
+	// 6. --delete-source refuses to delete source if destination has mismatched size!
+	if _, err := local.Put(ctx, "legacy/mismatch.bin", strings.NewReader("full-original-content")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Put(ctx, "legacy/mismatch.bin", strings.NewReader("trunc")); err != nil {
+		t.Fatal(err)
+	}
+	repMismatch, err := Migrate(ctx, local, remote, MigrateOptions{
+		Prefix:       "legacy/",
+		DeleteSource: true,
+		Concurrency:  2,
+	})
+	if err == nil || repMismatch.FailedKeys != 1 || repMismatch.DeletedKeys != 0 {
+		t.Fatalf("expected size-mismatch error without deleting source, got rep=%+v err=%v", repMismatch, err)
+	}
+	if ok, _ := local.Exists(ctx, "legacy/mismatch.bin"); !ok {
+		t.Fatalf("source file must be preserved when destination size mismatches")
+	}
+	_ = local.Delete(ctx, "legacy/mismatch.bin")
+
+	// 7. --state-file followed by --state-file --delete-source verifies dst and deletes all 3 local copies,
+	// and concurrent OnProgress writes to an unsynchronized bytes.Buffer without racing.
+	var progressBuf bytes.Buffer
+	repDel, err := Migrate(ctx, local, remote, MigrateOptions{
+		Concurrency:  8,
+		StateFile:    stateFile,
+		DeleteSource: true,
+		VerifySHA256: true,
+		OnProgress: func(p MigrateProgress) {
+			fmt.Fprintf(&progressBuf, "%d/%d %s %s\n", p.Done, p.Total, p.Action, p.Key)
+		},
+	})
+	if err != nil {
+		t.Fatalf("migrate --state-file --delete-source failed: %v (rep=%+v)", err, repDel)
+	}
+	if repDel.DeletedKeys != 3 || repDel.FailedKeys != 0 {
+		t.Fatalf("expected 3 deleted source files, got %+v", repDel)
+	}
+	remaining, err := local.List(ctx, "")
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("expected local store empty after verified delete-source, got %v err=%v", remaining, err)
+	}
+	if progressBuf.Len() == 0 {
+		t.Fatalf("expected OnProgress output")
 	}
 }

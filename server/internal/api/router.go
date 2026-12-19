@@ -53,12 +53,13 @@ var ServerRevision = ""
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	cfg         config.Config
-	db          *db.DB
-	blobs       blobstore.Store
-	storageMu   sync.Mutex
-	storageLast blobstore.HealthResult
-	storageAt   time.Time
+	cfg              config.Config
+	db               *db.DB
+	blobs            blobstore.Store
+	storageMu        sync.Mutex
+	storageLast      blobstore.HealthResult
+	storageAt        time.Time
+	storageInFlight  chan struct{}
 	nodeHub     *node.NodeHub
 	aggregator  *provider.Aggregator
 	realtimeHub *realtime.Hub

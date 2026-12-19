@@ -642,3 +642,37 @@ func TestS3StoreProviderDetectionAndVirtualHost(t *testing.T) {
 		t.Fatalf("virtual-host URL mismatch: %s", u.String())
 	}
 }
+
+func TestS3StoreNoSuchBucketIsNotErrNotFound(t *testing.T) {
+	ctx := context.Background()
+	creds := s3Credentials{AccessKeyID: "AK", SecretAccessKey: "SK"}
+	fake := newFakeS3Server("real-bucket", "auto", creds)
+	ts := httptest.NewServer(fake)
+	defer ts.Close()
+
+	wrongBucket, err := NewS3Store(S3Config{
+		Endpoint:        ts.URL,
+		Region:          "auto",
+		Bucket:          "missing-bucket",
+		AccessKeyID:     creds.AccessKeyID,
+		SecretAccessKey: creds.SecretAccessKey,
+		ForcePathStyle:  true,
+		HTTPClient:      ts.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := wrongBucket.Get(ctx, "a.txt"); err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("Get on missing bucket = %v, want NoSuchBucket error (not ErrNotFound)", err)
+	}
+	if err := wrongBucket.Delete(ctx, "a.txt"); err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("Delete on missing bucket = %v, want NoSuchBucket error (not nil)", err)
+	}
+	if _, err := wrongBucket.Put(ctx, "a.txt", strings.NewReader("hi")); err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("Put on missing bucket = %v, want NoSuchBucket error", err)
+	}
+	if _, err := wrongBucket.List(ctx, ""); err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("List on missing bucket = %v, want NoSuchBucket error", err)
+	}
+}

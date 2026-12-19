@@ -307,6 +307,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 
+	// Upload outside the DB lock when absent so large uploads never hold DB connections.
 	existed, existsErr := s.blobs.Exists(r.Context(), blobKey)
 	if existsErr != nil || !existed {
 		if err := putBlob(r.Context()); err != nil {
@@ -318,7 +319,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	rec, err := s.db.CreateUploadedAttachment(r.Context(), protocol.UploadedAttachment{
+	// Serialize metadata insert against concurrent draft/orphan deletions on the same blobKey via
+	// a per-key PostgreSQL advisory lock. If no other DB row currently pins blobKey, re-verify the
+	// blob still exists (re-uploading from the spool file if a concurrent deletion just removed it).
+	var blobPutErr error
+	rec, err := s.db.CreateUploadedAttachmentWithBlobLock(r.Context(), protocol.UploadedAttachment{
 		ID:          attID,
 		WorkspaceID: wsID,
 		UserID:      callerUserID,
@@ -327,27 +332,32 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		MimeType:    finalMIME,
 		SizeBytes:   writtenBytes,
 		SHA256:      digestHex,
+	}, func(lockCtx context.Context, existingRefs int64) error {
+		if existingRefs > 0 {
+			return nil
+		}
+		if ok, err := s.blobs.Exists(lockCtx, blobKey); err == nil && ok {
+			return nil
+		}
+		if err := putBlob(lockCtx); err != nil {
+			blobPutErr = err
+			return err
+		}
+		return nil
 	})
 	if err != nil {
+		if blobPutErr != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
+			return
+		}
 		if !existed {
 			s.deleteBlobIfUnreferenced(context.Background(), blobKey)
 		}
 		handleDBError(w, err, "failed to record uploaded attachment")
 		return
-	}
-
-	// Close the narrow race where a concurrent draft deletion removed blobKey between our Exists
-	// check and CreateUploadedAttachment: only re-check when our new row is the sole reference.
-	if existed {
-		if refs, cntErr := s.db.CountUploadedAttachmentsByBlobKey(r.Context(), blobKey); cntErr == nil && refs <= 1 {
-			if ok, err := s.blobs.Exists(r.Context(), blobKey); err != nil || !ok {
-				if healErr := putBlob(r.Context()); healErr != nil {
-					_ = s.db.DeleteUploadedAttachment(context.Background(), rec.ID)
-					writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
-					return
-				}
-			}
-		}
 	}
 
 	writeJSON(w, http.StatusCreated, uploadAttachmentResponse{
@@ -362,25 +372,18 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// deleteBlobIfUnreferenced deletes blobKey from s.blobs only when zero uploaded_attachments rows
-// still reference it, keeping shared content-addressed bytes alive for deduplicated uploads.
-func (s *Server) deleteBlobIfUnreferenced(ctx context.Context, blobKey string) error {
+// deleteBlobIfUnreferenced is a best-effort cleanup helper used only when a brand-new upload's DB
+// insert fails before any row was committed.
+func (s *Server) deleteBlobIfUnreferenced(ctx context.Context, blobKey string) {
 	if s.blobs == nil || strings.TrimSpace(blobKey) == "" {
-		return nil
+		return
 	}
 	if s.db != nil {
-		refs, err := s.db.CountUploadedAttachmentsByBlobKey(ctx, blobKey)
-		if err != nil {
-			return err
-		}
-		if refs > 0 {
-			return nil
+		if refs, err := s.db.CountUploadedAttachmentsByBlobKey(ctx, blobKey); err != nil || refs > 0 {
+			return
 		}
 	}
-	if err := s.blobs.Delete(ctx, blobKey); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
-		return err
-	}
-	return nil
+	_ = s.blobs.Delete(ctx, blobKey)
 }
 
 // streamUploadedAttachment streams a stored blob to w with XSS-safe headers.
@@ -427,12 +430,14 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Optional short-lived presigned GET redirect for S3/R2 downloads (kept opt-in for inline images
-	// because default CSP img-src restricts images to 'self'; explicit ?presign=1 or
-	// TON618_STORAGE_PRESIGN_REDIRECT=1 on non-image downloads offloads bandwidth straight to R2/S3).
+	// Optional short-lived presigned GET redirect for S3/R2 downloads. Only honored when the
+	// server operator explicitly enables TON618_STORAGE_PRESIGN_REDIRECT=true so callers cannot
+	// otherwise mint external bearer URLs or discover the storage endpoint/bucket.
+	// Inline images stay streamed via 'self' by default (CSP img-src) unless ?presign=1 is also passed.
 	wantPresign := r.Method == http.MethodGet &&
+		s.cfg.Storage.PresignRedirect &&
 		s.blobs.Info().Presignable &&
-		(r.URL.Query().Get("presign") == "1" || (s.cfg.Storage.PresignRedirect && !isInlineImage))
+		(!isInlineImage || r.URL.Query().Get("presign") == "1")
 	if wantPresign {
 		signedURL, err := s.blobs.PresignGet(r.Context(), row.BlobKey, blobstore.PresignOptions{
 			TTL:                s.cfg.Storage.PresignTTL,
@@ -616,12 +621,27 @@ func (s *Server) handleDeleteUploadedAttachment(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, "attachment_in_use", "attached files cannot be deleted directly")
 		return
 	}
-	if err := s.db.DeleteUploadedAttachment(r.Context(), row.ID); err != nil && !errors.Is(err, db.ErrNotFound) {
-		handleDBError(w, err, "attachment not found")
-		return
-	}
-	if err := s.deleteBlobIfUnreferenced(r.Context(), row.BlobKey); err != nil {
-		log.Printf("attachments: failed to delete unreferenced blob %s: %v", row.BlobKey, err)
+	var blobDelErr error
+	err = s.db.DeleteUnattachedUploadedAttachmentWithBlobLock(r.Context(), row.ID, row.BlobKey, func(lockCtx context.Context) error {
+		if delErr := s.blobs.Delete(lockCtx, row.BlobKey); delErr != nil && !errors.Is(delErr, blobstore.ErrNotFound) {
+			blobDelErr = delErr
+			return delErr
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, db.ErrAttachmentInUse) {
+			writeError(w, http.StatusConflict, "attachment_in_use", "attached files cannot be deleted directly")
+			return
+		}
+		if blobDelErr != nil {
+			writeError(w, http.StatusInternalServerError, "blob_delete_failed", "failed to delete attachment blob")
+			return
+		}
+		if !errors.Is(err, db.ErrNotFound) {
+			handleDBError(w, err, "attachment not found")
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -850,11 +870,17 @@ func (s *Server) CleanupOrphanAttachments(ctx context.Context, ttl time.Duration
 			if ctx.Err() != nil {
 				return total, ctx.Err()
 			}
-			if err := s.db.DeleteUploadedAttachment(ctx, row.ID); err != nil && !errors.Is(err, db.ErrNotFound) {
+			err := s.db.DeleteUnattachedUploadedAttachmentWithBlobLock(ctx, row.ID, row.BlobKey, func(lockCtx context.Context) error {
+				if delErr := s.blobs.Delete(lockCtx, row.BlobKey); delErr != nil && !errors.Is(delErr, blobstore.ErrNotFound) {
+					return delErr
+				}
+				return nil
+			})
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				if !errors.Is(err, db.ErrAttachmentInUse) {
+					log.Printf("attachments: orphan cleanup deferred for %s: %v", row.ID, err)
+				}
 				continue
-			}
-			if err := s.deleteBlobIfUnreferenced(ctx, row.BlobKey); err != nil {
-				log.Printf("attachments: orphan blob delete error for %s: %v", row.BlobKey, err)
 			}
 			total++
 			progressed++

@@ -297,6 +297,13 @@ func parseS3Error(resp *http.Response, op string) error {
 	if len(raw) > 0 {
 		_ = xml.Unmarshal(raw, &parsed)
 	}
+	if parsed.Code == "NoSuchBucket" {
+		msg := strings.TrimSpace(parsed.Message)
+		if msg != "" {
+			return fmt.Errorf("s3 %s: NoSuchBucket (%d): %s", op, resp.StatusCode, msg)
+		}
+		return fmt.Errorf("s3 %s: NoSuchBucket (%d)", op, resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusNotFound || parsed.Code == "NoSuchKey" || parsed.Code == "NotFound" {
 		return ErrNotFound
 	}
@@ -693,7 +700,8 @@ func (s *S3Store) Exists(ctx context.Context, key string) (bool, error) {
 	return true, nil
 }
 
-// Delete removes key from the bucket. Deleting an absent key succeeds (returns nil).
+// Delete removes key from the bucket. Deleting an absent key succeeds (returns nil);
+// missing buckets (NoSuchBucket) still return an error.
 func (s *S3Store) Delete(ctx context.Context, key string) error {
 	cleanKey, err := ValidateKey(key)
 	if err != nil {
@@ -704,9 +712,6 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		err := parseS3Error(resp, "delete object")
 		if errors.Is(err, ErrNotFound) {

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import type { AdminOverview, AdminRange, TelemetryEvent } from "@ton618/core";
-import { useAdminOverview, useAdminStorage } from "@ton618/core";
+import { useAdminOverview, useAdminStorage, useHealth } from "@ton618/core";
 import { Button, Skeleton, cn } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
 import {
@@ -179,10 +179,13 @@ export function AdminOverviewPage(): React.JSX.Element {
   const [range, setRange] = React.useState<AdminRange>("24h");
   const query = useAdminOverview(range);
   const storageQuery = useAdminStorage({ retry: false });
+  const healthQuery = useHealth({ retry: false });
   const o = query.data;
   const loading = query.isLoading;
   const granularity = granularityForRange(range);
-  const storage = resolveStorageDisplay(storageQuery.data, null);
+  const storageLoading =
+    storageQuery.isLoading && !storageQuery.data && !healthQuery.data?.storage;
+  const storage = resolveStorageDisplay(storageQuery.data, healthQuery.data?.storage);
 
   const buckets = React.useMemo<ChartBucket[]>(
     () =>
@@ -218,7 +221,7 @@ export function AdminOverviewPage(): React.JSX.Element {
         data-slot="admin-storage-line"
         className="flex min-h-9 items-center justify-between gap-3 rounded-lg border border-border-1 bg-surface-1 px-3 py-1.5 text-caption"
       >
-        {storageQuery.isLoading ? (
+        {storageLoading ? (
           <>
             <Skeleton className="h-3.5 w-52" />
             <Skeleton className="h-3.5 w-20" />
@@ -279,7 +282,10 @@ export function AdminOverviewPage(): React.JSX.Element {
                 size="icon-sm"
                 className="h-7 w-7 text-muted-foreground-2 hover:text-foreground"
                 aria-label="Recheck object storage"
-                onClick={() => void storageQuery.refetch()}
+                onClick={() => {
+                  void storageQuery.refetch();
+                  void healthQuery.refetch();
+                }}
               >
                 <RefreshCw
                   className={cn("h-3.5 w-3.5", storageQuery.isFetching && "motion-safe:animate-spin")}

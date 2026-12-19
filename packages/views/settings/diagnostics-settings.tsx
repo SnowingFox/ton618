@@ -63,11 +63,21 @@ export function DiagnosticsSettings(): React.JSX.Element {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => {
-              void refreshHealth();
-              void adminStorageQuery.refetch();
-              void bootstrapQuery.refetch();
-              toast.success("Re-checked server health");
+            onClick={async () => {
+              try {
+                const h = await refreshHealth();
+                await Promise.allSettled([
+                  adminStorageQuery.refetch(),
+                  bootstrapQuery.refetch(),
+                ]);
+                if (h.ok) {
+                  toast.success("Server healthy");
+                } else {
+                  toast.warning("Server reported degraded health");
+                }
+              } catch {
+                toast.error("Could not reach server");
+              }
             }}
           >
             <RefreshCw className={cn(healthQuery.isFetching && "motion-safe:animate-spin")} />

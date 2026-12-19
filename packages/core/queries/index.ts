@@ -212,7 +212,8 @@ export function useRefreshHealth() {
   return () =>
     queryClient.fetchQuery({
       queryKey: queryKeys.health(),
-      queryFn: ({ signal }) => api.health(signal, { fresh: true }),
+      queryFn: ({ signal }) => api.health(signal),
+      staleTime: 0,
     });
 }
 

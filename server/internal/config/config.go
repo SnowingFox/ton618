@@ -299,20 +299,21 @@ type StorageConfig struct {
 }
 
 // S3StorageConfig configures the S3-compatible storage driver (Cloudflare R2, AWS S3, MinIO, etc.).
+// Credentials are read exclusively from TON618_* env vars (stripped from spawned agent environments).
 type S3StorageConfig struct {
 	Endpoint        string // TON618_STORAGE_S3_ENDPOINT | TON618_S3_ENDPOINT | TON618_R2_ENDPOINT
-	Region          string // TON618_STORAGE_S3_REGION | TON618_S3_REGION | TON618_R2_REGION | AWS_REGION
+	Region          string // TON618_STORAGE_S3_REGION | TON618_S3_REGION | TON618_R2_REGION
 	Bucket          string // TON618_STORAGE_S3_BUCKET | TON618_S3_BUCKET | TON618_R2_BUCKET
 	KeyPrefix       string // TON618_STORAGE_S3_PREFIX | TON618_S3_PREFIX | TON618_R2_PREFIX
-	AccessKeyID     string // TON618_STORAGE_S3_ACCESS_KEY_ID | TON618_S3_ACCESS_KEY_ID | TON618_R2_ACCESS_KEY_ID | AWS_ACCESS_KEY_ID
-	SecretAccessKey string // TON618_STORAGE_S3_SECRET_ACCESS_KEY | TON618_S3_SECRET_ACCESS_KEY | TON618_R2_SECRET_ACCESS_KEY | AWS_SECRET_ACCESS_KEY
-	SessionToken    string // TON618_STORAGE_S3_SESSION_TOKEN | TON618_S3_SESSION_TOKEN | TON618_R2_SESSION_TOKEN | AWS_SESSION_TOKEN
+	AccessKeyID     string // TON618_STORAGE_S3_ACCESS_KEY_ID | TON618_S3_ACCESS_KEY_ID | TON618_R2_ACCESS_KEY_ID
+	SecretAccessKey string // TON618_STORAGE_S3_SECRET_ACCESS_KEY | TON618_S3_SECRET_ACCESS_KEY | TON618_R2_SECRET_ACCESS_KEY
+	SessionToken    string // TON618_STORAGE_S3_SESSION_TOKEN | TON618_S3_SESSION_TOKEN | TON618_R2_SESSION_TOKEN
 	ForcePathStyle  bool   // TON618_STORAGE_S3_FORCE_PATH_STYLE | TON618_S3_FORCE_PATH_STYLE (default true for R2/custom endpoint)
 	PartSizeBytes   int64  // TON618_STORAGE_S3_PART_SIZE_MB (default 8 MiB, min 5 MiB)
 	AccountID       string // TON618_R2_ACCOUNT_ID (derives https://<account>.r2.cloudflarestorage.com when Endpoint is empty)
 }
 
-// LoadStorageConfig reads TON618_STORAGE_* with TON618_BLOB_*, TON618_S3_*, TON618_R2_* and AWS_*
+// LoadStorageConfig reads TON618_STORAGE_* with TON618_BLOB_*, TON618_S3_*, and TON618_R2_*
 // fallbacks through getenv (os.Getenv in Load; tests inject their own).
 func LoadStorageConfig(getenv func(string) string) StorageConfig {
 	first := func(keys ...string) string {
@@ -336,12 +337,12 @@ func LoadStorageConfig(getenv func(string) string) StorageConfig {
 
 	accountID := first("TON618_R2_ACCOUNT_ID")
 	endpoint := first("TON618_STORAGE_S3_ENDPOINT", "TON618_S3_ENDPOINT", "TON618_R2_ENDPOINT")
-	region := first("TON618_STORAGE_S3_REGION", "TON618_S3_REGION", "TON618_R2_REGION", "AWS_REGION")
+	region := first("TON618_STORAGE_S3_REGION", "TON618_S3_REGION", "TON618_R2_REGION")
 	bucket := first("TON618_STORAGE_S3_BUCKET", "TON618_S3_BUCKET", "TON618_R2_BUCKET")
 	keyPrefix := first("TON618_STORAGE_S3_PREFIX", "TON618_S3_PREFIX", "TON618_R2_PREFIX")
-	accessKeyID := first("TON618_STORAGE_S3_ACCESS_KEY_ID", "TON618_S3_ACCESS_KEY_ID", "TON618_R2_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID")
-	secretAccessKey := first("TON618_STORAGE_S3_SECRET_ACCESS_KEY", "TON618_S3_SECRET_ACCESS_KEY", "TON618_R2_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY")
-	sessionToken := first("TON618_STORAGE_S3_SESSION_TOKEN", "TON618_S3_SESSION_TOKEN", "TON618_R2_SESSION_TOKEN", "AWS_SESSION_TOKEN")
+	accessKeyID := first("TON618_STORAGE_S3_ACCESS_KEY_ID", "TON618_S3_ACCESS_KEY_ID", "TON618_R2_ACCESS_KEY_ID")
+	secretAccessKey := first("TON618_STORAGE_S3_SECRET_ACCESS_KEY", "TON618_S3_SECRET_ACCESS_KEY", "TON618_R2_SECRET_ACCESS_KEY")
+	sessionToken := first("TON618_STORAGE_S3_SESSION_TOKEN", "TON618_S3_SESSION_TOKEN", "TON618_R2_SESSION_TOKEN")
 
 	// Default ForcePathStyle: true for Cloudflare R2 and custom S3-compatible endpoints;
 	// false for standard AWS S3 (virtual-host style). Explicit env overrides either way.

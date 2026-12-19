@@ -18,8 +18,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			ok = false
 		}
 	}
-	fresh := r.URL.Query().Get("fresh") == "1"
-	storageRes, hasStorage := s.checkStorageHealth(r.Context(), fresh)
+	storageRes, hasStorage := s.checkStorageHealth(r.Context(), false)
 	if hasStorage && !storageRes.OK {
 		status = "degraded"
 		ok = false

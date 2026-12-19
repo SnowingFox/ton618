@@ -30,7 +30,9 @@ type miniS3Mock struct {
 	objects      map[string]miniS3Object
 	putCount     int
 	getCount     int
+	headBktCount int
 	headBucketOK bool
+	failDelete   bool
 }
 
 type miniS3Object struct {
@@ -60,6 +62,7 @@ func (m *miniS3Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if key == "" {
 		if r.Method == http.MethodHead {
+			m.headBktCount++
 			if m.headBucketOK {
 				w.WriteHeader(http.StatusOK)
 			} else {
@@ -130,6 +133,10 @@ func (m *miniS3Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(obj.data)
 	case http.MethodDelete:
+		if m.failDelete {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		delete(m.objects, key)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -333,6 +340,42 @@ func TestAttachmentsBackedByS3RangeHeadDedupeAndPresign(t *testing.T) {
 	if presignResp.StatusCode != http.StatusOK || !bytes.Equal(gotPDF, pdfBytes) {
 		t.Fatalf("presigned target fetch failed: status=%d body=%q", presignResp.StatusCode, gotPDF)
 	}
+
+	// When PresignRedirect is disabled (default), even explicit ?presign=1 streams directly (200)
+	// and never leaks the S3 endpoint/bucket/access-key via a 302 Location.
+	cfgNoPresign := config.Load()
+	cfgNoPresign.Storage.PresignRedirect = false
+	routerNoPresign := NewServer(Dependencies{Config: cfgNoPresign, DB: store, BlobStore: s3Store}).Router()
+	rec = httptest.NewRecorder()
+	routerNoPresign.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/attachments/"+pdf.BlobID+"?presign=1", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || !bytes.Equal(rec.Body.Bytes(), pdfBytes) {
+		t.Fatalf("PresignRedirect=false must not redirect ?presign=1: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Transient S3 DELETE 503 leaves the DB row intact (never permanently orphans the remote blob).
+	mock.mu.Lock()
+	mock.failDelete = true
+	mock.mu.Unlock()
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/attachments/"+pdf.BlobID, nil)
+	delReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, delReq)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("DELETE when S3 fails: got %d want 500 (%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetUploadedAttachment(ctx, pdf.BlobID); err != nil {
+		t.Fatalf("DB row must remain intact for retry when S3 DELETE fails, got err=%v", err)
+	}
+	mock.mu.Lock()
+	mock.failDelete = false
+	mock.mu.Unlock()
+	delReq2 := httptest.NewRequest(http.MethodDelete, "/api/attachments/"+pdf.BlobID, nil)
+	delReq2.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, delReq2)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("retry DELETE after S3 recovers: got %d want 204", rec.Code)
+	}
 }
 
 func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
@@ -356,9 +399,15 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Provision a non-admin member in jwt mode to test /api/admin/storage RBAC.
-	owner, ws, err := store.ProvisionUserWithPersonalWorkspace(ctx, db.ProvisionUserInput{
-		Email: "st-owner-" + randomHex(4) + "@example.com", Name: "Owner", EmailVerified: true, Provider: "email", ProviderUserID: "st-owner-" + randomHex(4),
+	// Provision server operator, a non-operator workspace owner, and a non-admin member in jwt mode.
+	operator, opWS, err := store.ProvisionUserWithPersonalWorkspace(ctx, db.ProvisionUserInput{
+		Email: "st-op-" + randomHex(4) + "@example.com", Name: "Operator", EmailVerified: true, Provider: "email", ProviderUserID: "st-op-" + randomHex(4),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantOwner, tenantWS, err := store.ProvisionUserWithPersonalWorkspace(ctx, db.ProvisionUserInput{
+		Email: "st-tenant-" + randomHex(4) + "@example.com", Name: "TenantOwner", EmailVerified: true, Provider: "email", ProviderUserID: "st-tenant-" + randomHex(4),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +420,7 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 	}
 	teamWS, err := store.CreateWorkspaceWithOwner(ctx, protocol.Workspace{
 		Name: "Storage Team", Slug: db.MakeWorkspaceSlug("storage-team"), Kind: "team",
-	}, owner.ID)
+	}, operator.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,12 +429,13 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		c := context.Background()
-		_, _ = store.Pool().Exec(c, `DELETE FROM workspaces WHERE id = ANY($1)`, []string{ws.ID, memberWS.ID, teamWS.ID})
-		_, _ = store.Pool().Exec(c, `DELETE FROM users WHERE id = ANY($1)`, []string{owner.ID, member.ID})
+		_, _ = store.Pool().Exec(c, `DELETE FROM workspaces WHERE id = ANY($1)`, []string{opWS.ID, tenantWS.ID, memberWS.ID, teamWS.ID})
+		_, _ = store.Pool().Exec(c, `DELETE FROM users WHERE id = ANY($1)`, []string{operator.ID, tenantOwner.ID, member.ID})
 	})
 
 	cfg := config.Load()
 	cfg.AuthMode = "jwt"
+	cfg.OfficialGateway.OwnerUserID = operator.ID
 	authSvc := auth.NewService(store, kv.NewMemory(), cfg, auth.Options{})
 	authSvc.SetSessionStore(store)
 	router := NewServer(Dependencies{Config: cfg, DB: store, BlobStore: s3Store, Auth: authSvc}).Router()
@@ -419,21 +469,25 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 		t.Fatalf("unexpected /api/health payload: %+v", healthResp)
 	}
 
-	// 2. When backend degrades, /api/health?fresh=1 reports degraded.
+	// 2. Unauthenticated /api/health?fresh=1 MUST NOT bypass the cache (prevents Class B flood DoS).
 	mock.mu.Lock()
-	mock.headBucketOK = false
+	headCountAfterFirst := mock.headBktCount
 	mock.mu.Unlock()
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health?fresh=1", nil))
-	_ = json.Unmarshal(rec.Body.Bytes(), &healthResp)
-	if healthResp.OK || healthResp.Status != "degraded" || healthResp.Storage.OK {
-		t.Fatalf("expected degraded /api/health when HeadBucket fails: %+v", healthResp)
+	for i := 0; i < 3; i++ {
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health?fresh=1", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("/api/health?fresh=1 #%d: %d", i, rec.Code)
+		}
 	}
 	mock.mu.Lock()
-	mock.headBucketOK = true
+	headCountAfterFlood := mock.headBktCount
 	mock.mu.Unlock()
+	if headCountAfterFlood != headCountAfterFirst {
+		t.Fatalf("unauthenticated /api/health?fresh=1 bypassed cache: HeadBucket calls %d -> %d", headCountAfterFirst, headCountAfterFlood)
+	}
 
-	// 3. /api/admin/storage rejects non-admin member (403) and serves admin (200) without secrets.
+	// 3. /api/admin/storage rejects both a regular member AND a non-operator workspace owner (403).
 	memberToken, _, _, err := authSvc.CreateSessionWithKind(ctx, teamWS.ID, member.ID, "test", "desktop")
 	if err != nil {
 		t.Fatal(err)
@@ -446,16 +500,29 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 		t.Fatalf("non-admin /api/admin/storage: got %d want 403", rec.Code)
 	}
 
-	ownerToken, _, _, err := authSvc.CreateSessionWithKind(ctx, teamWS.ID, owner.ID, "test", "desktop")
+	tenantOwnerToken, _, _, err := authSvc.CreateSessionWithKind(ctx, tenantWS.ID, tenantOwner.ID, "test", "desktop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	reqOwner := httptest.NewRequest(http.MethodGet, "/api/admin/storage", nil)
-	reqOwner.Header.Set("Authorization", "Bearer "+ownerToken)
+	reqTenantOwner := httptest.NewRequest(http.MethodGet, "/api/admin/storage", nil)
+	reqTenantOwner.Header.Set("Authorization", "Bearer "+tenantOwnerToken)
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, reqOwner)
+	router.ServeHTTP(rec, reqTenantOwner)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-operator personal workspace owner /api/admin/storage: got %d want 403", rec.Code)
+	}
+
+	// 4. Server operator gets 200 with full metadata (never secrets), and live probe reflects degradation.
+	operatorToken, _, _, err := authSvc.CreateSessionWithKind(ctx, teamWS.ID, operator.ID, "test", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqOp := httptest.NewRequest(http.MethodGet, "/api/admin/storage", nil)
+	reqOp.Header.Set("Authorization", "Bearer "+operatorToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, reqOp)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("admin /api/admin/storage: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("operator /api/admin/storage: %d %s", rec.Code, rec.Body.String())
 	}
 	adminBody := rec.Body.String()
 	for _, secret := range []string{"AK-TOPSECRET", "SK-TOPSECRET"} {
@@ -469,6 +536,25 @@ func TestStorageHealthAndAdminStorageEndpoint(t *testing.T) {
 	}
 	if !st.Configured || !st.OK || st.Driver != "s3" || st.Bucket != "secret-bucket-name" || st.Prefix != "tenanted" {
 		t.Fatalf("unexpected /api/admin/storage response: %+v", st)
+	}
+
+	// Operator live probe detects backend outage and updates cached /api/health state to degraded.
+	mock.mu.Lock()
+	mock.headBucketOK = false
+	mock.mu.Unlock()
+	reqOp2 := httptest.NewRequest(http.MethodGet, "/api/admin/storage", nil)
+	reqOp2.Header.Set("Authorization", "Bearer "+operatorToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, reqOp2)
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if st.OK || st.Error == "" {
+		t.Fatalf("expected degraded operator /api/admin/storage when HeadBucket fails: %+v", st)
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	_ = json.Unmarshal(rec.Body.Bytes(), &healthResp)
+	if healthResp.OK || healthResp.Status != "degraded" || healthResp.Storage.OK {
+		t.Fatalf("expected degraded /api/health after backend outage: %+v", healthResp)
 	}
 }
 

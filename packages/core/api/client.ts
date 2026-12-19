@@ -1323,11 +1323,8 @@ export class Ton618ApiClient {
   }
 
   // Health & Bootstrap
-  health(signal?: AbortSignal, opts?: { fresh?: boolean }): Promise<HealthResponse> {
-    return this.request<HealthResponse>("/api/health", {
-      query: opts?.fresh ? { fresh: "1" } : undefined,
-      signal,
-    });
+  health(signal?: AbortSignal): Promise<HealthResponse> {
+    return this.request<HealthResponse>("/api/health", { signal });
   }
 
   bootstrap(signal?: AbortSignal): Promise<BootstrapResponse> {

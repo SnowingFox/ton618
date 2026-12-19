@@ -63,4 +63,17 @@ func TestLoadStorageConfigDefaultsAndFallbacks(t *testing.T) {
 	if clamped.S3.PartSizeBytes != 5*1024*1024 || clamped.PresignTTL != time.Hour {
 		t.Fatalf("clamping failed: part=%d ttl=%v", clamped.S3.PartSizeBytes, clamped.PresignTTL)
 	}
+
+	// 5. Ambient AWS_* env vars are never read as server storage credentials (so spawned local turns
+	// cannot inherit server storage keys and personal AWS CLI creds are untouched).
+	ambient := LoadStorageConfig(fromMap(map[string]string{
+		"TON618_STORAGE_DRIVER": "s3",
+		"AWS_REGION":            "eu-west-1",
+		"AWS_ACCESS_KEY_ID":     "ambient-ak",
+		"AWS_SECRET_ACCESS_KEY": "ambient-sk",
+		"AWS_SESSION_TOKEN":     "ambient-tok",
+	}))
+	if ambient.S3.AccessKeyID != "" || ambient.S3.SecretAccessKey != "" || ambient.S3.SessionToken != "" || ambient.S3.Region != "" {
+		t.Fatalf("ambient AWS_* env vars must not populate S3StorageConfig: %+v", ambient.S3)
+	}
 }
