@@ -53,8 +53,6 @@ var ServerRevision = ""
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
-	workstreamChat WorkstreamChatFunc
 	cfg         config.Config
 	db          *db.DB
 	blobs       blobstore.Store
@@ -108,6 +106,8 @@ type Server struct {
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
 	cloud *sandbox.Service
+	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
+	workstreamChat WorkstreamChatFunc
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
