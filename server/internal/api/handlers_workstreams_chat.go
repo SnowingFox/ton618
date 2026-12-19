@@ -72,9 +72,16 @@ func (s *Server) workstreamChatBinding(ctx context.Context, th protocol.Thread) 
 }
 
 // checkWorkstreamSingleLarkConnector enforces at most ONE Lark connector per Workstream.
+// Transient DB errors fail closed rather than silently disabling the check.
 func (s *Server) checkWorkstreamSingleLarkConnector(ctx context.Context, workspaceID, botID, excludeConnectorID string) error {
 	th, err := s.db.GetThread(ctx, botID)
-	if err != nil || !protocol.IsWorkstream(th) {
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if !protocol.IsWorkstream(th) {
 		return nil
 	}
 	list, err := s.db.ListConnectors(ctx, workspaceID)
@@ -89,29 +96,57 @@ func (s *Server) checkWorkstreamSingleLarkConnector(ctx context.Context, workspa
 	return nil
 }
 
-// syncWorkstreamChatBinding keeps chat_bindings in sync when a Workstream's Lark connector is
-// created or updated via /api/connectors.
-func (s *Server) syncWorkstreamChatBinding(ctx context.Context, c protocol.Connector) error {
-	if c.Kind != protocol.ConnectorKindLark || c.Lark == nil {
-		return nil
+// desiredWorkstreamChatBinding computes the chat_bindings mutation needed when saving connector c.
+// Returns (deleteOld, newBinding, err); fails closed on transient GetThread errors.
+func (s *Server) desiredWorkstreamChatBinding(ctx context.Context, prevBotID string, c protocol.Connector) (bool, *protocol.ChatBinding, error) {
+	if c.Kind != protocol.ConnectorKindLark {
+		return false, nil, nil
 	}
+	movedBot := prevBotID != "" && prevBotID != c.BotID
 	th, err := s.db.GetThread(ctx, c.BotID)
-	if err != nil || !protocol.IsWorkstream(th) {
-		return nil
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return movedBot, nil, nil
+		}
+		return false, nil, err
 	}
-	gid := strings.TrimSpace(c.Lark.BoundGroupID)
+	if !protocol.IsWorkstream(th) {
+		return movedBot, nil, nil
+	}
+	gid := ""
+	gname := ""
+	if c.Lark != nil {
+		gid = strings.TrimSpace(c.Lark.BoundGroupID)
+		gname = strings.TrimSpace(c.Lark.BoundGroupName)
+	}
 	if gid == "" {
-		return s.db.DeleteChatBindingByConnector(ctx, c.ID)
+		return true, nil, nil
 	}
-	_, err = s.db.UpsertChatBinding(ctx, protocol.ChatBinding{
+	return movedBot, &protocol.ChatBinding{
 		WorkspaceID:      c.WorkspaceID,
 		ThreadID:         c.BotID,
 		ConnectorID:      c.ID,
 		Provider:         c.Kind,
 		ExternalChatID:   gid,
-		ExternalChatName: strings.TrimSpace(c.Lark.BoundGroupName),
-	})
-	return err
+		ExternalChatName: gname,
+	}, nil
+}
+
+// syncWorkstreamChatBinding keeps chat_bindings in sync when a Workstream's Lark connector is
+// created via POST /api/connectors. Fails closed on transient DB errors.
+func (s *Server) syncWorkstreamChatBinding(ctx context.Context, c protocol.Connector) error {
+	deleteOld, bind, err := s.desiredWorkstreamChatBinding(ctx, "", c)
+	if err != nil {
+		return err
+	}
+	if deleteOld && bind == nil {
+		return s.db.DeleteChatBindingByConnector(ctx, c.ID)
+	}
+	if bind != nil {
+		_, err = s.db.UpsertChatBinding(ctx, *bind)
+		return err
+	}
+	return nil
 }
 
 // GET /api/workstreams/{id}/chat-binding
@@ -196,7 +231,11 @@ func (s *Server) handlePutWorkstreamChatBinding(w http.ResponseWriter, r *http.R
 		cancel()
 	}
 
-	if _, err := s.db.UpsertChatBinding(ctx, protocol.ChatBinding{
+	if conn.Lark != nil {
+		conn.Lark.BoundGroupID = chatID
+		conn.Lark.BoundGroupName = chatName
+	}
+	if _, err := s.db.UpdateConnectorWithChatBinding(ctx, conn, false, &protocol.ChatBinding{
 		WorkspaceID:      th.WorkspaceID,
 		ThreadID:         th.ID,
 		ConnectorID:      conn.ID,
@@ -210,14 +249,6 @@ func (s *Server) handlePutWorkstreamChatBinding(w http.ResponseWriter, r *http.R
 		}
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
-	}
-	if conn.Lark != nil {
-		conn.Lark.BoundGroupID = chatID
-		conn.Lark.BoundGroupName = chatName
-		if _, err := s.db.UpdateConnector(ctx, conn); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
@@ -242,18 +273,9 @@ func (s *Server) handleDeleteWorkstreamChatBinding(w http.ResponseWriter, r *htt
 		return
 	}
 	ctx := r.Context()
-	if err := s.db.DeleteChatBindingByThread(ctx, th.ID); err != nil {
+	if err := s.db.ClearWorkstreamChatBinding(ctx, th.WorkspaceID, th.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
-	}
-	if list, err := s.db.ListConnectors(ctx, th.WorkspaceID); err == nil {
-		for _, c := range list {
-			if c.BotID == th.ID && c.Kind == protocol.ConnectorKindLark && c.Lark != nil && (c.Lark.BoundGroupID != "" || c.Lark.BoundGroupName != "") {
-				c.Lark.BoundGroupID = ""
-				c.Lark.BoundGroupName = ""
-				_, _ = s.db.UpdateConnector(ctx, c)
-			}
-		}
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{

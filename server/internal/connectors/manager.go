@@ -623,7 +623,10 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
 	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
-	_, isWorkstream := m.isWorkstreamBot(ctx, c.BotID)
+	_, isWorkstream, wsErr := m.isWorkstreamBot(ctx, c.BotID)
+	if wsErr != nil {
+		return "", wsErr
+	}
 	directToBot := boundGroupID != "" || isWorkstream
 	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
@@ -728,26 +731,38 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			Title:             sourceTitle,
 		},
 	}
+	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	// Workstream threads queue messages server-side when another member's turn is running
-	// (TON-228 SendOrQueue), so no WaitThreadIdle loop is needed.
+	// (TON-228 SendOrQueue), retrying briefly on turn-boundary ErrTurnAlreadyActive races.
 	if isWorkstream {
 		if qs, ok := m.deps.Sender.(QueueSender); ok {
-			qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
-			if qerr != nil {
-				return conv.ID, fmt.Errorf("deliver to workstream %s: %w", c.BotID, qerr)
-			}
-			// Only update the conversation's active ReplyToMessageID when this message started or
-			// steered the live turn; if it was queued behind another member's turn, keep the
-			// running turn's reply target intact (the queued message carries its own ExternalMessageID).
-			if deferredUpsert && qres.Queued == nil {
-				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
-					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+			for attempt := 0; ; attempt++ {
+				qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
+				if qerr == nil {
+					// Only update the conversation's active ReplyToMessageID when this message
+					// started or steered the live turn; if it was queued behind another member's
+					// turn, keep the running turn's reply target intact.
+					if deferredUpsert && qres.Queued == nil {
+						if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
+							m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+						}
+					}
+					return conv.ID, nil
+				}
+				if !errors.Is(qerr, turn.ErrTurnAlreadyActive) || attempt >= 10 {
+					return conv.ID, fmt.Errorf("deliver to workstream %s: %w", c.BotID, qerr)
+				}
+				if canWait {
+					_ = waiter.WaitThreadIdle(ctx, threadID)
+				}
+				select {
+				case <-ctx.Done():
+					return conv.ID, ctx.Err()
+				case <-time.After(m.deps.SendRetryDelay):
 				}
 			}
-			return conv.ID, nil
 		}
 	}
-	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
 		if err == nil {

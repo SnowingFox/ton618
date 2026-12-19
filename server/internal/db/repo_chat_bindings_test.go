@@ -85,3 +85,15 @@ func TestChatBindingsUniquenessAndLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }
+
+func TestQueuedRunSeparatesDifferentConnectorConversations(t *testing.T) {
+	queue := []protocol.QueuedMessage{
+		{ID: "q1", SenderUserID: "u-ada", Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "conv-topic-a"}},
+		{ID: "q2", SenderUserID: "u-ada", Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "conv-topic-a"}},
+		{ID: "q3", SenderUserID: "u-ada", Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "conv-topic-b"}},
+	}
+	run := db.QueuedRun(queue)
+	if len(run) != 2 || run[0].ID != "q1" || run[1].ID != "q2" {
+		t.Fatalf("expected only same-conversation messages q1+q2 merged, got %+v", run)
+	}
+}

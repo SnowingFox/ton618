@@ -96,7 +96,7 @@ func (l *conversationLocks) lock(id string) func() {
 // integrationsEnabled reports whether this manager routes c's conversations to integration threads.
 // Bound-group and Workstream connectors always route directly to their bot thread, never integration threads.
 func (m *Manager) integrationsEnabled(ctx context.Context, c protocol.Connector) bool {
-	if _, isWS := m.isWorkstreamBot(ctx, c.BotID); isWS {
+	if _, isWS, err := m.isWorkstreamBot(ctx, c.BotID); isWS || err != nil {
 		return false
 	}
 	if boundID, _ := m.boundGroup(ctx, c); boundID != "" {
@@ -580,25 +580,34 @@ func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRec
 	if err != nil || !c.Enabled {
 		return
 	}
-	// On a captain's own thread, only notify for bound-group connectors (Workstreams) whose
-	// conversation still matches the currently bound group, never a personal captain's main thread
-	// or a previously bound group after rebinding.
-	if th.IsCaptain {
-		boundID, _ := m.boundGroup(ctx, c)
-		if boundID == "" || strings.TrimSpace(conv.Meta.ChatID) != boundID || conv.ThreadID != th.ID {
-			return
-		}
-	}
 	p, ok := m.provider(c.Kind)
 	if !ok {
 		return
+	}
+	targetMsgID := firstNonEmpty(strings.TrimSpace(tr.Source.ExternalMessageID), conv.Meta.ReplyToMessageID)
+	// On a captain's own thread, only notify for bound-group connectors (Workstreams) whose
+	// conversation still matches the currently bound group, never a personal captain's main thread
+	// or a previously bound group after rebinding. Clear any stale typing reactions either way.
+	if th.IsCaptain {
+		boundID, _ := m.boundGroup(ctx, c)
+		if boundID == "" || strings.TrimSpace(conv.Meta.ChatID) != boundID || conv.ThreadID != th.ID {
+			for _, mid := range tr.Source.MergedMessageIDs {
+				m.clearChatTypingForMessage(ctx, p, c, conv, strings.TrimSpace(mid))
+			}
+			m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
+			return
+		}
+	}
+	for _, mid := range tr.Source.MergedMessageIDs {
+		if trimmed := strings.TrimSpace(mid); trimmed != "" && trimmed != targetMsgID {
+			m.clearChatTypingForMessage(ctx, p, c, conv, trimmed)
+		}
 	}
 	reason := code
 	if launchErr != nil {
 		reason = launchErr.Error()
 	}
 	author := cleanProviderName(p, tr.Source.Author)
-	targetMsgID := firstNonEmpty(strings.TrimSpace(tr.Source.ExternalMessageID), conv.Meta.ReplyToMessageID)
 	m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "a chat")+" could not start a turn: "+reason)
 	if _, err := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); err != nil {
 		m.log.Printf("connector %s: tell chat its turn failed: %v", c.ID, err)

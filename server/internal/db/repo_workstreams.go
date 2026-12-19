@@ -197,7 +197,7 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	key := func(q protocol.QueuedMessage) string {
 		kind := ""
 		if q.Source != nil {
-			kind = string(q.Source.Kind) + "/" + q.Source.Via
+			kind = string(q.Source.Kind) + "/" + q.Source.Via + "/" + strings.TrimSpace(q.Source.ConversationID)
 		}
 		return strings.TrimSpace(q.SenderUserID) + "|" + string(q.Intent) + "|" + kind
 	}

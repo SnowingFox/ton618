@@ -184,6 +184,10 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		if c.Kind != protocol.ConnectorKindLark || c.Lark == nil || c.Lark.AppID != res.AppID {
 			continue
 		}
+		prevBotID := c.BotID
+		if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, c.ID); err != nil {
+			return "", err
+		}
 		c.BotID = botID
 		c.Enabled = true
 		c.Lark.AppSecret = res.AppSecret
@@ -191,7 +195,15 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		c.Lark.InstallerOpenID = firstNonBlank(res.InstallerOpenID, c.Lark.InstallerOpenID)
 		c.Lark.BotName = firstNonBlank(res.BotName, c.Lark.BotName)
 		c.Lark.CreatedVia = "qr"
-		updated, err := s.db.UpdateConnector(ctx, c)
+		if prevBotID != botID {
+			c.Lark.BoundGroupID = ""
+			c.Lark.BoundGroupName = ""
+		}
+		deleteOld, bind, err := s.desiredWorkstreamChatBinding(ctx, prevBotID, c)
+		if err != nil {
+			return "", err
+		}
+		updated, err := s.db.UpdateConnectorWithChatBinding(ctx, c, deleteOld, bind)
 		if err != nil {
 			return "", err
 		}

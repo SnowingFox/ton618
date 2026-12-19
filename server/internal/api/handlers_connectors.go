@@ -450,19 +450,17 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if prevBotID != cur.BotID {
-		_ = s.db.DeleteChatBindingByConnector(r.Context(), cur.ID)
+	deleteOld, bind, err := s.desiredWorkstreamChatBinding(r.Context(), prevBotID, cur)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
 	}
-	if err := s.syncWorkstreamChatBinding(r.Context(), cur); err != nil {
+	updated, err := s.db.UpdateConnectorWithChatBinding(r.Context(), cur, deleteOld, bind)
+	if err != nil {
 		if errors.Is(err, db.ErrChatGroupAlreadyBound) {
 			writeError(w, http.StatusConflict, "chat_group_already_bound", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	updated, err := s.db.UpdateConnector(r.Context(), cur)
-	if err != nil {
 		handleDBError(w, err, "connector not found")
 		return
 	}

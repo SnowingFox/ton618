@@ -196,3 +196,55 @@ func TestWorkstreamLarkBindingEnforcesMembersAndUsesSendOrQueue(t *testing.T) {
 		t.Fatalf("merged queued reply went to wrong target: %+v", last)
 	}
 }
+
+func TestWorkstreamChatBindingOverridesDisabledGroupSwitchAndClearsMergedLaunchFailure(t *testing.T) {
+	qs := newFakeQueueSender()
+	var bs *memBindingStore
+	ids := newMemIdentities()
+	ids.links["conn-lark|ou_owner"] = "user-owner"
+	ids.members["ws-1|user-owner"] = true
+
+	// Config has GroupChats=false and empty BoundGroupID, while chat_bindings binds oc_team.
+	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{
+		AppID:     "cli_ws",
+		AppSecret: "sec_ws",
+		Domain:    "lark",
+		Access:    &protocol.LarkAccessPolicy{Mode: protocol.LarkAccessAllowlist, GroupChats: boolPtr(false)},
+	}, func(d *Deps) {
+		ts := &threadStore{memStore: d.Store.(*memStore), threads: map[string]protocol.Thread{}}
+		is := &integrationStore{threadStore: ts}
+		bs = &memBindingStore{integrationStore: is, bindings: map[string]protocol.ChatBinding{}}
+		d.Store = bs
+		d.Sender = qs
+		d.Identities = ids
+	})
+	wsThread := protocol.Thread{
+		ID: c.BotID, WorkspaceID: "ws-1", IsCaptain: true,
+		CaptainKind: protocol.CaptainKindWorkstream, Title: "Payments", CreatedByUserID: "user-owner",
+	}
+	bs.setThread(wsThread)
+	bs.bindings[c.ID] = protocol.ChatBinding{
+		ID: "b1", WorkspaceID: "ws-1", ThreadID: wsThread.ID, ConnectorID: c.ID,
+		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_team", ExternalChatName: "Payments",
+	}
+
+	stream := h.start(t)
+	stream.push(t, larkEvent("ev-1", "om_1", "oc_team", "group", "ou_owner", "text", `{"text":"@_user_1 part 1"}`, botMentionJSON))
+	got1 := qs.wait(t)
+	qs.mu.Lock()
+	qs.queued = true
+	qs.mu.Unlock()
+	stream.push(t, larkEvent("ev-2", "om_2", "oc_team", "group", "ou_owner", "text", `{"text":"@_user_1 part 2"}`, botMentionJSON))
+	got2 := qs.wait(t)
+
+	// Launch failure on merged turn clears typing reactions for BOTH om_1 and om_2.
+	mergedSrc := *got2.input.Source
+	mergedSrc.MergedMessageIDs = []string{got1.input.Source.ExternalMessageID}
+	h.m.NotifyTurnLaunchFailed(wsThread, protocol.TurnRecord{
+		ID: "turn-fail", ThreadID: wsThread.ID, Source: &mergedSrc,
+	}, "sandbox_error", db.ErrNotFound)
+
+	if h.api.liveReactions() != 0 {
+		t.Fatalf("expected all merged typing reactions cleared on launch failure, got %d", h.api.liveReactions())
+	}
+}

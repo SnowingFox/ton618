@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -162,8 +163,11 @@ func (r *chatRunner) handle(ctx context.Context, msg ChatMessage) error {
 // ok=false means processing stops here (a bind link or refusal was sent).
 func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, bool, error) {
 	// Single bound group (Workstreams): enforce before linking so DMs and other groups never
-	// receive bind links or wake the workstream.
-	wsThread, isWorkstream := r.m.isWorkstreamBot(ctx, r.conn.BotID)
+	// receive bind links or wake the workstream. Fail closed on transient thread lookup errors.
+	wsThread, isWorkstream, err := r.m.isWorkstreamBot(ctx, r.conn.BotID)
+	if err != nil {
+		return "", false, err
+	}
 	boundID, _ := r.m.boundGroup(ctx, r.conn)
 	if isWorkstream && boundID == "" {
 		r.replyNotice(ctx, msg, "This workstream hasn't bound a "+r.provider.Label(r.conn)+" group yet. Bind one in ton618 first.")
@@ -794,7 +798,10 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		msg.Provider = p.Kind()
 	}
 	r := &chatRunner{m: m, provider: p, conn: c, rep: &reporter{m: m, id: c.ID}}
-	wsThread, isWorkstream := m.isWorkstreamBot(ctx, c.BotID)
+	wsThread, isWorkstream, err := m.isWorkstreamBot(ctx, c.BotID)
+	if err != nil {
+		return err
+	}
 	boundID, _ := m.boundGroup(ctx, c)
 	if isWorkstream && boundID == "" {
 		r.replyNotice(ctx, msg, "You're linked, but this workstream hasn't bound a "+p.Label(c)+" group yet. Bind one in ton618 first.")
@@ -914,19 +921,22 @@ func (m *Manager) ListGroups(ctx context.Context, connectorID string) ([]ChatGro
 	return lister.ListGroups(ctx, c)
 }
 
-func (m *Manager) isWorkstreamBot(ctx context.Context, botID string) (protocol.Thread, bool) {
+func (m *Manager) isWorkstreamBot(ctx context.Context, botID string) (protocol.Thread, bool, error) {
 	if strings.TrimSpace(botID) == "" {
-		return protocol.Thread{}, false
+		return protocol.Thread{}, false, nil
 	}
 	tg, ok := m.deps.Store.(ThreadGetter)
 	if !ok {
-		return protocol.Thread{}, false
+		return protocol.Thread{}, false, nil
 	}
 	th, err := tg.GetThread(ctx, botID)
 	if err != nil {
-		return protocol.Thread{}, false
+		if errors.Is(err, db.ErrNotFound) {
+			return protocol.Thread{}, false, nil
+		}
+		return protocol.Thread{}, false, err
 	}
-	return th, protocol.IsWorkstream(th)
+	return th, protocol.IsWorkstream(th), nil
 }
 
 func (m *Manager) boundGroup(ctx context.Context, c protocol.Connector) (chatID, groupName string) {
@@ -1100,7 +1110,7 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 				break
 			}
 		}
-		if !alreadyReplied && !hasExplicitIDs && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
+		if !alreadyReplied && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
 			alreadyReplied = true
 		}
 		if alreadyReplied {
