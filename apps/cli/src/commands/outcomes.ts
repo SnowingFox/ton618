@@ -67,8 +67,8 @@ Nothing is spent before that click.
 
 Commands (the captain's sequence):
   propose --metric '<name>' --unit <u> --direction lower|higher --baseline N --target N
-          [--kind one-time|ongoing] [--cadence daily] [--summary '<why/how>']
-          --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:medium|local
+          [--kind one-time|ongoing] [--cadence daily] [--summary '<one plain sentence of what approving starts>']
+          --budget-tiers '15:Pilot,45:Full:suggested,120:Extended' --machine cloud:large|local
           [--models 'Opus 5.5, Sonnet 5.5'] --proof '<method, window, sample>'   Approve goal card
   measure <OC-n> <value> [--note '...'] [--at <time>]   Record a reading (same method every time)
   set-goal <OC-n> --target N                      Set or move the target
@@ -797,7 +797,7 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--at <time>', 'When it was measured: RFC3339 or YYYY-MM-DD (measure)')
     .option('--task <spec>', "Plan task, repeatable: 'key:Title:effect:cost', or 'key<dep:Title:...' when it waits on another task (set-tasks)")
     .option('--after <spec>', 'Dependency, repeatable: <task-key>=<key>[,<key>] (set-tasks)')
-    .option('--summary <text>', 'Plan change summary / report (set-tasks, complete)')
+    .option('--summary <text>', 'One plain sentence of what approving starts, no implementation jargon (propose); or plan change summary (set-tasks)')
     .option('--report <text>', 'Acceptance report (complete)')
     .option('--evidence <ref>', 'Evidence link or screenshot path, repeatable (complete)')
     .option('--thread <id>', 'Thread TH-n / id (link)')

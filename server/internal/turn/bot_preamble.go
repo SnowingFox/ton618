@@ -316,9 +316,8 @@ const botWakeRule = "- To check back later, `ton wake` and end the turn. Create 
 
 // BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
 // or ongoing (TON-179), proposed in one approval card after researching & fixing the method (TON-226).
-const BotOutcomesTool = "- Outcomes: research & fix one measuring method first, propose when ready: " +
-	"`ton outcomes propose --metric '...' --kind one-time|ongoing --budget-tiers '...' --machine cloud|local --proof '...'` " +
-	"(you decide tiers & machine; owner only approves). `set-tasks`: mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
+const BotOutcomesTool = "- Outcomes: research & fix the method first; `ton outcomes propose --metric ... --kind one-time|ongoing --budget-tiers ... --machine cloud|local --proof ... --summary '<plain sentence: what approving starts, no jargon>'` " +
+	"(AI picks tiers & machine; owner approves); mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.

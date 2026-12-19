@@ -36,7 +36,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
         ['--kind one-time|ongoing', 'One-time: reach it, then complete ("cut it in half"; default). Ongoing: reach it, then hold it ("keep it under 2%")'],
         ['--baseline N / --target N', 'The value you measured now / where it should be'],
         ['--cadence hourly|daily|weekly', 'How often to check (a scheduled wake-up)'],
-        ["--summary '<why/how>'", 'One-paragraph explanation of the approach shown on the card'],
+        ["--summary '<text>'", 'One plain sentence of what approving starts, with no implementation or billing jargon'],
         ["--budget-tiers '<spec>'", "3 AI-proposed budget limit tiers: '15:Pilot wave,45:Full sweep:suggested,120:Sweep plus follow-up' (or JSON array; Custom is always option 4)"],
         ["--tier '<spec>'", "Repeatable single tier on propose ('45:Full sweep:suggested'), or 1|2|3 on approve"],
         ['--machine <spec>', 'AI-proposed execution machine: cloud:large, cloud:xlarge, or local'],
@@ -75,7 +75,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Outcomes accept OC-n, their id, or a bare number.',
-    'Goal and budget are approved together on one card: the AI proposes 3 budget tiers, machine, models and proof; the owner only approves the budget (and can switch tier/custom or machine). Nothing is spent before approval.',
+    'Goal and budget are approved together on one card: the AI proposes 3 budget tiers, machine, models and proof; the owner only approves the budget (and can switch tier/custom or machine). Write `--summary` as one plain sentence of what approving starts, with no implementation or billing jargon. Nothing is spent before approval.',
     'Spend is the estimated cost of the turns in the threads working for it (subscription turns at their estimated list price). At 100% it pauses and asks for more; at 80% a quiet heads-up.',
     'Aliases: "outcome", "oc" (e.g. `ton oc show 1`).',
   ],

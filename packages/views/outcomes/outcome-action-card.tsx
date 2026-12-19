@@ -21,7 +21,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  PropertyChip,
   Skeleton,
   cn,
   toast,
@@ -170,14 +169,20 @@ function CardShell({
   );
 }
 
-/** The goal kind as one quiet chip ("One-time" / "Ongoing"). */
+/** The goal kind as one quiet neutral label chip ("One-time" / "Ongoing") — never styled like an action button. */
 export function OutcomeKindChip({ kind, className }: { kind: Outcome["kind"] | string | undefined; className?: string }): React.JSX.Element {
   const ongoing = kind === "ongoing";
   return (
-    <PropertyChip className={cn("-my-1 shrink-0", className)}>
+    <span
+      data-slot="outcome-kind-chip"
+      className={cn(
+        "inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-[4px] bg-secondary/75 px-2 text-caption font-normal text-muted-foreground-1 [&_svg]:size-3 [&_svg]:shrink-0",
+        className,
+      )}
+    >
       {ongoing ? <Repeat className="text-muted-foreground-2" /> : <Flag className="text-muted-foreground-2" />}
       {outcomeKindLabel(kind)}
-    </PropertyChip>
+    </span>
   );
 }
 

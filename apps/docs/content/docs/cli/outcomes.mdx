@@ -65,7 +65,7 @@ Aliases: `outcome`, `oc`.
 | `--at <time>` | When it was measured: RFC3339 or YYYY-MM-DD (measure) |
 | `--task <spec>` | Plan task, repeatable: 'key:Title:effect:cost', or 'key\<dep:Title:...' when it waits on another task (set-tasks) |
 | `--after <spec>` | Dependency, repeatable: \<task-key\>=\<key\>[,\<key\>] (set-tasks) |
-| `--summary <text>` | Plan change summary / report (set-tasks, complete) |
+| `--summary <text>` | One plain sentence of what approving starts, no implementation jargon (propose); or plan change summary (set-tasks) |
 | `--report <text>` | Acceptance report (complete) |
 | `--evidence <ref>` | Evidence link or screenshot path, repeatable (complete) |
 | `--thread <id>` | Thread TH-n / id (link) |
@@ -101,6 +101,6 @@ ton outcomes complete OC-1 --report 'p90 4.8 min over last 14 days (n=46)' --evi
 **Notes**
 
 - Outcomes accept OC-n, their id, or a bare number.
-- Goal and budget are approved together on one card: the AI proposes 3 budget tiers, machine, models and proof; the owner only approves the budget (and can switch tier/custom or machine). Nothing is spent before approval.
+- Goal and budget are approved together on one card: the AI proposes 3 budget tiers, machine, models and proof; the owner only approves the budget (and can switch tier/custom or machine). Write `--summary` as one plain sentence of what approving starts, with no implementation or billing jargon. Nothing is spent before approval.
 - Spend is the estimated cost of the turns in the threads working for it (subscription turns at their estimated list price). At 100% it pauses and asks for more; at 80% a quiet heads-up.
 - Aliases: "outcome", "oc" (e.g. `ton oc show 1`).
