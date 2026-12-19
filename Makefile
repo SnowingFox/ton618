@@ -1,4 +1,4 @@
-.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test test-go typecheck docker-up docker-down
+.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli check test test-go typecheck docker-up docker-down
 
 help:
 	@echo "ton618 targets:"
@@ -16,7 +16,8 @@ help:
 	@echo "  make release-daemon  Build ton618-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
 	@echo "  make link-cli     Build and link 'ton' into ~/.local/bin/ton"
 	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
-	@echo "  make test         Run Go (-race) + Bun unit tests (Go uses a throwaway ton618_test_* database)"
+	@echo "  make check        Run repo hygiene checks (600-line file-size ratchet)"
+	@echo "  make test         Run Go (-race) + Bun unit tests + repo checks (Go uses a throwaway ton618_test_* database)"
 	@echo "  make test-go      Run only the Go tests on a throwaway database (GO_TEST_ARGS='./internal/db/ -run X')"
 	@echo "  make typecheck    Run TypeScript checks across workspace"
 	@echo "  make docker-up    One-click Docker Compose up (Postgres + Server + Web at :8618)"
@@ -119,10 +120,14 @@ build: build-server build-cli
 	bun run build:web
 	bun run build:desktop
 
+check:
+	bun run check
+
 # Go tests read only TON618_TEST_DATABASE_URL and refuse the live `ton618` database (TON-193);
 # scripts/go-test.sh creates and drops a ton618_test_* database unless you pass your own.
 test: test-go
 	bun run test
+	bun run check
 
 test-go:
 	./scripts/go-test.sh
