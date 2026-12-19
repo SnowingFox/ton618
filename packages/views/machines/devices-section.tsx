@@ -435,7 +435,7 @@ function ApprovePairingDialog({
             )}
           </div>
           <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
-            <input
+            <Input
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}

@@ -7,7 +7,8 @@
 import * as React from "react";
 import { ArrowLeft, ChevronRight, Monitor, Server, SquareTerminal } from "lucide-react";
 import { useDevices, usePlatform, type PairedDevice } from "@ton618/core";
-import { Pill, Skeleton, cn } from "@ton618/ui";
+import {
+  Button, Pill, Skeleton, cn } from "@ton618/ui";
 import { CommandBox, usePairCommand } from "../machines/add-device-picker";
 import { DesktopDownloadCard, ThisComputerRow } from "../machines/devices-section";
 import { DeviceIllustration, type DeviceIllustrationKind } from "../machines/device-illustrations";
@@ -49,7 +50,7 @@ export function OnboardingDeviceStep({
         <>
           <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
             {WAYS.map((w) => (
-              <button key={w.id} type="button" className={ROW} onClick={() => setWay(w.id)} data-slot={`onboarding-device-${w.id}`}>
+              <Button variant="ghost" key={w.id} type="button" className={ROW} onClick={() => setWay(w.id)} data-slot={`onboarding-device-${w.id}`}>
                 <span className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground-1">{w.icon}</span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-center gap-2">
@@ -61,7 +62,7 @@ export function OnboardingDeviceStep({
                   <span className="truncate text-caption text-muted-foreground-2">{w.hint}</span>
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />
-              </button>
+              </Button>
             ))}
           </div>
           <ExistingDevices devices={existing} loading={devices.isLoading} />
@@ -69,7 +70,7 @@ export function OnboardingDeviceStep({
       ) : (
         <div key={way} className="ton-step-forward flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 items-center gap-3">
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => {
                 setWay(null);
@@ -79,7 +80,7 @@ export function OnboardingDeviceStep({
               className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
             >
               <ArrowLeft className="size-4" />
-            </button>
+            </Button>
             <DeviceIllustration kind={way} />
             <span className="min-w-0 text-caption text-muted-foreground-1">
               {way === "desktop"

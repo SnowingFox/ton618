@@ -358,7 +358,7 @@ export function MachineCard({
         selected ? "bg-card-hover" : "hover:bg-card-hover",
       )}
     >
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={onOpen}
         disabled={machine.optimistic}
@@ -402,7 +402,7 @@ export function MachineCard({
             )}
           </span>
         </span>
-      </button>
+      </Button>
 
       <MachineTimer machine={machine} now={now} className="max-md:hidden" />
 
