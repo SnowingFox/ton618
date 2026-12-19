@@ -602,26 +602,6 @@ function ChatCaptainFrame({
   return (
     <ChatCaptainColumn room={room} working={working}>
 
-      {folded && stepCount > 0 && (
-        <Button
-          type="button" variant="ghost" size="xs"
-          data-slot="chat-show-steps"
-          aria-expanded={stepsOpen}
-          onClick={() => onStepsOpenChange(!stepsOpen)}
-          className="-ml-1 inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1 text-micro text-muted-foreground-2 outline-none transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", stepsOpen && "rotate-90")}
-          />
-          <span>{stepsOpen ? "Hide steps" : "Show steps"}</span>
-          <span className="text-muted-foreground-3 tabular-nums">
-            · {stepCount} {stepCount === 1 ? "step" : "steps"}
-            {duration ? ` · ${duration}` : ""}
-          </span>
-        </Button>
-      )}
-
       {children}
     </ChatCaptainColumn>
   );
